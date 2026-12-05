@@ -100,6 +100,7 @@ fn joined(partner: Partner, spatial: bool, order: usize) -> (Sketch, EntityId, E
                     t0: -2.3,
                     t1: -1.1,
                     ends: Some([start, joint]),
+                    on_faces: None,
                 }),
             )
         }
@@ -560,6 +561,7 @@ fn held_inside(partner: Partner, spatial: bool, order: usize) -> (Sketch, Entity
                     t0: 0.3,
                     t1: 1.9,
                     ends: Some([start, end]),
+                    on_faces: None,
                 }),
             )
         }
@@ -731,6 +733,7 @@ fn a_continuity_added_to_a_spline_turned_against_its_partner_continues_it_instea
             t0: 0.0,
             t1: 1.2,
             ends: Some([start, joint]),
+            on_faces: None,
         }),
     );
     let (spline_name, fixed_name) = (s.entity(spline).name.clone(), s.entity(fixed).name.clone());

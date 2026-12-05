@@ -34,6 +34,15 @@
 //! its name and its Surface, is laid into the flat by the map of its patch ([`SurfacePlacement::laid_image`]); so are
 //! the pieces of the image of a curve of another Surface Sketch on Faces of both
 //! ([`SurfacePlacement::patch_of_theirs`]).
+//!
+//! **Images.** The pieces on the Faces of a curve of the flat ([`SurfacePlacement::pieces`]), from which its image, the
+//! regions and what another Surface Sketch converts are formed, are those of the flat ([`Flattening::pieces`]), each
+//! the Curve on its Surface over its curve in the parameter plane. A fixed curve converted from a Curve on the Faces
+//! ([`CurveOnFaces`]) is that Curve instead, one piece over any part of its range, where the Curve still lies under it
+//! on these Faces: its Face is one of them on the same Surface, the Edges it names are Edges of that Face, and its
+//! middle, laid flat, lies at the middle of the curve on some turn within the linear resolution. Where the Faces
+//! changed so that it does not (a feature lays the sketch on Faces changed since), the curve is one of the flat like
+//! any other.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -43,38 +52,67 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    FacesMetric, FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening,
+    FacesMetric, FlatCrossing, FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening,
     FlatteningError, PiecesError, Turns,
 };
-use pm_geometry::{Curve, Frame, PCurve, Plane, PlaneMetric, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, Frame, PCurve, PCurveEval, Plane, PlaneMetric, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance};
+use pm_numerics::{
+    Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, same_parameter,
+};
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::{Derived, FacesLaidFlat, PointPlace, SurfacePlace};
+use pm_sketch::{CurveOnFaces, Derived, FacesLaidFlat, PointPlace, SurfacePlace};
 use pm_topology::{Direction, FaceId, FaceRef, Facing, LaneId, LaneRef, ShellId};
 
 use crate::derive::boundary_derived;
 use crate::error::{FeatureError, ParameterError};
-use crate::reference::ReferenceError;
+use crate::reference::{Located, ReferenceError};
 use crate::state::State;
 
-/// A Face of a Surface Sketch as its placement keeps it: its name and the reference among the Faces of the placement
-/// it was resolved from.
+/// A Face of a Surface Sketch as its placement keeps it: its name, the reference among the Faces of the placement it
+/// was resolved from, and the names of the Edges of its lanes.
+///
+/// Invariant: `edges` has a list per loop of the Face and a name per lane of the loop, in the order of the loops and
+/// lanes of its patch. Established by [`SurfacePlacement::new`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedFace {
     /// The name of the Face.
     pub name: Name,
     /// The index of its reference among the Faces of the placement.
     pub reference: u32,
+    /// Per loop, the name of the Edge of every lane.
+    pub edges: Vec<Vec<Name>>,
+}
+
+/// A piece of a curve of a Surface Sketch on one of its Faces (module doc, Images): the piece as the flattening cuts
+/// the curve, with its patch, its curve in the parameter plane, its ends and the lane it lies on, and for a fixed curve
+/// converted from a Curve on the Faces that Curve.
+///
+/// Invariant: as [`FlatPiece`]; `curve`, where present, is (C, scale, shift) with the point of the Curve C at the
+/// parameter scale · s + shift, for s in the range of the piece, that of the Surface of its patch at its curve in the
+/// parameter plane at s, within the tolerance of an Edge; its `exact` is true. Established by
+/// [`SurfacePlacement::pieces`].
+///
+/// # Cost
+/// That of the [`FlatPiece`], and the Curve of a converted curve.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FacesPiece {
+    /// The piece of the flat.
+    pub(crate) flat: FlatPiece,
+    /// The Curve a fixed curve was converted from with the map of the parameter of the curve of the flat onto its
+    /// own; none for every other piece, whose Curve is that of its curve in the parameter plane on the Surface.
+    pub(crate) curve: Option<(Curve, f64, f64)>,
 }
 
 /// The piece of the image of a curve of the flat on one Face: the Curve on its Surface, exact where the flattening
-/// gives an exact preimage, the analytic Curve wherever it is one ([`PCurve::analytic_on`]).
+/// gives an exact preimage, the analytic Curve wherever it is one ([`PCurve::analytic_on`]); of a fixed curve converted
+/// from a Curve on the Faces, that Curve (module doc, Images).
 ///
 /// Invariant: `t0` < `t1`; the Curve runs along the curve of the flat: its point at t0 + |f| · (s − s0), for s in
 /// `range` = (s0, s1) and f the rate of its parameter over that of the curve of the flat, is the image of the point of
-/// the curve of the flat at s, moved back by the turn, within the accuracy of the fits (up to rounding where `exact`).
-/// Established by [`SurfacePlacement::image`].
+/// the curve of the flat at s, moved back by the turn, within the accuracy of the fits (up to rounding where `exact`;
+/// the Curve itself, of a converted curve). Established by [`SurfacePlacement::image`] and
+/// [`SurfacePlacement::curve_image`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImagePiece {
     /// The patch: the index of the Face among [`SurfacePlacement::faces`].
@@ -146,8 +184,9 @@ impl SurfacePlacement {
     /// `origin.face` indexes `faces`; every reference resolved to at least one Face.
     ///
     /// # Cost
-    /// O(lanes) to build the patches and joins, a normal comparison per Edge two Faces share without the smooth flag,
-    /// a classification of the origin, a distance per pole of a Surface, and [`Flattening::new`].
+    /// O(lanes) to build the patches and joins and a name per lane, a normal comparison per Edge two Faces share
+    /// without the smooth flag, a classification of the origin, a distance per pole of a Surface, and
+    /// [`Flattening::new`].
     pub fn new(state: &State, faces: &[Vec<FaceId>], origin: &SurfacePlace) -> Result<SurfacePlacement, FeatureError> {
         let reference = origin.face as usize;
         assert!(reference < faces.len(), "the origin lies on a Face of the placement");
@@ -160,6 +199,15 @@ impl SurfacePlacement {
                     let entry = PlacedFace {
                         name: world.face(face).name().clone(),
                         reference: r as u32,
+                        edges: world
+                            .face(face)
+                            .loops()
+                            .map(|lp| {
+                                lp.lanes()
+                                    .map(|lane| state.name_of(Located::Edge(lane.edge().id())))
+                                    .collect()
+                            })
+                            .collect(),
                     };
                     placed.push((face, entry));
                 }
@@ -371,51 +419,189 @@ impl SurfacePlacement {
             .flattening
             .pieces(curve, range)?
             .into_iter()
-            .map(|piece| self.image_piece(piece))
+            .map(|flat| self.image_piece(FacesPiece { flat, curve: None }))
             .collect())
     }
 
     /// The image on the Faces of the curve `curve` of the sketch, which lies in the plane z = 0 of its coordinates,
-    /// over [t0, t1]: [`SurfacePlacement::image`] of the curve in the flat.
+    /// over [t0, t1]: its pieces ([`SurfacePlacement::pieces`]), each its Curve on its Face run along the curve of the
+    /// flat. The image of a fixed curve converted from a Curve on the Faces is that Curve over the range its parameter
+    /// maps to; that of any other curve is [`SurfacePlacement::image`] of the curve in the flat.
+    ///
+    /// # Parameters
+    /// - `curve`: the curve of the sketch.
+    /// - `on_faces`: the Curve on the Faces the curve was converted from ([`pm_sketch::FixedCurveEntity::on_faces`]),
+    ///   none for every other curve.
+    /// - `t0`, `t1`: the range.
+    ///
+    /// # Returns
+    /// The pieces of the image in the order along the curve; none of what lies beyond the Faces.
     ///
     /// # Errors
     /// [`ParameterError::FlatteningFails`] where the image cannot be formed, naming the Face where a piece failed, the
     /// Face of the origin where no Face is to blame (the copy of the curve on another turn, the cut).
     ///
     /// # Preconditions
-    /// The curve lies in z = 0 over [t0, t1], t0 < t1.
+    /// The curve lies in z = 0 over [t0, t1], t0 < t1; `on_faces` is kept for the curve over a range that holds
+    /// [t0, t1].
     ///
     /// # Cost
-    /// That of [`SurfacePlacement::image`].
-    pub fn curve_image(&self, curve: &Curve, t0: f64, t1: f64) -> Result<Vec<ImagePiece>, FeatureError> {
+    /// That of [`SurfacePlacement::pieces`], and per piece O(1) for an analytic Curve.
+    pub fn curve_image(
+        &self,
+        curve: &Curve,
+        on_faces: Option<&CurveOnFaces>,
+        t0: f64,
+        t1: f64,
+    ) -> Result<Vec<ImagePiece>, FeatureError> {
         Ok(self
-            .flat_pieces(curve, t0, t1)?
+            .pieces(curve, on_faces, t0, t1)?
             .into_iter()
             .map(|piece| self.image_piece(piece))
             .collect())
     }
 
     /// The pieces on the Faces of the curve `curve` of the sketch, which lies in the plane z = 0 of its coordinates,
-    /// over [t0, t1], each with its curve in the parameter plane of its Face ([`Flattening::pieces`]).
+    /// over [t0, t1] (module doc, Images): of a fixed curve converted from the Curve `on_faces` where that lies under
+    /// it on these Faces, that Curve as one piece ([`SurfacePlacement::converted_piece`]); otherwise the pieces of the
+    /// flat, each with its curve in the parameter plane of its Face ([`Flattening::pieces`]). The one place that cuts
+    /// a curve of a Surface Sketch into its pieces on the Faces, for its image, its regions and its conversion into
+    /// another Surface Sketch.
+    ///
+    /// # Parameters
+    /// - `curve`: the curve of the sketch.
+    /// - `on_faces`: the Curve on the Faces the curve was converted from, none for every other curve.
+    /// - `t0`, `t1`: the range.
+    ///
+    /// # Returns
+    /// The pieces in the order along the curve.
     ///
     /// # Errors
-    /// [`ParameterError::FlatteningFails`] where the pieces cannot be formed, naming the Face where a piece failed, the
-    /// Face of the origin where no Face is to blame (the copy of the curve on another turn, the cut).
+    /// [`ParameterError::FlatteningFails`] where the pieces of the flat cannot be formed, naming the Face where a piece
+    /// failed, the Face of the origin where no Face is to blame (the copy of the curve on another turn, the cut).
     ///
     /// # Preconditions
-    /// The curve lies in z = 0 over [t0, t1], t0 < t1.
+    /// The curve lies in z = 0 over [t0, t1], t0 < t1; `on_faces` is kept for the curve over a range that holds
+    /// [t0, t1].
     ///
     /// # Cost
-    /// That of [`Flattening::pieces`].
-    pub(crate) fn flat_pieces(&self, curve: &Curve, t0: f64, t1: f64) -> Result<Vec<FlatPiece>, FeatureError> {
+    /// For a converted curve that of [`SurfacePlacement::converted_piece`]; otherwise that of [`Flattening::pieces`].
+    pub(crate) fn pieces(
+        &self,
+        curve: &Curve,
+        on_faces: Option<&CurveOnFaces>,
+        t0: f64,
+        t1: f64,
+    ) -> Result<Vec<FacesPiece>, FeatureError> {
+        if let Some(piece) = on_faces.and_then(|kept| self.converted_piece(curve, kept, t0, t1)) {
+            return Ok(vec![piece]);
+        }
         let (flat, _) = curve.on_plane(&Plane::new(Frame::WORLD), t0, t1);
-        self.flattening.pieces(&flat, (t0, t1)).map_err(|error| {
+        let pieces = self.flattening.pieces(&flat, (t0, t1)).map_err(|error| {
             let patch = match error {
                 PiecesError::NotFitted(f) | PiecesError::NotCut(Some(f)) => f,
                 PiecesError::CopyNotFitted | PiecesError::NotCut(None) => self.origin,
             };
             self.flattening_fails(patch)
+        })?;
+        Ok(pieces
+            .into_iter()
+            .map(|flat| FacesPiece { flat, curve: None })
+            .collect())
+    }
+
+    /// The piece over [t0, t1] of the curve `curve` of the sketch that was converted from the Curve `kept` on the
+    /// Faces: that Curve, on the patch of its Face, with its curve in the parameter plane, lying on the lane of the Edge
+    /// it lies on, ending on the lanes of the Edges its ends cross where t0 and t1 are the ends of its range, on the
+    /// turn on which its middle lies at the middle of the curve. None where the Curve does not lie under the curve on
+    /// these Faces (module doc, Images).
+    ///
+    /// # Preconditions
+    /// As for [`SurfacePlacement::pieces`].
+    ///
+    /// # Cost
+    /// O(Faces + lanes of the Face) name comparisons, a comparison of the Surfaces, one evaluation of the curve, of its
+    /// curve in the parameter plane and of the map of the patch, and the turns that may bring them together.
+    fn converted_piece(&self, curve: &Curve, kept: &CurveOnFaces, t0: f64, t1: f64) -> Option<FacesPiece> {
+        let f = self.patch_of(&kept.face, &kept.surface)?;
+        let lies_on = match &kept.edge {
+            Some(edge) => Some(self.lane_of_edge(f, edge)?),
+            None => None,
+        };
+        let mut ends: [Option<FlatCrossing>; 2] = [None, None];
+        for (k, (end, at)) in [(kept.range.0, t0), (kept.range.1, t1)].into_iter().enumerate() {
+            if let Some((edge, t)) = &kept.ends[k] {
+                let lane = self.lane_of_edge(f, edge)?;
+                ends[k] = same_parameter(at, end).then_some(FlatCrossing { lane, t: *t });
+            }
+        }
+        let (scale, shift) = kept.pcurve_map;
+        let middle = (t0 + t1) / 2.0;
+        let laid = self
+            .flattening
+            .point_on_main_turn(f, kept.pcurve.eval(scale * middle + shift));
+        let turn = self
+            .flattening
+            .turns()
+            .turn_onto(laid, curve.eval(middle).xy(), LINEAR_RESOLUTION)?;
+        let flat = FlatPiece {
+            range: (t0, t1),
+            patch: f,
+            turn,
+            pcurve: kept.pcurve.clone(),
+            scale,
+            shift,
+            exact: true,
+            ends,
+            lies_on,
+        };
+        let (curve_scale, curve_shift) = kept.curve_map;
+        Some(FacesPiece {
+            flat,
+            curve: Some((kept.curve.clone(), curve_scale, curve_shift)),
         })
+    }
+
+    /// The Curve on the Faces that the piece `piece` of a curve of this placement gives a curve converted from it, kept
+    /// over the range of the piece in the parameter of the curve it is a piece of: its Face, its Curve
+    /// ([`SurfacePlacement::piece_curve`]) and its curve in the parameter plane, the Edge of the lane it lies on and
+    /// those of the lanes its ends cross.
+    ///
+    /// # Preconditions
+    /// `piece` is a piece of this placement ([`SurfacePlacement::pieces`]).
+    ///
+    /// # Cost
+    /// The Curve of the piece and clones of the names.
+    pub(crate) fn converted_from(&self, piece: &FacesPiece) -> CurveOnFaces {
+        let flat = &piece.flat;
+        let edge = |lane: (usize, usize, usize)| self.faces[lane.0].edges[lane.1][lane.2].clone();
+        let (curve, scale, shift) = self.piece_curve(piece);
+        CurveOnFaces {
+            face: self.faces[flat.patch].name.clone(),
+            surface: self.flattening.patches()[flat.patch].surface.clone(),
+            curve,
+            curve_map: (scale, shift),
+            pcurve: flat.pcurve.clone(),
+            pcurve_map: (flat.scale, flat.shift),
+            range: flat.range,
+            edge: flat.lies_on.map(edge),
+            ends: flat
+                .ends
+                .map(|end| end.map(|crossing| (edge(crossing.lane), crossing.t))),
+        }
+    }
+
+    /// The lane of patch `f` along the Edge named `edge`: (patch, loop, lane) of the first of its lanes along it; none
+    /// where the Face has no lane along that Edge.
+    ///
+    /// # Cost
+    /// O(lanes of the Face) name comparisons.
+    fn lane_of_edge(&self, f: usize, edge: &Name) -> Option<(usize, usize, usize)> {
+        self.faces[f]
+            .edges
+            .iter()
+            .enumerate()
+            .find_map(|(l, lanes)| lanes.iter().position(|name| name == edge).map(|i| (f, l, i)))
     }
 
     /// The failure to lay the Faces flat at patch `f`: [`ParameterError::FlatteningFails`] naming its Face.
@@ -477,31 +663,46 @@ impl SurfacePlacement {
         Some(self.point_on_main_turn(self.patch_of_theirs(theirs, patch)?, uv))
     }
 
-    /// The Curve on its Surface of one piece of the flat, run along the curve of the flat.
-    fn image_piece(&self, piece: FlatPiece) -> ImagePiece {
-        let surface = &self.flattening.patches()[piece.patch].surface;
-        let (s0, s1) = piece.range;
-        let (curve, scale, shift) = piece.pcurve.curve_on(surface);
+    /// The Curve of the piece `piece` with the map of the parameter of the curve of the flat onto its own, (C, scale,
+    /// shift): the Curve a fixed curve was converted from; for every other piece the Curve its curve in the parameter
+    /// plane describes on the Surface of its patch, the analytic Curve wherever it is one ([`PCurve::curve_on`]).
+    ///
+    /// # Cost
+    /// A clone of the Curve; that of [`PCurve::curve_on`] for a piece of the flat.
+    fn piece_curve(&self, piece: &FacesPiece) -> (Curve, f64, f64) {
+        if let Some(kept) = &piece.curve {
+            return kept.clone();
+        }
+        let flat = &piece.flat;
+        let (curve, scale, shift) = flat.pcurve.curve_on(&self.flattening.patches()[flat.patch].surface);
+        (curve, scale * flat.scale, scale * flat.shift + shift)
+    }
+
+    /// The image of one piece on its Face: its Curve ([`SurfacePlacement::piece_curve`]), run along the curve of the
+    /// flat.
+    fn image_piece(&self, piece: FacesPiece) -> ImagePiece {
+        let (s0, s1) = piece.flat.range;
         // The parameter of the Curve over that of the curve of the flat: t = factor · s + offset.
-        let (factor, offset) = (scale * piece.scale, scale * piece.shift + shift);
+        let (curve, factor, offset) = self.piece_curve(&piece);
         let (a, b) = (factor * s0 + offset, factor * s1 + offset);
         let (curve, t0, t1) = match compare_exact(
             factor,
             0.0,
-            "the factors of a piece and of its analytic curve are not zero; their sign says whether the Curve runs \
-             against the curve of the flat",
+            "the factor of the map of a piece onto its Curve is not zero; its sign says whether the Curve runs against \
+             the curve of the flat",
         ) {
             Ordering::Less => (curve.reversed(), -a, -b),
             Ordering::Equal | Ordering::Greater => (curve, a, b),
         };
+        let flat = piece.flat;
         ImagePiece {
-            patch: piece.patch,
-            turn: piece.turn,
-            range: piece.range,
+            patch: flat.patch,
+            turn: flat.turn,
+            range: flat.range,
             curve,
             t0,
             t1,
-            exact: piece.exact,
+            exact: flat.exact,
         }
     }
 }

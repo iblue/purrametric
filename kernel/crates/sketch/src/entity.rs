@@ -13,6 +13,7 @@ use pm_naming::{Name, Token};
 use pm_numerics::{Vec3, compare_exact, equal_exact, smaller_exact};
 
 use crate::curve::beyond_resolution;
+use crate::curve_on_faces::CurveOnFaces;
 use crate::id::{DerivationId, EntityId, SketchPointId};
 use crate::text::TextEntity;
 
@@ -122,15 +123,18 @@ pub struct FixedPlaneEntity {
 
 /// A curve taken from outside the sketch as it is: the curve of its source over a range, in the coordinates of the
 /// sketch, with the points at its ends (none for a closed curve). Its points do not define it, so the solver has no
-/// unknowns and no equations of it; the ends are points of its derivation, held where it puts them.
+/// unknowns and no equations of it; the ends are points of its derivation, held where it puts them. In a Surface
+/// Sketch, a curve converted from a Curve on its Faces keeps that Curve, which is its image on the Faces
+/// ([`CurveOnFaces`]).
 ///
 /// Invariant: it belongs to a derivation; its curve is a line, a circle, an ellipse or a NURBS curve, no curve on a
-/// surface (which the derivation fits); its range ascends; its ends lie at the ends of the curve over the range.
-/// Established by the derivation that yields it (Convert of a curve for which the sketch has no entity built from
-/// points).
+/// surface (which the derivation fits); its range ascends; its ends lie at the ends of the curve over the range;
+/// `on_faces`, where present, is kept for this curve over this range, and only a fixed curve of a Surface Sketch (and
+/// its copies on other turns) has one. Established by the derivation that yields it (Convert of a curve for which the
+/// sketch has no entity built from points, and the boundary of a Surface Sketch).
 ///
 /// # Cost
-/// 40 bytes inline and the curve, shared.
+/// 48 bytes inline, the curve and the Curve on the Faces, shared.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FixedCurveEntity<P> {
     /// The curve, in the coordinates of the sketch.
@@ -141,6 +145,9 @@ pub struct FixedCurveEntity<P> {
     pub t1: f64,
     /// The points at its start and its end; none if the curve is closed over the range.
     pub ends: Option<[P; 2]>,
+    /// The Curve on the Faces of a Surface Sketch the curve was converted from, its image there; none for a curve that
+    /// lies in a plane or in space, or that no Curve on the Faces gives.
+    pub on_faces: Option<Arc<CurveOnFaces>>,
 }
 
 /// A single point that means something on its own. Points that are only ends or centres of other entities need no
@@ -671,6 +678,27 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::FixedPlane(_) => None,
         }
     }
+
+    /// The Curve on the Faces of a Surface Sketch a fixed curve was converted from, which is its image there
+    /// ([`FixedCurveEntity::on_faces`]); none for a fixed curve without one and for every other kind.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn curve_on_faces(&self) -> Option<&CurveOnFaces> {
+        match self {
+            EntityGeometry::FixedCurve(f) => f.on_faces.as_deref(),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedPlane(_) => None,
+        }
+    }
 }
 
 impl<P: Clone> EntityGeometry<P> {
@@ -908,6 +936,7 @@ impl<P: Clone> EntityGeometry<P> {
                     Some([a, b]) => Some([f(a)?, f(b)?]),
                     None => None,
                 },
+                on_faces: c.on_faces.clone(),
             }),
             EntityGeometry::FixedPlane(p) => EntityGeometry::FixedPlane(*p),
         })

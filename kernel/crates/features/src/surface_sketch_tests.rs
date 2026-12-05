@@ -341,7 +341,7 @@ fn what_leaves_the_faces_is_refused_where_it_is_taken_whole() {
     let line = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.0), Vec3::Y));
     let pieces = entry
         .place()
-        .curve_in_space(&line, 0.0, HEIGHT - 1.0)
+        .curve_in_space(&line, None, 0.0, HEIGHT - 1.0)
         .expect("the image");
     assert_eq!(pieces.len(), 1);
     let (piece, t0, t1) = &pieces[0];
@@ -414,7 +414,7 @@ fn a_line_across_a_round_is_a_chain_of_images_with_the_length_of_the_line() {
     ));
     let pieces = entry
         .place()
-        .curve_in_space(&line, 0.0, target.length())
+        .curve_in_space(&line, None, 0.0, target.length())
         .expect("the image");
     assert_eq!(pieces.len(), 3, "lid, round, side: {pieces:?}");
     assert!(matches!(pieces[1].0, Curve::Circle(_)), "across the round an arc");
@@ -1441,8 +1441,16 @@ fn faces_that_do_not_go_around_have_no_turns_to_bend_onto() {
     placement.bent_stage(&laid_on(&placement, state), &[1], 0.5);
 }
 
+/// Whether the piece `piece` of an image is the Curve `curve` over [t0, t1], in its direction or against it: the same
+/// Curve (reversed where it runs against), its range within the parameter resolution.
+pub(crate) fn is_curve_over(piece: &(Curve, f64, f64), curve: &Curve, (t0, t1): (f64, f64)) -> bool {
+    let (image, a, b) = piece;
+    let same = |p: f64, q: f64| pm_numerics::same_parameter(p, q);
+    (*image == *curve && same(*a, t0) && same(*b, t1)) || (*image == curve.reversed() && same(*a, -t1) && same(*b, -t0))
+}
+
 #[test]
-fn a_rim_whose_curve_on_the_cylinder_is_a_sinusoid_comes_into_the_flat_as_its_fit() {
+fn a_rim_whose_curve_on_the_cylinder_is_a_sinusoid_comes_into_the_flat_as_its_fit_and_keeps_itself_as_its_image() {
     // A cylinder about z ended by the slanted side of a wedge, the plane x + z = 10: its upper rim is an ellipse, a
     // sinusoid on the cylinder, and so a sinusoid in the flat, which no kind of curve of a sketch holds.
     let mut part = Part::new(Arc::new(Collect::default()));
@@ -1470,48 +1478,76 @@ fn a_rim_whose_curve_on_the_cylinder_is_a_sinusoid_comes_into_the_flat_as_its_fi
     let mantle = Reference::new(state, mantle).expect("the mantle exists");
     let origin = middle_of(&part, at, &mantle, 0);
     let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &[]).expect("lies flat");
-    // The rim is a fixed curve of the boundary, fitted, whose image runs along the rim within the fit.
+    // The rim is a fixed curve of the boundary, fitted, that keeps the rim: its image is the ellipse of the rim, the
+    // image of its curve in the flat, the general case, runs along the rim within the fit.
     let state = part.state_after(sketch).expect("computed");
     let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let placement = entry.faces().expect("on Faces");
     let edge = state.world().edge(rim);
-    let mut fitted = 0;
-    for (e, entity) in entry.sketch.entities() {
-        let EntityGeometry::FixedCurve(_) = entity.geometry else {
-            continue;
-        };
-        let curve = entry.sketch.entity_curve(e).expect("a curve").expect("not degenerate");
-        for (image, t0, t1) in entry
-            .place()
-            .curve_in_space(&curve.curve, curve.t0, curve.t1)
-            .expect("an image")
-        {
-            for k in 0..=8 {
-                let p = image.eval(t0 + (t1 - t0) * f64::from(k) / 8.0);
-                let (r0, r1) = (edge.t0(), edge.t1());
-                let start = (0..32)
-                    .map(|j| r0 + (r1 - r0) * f64::from(j) / 32.0)
-                    .min_by(|a, b| edge.curve().eval(*a).dist(p).total_cmp(&edge.curve().eval(*b).dist(p)))
-                    .expect("samples");
-                let foot = edge.curve().foot_near(p, r0, r1, start);
-                assert!(
-                    p.dist(foot.at) < LINEAR_RESOLUTION,
-                    "{p:?} off the rim by {}",
-                    p.dist(foot.at)
-                );
-            }
+    let fixed: Vec<_> = entry
+        .sketch
+        .entities()
+        .filter(|(_, e)| matches!(e.geometry, EntityGeometry::FixedCurve(_)))
+        .collect();
+    assert_eq!(fixed.len(), 1, "the rim comes in as one fixed curve");
+    let (e, entity) = fixed[0];
+    let curve = entry.sketch.entity_curve(e).expect("a curve").expect("not degenerate");
+    let kept = entity.geometry.curve_on_faces().expect("the rim keeps its Edge");
+    let image = entry
+        .place()
+        .curve_in_space(&curve.curve, Some(kept), curve.t0, curve.t1)
+        .expect("an image");
+    assert_eq!(image.len(), 1);
+    assert!(matches!(image[0].0, Curve::Ellipse(_)));
+    assert!(
+        is_curve_over(&image[0], edge.curve(), (edge.t0(), edge.t1())),
+        "{image:?}"
+    );
+    let general = placement
+        .curve_image(&curve.curve, None, curve.t0, curve.t1)
+        .expect("an image");
+    for piece in &general {
+        for k in 0..=8 {
+            let p = piece.curve.eval(piece.t0 + (piece.t1 - piece.t0) * f64::from(k) / 8.0);
+            let (r0, r1) = (edge.t0(), edge.t1());
+            let start = (0..32)
+                .map(|j| r0 + (r1 - r0) * f64::from(j) / 32.0)
+                .min_by(|a, b| edge.curve().eval(*a).dist(p).total_cmp(&edge.curve().eval(*b).dist(p)))
+                .expect("samples");
+            let foot = edge.curve().foot_near(p, r0, r1, start);
+            assert!(p.dist(foot.at) < CARRIED, "{p:?} off the rim by {}", p.dist(foot.at));
         }
-        fitted += 1;
     }
-    assert!(fitted >= 1, "the rim comes in as a fixed curve");
+    // Where the Curve kept does not lie under the curve on these Faces, the curve is one of the flat like any other: a
+    // Face of another name, and a Curve whose middle lies elsewhere in the flat.
+    let elsewhere = [
+        pm_sketch::CurveOnFaces {
+            face: Name::numbered(None, Token::Face, 1),
+            ..kept.clone()
+        },
+        pm_sketch::CurveOnFaces {
+            pcurve_map: (
+                kept.pcurve_map.0,
+                kept.pcurve_map.1 + kept.pcurve_map.0 * (curve.t1 - curve.t0) / 4.0,
+            ),
+            ..kept.clone()
+        },
+    ];
+    for other in &elsewhere {
+        let flat = placement
+            .curve_image(&curve.curve, Some(other), curve.t0, curve.t1)
+            .expect("an image");
+        assert_eq!(flat, general);
+    }
     assert_eq!(entry.regions_on_faces().expect("on Faces").regions().len(), 1);
 }
 
 /// The radius of the dome of [`dome`].
-const DOME_RADIUS: f64 = 10.0;
+pub(crate) const DOME_RADIUS: f64 = 10.0;
 
 /// A dome: a quarter disc of radius [`DOME_RADIUS`] on Top revolved about its side on the y axis, a hemisphere whose
 /// pole lies on the axis: the part, the index of the revolve and the Face on the sphere.
-fn dome() -> (Part, usize, Reference) {
+pub(crate) fn dome() -> (Part, usize, Reference) {
     let mut part = Part::new(Arc::new(Collect::default()));
     let corners = [
         Vec2::ZERO,
@@ -1717,7 +1753,7 @@ fn a_dimensioned_segment_with_its_ends_on_the_rim_of_a_strained_face_holds_its_l
     let line = Curve::Line(Line::new(a, (b - a).normalized().expect("a direction")));
     let pieces = entry
         .place()
-        .curve_in_space(&line, 0.0, (b - a).length())
+        .curve_in_space(&line, None, 0.0, (b - a).length())
         .expect("the image");
     let on_face: f64 = pieces.iter().map(|(c, t0, t1)| length(c, *t0, *t1)).sum();
     assert!((on_face - LENGTH).abs() < 1e-4, "{on_face}");

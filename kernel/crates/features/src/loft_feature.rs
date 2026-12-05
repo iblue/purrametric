@@ -613,7 +613,7 @@ impl LoftFeature {
             for path in paths {
                 let references: Vec<usize> = path.entities.iter().map(reference_of).collect();
                 let sheet = SheetGuide {
-                    chain: place.path_in_space(&path)?.chain,
+                    chain: place.path_in_space(&path, entry)?.chain,
                     tol: LINEAR_RESOLUTION,
                 };
                 guides.push(first_of(&references, sheet, names(&references)));

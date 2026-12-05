@@ -62,6 +62,7 @@ impl Sketch {
     ///         t0: 0.0,
     ///         t1: std::f64::consts::TAU,
     ///         ends: None,
+    ///         on_faces: None,
     ///     }),
     /// );
     /// let edits = [

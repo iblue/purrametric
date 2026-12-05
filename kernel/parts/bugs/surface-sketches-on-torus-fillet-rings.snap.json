@@ -267,28 +267,28 @@
       "feature": "SurfaceSketch 1",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 1623120,
-        "Fits": 6,
-        "LeafCopies": 4,
-        "NewtonSolves": 110973,
-        "NewtonSteps": 117042,
-        "Projections": 120771,
-        "RootSteps": 53160,
-        "SurfaceEvaluations": 35827
+        "CurveEvaluations": 1462153,
+        "Fits": 2,
+        "LeafCopies": 2,
+        "NewtonSolves": 102408,
+        "NewtonSteps": 116475,
+        "Projections": 110565,
+        "RootSteps": 52968,
+        "SurfaceEvaluations": 33589
       }
     },
     {
       "feature": "SurfaceSketch 2",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 309385,
-        "Fits": 4,
-        "LeafCopies": 3,
-        "NewtonSolves": 27307,
-        "NewtonSteps": 5283,
-        "Projections": 30632,
-        "RootSteps": 128,
-        "SurfaceEvaluations": 27869
+        "CurveEvaluations": 203865,
+        "Fits": 2,
+        "LeafCopies": 2,
+        "NewtonSolves": 21793,
+        "NewtonSteps": 3907,
+        "Projections": 24414,
+        "RootSteps": 32,
+        "SurfaceEvaluations": 26801
       }
     }
   ]

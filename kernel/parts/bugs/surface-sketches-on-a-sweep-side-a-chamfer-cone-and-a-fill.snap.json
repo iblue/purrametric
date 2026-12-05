@@ -267,14 +267,14 @@
       "feature": "SurfaceSketch 1",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 58987,
+        "CurveEvaluations": 27598,
         "Fits": 1,
         "LeafCopies": 2,
-        "NewtonSolves": 4036,
-        "NewtonSteps": 1516,
-        "Projections": 5437,
-        "RootSteps": 476,
-        "SurfaceEvaluations": 13656
+        "NewtonSolves": 2334,
+        "NewtonSteps": 177,
+        "Projections": 3485,
+        "RootSteps": 4,
+        "SurfaceEvaluations": 6433
       }
     },
     {
@@ -291,14 +291,14 @@
       "feature": "SurfaceSketch 3",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 122105,
-        "Fits": 8,
+        "CurveEvaluations": 80585,
+        "Fits": 4,
         "LeafCopies": 2,
-        "NewtonSolves": 11646,
-        "NewtonSteps": 732,
-        "Projections": 14204,
-        "RootSteps": 36,
-        "SurfaceEvaluations": 211966
+        "NewtonSolves": 9604,
+        "NewtonSteps": 631,
+        "Projections": 11758,
+        "RootSteps": 18,
+        "SurfaceEvaluations": 211413
       }
     }
   ]

@@ -631,8 +631,9 @@ fn entity_comb(sketch: &Sketch, place: SketchPlace<'_>, entity: EntityId, densit
     let Ok(Some(curve)) = sketch.entity_curve(entity) else {
         return Vec::new();
     };
+    let on_faces = sketch.entity(entity).geometry.curve_on_faces();
     place
-        .curve_in_space(&curve.curve, curve.t0, curve.t1)
+        .curve_in_space(&curve.curve, on_faces, curve.t0, curve.t1)
         .unwrap_or_default()
         .into_iter()
         .flat_map(|(piece, t0, t1)| piece.comb(t0, t1, density))

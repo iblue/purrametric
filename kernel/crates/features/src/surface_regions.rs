@@ -6,9 +6,13 @@
 //! 1. **Pieces.** The edges of the arrangement of the sketch's curves ([`Sketch::arrangement`]: cut at every meeting,
 //!    also with copies on other turns and with the boundary; pieces lying on each other one edge; no edge removed as a
 //!    bridge, since a ring around a band runs from a point to its copy, a bridge in the flat) are cut into their pieces
-//!    on the Faces ([`SurfacePlacement::flat_pieces`]). A closed curve without nodes has no start: where it is cut, its
+//!    on the Faces ([`SurfacePlacement::pieces`]). A closed curve without nodes has no start: where it is cut, its
 //!    pieces lie between its cuts, one of them across the start of its parameter. The entities of the boundary are
-//!    curves of the sketch like any other: they lie on the lanes that join nothing.
+//!    curves of the sketch like any other: they lie on the lanes that join nothing. A fixed curve converted from a
+//!    Curve on the Faces (an Edge, the image of a curve of another Surface Sketch, and the boundary, which the Edges
+//!    of the Faces are) is that Curve, on the lane of the Edge it lies on, ending on the lanes its ends cross: it
+//!    covers the Edge it was converted from, and a new Edge of it is the Curve of the curve in the parameter plane it
+//!    was converted from, as the image it was converted from is.
 //! 2. **Vertices.** Every end of a piece is a point on the Faces: where it crosses an Edge, the point of the Edge at
 //!    the parameter the pieces decided once ([`pm_geometric_algorithms::FlatCrossing`]); elsewhere its image. The ends
 //!    are grouped by their position on the Faces ([`PointGroups`]), linked where the arrangement made them one point
@@ -343,32 +347,39 @@ impl SurfaceRegions {
 }
 
 /// The edges of the arrangement of the solved Surface Sketch `sketch` cut into their pieces on the Faces of
-/// `placement` (step 1 of the module doc), each with the index of its edge in the arrangement, in the order of the
-/// edges and along each. A closed curve without nodes that is cut is taken over one period from the end of its first
-/// piece, so that its pieces lie between its cuts.
+/// `placement` (step 1 of the module doc, [`SurfacePlacement::pieces`]: a fixed curve converted from a Curve on the
+/// Faces is that Curve), each with the index of its edge in the arrangement, in the order of the edges and along each.
+/// A closed curve without nodes that is cut is taken over one period from the end of its first piece, so that its
+/// pieces lie between its cuts.
 ///
 /// # Errors
-/// [`FeatureError::Sketch`] with the error of the arrangement; that of [`SurfacePlacement::flat_pieces`].
+/// [`FeatureError::Sketch`] with the error of the arrangement; that of [`SurfacePlacement::pieces`].
 ///
 /// # Cost
-/// The arrangement; per edge of it its pieces.
+/// The arrangement; per curve of it a lookup of its entity; per edge its pieces.
 fn pieces_on_faces(
     placement: &SurfacePlacement,
     sketch: &Sketch,
 ) -> Result<(Arrangement, Vec<(usize, FlatPiece)>), FeatureError> {
     let arrangement = sketch.arrangement().map_err(FeatureError::Sketch)?;
+    let kept: Vec<_> = arrangement
+        .curves
+        .iter()
+        .map(|named| sketch.curve_on_faces(&named.name))
+        .collect();
     let mut pieces: Vec<(usize, FlatPiece)> = Vec::new();
     for (e, edge) in arrangement.edges.iter().enumerate() {
         let curve = &arrangement.curves[edge.curve].curve.curve;
-        let mut found = placement.flat_pieces(curve, edge.t0, edge.t1)?;
+        let on_faces = kept[edge.curve];
+        let mut found = placement.pieces(curve, on_faces, edge.t0, edge.t1)?;
         let closed = edge.from.is_none() && edge.to.is_none();
         if closed && found.len() > 1 {
             // The range is one period of the curve; taken again from the end of its first piece, the curve is cut
             // there and nowhere else it was not cut before.
-            let start = found[0].range.1;
-            found = placement.flat_pieces(curve, start, start + (edge.t1 - edge.t0))?;
+            let start = found[0].flat.range.1;
+            found = placement.pieces(curve, on_faces, start, start + (edge.t1 - edge.t0))?;
         }
-        pieces.extend(found.into_iter().map(|p| (e, p)));
+        pieces.extend(found.into_iter().map(|p| (e, p.flat)));
     }
     Ok((arrangement, pieces))
 }

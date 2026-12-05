@@ -3,13 +3,16 @@
 //! changed between the sketch and the feature.
 
 use pm_geometric_algorithms::Turns;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{Curve, CurveEval};
 use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
-use pm_numerics::Vec2;
-use pm_sketch::SurfacePlace;
+use pm_numerics::{Vec2, Vec3};
+use pm_sketch::{DerivationKind, Derived, SketchEdit, SurfacePlace};
 use pm_topology::BodyKind;
 
+use crate::prelude::*;
 use crate::surface_sketch_tests::{
-    cylinder, line_edits, line_edits_after, middle_of, sketch_on_cylinder, slot, surface_sketch,
+    CARRIED, cylinder, line_edits, line_edits_after, middle_of, sketch_on_cylinder, slot, surface_sketch,
 };
 use crate::tests::{circle, created, face_reference, sketch_on};
 use crate::{
@@ -21,7 +24,7 @@ use crate::{
 const RING: f64 = 0.5;
 
 /// Inserts a Split Line of the sketch at `sketch` at the marker and regenerates it: its index, or the error.
-fn split_line(part: &mut Part, sketch: usize) -> Result<usize, FeatureError> {
+pub(crate) fn split_line(part: &mut Part, sketch: usize) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::SplitLine);
     let reference = Reference::restore(EntityKind::Sketch, part.features()[sketch].name().clone());
     let at = part.insert(Feature::SplitLine(SplitLineFeature::new(name, reference)));
@@ -260,4 +263,107 @@ fn a_sketch_on_faces_split_since_lays_them_again_and_splits_their_pieces() {
         matches!(error, FeatureError::Parameter(ParameterError::NothingSplit { .. })),
         "{error:?}"
     );
+}
+
+/// How near a point lies to a curve it lies on exactly, the same Curve evaluated at the same place: the rounding of a
+/// projection onto it.
+const ROUNDING: f64 = 1e-9;
+
+/// The image of the entity `entity` of the sketch at `sketch` in the state after `at`, in space: with the Curve on the
+/// Faces it was converted from where `kept`, and as the image of its curve in the flat otherwise.
+fn image_of(part: &Part, at: usize, sketch: usize, entity: &Name, kept: bool) -> Vec<(Curve, f64, f64)> {
+    let state = part.state_after(at).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let curve = entry.sketch.named_curve(entity).expect("solved").expect("a curve");
+    let on_faces = match kept {
+        true => entry.sketch.curve_on_faces(entity),
+        false => None,
+    };
+    entry
+        .place()
+        .curve_in_space(&curve.curve, on_faces, curve.t0, curve.t1)
+        .expect("an image")
+}
+
+/// The points of `pieces` at nine places along each.
+fn samples(pieces: &[(Curve, f64, f64)]) -> Vec<Vec3> {
+    pieces
+        .iter()
+        .flat_map(|(c, a, b)| (0..=8).map(move |k| c.eval(a + (b - a) * f64::from(k) / 8.0)))
+        .collect()
+}
+
+/// How far the point `p` lies from the nearest of the curves `pieces`.
+fn off(p: Vec3, pieces: &[(Curve, f64, f64)]) -> f64 {
+    pieces
+        .iter()
+        .map(|(c, a, b)| c.project(p, *a, *b).1)
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn a_curve_converted_from_another_surface_sketch_splits_the_faces_exactly_along_its_image() {
+    // A circle on the dome, which lies flat strained, and a second sketch on the dome that converts it: the Split Line
+    // of the second splits the dome along the image of the circle in the first, where the curve of the second in its
+    // flat lies on that image only within the fits.
+    let (mut part, at, dome) = crate::surface_sketch_tests::dome();
+    let origin = middle_of(&part, at, &dome, 0);
+    let (first, names) = surface_sketch(&mut part, vec![dome.clone()], origin, &circle(0.0, 0.0, 3.0)).expect("flat");
+    let circle_name = names[1][0].clone();
+    let source = Reference::new(part.state_after(first).expect("computed"), circle_name.clone()).expect("the circle");
+    let convert = SketchEdit::AddDerivation {
+        kind: DerivationKind::Convert,
+        sources: vec![source],
+        construction: false,
+        derived: Derived::default(),
+    };
+    let (second, _) = surface_sketch(&mut part, vec![dome], origin, &[convert]).expect("converts");
+    let solved = crate::tests::solved_sketch(&part, second);
+    let (derivation, _) = solved
+        .derivations()
+        .find(|(_, d)| d.kind == DerivationKind::Convert)
+        .expect("the conversion");
+    let converted = solved
+        .entities()
+        .find(|(_, e)| e.derivation == Some(derivation))
+        .map(|(_, e)| e.name.clone())
+        .expect("the converted circle, in one piece on the dome");
+    let circle_image = image_of(&part, second, first, &circle_name, true);
+    // The converted curve is the image of the circle; its curve in the flat, the general case, lies on it within the
+    // accuracy of the fits.
+    for p in samples(&image_of(&part, second, second, &converted, true)) {
+        assert!(
+            off(p, &circle_image) < ROUNDING,
+            "{p:?} off by {}",
+            off(p, &circle_image)
+        );
+    }
+    for p in samples(&image_of(&part, second, second, &converted, false)) {
+        assert!(
+            off(p, &circle_image) < CARRIED,
+            "{p:?} off by {}",
+            off(p, &circle_image)
+        );
+    }
+    let split = split_line(&mut part, second).expect("splits");
+    let world = part.state_after(split).expect("computed").world();
+    let split_name = part.features()[split].name();
+    let edges: Vec<(Curve, f64, f64)> = world
+        .edges()
+        .iter()
+        .filter(|(_, edge)| {
+            edge.name().is_some_and(
+                |name| matches!(name.stem().body(), NameBody::Created { creator, .. } if creator == split_name),
+            )
+        })
+        .map(|(_, edge)| (edge.curve().clone(), edge.t0(), edge.t1()))
+        .collect();
+    assert!(!edges.is_empty(), "the converted circle splits the dome");
+    for p in samples(&edges) {
+        assert!(
+            off(p, &circle_image) < ROUNDING,
+            "{p:?} off by {}",
+            off(p, &circle_image)
+        );
+    }
 }

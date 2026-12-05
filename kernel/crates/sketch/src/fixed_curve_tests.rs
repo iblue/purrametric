@@ -44,6 +44,7 @@ fn closed(s: &mut Sketch, curve: Curve) -> EntityId {
             t0,
             t1,
             ends: None,
+            on_faces: None,
         }),
     )
 }
@@ -114,6 +115,7 @@ fn beyond_the_end_of_an_open_fixed_curve_a_point_is_held_on_its_tangent() {
             t0,
             t1,
             ends: None,
+            on_faces: None,
         }),
     );
     on(&mut s, p, c);
@@ -132,6 +134,7 @@ fn a_fixed_curve_is_added_by_no_edit() {
             t0,
             t1,
             ends: None,
+            on_faces: None,
         }),
         construction: false,
     };
@@ -162,6 +165,7 @@ fn quarter() -> SketchEdit {
             t0: 0.0,
             t1: std::f64::consts::FRAC_PI_2,
             ends: Some([start, end]),
+            on_faces: None,
         }),
     );
     SketchEdit::AddDerivation {

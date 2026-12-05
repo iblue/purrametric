@@ -35,7 +35,7 @@ use pm_protocol::sketch::{
     UnwrapStageView,
 };
 use pm_sketch::{
-    ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation,
+    ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, CurveOnFaces, Derivation,
     DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve,
     EntityGeometry, EntityId, FILLET_CREATES, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
     InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
@@ -1973,7 +1973,8 @@ pub fn sketch_display(
             .iter()
             .filter_map(|piece| {
                 // A piece lies on the Faces of a Surface Sketch as a whole or not at all: the boundary cuts it.
-                let polyline = placed_polyline(place, &piece.curve, piece.t0, piece.t1, quality)?;
+                let on_faces = sketch.entity(piece.entity).geometry.curve_on_faces();
+                let polyline = placed_polyline(place, (&piece.curve, on_faces), piece.t0, piece.t1, quality)?;
                 Some(SketchPieceView {
                     name: names.id(&piece.name),
                     entity: names.id(&sketch.entity(piece.entity).name),
@@ -2001,10 +2002,11 @@ fn placed_entity_polylines(
             .map(|polyline| polyline.into_iter().map(|p| frame.global(p)).collect())
             .collect();
     }
+    let on_faces = sketch.entity(id).geometry.curve_on_faces();
     match sketch.entity_curves(id) {
         Ok(curves) if !curves.is_empty() => curves
             .iter()
-            .filter_map(|n| placed_polyline(place, &n.curve.curve, n.curve.t0, n.curve.t1, quality))
+            .filter_map(|n| placed_polyline(place, (&n.curve.curve, on_faces), n.curve.t0, n.curve.t1, quality))
             .collect(),
         Ok(_) | Err(_) => {
             let points = sketch.entity(id).geometry.points();
@@ -2016,11 +2018,18 @@ fn placed_entity_polylines(
     }
 }
 
-/// The curve `curve` of a sketch over [t0, t1] in world coordinates as one polyline at `quality`, carried by the place
-/// `place` of its sketch ([`SketchPlace::curve_in_space`]): on Faces the pieces of its image joined in their order;
-/// none where nothing of it lies on the Faces or its image cannot be formed.
-fn placed_polyline(place: SketchPlace<'_>, curve: &Curve, t0: f64, t1: f64, quality: MeshQuality) -> Option<Vec<Vec3>> {
-    let pieces = place.curve_in_space(curve, t0, t1).ok()?;
+/// The curve `curve` of a sketch over [t0, t1], with the Curve on the Faces it was converted from, in world
+/// coordinates as one polyline at `quality`, carried by the place `place` of its sketch
+/// ([`SketchPlace::curve_in_space`]): on Faces the pieces of its image joined in their order; none where nothing of it
+/// lies on the Faces or its image cannot be formed.
+fn placed_polyline(
+    place: SketchPlace<'_>,
+    (curve, on_faces): (&Curve, Option<&CurveOnFaces>),
+    t0: f64,
+    t1: f64,
+    quality: MeshQuality,
+) -> Option<Vec<Vec3>> {
+    let pieces = place.curve_in_space(curve, on_faces, t0, t1).ok()?;
     let mut polyline: Vec<Vec3> = Vec::new();
     for (piece, a, b) in pieces {
         let sampled = piece.polyline(a, b, quality.chord(), Some(quality.angle()));

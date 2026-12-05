@@ -260,7 +260,8 @@ impl Sketch {
     }
 
     /// The geometry of the copy `copy` of an entity: the kind of the original on the copies of its points on the turn,
-    /// a circle with its radius, a fixed curve with its curve moved by Rᵗᵘʳⁿ; made where they do not exist yet.
+    /// a circle with its radius, a fixed curve with its curve moved by Rᵗᵘʳⁿ and the Curve on the Faces it keeps, which
+    /// is the image of the copy as of its original; made where they do not exist yet.
     ///
     /// # Errors
     /// [`SketchError::NoOtherTurn`] if the sketch does not go around; [`SketchError::WrongEntityKind`] for a text or a
@@ -284,6 +285,7 @@ impl Sketch {
                 t0: f.t0,
                 t1: f.t1,
                 ends: f.ends,
+                on_faces: f.on_faces.clone(),
             }),
             EntityGeometry::Point(_)
             | EntityGeometry::Line(_)

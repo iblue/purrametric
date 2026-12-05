@@ -5,6 +5,7 @@
 use std::f64::consts::PI;
 
 use pm_analysis::prelude::*;
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, Frame, JointKind, SurfaceEval};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
@@ -17,7 +18,8 @@ use pm_sketch::{
 use crate::loft_tests::above_top;
 use crate::prelude::*;
 use crate::surface_sketch_tests::{
-    CARRIED, HEIGHT, RADIUS, cylinder, from_axis, length, line_edits, middle_of, rounded_block, surface_sketch,
+    CARRIED, HEIGHT, RADIUS, cylinder, from_axis, is_curve_over, length, line_edits, middle_of, rounded_block,
+    surface_sketch,
 };
 use crate::tests::{circle, face_reference, near, sketch_on, solved_sketch};
 use crate::tool::{ProfileResult, ToolOperation};
@@ -324,7 +326,7 @@ fn a_path_across_edges_is_the_chain_of_its_images_joined_where_they_cross() {
         panic!("the line")
     };
     let path = entry.sketch.path(&[line]).expect("a path");
-    let image = entry.place().path_in_space(&path).expect("on the Faces");
+    let image = entry.place().path_in_space(&path, &entry.sketch).expect("on the Faces");
     assert_eq!(image.chain.pieces().len(), 3);
     assert!(!image.chain.is_closed());
     assert!(image.entities.iter().all(|entity| *entity == names[2][0]));
@@ -345,7 +347,10 @@ fn a_path_across_edges_is_the_chain_of_its_images_joined_where_they_cross() {
     };
     assert_eq!(image.directions[1], Some(round.frame().z()));
     // Run backwards, the same pieces in the opposite order and direction.
-    let back = entry.place().path_in_space(&path.reversed()).expect("on the Faces");
+    let back = entry
+        .place()
+        .path_in_space(&path.reversed(), &entry.sketch)
+        .expect("on the Faces");
     assert!(back.corners[0].coincides(end, CARRIED) && back.corners[3].coincides(start, CARRIED));
     assert!(back.chain.pieces().iter().all(|piece| piece.reversed));
 }
@@ -789,6 +794,249 @@ fn convert_into_a_surface_sketch_refuses_a_curve_that_leaves_the_faces_of_its_ow
     let error = surface_sketch(&mut part, vec![mantle], origin, &edits).expect_err("leaves the mantle");
     assert!(
         matches!(&error, FeatureError::Sketch(SketchError::LeavesFaces(name)) if *name == names[2][0]),
+        "{error:?}"
+    );
+}
+
+/// The radius of the sphere of [`ogive`].
+const OGIVE_RADIUS: f64 = 10.0;
+/// The radius of the tube of the torus of [`ogive`], within [`OGIVE_RADIUS`] so that the torus bends more than the
+/// sphere.
+const OGIVE_TUBE: f64 = 8.0;
+/// The angle of the profile of [`ogive`] from the equator up to the circle where the sphere passes into the torus, in
+/// degrees.
+const OGIVE_JOIN: f64 = 30.0;
+/// The angle of the profile of [`ogive`] about the centre of the tube up to its top, in degrees.
+const OGIVE_TOP: f64 = 50.0;
+/// The angle [`ogive`] revolves its profile by: narrow, so that the two Faces lie flat with little strain and quickly.
+const OGIVE_TURN: f64 = PI / 12.0;
+
+/// A part of double curvature in two Faces: on Top, the arc of a circle of radius [`OGIVE_RADIUS`] about the origin
+/// from the x axis up to [`OGIVE_JOIN`], going on tangentially into the arc of radius [`OGIVE_TUBE`] about the centre
+/// on the same radius up to [`OGIVE_TOP`] about that centre, closed by lines to the y axis and back along it, revolved
+/// by [`OGIVE_TURN`] about the y axis. A zone of a sphere and a zone of a torus, joined smoothly along an arc of a
+/// circle: the part, the index of the revolution, the two curved Faces (the sphere first) and the Edge between them.
+fn ogive() -> (Part, usize, [Reference; 2], Reference) {
+    let polar = |center: Vec2, radius: f64, degrees: f64| {
+        let (sin, cos) = pm_numerics::sin_cos(degrees * PI / 180.0);
+        center + Vec2::new(radius * cos, radius * sin)
+    };
+    let tube = polar(Vec2::ZERO, OGIVE_RADIUS - OGIVE_TUBE, OGIVE_JOIN);
+    let top = polar(tube, OGIVE_TUBE, OGIVE_TOP);
+    let corners = [
+        Vec2::ZERO,
+        Vec2::new(OGIVE_RADIUS, 0.0),
+        polar(Vec2::ZERO, OGIVE_RADIUS, OGIVE_JOIN / 2.0),
+        polar(Vec2::ZERO, OGIVE_RADIUS, OGIVE_JOIN),
+        tube,
+        polar(tube, OGIVE_TUBE, (OGIVE_JOIN + OGIVE_TOP) / 2.0),
+        top,
+        Vec2::new(0.0, top.y),
+    ];
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|c| SketchEdit::AddPoint {
+            position: c.with_z(0.0),
+        })
+        .collect();
+    let line = |start, end| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(pm_sketch::LineEntity {
+            start: crate::tests::created(start),
+            end: crate::tests::created(end),
+        }),
+        construction: false,
+    };
+    let arc = |center, start, mid, end| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(pm_sketch::ArcEntity {
+            center: crate::tests::created(center),
+            start: crate::tests::created(start),
+            mid: crate::tests::created(mid),
+            end: crate::tests::created(end),
+        }),
+        construction: false,
+    };
+    edits.extend([line(0, 1), arc(0, 1, 2, 3), arc(4, 3, 5, 6), line(6, 7), line(7, 0)]);
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 3);
+    let axis = reference_to(&part, profile, &axis);
+    let name = part.new_feature_name(Token::Revolve);
+    let at = part.insert(Feature::Revolve(crate::RevolveFeature::new(
+        name,
+        vec![crate::tests::region_reference(&part, profile, 0)],
+        axis,
+        crate::RevolveExtent::OneSide(OGIVE_TURN),
+        false,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    )));
+    part.regenerate(at).expect("revolves");
+    let state = part.state_after(at).expect("computed");
+    let face_on = |sphere: bool| {
+        state
+            .world()
+            .faces()
+            .iter()
+            .find(|(_, f)| match f.surface() {
+                pm_geometry::Surface::Sphere(_) => sphere,
+                pm_geometry::Surface::Torus(_) => !sphere,
+                _ => false,
+            })
+            .map(|(id, _)| id)
+            .expect("a Face on the sphere and one on the torus")
+    };
+    let (sphere, torus) = (face_on(true), face_on(false));
+    let join = state
+        .world()
+        .face(sphere)
+        .lanes()
+        .find(|lane| lane.partner().is_some_and(|other| other.face().id() == torus))
+        .map(|lane| lane.edge())
+        .expect("the sphere and the torus share an Edge");
+    let reference = |name: &Name| Reference::new(state, name.clone()).expect("in the state");
+    let faces = [sphere, torus].map(|f| reference(state.world().face(f).name()));
+    let join = reference(join.name().expect("named"));
+    (part, at, faces, join)
+}
+
+/// The Edge of `reference` in the state after `at`.
+fn edge_in(part: &Part, at: usize, reference: &Reference) -> pm_topology::EdgeId {
+    match part.state_after(at).expect("computed").locate(reference.name()) {
+        Some(Located::Edge(edge)) => edge,
+        other => panic!("an Edge, found {other:?}"),
+    }
+}
+
+#[test]
+fn an_edge_converted_between_two_strained_faces_is_its_own_image_and_lies_on_its_edge() {
+    let (mut part, at, faces, join) = ogive();
+    let origin = middle_of(&part, at, &faces[0], 0);
+    let edits = [derivation(DerivationKind::Convert, vec![join.clone()])];
+    let (sketch, _) = surface_sketch(&mut part, faces.to_vec(), origin, &edits).expect("converts");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    assert!(
+        entry.faces().expect("on Faces").flattening().largest_change().is_some(),
+        "the sphere and the torus lie flat strained"
+    );
+    let edge = state.world().edge(edge_in(&part, sketch, &join));
+    // The Edge comes into the flat as a fixed curve, fitted, that keeps the Edge: its image is the Curve of the Edge
+    // over its range.
+    let (entities, _) = yielded(&part, sketch);
+    assert_eq!(entities.len(), 1, "{entities:?}");
+    let (name, geometry, curve) = &entities[0];
+    let kept = geometry.curve_on_faces().expect("the fixed curve keeps the Edge");
+    assert_eq!(kept.edge.as_ref(), Some(join.name()));
+    let image = entry
+        .place()
+        .whole_image(&curve.curve, Some(kept), curve.t0, curve.t1, name)
+        .expect("on the Faces");
+    assert_eq!(image.len(), 1);
+    assert!(
+        is_curve_over(&image[0], edge.curve(), (edge.t0(), edge.t1())),
+        "{:?} against the Edge",
+        image[0]
+    );
+    // The image of its curve in the flat, the general case, lies on the Edge within the accuracy of the flattening.
+    for (piece, a, b) in entry
+        .place()
+        .whole_image(&curve.curve, None, curve.t0, curve.t1, name)
+        .expect("on the Faces")
+    {
+        for k in 0..=8 {
+            let p = piece.eval(a + (b - a) * f64::from(k) / 8.0);
+            let (_, off) = edge.curve().project(p, edge.t0(), edge.t1());
+            assert!(off < CARRIED, "{p:?} off the Edge by {off}");
+        }
+    }
+    // It lies on the Edge between the two Faces: it bounds them as two regions, and splits nothing.
+    assert_eq!(entry.regions_on_faces().expect("on Faces").regions().len(), 2);
+    let error = crate::split_line_tests::split_line(&mut part, sketch).expect_err("lies on an Edge");
+    assert!(
+        matches!(
+            error,
+            FeatureError::Parameter(crate::ParameterError::NothingSplit { .. })
+        ),
+        "{error:?}"
+    );
+}
+
+/// The image in space of the curve the Convert of the sketch at `sketch` yields, in one piece: with the Curve on the
+/// Faces it keeps.
+fn converted_image(part: &Part, sketch: usize) -> (Curve, f64, f64) {
+    let solved = solved_sketch(part, sketch);
+    let (derivation, _) = solved
+        .derivations()
+        .find(|(_, d)| d.kind == DerivationKind::Convert)
+        .expect("the conversion");
+    let (e, entity) = solved
+        .entities()
+        .find(|(_, e)| e.derivation == Some(derivation))
+        .expect("the converted curve");
+    let curve = solved.entity_curve(e).expect("solved").expect("a curve");
+    let state = part.state_after(sketch).expect("computed");
+    let mut image = state
+        .sketch(part.features()[sketch].name())
+        .expect("the sketch")
+        .place()
+        .whole_image(
+            &curve.curve,
+            entity.geometry.curve_on_faces(),
+            curve.t0,
+            curve.t1,
+            &entity.name,
+        )
+        .expect("on the Faces");
+    assert_eq!(image.len(), 1, "{image:?}");
+    image.pop().expect("one piece")
+}
+
+#[test]
+fn a_converted_edge_of_a_strained_face_is_its_image_also_when_its_sketch_is_read_back_without_it() {
+    // The rim of the dome, which lies flat strained, converted on the dome: the fixed curve keeps the rim, which is its
+    // image. A file keeps the fixed curves of a sketch but not the Curves on the Faces they keep: read back so, the
+    // sketch yields them again when it regenerates.
+    let (mut part, at, dome) = crate::surface_sketch_tests::dome();
+    let state = part.state_after(at).expect("computed");
+    let Some(Located::Face(face)) = state.locate(dome.name()) else {
+        panic!("the dome")
+    };
+    let rim = state
+        .world()
+        .face(face)
+        .lanes()
+        .map(|lane| lane.edge())
+        .find(|edge| matches!(edge.curve(), Curve::Circle(_)))
+        .expect("the rim");
+    let (curve, range) = (rim.curve().clone(), (rim.t0(), rim.t1()));
+    let rim = reference_to(&part, at, rim.name().expect("named"));
+    let origin = middle_of(&part, at, &dome, 0);
+    let edits = [derivation(DerivationKind::Convert, vec![rim])];
+    let (sketch, _) = surface_sketch(&mut part, vec![dome], origin, &edits).expect("converts");
+    let before = converted_image(&part, sketch);
+    assert!(is_curve_over(&before, &curve, range), "{before:?}");
+    // The sketch as a file reads it back: without a Curve on the Faces.
+    let Feature::Sketch(feature) = &part.features()[sketch] else {
+        panic!("a sketch")
+    };
+    let mut content = feature.sketch().content();
+    for entity in &mut content.entities {
+        if let EntityGeometry::FixedCurve(fixed) = &mut entity.geometry {
+            fixed.on_faces = None;
+        }
+    }
+    let read =
+        Sketch::from_content(feature.sketch().name().clone(), *feature.sketch().frame(), content).expect("reads back");
+    let read = SketchFeature::placed(feature.header().name().clone(), feature.placement().clone(), read);
+    part.replace(sketch, Feature::Sketch(read));
+    part.regenerate(sketch).expect("regenerates");
+    assert_eq!(converted_image(&part, sketch), before);
+    // It lies on the rim, an Edge of the dome: it splits nothing.
+    let error = crate::split_line_tests::split_line(&mut part, sketch).expect_err("lies on an Edge");
+    assert!(
+        matches!(
+            error,
+            FeatureError::Parameter(crate::ParameterError::NothingSplit { .. })
+        ),
         "{error:?}"
     );
 }

@@ -10,6 +10,7 @@ use pm_numerics::Vec3;
 
 use crate::analysis::{SketchAnalysis, analyze};
 use crate::constraint::{Constraint, SketchConstraint};
+use crate::curve_on_faces::CurveOnFaces;
 use crate::derivation::{Derivation, DerivationKind, Derived};
 use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, SketchPoint, TurnCopy};
 use crate::error::SketchError;
@@ -403,6 +404,19 @@ impl Sketch {
     /// One lookup in the index.
     pub fn is_construction(&self, name: &Name) -> bool {
         matches!(self.object(name), Ok(SketchObject::Entity(e)) if self.entity(e).construction)
+    }
+
+    /// The Curve on the Faces of a Surface Sketch that the entity named `name` was converted from, which is its image
+    /// there ([`EntityGeometry::curve_on_faces`]); none for any other entity, for a stroke of a text and for a name
+    /// that denotes no entity of this sketch.
+    ///
+    /// # Cost
+    /// One lookup in the index.
+    pub fn curve_on_faces(&self, name: &Name) -> Option<&CurveOnFaces> {
+        match self.object(name) {
+            Ok(SketchObject::Entity(e)) => self.entity(e).geometry.curve_on_faces(),
+            Ok(SketchObject::Point(_) | SketchObject::Constraint(_) | SketchObject::Derivation(_)) | Err(_) => None,
+        }
     }
 
     /// The geometry of an entity with the names of its points, as the interface shows it.

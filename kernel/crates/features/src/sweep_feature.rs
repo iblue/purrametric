@@ -642,7 +642,7 @@ impl SweepFeature {
                 let path = entry.sketch.path(entities).map_err(FeatureError::Sketch)?;
                 match entry.place().to_world() {
                     Some(to_world) => (path, to_world),
-                    None => (entry.place().path_in_space(&path)?, Transform::IDENTITY),
+                    None => (entry.place().path_in_space(&path, &entry.sketch)?, Transform::IDENTITY),
                 }
             }
             _ => {
@@ -652,7 +652,7 @@ impl SweepFeature {
                 for (sketch, entities) in &by_sketch {
                     let entry = ctx.input().sketch_at(*sketch);
                     for path in entry.sketch.paths(entities).map_err(FeatureError::Sketch)? {
-                        chains.push(entry.place().path_in_space(&path)?);
+                        chains.push(entry.place().path_in_space(&path, &entry.sketch)?);
                     }
                 }
                 for &c in &curves {

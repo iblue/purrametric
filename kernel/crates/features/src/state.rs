@@ -8,7 +8,9 @@ use pm_cache::Cache;
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
 use pm_numerics::{Box3, LINEAR_RESOLUTION, Range, Transform, Vec3, equal_exact};
-use pm_sketch::{Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace};
+use pm_sketch::{
+    CurveOnFaces, Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace,
+};
 use pm_topology::{BodyId, World};
 
 use crate::error::{FeatureError, FeatureWarning};
@@ -69,22 +71,37 @@ impl<'a> SketchPlace<'a> {
 
     /// The curve `curve` of the sketch over [t0, t1] in space, in pieces with their ranges: the curve moved by the
     /// frame of a sketch in a plane or in space, one piece over the whole range; on the Faces of a Surface Sketch the
-    /// pieces of its image ([`SurfacePlacement::curve_image`]), none of what lies beyond them. The one place that puts
-    /// a curve of a sketch into space.
+    /// pieces of its image ([`SurfacePlacement::curve_image`]), none of what lies beyond them; of a fixed curve converted
+    /// from a Curve on the Faces, that Curve (`on_faces`). The one place that puts a curve of a sketch into space.
+    ///
+    /// # Parameters
+    /// - `curve`: the curve, in the coordinates of the sketch.
+    /// - `on_faces`: the Curve on the Faces the curve was converted from ([`pm_sketch::EntityGeometry::curve_on_faces`]
+    ///   of its entity), none for every other curve; only a Surface Sketch has one.
+    /// - `t0`, `t1`: the range.
+    ///
+    /// # Returns
+    /// The pieces in space in the order along the curve, each with its range.
     ///
     /// # Errors
     /// Those of [`SurfacePlacement::curve_image`].
     ///
     /// # Preconditions
-    /// t0 < t1; the curve is one of the sketch, in its coordinates.
+    /// t0 < t1; the curve is one of the sketch, in its coordinates; `on_faces` is the one of its entity.
     ///
     /// # Cost
     /// A clone of the curve through a frame; [`SurfacePlacement::curve_image`] on Faces.
-    pub fn curve_in_space(self, curve: &Curve, t0: f64, t1: f64) -> Result<Vec<RangedCurve>, FeatureError> {
+    pub fn curve_in_space(
+        self,
+        curve: &Curve,
+        on_faces: Option<&CurveOnFaces>,
+        t0: f64,
+        t1: f64,
+    ) -> Result<Vec<RangedCurve>, FeatureError> {
         match self {
             SketchPlace::Frame(frame) => Ok(vec![(curve.transformed(&frame.to_world()), t0, t1)]),
             SketchPlace::Faces(faces) => Ok(faces
-                .curve_image(curve, t0, t1)?
+                .curve_image(curve, on_faces, t0, t1)?
                 .into_iter()
                 .map(|piece| (piece.curve, piece.t0, piece.t1))
                 .collect()),
@@ -92,18 +109,19 @@ impl<'a> SketchPlace<'a> {
     }
 
     /// The box in `frame` (a transform from the world into the coordinates of the box) of the curves `curves` of the
-    /// sketch with their ranges, in space ([`SketchPlace::curve_in_space`]); none where an image cannot be formed.
+    /// sketch, each with the Curve on the Faces it was converted from and its range, in space
+    /// ([`SketchPlace::curve_in_space`]); none where an image cannot be formed.
     ///
     /// # Cost
     /// That of [`SketchPlace::curve_in_space`] and a box per piece.
     pub(crate) fn box_of_curves<'c>(
         self,
-        curves: impl IntoIterator<Item = (&'c Curve, f64, f64)>,
+        curves: impl IntoIterator<Item = (&'c Curve, Option<&'c CurveOnFaces>, f64, f64)>,
         frame: &Transform,
     ) -> Option<Box3> {
         let mut found = Box3::empty();
-        for (curve, t0, t1) in curves {
-            for (piece, a, b) in self.curve_in_space(curve, t0, t1).ok()? {
+        for (curve, on_faces, t0, t1) in curves {
+            for (piece, a, b) in self.curve_in_space(curve, on_faces, t0, t1).ok()? {
                 found = found.union(&piece.transformed(frame).bounding_box(a, b));
             }
         }
@@ -124,12 +142,19 @@ impl<'a> SketchPlace<'a> {
     ///
     /// # Cost
     /// That of [`SketchPlace::curve_in_space`].
-    pub fn whole_image(self, curve: &Curve, t0: f64, t1: f64, name: &Name) -> Result<Vec<RangedCurve>, FeatureError> {
+    pub fn whole_image(
+        self,
+        curve: &Curve,
+        on_faces: Option<&CurveOnFaces>,
+        t0: f64,
+        t1: f64,
+        name: &Name,
+    ) -> Result<Vec<RangedCurve>, FeatureError> {
         let faces = match self {
             SketchPlace::Frame(frame) => return Ok(vec![(curve.transformed(&frame.to_world()), t0, t1)]),
             SketchPlace::Faces(faces) => faces,
         };
-        let pieces = faces.curve_image(curve, t0, t1)?;
+        let pieces = faces.curve_image(curve, on_faces, t0, t1)?;
         if !Range::new(t0, t1).covered_by(pieces.iter().map(|p| p.range)) {
             return Err(FeatureError::Sketch(SketchError::LeavesFaces(name.clone())));
         }
@@ -151,38 +176,41 @@ impl<'a> SketchPlace<'a> {
     pub fn whole_curve_in_space(
         self,
         curve: &Curve,
+        on_faces: Option<&CurveOnFaces>,
         t0: f64,
         t1: f64,
         name: &Name,
     ) -> Result<Option<RangedCurve>, FeatureError> {
-        let mut pieces = self.whole_image(curve, t0, t1, name)?;
+        let mut pieces = self.whole_image(curve, on_faces, t0, t1, name)?;
         Ok(match pieces.len() {
             1 => pieces.pop(),
             _ => None,
         })
     }
 
-    /// The path `path` of the sketch in space, for a sweep and the guide of a loft: moved by the frame of a sketch in a
-    /// plane or in space; on the Faces of a Surface Sketch the image of each of its pieces taken whole
-    /// ([`SketchPlace::whole_image`]) in the direction of travel, every piece of an image named after its entity, with
-    /// the axis its curve turns about ([`Curve::turning_axis`]) as its direction, and the point where it starts as a
-    /// corner (none for a closed path of one piece, as for a closed entity alone).
+    /// The path `path` of the sketch `sketch` in space, for a sweep and the guide of a loft: moved by the frame of a
+    /// sketch in a plane or in space; on the Faces of a Surface Sketch the image of each of its pieces taken whole
+    /// ([`SketchPlace::whole_image`], with the Curve on the Faces its entity was converted from) in the direction of
+    /// travel, every piece of an image named after its entity, with the axis its curve turns about
+    /// ([`Curve::turning_axis`]) as its direction, and the point where it starts as a corner (none for a closed path of
+    /// one piece, as for a closed entity alone).
     ///
     /// # Errors
     /// Those of [`SketchPlace::whole_image`], naming the entity whose image is not whole.
     ///
     /// # Preconditions
-    /// `path` is a path of the sketch, in its coordinates.
+    /// `path` is a path of `sketch`, in its coordinates; this is the place of `sketch`.
     ///
     /// # Cost
-    /// A clone of every curve through a frame; on Faces the image of every piece.
-    pub fn path_in_space(self, path: &SketchPath) -> Result<SketchPath, FeatureError> {
+    /// A clone of every curve through a frame; on Faces a lookup of every entity and the image of every piece.
+    pub fn path_in_space(self, path: &SketchPath, sketch: &Sketch) -> Result<SketchPath, FeatureError> {
         if let SketchPlace::Frame(frame) = self {
             return Ok(path.transformed(&frame.to_world()));
         }
         let (mut pieces, mut entities, mut directions) = (Vec::new(), Vec::new(), Vec::new());
         for (piece, name) in path.chain.pieces().iter().zip(&path.entities) {
-            let mut image = self.whole_image(&piece.curve, piece.t0, piece.t1, name)?;
+            let on_faces = sketch.curve_on_faces(name);
+            let mut image = self.whole_image(&piece.curve, on_faces, piece.t0, piece.t1, name)?;
             if piece.reversed {
                 image.reverse();
             }
@@ -1053,7 +1081,10 @@ impl State {
                 // The box of its curves: one, or the strokes of a text; of a point entity its points.
                 match entry.sketch.entity_curves(e) {
                     Ok(curves) if !curves.is_empty() => {
-                        let ranged = curves.iter().map(|n| (&n.curve.curve, n.curve.t0, n.curve.t1));
+                        let on_faces = entry.sketch.entity(e).geometry.curve_on_faces();
+                        let ranged = curves
+                            .iter()
+                            .map(|n| (&n.curve.curve, on_faces, n.curve.t0, n.curve.t1));
                         entry.place().box_of_curves(ranged, frame)
                     }
                     Ok(_) => {
@@ -1079,13 +1110,19 @@ impl State {
                     return Some(boxes.fold(Box3::empty(), |b, face| b.union(&face)));
                 }
                 let outer = &entry.regions[r as usize].loops[0];
-                let segments = outer.segments.iter().map(|g| (&g.curve, g.t0, g.t1));
+                let segments = outer
+                    .segments
+                    .iter()
+                    .map(|g| (&g.curve, entry.sketch.curve_on_faces(&g.entity), g.t0, g.t1));
                 entry.place().box_of_curves(segments, frame)
             }
             Located::SketchPiece(s, p) => {
                 let entry = self.sketch_at(s);
                 let piece = entry.piece(p);
-                entry.place().box_of_curves([(&piece.curve, piece.t0, piece.t1)], frame)
+                let on_faces = entry.sketch.entity(piece.entity).geometry.curve_on_faces();
+                entry
+                    .place()
+                    .box_of_curves([(&piece.curve, on_faces, piece.t0, piece.t1)], frame)
             }
             Located::EdgePiece(e, p) => {
                 let piece = self.edge_piece(e, p);
@@ -1149,16 +1186,19 @@ impl State {
                 let Some(curve) = entry.sketch.entity_curve(e).map_err(FeatureError::Sketch)? else {
                     return Ok(None);
                 };
+                let entity = entry.sketch.entity(e);
+                let on_faces = entity.geometry.curve_on_faces();
                 entry
                     .place()
-                    .whole_curve_in_space(&curve.curve, curve.t0, curve.t1, &entry.sketch.entity(e).name)
+                    .whole_curve_in_space(&curve.curve, on_faces, curve.t0, curve.t1, &entity.name)
             }
             Located::SketchPiece(s, p) => {
                 let entry = self.sketch_at(s);
                 let piece = entry.piece(p);
+                let on_faces = entry.sketch.entity(piece.entity).geometry.curve_on_faces();
                 entry
                     .place()
-                    .whole_curve_in_space(&piece.curve, piece.t0, piece.t1, &piece.name)
+                    .whole_curve_in_space(&piece.curve, on_faces, piece.t0, piece.t1, &piece.name)
             }
             Located::Edge(e) => {
                 let edge = self.world.edge(e);

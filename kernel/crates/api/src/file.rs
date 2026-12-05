@@ -1793,7 +1793,8 @@ enum GeometryFile {
         font: String,
     },
     /// Added without a new version of the format, as the spline. The curve as the sketch holds it, its range and the
-    /// points at its ends (none for a closed curve).
+    /// points at its ends (none for a closed curve). The Curve on the Faces a fixed curve of a Surface Sketch was
+    /// converted from is not kept: its derivation yields it anew with the curve when the sketch regenerates.
     FixedCurve {
         curve: CurveFile,
         t0: f64,
@@ -4886,6 +4887,7 @@ impl NameReader<'_> {
                                     Some([a, b]) => Some([r(a)?, r(b)?]),
                                     None => None,
                                 },
+                                on_faces: None,
                             })
                         }
                     },
