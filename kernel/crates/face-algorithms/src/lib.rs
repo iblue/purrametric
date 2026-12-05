@@ -51,6 +51,7 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     Continuation, Curve, CurveContinuation, DomainLimit, JointKind, Line, PCurve, PCurveEval, Plane, Surface,
+    SurfaceEval,
 };
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
@@ -677,7 +678,7 @@ pub trait FaceAlgorithmsFaceRef {
     /// [`FaceAlgorithmsFaceRef::shares_surface`] reads them.
     ///
     /// # Cost
-    /// Two passes over the lanes and the layout of the face.
+    /// A pass over the lanes and the layout of the face.
     fn extent(self) -> FaceExtent;
 
     /// [`FaceAlgorithmsFaceRef::shares_surface`] with the extents of this face and of `other` computed before.
@@ -1186,9 +1187,12 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
     }
 
     fn extent(self) -> FaceExtent {
+        let uv = self.uv_box();
         FaceExtent {
-            space: self.space_box(),
-            uv: self.uv_box(),
+            // The box in space of a face is that of its surface over its range
+            // ([`OrientedFaceRef::space_box`]): the range, the layout of the loops, is computed once.
+            space: self.surface().bounding_box(uv),
+            uv,
             tolerance: self.largest_edge_tolerance(),
         }
     }

@@ -54,13 +54,15 @@ fn search_region_over(
     hints: &Hints,
     tol: f64,
 ) -> Option<SearchRegion> {
-    let space_of = |face: FaceRef<'_>, range: Option<Box2>| match range {
-        Some(uv) => face.surface().bounding_box(uv),
-        None => face.space_box(),
-    };
-    let space = space_of(a, ranges[0])
+    // The range of each face once: it costs the layout of its loops, and its box in space is that of the surface over
+    // it ([`OrientedFaceRef::space_box`]).
+    let uv_a = ranges[0].unwrap_or_else(|| a.uv_box());
+    let uv_b = ranges[1].unwrap_or_else(|| b.uv_box());
+    let space = a
+        .surface()
+        .bounding_box(uv_a)
         .expanded(tol)
-        .intersection(&space_of(b, ranges[1]).expanded(tol));
+        .intersection(&b.surface().bounding_box(uv_b).expanded(tol));
     if space.is_empty() && hints.known.is_empty() && hints.through.is_empty() {
         return None;
     }
@@ -69,11 +71,7 @@ fn search_region_over(
     } else {
         space
     };
-    Some(SearchRegion {
-        uv_a: ranges[0].unwrap_or_else(|| a.uv_box()),
-        uv_b: ranges[1].unwrap_or_else(|| b.uv_box()),
-        space,
-    })
+    Some(SearchRegion { uv_a, uv_b, space })
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`]: the intersection of the surfaces over the region of
