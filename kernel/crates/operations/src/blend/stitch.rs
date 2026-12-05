@@ -4379,9 +4379,9 @@ fn handed_over(
 /// with cuts, each as the pieces its imprint split it into.
 ///
 /// # Cost
-/// O(1) per pair of faces with cuts that lie on surfaces without a common closed form; for the others the extent of
-/// each face once and a closed form per pair. Per cut that lies off its face a projection and a classification per
-/// piece of every other face on its surface.
+/// Per pair of faces with cuts [`FaceAlgorithmsFaceRef::shares_surface_with`], with what the extent of a face
+/// computes kept for its further pairs. Per cut that lies off its face a projection and a classification per piece of
+/// every other face on its surface.
 fn on_another_face_of_its_surface(
     world: &World,
     cuts: &[SewCut],
@@ -4404,19 +4404,15 @@ fn on_another_face_of_its_surface(
         })
         .filter(|f| strips.binary_search(f).is_err())
         .collect();
-    // Whether two faces lie on one surface: each pair compared once, and the extent of a face built once, only for a
-    // pair of equal surfaces or one with a closed form, the only surfaces that can lie on each other.
-    let mut extents: BTreeMap<FaceId, FaceExtent> = BTreeMap::new();
+    // Whether two faces lie on one surface: each pair compared once, with one extent per face.
+    let mut extents: BTreeMap<FaceId, FaceExtent<'_>> = BTreeMap::new();
     let mut shared: BTreeMap<(FaceId, FaceId), bool> = BTreeMap::new();
     let mut on_one_surface = |a: FaceId, b: FaceId| {
         *shared.entry((a.min(b), a.max(b))).or_insert_with(|| {
             let (fa, fb) = (world.face(a), world.face(b));
-            if fa.surface() != fb.surface() && !fa.surface().has_closed_form_with(fb.surface()) {
-                return false;
-            }
-            let ea = *extents.entry(a).or_insert_with(|| fa.extent());
-            let eb = *extents.entry(b).or_insert_with(|| fb.extent());
-            matches!(fa.shares_surface_with(fb, [&ea, &eb]), Ok(true))
+            extents.entry(a).or_insert_with(|| FaceExtent::new(fa));
+            extents.entry(b).or_insert_with(|| FaceExtent::new(fb));
+            matches!(fa.shares_surface_with(fb, [&extents[&a], &extents[&b]]), Ok(true))
         })
     };
     let mut handed = Vec::new();

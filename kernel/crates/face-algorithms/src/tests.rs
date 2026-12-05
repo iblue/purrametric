@@ -2321,11 +2321,11 @@ fn sharing_a_surface_with_extents_computed_before_gives_the_same_answers() {
         .iter()
         .flat_map(|&body| world.body(body).faces())
         .collect();
-    let extents: Vec<FaceExtent> = faces.iter().map(|f| f.extent()).collect();
+    let extents: Vec<FaceExtent<'_>> = faces.iter().map(|&f| FaceExtent::new(f)).collect();
     for (i, &f) in faces.iter().enumerate() {
-        assert_eq!(extents[i].space, f.space_box());
-        assert_eq!(extents[i].uv, f.uv_box());
-        assert_eq!(extents[i].tolerance, f.largest_edge_tolerance());
+        assert_eq!(extents[i].space(), f.space_box());
+        assert_eq!(extents[i].uv(), f.uv_box());
+        assert_eq!(extents[i].tolerance(), f.largest_edge_tolerance());
         for (j, &g) in faces.iter().enumerate() {
             assert_eq!(
                 f.shares_surface_with(g, [&extents[i], &extents[j]]),
@@ -2333,6 +2333,35 @@ fn sharing_a_surface_with_extents_computed_before_gives_the_same_answers() {
             );
         }
     }
+}
+
+#[test]
+fn a_pair_the_definitions_tell_apart_costs_no_layout_of_its_faces() {
+    let mut world = World::new();
+    let thin = cylinder(&mut world);
+    let thick = cylinder_at(&mut world, 0.0, 1.5);
+    let low = unit(&mut world);
+    let high = cuboid(&mut world, 2, Vec3::new(0.0, 0.0, 5.0), Vec3::new(1.0, 1.0, 6.0));
+    // Other radii, another distance of parallel planes, a plane and a cylinder: no direction decides any of them.
+    for (a, b) in [
+        (box_face(&world, thin, 0), box_face(&world, thick, 0)),
+        (box_face(&world, low, 1), box_face(&world, high, 1)),
+        (box_face(&world, low, 1), box_face(&world, thin, 0)),
+    ] {
+        let (a, b) = (world.face(a), world.face(b));
+        let (ea, eb) = (FaceExtent::new(a), FaceExtent::new(b));
+        assert_eq!(a.shares_surface_with(b, [&ea, &eb]), Ok(false));
+        assert!(ea.area.get().is_none() && eb.area.get().is_none());
+    }
+    // One distance from the origin: only the directions of the planes tell, over the extent of both faces.
+    let side = cuboid(&mut world, 3, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+    let (a, b) = (
+        world.face(box_face(&world, low, 1)),
+        world.face(box_face(&world, side, 1)),
+    );
+    let (ea, eb) = (FaceExtent::new(a), FaceExtent::new(b));
+    assert_eq!(a.shares_surface_with(b, [&ea, &eb]), Ok(true));
+    assert!(ea.area.get().is_some() && eb.area.get().is_some());
 }
 
 #[test]

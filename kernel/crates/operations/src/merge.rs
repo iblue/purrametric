@@ -168,12 +168,11 @@ pub(crate) fn merges_faces(world: &World, a: FaceId, b: FaceId) -> bool {
 /// of faces across one of the edges is asked once whether it shares its surface, and the pairs that do are joined
 /// into groups together, so that the result does not depend on the order of the edges. A pair whose question fails
 /// ([`pm_geometric_algorithms::IntersectionError`] from the closed form) stays apart, as faces side by side on one
-/// surface are allowed. A pair without a closed form of the question is skipped before the extents of its faces.
+/// surface are allowed.
 ///
 /// # Cost
-/// O(edges · log) for the pairs, the extent of every face of a pair with a closed form once
-/// ([`FaceAlgorithmsFaceRef::extent`]) and that closed form per pair, see
-/// [`FaceAlgorithmsFaceRef::shares_surface_with`].
+/// O(edges · log) for the pairs and [`FaceAlgorithmsFaceRef::shares_surface_with`] per pair, with what the extent of
+/// a face computes kept for its further pairs.
 fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
     let mut pairs: BTreeSet<(FaceId, FaceId)> = BTreeSet::new();
     for &e in edges {
@@ -187,18 +186,15 @@ fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
             pairs.insert((a.min(b), a.max(b)));
         }
     }
-    // The extent of every face once: a plate with a thousand holes is in a pair with every hole.
-    let mut extents: BTreeMap<FaceId, FaceExtent> = BTreeMap::new();
-    let mut extent = |f: FaceId| *extents.entry(f).or_insert_with(|| world.face(f).extent());
+    // One extent per face: a plate with a thousand holes is in a pair with every hole.
+    let mut extents: BTreeMap<FaceId, FaceExtent<'_>> = BTreeMap::new();
     let shared: Vec<(FaceId, FaceId)> = pairs
         .into_iter()
         .filter(|&(a, b)| {
             let (fa, fb) = (world.face(a), world.face(b));
-            if fa.surface() == fb.surface() {
-                return fa.facing() == fb.facing();
-            }
-            fa.surface().has_closed_form_with(fb.surface())
-                && matches!(fa.shares_surface_with(fb, [&extent(a), &extent(b)]), Ok(true))
+            extents.entry(a).or_insert_with(|| FaceExtent::new(fa));
+            extents.entry(b).or_insert_with(|| FaceExtent::new(fb));
+            matches!(fa.shares_surface_with(fb, [&extents[&a], &extents[&b]]), Ok(true))
         })
         .collect();
     let faces: Vec<FaceId> = shared

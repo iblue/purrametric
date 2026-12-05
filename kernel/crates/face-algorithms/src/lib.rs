@@ -43,6 +43,7 @@ pub use enclosed_face::EnclosedFace;
 pub use face_face::settle_uncertain;
 pub use lanes::LaneIndex;
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::{
@@ -354,19 +355,65 @@ pub struct FaceIntersection {
 }
 
 /// What [`FaceAlgorithmsFaceRef::shares_surface`] reads of a face besides its surface and facing, each a pass over
-/// its lanes: for many pairs with the same faces (merging along the edges of a boolean, where the plate with a
-/// thousand holes meets every hole) computed once per face.
+/// its lanes, computed when first asked for and then kept: for many pairs with the same faces (merging along the
+/// edges of a boolean, where the plate with a thousand holes meets every hole) once per face, and not at all for a
+/// face whose pairs the definitions of the surfaces decide.
 ///
-/// Invariant: the values of one face as [`FaceAlgorithmsFaceRef::extent`] computes them; the face does not change
-/// while the extent is used.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FaceExtent {
-    /// The box in space ([`pm_oriented_geometry::OrientedFaceRef::space_box`]).
-    pub space: Box3,
-    /// The range in the parameter plane ([`pm_oriented_geometry::OrientedFaceRef::uv_box`]).
-    pub uv: Box2,
-    /// The largest tolerance of its edges ([`FaceRef::largest_edge_tolerance`]).
-    pub tolerance: f64,
+/// Invariant: the values of the face it was made from ([`FaceExtent::new`]), which cannot change while the extent
+/// borrows the topology.
+#[derive(Clone, Debug)]
+pub struct FaceExtent<'w> {
+    face: FaceRef<'w>,
+    tolerance: OnceCell<f64>,
+    /// The range in the parameter plane and the box in space over it.
+    area: OnceCell<(Box2, Box3)>,
+}
+
+impl<'w> FaceExtent<'w> {
+    /// The extent of `face`, nothing computed yet.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn new(face: FaceRef<'w>) -> FaceExtent<'w> {
+        FaceExtent {
+            face,
+            tolerance: OnceCell::new(),
+            area: OnceCell::new(),
+        }
+    }
+
+    /// The largest tolerance of the edges of the face ([`FaceRef::largest_edge_tolerance`]).
+    ///
+    /// # Cost
+    /// On the first call a pass over the lanes; then O(1).
+    pub fn tolerance(&self) -> f64 {
+        *self.tolerance.get_or_init(|| self.face.largest_edge_tolerance())
+    }
+
+    /// The range of the face in the parameter plane ([`pm_oriented_geometry::OrientedFaceRef::uv_box`]).
+    ///
+    /// # Cost
+    /// On the first call of this or [`FaceExtent::space`] the layout of the face and the box of its surface over it;
+    /// then O(1).
+    pub fn uv(&self) -> Box2 {
+        self.area().0
+    }
+
+    /// The box of the face in space ([`pm_oriented_geometry::OrientedFaceRef::space_box`]).
+    ///
+    /// # Cost
+    /// As [`FaceExtent::uv`].
+    pub fn space(&self) -> Box3 {
+        self.area().1
+    }
+
+    /// The range and the box in space over it, which is that of the surface, so the layout is computed once.
+    fn area(&self) -> (Box2, Box3) {
+        *self.area.get_or_init(|| {
+            let uv = self.face.uv_box();
+            (uv, self.face.surface().bounding_box(uv))
+        })
+    }
 }
 
 /// The extension of [`FaceRef`].
@@ -661,37 +708,36 @@ pub trait FaceAlgorithmsFaceRef {
     /// the same facing, as the pieces of a split face; or the surfaces lie on each other by
     /// [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`] over the region of both faces, with the tolerance with which the
     /// faces are intersected, and the normals of the faces point the same way there (the orientation of the surfaces
-    /// combined with the facings).
+    /// combined with the facings). A pair whose definitions are two sets of points
+    /// ([`pm_geometry::Surface::coincidence`], the special case of `lies_on` without a region) does not lie on each
+    /// other, without asking about the region.
     ///
     /// Two planes, or two surfaces of revolution about a common axis whose profiles lie on each other, lie on each
     /// other everywhere, so the answer holds for the whole of both faces; other surfaces count as one only if they are
     /// equal. A pair missed so stays two faces where one would do, which is allowed.
     ///
     /// # Errors
-    /// The errors of [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`].
+    /// The errors of [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`], only for a pair the
+    /// definitions do not tell apart.
     ///
     /// # Cost
-    /// O(1) for equal surfaces; otherwise the boxes of both faces from their lanes and a closed form.
+    /// O(1) for equal surfaces and for a pair without a closed form; otherwise a pass over the lanes of both faces for
+    /// their tolerances and the comparison of the definitions, and only where that does not tell them apart or a
+    /// direction decides it, the boxes of both faces from their lanes, and a closed form.
     fn shares_surface(self, other: FaceRef<'_>) -> Result<bool, IntersectionError>;
 
-    /// The box in space, the range and the largest tolerance of the edges of the face, as
-    /// [`FaceAlgorithmsFaceRef::shares_surface`] reads them.
-    ///
-    /// # Cost
-    /// A pass over the lanes and the layout of the face.
-    fn extent(self) -> FaceExtent;
-
-    /// [`FaceAlgorithmsFaceRef::shares_surface`] with the extents of this face and of `other` computed before.
+    /// [`FaceAlgorithmsFaceRef::shares_surface`] with the extents of this face and of `other`, which keep what they
+    /// compute for the further pairs of a face.
     ///
     /// # Preconditions
-    /// `extents` are those of this face and of `other` ([`FaceAlgorithmsFaceRef::extent`]).
+    /// `extents` are those of this face and of `other` ([`FaceExtent::new`]).
     ///
     /// # Errors
     /// As [`FaceAlgorithmsFaceRef::shares_surface`].
     ///
     /// # Cost
-    /// O(1) for equal surfaces; otherwise a closed form.
-    fn shares_surface_with(self, other: FaceRef<'_>, extents: [&FaceExtent; 2]) -> Result<bool, IntersectionError>;
+    /// As [`FaceAlgorithmsFaceRef::shares_surface`], each part of an extent only once per face.
+    fn shares_surface_with(self, other: FaceRef<'_>, extents: [&FaceExtent<'_>; 2]) -> Result<bool, IntersectionError>;
 
     /// How the face lies in the unbounded plane `plane`: [`Orientation::Same`] if it lies in it with its normal (out of
     /// the material) along the normal of the plane, [`Orientation::Opposite`] if against it, none if it does not lie
@@ -1186,18 +1232,7 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         face_face::shares_surface(self, other)
     }
 
-    fn extent(self) -> FaceExtent {
-        let uv = self.uv_box();
-        FaceExtent {
-            // The box in space of a face is that of its surface over its range
-            // ([`OrientedFaceRef::space_box`]): the range, the layout of the loops, is computed once.
-            space: self.surface().bounding_box(uv),
-            uv,
-            tolerance: self.largest_edge_tolerance(),
-        }
-    }
-
-    fn shares_surface_with(self, other: FaceRef<'_>, extents: [&FaceExtent; 2]) -> Result<bool, IntersectionError> {
+    fn shares_surface_with(self, other: FaceRef<'_>, extents: [&FaceExtent<'_>; 2]) -> Result<bool, IntersectionError> {
         face_face::shares_surface_with(self, other, extents)
     }
 

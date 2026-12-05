@@ -12,7 +12,7 @@ use pm_geometric_algorithms::{
     BranchEnds, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Lying, Orientation, PointKind,
     SearchRegion, SurfaceIntersection,
 };
-use pm_geometry::{CurveEval, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
+use pm_geometry::{Coincidence, CurveEval, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, classify as classify_value, compare_exact, compare_parameters,
     larger_exact, larger_tolerance,
@@ -487,27 +487,38 @@ pub(crate) fn encloses_nothing(surface: &Surface, ring: Box2, tol: f64) -> bool 
 /// and the angles are taken whole. The ranges are built only when the closed form asks for them (a common axis), see
 /// [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`]: the domain of a blend surface costs fits.
 pub(crate) fn shares_surface(a: FaceRef<'_>, b: FaceRef<'_>) -> Result<bool, IntersectionError> {
-    if a.surface() == b.surface() {
-        return Ok(a.facing() == b.facing());
-    }
-    shares_surface_with(a, b, [&a.extent(), &b.extent()])
+    shares_surface_with(a, b, [&FaceExtent::new(a), &FaceExtent::new(b)])
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::shares_surface_with`]; the tolerance is that of [`tolerance`], from the
 /// extents.
+///
+/// Only a pair with a closed form of lying on each other can share a surface
+/// ([`pm_geometric_algorithms::GeometricAlgorithmsSurface::has_closed_form_with`]). The definitions of the surfaces
+/// are compared first ([`pm_geometry::Surface::coincidence`], the special case of the closed form that needs no
+/// region): they ask for the extent of the faces only where a direction decides, and a pair they tell apart needs no
+/// closed form.
 pub(crate) fn shares_surface_with(
     a: FaceRef<'_>,
     b: FaceRef<'_>,
-    [ea, eb]: [&FaceExtent; 2],
+    [ea, eb]: [&FaceExtent<'_>; 2],
 ) -> Result<bool, IntersectionError> {
     let same_facing = a.facing() == b.facing();
     if a.surface() == b.surface() {
         return Ok(same_facing);
     }
-    let tol = pair_tolerance(ea.tolerance, eb.tolerance);
-    let space = ea.space.union(&eb.space).expanded(tol);
+    if !a.surface().has_closed_form_with(b.surface()) {
+        return Ok(false);
+    }
+    let tol = pair_tolerance(ea.tolerance(), eb.tolerance());
+    // The region in space of the pair: both faces.
+    let search = || ea.space().union(&eb.space()).expanded(tol);
+    if a.surface().coincidence(b.surface(), tol, || search().diagonal()) == Coincidence::Apart {
+        return Ok(false);
+    }
+    let space = search();
     let range = |f: FaceRef<'_>, uv: Box2| f.surface().principal_region(uv.expanded(space.diagonal()));
-    let ranges = || [range(a, ea.uv), range(b, eb.uv)];
+    let ranges = || [range(a, ea.uv()), range(b, eb.uv())];
     Ok(a.surface()
         .lies_on(b.surface(), space, ranges, tol)?
         .is_some_and(|orientation| (orientation == Orientation::Same) == same_facing))
@@ -521,14 +532,14 @@ pub(crate) fn lies_in_plane(face: FaceRef<'_>, plane: &Plane) -> Option<Orientat
     let Surface::Plane(_) = face.surface() else {
         return None;
     };
-    let extent = face.extent();
-    let tol = pair_tolerance(extent.tolerance, LINEAR_RESOLUTION);
-    let space = extent.space.expanded(tol);
+    let extent = FaceExtent::new(face);
+    let tol = pair_tolerance(extent.tolerance(), LINEAR_RESOLUTION);
+    let space = extent.space().expanded(tol);
     let other = Surface::Plane(*plane);
     let local = Box2::from_points(space.corners().map(|p| plane.frame().local(p).xy()));
     let ranges = || {
         [
-            face.surface().principal_region(extent.uv),
+            face.surface().principal_region(extent.uv()),
             other.principal_region(local),
         ]
     };
