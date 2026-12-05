@@ -1313,7 +1313,18 @@ fn check_stages(placement: &SurfacePlacement, laid: &crate::LaidFaces, turns: &[
             assert_eq!(shown.side_normals.len(), face.side_normals.len());
             assert_eq!(shown.on_turns.len(), turns.len());
             for (c, &uv) in face.uvs.iter().enumerate() {
-                assert_eq!(shown.points[c], bent.point(face.face, uv));
+                // A corner laid on another turn is moved onto the main turn by the power of R_s.
+                let point = bent.point(face.face, uv);
+                match face.turns[c] {
+                    0 => assert_eq!(shown.points[c], point),
+                    k => {
+                        let r = bent.next_turn().expect("a corner on another turn goes around").power(k);
+                        assert!(
+                            shown.points[c].coincides(r.apply_point(point), 1e-12),
+                            "corner {c} on turn {k}"
+                        );
+                    }
+                }
                 for (t, &k) in turns.iter().enumerate() {
                     let r = bent.next_turn().expect("the flat goes around").power(k);
                     assert!(shown.on_turns[t][c].coincides(r.apply_point(shown.points[c]), 1e-12));

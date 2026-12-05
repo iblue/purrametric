@@ -224,16 +224,23 @@ fn next_boundary_lane(flattening: &Flattening, lane: (usize, usize, usize)) -> (
     unreachable!("a vertex on the boundary has a boundary lane after every lane that ends at it")
 }
 
-/// The turn on which a piece that starts at `start`, a point of the main turn, continues the piece before it, which
-/// ends at the point `end` of `cover`: the k for which the copy of `start` on turn k, in the cover the point of `start`
-/// on the main turn moved by k times the step `step` of R, lies nearest `end`; 0 without R. In the plane a rotation
-/// cannot tell its turns apart by more than a revolution: one by more than a half turn comes near a point from both
-/// sides.
-fn continuing_turn(cover: &Cover, step: Option<Vec2>, start: Vec2, end: Vec2) -> i32 {
+/// The point of the cover of where `curve`, the image of a lane laid with its middle on the main turn
+/// ([`Flattening::lanes`]), starts in the direction of travel: its angle about the centre unrolled from that of its
+/// middle, which lies on the sheet of the main turn. A lane spans less than a turn, so its start lies less than half a
+/// turn about the centre from its middle, and less than half a revolution.
+fn start_on_cover(cover: &Cover, curve: &FlatCurve) -> Vec2 {
+    let middle = curve.point((curve.range.0 + curve.range.1) / 2.0);
+    cover.point(curve.ends().0, cover.on_main_turn(middle).y)
+}
+
+/// The turn on which a piece whose start lies at `start` of the cover, on the sheet of its own turn, continues the
+/// piece before it, which ends at `end` of the cover: the whole number of steps `step` of R from the one to the other,
+/// 0 without R.
+fn continuing_turn(step: Option<Vec2>, start: Vec2, end: Vec2) -> i32 {
     let Some(t) = step else {
         return 0;
     };
-    ((end - cover.on_main_turn(start)).dot(t) / t.dot(t)).round() as i32
+    ((end - start).dot(t) / t.dot(t)).round() as i32
 }
 
 /// The parameters and unrolled angles about `center` along `curve`, in the direction of the lane parameter, each step
@@ -305,13 +312,13 @@ fn rings(flattening: &Flattening, cover: &Cover, step: Option<Vec2>) -> Result<V
         let mut pieces: Vec<Piece> = Vec::new();
         let mut at = first;
         let mut turn = 0;
-        let mut angle = cover.on_main_turn(curves[first].ends().0).y;
+        let mut angle = start_on_cover(cover, &curves[first]).y;
         let winds = loop {
             done[at] = true;
             let curve = if turn == 0 {
                 curves[at].clone()
             } else {
-                curves[at].moved(&turns.power(turn))?
+                curves[at].turned(&turns, turn)?
             };
             let angles = match cover {
                 Cover::Plane => Vec::new(),
@@ -334,7 +341,7 @@ fn rings(flattening: &Flattening, cover: &Cover, step: Option<Vec2>) -> Result<V
             });
             let end = pieces.last().expect("just pushed").curve.ends().1;
             let next = index(next_boundary_lane(flattening, curves[at].lane));
-            let next_turn = continuing_turn(cover, step, curves[next].ends().0, cover.point(end, angle));
+            let next_turn = continuing_turn(step, start_on_cover(cover, &curves[next]), cover.point(end, angle));
             if next == first {
                 break next_turn;
             }
@@ -557,7 +564,7 @@ fn crossings(
                     continue;
                 }
                 let (pa, pb) = (&pieces[a].curve, &pieces[b].curve);
-                let other = if k == 0 { pb.clone() } else { pb.moved(&turns.power(k))? };
+                let other = if k == 0 { pb.clone() } else { pb.turned(&turns, k)? };
                 let (ra0, ra1) = pa.curve_range();
                 let (rb0, rb1) = other.curve_range();
                 let x = pa

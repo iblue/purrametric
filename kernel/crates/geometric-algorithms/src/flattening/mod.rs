@@ -28,7 +28,15 @@
 //!
 //! **Turns.** Around a band the flat is a row of turns, copies of the main turn moved by Rᵏ. A translation R puts them
 //! side by side without end; a rotation R about a centre c turns them about it, and the flat reaches half a revolution
-//! from the origin to either side, where the cut, a ray from c, ends it.
+//! from the origin to either side, where the cut, a ray from c, ends it. Every point within the reach has a turn
+//! coordinate, how many turns along R it lies from the origin ([`Turns::coordinate`]), and the main turn holds the
+//! points within half a turn of the origin: its ends are the two lines across R, or the two rays from c, half a turn
+//! on either side. Where a patch closes around its surface or a ring of patches meets itself plays no part.
+//!
+//! **The layout and the main turn.** The layout lays every patch once, cut where it closes: a patch that winds over a
+//! window of one period, a ring of patches at a join outside the tree. That copy is how the maps Φ_f are placed, not
+//! the main turn: a point of the layout lies on the main turn moved by the turns of its own coordinate
+//! ([`Flattening::turn_at`]), so that the main turn is the layout cut at its ends and every piece moved onto it.
 //!
 //! **One-to-one.** The flat must not lie over itself within its reach ([`FlatteningError::Overlaps`]); [`proof`]
 //! proves it.
@@ -44,6 +52,8 @@ mod bending_tests;
 mod boundary;
 mod laid;
 mod layout;
+#[cfg(test)]
+mod main_turn_tests;
 mod metric;
 #[cfg(test)]
 mod metric_tests;
@@ -149,7 +159,7 @@ struct FlatPole {
     axis: usize,
     /// The other parameter on the line.
     at: f64,
-    /// The image of the pole on the main turn.
+    /// The image of the pole as its patch is laid out.
     image: Vec2,
 }
 
@@ -234,7 +244,7 @@ pub enum Turns {
     /// Around a band by a translation: the turns lie side by side without end.
     Beside(Motion2),
     /// Around a band by a rotation about `center`: the turns lie about it, out to half a revolution on either side of
-    /// the middle of the main turn; beyond lies the cut.
+    /// the origin; beyond lies the cut.
     About {
         /// R.
         motion: Motion2,
@@ -243,8 +253,8 @@ pub enum Turns {
         /// The angle of R, unrolled: how far going once around turns the flat about the centre, beyond ±π where the
         /// turn of a cone is wider than half a revolution (2π · sin α).
         angle: f64,
-        /// The angle about the centre of the middle of the main turn, half of `angle` on from the side where the band
-        /// closes: the direction of the reach, which the main turn, at most a revolution wide, lies within.
+        /// The angle of the origin (0, 0) about the centre, the middle of the main turn and of the reach: the main turn
+        /// spans half of `angle` to either side of it, the reach half a revolution.
         middle: f64,
     },
 }
@@ -261,6 +271,99 @@ impl Turns {
     /// Rᵏ; the identity without a band.
     pub fn power(&self, k: i32) -> Motion2 {
         self.motion().map_or(Motion2::IDENTITY, |r| r.power(k))
+    }
+
+    /// The turn coordinate of the point `p` of the flat within the reach: how many turns along R it lies from the
+    /// origin (0, 0). With a translation its distance along R over the length of R; with a rotation its angle about the
+    /// centre, unrolled within the reach, less that of the origin, over the angle of R; 0 without R. The copy under R
+    /// of a point lies one turn farther; the main turn holds the points from −1/2 up to 1/2.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::PI;
+    ///
+    /// use pm_geometric_algorithms::Turns;
+    /// use pm_numerics::{Motion2, Vec2};
+    ///
+    /// let beside = Turns::Beside(Motion2::translation(Vec2::new(10.0, 0.0)));
+    /// assert!((beside.coordinate(Vec2::new(25.0, 3.0)) - 2.5).abs() < 1e-12);
+    /// // A quarter revolution about (0, 5), the origin straight below the centre.
+    /// let center = Vec2::new(0.0, 5.0);
+    /// let about = Turns::About {
+    ///     motion: Motion2::rotation_about(center, PI / 2.0),
+    ///     center,
+    ///     angle: PI / 2.0,
+    ///     middle: -PI / 2.0,
+    /// };
+    /// assert!((about.coordinate(Vec2::new(5.0, 5.0)) - 1.0).abs() < 1e-12);
+    /// assert!((about.coordinate(Vec2::new(-5.0, 5.0)) + 1.0).abs() < 1e-12);
+    /// ```
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn coordinate(&self, p: Vec2) -> f64 {
+        match *self {
+            Turns::About { middle, .. } => self.coordinate_unrolled(p, middle),
+            Turns::None | Turns::Beside(_) => self.coordinate_unrolled(p, 0.0),
+        }
+    }
+
+    /// The turn of the point `p` of the flat within the reach: the k whose copy Rᵏ of the main turn holds it, with
+    /// k − 1/2 ≤ [`Turns::coordinate`] < k + 1/2; 0 without R.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::Turns;
+    /// use pm_numerics::{Motion2, Vec2};
+    ///
+    /// let turns = Turns::Beside(Motion2::translation(Vec2::new(10.0, 0.0)));
+    /// assert_eq!(turns.turn_of(Vec2::new(4.0, 1.0)), 0);
+    /// assert_eq!(turns.turn_of(Vec2::new(5.0, 1.0)), 1, "the end at half a turn belongs to the next");
+    /// assert_eq!(turns.turn_of(Vec2::new(-5.0, 1.0)), 0);
+    /// assert_eq!(turns.turn_of(Vec2::new(-26.0, 1.0)), -3);
+    /// ```
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn turn_of(&self, p: Vec2) -> i32 {
+        turn_of_coordinate(self.coordinate(p))
+    }
+
+    /// The turn coordinate of `p` ([`Turns::coordinate`]), its angle about the centre of a rotation unrolled within
+    /// half a revolution of the angle `about` instead of within the reach: where the angles of a set of points follow
+    /// on from each other about another angle than the origin's, as those of the layout of the patches do
+    /// ([`Flattening::turn_at`]). `about` plays no part without a rotation.
+    fn coordinate_unrolled(&self, p: Vec2, about: f64) -> f64 {
+        match *self {
+            Turns::None => 0.0,
+            Turns::Beside(r) => {
+                let t = r.shift();
+                p.dot(t) / t.dot(t)
+            }
+            Turns::About {
+                center, angle, middle, ..
+            } => (angle_about(center, about, p) - middle) / angle,
+        }
+    }
+
+    /// The gradient of the turn coordinate ([`Turns::coordinate`]) at the point `p`: R's shift over its squared length
+    /// with a translation, the direction of growing angle about the centre over the distance from it and the angle of R
+    /// with a rotation, zero without R.
+    ///
+    /// # Preconditions
+    /// `p` is not the centre of a rotation.
+    fn coordinate_gradient(&self, p: Vec2) -> Vec2 {
+        match *self {
+            Turns::None => Vec2::ZERO,
+            Turns::Beside(r) => {
+                let t = r.shift();
+                t * (1.0 / t.dot(t))
+            }
+            Turns::About { center, angle, .. } => {
+                let d = p - center;
+                d.perpendicular() * (1.0 / (d.dot(d) * angle))
+            }
+        }
     }
 
     /// The turns k for which the copy under Rᵏ of what lies in the box `b` of the flat can meet what lies in the box
@@ -568,11 +671,9 @@ impl Turns {
         let cut = cut_direction(middle);
         let (sin, cos) = sin_cos(-f64::from(k) * angle);
         let carried_onto_cut = Vec2::new(cos * cut.x - sin * cut.y, sin * cut.x + cos * cut.y);
-        let mut cuts = vec![range.0, range.1];
-        for direction in [cut, carried_onto_cut] {
-            cuts.extend(ray_crossings(curve, range, center, direction)?);
-        }
-        cuts.sort_by(|a, b| compare_exact(*a, *b, "parameters on one curve, sorted exactly"));
+        let mut cuts = vec![range.0];
+        cuts.extend(ray_crossings(curve, range, center, &[cut, carried_onto_cut])?);
+        cuts.push(range.1);
         Ok(cuts
             .windows(2)
             .map(|w| (w[0], w[1]))
@@ -639,12 +740,7 @@ impl Turns {
             return Ok(vec![(range, 0)]);
         };
         let cut = cut_direction(middle);
-        let mut cuts: Vec<f64> = ray_crossings(curve, range, center, cut)?
-            .into_iter()
-            .filter(|&s| !same_parameter(s, range.0) && !same_parameter(s, range.1))
-            .collect();
-        cuts.sort_by(|a, b| compare_exact(*a, *b, "parameters on one curve, sorted exactly"));
-        cuts.dedup_by(|a, b| same_parameter(*a, *b));
+        let cuts = ray_crossings(curve, range, center, &[cut])?;
         // The revolutions a crossing carries the curve beyond the reach, forward along it: +1 where it turns
         // counterclockwise about the centre across the cut, −1 clockwise, none where it runs along the cut there.
         let across = Vec2::new(-cut.y, cut.x);
@@ -740,30 +836,41 @@ fn cut_direction(middle: f64) -> Vec2 {
     Vec2::new(-cos, -sin)
 }
 
-/// The parameters of `curve` over `range` where it meets the ray from `center` in the unit direction `direction`: where
-/// it crosses or touches it and the ends of the sections lying on it, in no particular order.
+/// The parameters inside `range` where `curve` meets the rays from `center` in the unit directions `directions`:
+/// where it crosses or touches one and the ends of the sections lying on one, ascending. A meeting within the
+/// parameter resolution of an end of the range is that end, and is left out: the range is cut there already, and a
+/// part between it and the end would hold no point of its own. Meetings within the parameter resolution of each other
+/// are one.
 ///
 /// # Errors
-/// Those of the intersection of the curve with the ray.
+/// Those of the intersection of the curve with a ray.
 ///
 /// # Cost
-/// One intersection of the curve with a line.
+/// One intersection of the curve with a line per direction.
 pub(super) fn ray_crossings(
     curve: &PCurve,
     range: (f64, f64),
     center: Vec2,
-    direction: Vec2,
+    directions: &[Vec2],
 ) -> Result<Vec<f64>, IntersectionError> {
     let b = curve.bounding_box(range.0, range.1);
     // Beyond the farthest point of the curve, so that the ray crosses all of it.
     let far = b.distance_to(center) + b.diagonal() + CUT_TOLERANCE;
-    let ray = PCurve::Line2(Line2::new(center, direction));
-    let x = curve.intersect_pcurve(&ray, range.0, range.1, 0.0, far, LINEAR_RESOLUTION)?;
-    Ok(x.points
-        .iter()
-        .map(|p| p.t)
-        .chain(x.overlaps.iter().flat_map(|o| [o.t0, o.t1]))
-        .collect())
+    let mut crossings = Vec::new();
+    for &direction in directions {
+        let ray = PCurve::Line2(Line2::new(center, direction));
+        let x = curve.intersect_pcurve(&ray, range.0, range.1, 0.0, far, LINEAR_RESOLUTION)?;
+        crossings.extend(
+            x.points
+                .iter()
+                .map(|p| p.t)
+                .chain(x.overlaps.iter().flat_map(|o| [o.t0, o.t1]))
+                .filter(|&s| !same_parameter(s, range.0) && !same_parameter(s, range.1)),
+        );
+    }
+    crossings.sort_by(|a, b| compare_exact(*a, *b, "parameters on one curve, sorted exactly"));
+    crossings.dedup_by(|a, b| same_parameter(*a, *b));
+    Ok(crossings)
 }
 
 /// The largest angle between two corners of the outline of a sector ([`Turns::sector_outline`]): a sixteenth of a
@@ -778,25 +885,44 @@ const SECTOR_STEP: f64 = TAU / 16.0;
 )]
 const NO_TURNS: RangeInclusive<i32> = 1..=0;
 
+/// The turn of a point whose turn coordinate is `coordinate`: the whole number k with k − 1/2 ≤ coordinate < k + 1/2,
+/// so that a point on the end of a turn half a turn on belongs to the next.
+fn turn_of_coordinate(coordinate: f64) -> i32 {
+    // Saturating, as the turns an i32 counts.
+    (coordinate + 0.5).floor() as i32
+}
+
 /// The whole numbers in [lo, hi]: the turns whose copies fall within that many turns.
 fn whole_turns(lo: f64, hi: f64) -> RangeInclusive<i32> {
     // Saturating: a range beyond the turns an i32 counts is clipped to them.
     (lo.ceil() as i32)..=(hi.floor() as i32)
 }
 
-/// The place of a point of the flat on the patches: the patch, the parameters on its surface (in the main turn of a
-/// patch that winds), and the turn.
+/// The place of a point of the flat on the patches: the patch, the parameters on its surface (in the window of the
+/// layout of a patch that winds), and the turn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlatPlace {
     /// The patch.
     pub patch: usize,
     /// The parameters on its surface.
     pub uv: Vec2,
-    /// The turn: the point is Rᵗᵘʳⁿ of the point of the main turn.
+    /// The turn: the point is Rᵗᵘʳⁿ of the point of the main turn at the parameters
+    /// ([`Flattening::point_on_main_turn`]).
     pub turn: i32,
     /// True if the parameters lie on the patch within the reach, false beyond it or beyond the reach, where the surface
     /// continues.
     pub on_patch: bool,
+}
+
+/// A point of a patch in the flat as its parameters continue ([`Flattening::continued`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Continued {
+    /// The point of the flat.
+    pub(super) point: Vec2,
+    /// Its turn coordinate, followed on from the origin along the layout.
+    pub(super) coordinate: f64,
+    /// The derivatives of the coordinate by u and v.
+    pub(super) slope: Vec2,
 }
 
 /// The map of one patch: its development, the mirror and the placement, Φ = place ∘ mirror ∘ development.
@@ -916,9 +1042,12 @@ pub struct Flattening {
     maps: Vec<PatchMap>,
     regions: Vec<PatchRegion>,
     turns: Turns,
+    /// The angle about the centre of a rotation R about which the angles of the layout unroll
+    /// ([`Flattening::turn_at`]); 0 without a rotation.
+    unrolled_about: f64,
     /// The box of the main turn in the plane.
     extent: Box2,
-    /// The box of the image of each patch on the main turn.
+    /// The box of the image of each patch as it is laid out.
     boxes: Vec<Box2>,
     /// The images of every lane, each on the main turn at its middle ([`Flattening::lanes`]).
     lanes: Vec<FlatCurve>,
@@ -1036,11 +1165,6 @@ impl Flattening {
         );
         let regions: Vec<PatchRegion> = patches.iter().map(PatchRegion::new).collect();
         let layout = layout::lay_out(&patches, &joins, &regions, origin)?;
-        let lanes = boundary::flat_curves(&patches, &layout.maps, layout.turns)?;
-        let on_boundary = |c: &&FlatCurve| patches[c.lane.0].loops[c.lane.1][c.lane.2].join.is_none();
-        let boundary = lanes.iter().filter(on_boundary).cloned().collect();
-        let lanes_in_reach = boundary::curves_in_reach(&lanes, layout.turns)?;
-        let boundary_in_reach = lanes_in_reach.iter().filter(on_boundary).cloned().collect();
         // The poles each patch reaches: a pole line of its surface on which its region ends.
         let poles = patches
             .iter()
@@ -1060,23 +1184,36 @@ impl Flattening {
                 })
             })
             .collect();
-        let flattening = Flattening {
+        let mut flattening = Flattening {
             patches,
             joins,
             maps: layout.maps,
             regions,
             turns: layout.turns,
+            unrolled_about: layout.unrolled_about,
             extent: layout.extent,
             boxes: layout.boxes,
             join_turns: layout.join_turns,
             largest_change: layout.largest_change,
             poles,
             origin,
-            lanes,
-            boundary,
-            lanes_in_reach,
-            boundary_in_reach,
+            lanes: Vec::new(),
+            boundary: Vec::new(),
+            lanes_in_reach: Vec::new(),
+            boundary_in_reach: Vec::new(),
         };
+        // What lies on the main turn follows from the maps and the turns.
+        let extent = flattening.main_turn_extent();
+        let lanes = flattening.laid_lanes()?;
+        let on_boundary = |c: &&FlatCurve| flattening.patches[c.lane.0].loops[c.lane.1][c.lane.2].join.is_none();
+        let boundary = lanes.iter().filter(on_boundary).cloned().collect();
+        let lanes_in_reach = boundary::curves_in_reach(&lanes, flattening.turns)?;
+        let boundary_in_reach = lanes_in_reach.iter().filter(on_boundary).cloned().collect();
+        flattening.extent = extent;
+        flattening.lanes = lanes;
+        flattening.boundary = boundary;
+        flattening.lanes_in_reach = lanes_in_reach;
+        flattening.boundary_in_reach = boundary_in_reach;
         proof::prove(&flattening)?;
         Ok(flattening)
     }
@@ -1101,15 +1238,15 @@ impl Flattening {
         self.turns
     }
 
-    /// The box of the main turn in the plane: of the polylines of the loops of the patches in their parameters
-    /// ([`Flattening::laid_polyline`]), so that it may fall short of an image that bulges between their points, e.g. a
-    /// ring of a cone.
+    /// The box of the main turn in the plane: of the polylines of the loops of the patches in their parameters laid
+    /// onto it ([`Flattening::laid_polyline`]), so that it may fall short of an image that bulges between their points,
+    /// e.g. a ring of a cone.
     pub fn extent(&self) -> Box2 {
         self.extent
     }
 
     /// The images of every lane, in the order of the patches, loops and lanes, each on the main turn at its middle: a
-    /// lane of a patch that winds may run on beyond the window of its patch into the turn beside it.
+    /// lane may run on beyond an end of the main turn into the turn beside it.
     pub fn lanes(&self) -> &[FlatCurve] {
         &self.lanes
     }
@@ -1134,9 +1271,10 @@ impl Flattening {
         &self.boundary_in_reach
     }
 
-    /// The turn k across join `j`: its second side, on the main turn, moved by Rᵏ lies on its first. 0 where both sides
-    /// lie on each other on the main turn (every join of the layout's tree, and one that closes a way around a hole);
-    /// otherwise ±1, a join where the main turn ends and the next begins.
+    /// The turn k across join `j` in the layout: its second side as laid out, at the parameters of its lane as given,
+    /// moved by Rᵏ lies on its first. 0 where both sides lie on each other as laid out (every join of the layout's
+    /// tree, and one that closes a way around a hole); otherwise ±1, a join where the layout of a ring of patches
+    /// closes.
     ///
     /// # Preconditions
     /// `j` names a join.
@@ -1170,18 +1308,22 @@ impl Flattening {
     /// against the first fundamental form of the surface). Both 1 on a patch that is unrolled.
     ///
     /// # Preconditions
-    /// `f` names a patch; `uv` lies in the domain of its development, where its surface is regular.
+    /// `f` names a patch; `uv` lies in the domain of its development, or a whole number of periods from it on a patch
+    /// that winds, where its surface is regular.
     ///
     /// # Cost
     /// The first derivatives of the surface and of Φ_f at `uv`.
     pub fn stretches(&self, f: usize, uv: Vec2) -> (f64, f64) {
+        // A period on, the map is that of the window turned, which keeps its stretches.
+        let (uv, _) = self.maps[f].reduced(uv);
         let d = self.patches[f].surface.derivatives(uv.x, uv.y, 1);
         let surface = SymmetricForm2::gram(d.at(1, 0), d.at(0, 1));
         let [ju, jv] = self.jacobian(f, uv);
         SymmetricForm2::gram(ju, jv).stretches(&surface)
     }
 
-    /// Φ_f: the point of the flat at the parameters `uv` of patch `f`, on the turn their period copy puts it.
+    /// Φ_f: the point of the flat at the parameters `uv` of patch `f` as the patch is laid out (module doc), on the
+    /// turn of the layout their period copy puts it; [`Flattening::point_on_main_turn`] for the point of the main turn.
     ///
     /// # Preconditions
     /// `f` names a patch; `uv` lies in the domain of its development.
@@ -1189,19 +1331,73 @@ impl Flattening {
         self.maps[f].point(uv)
     }
 
-    /// The point of the main turn at the parameters `uv` of patch `f`: Φ_f of the parameters brought into the window of
-    /// a patch that winds, as the places of the main turn have them ([`FlatPlace::uv`]).
+    /// The turn on which Φ_f(`uv`) lies, the parameters `uv` of patch `f` continued as they are given: the k whose copy
+    /// Rᵏ of the main turn holds it. Within the window of the layout the turn of its coordinate ([`Turns::turn_of`]),
+    /// its angle about the centre of a rotation followed on from the origin along the layout; a period on along the
+    /// axis of a patch that winds, the turn of one period more.
     ///
     /// # Preconditions
     /// `f` names a patch; `uv` lies in the domain of its development.
-    pub fn point_on_main_turn(&self, f: usize, uv: Vec2) -> Vec2 {
-        let (uv, _) = self.maps[f].reduced(uv);
-        self.maps[f].point(uv)
+    ///
+    /// # Cost
+    /// One evaluation of Φ_f.
+    pub fn turn_at(&self, f: usize, uv: Vec2) -> i32 {
+        let (reduced, periods) = self.maps[f].reduced(uv);
+        self.layout_turn(self.maps[f].point(reduced)) + periods
     }
 
-    /// The point of the flat of the place `place`: Rᵗᵘʳⁿ ∘ Φ_f.
+    /// The turn of the point `q` of the layout, every patch once as laid out: that of its turn coordinate
+    /// ([`Turns::coordinate`]), its angle about the centre of a rotation unrolled as the layout's angles are.
+    fn layout_turn(&self, q: Vec2) -> i32 {
+        turn_of_coordinate(self.turns.coordinate_unrolled(q, self.unrolled_about))
+    }
+
+    /// The point of the main turn at the parameters `uv` of patch `f`: Φ_f(`uv`) moved by R⁻ᵏ, k its turn
+    /// ([`Flattening::turn_at`]); the same point for parameters a period apart on a patch that winds.
+    ///
+    /// # Preconditions
+    /// `f` names a patch; `uv` lies in the domain of its development.
+    ///
+    /// # Cost
+    /// One evaluation of Φ_f.
+    pub fn point_on_main_turn(&self, f: usize, uv: Vec2) -> Vec2 {
+        let q = self.laid_out_point(f, uv);
+        self.turns.power(-self.layout_turn(q)).apply(q)
+    }
+
+    /// Φ_f at the parameters `uv` of patch `f` continued as they are given (module doc), with the turn coordinate of
+    /// that point followed on from the origin along the layout ([`Flattening::turn_at`]) and its derivatives by u and
+    /// v. On a patch that winds, one period on along its axis the point lies one turn of its window on, and the
+    /// coordinate with it: both continue across the window, as the parameters do.
+    ///
+    /// # Cost
+    /// One evaluation of Φ_f and of its derivatives.
+    pub(super) fn continued(&self, f: usize, uv: Vec2) -> Continued {
+        let map = &self.maps[f];
+        let (reduced, periods) = map.reduced(uv);
+        let q = map.point(reduced);
+        let gradient = self.turns.coordinate_gradient(q);
+        let [du, dv] = map.jacobian(reduced);
+        Continued {
+            point: self.turns.power(periods).apply(q),
+            coordinate: self.turns.coordinate_unrolled(q, self.unrolled_about) + f64::from(periods),
+            slope: Vec2::new(gradient.dot(du), gradient.dot(dv)),
+        }
+    }
+
+    /// Φ_f(`uv`) brought into the window of the layout of a patch that winds: the point of the layout, every patch once
+    /// as laid out, at the parameters `uv` of patch `f`.
+    pub(super) fn laid_out_point(&self, f: usize, uv: Vec2) -> Vec2 {
+        let (reduced, _) = self.maps[f].reduced(uv);
+        self.maps[f].point(reduced)
+    }
+
+    /// The point of the flat of the place `place`: its point of the main turn ([`Flattening::point_on_main_turn`])
+    /// moved by Rᵗᵘʳⁿ.
     pub fn point_of(&self, place: &FlatPlace) -> Vec2 {
-        self.turns.power(place.turn).apply(self.point(place.patch, place.uv))
+        self.turns
+            .power(place.turn)
+            .apply(self.point_on_main_turn(place.patch, place.uv))
     }
 
     /// The derivatives of Φ_f by u and v at `uv`.
@@ -1236,23 +1432,14 @@ impl Flattening {
         self.turns.copy_reaches(p, 0)
     }
 
-    /// The turns that may hold `p`, nearest first: the turn whose copy of the middle of the main turn is nearest (with a
-    /// rotation, the angle of `p` from that middle in turns of R), and one to each side.
+    /// The turns of the layout that may hold `p`, nearest first: the k for which R⁻ᵏ p may lie on a patch as it is laid
+    /// out. The turn of `p` ([`Turns::turn_of`]) and one to each side: the layout holds the origin and spans less than
+    /// a turn along R, so that its points lie less than a turn from the origin, on the main turn or the turn beside it.
     fn turn_candidates(&self, p: Vec2) -> Vec<i32> {
-        let middle = self.extent.center();
-        let k = match self.turns {
-            Turns::None => return vec![0],
-            Turns::Beside(r) => {
-                let t = r.shift();
-                ((p - middle).dot(t) / t.dot(t)).round() as i32
-            }
-            Turns::About {
-                center,
-                angle,
-                middle: reach,
-                ..
-            } => ((angle_about(center, reach, p) - reach) / angle).round() as i32,
-        };
+        if self.turns.motion().is_none() {
+            return vec![0];
+        }
+        let k = self.turns.turn_of(p);
         vec![k, k - 1, k + 1]
     }
 
@@ -1273,8 +1460,10 @@ impl Flattening {
         }
     }
 
-    /// The place of the point `p` of the flat: on the turn and patch whose image holds it, or, beyond every patch or
-    /// beyond the reach, on the patch nearest it on the nearest turn, where its surface continues.
+    /// The place of the point `p` of the flat: on the turn and patch whose image holds it, the copy of the place on its
+    /// turn reaching ([`Turns::copy_reaches`]), so that about the centre of a rotation it is the copy at p unrolled
+    /// within the reach and not one a revolution away; or, beyond every patch or beyond the reach, on the patch nearest
+    /// it on the nearest turn, where its surface continues.
     ///
     /// # Parameters
     /// - `p`: the point of the flat.
@@ -1308,19 +1497,9 @@ impl Flattening {
         };
         let mut beyond: Option<FlatPlace> = None;
         for k in self.turn_candidates(p) {
-            let q = self.turns.power(-k).apply(p);
             for &f in &order {
-                let Some(uv) = self.parameters_near(f, q, start(f)) else {
+                let Some((place, _)) = self.place_on(f, p, k, start(f)) else {
                     continue;
-                };
-                let (reduced, periods) = self.maps[f].reduced(uv);
-                // A pole the patch reaches is a point of it, whichever parameter along its line the place carries.
-                let held = self.pole_at(f, q).is_some() || self.regions[f].holds(reduced);
-                let place = FlatPlace {
-                    patch: f,
-                    uv: reduced,
-                    turn: k + periods,
-                    on_patch: self.reaches(p) && held,
                 };
                 if place.on_patch {
                     return Some(place);
@@ -1331,5 +1510,37 @@ impl Flattening {
             }
         }
         beyond
+    }
+
+    /// The place on patch `f` of the point `p` of the flat as the copy k turns on of a point of the layout: the
+    /// parameters of R⁻ᵏ p under Φ_f found from `start`, reduced into the window, on the turn they put p on. With it
+    /// whether that copy lies at p within the reach: in the plane a rotation carries points onto p from more than one
+    /// sheet of the angle about its centre, and within the reach only the copy that reaches ([`Turns::copy_reaches`])
+    /// lies at p. The place is on the patch where it lies at p and the region of the patch holds it.
+    ///
+    /// # Returns
+    /// The place and whether its copy lies at p; none where Φ_f has no parameters for R⁻ᵏ p.
+    ///
+    /// # Cost
+    /// One inverse map and one evaluation of Φ_f.
+    fn place_on(&self, f: usize, p: Vec2, k: i32, start: Vec2) -> Option<(FlatPlace, bool)> {
+        let q = self.turns.power(-k).apply(p);
+        let uv = self.parameters_near(f, q, start)?;
+        let (reduced, periods) = self.maps[f].reduced(uv);
+        // A pole the patch reaches is a point of it, whichever parameter along its line the place carries.
+        let held = self.pole_at(f, q).is_some() || self.regions[f].holds(reduced);
+        // p is Rᵏ⁺ᵖᵉʳⁱᵒᵈˢ of Φ_f at the reduced parameters, which lies on the turn of the layout it lies on.
+        let laid = self.maps[f].point(reduced);
+        let layout_turn = self.layout_turn(laid);
+        let turn = k + periods + layout_turn;
+        let main = self.turns.power(-layout_turn).apply(laid);
+        let at_p = self.reaches(p) && self.turns.copy_reaches(main, turn);
+        let place = FlatPlace {
+            patch: f,
+            uv: reduced,
+            turn,
+            on_patch: at_p && held,
+        };
+        Some((place, at_p))
     }
 }

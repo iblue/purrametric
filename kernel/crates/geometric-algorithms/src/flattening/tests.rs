@@ -491,10 +491,11 @@ fn cone_halves(alpha: f64, origin: f64) -> Flattening {
 }
 
 #[test]
-fn the_reach_of_turns_about_a_point_is_centred_on_the_middle_of_the_main_turn() {
+fn the_main_turn_and_the_reach_of_turns_about_a_point_are_centred_on_the_origin() {
     // A narrow cone and one whose turn is wider than half a revolution (2π · sin 0.8 ≈ 1.43π), as one Face laid out
-    // from its middle and as two halves laid out from near either end of the main turn and from its middle: the main
-    // turn lies within half its angle of the middle of the reach, wherever the origin is.
+    // from near the start of its parameters and as two halves laid out from near either end of the first half and from
+    // its middle: wherever the origin is, the main turn lies within half the angle of R of it, the reach within half a
+    // revolution.
     for alpha in [0.4, 0.8] {
         let mut flats = vec![(
             Flattening::new(
@@ -506,40 +507,67 @@ fn the_reach_of_turns_about_a_point_is_centred_on_the_middle_of_the_main_turn() 
                 },
             )
             .expect("a flattening"),
-            vec![(0, 0.1 - PI, 0.1 + PI)],
+            vec![(0, 0.0, TAU)],
         )];
         for origin in [0.1, FRAC_PI_2, PI - 0.1] {
             flats.push((cone_halves(alpha, origin), vec![(0, 0.0, PI), (1, PI, TAU)]));
         }
-        for (flat, windows) in &flats {
+        for (flat, patches) in &flats {
             let Turns::About {
-                center, angle, middle, ..
+                motion,
+                center,
+                angle,
+                middle,
             } = flat.turns()
             else {
                 panic!("turns about a point")
             };
-            // Every point of the main turn is reached on it, at its parameters, and lies within half the angle of R
-            // of the middle.
-            for &(f, from, to) in windows {
-                for i in 1..24 {
+            // The middle is the angle of the origin about the centre.
+            let (sin, cos) = sin_cos(middle);
+            assert!(
+                (-center)
+                    .normalized()
+                    .expect("off the centre")
+                    .coincides(Vec2::new(cos, sin), 1e-12)
+            );
+            // Every point of the patches lies on the main turn once, within half the angle of R of the origin, where
+            // its place is that of its parameters on turn 0; as laid out it lies on the turn of its parameters.
+            for &(f, from, to) in patches {
+                for i in 0..=24 {
                     let uv = Vec2::new(from + (to - from) * f64::from(i) / 24.0, 0.25 + 0.75 * f64::from(i % 3));
-                    let p = flat.point(f, uv);
+                    let p = flat.point_on_main_turn(f, uv);
                     assert!(flat.reaches(p), "α {alpha}: {uv:?} on {f}");
-                    let place = flat.place_of(p, None).expect("a place");
-                    assert_eq!((place.patch, place.turn), (f, 0), "α {alpha}: {uv:?} on {f}");
-                    assert!(place.uv.coincides(uv, 1e-9), "α {alpha}: {uv:?} at {place:?}");
-                    let d = p - center;
-                    let off = unroll(atan2(d.y, d.x), middle, TAU) - middle;
+                    let off = unroll(atan2((p - center).y, (p - center).x), middle, TAU) - middle;
                     assert!(
-                        off.abs() < angle.abs() / 2.0 + 1e-9,
-                        "α {alpha}: {uv:?} {off} off the middle"
+                        off.abs() <= angle.abs() / 2.0 + 1e-9,
+                        "α {alpha}: {uv:?} {off} off the origin"
                     );
+                    let coordinate = flat.turns().coordinate(p);
+                    assert!(coordinate.abs() <= 0.5 + 1e-9, "α {alpha}: {uv:?} at {coordinate}");
+                    // On a join or a seam the place may lie on the patch or period beside, on an end of the main turn
+                    // on the turn beside: the same point of space.
+                    let place = flat.place_of(p, None).expect("a place");
+                    let on_end = (coordinate.abs() - 0.5).abs() < 1e-9;
+                    assert!(
+                        place.on_patch && (place.turn == 0 || on_end),
+                        "α {alpha}: {uv:?} at {place:?}"
+                    );
+                    assert!(
+                        flat.point_of(&place).coincides(p, 1e-9),
+                        "α {alpha}: {uv:?} at {place:?}"
+                    );
+                    let surface = |f: usize, uv: Vec2| flat.patches()[f].surface.eval(uv.x, uv.y);
+                    assert!(
+                        surface(place.patch, place.uv).dist(surface(f, uv)) < 1e-9,
+                        "α {alpha}: {uv:?} at {place:?}"
+                    );
+                    let laid_out = motion.power(flat.turn_at(f, uv)).apply(p);
+                    assert!(laid_out.coincides(flat.point(f, uv), 1e-9), "α {alpha}: {uv:?}");
                 }
             }
-            // The cut lies opposite the middle.
+            // The cut lies opposite the origin.
             let (from, direction) = flat.turns().cut().expect("turns about a point have a cut");
             assert!(from.coincides(center, 0.0));
-            let (sin, cos) = sin_cos(middle);
             assert!(direction.coincides(Vec2::new(-cos, -sin), 1e-15));
         }
     }
@@ -1243,47 +1271,45 @@ fn mesh_area(corners: &[Vec2], triangles: &[u32]) -> f64 {
 }
 
 #[test]
-fn the_mesh_of_a_band_is_laid_onto_the_main_turn_cut_where_its_window_ends() {
-    // The mesh closes at u = 0; the window of the origin's band is centred on u = 0.3, so it ends at 0.3 ± π.
+fn the_mesh_of_a_band_is_laid_onto_the_main_turn_cut_at_its_ends() {
+    // The mesh closes at u = 0; the main turn is centred on the origin at u = 0.3, so it ends at 0.3 ± π, and the mesh
+    // is cut at 0.3 + π.
     let flat = cylinder_band(0.3);
+    let r = flat.turns().motion().expect("a band");
     let (uvs, triangles) = grid_mesh((0.0, TAU), (0.0, 3.0), 13, 2);
     let laid = flat.laid_mesh(0, &uvs, &triangles);
-    let Some(window) = flat.maps[0].window else {
-        panic!("a band winds")
-    };
-    let (start, end) = (window.start, window.start + window.period);
-    // Every corner in the window, on the main turn, where its sources say.
+    // Every corner where its sources say, on the main turn, its point that of its parameters moved by its turn.
     for (k, uv) in laid.uvs.iter().enumerate() {
-        assert!(uv.x >= start - 1e-12 && uv.x <= end + 1e-12, "{uv:?}");
-        assert!(laid.flat[k].coincides(flat.point(0, *uv), 1e-12));
         let (a, b, w) = laid.sources[k];
-        let given = uvs[a as usize] * (1.0 - w) + uvs[b as usize] * w;
-        let periods = (given.x - uv.x) / TAU;
-        assert!((periods - periods.round()).abs() < 1e-9 && (given.y - uv.y).abs() < 1e-12);
+        assert!(uv.coincides(uvs[a as usize] * (1.0 - w) + uvs[b as usize] * w, 1e-12));
+        assert!(laid.flat[k].coincides(r.power(laid.turns[k]).apply(flat.point(0, *uv)), 1e-9));
+        assert!(flat.turns().coordinate(laid.flat[k]).abs() <= 0.5 + 1e-12, "{uv:?}");
     }
     // Every triangle lies on the main turn; the pieces cover the band: the area in the flat is 2 · 2π · 3.
     for t in laid.triangles.as_chunks::<3>().0 {
         let middle = (laid.flat[t[0] as usize] + laid.flat[t[1] as usize] + laid.flat[t[2] as usize]) * (1.0 / 3.0);
         assert_eq!(flat.place_of(middle, None).expect("a place").turn, 0);
+        assert!(t.iter().all(|&c| laid.turns[c as usize] == laid.turns[t[0] as usize]));
     }
     let area = mesh_area(&laid.flat, &laid.triangles);
     assert!((area - 2.0 * TAU * 3.0).abs() < 1e-9, "{area}");
-    // The cuts run along both ends of the window, over the height of the band on each.
-    assert!(!laid.cuts.is_empty());
+    // The cuts run along both ends of the main turn, each over the height of the band, at u = 0.3 + π.
+    assert_eq!(laid.cuts.len(), 2, "one chain along each end");
     let mut lengths: [f64; 2] = [0.0, 0.0];
     for chain in &laid.cuts {
         for w in chain.windows(2) {
-            let (p, q) = (laid.uvs[w[0] as usize], laid.uvs[w[1] as usize]);
-            assert_eq!(p.x, q.x);
-            assert!(p.x == start || p.x == end, "{p:?}");
-            lengths[usize::from(p.x == end)] += (q.y - p.y).abs();
+            let (p, q) = (laid.flat[w[0] as usize], laid.flat[w[1] as usize]);
+            let coordinate = flat.turns().coordinate(p);
+            assert!((coordinate.abs() - 0.5).abs() < 1e-12, "{p:?}");
+            assert!((flat.turns().coordinate(q) - coordinate).abs() < 1e-12);
+            assert!((laid.uvs[w[0] as usize].x - (0.3 + PI)).abs() < 1e-9);
+            lengths[usize::from(coordinate > 0.0)] += (q - p).length();
         }
     }
     assert!(
-        (lengths[0] - 3.0).abs() < 1e-12 && (lengths[1] - 3.0).abs() < 1e-12,
+        (lengths[0] - 3.0).abs() < 1e-9 && (lengths[1] - 3.0).abs() < 1e-9,
         "{lengths:?}"
     );
-    assert_eq!(laid.cuts.len(), 2, "one chain along each end");
     // The outline closes, and filled even-odd it holds the area of the band.
     let outline_area: f64 = laid
         .outline
@@ -1300,13 +1326,15 @@ fn the_mesh_of_a_band_is_laid_onto_the_main_turn_cut_where_its_window_ends() {
 }
 
 #[test]
-fn a_mesh_whose_seam_is_the_end_of_the_window_is_laid_without_cuts_inside() {
-    // The origin at u = π: the window [0, 2π] is the period of the mesh, which is laid as it is, its ends the cuts.
+fn a_mesh_whose_seam_lies_on_the_ends_of_the_main_turn_is_laid_as_it_is_given() {
+    // The origin at u = π: the main turn ends at u = 0 and 2π, where the mesh closes. It is laid as it is, its sides
+    // along its seam the cuts.
     let flat = cylinder_band(PI);
     let (uvs, triangles) = grid_mesh((0.0, TAU), (0.0, 3.0), 8, 1);
     let laid = flat.laid_mesh(0, &uvs, &triangles);
-    assert_eq!(laid.triangles.len(), triangles.len());
-    assert_eq!(laid.uvs.len(), uvs.len());
+    assert_eq!(laid.triangles, triangles);
+    assert_eq!(laid.uvs, uvs);
+    assert!(laid.turns.iter().all(|&k| k == 0));
     assert_eq!(laid.cuts.len(), 2);
     assert!(
         laid.cuts.iter().all(|chain| chain.len() == 2),

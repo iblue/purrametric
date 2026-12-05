@@ -16,8 +16,8 @@
 //! patch the flat places a point on changes beyond the Faces (between two patches, where their bands meet), the metric
 //! jumps by the difference of their continuations, which vanishes where the patches join smoothly.
 //!
-//! **On a turn** k of a flat that goes around, the metric of the main turn turned by Rᵏ, so that lengths repeat with
-//! the turns.
+//! **On a turn** k of a flat that goes around, the metric of the patch as it is laid out turned by Rᵏ, k the turn of
+//! the layout the point lies on, so that lengths repeat with the turns.
 
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ pub const METRIC_FADE_SHARE: f64 = DEVELOPMENT_MARGIN / 2.0;
 
 /// The metric of the sketch on the patches of a flattening (module doc).
 ///
-/// Invariant: `boundaries` holds per patch the images of the polylines of its region on the main turn, and `fades`
+/// Invariant: `boundaries` holds per patch the images of the polylines of its region as it is laid out, and `fades`
 /// per patch the width of its band. Established by [`FacesMetric::new`].
 ///
 /// # Cost
@@ -56,12 +56,7 @@ impl FacesMetric {
                 flattening.regions[f]
                     .loops()
                     .iter()
-                    .map(|polyline| {
-                        polyline
-                            .iter()
-                            .map(|&uv| flattening.point_on_main_turn(f, uv))
-                            .collect()
-                    })
+                    .map(|polyline| polyline.iter().map(|&uv| flattening.laid_out_point(f, uv)).collect())
                     .collect()
             })
             .collect();
@@ -222,7 +217,7 @@ impl PlaneMetric for FacesMetric {
         let on_main = if place.on_patch {
             pulled
         } else {
-            let q = flat.point_on_main_turn(f, place.uv);
+            let q = flat.laid_out_point(f, place.uv);
             let (d, away) = self.beyond(f, q);
             let t = clamp_exact(d / self.fades[f], 0.0, 1.0, "a share of the band, at most all of it");
             // w = 1 − (3t² − 2t³) and its derivative by q.
@@ -235,9 +230,9 @@ impl PlaneMetric for FacesMetric {
                 by_y: pulled.by_y.scaled(w).plus(&off.scaled(dw.y)),
             }
         };
-        // On turn k: g at p is g at q = R⁻ᵏ(p) turned, its columns the inverse turn of the axes, and so its
-        // derivatives, taken along the inverse turns of x and y.
-        let back = flat.turns.power(-place.turn);
+        // On turn k of the layout: g at p is g at q = R⁻ᵏ(p) turned, its columns the inverse turn of the axes, and so
+        // its derivatives, taken along the inverse turns of x and y.
+        let back = flat.turns.power(flat.turn_at(f, place.uv) - place.turn);
         let columns = [back.apply_vector(Vec2::X), back.apply_vector(Vec2::Y)];
         MetricForm {
             value: on_main.value.pulled(columns),

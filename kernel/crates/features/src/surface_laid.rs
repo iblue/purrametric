@@ -3,27 +3,28 @@
 //! its outline; the Edges between the Faces inside the main turn; and where the main turn ends.
 //!
 //! **Meshes.** The mesh of a Face ([`AnalysisFaceRef::mesh`] in the state the placement was laid on) is laid by the
-//! flattening
-//! ([`Flattening::laid_mesh`]): a Face that winds is cut where its window ends, every piece moved into it. A corner made
-//! on a side of a triangle takes its point and its normal from the two corners of that side, as the triangle of the
-//! mesh has them between its corners. The normals at the middles of the sides are those of the Face there
-//! ([`AnalysisFaceRef::side_normals`]), as the meshes of the view have them, at the parameters the mesh of the Face
-//! gives the corners.
+//! flattening ([`Flattening::laid_mesh`](pm_geometric_algorithms::Flattening::laid_mesh)): cut where the main turn
+//! ends, every piece moved onto it. A corner made on a side of a triangle takes its point and its normal from the two
+//! corners of that side, as the triangle of the mesh has them between its corners. The normals at the middles of the
+//! sides are those of the Face there ([`AnalysisFaceRef::side_normals`]), as the meshes of the view have them, at the
+//! parameters the mesh of the Face gives the corners.
 //!
-//! **Edges.** A lane of a Face that belongs to a join runs along an Edge between two Faces of the sketch. Where the
-//! turn across the join is 0 ([`Flattening::join_turn`]), both sides lie on each other inside the main turn: the Edge
-//! is drawn once, from the first side. Otherwise the main turn ends there and the next turn begins: both sides are
-//! cuts. The lines where a Face that winds is cut are cuts too. A lane that joins nothing is the boundary of the Faces,
-//! which the sketch draws as the curves of its boundary.
+//! **Edges.** A lane of a Face that belongs to a join runs along an Edge between two Faces of the sketch. Both sides
+//! lie on each other on the main turn, so the Edge is drawn once, from the first side, laid onto the main turn as the
+//! Faces are ([`Flattening::laid_polyline`](pm_geometric_algorithms::Flattening::laid_polyline)). Where the main turn
+//! ends, the sides of the laid triangles along its ends are the cuts. A lane that joins nothing is the boundary of the
+//! Faces, which the sketch draws as the curves of its boundary.
 //!
 //! **Stages.** Between the Faces and the flat the laid Faces are shown at a stage s from 0 (on the Faces) to 1 (in the
 //! flat, laid into the plane of the sketch), every corner at its place at that stage, and with it its place on every
 //! turn around the main one, on which the curves of the sketch on that turn are drawn. Where every Face has a
-//! development in closed form, they bend through shapes that keep their lengths ([`Flattening::bending`]): a corner
-//! lies where its parameters lie on its bent Face, on the turn k moved by R_sᵏ; at the stage 0 it lies on its Face,
-//! where a corner on a side of a triangle of the Face's mesh lies off that side by at most the chord tolerance of the
-//! mesh. Where a development is computed, no such bending is known, and every corner moves straight from its point on
-//! the Faces to its point in the flat, on every turn its point on that turn.
+//! development in closed form, they bend through shapes that keep their lengths
+//! ([`Flattening::bending`](pm_geometric_algorithms::Flattening::bending)): a corner lies where its parameters lie on
+//! its bent Face, moved by R_s to the power by which R takes the point of its parameters onto the main turn
+//! ([`LaidMesh::turns`]), and on the turn k by R_sᵏ more; at the stage 0 it lies on its Face, where a corner on a side
+//! of a triangle of the Face's mesh lies off that side by at most the chord tolerance of the mesh. Where a development
+//! is computed, no such bending is known, and every corner moves straight from its point on the Faces to its point in
+//! the flat, on every turn its point on that turn.
 //!
 //! **Regions.** A region of the sketch ([`SurfaceRegions`]) is laid on the laid Faces: the meshes of its Faces of the
 //! imprint, laid into the flat as the Faces are, are cut by the triangles of the laid Faces of their patches
@@ -31,10 +32,11 @@
 //! in the flat, on the Faces and at every stage is the point of that triangle there: the region is drawn on the
 //! triangles the view shows, wherever it shows them.
 //!
-//! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`], three normals per laid triangle, and per lane of
-//! a join one polyline laid ([`Flattening::laid_polyline`]); everything is allocated anew. A stage costs one point
-//! and one normal per corner, three normals per triangle and one point per corner and turn. A region costs per Face of
-//! the imprint its mesh, laid, and their overlay.
+//! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`](pm_geometric_algorithms::Flattening::laid_mesh),
+//! three normals per laid triangle, and per Edge of a join one polyline laid
+//! ([`Flattening::laid_polyline`](pm_geometric_algorithms::Flattening::laid_polyline)); everything is allocated anew. A
+//! stage costs one point and one normal per corner, three normals per triangle and one point per corner and turn. A
+//! region costs per Face of the imprint its mesh, laid, and their overlay.
 
 use std::cmp::Ordering;
 
@@ -50,17 +52,21 @@ use crate::surface_regions::SurfaceRegions;
 
 /// One Face of a Surface Sketch laid into the flat on the main turn.
 ///
-/// Invariant: `uvs`, `flat`, `points` and `normals` have one entry per corner, `side_normals` three per triangle; every
-/// index of `triangles` and `outline` is below the number of corners. Established by [`SurfacePlacement::laid_faces`].
+/// Invariant: `uvs`, `flat`, `turns`, `points` and `normals` have one entry per corner, `side_normals` three per
+/// triangle; every index of `triangles` and `outline` is below the number of corners. Established by
+/// [`SurfacePlacement::laid_faces`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaidFace {
     /// The index of the Face among [`SurfacePlacement::faces`].
     pub face: usize,
-    /// Per corner its parameters on the surface of the Face, within the window of a Face that winds
-    /// ([`LaidMesh::uvs`]): where the flattening maps them to `flat`.
+    /// Per corner its parameters on the surface of the Face, as its mesh has them ([`LaidMesh::uvs`]): where the
+    /// flattening maps them, as they continue, moved by R to the power `turns`, to `flat`.
     pub uvs: Vec<Vec2>,
     /// Per corner its point in the flat, on the main turn.
     pub flat: Vec<Vec2>,
+    /// Per corner the power of R that takes the point of its parameters, as they continue, onto the main turn
+    /// ([`LaidMesh::turns`]).
+    pub turns: Vec<i32>,
     /// Per corner its point on the Face.
     pub points: Vec<Vec3>,
     /// Per corner the normal of the Face, out of the material.
@@ -72,8 +78,8 @@ pub struct LaidFace {
     pub triangles: Vec<u32>,
     /// The outline of the triangles in the flat ([`LaidMesh::outline`]): closed chains of corners.
     pub outline: Vec<Vec<u32>>,
-    /// Per corner how much the flat changes lengths and angles of the Face there ([`Flattening::stretches`]): none on
-    /// a Face that is unrolled.
+    /// Per corner how much the flat changes lengths and angles of the Face there
+    /// ([`Flattening::stretches`](pm_geometric_algorithms::Flattening::stretches)): none on a Face that is unrolled.
     pub changes: Vec<LargestChange>,
 }
 
@@ -82,7 +88,7 @@ pub struct LaidFace {
 pub struct LaidFaces {
     /// The Faces, in the order of [`SurfacePlacement::faces`].
     pub faces: Vec<LaidFace>,
-    /// The Edges between two Faces that lie on each other inside the main turn, each once, as polylines in the flat.
+    /// The Edges between two Faces, each once, as polylines in the flat on the main turn.
     pub joins: Vec<Vec<Vec2>>,
     /// Where the main turn ends and the next begins, as polylines in the flat.
     pub cuts: Vec<Vec<Vec2>>,
@@ -126,8 +132,9 @@ impl SurfacePlacement {
             };
             let mesh = world.face(id).mesh(quality);
             let LaidMesh {
-                uvs: window_uvs,
+                uvs: laid_uvs,
                 flat,
+                turns,
                 sources,
                 triangles,
                 outline,
@@ -136,12 +143,6 @@ impl SurfacePlacement {
             let between =
                 |values: &[Vec3], (a, b, w): (u32, u32, f64)| values[a as usize] * (1.0 - w) + values[b as usize] * w;
             let points = sources.iter().map(|&s| between(&mesh.points, s)).collect();
-            // The parameters of the corners as the mesh of the Face has them, in the domain of its surface: those of
-            // the laid mesh may lie a period beyond, in the window of a Face that winds.
-            let uvs: Vec<Vec2> = sources
-                .iter()
-                .map(|&(a, b, w)| mesh.uvs[a as usize] * (1.0 - w) + mesh.uvs[b as usize] * w)
-                .collect();
             let normals = sources
                 .iter()
                 .map(|&s| {
@@ -155,7 +156,7 @@ impl SurfacePlacement {
                     .map(|chain| chain.iter().map(|&c| flat[c as usize]).collect()),
             );
             let face = world.face(id);
-            let side_normals = face.side_normals(&uvs, &triangles);
+            let side_normals = face.side_normals(&laid_uvs, &triangles);
             let lanes: Vec<_> = face
                 .loops()
                 .enumerate()
@@ -170,26 +171,21 @@ impl SurfacePlacement {
                 let Some(j) = flattening.patches()[f].loops[l][i].join else {
                     continue;
                 };
-                let inside = flattening.join_turn(j) == 0;
-                if inside && flattening.joins()[j].sides[0] != (f, l, i) {
+                if flattening.joins()[j].sides[0] != (f, l, i) {
                     continue;
                 }
                 let uvs: Vec<Vec2> = edge.indices.iter().map(|&k| mesh.uvs[k as usize]).collect();
-                let parts = flattening.laid_polyline(f, &uvs);
-                if inside {
-                    laid.joins.extend(parts);
-                } else {
-                    laid.cuts.extend(parts);
-                }
+                laid.joins.extend(flattening.laid_polyline(f, &uvs));
             }
-            let changes = window_uvs
+            let changes = laid_uvs
                 .iter()
                 .map(|&uv| LargestChange::of_stretches(flattening.stretches(f, uv)))
                 .collect();
             laid.faces.push(LaidFace {
                 face: f,
-                uvs: window_uvs,
+                uvs: laid_uvs,
                 flat,
+                turns,
                 points,
                 normals,
                 side_normals,
@@ -225,15 +221,25 @@ impl SurfacePlacement {
             Some(bending) => {
                 let bent = &bending.at(stage);
                 let next = bent.next_turn();
-                let motions: Vec<Transform> = turns
-                    .iter()
-                    .map(|&k| next.expect("a flat that goes around has a next turn").power(k))
-                    .collect();
+                let power = |k: i32| match k {
+                    0 => Transform::IDENTITY,
+                    _ => next.expect("a flat that goes around has a next turn").power(k),
+                };
+                let motions: Vec<Transform> = turns.iter().map(|&k| power(k)).collect();
                 laid.faces
                     .iter()
                     .map(|face| {
                         let f = face.face;
-                        let points: Vec<Vec3> = face.uvs.iter().map(|&uv| bent.point(f, uv)).collect();
+                        // Every piece of a triangle lies on one turn: its corners and the middles of its sides move
+                        // with that turn's power of R_s.
+                        let onto_main: Vec<Transform> = face.turns.iter().map(|&k| power(k)).collect();
+                        let onto_main = &onto_main;
+                        let points: Vec<Vec3> = face
+                            .uvs
+                            .iter()
+                            .zip(onto_main)
+                            .map(|(&uv, m)| m.apply_point(bent.point(f, uv)))
+                            .collect();
                         let side_normals = face
                             .triangles
                             .as_chunks::<3>()
@@ -242,7 +248,7 @@ impl SurfacePlacement {
                             .flat_map(|t| {
                                 (0..3).map(move |i| {
                                     let (a, b) = (t[i] as usize, t[(i + 1) % 3] as usize);
-                                    bent.normal(f, (face.uvs[a] + face.uvs[b]) * 0.5)
+                                    onto_main[a].apply_vector(bent.normal(f, (face.uvs[a] + face.uvs[b]) * 0.5))
                                 })
                             })
                             .collect();
@@ -251,7 +257,12 @@ impl SurfacePlacement {
                                 .iter()
                                 .map(|m| points.iter().map(|&p| m.apply_point(p)).collect())
                                 .collect(),
-                            normals: face.uvs.iter().map(|&uv| bent.normal(f, uv)).collect(),
+                            normals: face
+                                .uvs
+                                .iter()
+                                .zip(onto_main)
+                                .map(|(&uv, m)| m.apply_vector(bent.normal(f, uv)))
+                                .collect(),
                             points,
                             side_normals,
                         }

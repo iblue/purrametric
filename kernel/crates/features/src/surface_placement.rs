@@ -112,15 +112,13 @@ pub(crate) struct FacesPiece {
 ///
 /// Invariant: `t0` < `t1`; the Curve runs along the curve of the flat: its point at t0 + |f| · (s − s0), for s in
 /// `range` = (s0, s1) and f the rate of its parameter over that of the curve of the flat, is the image of the point of
-/// the curve of the flat at s, moved back by the turn, within the accuracy of the fits (up to rounding where `exact`;
+/// the curve of the flat at s, within the accuracy of the fits (up to rounding where `exact`;
 /// the Curve itself, of a converted curve). Established by [`SurfacePlacement::image`] and
 /// [`SurfacePlacement::curve_image`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImagePiece {
     /// The patch: the index of the Face among [`SurfacePlacement::faces`].
     pub patch: usize,
-    /// The turn the piece lies on.
-    pub turn: i32,
     /// The range of the parameter of the curve of the flat.
     pub range: (f64, f64),
     /// The Curve on the Face.
@@ -728,7 +726,6 @@ impl SurfacePlacement {
         let flat = piece.flat;
         ImagePiece {
             patch: flat.patch,
-            turn: flat.turn,
             range: flat.range,
             curve,
             t0,
@@ -777,11 +774,11 @@ impl FacesLaidFlat for SurfacePlacement {
                 continue;
             }
             if self.flattening.holds(f, uv) {
-                return Some(self.flattening.point(f, uv));
+                return Some(self.flattening.point_on_main_turn(f, uv));
             }
             beyond = beyond.or(Some((f, uv)));
         }
-        beyond.map(|(f, uv)| self.flattening.point(f, uv))
+        beyond.map(|(f, uv)| self.flattening.point_on_main_turn(f, uv))
     }
 
     /// The metric of the Faces laid flat ([`FacesMetric`]) where the flattening strains a Face, so that a length on

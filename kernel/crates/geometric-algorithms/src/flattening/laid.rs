@@ -1,54 +1,61 @@
 //! Meshes and polylines of the patches laid into the flat on the main turn, for drawing the flat: a triangle mesh of a
-//! patch given in its parameters, and a polyline along it, mapped by Φ_f.
+//! patch given in its parameters, and a polyline along it.
 //!
-//! **The window.** A patch that winds lies on the main turn over one period, its window ([`Flattening::new`] chooses
-//! it); one period on lies on the next turn. A mesh of such a patch, whose parameters run over another period (that
-//! of its surface, where the mesh closes), is cut at the lines where windows meet, u = start + m · period (or v), and
-//! every piece is moved by whole periods into the window before it is mapped. The cut runs through the mesh as a
-//! straight line in the parameter plane; the sides along it are where the main turn ends and the next begins. A patch
-//! that does not wind is mapped as it is.
+//! **Ends of the main turn.** Every corner is mapped by Φ_f as its parameters continue ([`Flattening::continued`]): a
+//! mesh of a patch that winds, whose parameters run over another period than the window of the layout, is mapped
+//! without a jump. Its turn coordinate says on which turn it lies. A triangle whose corners lie on several turns is
+//! cut where the main turn ends, at the coordinates n ± 1/2, and every piece is moved by R⁻ⁿ onto the main turn. A
+//! corner where a side of the triangle meets an end is the point of that side whose coordinate is that of the end, a
+//! root along the side in the parameters ([`Roots::find_in_from`]), so that it lies on the end in the flat and on the
+//! side of the given triangle in the parameters: whoever holds more per corner (the point in space, the normal)
+//! interpolates it between the two corners of that side at the same share. The sides along an end are where the main
+//! turn ends, the same line or ray for every patch it runs through.
 //!
-//! **Pieces of a triangle.** A triangle reaching over a line is clipped to each window it reaches (Sutherland–Hodgman
-//! against the two lines of the window, which are parallel, so that every new corner lies on a side of the
-//! triangle), and the convex piece is split into a fan. A new corner is the point of a side of the triangle at the
-//! line, so that whoever holds more per corner (the point in space, the normal) interpolates it between the two
-//! corners of that side. Which side of a line a corner lies on is decided exactly: a corner within rounding of the
-//! line gives a sliver on one side or the other, both a valid mesh.
+//! **Pieces of a triangle.** A triangle is clipped to each turn it reaches (Sutherland–Hodgman against the ends of the
+//! turn, which do not meet inside it), and the convex piece is split into a fan. Which side of an end a corner lies on
+//! is decided by its coordinate, exactly: a corner within rounding of an end gives a sliver on one side or the other,
+//! both a valid mesh; a corner made on an end lies on it.
 //!
 //! **Outline.** The sides of the laid triangles that no other triangle has the other way round, chained into closed
 //! loops in the direction of the triangles: the region of the patch on the main turn, to be filled. Where the given
 //! mesh closes on a periodic surface its corners lie there twice, so that both sides of that line are outline too,
 //! one up and one down; they cancel when the loops are filled even-odd.
 //!
-//! **Cost** per triangle O(1) and per window it reaches one clip; a corner on a line is made once per window it
-//! bounds (an ordered map of the corners made); the outline and the cuts O(s log s) for s sides.
+//! **Cost** per corner one evaluation of the map and its derivatives; per triangle O(1) and per turn it reaches one
+//! clip; per corner made on an end a root search; a corner on an end is made once per turn it bounds (an ordered map of
+//! the corners made); the outline and the ends O(s log s) for s sides.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_numerics::{Vec2, compare_exact};
+use pm_numerics::{Box2, Roots, Vec2, compare_exact, largest_exact, smallest_exact};
 
-use super::{Flattening, PatchMap, Window};
+use super::{Continued, Flattening, PatchMap, Window, turn_of_coordinate};
 
 /// A mesh of a patch laid into the flat on the main turn ([`Flattening::laid_mesh`]).
 ///
-/// Invariant: `uvs`, `flat` and `sources` have one entry per corner; every index of `triangles`, `outline` and `cuts`
-/// is below their length; `triangles` has three per triangle, in the order of the corners of the triangle they come
-/// from. Established by [`Flattening::laid_mesh`].
+/// Invariant: `uvs`, `flat`, `turns` and `sources` have one entry per corner; every index of `triangles`, `outline` and
+/// `cuts` is below their length; `triangles` has three per triangle, in the order of the corners of the triangle they
+/// come from, all on one turn; the corner c lies at R^turns[c] of Φ_f at uvs[c] as the parameters continue
+/// ([`Flattening::continued`]). Established by [`Flattening::laid_mesh`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaidMesh {
-    /// The parameters of each corner, within the window of a patch that winds.
+    /// The parameters of each corner, as the given mesh has them: on a side of a given triangle for a corner made
+    /// there.
     pub uvs: Vec<Vec2>,
     /// The point of the flat of each corner, on the main turn.
     pub flat: Vec<Vec2>,
+    /// Per corner the power k of R that takes Φ_f of its parameters, as they continue, onto its point of the flat: the
+    /// turn the piece of its triangle lies on, negated.
+    pub turns: Vec<i32>,
     /// Where each corner comes from: the corners a and b of the given mesh and the share w of b, the corner lying at
-    /// (1 − w) · a + w · b; (i, i, 0) for a corner of the given mesh.
+    /// (1 − w) · a + w · b in the parameters; (i, i, 0) for a corner of the given mesh.
     pub sources: Vec<(u32, u32, f64)>,
     /// Indices into the corners, three per triangle.
     pub triangles: Vec<u32>,
     /// The outline of the laid triangles (module doc): closed chains of corners, each ending at its first.
     pub outline: Vec<Vec<u32>>,
-    /// Where the main turn ends at the window of a patch that winds: chains of corners along the lines.
+    /// Where the main turn ends: chains of corners along its ends.
     pub cuts: Vec<Vec<u32>>,
 }
 
@@ -57,28 +64,53 @@ pub struct LaidMesh {
 enum Source {
     /// The corner of the given mesh.
     Corner(u32),
-    /// The point where the side between two corners of the given mesh (the smaller index first) meets the line
-    /// start + m · period.
-    OnSide(u32, u32, i64),
+    /// The point where the side between two corners of the given mesh (the smaller index first) meets the end between
+    /// turn m − 1 and turn m, at the coordinate m − 1/2.
+    OnSide(u32, u32, i32),
 }
 
-/// A corner of a clipped piece: its parameters as given (before the move into the window) and its source.
+/// A corner of a clipped piece: its source, its turn coordinate, and for a corner made on a side its share along that
+/// side from its smaller corner and the end it lies on.
 #[derive(Clone, Copy, Debug)]
 struct Corner {
-    uv: Vec2,
     source: Source,
-    /// The line it lies on, if it lies on one: m for start + m · period.
-    line: Option<i64>,
+    coordinate: f64,
+    share: f64,
+    /// The end it lies on, if it lies on one exactly: m for the end at m − 1/2.
+    end: Option<i32>,
+}
+
+/// The coordinate of the end between turn m − 1 and turn m.
+fn end_coordinate(m: i32) -> f64 {
+    f64::from(m) - 0.5
+}
+
+/// The end a corner whose turn coordinate is `coordinate` lies on exactly, if it lies on one: m for the end at m − 1/2.
+fn end_at(coordinate: f64) -> Option<i32> {
+    let m = turn_of_coordinate(coordinate);
+    match compare_exact(
+        coordinate,
+        end_coordinate(m),
+        "a coordinate against the end of its turn, computed alike",
+    ) {
+        Ordering::Equal => Some(m),
+        Ordering::Less | Ordering::Greater => None,
+    }
+}
+
+/// The parameters at the share `w` of the way from `a` to `b`.
+fn between(a: Vec2, b: Vec2, w: f64) -> Vec2 {
+    a + (b - a) * w
 }
 
 impl Flattening {
     /// The triangle mesh of patch `f` given by the parameters of its corners and its triangles, laid into the flat on
-    /// the main turn (module doc): cut where windows meet for a patch that winds, every piece moved into the window,
-    /// each corner mapped by Φ_f.
+    /// the main turn (module doc): every corner mapped by Φ_f as its parameters continue, every triangle cut where the
+    /// main turn ends, every piece moved onto the main turn.
     ///
     /// # Preconditions
     /// `f` names a patch; every index of `triangles` is below the number of corners; the corners lie in the domain of
-    /// the development of the patch.
+    /// the development of the patch, and so does every triangle in its parameters.
     ///
     /// # Cost
     /// See the module; the lists are allocated.
@@ -105,80 +137,109 @@ impl Flattening {
     /// };
     /// let flattening = Flattening::new(vec![patch], Vec::new(), FlatOrigin { patch: 0, uv: Vec2::new(1.0, 1.0) })
     ///     .expect("a plane lies flat");
-    /// // One triangle of the plane, which does not wind: laid as it is.
+    /// // One triangle of the plane, which does not go around: laid as it is.
     /// let laid = flattening.laid_mesh(0, &[Vec2::ZERO, Vec2::new(4.0, 0.0), Vec2::new(4.0, 3.0)], &[0, 1, 2]);
     /// assert_eq!(laid.triangles, [0, 1, 2]);
     /// assert!(laid.cuts.is_empty());
     /// ```
     pub fn laid_mesh(&self, f: usize, uvs: &[Vec2], triangles: &[u32]) -> LaidMesh {
-        let map = &self.maps[f];
+        let continued: Vec<Continued> = uvs.iter().map(|&uv| self.continued(f, uv)).collect();
         let mut laid = LaidMesh {
             uvs: Vec::new(),
             flat: Vec::new(),
+            turns: Vec::new(),
             sources: Vec::new(),
             triangles: Vec::with_capacity(triangles.len()),
             outline: Vec::new(),
             cuts: Vec::new(),
         };
-        let Some(window) = map.window else {
-            laid.uvs = uvs.to_vec();
-            laid.flat = uvs.iter().map(|&uv| map.point(uv)).collect();
-            laid.sources = (0..uvs.len() as u32).map(|i| (i, i, 0.0)).collect();
-            laid.triangles = triangles.to_vec();
-            laid.outline = chained(&outline_sides(&laid.triangles));
-            return laid;
-        };
-        let mut cuts: Vec<[u32; 2]> = Vec::new();
-        let mut made: BTreeMap<(Source, i64), u32> = BTreeMap::new();
+        // The pieces of every triangle, each on its turn: their corners one after the other in `pieced`.
+        let mut pieces: Vec<(i32, std::ops::Range<usize>)> = Vec::with_capacity(triangles.len() / 3);
+        let mut pieced: Vec<Corner> = Vec::with_capacity(triangles.len());
+        // The corners made on sides, by side and end: their shares, the same for every triangle along the side.
+        let mut shares: BTreeMap<Source, f64> = BTreeMap::new();
         for t in triangles.as_chunks::<3>().0 {
             let triangle: Vec<Corner> = t
                 .iter()
-                .map(|&i| Corner {
-                    uv: uvs[i as usize],
-                    source: Source::Corner(i),
-                    line: window.line_of(uvs[i as usize]),
+                .map(|&i| {
+                    let coordinate = continued[i as usize].coordinate;
+                    Corner {
+                        source: Source::Corner(i),
+                        coordinate,
+                        share: 0.0,
+                        end: end_at(coordinate),
+                    }
                 })
                 .collect();
-            let along = |c: &Corner| c.uv.component(window.axis);
-            let lowest = triangle.iter().map(along).fold(f64::INFINITY, |a, b| {
-                pm_numerics::smaller_exact(a, b, "the parameters of the corners of one triangle, the least taken")
-            });
-            let highest = triangle.iter().map(along).fold(f64::NEG_INFINITY, |a, b| {
-                pm_numerics::larger_exact(a, b, "the parameters of the corners of one triangle, the largest taken")
-            });
-            for m in window.copy_of(lowest)..=window.copy_of(highest) {
-                let piece = window.clipped(&triangle, m);
-                if piece.len() < 3 {
-                    continue;
+            let coordinates = triangle.iter().map(|c| c.coordinate);
+            let lowest = smallest_exact(
+                coordinates.clone(),
+                f64::INFINITY,
+                "the coordinates of the corners of one triangle, the least taken",
+            );
+            let highest = largest_exact(
+                coordinates,
+                f64::NEG_INFINITY,
+                "the coordinates of the corners of one triangle, the largest taken",
+            );
+            for n in turn_of_coordinate(lowest)..=turn_of_coordinate(highest) {
+                let mut crossing =
+                    |a: &Corner, b: &Corner, m: i32| self.crossing(f, uvs, &continued, &mut shares, a, b, m);
+                let piece = clipped(&triangle, n, &mut crossing);
+                if piece.len() >= 3 {
+                    pieces.push((n, pieced.len()..pieced.len() + piece.len()));
+                    pieced.extend(piece);
                 }
-                let mut index = |c: &Corner, laid: &mut LaidMesh| -> u32 {
-                    *made.entry((c.source, m)).or_insert_with(|| {
-                        let uv = window.moved(c.uv, m);
-                        laid.uvs.push(uv);
-                        laid.flat.push(map.point(uv));
-                        laid.sources.push(match c.source {
-                            Source::Corner(i) => (i, i, 0.0),
+            }
+        }
+        // Every corner of the given mesh keeps its index, on the first turn a piece takes it on (its own where none
+        // does), so that a mesh that is not cut is laid as it is given; every other corner follows.
+        let mut first_turn: Vec<Option<i32>> = vec![None; uvs.len()];
+        for (n, range) in &pieces {
+            for c in &pieced[range.clone()] {
+                if let Source::Corner(i) = c.source {
+                    first_turn[i as usize].get_or_insert(*n);
+                }
+            }
+        }
+        let mut made: BTreeMap<(Source, i32), u32> = BTreeMap::new();
+        for (i, at) in continued.iter().enumerate() {
+            let n = first_turn[i].unwrap_or_else(|| turn_of_coordinate(at.coordinate));
+            made.insert((Source::Corner(i as u32), n), i as u32);
+            laid.uvs.push(uvs[i]);
+            laid.flat.push(self.turns.power(-n).apply(at.point));
+            laid.turns.push(-n);
+            laid.sources.push((i as u32, i as u32, 0.0));
+        }
+        let mut cuts: Vec<[u32; 2]> = Vec::new();
+        for (n, range) in pieces {
+            let piece = &pieced[range];
+            let corners: Vec<u32> = piece
+                .iter()
+                .map(|c| {
+                    *made.entry((c.source, n)).or_insert_with(|| {
+                        let (a, b, w, uv, at) = match c.source {
+                            Source::Corner(i) => (i, i, 0.0, uvs[i as usize], continued[i as usize]),
                             Source::OnSide(a, b, _) => {
-                                let (ua, ub) = (along_uv(uvs[a as usize], &window), along_uv(uvs[b as usize], &window));
-                                (
-                                    a,
-                                    b,
-                                    (window.line(c.line.expect("a corner on a side lies on a line")) - ua) / (ub - ua),
-                                )
+                                let uv = between(uvs[a as usize], uvs[b as usize], c.share);
+                                (a, b, c.share, uv, self.continued(f, uv))
                             }
-                        });
+                        };
+                        laid.uvs.push(uv);
+                        laid.flat.push(self.turns.power(-n).apply(at.point));
+                        laid.turns.push(-n);
+                        laid.sources.push((a, b, w));
                         (laid.uvs.len() - 1) as u32
                     })
-                };
-                let corners: Vec<u32> = piece.iter().map(|c| index(c, &mut laid)).collect();
-                for k in 1..corners.len() - 1 {
-                    laid.triangles.extend([corners[0], corners[k], corners[k + 1]]);
-                }
-                for k in 0..piece.len() {
-                    let (a, b) = (&piece[k], &piece[(k + 1) % piece.len()]);
-                    if a.line.is_some() && a.line == b.line {
-                        cuts.push([corners[k], corners[(k + 1) % piece.len()]]);
-                    }
+                })
+                .collect();
+            for k in 1..corners.len() - 1 {
+                laid.triangles.extend([corners[0], corners[k], corners[k + 1]]);
+            }
+            for k in 0..piece.len() {
+                let (a, b) = (&piece[k], &piece[(k + 1) % piece.len()]);
+                if a.end.is_some() && a.end == b.end {
+                    cuts.push([corners[k], corners[(k + 1) % piece.len()]]);
                 }
             }
         }
@@ -187,23 +248,170 @@ impl Flattening {
         laid
     }
 
-    /// The polyline of patch `f` through the parameters `uvs`, laid into the flat on the main turn: cut where it
-    /// crosses a line where windows meet for a patch that winds (module doc), each part moved into the window and
-    /// mapped by Φ_f. One part for a patch that does not wind.
+    /// The corner where the side of a piece from `a` to `b`, whose coordinates lie on either side of the end m (at
+    /// m − 1/2), meets it: on the side of the given triangle the two lie on, at the share of it from its smaller corner
+    /// where the coordinate of Φ_f along it, in the parameters, is that of the end. The share is found once per side
+    /// and end and kept in `shares`, so that every triangle along the side has the same corner.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the patch, its corners mapped and the shares found are the state of one mesh laid"
+    )]
+    fn crossing(
+        &self,
+        f: usize,
+        uvs: &[Vec2],
+        continued: &[Continued],
+        shares: &mut BTreeMap<Source, f64>,
+        a: &Corner,
+        b: &Corner,
+        m: i32,
+    ) -> Corner {
+        // A side the first end cut runs on along the side of the triangle its corner made there lies on: the sides
+        // along an end do not meet another end.
+        let (x, y) = match (a.source, b.source) {
+            (Source::Corner(i), Source::Corner(j)) => (i.min(j), i.max(j)),
+            (Source::OnSide(i, j, _), _) | (_, Source::OnSide(i, j, _)) => (i, j),
+        };
+        let (from, to) = (uvs[x as usize], uvs[y as usize]);
+        let end = end_coordinate(m);
+        // The share of a corner along the side, and the value and the derivative there of the coordinate less the
+        // end's; a corner made on another end has no slope at hand, which only costs the search a step.
+        let bound = |c: &Corner| match c.source {
+            Source::Corner(i) => {
+                let share = if i == x { 0.0 } else { 1.0 };
+                (share, (c.coordinate - end, continued[i as usize].slope.dot(to - from)))
+            }
+            Source::OnSide(..) => (c.share, (c.coordinate - end, 0.0)),
+        };
+        let source = Source::OnSide(x, y, m);
+        let share = *shares.entry(source).or_insert_with(|| {
+            let (lower, upper) = match compare_exact(bound(a).0, bound(b).0, "shares along one side, as made") {
+                Ordering::Greater => (bound(b), bound(a)),
+                Ordering::Less | Ordering::Equal => (bound(a), bound(b)),
+            };
+            let along = |w: f64| {
+                let at = self.continued(f, between(from, to, w));
+                (at.coordinate - end, at.slope.dot(to - from))
+            };
+            Roots::find_in_from(along, lower, upper, 0.0)
+                .expect("the coordinate along a side within the domain of the map is finite")
+        });
+        Corner {
+            source,
+            coordinate: end_coordinate(m),
+            share,
+            end: Some(m),
+        }
+    }
+
+    /// The polyline of patch `f` through the parameters `uvs`, laid into the flat on the main turn (module doc): every
+    /// point mapped by Φ_f as its parameters continue, the polyline cut where it crosses an end of the main turn, each
+    /// part moved onto the main turn. One part where it does not cross an end.
     ///
     /// # Preconditions
-    /// `f` names a patch; the points lie in the domain of the development of the patch.
+    /// `f` names a patch; the points, and the segments between them in the parameters, lie in the domain of the
+    /// development of the patch.
     ///
     /// # Cost
-    /// O(points); the parts are allocated.
+    /// O(points) evaluations of the map; per crossing a root search; the parts are allocated.
     pub fn laid_polyline(&self, f: usize, uvs: &[Vec2]) -> Vec<Vec<Vec2>> {
-        self.maps[f].laid_polyline(uvs)
+        let mut parts: Vec<Vec<Vec2>> = Vec::new();
+        let mut current: Vec<Vec2> = Vec::new();
+        let mut before: Option<(Vec2, Continued, i32)> = None;
+        for &uv in uvs {
+            let at = self.continued(f, uv);
+            let n = turn_of_coordinate(at.coordinate);
+            if let Some((from, previous, m)) = before {
+                // Every end the segment crosses ends a part and starts the next, at the point of the segment there.
+                let step = if n > m { 1 } else { -1 };
+                let mut turn = m;
+                while turn != n {
+                    let end = if step > 0 { turn + 1 } else { turn };
+                    let e = end_coordinate(end);
+                    let along = |w: f64| {
+                        let c = self.continued(f, between(from, uv, w));
+                        (c.coordinate - e, c.slope.dot(uv - from))
+                    };
+                    let w = Roots::find_in_from(
+                        along,
+                        (0.0, (previous.coordinate - e, 0.0)),
+                        (1.0, (at.coordinate - e, 0.0)),
+                        0.0,
+                    )
+                    .expect("the coordinate along a segment within the domain of the map is finite");
+                    let crossing = self.continued(f, between(from, uv, w)).point;
+                    current.push(self.turns.power(-turn).apply(crossing));
+                    parts.push(std::mem::take(&mut current));
+                    turn += step;
+                    current.push(self.turns.power(-turn).apply(crossing));
+                }
+            }
+            current.push(self.turns.power(-n).apply(at.point));
+            before = Some((uv, at, n));
+        }
+        parts.push(current);
+        parts
+    }
+
+    /// The box of the main turn: of the polylines of the loops of the patches laid onto it
+    /// ([`Flattening::laid_polyline`]).
+    pub(super) fn main_turn_extent(&self) -> Box2 {
+        (0..self.patches.len())
+            .flat_map(|f| {
+                self.regions[f]
+                    .loops()
+                    .iter()
+                    .flat_map(move |lp| self.laid_polyline(f, lp))
+            })
+            .map(Box2::from_points)
+            .reduce(|a, b| a.union(&b))
+            .expect("a flattening has a patch")
     }
 }
 
+/// The part of the convex polygon `polygon` on turn `n`: clipped against the end below it (keeping the coordinates from
+/// n − 1/2 on) and the end above it (keeping those below n + 1/2), the corners where a side crosses an end made by
+/// `crossing`.
+fn clipped(polygon: &[Corner], n: i32, crossing: &mut impl FnMut(&Corner, &Corner, i32) -> Corner) -> Vec<Corner> {
+    let low = clipped_at(polygon, n, Ordering::Greater, crossing);
+    clipped_at(&low, n + 1, Ordering::Less, crossing)
+}
+
+/// The part of `polygon` on the side `keep` of the end m (at the coordinate m − 1/2), the end itself included
+/// (Sutherland–Hodgman): a corner on the end belongs to both turns it bounds.
+fn clipped_at(
+    polygon: &[Corner],
+    m: i32,
+    keep: Ordering,
+    crossing: &mut impl FnMut(&Corner, &Corner, i32) -> Corner,
+) -> Vec<Corner> {
+    let side = |c: &Corner| match c.end {
+        Some(on) if on == m => Ordering::Equal,
+        _ => compare_exact(
+            c.coordinate,
+            end_coordinate(m),
+            "a corner against an end of the main turn: either side gives a valid clip",
+        ),
+    };
+    let inside = |c: &Corner| side(c) != keep.reverse();
+    let mut kept = Vec::with_capacity(polygon.len() + 1);
+    for k in 0..polygon.len() {
+        let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+        if inside(&a) {
+            kept.push(a);
+        }
+        if inside(&a) != inside(&b) && side(&a) != Ordering::Equal && side(&b) != Ordering::Equal {
+            kept.push(crossing(&a, &b, m));
+        }
+    }
+    kept
+}
+
 impl PatchMap {
-    /// [`Flattening::laid_polyline`] on the patch of this map.
-    pub(super) fn laid_polyline(&self, uvs: &[Vec2]) -> Vec<Vec<Vec2>> {
+    /// The polyline through the parameters `uvs` of the patch of this map as it is laid out: cut where it crosses a
+    /// line where windows meet for a patch that winds, each part moved into the window and mapped. One part for a patch
+    /// that does not wind.
+    pub(super) fn layout_polyline(&self, uvs: &[Vec2]) -> Vec<Vec<Vec2>> {
         let Some(window) = self.window else {
             return vec![uvs.iter().map(|&uv| self.point(uv)).collect()];
         };
@@ -304,72 +512,8 @@ impl Window {
         ((t - self.start) / self.period).floor() as i64
     }
 
-    /// The line `uv` lies on exactly, if it lies on one.
-    fn line_of(&self, uv: Vec2) -> Option<i64> {
-        let t = uv.component(self.axis);
-        let m = self.copy_of(t);
-        match compare_exact(
-            t,
-            self.line(m),
-            "a parameter against the start of its copy of the window, computed alike",
-        ) {
-            Ordering::Equal => Some(m),
-            Ordering::Less | Ordering::Greater => None,
-        }
-    }
-
     /// `uv` of the copy m of the window moved into the window.
     fn moved(&self, uv: Vec2, m: i64) -> Vec2 {
         uv.with_component(self.axis, uv.component(self.axis) - m as f64 * self.period)
-    }
-
-    /// The part of the convex polygon `polygon` in the copy m of the window, clipped against its two lines.
-    fn clipped(&self, polygon: &[Corner], m: i64) -> Vec<Corner> {
-        let low = self.clipped_at(polygon, m, Ordering::Greater);
-        self.clipped_at(&low, m + 1, Ordering::Less)
-    }
-
-    /// The part of `polygon` on the side `keep` of the line m, the line itself included (Sutherland–Hodgman).
-    fn clipped_at(&self, polygon: &[Corner], m: i64, keep: Ordering) -> Vec<Corner> {
-        let line = self.line(m);
-        let side = |c: &Corner| match c.line {
-            Some(on) if on == m => Ordering::Equal,
-            _ => compare_exact(
-                c.uv.component(self.axis),
-                line,
-                "a corner against a line of the windows: either side gives a valid clip",
-            ),
-        };
-        let inside = |c: &Corner| side(c) != keep.reverse();
-        let mut kept = Vec::with_capacity(polygon.len() + 1);
-        for k in 0..polygon.len() {
-            let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
-            if inside(&a) {
-                kept.push(a);
-            }
-            if inside(&a) != inside(&b) && side(&a) != Ordering::Equal && side(&b) != Ordering::Equal {
-                kept.push(self.crossing(&a, &b, m));
-            }
-        }
-        kept
-    }
-
-    /// The point where the side from `a` to `b`, which lie on both sides of the line m, meets it. Both lie on one side
-    /// of the given triangle, whose corners name the point.
-    fn crossing(&self, a: &Corner, b: &Corner, m: i64) -> Corner {
-        let (ua, ub) = (a.uv.component(self.axis), b.uv.component(self.axis));
-        let line = self.line(m);
-        let uv = (a.uv + (b.uv - a.uv) * ((line - ua) / (ub - ua))).with_component(self.axis, line);
-        // A side that the first line cut runs on along the side of the triangle its corner made there lies on: the
-        // sides along that line are parallel to the second and cross no line.
-        let (x, y) = match (a.source, b.source) {
-            (Source::Corner(i), Source::Corner(j)) => (i, j),
-            (Source::OnSide(i, j, _), _) | (_, Source::OnSide(i, j, _)) => (i, j),
-        };
-        Corner {
-            uv,
-            source: Source::OnSide(x.min(y), x.max(y), m),
-            line: Some(m),
-        }
     }
 }

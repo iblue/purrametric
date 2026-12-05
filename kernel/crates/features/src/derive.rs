@@ -26,22 +26,23 @@
 //! parameter. Offset, Intersection and Silhouette are projections onto the plane, which a spatial sketch has not.
 //!
 //! **In a Surface Sketch** (Convert, Offset): what lies on the Faces of the sketch comes into its flat through its
-//! curve in the parameter plane of its Face, laid by the map of the Face onto the main turn where it starts
-//! ([`pm_geometric_algorithms::Flattening::image_of`]): an Edge through a lane on one of the Faces, a Vertex at the end
-//! of such a lane, an entity of another Surface Sketch through the pieces of its image on Faces of both sketches, a
-//! point of one through its place. A piece goes on where the piece before it ends, on the turn whose copy of it starts
-//! there. Whatever does not lie on the Faces (an object of other Faces, a sketch in a plane or in space, a region, a
-//! construction curve) is refused with `NotOnFaces`; an entity of another Surface Sketch whose image leaves its Faces
-//! with `LeavesFaces`. A point of a source lies once on every turn its curves are laid on, so one source point can
-//! lie at several places of the flat: each place gets a point of its own, ranked in the order the sources meet them
-//! ([`ranked_by_place`]). A curve laid into the flat that becomes a fixed curve keeps the Curve on the Faces it was
-//! laid from ([`CurveOnFaces`], [`laid_from`]): an Edge, the curve of its lane and its Face; a piece of the image of a
-//! curve of another Surface Sketch, its Curve, its curve in the parameter plane, its Face and the Edges it lies on and
-//! ends on ([`SurfacePlacement::converted_from`]). That Curve is the image of the fixed curve on the Faces. A curve
-//! that becomes an entity built from points (a line, an arc, an ellipse, laid exactly where its Face unrolls) keeps
-//! none, and its image is that of the flat. The boundary of the Faces keeps its Edges likewise
-//! ([`boundary_derived`]). An offset is the offset of what Convert yields, in the flat, and keeps nothing.
-//! Intersection and Silhouette need a plane in space and are refused with `PlanarOnly`.
+//! curve in the parameter plane of its Face, laid by the map of the Face onto the main turn
+//! ([`pm_geometric_algorithms::Flattening::image_of`]): an Edge through a lane on one of the Faces, at its middle as
+//! the boundary lays its lanes, a Vertex at the end of such a lane, an entity of another Surface Sketch through the
+//! pieces of its image on Faces of both sketches, the first where it starts, a point of one through its place. A piece
+//! goes on where the piece before it ends, on the turn whose copy of it starts there. Whatever does not lie on the
+//! Faces (an object of other Faces, a sketch in a plane or in space, a region, a construction curve) is refused with
+//! `NotOnFaces`; an entity of another Surface Sketch whose image leaves its Faces with `LeavesFaces`. A point of a
+//! source lies once on every turn its curves are laid on, so one source point can lie at several places of the flat:
+//! each place gets a point of its own, ranked in the order the sources meet them ([`ranked_by_place`]). A curve laid
+//! into the flat that becomes a fixed curve keeps the Curve on the Faces it was laid from ([`CurveOnFaces`],
+//! [`laid_from`]): an Edge, the curve of its lane and its Face; a piece of the image of a curve of another Surface
+//! Sketch, its Curve, its curve in the parameter plane, its Face and the Edges it lies on and ends on
+//! ([`SurfacePlacement::converted_from`]). That Curve is the image of the fixed curve on the Faces. A curve that
+//! becomes an entity built from points (a line, an arc, an ellipse, laid exactly where its Face unrolls) keeps none,
+//! and its image is that of the flat. The boundary of the Faces keeps its Edges likewise ([`boundary_derived`]). An
+//! offset is the offset of what Convert yields, in the flat, and keeps nothing. Intersection and Silhouette need a
+//! plane in space and are refused with `PlanarOnly`.
 //!
 //! **Pieces.** A curve that comes as several pieces (the image of a curve of a Surface Sketch across the Edges of its
 //! Faces, in space or in another flat) is one source per piece ([`chain_sources`]): keyed `Projected` by the curve and
@@ -543,7 +544,7 @@ fn laid_in_reach(
     }
     parts
         .into_iter()
-        .map(|((a, b), part)| {
+        .map(|(((a, b), _), part)| {
             let ends = if along { (a, b) } else { (b, a) };
             in_sketch(&part.curve, (part.scale, part.shift), ends).ok_or_else(&failed)
         })
@@ -1015,9 +1016,9 @@ impl State {
     }
 
     /// The Edge `edge` laid into the flat of the Surface Sketch on `faces` through its first lane on one of the Faces,
-    /// over the range of the Edge from its start, on the main turn where it starts and within the reach from there
-    /// ([`laid_in_reach`], [`State::edge_sources`]), keeping the Edge on that Face as its image ([`laid_from`]); none
-    /// where no lane of it lies on the Faces.
+    /// over the range of the Edge from its start, as the boundary lays its lanes ([`Flattening::boundary_in_reach`]):
+    /// on the main turn at its middle and within the reach from there ([`laid_in_reach`], [`State::edge_sources`]),
+    /// keeping the Edge on that Face as its image ([`laid_from`]); none where no lane of it lies on the Faces.
     ///
     /// # Errors
     /// [`ParameterError::FlatteningFails`] naming the Face where its image cannot be fitted.
@@ -1029,9 +1030,10 @@ impl State {
                 continue;
             };
             let range = (edge.t0(), edge.t1());
-            let image = faces.laid_image(f, lane.pcurve(), range, range.0)?;
+            let middle = (range.0 + range.1) / 2.0;
+            let image = faces.laid_image(f, lane.pcurve(), range, middle)?;
             let turns = faces.flattening().turns();
-            let laid = laid_in_reach(turns, &image, range, range.0, || faces.flattening_fails(f))?;
+            let laid = laid_in_reach(turns, &image, range, middle, || faces.flattening_fails(f))?;
             return Ok(Some(
                 self.edge_sources(edge, laid_from(&self.curve_on_face(lane), laid)),
             ));

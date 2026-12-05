@@ -13,7 +13,9 @@ use pm_numerics::{
 
 use super::region::PatchRegion;
 use super::strain::{Bent, Holonomy, Problem, Rigid, Side, StrainError, Tie, Winding, solve};
-use super::{FlatJoin, FlatOrigin, FlatPatch, FlatPath, FlatteningError, LargestChange, PatchMap, Turns, Window};
+use super::{
+    FlatJoin, FlatOrigin, FlatPatch, FlatPath, FlatteningError, LargestChange, PatchMap, Turns, Window, angle_about,
+};
 
 /// The parts into which a join is divided to fit the placement of a patch to its neighbour: the motion is fitted to
 /// the points at their bounds, nine with the ends. Two points fix a motion; eight parts see a misfit anywhere along a
@@ -25,12 +27,16 @@ pub const JOIN_PARTS: usize = 8;
 /// revolutions, far more than a flat that does not lie over itself can. Depends on nothing else.
 pub const SWEEP_PARTS: usize = 64;
 
-/// What the layout gives: the map of each patch, how the flat goes around, and the box of the main turn.
+/// What the layout gives: the map of each patch, how the flat goes around, and the boxes of the layout.
 pub(super) struct Layout {
     pub(super) maps: Vec<PatchMap>,
     pub(super) turns: Turns,
+    /// The angle about the centre of a rotation R about which the angles of the layout unroll: the middle of the angles
+    /// it spans. 0 without a rotation.
+    pub(super) unrolled_about: f64,
+    /// The box of the layout: every patch once, as it is laid out.
     pub(super) extent: Box2,
-    /// The box of the image of each patch on the main turn.
+    /// The box of the image of each patch as it is laid out.
     pub(super) boxes: Vec<Box2>,
     /// Per join the turn across it: its second side moved by Rᵏ lies on its first (0 for the joins of the tree).
     pub(super) join_turns: Vec<i32>,
@@ -213,11 +219,11 @@ pub(super) fn lay_out(
         "the patches of a flattening are connected through their joins"
     );
 
-    // The boxes of the patches and of the main turn: of the polylines of their loops laid onto the main turn, where they
-    // cross the lines of their windows included.
+    // The boxes of the patches and of the layout: of the polylines of their loops laid out, where they cross the lines
+    // of their windows included.
     let boxes: Vec<Box2> = (0..patches.len())
         .map(|f| {
-            let laid = regions[f].loops().iter().flat_map(|lp| maps[f].laid_polyline(lp));
+            let laid = regions[f].loops().iter().flat_map(|lp| maps[f].layout_polyline(lp));
             Box2::from_points(laid.flatten())
         })
         .collect();
@@ -283,7 +289,7 @@ pub(super) fn lay_out(
             points,
         });
     }
-    let (turns, exponents) = agreed_turns(&ways, extent)?;
+    let (turns, exponents, unrolled_about) = agreed_turns(&ways, extent)?;
     let mut join_turns = vec![0; joins.len()];
     for (way, exponent) in ways.iter().zip(exponents) {
         // A way through a join outside the tree starts with that join; its motion takes the second side's patch onto
@@ -304,6 +310,7 @@ pub(super) fn lay_out(
     Ok(Layout {
         maps,
         turns,
+        unrolled_about,
         extent,
         boxes,
         join_turns,
@@ -434,22 +441,25 @@ fn tree_path(
 
 /// The turns the ways around agree on: none if every motion comes back within [`LINEAR_RESOLUTION`] over `extent`;
 /// otherwise R from the first that does not, directed so that it moves the origin towards +x (towards +y where it
-/// moves it across x), and every other one R, R⁻¹ or the identity. A rotation has the middle of the main turn halfway
-/// along the way that gives it, which runs across the main turn from one side of its seam to the other.
+/// moves it across x), and every other one R, R⁻¹ or the identity. The way that gives R runs across the layout from
+/// one side of where it closes to the other: about the centre of a rotation, the layout spans the angle of R from where
+/// that way starts, and its angles unroll about the middle of that span. The middle of the turns is the angle of the
+/// origin, unrolled there.
 ///
 /// # Returns
-/// The turns, and per way the power of R its motion is: 1, −1 or 0.
+/// The turns; per way the power of R its motion is: 1, −1 or 0; and the angle about which the angles of the layout
+/// unroll about the centre of a rotation ([`Flattening::turn_at`]), 0 without one.
 ///
 /// # Errors
 /// [`FlatteningError::WaysGoAround`] naming the first way that goes around and every way that is neither R, nor R⁻¹,
 /// nor the identity.
-fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>), FlatteningError> {
+fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>, f64), FlatteningError> {
     let around: Vec<&WayAround> = ways
         .iter()
         .filter(|w| power_of(&w.motion, &Motion2::IDENTITY, &extent).is_none())
         .collect();
     let Some(first) = around.first() else {
-        return Ok((Turns::None, vec![0; ways.len()]));
+        return Ok((Turns::None, vec![0; ways.len()], 0.0));
     };
     let mut r = first.motion;
     let mut points = first.points.clone();
@@ -492,21 +502,23 @@ fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>), F
         .iter()
         .map(|w| power_of(&w.motion, &r, &extent).expect("every way is R, R⁻¹ or the identity, checked above"))
         .collect();
-    let turns = match center {
-        None => Turns::Beside(r),
+    let (turns, unrolled_about) = match center {
+        None => (Turns::Beside(r), 0.0),
         Some(c) => {
-            // The way runs from one side of the seam where the band closes to the other, once across the main turn.
+            // The way runs from one side of where the layout closes to the other, once across it.
             let angle = swept_angle(c, &points);
             let start = points[0] - c;
-            Turns::About {
+            let unrolled_about = atan2(start.y, start.x) + angle / 2.0;
+            let turns = Turns::About {
                 motion: r,
                 center: c,
                 angle,
-                middle: atan2(start.y, start.x) + angle / 2.0,
-            }
+                middle: angle_about(c, unrolled_about, Vec2::ZERO),
+            };
+            (turns, unrolled_about)
         }
     };
-    Ok((turns, exponents))
+    Ok((turns, exponents, unrolled_about))
 }
 
 /// The power k of `r` that the motion `m` is, Rᵏ moving no point of `extent` farther than the linear resolution from

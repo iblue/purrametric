@@ -14,8 +14,8 @@
 //! 3. **Preimages.** The curve of the part moved back onto the main turn is carried into the parameter plane of its
 //!    patch: exactly where the inverse of the patch's map keeps its kind ([`Development::preimage`]), otherwise fitted
 //!    within [`pm_numerics::FIT_ACCURACY`] on the surface ([`pm_geometry::Surface::fit_pcurve`]). On a patch that
-//!    winds it lies in the window of the main turn at its middle and may run on beyond it, as the image of a curve
-//!    across the seam of a cylinder continues.
+//!    winds it lies in the window of the layout at its middle and may run on beyond it, as the image of a curve across
+//!    the seam of a cylinder continues.
 //! 4. **Ends.** A part that ends where it crosses an edge names the lane of its patch and the parameter of the lane
 //!    there: the crossing is decided once, as a point on the edge, and both parts that meet there end at it. A part
 //!    that lies on the image of a lane names it: it lies on that lane's edge.
@@ -68,7 +68,8 @@ pub struct FlatPiece {
     pub range: (f64, f64),
     /// The patch.
     pub patch: usize,
-    /// The turn the piece lies on, at its middle.
+    /// The turn of the layout the piece lies on at its middle: the power of R that takes Φ of `pcurve` onto the piece
+    /// (module doc of the flattening), not the turn of the main turn its points lie on, which may change along it.
     pub turn: i32,
     /// The curve in the parameter plane of the patch.
     pub pcurve: PCurve,
@@ -103,12 +104,25 @@ struct Cut {
     lanes: Vec<FlatCrossing>,
 }
 
-/// A part of the curve that lies on the image of a lane on turn `turn`: its range and the lane.
+/// A part of the curve that lies on the image of a lane: its range, the lane, the parameters of the lane at the ends of
+/// the range, and the power of R that takes the image of the lane under Φ of its patch, at the parameters of the lane
+/// as given, onto the part.
 #[derive(Clone, Copy, Debug)]
 struct OnLane {
     range: (f64, f64),
     lane: (usize, usize, usize),
+    lane_range: (f64, f64),
     turn: i32,
+}
+
+impl OnLane {
+    /// The parameter of the lane at the parameter `s` of the curve within the range, taken at the same share of both
+    /// ranges: exact where both run alike (a line by its length, a circle by its angle), near it otherwise, a start for
+    /// Newton.
+    fn lane_parameter(&self, s: f64) -> f64 {
+        let share = (s - self.range.0) / (self.range.1 - self.range.0);
+        self.lane_range.0 + (self.lane_range.1 - self.lane_range.0) * share
+    }
 }
 
 impl Flattening {
@@ -188,7 +202,8 @@ impl Flattening {
                         on_lanes.push(OnLane {
                             range: (back(o.t0), back(o.t1)),
                             lane: lane.lane,
-                            turn: k,
+                            lane_range: (at(o.s0).t, at(o.s1).t),
+                            turn: k + lane.turn,
                         });
                     }
                 }
@@ -198,7 +213,8 @@ impl Flattening {
         // the pole from either side.
         for &k in &turns {
             for pole in &self.poles {
-                let image = self.turns.power(k).apply(pole.image);
+                let on_main_turn = self.turns.power(-self.layout_turn(pole.image)).apply(pole.image);
+                let image = self.turns.power(k).apply(on_main_turn);
                 cuts.extend(
                     passes(curve, range, image, CUT_TOLERANCE)
                         .into_iter()
@@ -262,7 +278,7 @@ impl Flattening {
     /// [`PiecesError::NotCut`] where the intersection fails.
     fn cut_of(&self, curve: &PCurve, range: (f64, f64), center: Vec2, middle: f64) -> Result<Vec<Cut>, PiecesError> {
         let crossings =
-            ray_crossings(curve, range, center, cut_direction(middle)).map_err(|_| PiecesError::NotCut(None))?;
+            ray_crossings(curve, range, center, &[cut_direction(middle)]).map_err(|_| PiecesError::NotCut(None))?;
         Ok(crossings.into_iter().map(|s| Cut { s, lanes: Vec::new() }).collect())
     }
 
@@ -285,22 +301,35 @@ impl Flattening {
             compare_exact(r.0, middle, "parameters of one curve, compared exactly") == Ordering::Less
                 && compare_exact(middle, r.1, "parameters of one curve, compared exactly") == Ordering::Less
         };
-        // The patch and the turn on which the part lies, the turn by which it is moved onto the main one, and the
-        // lane whose image it lies on.
-        let (patch, copy_turn, lies_on) = match on_lanes.iter().find(|o| inside(o.range)) {
+        // The patch, the turn by which the part is moved onto the layout, the lane whose image it lies on, and
+        // parameters near those of its middle there, from which Newton finds them: in the plane the inverse of a map
+        // that turns about a point by more than half a revolution has more than one, a revolution apart.
+        let (patch, copy_turn, lies_on, start) = match on_lanes.iter().find(|o| inside(o.range)) {
             Some(o) => {
                 let patch = self.side_of(o.lane);
-                (patch, o.turn, self.lane_on_side(o.lane, patch))
+                // The other side of a join runs along the same parameter of the edge.
+                let side = self
+                    .lane_on_side(o.lane, patch)
+                    .expect("a part on a lane of another patch lies on a join with a side on the patch");
+                let start = self.patches[side.0].loops[side.1][side.2]
+                    .pcurve
+                    .eval(o.lane_parameter(middle));
+                (patch, self.turn_on_side(o.lane, o.turn, patch), Some(side), start)
             }
             None => match self.place_of(p, None) {
-                Some(place) if place.on_patch => (place.patch, place.turn, None),
+                Some(place) if place.on_patch => (
+                    place.patch,
+                    place.turn - self.turn_at(place.patch, place.uv),
+                    None,
+                    place.uv,
+                ),
                 _ => return Ok(None),
             },
         };
         let map = &self.maps[patch];
         let back = self.turns.power(-copy_turn);
         let near = map
-            .parameters(back.apply(p), self.middle_of(patch))
+            .parameters(back.apply(p), start)
             .ok_or(PiecesError::NotFitted(patch))?;
         let (reduced, periods) = map.reduced(near);
         let window = reduced - near;
@@ -414,8 +443,24 @@ impl Flattening {
         }
     }
 
-    /// The crossing of an edge among `lanes` on patch `f`: the one whose lane belongs to `f`, or, for a lane of a join
-    /// whose other side belongs to `f`, that other side at the same parameter of the edge.
+    /// The power of R that takes the image of the lane of patch `f` along the edge of `lane` (the lane itself, or the
+    /// other side of its join) under Φ_f onto a part of a curve that the power `turn` takes the image of `lane` onto:
+    /// across a join, its turn in the layout ([`Flattening::join_turn`]) more or less.
+    fn turn_on_side(&self, lane: (usize, usize, usize), turn: i32, f: usize) -> i32 {
+        if lane.0 == f {
+            return turn;
+        }
+        let j = self.patches[lane.0].loops[lane.1][lane.2]
+            .join
+            .expect("a part on a lane of another patch lies on a join");
+        // The second side moved by the turn of the join lies on the first.
+        if self.joins[j].sides[0] == lane {
+            turn + self.join_turns[j]
+        } else {
+            turn - self.join_turns[j]
+        }
+    }
+
     /// The lane of patch `f` that is `lane` or the other side of its join: the lane of `f` along the same edge.
     fn lane_on_side(&self, lane: (usize, usize, usize), f: usize) -> Option<(usize, usize, usize)> {
         if lane.0 == f {
@@ -425,6 +470,8 @@ impl Flattening {
         self.joins[j].sides.into_iter().find(|side| side.0 == f)
     }
 
+    /// The crossing of an edge among `lanes` on patch `f`: the one whose lane belongs to `f`, or, for a lane of a join
+    /// whose other side belongs to `f`, that other side at the same parameter of the edge.
     fn crossing_on(&self, f: usize, lanes: &[FlatCrossing]) -> Option<FlatCrossing> {
         lanes.iter().find(|c| c.lane.0 == f).copied().or_else(|| {
             lanes.iter().find_map(|c| {
