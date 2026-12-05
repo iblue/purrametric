@@ -452,10 +452,16 @@ impl Range {
     /// `factor` is not NaN.
     ///
     /// # Cost
-    /// O(1), two products.
-    #[inline]
+    /// O(1), two products; one for a range of one number. Inlined at every call: it is the inner operation of the
+    /// differences of Bernstein coefficients.
+    #[inline(always)]
     pub fn scaled(self, factor: f64) -> Range {
-        let ((a, b), (c, d)) = (product_outward(self.lo, factor), product_outward(self.hi, factor));
+        let (a, b) = product_outward(self.lo, factor);
+        // The ends of a range of one number are one product, rounded outward both ways at once.
+        if self.is_point() {
+            return Range::new(a, b);
+        }
+        let (c, d) = product_outward(self.hi, factor);
         Range::new(
             smaller_exact(
                 a,
@@ -498,6 +504,12 @@ impl Range {
     #[inline]
     pub fn times(self, other: Range) -> Range {
         Range::corners(self, other, product_outward).expect("a product of two ends is a number, 0 where an end is 0")
+    }
+
+    /// True where both ends are the same number, bit for bit (a range [−0, 0] is not one).
+    #[inline]
+    fn is_point(self) -> bool {
+        self.lo.to_bits() == self.hi.to_bits()
     }
 
     /// The values of `a / b` for a in the range and b in `other`, rounded outward: every number where `other` holds 0
@@ -1196,6 +1208,42 @@ mod tests {
     #[should_panic(expected = "exactly comparable quantities are numbers")]
     fn the_minkowski_sum_of_opposite_infinities_is_a_bug() {
         let _ = Range::point(f64::INFINITY).plus(Range::point(f64::NEG_INFINITY));
+    }
+
+    #[test]
+    fn a_range_of_one_number_scaled_is_the_hull_of_the_products_of_its_ends() {
+        // The special case of a range of one number against the general case, the hull of the products of both ends,
+        // bit for bit: zeros of both signs, powers of two, numbers that round, subnormal, huge and infinite ones.
+        let values = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            2.0,
+            3.0,
+            -6.0,
+            0.1,
+            -0.1,
+            1e-310,
+            f64::MIN_POSITIVE,
+            1e300,
+            -1e300,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for x in values {
+            for factor in values {
+                let point = Range::point(x);
+                let ((a, b), (c, d)) = (product_outward(point.lo(), factor), product_outward(point.hi(), factor));
+                let general = (a.min(c).to_bits(), b.max(d).to_bits());
+                let scaled = point.scaled(factor);
+                assert_eq!(
+                    (scaled.lo().to_bits(), scaled.hi().to_bits()),
+                    general,
+                    "{x} scaled by {factor}"
+                );
+            }
+        }
     }
 
     #[test]
