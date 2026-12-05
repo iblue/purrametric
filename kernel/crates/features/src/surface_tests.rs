@@ -575,7 +575,7 @@ fn a_chain_through_the_axis_between_two_curves_off_it_names_them() {
 
 /// Inserts a sweep of `profile` along the entities `path` that builds `result`, twisted by `twist`, and regenerates
 /// it.
-fn swept(
+pub(crate) fn swept(
     part: &mut Part,
     profile: Vec<Reference>,
     path: Vec<Reference>,

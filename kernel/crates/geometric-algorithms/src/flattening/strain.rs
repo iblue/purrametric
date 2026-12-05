@@ -100,7 +100,10 @@
 //!    turn ([`flat_maps`]).
 //! 5. **Folds.** On every cell of a bent patch that meets it, det J is a polynomial of degree 5 in u and in v. Its
 //!    Bernstein coefficients prove it positive; where they do not, the cell is halved, down to [`FOLD_HALVINGS`] times,
-//!    and a part whose corner has det J ≤ 0 on the patch folds the flat there.
+//!    and a part whose corner has det J ≤ 0 on the patch folds the flat there. The map of every grid is proven so
+//!    before it is refined, and the solve ends at the first that folds: where a patch is curved so strongly that
+//!    turning over strains it less than lying flat, the least strain has a crease, along which no grid resolves it,
+//!    so the refinement would not end.
 //! 6. **The largest strain**: the largest |λ − 1| over the points of the quadrature on the bent patches, λ the
 //!    principal stretches (the square roots of the eigenvalues of L⁻¹ JᵀJ L⁻ᵀ).
 
@@ -663,8 +666,8 @@ struct TieLinearization {
 /// # Errors
 /// [`StrainError::NotComputed`] where a surface is not regular at a point of the quadrature, or the solve or the
 /// refinement does not converge within [`STRAIN_MAX_STEPS`], [`STRAIN_MAX_POINTS`] and [`STRAIN_FINEST_CELLS`];
-/// [`StrainError::TiesDoNotHold`] for ties that do not hold after [`TIE_ROUNDS`]; [`StrainError::Folds`] where a map
-/// folds its patch.
+/// [`StrainError::TiesDoNotHold`] for ties that do not hold after [`TIE_ROUNDS`]; [`StrainError::Folds`] where the
+/// map of a grid folds its patch.
 ///
 /// # Preconditions
 /// At least one bent patch; each start covers its patch and keeps the orientation of its parameter plane, without a
@@ -673,17 +676,18 @@ struct TieLinearization {
 /// # Cost
 /// Per grid and step the normal equations, O(unknowns · envelope) to factor them; per grid an evaluation of the first
 /// derivatives of the surfaces per point of the quadrature on the patches, and a test of the boundary per part of a
-/// span it crosses; per round of the ties a solve; per cell on a patch a proof of det J.
+/// span it crosses; per round of the ties a solve; per grid and cell on a patch a proof of det J.
 pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
     let (state, mut levels) = started(problem);
     let (mut state, _) = solved(problem, state, &levels)?;
+    unfolded(problem, &state)?;
     // The first refinement halves every span; each further one the columns and rows where a map still changed.
     let mut marked: Vec<(Vec<bool>, Vec<bool>)> = levels
         .iter()
         .map(|l| (vec![true; l.columns.len()], vec![true; l.rows.len()]))
         .collect();
-    // The points of the last grid, over which the largest change is taken.
-    let quadrature = loop {
+    // The points of the last grid, over which the largest change is taken, and its maps.
+    let (quadrature, maps) = loop {
         let mut finer = state.clone();
         for (p, spline) in finer.splines.iter_mut().enumerate() {
             *spline = spline.refined_lines(&marked[p].0, &marked[p].1);
@@ -696,6 +700,7 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
             return Err(StrainError::NotComputed);
         }
         let (finer, finer_quadrature) = solved(problem, finer, &levels)?;
+        let maps = unfolded(problem, &finer)?;
         // The flat as solved before and after, at the knot nodes of the finer splines on the patches (R^s ∘ Ψ where a
         // patch winds) and at the corners of the extents of the rigid components, compared after the motion of the
         // plane that brings the new flat best onto the old: E does not see it, and the gauge fixes it through the
@@ -735,22 +740,32 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
         }
         state = finer;
         if converged {
-            break finer_quadrature;
+            break (finer_quadrature, maps);
         }
     };
-    let maps = flat_maps(problem, &state);
-    let unknowns = Unknowns::of(problem, &state, false);
-    for (p, bent) in problem.bent.iter().enumerate() {
-        if folds(&maps[p], bent.region, &unknowns.poles[p]) {
-            return Err(StrainError::Folds(p));
-        }
-    }
     Ok(Solution {
         maps,
         places: state.places.iter().map(Pivoted::motion).collect(),
         turn: state.turn.exp(1.0),
         largest: largest_change(problem, &state, &quadrature),
     })
+}
+
+/// The maps of the bent patches of `state` in the flat ([`flat_maps`]), proven against folds (step 5 of the module
+/// doc).
+///
+/// # Errors
+/// [`StrainError::Folds`] naming the first bent patch whose map folds it.
+///
+/// # Cost
+/// The maps, and per cell of them on a patch a proof of det J.
+fn unfolded(problem: &Problem<'_>, state: &State) -> Result<Vec<GridMap>, StrainError> {
+    let maps = flat_maps(problem, state);
+    let unknowns = Unknowns::of(problem, state, false);
+    match (0..problem.bent.len()).find(|&p| folds(&maps[p], problem.bent[p].region, &unknowns.poles[p])) {
+        Some(p) => Err(StrainError::Folds(p)),
+        None => Ok(maps),
+    }
 }
 
 /// The start of the solve of `problem` (step 4 of the module doc): per bent patch the spline through its start

@@ -820,6 +820,142 @@ fn a_patch_that_comes_to_lie_on_another_overlaps() {
     assert!(on.contains(&0) && on.contains(&4), "{on:?}");
 }
 
+/// The unit squares of a frame around the square [1, 2]², counterclockwise from [0, 1]²: two per quarter of the way
+/// around it.
+const FRAME: [(f64, f64); 8] = [
+    (0.0, 0.0),
+    (1.0, 0.0),
+    (2.0, 0.0),
+    (2.0, 1.0),
+    (2.0, 2.0),
+    (1.0, 2.0),
+    (0.0, 2.0),
+    (0.0, 1.0),
+];
+
+/// A ring of `count` unit squares of the plane around the square [1, 2]², each joined to the next along the side
+/// between them and the last to the first: the squares of [`FRAME`] in order, beyond the eighth again from the first,
+/// as further patches. With eight the ring closes in the plane; with two fewer or two more its last square meets its
+/// first a quarter turn about the middle of the frame away, as around a corner where three or five right angles
+/// meet.
+///
+/// # Preconditions
+/// `count` is 6, 8 or 10.
+fn ring_of_squares(count: usize) -> (Vec<FlatPatch>, Vec<FlatJoin>) {
+    // The index of the side of the square at `from` toward the one at `to`: bottom, right, top, left.
+    let side_toward = |from: (f64, f64), to: (f64, f64)| -> usize {
+        match (to.0 - from.0, to.1 - from.1) {
+            (dx, _) if dx > 0.5 => 1,
+            (dx, _) if dx < -0.5 => 3,
+            (_, dy) if dy > 0.5 => 2,
+            _ => 0,
+        }
+    };
+    let cell = |k: usize| FRAME[k % FRAME.len()];
+    let corners = |(x, y): (f64, f64)| {
+        [
+            Vec2::new(x, y),
+            Vec2::new(x + 1.0, y),
+            Vec2::new(x + 1.0, y + 1.0),
+            Vec2::new(x, y + 1.0),
+        ]
+    };
+    let mut patches: Vec<FlatPatch> = (0..count)
+        .map(|k| {
+            let (x, y) = cell(k);
+            rectangle(x, y, x + 1.0, y + 1.0, [None; 4])
+        })
+        .collect();
+    let mut joins = Vec::new();
+    for k in 0..count {
+        let next = (k + 1) % count;
+        // The side of square k toward the next place of the frame, from a to b, and the side of the next square
+        // toward the place before it, which is that side run back: of the first square the top, onto which the
+        // quarter turn about the middle of the frame takes the side of the last.
+        let out = side_toward(cell(k), cell(k + 1));
+        let (a, b) = (corners(cell(k))[out], corners(cell(k))[(out + 1) % 4]);
+        let into = side_toward(cell(next), cell(next + FRAME.len() - 1));
+        let (onto_a, onto_b) = (corners(cell(next))[(into + 1) % 4], corners(cell(next))[into]);
+        patches[k].loops[0][out] = segment(a, b, Some(k));
+        patches[next].loops[0][into] = back(onto_a, onto_b, Some(k));
+        joins.push(FlatJoin {
+            sides: [(k, 0, out), (next, 0, into)],
+        });
+    }
+    (patches, joins)
+}
+
+#[test]
+fn a_ring_about_a_point_lies_flat_short_of_a_revolution_and_overlaps_beyond_one() {
+    // Eight squares around the frame close in the plane: one turn.
+    let (patches, joins) = ring_of_squares(8);
+    let flat = Flattening::new(patches, joins, origin_in_first()).expect("the frame lies flat");
+    assert_eq!(flat.turns(), Turns::None);
+    // Six come back turned by a quarter turn about the middle of the frame, which lies (1, 1) from the origin in the
+    // middle of the first square: the main turn spans three quarters of a revolution about it.
+    let (patches, joins) = ring_of_squares(6);
+    let flat = Flattening::new(patches, joins, origin_in_first()).expect("three quarters of a revolution lie flat");
+    let Turns::About { center, angle, .. } = flat.turns() else {
+        panic!("a ring about a point, got {:?}", flat.turns())
+    };
+    assert!((center - Vec2::new(1.0, 1.0)).length() < 1e-9, "{center:?}");
+    assert!((angle.abs() - 1.5 * PI).abs() < 1e-9, "{angle}");
+    // Ten span a revolution and a quarter about it: the ninth square lies on the first and the tenth on the second.
+    let (patches, joins) = ring_of_squares(10);
+    let error = Flattening::new(patches, joins, origin_in_first()).expect_err("the flat lies over itself");
+    let FlatteningError::Overlaps(on) = error else {
+        panic!("an overlap, got {error:?}")
+    };
+    assert!(on.contains(&0) && on.contains(&8), "{on:?}");
+}
+
+/// A band of the plane that comes back moved by 1 along x: the rectangle [0, 1] × [0, 2] with the lower halves of its
+/// left and right sides joined, and above them a shoulder that reaches to x = 1 + `reach`.
+fn band_with_a_shoulder(reach: f64) -> Vec<FlatPatch> {
+    let (a, b, c, d, e, f, g) = (
+        Vec2::ZERO,
+        Vec2::new(1.0, 0.0),
+        Vec2::new(1.0, 1.0),
+        Vec2::new(1.0 + reach, 1.0),
+        Vec2::new(1.0 + reach, 2.0),
+        Vec2::new(0.0, 2.0),
+        Vec2::new(0.0, 1.0),
+    );
+    let mut lanes = vec![segment(a, b, None), segment(b, c, Some(0))];
+    if reach > 0.0 {
+        lanes.push(segment(c, d, None));
+    }
+    lanes.extend([
+        segment(d, e, None),
+        segment(e, f, None),
+        segment(f, g, None),
+        back(a, g, Some(0)),
+    ]);
+    vec![patch(ground(), lanes)]
+}
+
+#[test]
+fn a_band_whose_copies_reach_into_each_other_overlaps_and_one_whose_copies_touch_lies_flat() {
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(0.5, 0.5),
+    };
+    let joined = |patches: &[FlatPatch]| {
+        let last = patches[0].loops[0].len() - 1;
+        vec![FlatJoin {
+            sides: [(0, 0, 1), (0, 0, last)],
+        }]
+    };
+    // Without a shoulder the copies touch along the free halves of their sides: the band lies beside itself.
+    let straight = band_with_a_shoulder(0.0);
+    let flat = Flattening::new(straight.clone(), joined(&straight), origin).expect("the copies only touch");
+    assert!(matches!(flat.turns(), Turns::Beside(_)), "{:?}", flat.turns());
+    // A shoulder wider than nothing reaches into the next copy, which lies 1 further along x.
+    let wide = band_with_a_shoulder(0.6);
+    let error = Flattening::new(wide.clone(), joined(&wide), origin).expect_err("the copies lie over each other");
+    assert_eq!(error, FlatteningError::Overlaps(vec![0]));
+}
+
 #[test]
 fn the_inverse_of_the_map_gives_the_parameters_back() {
     for flat in [cylinder_band(0.3), cone_band(0.7)] {
@@ -1881,24 +2017,44 @@ fn assert_same_distances(special: &[f64], general: &[f64]) {
     }
 }
 
-/// The cap of [`CAP_ANGLE`] about the north pole of the sphere whose poles lie on z, winding around its pole, laid flat
-/// from the middle of its height: the flattening and that middle.
-fn cap_over_its_pole() -> (Flattening, Vec2) {
+/// The cap of the angle `angle` about the north pole of the sphere whose poles lie on z, winding around its pole, laid
+/// flat from the middle of its height: the flattening, or why there is none, and that middle.
+fn cap_about_its_pole(angle: f64) -> (Result<Flattening, FlatteningError>, Vec2) {
     let cap = FlatPatch {
         surface: sphere(Vec3::Z, Vec3::X),
         against: false,
-        loops: vec![vec![lane(
-            Vec2::new(0.0, FRAC_PI_2 - CAP_ANGLE),
-            Vec2::X,
-            TAU,
-            false,
-            None,
-        )]],
+        loops: vec![vec![lane(Vec2::new(0.0, FRAC_PI_2 - angle), Vec2::X, TAU, false, None)]],
         winds: Some(0),
     };
-    let middle = Vec2::new(1.0, FRAC_PI_2 - CAP_ANGLE / 2.0);
-    let flat = Flattening::new(vec![cap], Vec::new(), FlatOrigin { patch: 0, uv: middle }).expect("the cap lies flat");
+    let middle = Vec2::new(1.0, FRAC_PI_2 - angle / 2.0);
+    let flat = Flattening::new(vec![cap], Vec::new(), FlatOrigin { patch: 0, uv: middle });
     (flat, middle)
+}
+
+/// The cap of [`CAP_ANGLE`] about the north pole of the sphere whose poles lie on z ([`cap_about_its_pole`]): the
+/// flattening and the middle of its height.
+fn cap_over_its_pole() -> (Flattening, Vec2) {
+    let (flat, middle) = cap_about_its_pole(CAP_ANGLE);
+    (flat.expect("the cap lies flat"), middle)
+}
+
+#[test]
+fn a_cap_far_beyond_the_hemisphere_folds_and_one_beyond_it_lies_flat_strained() {
+    // A cap down to 115 degrees from its pole: its rim is shorter than the parallels above it, and the flat stretches
+    // it by more than half, but it lies flat.
+    let (flat, _) = cap_about_its_pole(2.0);
+    let largest = flat.expect("the cap lies flat").largest_change().expect("strained");
+    assert!(largest.length > 0.5 && largest.length < 0.6, "{largest:?}");
+    // Down to 126, 137 and 160 degrees, turning over toward the rim strains the cap less than lying flat: the least
+    // strain has a crease there, which no grid resolves, and the first grid that folds refuses the cap.
+    for angle in [2.2, 2.4, 2.8] {
+        let (flat, _) = cap_about_its_pole(angle);
+        assert_eq!(
+            flat.expect_err("it folds"),
+            FlatteningError::Folds(vec![0]),
+            "a cap of {angle}"
+        );
+    }
 }
 
 #[test]

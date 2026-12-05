@@ -567,6 +567,75 @@ fn a_face_of_another_body_is_refused() {
 }
 
 #[test]
+fn faces_that_meet_only_in_a_vertex_are_not_joined() {
+    // A pyramid: a square on Top lofted to a point above its middle. Two opposite sides share no Edge, only the apex,
+    // where nothing joins them: the second is refused as not joined, as one across a sharp Edge is.
+    use crate::tool_tests::{reference, sketch_on as named_sketch_on};
+    use crate::{LoftFeature, LoftPoints, PointChoice};
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let square = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &crate::tests::rectangle(-2.0, -2.0, 4.0, 4.0),
+    );
+    let region = crate::tests::region_reference(&part, square, 0);
+    let apex = named_sketch_on(
+        &mut part,
+        BasePlane::Front,
+        &[SketchEdit::AddPoint {
+            position: Vec3::new(0.0, 3.0, 0.0),
+        }],
+    );
+    let points = LoftPoints {
+        first: None,
+        last: Some(PointChoice::On(reference(&part, &apex[0][0]))),
+    };
+    let name = part.new_feature_name(Token::Loft);
+    let result = ProfileResult::Solid(ToolOperation::NewBody);
+    let loft = LoftFeature::new(name, vec![region], None, Vec::new(), Vec::new(), points, result);
+    let at = part.insert(Feature::Loft(loft));
+    part.regenerate(at).expect("the pyramid lofts");
+    let state = part.state_after(at).expect("computed");
+    let pyramid = state.world().body(*state.bodies().last().expect("the pyramid"));
+    let sides: Vec<_> = pyramid
+        .faces()
+        .filter(|face| {
+            matches!(
+                face.name().body(),
+                pm_naming::NameBody::Created { role: Token::Side, .. }
+            )
+        })
+        .collect();
+    assert_eq!(sides.len(), 4, "a triangle per line of the square");
+    let edges = |face: &pm_topology::FaceRef<'_>| -> Vec<_> { face.edges().map(|edge| edge.id()).collect() };
+    let vertices = |face: &pm_topology::FaceRef<'_>| -> Vec<_> {
+        face.edges()
+            .flat_map(|edge| [edge.start(), edge.end()])
+            .flatten()
+            .map(|vertex| vertex.id())
+            .collect()
+    };
+    let first = &sides[0];
+    let opposite = sides[1..]
+        .iter()
+        .find(|side| edges(side).iter().all(|edge| !edges(first).contains(edge)))
+        .expect("the side across the pyramid shares no Edge with the first");
+    let shared: Vec<_> = vertices(opposite)
+        .into_iter()
+        .filter(|vertex| vertices(first).contains(vertex))
+        .collect();
+    assert!(!shared.is_empty(), "they share the apex");
+    let first = Reference::new(state, first.name().clone()).expect("the Face exists");
+    let opposite = Reference::new(state, opposite.name().clone()).expect("the Face exists");
+    let origin = middle_of(&part, at, &first, 0);
+    let error = surface_sketch(&mut part, vec![first, opposite.clone()], origin, &[]).expect_err("only a Vertex");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::NotTangent { face }) if face == opposite.name()),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn a_face_lost_upstream_fails_the_sketch_as_a_lost_reference() {
     // The Surface Sketch on the mantle, then the extrusion that made the mantle removed.
     let (mut part, sketch, _) = sketch_on_cylinder();
@@ -1766,6 +1835,12 @@ pub(crate) fn dome() -> (Part, usize, Reference) {
         construction: false,
     });
     let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    revolved_ball(part, profile)
+}
+
+/// Revolves the region of the sketch at `profile`, bounded by an arc about the origin of Top and by its second line
+/// on the y axis, once about that line: the part, the index of the revolve and the Face on the sphere.
+fn revolved_ball(mut part: Part, profile: usize) -> (Part, usize, Reference) {
     let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 2);
     let state = part.state_after(profile).expect("computed");
     let axis = Reference::new(state, axis).expect("the side on the axis exists");
@@ -1778,17 +1853,90 @@ pub(crate) fn dome() -> (Part, usize, Reference) {
         false,
         ProfileResult::Solid(ToolOperation::NewBody),
     )));
-    part.regenerate(at).expect("the dome regenerates");
+    part.regenerate(at).expect("the ball regenerates");
     let state = part.state_after(at).expect("computed");
-    let dome = state
+    let ball = state
         .world()
         .faces()
         .iter()
         .find(|(_, f)| matches!(f.surface(), pm_geometry::Surface::Sphere(_)))
         .map(|(_, f)| f.name().clone())
         .expect("a Face on a sphere");
-    let dome = Reference::new(state, dome).expect("the dome exists");
-    (part, at, dome)
+    let ball = Reference::new(state, ball).expect("the Face exists");
+    (part, at, ball)
+}
+
+/// A ball of radius [`DOME_RADIUS`] cut flat at the angle `cap` from its pole, beyond its equator: the piece of a
+/// disc on Top between the y axis, the arc from the pole to that angle and the line from there back to the axis,
+/// revolved about the axis. The part, the index of the revolve and the Face on the sphere, a cap of that angle.
+///
+/// # Preconditions
+/// `cap` lies between a quarter and half a revolution.
+fn ball(cap: f64) -> (Part, usize, Reference) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let on_circle = |angle: f64| {
+        let (sin, cos) = pm_numerics::sin_cos(angle);
+        Vec2::new(sin, cos) * DOME_RADIUS
+    };
+    // The centre, the foot of the cut on the axis, the end of the arc, its middle and the pole.
+    let (rim, pole) = (on_circle(cap), on_circle(0.0));
+    let points = [Vec2::ZERO, Vec2::new(0.0, rim.y), rim, on_circle(cap / 2.0), pole];
+    let mut edits: Vec<SketchEdit> = points
+        .iter()
+        .map(|p| SketchEdit::AddPoint {
+            position: p.with_z(0.0),
+        })
+        .collect();
+    let line = |start: usize, end: usize| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(start),
+            end: created(end),
+        }),
+        construction: false,
+    };
+    edits.push(line(1, 2));
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(pm_sketch::ArcEntity {
+            center: created(0),
+            start: created(2),
+            mid: created(3),
+            end: created(4),
+        }),
+        construction: false,
+    });
+    edits.push(line(4, 1));
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    revolved_ball(part, profile)
+}
+
+#[test]
+fn a_ball_cut_beyond_its_equator_lies_flat_strained_and_one_cut_far_beyond_it_folds() {
+    // The sphere of a ball cut 115 degrees from its pole lies flat, strained by more than half. Cut 137 degrees from
+    // it, turning over toward its rim strains it less than lying flat: the least strain folds it, and the sketch is
+    // refused, naming the Face.
+    let (mut part, at, sphere) = ball(2.0);
+    let origin = middle_of(&part, at, &sphere, 0);
+    let (sketch, _) = surface_sketch(&mut part, vec![sphere], origin, &[]).expect("the cap lies flat");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let strained = entry
+        .faces()
+        .expect("on Faces")
+        .flattening()
+        .largest_change()
+        .expect("a strained Face");
+    assert!(strained.length > 0.5 && strained.length < 0.6, "{strained:?}");
+
+    let (mut part, at, sphere) = ball(2.4);
+    let origin = middle_of(&part, at, &sphere, 0);
+    let error = surface_sketch(&mut part, vec![sphere.clone()], origin, &[]).expect_err("it folds");
+    assert!(
+        matches!(
+            &error,
+            FeatureError::Parameter(ParameterError::FlatteningFolds(faces)) if faces == &[sphere.name().clone()]
+        ),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -2125,4 +2273,123 @@ fn the_faces_around_two_corners_whose_blends_are_left_out_go_around_twice_and_ha
         matches!(&error, FeatureError::Parameter(ParameterError::DevelopmentsDoNotFit(_))),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_line_around_a_ring_of_faces_has_the_same_image_wherever_the_ring_closes() {
+    // The wall of the slot, a ring of two planes and two half cylinders, with a line from the turn before the main
+    // turn to the turn after it. The main turn is centred on the origin, so the images do not depend on the order of
+    // the Faces, which decides along which join the layout of the ring closes.
+    let (a, b) = (Vec2::new(-14.0, -1.0), Vec2::new(14.0, 1.0));
+    let around = 2.0 * SLOT_LENGTH + TAU * SLOT_RADIUS;
+    assert!(
+        a.x < -around / 2.0 && b.x > around / 2.0,
+        "the line leaves the main turn at both ends"
+    );
+    let images = |first: usize| -> (Vec<Vec3>, f64) {
+        let (mut part, at, wall) = slot();
+        // The same Faces from the Face `first` on around; the origin stays in the middle of the first Face of the wall.
+        let faces: Vec<Reference> = (0..wall.len())
+            .map(|k| wall[(first + k) % wall.len()].clone())
+            .collect();
+        let index = (wall.len() - first) % wall.len();
+        let origin = middle_of(&part, at, &wall[0], index as u32);
+        let (sketch, names) = surface_sketch(&mut part, faces, origin, &line_edits(a, b)).expect("the wall lies flat");
+        let ends = points_in_space(&part, sketch, &[names[0][0].clone(), names[1][0].clone()]);
+        let state = part.state_after(sketch).expect("computed");
+        let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+        let line = Curve::Line(Line::new(
+            a.with_z(0.0),
+            (b - a).with_z(0.0).normalized().expect("a direction"),
+        ));
+        let pieces = entry
+            .place()
+            .curve_in_space(&line, None, 0.0, (b - a).length())
+            .expect("the image");
+        (ends, pieces.iter().map(|(c, t0, t1)| length(c, *t0, *t1)).sum())
+    };
+    let (ends, total) = images(0);
+    assert!(near(total, (b - a).length()), "{total}");
+    assert!(ends[0].dist(ends[1]) > 1.0, "the ends lie apart on the wall");
+    for first in 1..4 {
+        let (other, other_total) = images(first);
+        for (p, q) in ends.iter().zip(&other) {
+            assert!(p.coincides(*q, CARRIED), "from Face {first} on: {p:?} against {q:?}");
+        }
+        assert!(
+            near(other_total, total),
+            "from Face {first} on: {other_total} against {total}"
+        );
+    }
+}
+
+/// The height a flight of [`screw_flight`] rises per revolution.
+const FLIGHT_PITCH: f64 = 2.0;
+
+/// A part with the flight of a screw as a sheet: a line on Front from 1 to 2 out from the origin, swept along the y
+/// axis over `revolutions` of [`FLIGHT_PITCH`] each and turned about it by as many, a helicoid; the part, the index
+/// of the sweep and the Face of the flight.
+fn screw_flight(revolutions: f64) -> (Part, usize, Reference) {
+    use crate::surface_tests::{polyline, swept};
+    use crate::tool_tests::{reference, sketch_on};
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let line = sketch_on(&mut part, BasePlane::Front, &polyline(&[(1.0, 0.0), (2.0, 0.0)]));
+    let axis = sketch_on(
+        &mut part,
+        BasePlane::Top,
+        &polyline(&[(0.0, 0.0), (0.0, revolutions * FLIGHT_PITCH)]),
+    );
+    let (profile, path) = (reference(&part, &line[2][0]), reference(&part, &axis[2][0]));
+    let at = swept(
+        &mut part,
+        vec![profile],
+        vec![path],
+        revolutions * TAU,
+        ProfileResult::Surface,
+    )
+    .expect("the flight sweeps");
+    let state = part.state_after(at).expect("computed");
+    let sheet = state.world().body(*state.bodies().last().expect("the flight"));
+    let faces: Vec<Name> = sheet.faces().map(|face| face.name().clone()).collect();
+    assert_eq!(faces.len(), 1, "the flight is one Face");
+    let face = Reference::new(state, faces[0].clone()).expect("the Face exists");
+    (part, at, face)
+}
+
+#[test]
+fn a_screw_flight_lies_flat_short_of_a_revolution_and_is_refused_where_it_curls_over_itself() {
+    // The outer edge of a flight is longer than its inner one, so laid flat it curls, by nearly a revolution per
+    // revolution of the screw. Short of one it lies beside itself, and a line on it has an image on the helicoid.
+    let (mut part, at, flight) = screw_flight(0.9);
+    let origin = middle_of(&part, at, &flight, 0);
+    let (sketch, names) = surface_sketch(
+        &mut part,
+        vec![flight],
+        origin,
+        &line_edits(Vec2::new(-0.2, 0.0), Vec2::new(0.2, 0.0)),
+    )
+    .expect("the flight lies flat");
+    // The ends of the line lie on the flight, between its radii about the axis of the screw, as far apart as in the
+    // flat within the strain of the helicoid.
+    let ends = points_in_space(&part, sketch, &[names[0][0].clone(), names[1][0].clone()]);
+    let axis = BasePlane::Top.frame(false).y();
+    for end in &ends {
+        let radius = (*end - axis * end.dot(axis)).length();
+        assert!(radius > 1.0 && radius < 2.0, "{radius}");
+    }
+    let apart = ends[0].dist(ends[1]);
+    assert!((apart - 0.4).abs() < 0.01 * 0.4, "{apart}");
+    // Over one and a half revolutions, and over three, the flat comes to lie over itself: refused, naming the Face.
+    for revolutions in [1.5, 3.0] {
+        let (mut part, at, flight) = screw_flight(revolutions);
+        let origin = middle_of(&part, at, &flight, 0);
+        let error = surface_sketch(&mut part, vec![flight.clone()], origin, &[]).expect_err("it curls over itself");
+        assert!(
+            matches!(
+                &error,
+                FeatureError::Parameter(ParameterError::FlatteningOverlaps(faces)) if faces == &[flight.name().clone()]
+            ),
+            "{revolutions} revolutions: {error:?}"
+        );
+    }
 }
