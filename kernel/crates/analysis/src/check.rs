@@ -13,8 +13,8 @@ use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, larger_exact,
-    largest_exact, same_parameter, smaller_exact, total_order_key,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, classify,
+    compare_exact, larger_exact, largest_exact, same_parameter, smaller_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -629,17 +629,33 @@ fn fold_in(surface: &Surface, cell: Box2, corners: [Vec2; 4]) -> Option<Vec3> {
     apart.then(|| surface.eval(mid.x, mid.y))
 }
 
+/// The length of an edge below the minimum size `minimum`, none for an edge that meets it. A chord of the curve
+/// longer than the minimum size by more than the linear resolution, to which lengths are measured, proves the edge
+/// long enough without measuring its length ([`GeometricAlgorithmsCurve::is_longer_than`]); every other edge is
+/// measured.
+///
+/// # Cost
+/// Two or three evaluations of the curve where a chord decides; otherwise the length ([`OrientedEdgeRef::length`]).
+fn too_short(edge: EdgeRef<'_>, minimum: f64) -> Option<f64> {
+    if edge
+        .curve()
+        .is_longer_than(edge.t0(), edge.t1(), minimum + LINEAR_RESOLUTION)
+    {
+        return None;
+    }
+    let length = edge.length();
+    let below = compare_exact(
+        length,
+        minimum,
+        "a length against the minimum size, which is the rule checked: an edge of the minimum size meets it",
+    ) == Ordering::Less;
+    below.then_some(length)
+}
+
 /// The minimum size and the deviation of the lanes of an edge.
 fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
     let edge = world.edge(e);
-    let largest = edge.largest_tolerance();
-    let length = edge.length();
-    let too_short = compare_exact(
-        length,
-        MIN_FEATURE_FACTOR * largest,
-        "a length against the minimum size, which is the rule checked: an edge of the minimum size meets it",
-    ) == Ordering::Less;
-    if too_short {
+    if let Some(length) = too_short(edge, MIN_FEATURE_FACTOR * edge.largest_tolerance()) {
         errors.push(DeepCheckError::EdgeTooShort { edge: e, length });
     }
     let deviation = edge_deviation(edge);

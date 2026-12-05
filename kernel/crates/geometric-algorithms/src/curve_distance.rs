@@ -348,9 +348,8 @@ fn convexity(second_derivative: f64, acceleration: Vec3) -> Comparison {
     classify(second_derivative, LINEAR_RESOLUTION * acceleration.length())
 }
 
-/// True if the piece of `curve` over [t0, t1] is longer than `tol`: its end or its middle lies farther than `tol`
-/// from its start. The middle counts too, so that a whole closed curve, whose ends are one point, is long. Within
-/// the tolerance of the start a point is the start, and a piece whose end and middle are is not longer.
+/// See [`crate::GeometricAlgorithmsCurve::is_longer_than`]. Within the tolerance of the start a point is the start,
+/// and the callers here take a piece whose end and middle are as not longer.
 pub(crate) fn is_longer_than(curve: &Curve, t0: f64, t1: f64, tol: f64) -> bool {
     let start = curve.eval(t0);
     !start.coincides(curve.eval(t1), tol) || !start.coincides(curve.eval((t0 + t1) / 2.0), tol)

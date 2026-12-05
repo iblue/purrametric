@@ -966,6 +966,18 @@ pub trait GeometricAlgorithmsCurve {
     /// The sampling and one evaluation per point; one more allocation.
     fn polyline(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<Vec3>;
 
+    /// True if the piece over [t0, t1] is longer than `tol`: its end or its middle lies farther than `tol` from its
+    /// start. The middle counts too, so that a whole closed curve, whose ends are one point, is long. A chord is never
+    /// longer than the arc it spans, so true proves the length greater than `tol` without measuring it; false proves
+    /// nothing about the length, as a piece may leave its start and come back between these places.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `tol` ≥ 0.
+    ///
+    /// # Cost
+    /// Two evaluations if the end lies farther than `tol` from the start, otherwise three.
+    fn is_longer_than(&self, t0: f64, t1: f64, tol: f64) -> bool;
+
     /// The largest distance between curve(t) and surface(pcurve(t)) at the same parameter over [t0, t1], the check
     /// of the geometry of a lane against the tolerance of its edge: measured at [`DISTANCE_SAMPLES`] places per span of
     /// both curves and at t0. Not a proof (a deviation narrower than the spacing stays undetected), but
@@ -2317,6 +2329,10 @@ impl GeometricAlgorithmsCurve for Curve {
             .collect()
     }
 
+    fn is_longer_than(&self, t0: f64, t1: f64, tol: f64) -> bool {
+        curve_distance::is_longer_than(self, t0, t1, tol)
+    }
+
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
         check::deviation_on_surface(self, surface, pcurve, t0, t1)
     }
@@ -2608,6 +2624,19 @@ mod tests {
     /// The sketch plane z = 0.
     fn ground() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn a_piece_is_longer_than_a_length_where_its_end_or_middle_is_farther_from_its_start() {
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        assert!(line.is_longer_than(0.0, 2.0, 1.0));
+        assert!(!line.is_longer_than(0.0, 2.0, 2.0), "the chord is no longer than 2");
+        // A whole circle of radius 2 ends where it starts; its middle is a diameter away, 4.
+        let circle = Curve::Circle(Circle::new(ground(), 2.0));
+        assert!(circle.is_longer_than(0.0, TAU, 3.9));
+        // Longer by its length of 4π, which neither chord shows.
+        assert!(!circle.is_longer_than(0.0, TAU, 4.1));
+        assert!(!line.is_longer_than(1.0, 1.0, 0.0), "a piece without a range");
     }
 
     #[test]

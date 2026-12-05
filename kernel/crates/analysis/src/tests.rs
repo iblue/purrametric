@@ -13,7 +13,9 @@ use pm_geometry::{
     Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, MAX_LOCAL_TOL, QuadratureTarget, Transform, Vec2, Vec3};
+use pm_numerics::{
+    Box2, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, QuadratureTarget, Transform, Vec2, Vec3,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, CheckError, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopId, LoopSpec, ShellId, VertexId,
@@ -1265,6 +1267,33 @@ fn the_check_after_a_change_does_not_report_again_a_violation_of_an_object_it_di
             DeepCheckError::VertexOffTolerance { vertex: b, .. },
         ] if edge == e[2] && [a, b] == [v[2], v[3]]
     ));
+}
+
+#[test]
+fn the_edges_about_the_minimum_size_are_measured_as_the_rule_says() {
+    // The sides of squares against the minimum size of an edge at the floor of the tolerances: just below it every
+    // side is short; above it none is, both where the chord alone cannot tell, within the linear resolution of the
+    // minimum, and where it can.
+    let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+    for (side, short) in [
+        (0.99 * minimum, 4),
+        (minimum + LINEAR_RESOLUTION / 2.0, 0),
+        (2.0 * minimum, 0),
+    ] {
+        let mut world = World::new();
+        square(&mut world, side, Facing::Outward);
+        name_all(&mut world);
+        let found = world.deep_check(None);
+        let lengths: Vec<f64> = found
+            .iter()
+            .filter_map(|e| match e {
+                DeepCheckError::EdgeTooShort { length, .. } => Some(*length),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lengths.len(), short, "side {side}: {found:?}");
+        assert!(lengths.iter().all(|&l| l == side), "side {side}: {lengths:?}");
+    }
 }
 
 #[test]
