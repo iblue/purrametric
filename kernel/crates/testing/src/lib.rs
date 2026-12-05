@@ -10,6 +10,7 @@
 //! - [`TestRunner`]: runs a test (validity, the same result with and without the trace, expectations, snapshot,
 //!   comparison) and approves changes.
 //! - [`IntersectionCall`] and [`CallSummary`]: the time and the counters of every call of an intersection in a run.
+//! - [`open_parts`]: the time each part takes to open, from the request of the UI to its reply.
 //! - [`Phases`] and [`PhaseReport`]: where the time of the features of a run goes, as a tree of the spans of their
 //!   phases, per kind of feature.
 //! - [`robust`]: the robust run of the intersection of two faces, random pairs from a seed checked against what
@@ -35,6 +36,7 @@ mod featurescript;
 mod fwpart;
 mod intersection;
 mod library;
+mod open;
 mod parallel;
 mod phases;
 pub mod robust;
@@ -57,6 +59,7 @@ pub use library::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,
     MANIFEST_FILE, ReferenceMetrics, build, chunk, measure_reference, panic_text, report, repository_library,
 };
+pub use open::{DEFAULT_OPEN_RUNS, OPEN_ANGLE, OPEN_CHORD, Opening, open_parts, open_report};
 pub use parallel::{in_parallel, processors};
 pub use phases::{PathTime, PhaseReport, PhaseRow, Phases, feature_kind};
 pub use runner::{

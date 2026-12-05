@@ -204,6 +204,17 @@ pub struct CallSummary<'c> {
     pub worst: Vec<&'c IntersectionCall>,
 }
 
+/// The value at most which `percent` percent of `sorted` lie (nearest rank); 0 if there is none.
+///
+/// # Preconditions
+/// `sorted` is ascending, `percent` at most 100.
+pub(crate) fn nearest_rank(sorted: &[u64], percent: usize) -> u64 {
+    match sorted.len() {
+        0 => 0,
+        n => sorted[(n * percent).div_ceil(100).max(1) - 1],
+    }
+}
+
 impl<'c> CallSummary<'c> {
     /// The summary of the calls of `kind` among `calls`, with the `worst` slowest.
     ///
@@ -214,10 +225,7 @@ impl<'c> CallSummary<'c> {
         // Stable: calls of the same time stay in the order of the run.
         of_kind.sort_by_key(|c| std::cmp::Reverse(c.time));
         let times: Vec<u64> = of_kind.iter().rev().map(|c| c.time).collect();
-        let rank = |percent: usize| match times.len() {
-            0 => 0,
-            n => times[(n * percent).div_ceil(100).max(1) - 1],
-        };
+        let rank = |percent: usize| nearest_rank(&times, percent);
         let target = kind.target();
         let over: Vec<&IntersectionCall> = of_kind.iter().copied().filter(|c| c.time > target).collect();
         let mut groups: Vec<(String, usize, u64, u64)> = Vec::new();
@@ -301,6 +309,15 @@ impl<'c> CallSummary<'c> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_nearest_rank_is_a_value_of_the_list() {
+        let values = [10, 20, 30, 40];
+        assert_eq!(super::nearest_rank(&values, 50), 20);
+        assert_eq!(super::nearest_rank(&values, 90), 40);
+        assert_eq!(super::nearest_rank(&values, 0), 10);
+        assert_eq!(super::nearest_rank(&[], 50), 0);
+    }
+
     use super::*;
     use pm_trace::{Module, TraceLevel};
 

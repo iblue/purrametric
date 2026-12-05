@@ -212,6 +212,14 @@ cargo run --release -p pm-testing -- phases fillet          # only the tests und
 cargo run --release -p pm-testing -- phases --json > p.json # every path per kind as JSON
 ```
 
+How long the parts take as a whole is measured by `open`: it opens the part of every part test as the UI does, one request per part from its bytes to the bytes of the reply (reading the file, regenerating every feature, tessellating at a chord of 0.0625 mm and an angle of 0.2 rad, encoding the views), each in a session of its own and one part after the other, three times by default. It writes per part the median and the beginning of the checksum of the reply, then the sum over the parts, their median, 90th and 99th percentile and largest, and the sum of every run. A change that only makes the kernel faster leaves every checksum as it was. Only release builds on a machine on which nothing else runs are meaningful.
+
+```sh
+cargo run --release -p pm-testing -- open                        # every part test
+cargo run --release -p pm-testing -- open --runs 5 fillet        # five runs over the tests under fillet/
+cargo run --release -p pm-testing -- open --json > o.json        # every time and checksum as JSON, to compare two builds
+```
+
 The comparison run of the special cases also does not run in the gate but as a command of its own after changes to the intersection computation or to the sewing in of blends. A special case is an optimization and must give the same as the general case. With the Cargo feature `verify-special-cases`, wherever the kernel takes such a shortcut, it additionally computes the general path and reports a bug (`Internal.Inconsistent`) if the two contradict each other or the general path fails. So far this checks the exclusion of closely joined pieces of a blend chain (`joined_closely`), in both parts: their intersection is computed anyway and must not have a branch in both pieces, and every crossing of a face intersection of the one piece with the other must belong to an end of this intersection. The model stays that of the special case, and the check does not count towards the counters of the feature; a counter can come out lower where the check filled a cache. Expected is: no test fails, no hash changes. The run takes about 46 s instead of 28.5 s for the features of the part tests; 16 s of that go to `fillet/round-over-a-hole-near-its-axis-keeping-its-rim`, the known limit of the general path (described at the exclusion in `stitch.rs`). The tests of `pm-operations` do the same check on every run.
 
 ```sh

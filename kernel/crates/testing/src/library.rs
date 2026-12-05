@@ -47,6 +47,14 @@ use crate::test::Expectation;
 use crate::translator::{FeatureScriptTranslator, Translation, TranslationError};
 use pm_font::FontSource;
 
+/// `bytes` in hexadecimal, two lower-case digits each: how a checksum is written.
+///
+/// # Preconditions
+/// None.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The time after which a feature counts as hanging (`Timeout`).
 pub const FEATURE_TIMEOUT_SECONDS: u64 = 120;
 
@@ -158,7 +166,7 @@ impl LibraryManifest {
                 }
                 hasher.update(&buffer[..n]);
             }
-            let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            let digest = hex(&hasher.finalize());
             if digest != file.sha256 {
                 return Err(format!(
                     "{} has the checksum {digest} instead of {}",

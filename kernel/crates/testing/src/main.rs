@@ -9,6 +9,7 @@
 //! pm-testing calls [--json] [--worst <n>] [--parts <dir>] [<test>…]
 //!                                                                 time and counters of every call of an intersection
 //! pm-testing phases [--json] [--parts <dir>] [<test>…]          where the time of the features goes, by phase
+//! pm-testing open [--json] [--runs <n>] [--parts <dir>] [<test>…] the time every part takes to open, and the reply
 //! pm-testing certify [--parts <dir>] [<test>…]                 the proof of the data of every intersection curve
 //! pm-testing step [--jobs <n>] [--out <dir>] [<test>…]           the solids of every part test that builds written as
 //!                                                               STEP (kept in <dir>), read back and compared
@@ -81,6 +82,14 @@
 //! per kind ([`PhaseReport`]). Like `calls` it judges nothing, ends with status 0 once every part was read and
 //! [`NOT_RUN`] otherwise, and takes only the part tests.
 //!
+//! `open` opens the part of every part test as the UI does (see [`open_parts`]): one request per part, in a session of
+//! its own, one part after the other, `--runs` times each (by default [`DEFAULT_OPEN_RUNS`]), with the meshes at
+//! [`OPEN_CHORD`] and [`OPEN_ANGLE`]. It writes per part the median of the times, the beginning of the checksum of the
+//! reply and the name, then the sum over all parts, their median, percentiles and largest, and the sum of every run;
+//! with `--json` every part with all its times and the whole checksum. It measures the kernel as a whole and judges
+//! nothing: status 0 once every part was opened with the same reply in every run, [`NOT_RUN`] otherwise. Release
+//! builds only are meaningful, on a machine on which nothing else runs.
+//!
 //! `certify` proves the data of the curves of intersections in every part test (each edge whose curve is data of a
 //! traced branch) and in every test of an intersection (each branch), knot interval by knot interval on each surface,
 //! and measures them (test case N2, see [`pm_testing::Certification`]). It writes one line per test with its verdict
@@ -121,14 +130,14 @@ use std::process::ExitCode;
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::robust::{self, RobustOptions};
 use pm_testing::{
-    BugFiles, CallKind, CallSummary, Certification, CertificationVerdict, DEFAULT_WORST, FeatureScriptTranslator,
-    IntersectionCall, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE,
-    PERF_MIN_TIME, PartTest, PhaseReport, SketchSources, TestRunner, Timing, audit_report, processors,
-    repository_library, repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree,
-    translate_fwpart as translate_fwpart_file, unmatched_filters,
+    BugFiles, CallKind, CallSummary, Certification, CertificationVerdict, DEFAULT_OPEN_RUNS, DEFAULT_WORST,
+    FeatureScriptTranslator, IntersectionCall, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult,
+    MANIFEST_FILE, PERF_MIN_TIME, PartTest, PhaseReport, SketchSources, TestRunner, Timing, audit_report, open_parts,
+    open_report, processors, repository_library, repository_parts, step_round_trip_report, step_round_trips,
+    step_round_trips_agree, translate_fwpart as translate_fwpart_file, unmatched_filters,
 };
 #[cfg(doc)]
-use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
+use pm_testing::{CURVE_SURFACE_TARGET, OPEN_ANGLE, OPEN_CHORD, SURFACE_SURFACE_TARGET};
 #[cfg(doc)]
 use pm_testing::{Phases, feature_kind};
 
@@ -148,6 +157,7 @@ enum Command {
     Calls,
     Phases,
     Certify,
+    Open,
 }
 
 /// The command line.
@@ -162,6 +172,8 @@ struct Options {
     worst: usize,
     /// How many tests `run` and `approve` run at a time.
     jobs: usize,
+    /// How often `open` opens every part.
+    runs: usize,
 }
 
 /// The number of jobs the option `--jobs` names with `value`.
@@ -189,6 +201,7 @@ fn options() -> Result<Options, String> {
         description: String::new(),
         worst: DEFAULT_WORST,
         jobs: processors(),
+        runs: DEFAULT_OPEN_RUNS,
     };
     let mut jobs = None;
     let mut args = std::env::args().skip(1).peekable();
@@ -220,6 +233,10 @@ fn options() -> Result<Options, String> {
             options.command = Command::Phases;
             args.next();
         }
+        Some("open") => {
+            options.command = Command::Open;
+            args.next();
+        }
         _ => {}
     }
     while let Some(arg) = args.next() {
@@ -229,6 +246,13 @@ fn options() -> Result<Options, String> {
             "--jobs" => jobs = Some(jobs_of(args.next())?),
             "--parts" => options.parts = PathBuf::from(args.next().ok_or("--parts needs a directory")?),
             "--description" => options.description = args.next().ok_or("--description needs a text")?,
+            "--runs" => {
+                options.runs = args
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .filter(|&n| n >= 1)
+                    .ok_or("--runs needs a number of at least 1")?;
+            }
             "--worst" => {
                 options.worst = args
                     .next()
@@ -237,9 +261,9 @@ fn options() -> Result<Options, String> {
             }
             other if other.starts_with("--") => {
                 return Err(format!(
-                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls|phases|certify] [--json] \
-                     [--perf] [--jobs <n>] [--parts <directory>] [--description <text>] [--worst <n>] \
-                     [<test or directory>…]"
+                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls|phases|certify|open] \
+                     [--json] [--perf] [--jobs <n>] [--parts <directory>] [--description <text>] [--worst <n>] \
+                     [--runs <n>] [<test or directory>…]"
                 ));
             }
             _ => options.filters.push(arg),
@@ -445,6 +469,23 @@ fn phases(runner: &TestRunner, tests: &[PartTest], filters: &[String], json: boo
         println!("{}", serde_json::to_string(&report).expect("the phases serialize"));
     } else {
         print!("{}", report.text());
+    }
+    Ok(())
+}
+
+/// Opens the part of every part test that matches `filters` `runs` times (see [`open_parts`]) and writes the report,
+/// or with `json` every part with all its times as JSON.
+///
+/// # Errors
+/// A text for the developer naming the first test whose part cannot be read or opened, or whose reply differs between
+/// two runs.
+fn open(tests: &[PartTest], filters: &[String], runs: usize, json: bool) -> Result<(), String> {
+    let matching: Vec<&PartTest> = tests.iter().filter(|t| t.matches(filters)).collect();
+    let openings = open_parts(&matching, runs)?;
+    if json {
+        println!("{}", serde_json::to_string(&openings).expect("the openings serialize"));
+    } else {
+        print!("{}", open_report(&openings));
     }
     Ok(())
 }
@@ -831,10 +872,11 @@ fn main() -> ExitCode {
             return ExitCode::from(NOT_RUN);
         }
     };
-    // `calls` and `phases` measure only the part tests; every other command takes the tests of intersections too.
+    // `calls`, `phases` and `open` measure only the part tests; every other command takes the tests of intersections
+    // too.
     let names = tests.iter().map(|t| t.name.as_str());
     let unmatched = match options.command {
-        Command::Calls | Command::Phases => unmatched_filters(&options.filters, names),
+        Command::Calls | Command::Phases | Command::Open => unmatched_filters(&options.filters, names),
         Command::Run | Command::Approve | Command::List | Command::New | Command::Certify => unmatched_filters(
             &options.filters,
             names.chain(intersections.iter().map(|t| t.name.as_str())),
@@ -878,6 +920,15 @@ fn main() -> ExitCode {
     }
     if let Command::Certify = options.command {
         return certify(&runner, &tests, &intersections, &options.filters);
+    }
+    if let Command::Open = options.command {
+        return match open(&tests, &options.filters, options.runs, options.json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::from(NOT_RUN)
+            }
+        };
     }
     let runner = runner.with_jobs(options.jobs);
     let report = runner.run_all(&tests, &intersections, &options.filters);
