@@ -2365,12 +2365,70 @@ const SHAPE_BOUND_SQUARED: f64 = 2.0;
 /// the first end to end. The refinement splits both at once, so that the mesh has the same points on both copies.
 type Twins = Vec<[(u32, u32); 2]>;
 
-/// The refinement of a triangulation in a chart: the triangulation with (u, v), points and normals of its vertices,
-/// which of them lie on a side of a polygon, the twin sides, and the queue of triangles to look at.
+/// A side kept by [`SideErrors`]: the vertex at its older end, its error, and the index of the side kept before it with
+/// the same newer end.
+struct KeptSide {
+    older: u32,
+    error: f64,
+    next: Option<u32>,
+}
+
+/// The errors of the sides a refinement has measured ([`Measured::side_error`]), by the vertices at their ends, so that
+/// a side is measured once, whichever of its triangles looks at it first and however often one looks again.
 ///
-/// Invariant: `uvs`, `points`, `normals` and `rim` have one entry per vertex of `tri`; `twins` maps a split side in
-/// both directions to its copy (the ends in the same order); every triangle changed since it was queued is queued
-/// again. Established by [`refine`].
+/// The error of a side depends on its ends alone: their (u, v), points and normals, which a vertex keeps as long as the
+/// mesh lives, besides the face and the quality of the refinement; from either end it is the same in every bit. Not so
+/// a side with an end on a pole, whose (u, v) and normal there are taken from the rest of its triangle
+/// ([`Refinement::measure`]): such a side is not kept.
+///
+/// Invariant: at most one entry of `sides` per pair of vertices; the entries whose newer end (the larger number) is v
+/// form a chain through [`KeptSide::next`] that begins at `newest[v]`. Established by [`SideErrors::keep`].
+///
+/// # Cost
+/// Per side kept one entry, per vertex up to the newest of them an index. A lookup follows the chain of the newer end, a
+/// few entries, without allocation.
+#[derive(Default)]
+struct SideErrors {
+    newest: Vec<Option<u32>>,
+    sides: Vec<KeptSide>,
+}
+
+impl SideErrors {
+    /// The error kept for the side between the vertices `x` and `y`, either way round; none if none is kept.
+    fn get(&self, x: u32, y: u32) -> Option<f64> {
+        let (older, newer) = (x.min(y), x.max(y));
+        let mut next = self.newest.get(newer as usize).copied().flatten();
+        while let Some(k) = next {
+            let side = &self.sides[k as usize];
+            if side.older == older {
+                return Some(side.error);
+            }
+            next = side.next;
+        }
+        None
+    }
+
+    /// Keeps `error` for the side between the vertices `x` and `y`; an error kept for it before stays.
+    fn keep(&mut self, x: u32, y: u32, error: f64) {
+        if self.get(x, y).is_some() {
+            return;
+        }
+        let (older, newer) = (x.min(y), x.max(y) as usize);
+        if self.newest.len() <= newer {
+            self.newest.resize(newer + 1, None);
+        }
+        let next = self.newest[newer].replace(self.sides.len() as u32);
+        self.sides.push(KeptSide { older, error, next });
+    }
+}
+
+/// The refinement of a triangulation in a chart: the triangulation with (u, v), points and normals of its vertices,
+/// which of them lie on a side of a polygon, the twin sides, the errors of the sides measured, and the queue of
+/// triangles to look at.
+///
+/// Invariant: `uvs`, `points`, `normals` and `rim` have one entry per vertex of `tri`, and an entry once there stays;
+/// `twins` maps a split side in both directions to its copy (the ends in the same order); `sides` holds errors of sides
+/// with neither end on a pole; every triangle changed since it was queued is queued again. Established by [`refine`].
 struct Refinement<'a, S: Meshed> {
     face: &'a S,
     chart: &'a Chart,
@@ -2383,6 +2441,7 @@ struct Refinement<'a, S: Meshed> {
     /// Per vertex on a pole: the coordinate that says nothing there ([`Surface::pole_axis`]).
     poles: Vec<Option<ParameterAxis>>,
     twins: BTreeMap<(u32, u32), (u32, u32)>,
+    sides: SideErrors,
     queue: BinaryHeap<Queued>,
     /// The buffer of the search for an encroached side ([`Triangulation::encroached`]).
     cavity: Vec<u32>,
@@ -2504,7 +2563,8 @@ impl<S: Meshed> Refinement<'_, S> {
     /// moved along the pole to the mean of the coordinate of the others that says nothing there, with the normal
     /// there. A pole is one point for every value of that coordinate; the triangle at it lies along the others, and
     /// measured at the value it was made with (the end of a side along the pole), its middle in (u, v) lay far beside
-    /// the triangle in space, which the refinement took for a deviation and split towards the pole without end.
+    /// the triangle in space, which the refinement took for a deviation and split towards the pole without end. With
+    /// the errors of its sides that are kept ([`Refinement::keep`]).
     fn measure(&self, t: u32) -> Measured {
         let c = self.tri.corners(t).map(|v| v as usize);
         let mut uv = c.map(|k| self.uvs[k]);
@@ -2528,7 +2588,31 @@ impl<S: Meshed> Refinement<'_, S> {
             point: c.map(|k| self.points[k]),
             normal,
             fixed: [0, 1, 2].map(|i| self.tri.side(t, i) == Side::Fixed),
-            side_errors: [None; 3],
+            side_errors: [0, 1, 2].map(|i| {
+                let (x, y) = Triangulation::side_ends(self.tri.corners(t), i);
+                self.off_poles(x, y).then(|| self.sides.get(x, y)).flatten()
+            }),
+        }
+    }
+
+    /// True if neither of the vertices `x` and `y` lies on a pole.
+    fn off_poles(&self, x: u32, y: u32) -> bool {
+        self.poles[x as usize].is_none() && self.poles[y as usize].is_none()
+    }
+
+    /// Keeps the errors of the sides of triangle `t` that `measured` holds, of those with neither end on a pole.
+    ///
+    /// # Preconditions
+    /// `measured` is triangle `t` as [`Refinement::measure`] took it, and the triangulation has not changed since.
+    fn keep(&mut self, t: u32, measured: &Measured) {
+        let c = self.tri.corners(t);
+        for (i, &error) in measured.side_errors.iter().enumerate() {
+            let (x, y) = Triangulation::side_ends(c, i);
+            if let Some(error) = error
+                && self.off_poles(x, y)
+            {
+                self.sides.keep(x, y, error);
+            }
         }
     }
 
@@ -2637,6 +2721,7 @@ fn refine<S: Meshed>(
         rim,
         poles,
         twins: copies,
+        sides: SideErrors::default(),
         queue,
         cavity: Vec::new(),
     };
@@ -2660,6 +2745,7 @@ fn refine<S: Meshed>(
         }
         let mut measured = r.measure(t);
         let coarse = measured.is_coarse(face, quality);
+        r.keep(t, &measured);
         let thin = r.is_thin(t);
         if !coarse && !thin {
             continue;
@@ -2682,6 +2768,7 @@ fn refine<S: Meshed>(
                     0.0
                 }
             });
+            r.keep(t, &measured);
             let worst = (1..3).fold(0, |w, i| {
                 if compare_exact(
                     errors[i],
@@ -2821,11 +2908,11 @@ fn surface_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) 
 }
 
 /// A triangle as the quality measures it ([`Refinement::measure`]): per corner (u, v), point and normal, per side
-/// whether it lies on a lane, and the errors of the sides measured so far. One look measures each side once; a coarse
-/// triangle ranks its sides by these measures.
+/// whether it lies on a lane, and the errors of the sides measured so far, in this look or an earlier one at either
+/// triangle of the side. A coarse triangle ranks its sides by these measures.
 ///
 /// Invariant: `side_errors[i]`, where present, is [`Measured::side_error`] of side i. Established by
-/// [`Measured::side_error`].
+/// [`Refinement::measure`] and [`Measured::side_error`].
 struct Measured {
     uv: [Vec2; 3],
     point: [Vec3; 3],
@@ -2881,7 +2968,7 @@ impl Measured {
     /// Above 1 the side is too coarse.
     ///
     /// # Cost
-    /// One measure on the surface ([`foot`]) the first time per side, nothing after.
+    /// One measure on the surface ([`foot`]) where the error is not at hand, nothing otherwise.
     fn side_error<S: Meshed>(&mut self, face: &S, quality: MeshQuality, i: usize) -> f64 {
         if let Some(error) = self.side_errors[i] {
             return error;
@@ -3068,6 +3155,37 @@ mod tests {
             seen[usize::from(coarse)] += 1;
         }
         assert!(seen[0] > 0 && seen[1] > 0, "both outcomes occur: {seen:?}");
+    }
+
+    #[test]
+    fn a_side_has_the_same_error_from_both_its_triangles_in_every_bit() {
+        // The side from b to c of one triangle runs from c to b in the other, which has another corner across.
+        let quality = MeshQuality::new(0.0625, 0.2);
+        for (surface, [a, b, c]) in measured_triangles() {
+            let one = measured(&surface, [a, b, c]).measure_side(&surface, quality, 0);
+            let across = b + c - a;
+            let other = measured(&surface, [across, c, b]).measure_side(&surface, quality, 0);
+            assert_eq!(one.to_bits(), other.to_bits(), "{b:?} to {c:?} on {surface:?}");
+        }
+    }
+
+    #[test]
+    fn a_side_error_is_kept_once_and_found_from_either_end() {
+        let mut sides = SideErrors::default();
+        assert_eq!(sides.get(0, 1), None);
+        // Several sides with one newer end, and one beyond it.
+        for (x, y, error) in [(0, 5, 0.5), (5, 3, 1.5), (4, 5, 2.5), (9, 1, 3.5)] {
+            sides.keep(x, y, error);
+        }
+        sides.keep(5, 0, 7.0);
+        for (x, y, error) in [(0, 5, 0.5), (3, 5, 1.5), (5, 4, 2.5), (1, 9, 3.5)] {
+            assert_eq!(sides.get(x, y), Some(error));
+            assert_eq!(sides.get(y, x), Some(error));
+        }
+        for (x, y) in [(1, 5), (0, 9), (0, 3), (2, 100)] {
+            assert_eq!(sides.get(x, y), None);
+        }
+        assert_eq!(sides.sides.len(), 4);
     }
 
     /// Surfaces with what the bound has to get right: a pole, an apex, a tube.
