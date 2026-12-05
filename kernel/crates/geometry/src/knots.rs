@@ -923,12 +923,13 @@ impl KnotVector {
     }
 
     /// [`KnotVector::basis`] in tables of the width `W`: without derivatives the triangle of the values (A2.2), with
-    /// them the same triangle kept whole and the derivatives from it (A2.3), with the same arithmetic for the values,
-    /// so the same values.
+    /// them the same triangle kept whole and the derivatives from it (A2.3, [`with_derivatives`]), with the same
+    /// arithmetic for the values, so the same values.
     ///
     /// # Preconditions
     /// As for [`KnotVector::basis`]; `W` is the degree + 1 ([`with_width`]).
     pub(crate) fn local_basis<const W: usize>(&self, t: f64, order: usize) -> LocalBasis<W> {
+        const _: () = assert!(MAX_DERIVATIVE_ORDER == 3, "an arm per order of derivative");
         assert!(
             order <= MAX_DERIVATIVE_ORDER,
             "derivatives up to order {MAX_DERIVATIVE_ORDER}, got {order}"
@@ -953,78 +954,13 @@ impl KnotVector {
                 right[j] = around[p - 1 + j] - t;
             }
         }
-        let mut basis = LocalBasis {
-            first: span as isize - p as isize,
-            values: [[0.0; W]; BASIS_ORDERS],
-        };
-        if order == 0 {
-            let n = &mut basis.values[0];
-            n[0] = 1.0;
-            for j in 1..W {
-                let mut saved = 0.0;
-                for r in 0..j {
-                    let temp = n[r] / (right[r + 1] + left[j - r]);
-                    n[r] = saved + right[r + 1] * temp;
-                    saved = left[j - r] * temp;
-                }
-                n[j] = saved;
-            }
-            return basis;
+        let first = span as isize - p as isize;
+        match order {
+            0 => values_only(first, &left, &right),
+            1 => with_derivatives::<W, 1>(first, &left, &right),
+            2 => with_derivatives::<W, 2>(first, &left, &right),
+            _ => with_derivatives::<W, 3>(first, &left, &right),
         }
-        let mut ndu = [[0.0; W]; W];
-        ndu[0][0] = 1.0;
-        for j in 1..W {
-            let mut saved = 0.0;
-            for r in 0..j {
-                ndu[j][r] = right[r + 1] + left[j - r];
-                let temp = ndu[r][j - 1] / ndu[j][r];
-                ndu[r][j] = saved + right[r + 1] * temp;
-                saved = left[j - r] * temp;
-            }
-            ndu[j][j] = saved;
-        }
-        let values = &mut basis.values;
-        for j in 0..W {
-            values[0][j] = ndu[j][p];
-        }
-        // The derivatives: for each function r the coefficients a of its k-th derivative as a combination of the
-        // functions of degree p − k, two rows that alternate as k grows.
-        let pi = p as isize;
-        for r in 0..=pi {
-            let mut a = [[0.0; W]; 2];
-            let (mut s1, mut s2) = (0, 1);
-            a[s1][0] = 1.0;
-            for k in 1..=order.min(p) as isize {
-                let (rk, pk) = (r - k, pi - k);
-                let mut d = 0.0;
-                if r >= k {
-                    a[s2][0] = a[s1][0] / ndu[(pk + 1) as usize][rk as usize];
-                    d = a[s2][0] * ndu[rk as usize][pk as usize];
-                }
-                let j1 = if rk >= -1 { 1 } else { -rk };
-                let j2 = if r - 1 <= pk { k - 1 } else { pi - r };
-                for j in j1..=j2 {
-                    let i = (rk + j) as usize;
-                    a[s2][j as usize] = (a[s1][j as usize] - a[s1][(j - 1) as usize]) / ndu[(pk + 1) as usize][i];
-                    d += a[s2][j as usize] * ndu[i][pk as usize];
-                }
-                if r <= pk {
-                    a[s2][k as usize] = -a[s1][(k - 1) as usize] / ndu[(pk + 1) as usize][r as usize];
-                    d += a[s2][k as usize] * ndu[r as usize][pk as usize];
-                }
-                values[k as usize][r as usize] = d;
-                std::mem::swap(&mut s1, &mut s2);
-            }
-        }
-        // The factors p!/(p − k)! of the k-th derivative.
-        let mut factor = p as f64;
-        for (k, row) in values.iter_mut().enumerate().take(order.min(p) + 1).skip(1) {
-            for value in row {
-                *value *= factor;
-            }
-            factor *= (p - k) as f64;
-        }
-        basis
     }
 
     /// Checks `weights` against the invariant of the weights of a curve with these knots: empty (not rational) or one
@@ -1035,6 +971,101 @@ impl KnotVector {
     pub fn check_weights(&self, weights: &[f64]) -> Result<(), NurbsError> {
         check_weights(weights, self.count())
     }
+}
+
+/// The basis of the degree `W` − 1 without derivatives (A2.2), of the parameter with the differences to the knots `left`
+/// and `right` as [`KnotVector::local_basis`] forms them, with the first control point `first`.
+fn values_only<const W: usize>(first: isize, left: &[f64; W], right: &[f64; W]) -> LocalBasis<W> {
+    let mut basis = LocalBasis {
+        first,
+        values: [[0.0; W]; BASIS_ORDERS],
+    };
+    let n = &mut basis.values[0];
+    n[0] = 1.0;
+    for j in 1..W {
+        let mut saved = 0.0;
+        for r in 0..j {
+            let temp = n[r] / (right[r + 1] + left[j - r]);
+            n[r] = saved + right[r + 1] * temp;
+            saved = left[j - r] * temp;
+        }
+        n[j] = saved;
+    }
+    basis
+}
+
+/// The basis of the degree `W` − 1 with its derivatives up to the order `ORDER` (A2.3), of the parameter with the
+/// differences to the knots `left` and `right` as [`KnotVector::local_basis`] forms them, with the first control point
+/// `first`. The degree and the order are constants, so that every loop has a constant length.
+///
+/// # Preconditions
+/// `ORDER` ≤ [`MAX_DERIVATIVE_ORDER`].
+fn with_derivatives<const W: usize, const ORDER: usize>(
+    first: isize,
+    left: &[f64; W],
+    right: &[f64; W],
+) -> LocalBasis<W> {
+    let p = W - 1;
+    // The triangle of the values: below the diagonal the differences of the knots, from it upwards the functions of
+    // every degree up to p.
+    let mut ndu = [[0.0; W]; W];
+    ndu[0][0] = 1.0;
+    for j in 1..W {
+        let mut saved = 0.0;
+        for r in 0..j {
+            ndu[j][r] = right[r + 1] + left[j - r];
+            let temp = ndu[r][j - 1] / ndu[j][r];
+            ndu[r][j] = saved + right[r + 1] * temp;
+            saved = left[j - r] * temp;
+        }
+        ndu[j][j] = saved;
+    }
+    let mut basis = LocalBasis {
+        first,
+        values: [[0.0; W]; BASIS_ORDERS],
+    };
+    let values = &mut basis.values;
+    for j in 0..W {
+        values[0][j] = ndu[j][p];
+    }
+    // The derivatives: for each function r the coefficients a of its k-th derivative as a combination of the
+    // functions of degree p − k, two rows that alternate as k grows.
+    let pi = p as isize;
+    for r in 0..=pi {
+        let mut a = [[0.0; W]; 2];
+        let (mut s1, mut s2) = (0, 1);
+        a[s1][0] = 1.0;
+        for k in 1..=ORDER.min(p) as isize {
+            let (rk, pk) = (r - k, pi - k);
+            let mut d = 0.0;
+            if r >= k {
+                a[s2][0] = a[s1][0] / ndu[(pk + 1) as usize][rk as usize];
+                d = a[s2][0] * ndu[rk as usize][pk as usize];
+            }
+            let j1 = if rk >= -1 { 1 } else { -rk };
+            let j2 = if r - 1 <= pk { k - 1 } else { pi - r };
+            for j in j1..=j2 {
+                let i = (rk + j) as usize;
+                a[s2][j as usize] = (a[s1][j as usize] - a[s1][(j - 1) as usize]) / ndu[(pk + 1) as usize][i];
+                d += a[s2][j as usize] * ndu[i][pk as usize];
+            }
+            if r <= pk {
+                a[s2][k as usize] = -a[s1][(k - 1) as usize] / ndu[(pk + 1) as usize][r as usize];
+                d += a[s2][k as usize] * ndu[r as usize][pk as usize];
+            }
+            values[k as usize][r as usize] = d;
+            std::mem::swap(&mut s1, &mut s2);
+        }
+    }
+    // The factors p!/(p − k)! of the k-th derivative.
+    let mut factor = p as f64;
+    for (below, row) in values[1..=ORDER.min(p)].iter_mut().enumerate() {
+        for value in row {
+            *value *= factor;
+        }
+        factor *= (p - below - 1) as f64;
+    }
+    basis
 }
 
 /// Checks `weights` against the invariant of the weights of a NURBS with `count` control points: empty (not
@@ -1161,10 +1192,17 @@ mod tests {
             for k in of_degree(degree) {
                 for i in 0..=40 {
                     let t = i as f64 * 0.1;
+                    // Every order is compiled for itself: each against the highest one.
+                    let all = k.basis(t, MAX_DERIVATIVE_ORDER);
+                    let sum: f64 = (0..=degree).map(|r| all.at(0, r)).sum();
+                    assert!((sum - 1.0).abs() < 1e-13, "degree {degree} at {t}: {sum}");
                     for order in 0..=MAX_DERIVATIVE_ORDER {
                         let b = k.basis(t, order);
-                        let sum: f64 = (0..=degree).map(|r| b.at(0, r)).sum();
-                        assert!((sum - 1.0).abs() < 1e-13, "degree {degree} at {t}: {sum}");
+                        for d in 0..=order {
+                            for r in 0..=degree {
+                                assert_eq!(b.at(d, r), all.at(d, r), "degree {degree}, order {d} of {r} at {t}");
+                            }
+                        }
                         with_width!(degree, W => {
                             let local = k.local_basis::<W>(t, order);
                             assert_eq!(local.first, b.first());
