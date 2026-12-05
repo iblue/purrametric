@@ -15,9 +15,16 @@
 //!
 //! **Going around.** Every way around the patches gives a motion: a join outside the tree compares the placement its
 //! patch has with the one the join would give it, and a patch that winds around its surface compares its development
-//! with itself one period on. Such a motion within [`pm_numerics::LINEAR_RESOLUTION`] of the identity over the flat means the way
-//! comes back (a hole); otherwise it goes around a band and is R or its inverse. All of them must agree: one R, or
-//! [`FlatteningError::DevelopmentsDoNotFit`] naming every way that does not come back.
+//! with itself one period on. Such a motion within [`pm_numerics::LINEAR_RESOLUTION`] of the identity over the flat
+//! means the way comes back (a hole); otherwise it goes around a band and is R or its inverse. All of them must agree:
+//! one R, or [`FlatteningError::WaysGoAround`] naming every way that does not come back: developable patches have no
+//! curvature, so the developments along two paths around one way agree, and a way whose motion is not a power of R runs
+//! around another way, which goes around as well. Two independent ways may also go around by the same R: each boundary
+//! of the patches is walked along its lanes, across the joins at their ends, adding up the powers of R of the joins it
+//! crosses and of the periods of a window it steps over; one band with holes has two boundaries that go around, by R
+//! and by R⁻¹, and more than two are [`FlatteningError::WaysGoAround`] as well. Patches of least strain are held to the
+//! powers of R before the solve (the turns of their ties, R once around a patch that winds), and the same walk refuses
+//! them there.
 //!
 //! **Turns.** Around a band the flat is a row of turns, copies of the main turn moved by Rᵏ. A translation R puts them
 //! side by side without end; a rotation R about a centre c turns them about it, and the flat reaches half a revolution
@@ -50,6 +57,8 @@ mod strain;
 mod strain_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ways_tests;
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
@@ -199,9 +208,12 @@ impl LargestChange {
 pub enum FlatteningError {
     /// The map of least strain folds these patches: they are curved too strongly to be laid flat together.
     Folds(Vec<usize>),
-    /// The developments do not fit: every way named does not come back to itself or to its copy under R, or is a join
-    /// between a developable patch and one that cannot be unrolled (module doc).
+    /// The developments do not fit: every join named does not lay its two sides onto each other within their
+    /// tolerances, or joins a developable patch to one that cannot be unrolled (module doc).
     DevelopmentsDoNotFit(Vec<FlatPath>),
+    /// Two independent ways around go around: the ways named come back by motions that are not the powers of one R
+    /// (module doc), which no row of copies under one motion lays out in the plane.
+    WaysGoAround(Vec<FlatPath>),
     /// The join can only be laid out by a reflection: the patches have no two sides.
     Reflects(usize),
     /// The flat lies over itself: these patches come to lie over each other.
@@ -996,8 +1008,9 @@ impl Flattening {
     /// # Errors
     /// [`FlatteningError::NotComputed`] where a development or the least strain fails;
     /// [`FlatteningError::Folds`] where the least strain folds patches; [`FlatteningError::Reflects`] for a join that only a reflection lays out;
-    /// [`FlatteningError::DevelopmentsDoNotFit`] for the ways that do not come back, and for the joins between a
-    /// developable patch and one that cannot be unrolled; [`FlatteningError::Overlaps`] where the flat lies over
+    /// [`FlatteningError::DevelopmentsDoNotFit`] for a join that does not fit, and for the joins between a developable
+    /// patch and one that cannot be unrolled; [`FlatteningError::WaysGoAround`] for the ways that do not come back as
+    /// powers of one R; [`FlatteningError::Overlaps`] where the flat lies over
     /// itself.
     ///
     /// # Preconditions

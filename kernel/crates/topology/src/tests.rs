@@ -4126,3 +4126,59 @@ fn a_copy_of_an_edge_is_the_same_edge_and_a_changed_one_is_not() {
         assert!(!e(original).is_same_edge_as(e(other)), "{other:?}");
     }
 }
+
+#[test]
+fn faces_glued_along_every_edge_have_the_genus_of_their_shell_and_cut_edges_open_it() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let shell = world.body(body).outer_shell().expect("one shell");
+    let genus =
+        |faces: &[FaceId], cut: &[EdgeId]| world.genus_of_faces(faces, |e| !cut.contains(&e), no_loop_to_decide);
+    // The whole cube, glued along all its edges: the closed shell itself.
+    assert_eq!(
+        genus(&faces, &[]),
+        Ok((shell.genus_by(no_loop_to_decide).expect("a genus"), 0))
+    );
+    assert_eq!(genus(&faces, &[]), Ok((0, 0)));
+    // Without its first face: a disc, one boundary.
+    assert_eq!(genus(&faces[1..], &[]), Ok((0, 1)));
+    // One edge cut: still a disc, its two sides one boundary through the two vertices at its ends.
+    let first = world.face(faces[0]).lanes().next().expect("a lane");
+    assert_eq!(genus(&faces, &[first.edge().id()]), Ok((0, 1)));
+    // The three edges at one vertex cut: the vertex comes apart into three points, else the count would give no genus.
+    let vertex = first.start_vertex().expect("a vertex").id();
+    let at_vertex: Vec<EdgeId> = world
+        .edges()
+        .iter()
+        .filter(|(_, e)| e.vertices().any(|v| v == vertex))
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(at_vertex.len(), 3);
+    assert_eq!(genus(&faces, &at_vertex), Ok((0, 1)));
+    // Three of the four edges around the first face cut: it hangs on the fourth, and the hole it leaves and its own
+    // rim are one boundary.
+    let ring: Vec<EdgeId> = world.face(faces[0]).edges().map(|e| e.id()).collect();
+    assert_eq!(genus(&faces, &ring[..3]), Ok((0, 1)));
+}
+
+#[test]
+fn the_mantle_of_a_cylinder_is_a_band_and_a_torus_without_loops_a_handle() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world.body(body).faces().next().expect("the mantle").id();
+    assert_eq!(world.genus_of_faces(&[mantle], |_| true, no_loop_to_decide), Ok((0, 2)));
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Solid, name(1));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let torus = world.add_face(
+        shell,
+        Surface::Torus(Torus::new(frame, 3.0, 1.0)),
+        Facing::Outward,
+        name(2),
+        None,
+        vec![],
+    );
+    assert_eq!(world.genus_of_faces(&[torus], |_| true, no_loop_to_decide), Ok((1, 0)));
+}

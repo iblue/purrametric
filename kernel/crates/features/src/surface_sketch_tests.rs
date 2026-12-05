@@ -1828,3 +1828,123 @@ fn a_lid_with_the_round_of_its_rim_is_refused_naming_each_join_of_the_round_with
     }
     assert!(paths.iter().any(|p| p.contains(&name_of(&lid))) && paths.iter().any(|p| p.contains(&name_of(&mantle))));
 }
+
+#[test]
+fn a_torus_with_a_hole_closes_over_a_handle_and_has_no_flat() {
+    // The torus of `torus` (the tube of radius 1 at 5 about the y axis), with a hole drilled up through the outer half
+    // of its tube from the plane z = 0: its one Face is a torus with a hole, of genus one, whose two ways around both
+    // go around. Refused with NoFlattening before anything is laid out.
+    let (mut part, at) = torus(TAU);
+    let drill = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(5.5, 0.0, 0.3));
+    let scope = vec![crate::tests::body_reference(&part, at)];
+    let at = crate::tests::extrude_into(
+        &mut part,
+        drill,
+        &[0],
+        ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+        false,
+        ToolOperation::Remove(scope),
+    )
+    .expect("the hole is drilled");
+    let state = part.state_after(at).expect("computed").clone();
+    let (id, tube) = state
+        .world()
+        .faces()
+        .iter()
+        .find(|(_, f)| matches!(f.surface(), pm_geometry::Surface::Torus(_)))
+        .map(|(id, f)| (id, f.name().clone()))
+        .expect("the tube");
+    assert_eq!(state.world().face(id).loops().count(), 1, "one hole in the tube");
+    let tube = Reference::new(&state, tube).expect("the tube exists");
+    let origin = middle_of(&part, at, &tube, 0);
+    let error = SurfacePlacement::new(
+        &state,
+        &resolve_faces(std::slice::from_ref(&tube), &state).expect("the tube"),
+        &origin,
+    )
+    .expect_err("a handle has no flat");
+    let named = |faces: &[Name]| faces == [tube.name().clone()];
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::NoFlattening(faces)) if named(faces)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn the_faces_around_two_corners_whose_blends_are_left_out_go_around_twice_and_have_no_flat() {
+    // The block with the edges of its lid and its four upright edges rounded: the lid, the sides and the twelve
+    // rounds that are cylinders, without the blends at the four corners, leave a hole at each corner. Around a corner
+    // the layout comes back turned by a quarter turn about that corner, so the ways around two corners go around by
+    // different motions: NoFlattening. With the blends, which are of double curvature beside developable Faces, the
+    // sketch is refused as DevelopmentsDoNotFit (section 2).
+    let mut block = crate::tests::block();
+    let bottom = face_reference(&block.part, 1, Token::Start);
+    let edges: Vec<Reference> = {
+        let state = block.part.state_after(1).expect("computed");
+        let Some(Located::Face(bottom)) = state.locate(bottom.name()) else {
+            panic!("the bottom")
+        };
+        let on_bottom: Vec<_> = state.world().face(bottom).edges().map(|e| e.id()).collect();
+        let body = *state.bodies().last().expect("the block");
+        let mut found: Vec<Reference> = Vec::new();
+        for face in state.world().body(body).faces() {
+            for edge in face.edges() {
+                let name = edge.name().expect("named").clone();
+                if !on_bottom.contains(&edge.id()) && !found.iter().any(|r| r.name() == &name) {
+                    found.push(Reference::new(state, name).expect("the edge exists"));
+                }
+            }
+        }
+        found
+    };
+    assert_eq!(edges.len(), 8, "four edges of the lid and four upright ones");
+    let name = block.part.new_feature_name(Token::Fillet);
+    let set = crate::FilletSet {
+        targets: edges,
+        radius: 1.0,
+    };
+    let at = block
+        .part
+        .insert(Feature::Fillet(crate::FilletFeature::new(name, vec![set], true)));
+    block.part.regenerate(at).expect("the edges round");
+    let part = block.part;
+    let state = part.state_after(at).expect("computed").clone();
+    let lid = face_reference(&part, 1, Token::End);
+    let lid = Reference::new(&state, lid.name().clone()).expect("the lid exists");
+    let body = *state.bodies().last().expect("the block");
+    let bottom_now = match state.locate(bottom.name()) {
+        Some(Located::Face(f)) => f,
+        _ => panic!("the bottom"),
+    };
+    // The lid first: the origin lies on the first Face.
+    let mut developable: Vec<Reference> = vec![lid.clone()];
+    let mut blends: Vec<Reference> = Vec::new();
+    for face in state.world().body(body).faces() {
+        if face.id() == bottom_now || face.name() == lid.name() {
+            continue;
+        }
+        let reference = Reference::new(&state, face.name().clone()).expect("the face exists");
+        match face.surface() {
+            pm_geometry::Surface::Plane(_) | pm_geometry::Surface::Cylinder(_) => developable.push(reference),
+            _ => blends.push(reference),
+        }
+    }
+    assert_eq!(developable.len(), 13, "the lid, four sides and eight rounds");
+    assert_eq!(blends.len(), 4, "a blend at each corner of the lid");
+    let origin = middle_of(&part, at, &lid, 0);
+    let refused = |faces: &[Reference]| {
+        SurfacePlacement::new(&state, &resolve_faces(faces, &state).expect("resolved"), &origin).expect_err("no flat")
+    };
+    let error = refused(&developable);
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::NoFlattening(_))),
+        "{error:?}"
+    );
+    let mut all = developable.clone();
+    all.extend(blends);
+    let error = refused(&all);
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::DevelopmentsDoNotFit(_))),
+        "{error:?}"
+    );
+}

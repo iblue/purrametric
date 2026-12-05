@@ -161,14 +161,16 @@ Around a band, the flat is therefore not one image of the Faces but a row of the
 
 **Rule: the Faces lie flat with at most one independent way around that goes around. D has genus g and b boundary Loops, counted from the Euler characteristic of the Faces, their Loops and the Edges that join them (a Face on a Surface closed in both directions whose Loops all bound holes, such as a torus with a hole cut in it, closes over a handle), and 2g + b − 1 independent ways around. A way around a handle is the rim of nothing, so a handle gives two ways that go around: where g ≥ 1 the sketch is not created, `NoFlattening`, decided before anything is laid out. Without a handle (g = 0), every way around runs around boundary Loops; it comes back as a hole where its motion is the identity, and goes around otherwise. Where two independent ways go around, the sketch is not created: `NoFlattening`, naming the Faces of the ways.**
 
-On developable Faces the motion of a way is that of the developments along any path around it (section 2): a way whose motion is neither the identity nor a power of the R of the first way that goes around runs around another way, which goes around as well. On Faces of double curvature the least strain finds R for the first way that goes around and holds every other to a power of it; where they cannot hold together, two ways go around.
+Which ways go around shows on the boundary Loops of D: going around a boundary Loop moves the flat by a power of R, the sum over the Edges and the seams it passes of the powers of R across them, and these powers add up to zero, because the boundary Loops together bound D. One band with holes has two boundary Loops that go around, by R and by R⁻¹; every other comes back. **More than two boundary Loops that go around, or a way whose motion is no power of R, are two independent ways that go around.**
+
+On developable Faces the motion of a way is that of the developments along any path around it (section 2): a way whose motion is neither the identity nor a power of the R of the first way that goes around runs around another way, which goes around as well. On Faces of double curvature the least strain finds R for the first way that goes around and holds every other to a power of it: R once around a Face that winds, the power that fits best at the start across a join that closes a ring of Faces. Where these powers make more than two boundary Loops go around, the sketch is refused before the solve; where a join that closes a ring cannot hold with its power, after it.
 
 | Faces | g, b | Result |
 |---|---|---|
 | a plate with holes; a NURBS Face with cut-outs | 0, 1 + holes | one piece |
 | a band (around a cylinder, a frustum of a cone, a ring of a torus, a band of a sphere), with holes | 0, 2 + holes | one band |
 | the top of a box, its fillets and its sides, without the blends at its corners | 0, 5 | `NoFlattening`: the ways around two corners come back turned about different points |
-| a T of tubes of double curvature | 0, 3 | `NoFlattening`: the tubes go around by different motions, which one R does not hold |
+| a T of tubes of double curvature | 0, 3 | `NoFlattening`: held to R, each tube's free rim goes around, three boundary Loops |
 | a torus with a hole cut in it; Faces around a handle | ≥ 1 | `NoFlattening`, before anything is laid out |
 | a whole torus, a whole sphere | b = 0 | `NoFlattening`: closed, no boundary |
 | a Möbius strip | – | `NoFlattening`: going around reflects the flat |

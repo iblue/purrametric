@@ -17,10 +17,12 @@
 //!
 //! **Checks**, in this order: every Face is joined to the Face of the origin through joins (`NotTangent` for the first
 //! that is not, which also covers a Face of another Body); no Face reaches a pole of its Surface at which the Surface
-//! is not smooth (`NoSmoothCover`, the apex of a cone); the flat has a boundary (`NoFlattening` for Faces closed in
-//! themselves); a Face whose loops wind around both periods of its Surface goes around two bands, which no row of copies
-//! under one motion lays out (`NoFlattening` naming it). Then the errors of the flattening, named by their Faces:
-//! a reflection is `NoFlattening` (a sheet without two sides).
+//! is not smooth (`NoSmoothCover`, the apex of a cone); the Faces glued along their joins have a boundary and no handle
+//! (`NoFlattening` for Faces closed in themselves, and for a handle such as a torus with a hole, whose two ways around
+//! both go around: [`pm_topology::World::genus_of_faces`]); a Face whose loops wind around both periods of its Surface
+//! goes around two bands, which no row of copies under one motion lays out (`NoFlattening` naming it). Then the errors
+//! of the flattening, named by their Faces: a reflection, and two independent ways that go around, are `NoFlattening`
+//! (a sheet without two sides, two bands).
 //!
 //! **Frame.** The tangent plane at the origin: its point on the Faces, x along S_u there, z the normal of its Face on
 //! the side the Face faces, so that y = z × x, as the flat lays them out.
@@ -62,7 +64,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{CurveOnFaces, Derived, FacesLaidFlat, PointPlace, SurfacePlace};
-use pm_topology::{Direction, FaceId, FaceRef, Facing, LaneId, LaneRef, ShellId};
+use pm_topology::{Direction, EdgeId, FaceId, FaceRef, Facing, GenusError, LaneId, LaneRef, ShellId};
 
 use crate::derive::boundary_derived;
 use crate::error::{FeatureError, ParameterError};
@@ -246,11 +248,34 @@ impl SurfacePlacement {
             }
         }
         let all: Vec<usize> = (0..patches.len()).collect();
-        if patches
+        // The Faces glued along their joins lie flat only as a surface with a boundary and without a handle, a way
+        // around which would be the rim of nothing and go around together with the way across it.
+        let joined: BTreeSet<EdgeId> = joins
             .iter()
-            .all(|p| p.loops.iter().flatten().all(|lane| lane.join.is_some()))
-        {
-            return Err(parameter(ParameterError::NoFlattening(names(&all))));
+            .map(|join| {
+                let (f, l, i) = join.sides[0];
+                refs[f].loop_at(l).lanes().nth(i).expect("a lane of a join").edge().id()
+            })
+            .collect();
+        let face_ids: Vec<FaceId> = refs.iter().map(|f| f.id()).collect();
+        match world.genus_of_faces(&face_ids, |e| joined.contains(&e), |l| l.surrounds_face()) {
+            Ok((0, boundaries)) if boundaries > 0 => {}
+            Ok(_) => return Err(parameter(ParameterError::NoFlattening(names(&all)))),
+            Err(GenusError::UndecidedLoop(l)) => {
+                let face = world.r#loop(l).face().id();
+                let f = face_ids
+                    .iter()
+                    .position(|&id| id == face)
+                    .expect("a loop of a Face of the set");
+                return Err(parameter(ParameterError::FlatteningFails {
+                    face: placed[f].1.name.clone(),
+                }));
+            }
+            Err(GenusError::Characteristic(_)) => {
+                return Err(parameter(ParameterError::FlatteningFails {
+                    face: placed[origin_patch].1.name.clone(),
+                }));
+            }
         }
         let doubly: Vec<usize> = (0..patches.len()).filter(|&f| winds_both_ways(refs[f])).collect();
         if !doubly.is_empty() {
@@ -264,6 +289,12 @@ impl SurfacePlacement {
             FlatteningError::DevelopmentsDoNotFit(paths) => parameter(ParameterError::DevelopmentsDoNotFit(
                 paths.iter().map(|path| names(&path.patches)).collect(),
             )),
+            FlatteningError::WaysGoAround(paths) => parameter(ParameterError::NoFlattening(names(
+                &paths
+                    .iter()
+                    .flat_map(|path| path.patches.iter().copied())
+                    .collect::<Vec<usize>>(),
+            ))),
             FlatteningError::Reflects(_) => parameter(ParameterError::NoFlattening(names(&all))),
             FlatteningError::Overlaps(patches) => parameter(ParameterError::FlatteningOverlaps(names(&patches))),
             FlatteningError::Folds(patches) => parameter(ParameterError::FlatteningFolds(names(&patches))),

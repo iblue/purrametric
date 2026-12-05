@@ -292,11 +292,12 @@ pub enum ParameterError {
         /// The Face.
         face: Name,
     },
-    /// Surface Sketch: the Faces cannot be laid out in a plane: they close on themselves without a boundary, or going
-    /// around them would reflect the flat (a sheet without two sides). The Faces named, sorted.
+    /// Surface Sketch: the Faces cannot be laid out in a plane: they close on themselves without a boundary or over a
+    /// handle, two independent ways around them go around, or going around them would reflect the flat (a sheet
+    /// without two sides). The Faces named, sorted.
     NoFlattening(Vec<Name>),
-    /// Surface Sketch: the developable Faces cannot keep their true lengths together: per closed path through them
-    /// whose layout does not come back to itself (or to its copy one turn on), the Faces it passes, sorted.
+    /// Surface Sketch: the developable Faces cannot keep their true lengths together: per Edge whose two developments
+    /// do not meet, and per Edge joining a Face of double curvature to a developable one, the Faces it joins, sorted.
     DevelopmentsDoNotFit(Vec<Vec<Name>>),
     /// Surface Sketch: the Face reaches a point where its Surface is not smooth (the apex of a cone).
     NoSmoothCover {

@@ -341,8 +341,9 @@ fn a_band_around_a_cylinder_lies_in_turns_side_by_side() {
     );
 }
 
-#[test]
-fn two_halves_of_a_cylinder_go_around_by_the_same_motion_as_the_whole() {
+/// Two halves of a band around a cylinder of radius 2, 3 high, joined along their sides: the second join closes the
+/// way around. Flattened from (0.3, 1) on the first.
+pub(super) fn cylinder_halves() -> Flattening {
     let (h, s) = (3.0, PI);
     let half = |from: f64, joins: [usize; 2]| {
         patch(
@@ -364,7 +365,7 @@ fn two_halves_of_a_cylinder_go_around_by_the_same_motion_as_the_whole() {
             sides: [(1, 0, 1), (0, 0, 3)],
         },
     ];
-    let flat = Flattening::new(
+    Flattening::new(
         patches,
         joins,
         FlatOrigin {
@@ -372,7 +373,12 @@ fn two_halves_of_a_cylinder_go_around_by_the_same_motion_as_the_whole() {
             uv: Vec2::new(0.3, 1.0),
         },
     )
-    .expect("a flattening");
+    .expect("a flattening")
+}
+
+#[test]
+fn two_halves_of_a_cylinder_go_around_by_the_same_motion_as_the_whole() {
+    let flat = cylinder_halves();
     let whole = cylinder_band(0.3);
     let (Turns::Beside(r), Turns::Beside(w)) = (flat.turns(), whole.turns()) else {
         panic!("turns side by side")
@@ -645,7 +651,7 @@ fn a_strip_closed_with_a_twist_has_no_two_sides() {
 
 /// Unit squares of the plane joined around the point (1, 1): (0, 0), (1, 0), (1, 1), and `last` as the fourth, joined
 /// to the third; the first and the fourth joined if `closed`.
-fn squares(last: FlatPatch, closed: bool) -> (Vec<FlatPatch>, Vec<FlatJoin>) {
+pub(super) fn squares(last: FlatPatch, closed: bool) -> (Vec<FlatPatch>, Vec<FlatJoin>) {
     let first = rectangle(
         0.0,
         0.0,
@@ -681,7 +687,7 @@ fn squares(last: FlatPatch, closed: bool) -> (Vec<FlatPatch>, Vec<FlatJoin>) {
 
 /// The fourth square: [0, 1] × [1, 2], its right side joined to the third square, its bottom joined to the first if
 /// `closed`.
-fn fourth_square(closed: bool) -> FlatPatch {
+pub(super) fn fourth_square(closed: bool) -> FlatPatch {
     let mut fourth = rectangle(0.0, 1.0, 1.0, 2.0, [None; 4]);
     fourth.loops[0][1] = back(Vec2::new(1.0, 2.0), Vec2::new(1.0, 1.0), Some(2));
     if closed {
@@ -690,7 +696,7 @@ fn fourth_square(closed: bool) -> FlatPatch {
     fourth
 }
 
-fn origin_in_first() -> FlatOrigin {
+pub(super) fn origin_in_first() -> FlatOrigin {
     FlatOrigin {
         patch: 0,
         uv: Vec2::new(0.5, 0.5),
@@ -2335,10 +2341,9 @@ fn a_band_of_a_sphere_and_a_dome_with_a_vent_go_around_as_their_least_strain_lay
     }
 }
 
-#[test]
-fn a_band_of_a_sphere_in_two_halves_goes_around_as_the_band_in_one_piece() {
-    // The band from the equator to 20° north, once as one patch that winds, once as two halves joined along the
-    // meridians u = π and u = 0, a ring of two bent pieces whose R the energy decides: the same flat.
+/// The band of a sphere of radius 10 from the equator to 20° north, flattened from (1, 10°): as one patch that winds,
+/// and as two halves joined along the meridians u = π and u = 0, a ring of two bent pieces whose R the energy decides.
+pub(super) fn sphere_band_whole_and_halves() -> (Flattening, Flattening) {
     let height = 20f64.to_radians();
     let surface = sphere(Vec3::Z, Vec3::X);
     let whole = FlatPatch {
@@ -2360,6 +2365,13 @@ fn a_band_of_a_sphere_in_two_halves_goes_around_as_the_band_in_one_piece() {
         quad(surface, PI, TAU, height, [None, Some(1), None, Some(0)]),
     ];
     let two = Flattening::new(halves, vec![beside(0, 1), beside(1, 0)], origin).expect("the halves lie flat");
+    (one, two)
+}
+
+#[test]
+fn a_band_of_a_sphere_in_two_halves_goes_around_as_the_band_in_one_piece() {
+    // The same flat.
+    let (one, two) = sphere_band_whole_and_halves();
     let (r1, r2) = (
         one.turns().motion().expect("around"),
         two.turns().motion().expect("around"),

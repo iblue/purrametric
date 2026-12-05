@@ -2,10 +2,10 @@
 //! of the ways around and the one motion R they must agree on.
 
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use pm_geometry::{Development, DevelopmentError, GridMap, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Development, DevelopmentError, GridMap, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Motion2, Twist2, Vec2, atan2, classify, compare_exact, compare_with_tolerance,
     larger_exact, part_bounds, same_parameter,
@@ -299,6 +299,8 @@ pub(super) fn lay_out(
             w.turn = exponent;
         }
     }
+    let windows: Vec<Option<Window>> = maps.iter().map(|m| m.window).collect();
+    one_band(patches, joins, &join_turns, &windows)?;
     Ok(Layout {
         maps,
         turns,
@@ -439,15 +441,12 @@ fn tree_path(
 /// The turns, and per way the power of R its motion is: 1, −1 or 0.
 ///
 /// # Errors
-/// [`FlatteningError::DevelopmentsDoNotFit`] naming the first way that goes around and every way that is neither R,
-/// nor R⁻¹, nor the identity.
+/// [`FlatteningError::WaysGoAround`] naming the first way that goes around and every way that is neither R, nor R⁻¹,
+/// nor the identity.
 fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>), FlatteningError> {
-    let comes_back = |m: &Motion2, target: &Motion2| {
-        compare_with_tolerance(m.deviation_over(target, &extent), 0.0, LINEAR_RESOLUTION) != Comparison::Greater
-    };
     let around: Vec<&WayAround> = ways
         .iter()
-        .filter(|w| !comes_back(&w.motion, &Motion2::IDENTITY))
+        .filter(|w| power_of(&w.motion, &Motion2::IDENTITY, &extent).is_none())
         .collect();
     let Some(first) = around.first() else {
         return Ok((Turns::None, vec![0; ways.len()]));
@@ -481,25 +480,17 @@ fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>), F
     }
     let mismatched: Vec<FlatPath> = around
         .iter()
-        .filter(|w| !comes_back(&w.motion, &r) && !comes_back(&w.motion, &r.inverse()))
+        .filter(|w| power_of(&w.motion, &r, &extent).is_none())
         .map(|w| w.path.clone())
         .collect();
     if !mismatched.is_empty() {
         let mut paths = vec![first.path.clone()];
         paths.extend(mismatched);
-        return Err(FlatteningError::DevelopmentsDoNotFit(paths));
+        return Err(FlatteningError::WaysGoAround(paths));
     }
     let exponents = ways
         .iter()
-        .map(|w| {
-            if comes_back(&w.motion, &Motion2::IDENTITY) {
-                0
-            } else if comes_back(&w.motion, &r) {
-                1
-            } else {
-                -1
-            }
-        })
+        .map(|w| power_of(&w.motion, &r, &extent).expect("every way is R, R⁻¹ or the identity, checked above"))
         .collect();
     let turns = match center {
         None => Turns::Beside(r),
@@ -516,6 +507,135 @@ fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>), F
         }
     };
     Ok((turns, exponents))
+}
+
+/// The power k of `r` that the motion `m` is, Rᵏ moving no point of `extent` farther than the linear resolution from
+/// where `m` moves it: 0 for the identity, then 1 and −1; none for any other motion.
+fn power_of(m: &Motion2, r: &Motion2, extent: &Box2) -> Option<i32> {
+    [0, 1, -1].into_iter().find(|&k| {
+        compare_with_tolerance(m.deviation_over(&r.power(k), extent), 0.0, LINEAR_RESOLUTION) != Comparison::Greater
+    })
+}
+
+/// The boundaries of `patches` glued along `joins`, each with the power of R by which going around it once moves the
+/// flat. A boundary is walked along its lanes, those that belong to no join, in the direction of their loops: from the
+/// end of a lane to the start of the next lane of its loop, and where that lane belongs to a join, across the join to
+/// its other side and on to the lane after that one, until a lane that belongs to no join. The images of the lanes are
+/// those of their curves in the parameters as they are given, so that each step from the end of one lane to the start
+/// of the next moves the image by a power of R: across a join by its turn, between two parameters of one point of a
+/// patch that winds by the turn of its window per period between them. Going around once moves the flat by the sum of
+/// these powers, negated: the image of the walk continued without a step comes back moved by it. One band with holes
+/// has two boundaries that go around, by R and by R⁻¹, and every other comes back; on any set of patches the powers
+/// add up to 0, as the boundaries together bound the patches.
+///
+/// # Parameters
+/// - `join_turns`: per join the power k of R by which its second side lies on its first.
+/// - `windows`: per patch that winds its window, with the power of R by which one period on moves the flat.
+///
+/// # Returns
+/// Per boundary, in the order of the patches, loops and lanes of its first lane: the joins its walk crosses and the
+/// patches of its lanes, and the power.
+///
+/// # Preconditions
+/// The lanes of a loop follow each other, the two sides of a join run against each other, and every vertex at which a
+/// boundary passes has two boundary lanes: the patches form a surface with two sides.
+///
+/// # Cost
+/// O(lanes · joins at a vertex) steps, two evaluations of a curve per lane, and a set of the lanes walked.
+pub(super) fn boundary_turns(
+    patches: &[FlatPatch],
+    joins: &[FlatJoin],
+    join_turns: &[i32],
+    windows: &[Option<Window>],
+) -> Vec<(FlatPath, i32)> {
+    type At = (usize, usize, usize);
+    let lane = |(f, l, i): At| &patches[f].loops[l][i];
+    let ends = |at: At| {
+        let lane = lane(at);
+        let (a, b) = (lane.pcurve.eval(lane.range.0), lane.pcurve.eval(lane.range.1));
+        if lane.backwards { (b, a) } else { (a, b) }
+    };
+    let after = |(f, l, i): At| (f, l, (i + 1) % patches[f].loops[l].len());
+    // The power of R between the images of two parameters of one point of patch f: whole periods along its window.
+    let periods = |f: usize, from: Vec2, to: Vec2| {
+        windows[f].map_or(0, |w| {
+            periods_between(from.component(w.axis), to.component(w.axis), w.period) as i32 * w.turn
+        })
+    };
+    let mut walked: BTreeSet<At> = BTreeSet::new();
+    let mut boundaries = Vec::new();
+    for (f, patch) in patches.iter().enumerate() {
+        for (l, lp) in patch.loops.iter().enumerate() {
+            for (i, start) in lp.iter().enumerate() {
+                let first = (f, l, i);
+                if start.join.is_some() || walked.contains(&first) {
+                    continue;
+                }
+                let mut path = FlatPath {
+                    joins: Vec::new(),
+                    patches: Vec::new(),
+                };
+                let mut moved = 0;
+                let mut at = first;
+                loop {
+                    walked.insert(at);
+                    if !path.patches.contains(&at.0) {
+                        path.patches.push(at.0);
+                    }
+                    let (mut on, mut from, mut next) = (at.0, ends(at).1, after(at));
+                    let mut crossed = 0;
+                    while let Some(j) = lane(next).join {
+                        crossed += 1;
+                        assert!(
+                            crossed <= 2 * joins.len(),
+                            "the joins at a vertex end at a boundary lane, each crossed once at each of its ends"
+                        );
+                        moved += periods(on, from, ends(next).0);
+                        let s = usize::from(joins[j].sides[0] != next);
+                        moved += if s == 0 { -join_turns[j] } else { join_turns[j] };
+                        if !path.joins.contains(&j) {
+                            path.joins.push(j);
+                        }
+                        let other = joins[j].sides[1 - s];
+                        (on, from, next) = (other.0, ends(other).1, after(other));
+                    }
+                    moved += periods(on, from, ends(next).0);
+                    at = next;
+                    if at == first {
+                        break;
+                    }
+                    assert!(!walked.contains(&at), "every boundary lane lies on one boundary");
+                }
+                boundaries.push((path, -moved));
+            }
+        }
+    }
+    boundaries
+}
+
+/// Checks that at most two boundaries of `patches` go around ([`boundary_turns`]): more mean two independent ways
+/// around that go around, which no row of copies under one motion lays out.
+///
+/// # Errors
+/// [`FlatteningError::WaysGoAround`] naming the boundaries that go around, where more than two do.
+///
+/// # Cost
+/// That of [`boundary_turns`].
+pub(super) fn one_band(
+    patches: &[FlatPatch],
+    joins: &[FlatJoin],
+    join_turns: &[i32],
+    windows: &[Option<Window>],
+) -> Result<(), FlatteningError> {
+    let around: Vec<FlatPath> = boundary_turns(patches, joins, join_turns, windows)
+        .into_iter()
+        .filter(|(_, turn)| *turn != 0)
+        .map(|(path, _)| path)
+        .collect();
+    match around.len() {
+        0..=2 => Ok(()),
+        _ => Err(FlatteningError::WaysGoAround(around)),
+    }
 }
 
 /// The fixed point of a rotation `r`: c with r(c) = c, from (I − Rot)·c = shift.
@@ -564,8 +684,11 @@ fn swept_angle(center: Vec2, points: &[Vec2]) -> f64 {
 ///
 /// # Errors
 /// [`FlatteningError::NotComputed`] where a start or the solve fails; [`FlatteningError::Folds`] for a patch the map
-/// folds; [`FlatteningError::DevelopmentsDoNotFit`] for the joins of ties that do not hold together, and as the layout
-/// gives it for a component; [`FlatteningError::Reflects`] for a join only a reflection lays out.
+/// folds, or only ties of the tree of the pieces do not hold; [`FlatteningError::WaysGoAround`] where more than two
+/// boundaries go around with the powers of R the solve holds the ways to ([`boundary_turns`]), for a way of a component
+/// that is no power of R, and for the ties that close ways around and do not hold together with one R;
+/// [`FlatteningError::DevelopmentsDoNotFit`] as the layout gives it for a component; [`FlatteningError::Reflects`] for
+/// a join only a reflection lays out.
 #[allow(clippy::too_many_arguments)]
 fn bent(
     patches: &[FlatPatch],
@@ -628,8 +751,9 @@ fn bent(
         components.push(members);
     }
     let map_of = |f: usize| maps[f].as_ref().expect("a developable patch has a map");
-    // The ways around within the components: the joins outside their trees and the patches that wind.
-    let mut ways: Vec<(usize, Motion2)> = Vec::new();
+    // The ways around within the components: the joins outside their trees and the patches that wind, each with its
+    // component, its motion in the component and the join or the patch whose window it closes.
+    let mut ways: Vec<(usize, Motion2, FlatPath)> = Vec::new();
     for (j, join) in joins.iter().enumerate() {
         let (a, b) = (join.sides[0].0, join.sides[1].0);
         if in_tree[j] || !developable(a) || !developable(b) || component[a] != component[b] {
@@ -639,6 +763,10 @@ fn bent(
         ways.push((
             component[a].expect("a developable patch lies in a component"),
             map_of(b).place.inverse().then(&reached),
+            FlatPath {
+                joins: vec![j],
+                patches: vec![a, b],
+            },
         ));
     }
     for f in (0..n).filter(|&f| developable(f)) {
@@ -654,6 +782,10 @@ fn bent(
         ways.push((
             component[f].expect("a developable patch lies in a component"),
             map.place.inverse().then(&seen).then(&map.place),
+            FlatPath {
+                joins: Vec::new(),
+                patches: vec![f],
+            },
         ));
     }
     let mut extents: Vec<Box2> = components
@@ -674,7 +806,10 @@ fn bent(
         ) == Comparison::Greater
     };
     // The component whose developments fix R comes first, so that its motion holds the gauge and R is fixed in it.
-    let banded = ways.iter().find(|(c, m)| goes_around(*c, m)).map(|(c, m)| (*c, *m));
+    let banded = ways
+        .iter()
+        .find(|(c, m, _)| goes_around(*c, m))
+        .map(|(c, m, _)| (*c, *m));
     if let Some((c, _)) = banded {
         components.swap(0, c);
         extents.swap(0, c);
@@ -867,6 +1002,38 @@ fn bent(
                 .0
         })
         .collect();
+    // The powers of R the solve holds the ways to: across a tie its turn, once around a bent patch that winds R itself,
+    // within a component the power its developments give. More than two boundaries that go around are two
+    // independent ways that go around: refused before the solve. Where R is the identity, every way comes back.
+    if power_of(&turn_start, &Motion2::IDENTITY, &size).is_none() {
+        let mut held_turns = vec![0; joins.len()];
+        for (t, &k) in turns.iter().enumerate() {
+            held_turns[tie_joins[t]] = k;
+        }
+        let mut held_windows = windows.to_vec();
+        for &f in &bent_patches {
+            if let Some(w) = held_windows[f].as_mut() {
+                w.turn = 1;
+            }
+        }
+        for (_, m, path) in &ways {
+            let f = path.patches[0];
+            let c = component[f].expect("a developable patch lies in a component");
+            let flat = places[c].inverse().then(m).then(&places[c]);
+            let k =
+                power_of(&flat, &turn_start, &size).ok_or_else(|| FlatteningError::WaysGoAround(vec![path.clone()]))?;
+            match path.joins.first() {
+                Some(&j) => held_turns[j] = k,
+                None => {
+                    held_windows[f]
+                        .as_mut()
+                        .expect("a way around one patch winds around it")
+                        .turn = k
+                }
+            }
+        }
+        one_band(patches, joins, &held_turns, &held_windows)?;
+    }
     let problem = Problem {
         bent: bent_patches
             .iter()
@@ -912,18 +1079,25 @@ fn bent(
     let solution = solve(&problem).map_err(|error| match error {
         StrainError::NotComputed => FlatteningError::NotComputed(bent_patches[0]),
         StrainError::Folds(p) => FlatteningError::Folds(vec![bent_patches[p]]),
-        StrainError::TiesDoNotHold(ties) => FlatteningError::DevelopmentsDoNotFit(
-            ties.into_iter()
-                .map(|t| FlatPath {
-                    joins: vec![tie_joins[t]],
-                    patches: {
-                        let mut on = vec![tie_sides[t][0].0, tie_sides[t][1].0];
-                        on.dedup();
-                        on
-                    },
-                })
-                .collect(),
-        ),
+        // A tie of the tree closes no way around: where only such ties fail, the solve has.
+        StrainError::TiesDoNotHold(ties) => match ties.iter().filter(|&&t| !tree_tie[t]).copied().collect::<Vec<_>>() {
+            rings if rings.is_empty() => {
+                FlatteningError::NotComputed(ties.first().map_or(bent_patches[0], |&t| tie_sides[t][0].0))
+            }
+            rings => FlatteningError::WaysGoAround(
+                rings
+                    .into_iter()
+                    .map(|t| FlatPath {
+                        joins: vec![tie_joins[t]],
+                        patches: {
+                            let mut on = vec![tie_sides[t][0].0, tie_sides[t][1].0];
+                            on.dedup();
+                            on
+                        },
+                    })
+                    .collect(),
+            ),
+        },
     })?;
     let developed = bent_patches
         .iter()

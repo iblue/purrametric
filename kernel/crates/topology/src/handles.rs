@@ -11,7 +11,7 @@
 //! through the methods of the world), so they have no writing handle.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
@@ -208,36 +208,142 @@ impl<'w> ShellRef<'w> {
     /// O(faces of the world + lanes of the shell); reads the ends of the curves in the parameter plane, and calls
     /// `bounds_from_outside` once per loop of winding (0, 0) on a surface periodic in both directions, until the first
     /// that bounds its face from outside.
-    pub fn genus_by(
-        self,
-        mut bounds_from_outside: impl FnMut(LoopRef<'w>) -> Option<bool>,
-    ) -> Result<usize, GenusError> {
+    pub fn genus_by(self, bounds_from_outside: impl FnMut(LoopRef<'w>) -> Option<bool>) -> Result<usize, GenusError> {
         let terms = euler_terms(self);
-        let mut left = terms.vertices - terms.edges + terms.face_term;
-        for face in self.faces() {
-            if !face.surface().is_doubly_periodic() || face.loops().any(|l| l.winding() != (0, 0)) {
-                continue;
+        let left = terms.vertices - terms.edges + terms.face_term - 2 * handles_of(self.faces(), bounds_from_outside)?;
+        genus_from(left, terms.boundaries)
+    }
+}
+
+/// The number of faces among `faces` whose genus is 1: on a surface periodic in both directions, with every loop of
+/// winding (0, 0) and a hole, as `bounds_from_outside` decides it for each such loop ([`ShellRef::genus_by`]).
+///
+/// # Errors
+/// [`GenusError::UndecidedLoop`] for the first loop `bounds_from_outside` leaves undecided.
+fn handles_of<'w>(
+    faces: impl Iterator<Item = FaceRef<'w>>,
+    mut bounds_from_outside: impl FnMut(LoopRef<'w>) -> Option<bool>,
+) -> Result<i64, GenusError> {
+    let mut handles = 0;
+    for face in faces {
+        if !face.surface().is_doubly_periodic() || face.loops().any(|l| l.winding() != (0, 0)) {
+            continue;
+        }
+        let mut all_holes = true;
+        for l in face.loops() {
+            match bounds_from_outside(l) {
+                Some(true) => {
+                    all_holes = false;
+                    break;
+                }
+                Some(false) => {}
+                None => return Err(GenusError::UndecidedLoop(l.id())),
             }
-            let mut all_holes = true;
-            for l in face.loops() {
-                match bounds_from_outside(l) {
-                    Some(true) => {
-                        all_holes = false;
-                        break;
+        }
+        if all_holes {
+            handles += 1;
+        }
+    }
+    Ok(handles)
+}
+
+/// The genus G from the left side of the Euler–Poincaré formula V − E + Σ_f (2 − L_f − 2 g_f) = 2 − 2 G − B and the
+/// boundaries B.
+///
+/// # Errors
+/// [`GenusError::Characteristic`] with the left side if it yields no G ≥ 0.
+fn genus_from(left: i64, boundaries: i64) -> Result<usize, GenusError> {
+    let twice = 2 - boundaries - left;
+    if twice < 0 || twice % 2 != 0 {
+        return Err(GenusError::Characteristic(left));
+    }
+    Ok((twice / 2) as usize)
+}
+
+impl World {
+    /// The genus G and the number of boundaries B of the surface that the faces `faces` form glued along the edges
+    /// for which `joined` holds and both lanes of which lie on faces of the set: every other edge of the faces is a
+    /// boundary, on each side of it where both its lanes lie on faces of the set, and a vertex is as many points of
+    /// that surface as the corners of the faces at it fall into when only the glued edges connect them. By the
+    /// Euler–Poincaré formula, as [`ShellRef::genus_by`] counts it for a shell, with the genus of each face from its
+    /// loops (`bounds_from_outside`). E.g. the Faces of a sketch joined only along their smooth Edges: a sharp Edge
+    /// between two of them cuts the surface there.
+    ///
+    /// # Preconditions
+    /// `faces` are distinct faces of the world, connected through the glued edges: the formula holds for one surface.
+    ///
+    /// # Errors
+    /// As [`ShellRef::genus_by`].
+    ///
+    /// # Cost
+    /// O(lanes of the faces · log), with ordered maps; `bounds_from_outside` as for [`ShellRef::genus_by`].
+    pub fn genus_of_faces<'w>(
+        &'w self,
+        faces: &[FaceId],
+        joined: impl Fn(EdgeId) -> bool,
+        bounds_from_outside: impl FnMut(LoopRef<'w>) -> Option<bool>,
+    ) -> Result<(usize, usize), GenusError> {
+        let in_set: BTreeSet<FaceId> = faces.iter().copied().collect();
+        let lanes: Vec<LaneRef<'w>> = faces.iter().flat_map(|&f| self.face(f).lanes()).collect();
+        // The corners: a lane of a face that ends at a vertex stands for the corner between it and the next lane.
+        let corner_of: BTreeMap<LaneId, usize> = lanes
+            .iter()
+            .filter(|l| l.end_vertex().is_some())
+            .enumerate()
+            .map(|(k, l)| (l.id(), k))
+            .collect();
+        let corner_at = |lane: LaneRef<'w>, v: VertexId| -> usize {
+            let at_end = lane.end_vertex().map(|e| e.id()) == Some(v);
+            let id = if at_end { lane.id() } else { lane.previous().id() };
+            *corner_of
+                .get(&id)
+                .expect("a lane of an edge with vertices has corners at both of its ends")
+        };
+        let mut corners = DisjointSets::new(corner_of.len());
+        let mut edges = 0;
+        let mut rings = 0;
+        let mut boundary: Vec<LaneRef<'w>> = Vec::new();
+        let mut glued_seen: BTreeSet<EdgeId> = BTreeSet::new();
+        for &lane in &lanes {
+            let edge = lane.edge();
+            let vertices: Vec<VertexId> = edge.data().vertices().collect();
+            let glued =
+                joined(edge.id()) && edge.lanes().count() == 2 && edge.lanes().all(|l| in_set.contains(&l.face().id()));
+            if glued {
+                if glued_seen.insert(edge.id()) && !vertices.is_empty() {
+                    edges += 1;
+                    let partner = lane.partner().expect("an edge with two lanes");
+                    for &v in &vertices {
+                        corners.union(corner_at(lane, v), corner_at(partner, v));
                     }
-                    Some(false) => {}
-                    None => return Err(GenusError::UndecidedLoop(l.id())),
+                }
+            } else if vertices.is_empty() {
+                rings += 1;
+            } else {
+                edges += 1;
+                boundary.push(lane);
+            }
+        }
+        let vertices = (0..corner_of.len()).filter(|&k| corners.find(k) == k).count() as i64;
+        // The boundaries: the chains of boundary lanes joined where they meet at one point of the surface, and every
+        // ring that is a boundary.
+        let mut chains = DisjointSets::new(boundary.len());
+        let mut at_point: BTreeMap<usize, usize> = BTreeMap::new();
+        for (k, &lane) in boundary.iter().enumerate() {
+            for v in lane.edge().data().vertices() {
+                match at_point.entry(corners.find(corner_at(lane, v))) {
+                    std::collections::btree_map::Entry::Occupied(at) => chains.union(k, *at.get()),
+                    std::collections::btree_map::Entry::Vacant(at) => {
+                        at.insert(k);
+                    }
                 }
             }
-            if all_holes {
-                left -= 2;
-            }
         }
-        let twice = 2 - terms.boundaries - left;
-        if twice < 0 || twice % 2 != 0 {
-            return Err(GenusError::Characteristic(left));
-        }
-        Ok((twice / 2) as usize)
+        let boundaries = (0..boundary.len()).filter(|&k| chains.find(k) == k).count() as i64 + rings;
+        let face_term: i64 = faces.iter().map(|&f| 2 - self.face(f).loops().count() as i64).sum();
+        let handles = handles_of(faces.iter().map(|&f| self.face(f)), bounds_from_outside)?;
+        let left = vertices - edges + face_term - 2 * handles;
+        Ok((genus_from(left, boundaries)?, boundaries as usize))
     }
 }
 
