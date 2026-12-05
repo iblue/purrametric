@@ -1,6 +1,6 @@
 # Surface Sketch: sketching on Faces that are not planar
 
-**Status:** signed off by the user (2026-12-04), after two revisions of the proposal of 2026-12-03; revised the same day after a review, with the user's decisions on developments that do not fit, on a flat that lies over itself and on poles. Signed off again the same day after a second review, whose possible problems are in [surface-sketch-possible-problems.md](surface-sketch-possible-problems.md) and are solved during development by the maintainer, in the steps named there. The differential geometry is to be checked by mathematicians (Open points). Nothing is built.
+**Status:** signed off by the user (2026-12-04), after two revisions of the proposal of 2026-12-03; revised the same day after a review, with the user's decisions on developments that do not fit, on a flat that lies over itself and on poles. Signed off again the same day after a second review, whose possible problems are in [surface-sketch-possible-problems.md](surface-sketch-possible-problems.md) and are solved during development by the maintainer, in the steps named there. The differential geometry is to be checked by mathematicians (Open points). Nothing is built. Revised on 2026-12-05 with the user's decision on Faces of double curvature joined to developable ones (section 2, History).
 
 This document specifies the Surface Sketch:
 
@@ -48,7 +48,7 @@ Consequences:
 
 ### 2. The flattening unrolls what can be unrolled and strains the rest as little as possible
 
-**Rule: every Face that can be unrolled (a developable Surface: a plane, a cylinder, a cone, an extrusion, a developable NURBS Surface) is unrolled. Its flattening is its development, which keeps every length and angle on it, and the developable Faces are laid out rigidly: each is moved as a whole to meet its neighbours along their shared smooth Edges. The Faces that cannot be unrolled take the strain, as little as possible: Φ minimizes E(Φ) = Σ_f ∫∫_f tr(ε_f²) dA over them, under the joins of section 3 and the turns of section 4.**
+**Rule: every Face that can be unrolled (a developable Surface: a plane, a cylinder, a cone, an extrusion, a developable NURBS Surface) is unrolled. Its flattening is its development, which keeps every length and angle on it, and the developable Faces are laid out rigidly: each is moved as a whole to meet its neighbours along their shared smooth Edges. The Faces that cannot be unrolled take the strain, as little as possible: Φ minimizes E(Φ) = Σ_f ∫∫_f tr(ε_f²) dA over them, under the joins of section 3 and the turns of section 4. They are laid flat only among themselves: a Face that cannot be unrolled joined to a developable one refuses the sketch (below).**
 
 - ε_f = (g_f⁻¹ J_fᵀ J_f − I) / 2 is the Green–Lagrange strain: g_f is the first fundamental form of S_f, J_f the Jacobian of Φ_f, both in the parameters of a chart of the Face (below), and dA the element of area.
 - tr(ε_f²) is the sum of the squares of the two principal strains. It does not depend on the parameterization; the sum of the squares of the entries of the matrix ε_f would.
@@ -56,7 +56,7 @@ Consequences:
 
 So E belongs to the Faces, not to their parameterization: it measures how much Faces made of a thin elastic sheet must stretch to lie flat.
 
-True lengths therefore hold on every developable Face, even among Faces that are not, and on the curves drawn there, which stay exact (section 8); where they cannot all hold, the sketch is refused (below). Only Faces of double curvature distort.
+True lengths therefore hold on every developable Face, and on the curves drawn there, which stay exact (section 8); where they cannot all hold, the sketch is refused (below). Only Faces of double curvature distort, and they are never joined to a developable Face.
 
 **The origin fixes the flat's place in the plane.** E does not change when the flat is moved in its plane. The origin o, a place on the Faces (section 6), goes to (0, 0), and the direction of S_u at o goes to +x. The sketch looks at the Faces from the side they face: y = n × x, with n the normal of the Face at o. So Φ_f keeps the orientation of (S_u, S_v) on a Face along its Surface and reverses it on a Face against it.
 
@@ -66,7 +66,7 @@ True lengths therefore hold on every developable Face, even among Faces that are
 | a cylinder, radius r | x = r · (u − u₀), y = v − v₀ (y reversed on a Face against its Surface), then moved | true; Φ affine in (u, v) |
 | a cone, half angle α, ρ(v) = r + v · sin α | polar about the image of the apex: radius ρ(v) / sin α (the distance from the apex along the generator), angle (u − u₀) · sin α; then moved | true |
 | an extrusion, a developable NURBS Surface | its development, computed | true within the accuracy |
-| a sphere, a torus, every other Surface | least strain between the developable Faces around it | changed; the largest change is shown |
+| a sphere, a torus, every other Surface | least strain, together with the Faces of double curvature joined to it; joined to a developable Face, the sketch is refused (below) | changed; the largest change is shown |
 
 Developable Faces joined along a smooth Edge meet exactly: each is moved as a whole to meet the other along their shared Edge. Both developments of the Edge agree, because it has the same length on both sides and, with the same tangent plane on both sides, the same geodesic curvature.
 
@@ -80,13 +80,21 @@ A closed path on developable Faces comes back moved: turned by the Gaussian curv
 |---|---|
 | one Face, or Faces among which no closed path runs | fit |
 | a plate around a drilled hole | fit: the plate comes back to itself |
-| a plate around a hole and the fillet into the hole, the bore not among the Faces | fit: the plate comes back to itself and fixes R as the identity (section 4) |
+| a plate around a round hole and the fillet into the hole, the bore not among the Faces | refused (below): the fillet into a round hole is a torus joined to the plate; the plate alone fits and comes back to itself |
 | a ring around a band whose Faces all give the same motion: the sides and fillets of a rounded block (a translation by the length of the ring) | fit; they fix R |
-| the top of a box with rounded corners, its fillets and the blends at its corners, without the sides | fit: no closed path on developable Faces runs around a corner |
-| the same with the sides and the fillets between them | `DevelopmentsDoNotFit`: around each corner, the path through the top, the sides and their fillets comes back turned by a quarter turn, the curvature of the corner |
-| a stepped shaft: two cylinders of different radius, with fillets and a shoulder between them | `DevelopmentsDoNotFit`: the cylinders give translations by 2π·r₁ and 2π·r₂, the shoulder none |
-| a boss on a plate, with the fillet at its base | `DevelopmentsDoNotFit`: the plate comes back to itself, the boss moves by 2π·r |
-| a cone and a cylinder joined by a fillet | `DevelopmentsDoNotFit`: a rotation against a translation |
+| the top of a box with rounded corners, its fillets and the blends at its corners, without the sides | refused (below): the blends at the corners are of double curvature and joined to the fillets; the top with its fillets alone fits, as no closed path on developable Faces runs around a corner |
+| the same with the sides and the fillets between them | `DevelopmentsDoNotFit`: around each corner, the path through the top, the sides and their fillets comes back turned by a quarter turn, the curvature of the corner; and the blends at the corners are refused (below) |
+| a stepped shaft: two cylinders of different radius, with fillets and a shoulder between them | `DevelopmentsDoNotFit`: the fillets at the shoulder are tori joined to the cylinders and the shoulder (below); the cylinders alone give translations by 2π·r₁ and 2π·r₂, the shoulder none |
+| a boss on a plate, with the fillet at its base | `DevelopmentsDoNotFit`: the fillet at the base of a round boss is a torus joined to the plate and the boss (below); the plate alone comes back to itself, the boss moves by 2π·r |
+| a cone and a cylinder joined by a fillet | `DevelopmentsDoNotFit`: the fillet between them is a torus joined to both (below); the cone gives a rotation, the cylinder a translation |
+
+#### A Face of double curvature is not joined to a developable one
+
+**Rule: a Face that cannot be unrolled must not be joined to a developable Face. Where a Face of the sketch that cannot be unrolled and a developable one share a smooth Edge, the sketch is not created: `DevelopmentsDoNotFit`, naming the two Faces of every such Edge.**
+
+The developable Face keeps its lengths and is laid out rigidly, and the flat is C1 across every join (section 3). The strain energy E has only the first derivatives of Φ, so along a join with a rigid Face both the points of the Edge and the derivatives across it would be fixed, one condition more than a least E can meet: E has no least there, only a lower bound that the maps reach with a layer along the join as thin as their spans, and the refinement of the accuracy (below) does not converge. Measured on a quarter disc with the torus that rounds its rim: the change of the map only halved with each refinement. Between two Faces of double curvature the same continuity is what the least E gives by itself.
+
+So a fillet of double curvature (the round of a circular Edge, a blend at a corner) lies flat in a sketch of its own, or with other Faces of double curvature, but not with the plate, the cylinder or the cone beside it. The message is that of `DevelopmentsDoNotFit`: removing one Face of each outlined pair lets the rest be laid flat.
 
 #### The flattening is a map of the Faces on a smooth cover
 
@@ -113,7 +121,7 @@ The closed forms of the table are what the computed development and the least st
 
 ### 3. Several Faces are joined along their smooth Edges
 
-**Rule: the Faces of a Surface Sketch are laid out in the flat as the one surface they form. Two Faces are joined along every Edge they share that is smooth (G1), and the flattening continues across that Edge with its first derivatives (C1). An Edge they share that is sharp joins nothing: it is a boundary of the flat on both sides.** An Edge is smooth as the kernel decides it elsewhere: by its stored flag (`Edge::is_smooth`), or otherwise by the normals along it, as Offset Surface and Thicken decide it. The Faces must be connected through smooth Edges.
+**Rule: the Faces of a Surface Sketch are laid out in the flat as the one surface they form. Two Faces are joined along every Edge they share that is smooth (G1), and the flattening continues across that Edge with its first derivatives (C1). An Edge they share that is sharp joins nothing: it is a boundary of the flat on both sides. A smooth Edge between a developable Face and one of double curvature refuses the sketch (section 2).** An Edge is smooth as the kernel decides it elsewhere: by its stored flag (`Edge::is_smooth`), or otherwise by the normals along it, as Offset Surface and Thicken decide it. The Faces must be connected through smooth Edges.
 
 So a curve drawn across a smooth Edge continues on the next Face, tangent on the Faces where it is tangent in the flat.
 
@@ -346,7 +354,7 @@ For every point, the kernel sends its place on the Faces and its place in the fl
 | `FeatureError::Reference` | a Face is lost | as for every lost reference |
 | `NotTangent` | a Face is not joined to the others by a smooth Edge; names the Face | the Face is not joined to the others tangentially; choose Faces that are |
 | `NoFlattening` | the Faces form two bands, close without a boundary, or have no two sides | these Faces close on themselves and cannot be laid out in a plane; leave out Faces so that they open |
-| `DevelopmentsDoNotFit` | the developable Faces cannot keep their true lengths together (section 2); names the Faces of every path that does not come back | these Faces cannot be laid flat together with their true lengths (for example cylinders of different diameter around one band, or the Faces around a rounded corner); remove one Face of each outlined path |
+| `DevelopmentsDoNotFit` | the developable Faces cannot keep their true lengths together, or a Face of double curvature is joined to a developable one (section 2); names the Faces of every path that does not come back and of every such join | these Faces cannot be laid flat together with their true lengths (for example cylinders of different diameter around one band, the Faces around a rounded corner, or a round of double curvature beside a Face that unrolls); remove one Face of each outlined path |
 | `NoSmoothCover` | a Face reaches a point where its Surface is not smooth (section 2); names the Face and the point | the Surface has a tip there; sketch on Faces that stay clear of it |
 | `FlatteningOverlaps` | the flat lies over itself (section 4); names the Faces that come to lie over each other | the Faces wind over themselves when laid flat; fewer Faces, winding less than once, can be laid flat |
 | `FlatteningFolds` | the least strain folds the Faces | the Faces are curved too strongly to be laid flat together; fewer Faces can be |
@@ -387,7 +395,7 @@ Steps 2 to 7 depend only on what the flattening provides, not on how it is compu
 These are not part of the sign-off. They are what is to be tried first, and decided while the code is written.
 
 - **The fit of the developments:** lay out the developable Faces along a spanning tree of their joins. Every join outside the tree closes a path; compare the two placements of its Edge with the linear resolution over the size of the flat. Within: the path comes back. Otherwise, a path once around the band gives R (all such paths must give the same), and any other path is `DevelopmentsDoNotFit`.
-- **The least strain:** a bicubic B-spline map per Face of double curvature over its box, with only the basis functions whose support meets the Face as unknowns. A developable Face is a rigid piece with three unknowns (its motion). The residuals are the principal strains at the Gauss points of each span that lie in the Face (the kernel's quadrature over trimmed Faces), weighted by the square root of the element of area, and the joins and R at the Gauss points of the shared Edges. ε is quadratic in the control points, so the residuals and their derivatives are exact.
+- **The least strain:** a bicubic B-spline map per Face of double curvature over its box, with only the basis functions whose support meets the Face as unknowns. A developable Face is never joined to a Face of double curvature (section 2), so the least strain has only Faces of double curvature; the code keeps rigid pieces with three unknowns (their motion) for a later decision. The residuals are the principal strains at the Gauss points of each span that lie in the Face (the kernel's quadrature over trimmed Faces), weighted by the square root of the element of area, and the joins and R at the Gauss points of the shared Edges. ε is quadratic in the control points, so the residuals and their derivatives are exact.
 - **Charts at a smooth pole:** the Surface as a graph over its tangent plane at the pole; Φ there a B-spline over that chart, joined C1 to the map over (u, v) as along a join.
 - **Solving it:** Gauss–Newton on the normal equations, which are banded within a Face and coupled along the joins. A sparse decomposition in the order of the Faces, or conjugate gradients; whichever measures better.
 - **Start values:** on each Face, the map that keeps lengths along the parameter lines through a point, laid out from the Face of the origin. Whether Gauss–Newton reaches a sector from there on a band of double curvature is to be measured.
@@ -437,3 +445,4 @@ Mirror and pattern are later (below).
   - As proposed by the review: the strain energy with the invariant norm, over the Faces themselves rather than their parameter boxes; lengths beyond the Faces measured in the flat; the turn of a place kept across a moved cut by the nearest copy on the main turn; Faces without two sides refused; developable Faces first in the order of the work.
   - The differential geometry is to be checked by mathematicians.
 - 2026-12-04, second review after the sign-off: twelve possible problems, recorded in [surface-sketch-possible-problems.md](surface-sketch-possible-problems.md): where an image crosses an Edge, the cut of turns about a point, which Faces are developable, the stability of the parameterizations that places are carried by, the Transform of a Surface Sketch, the test of holes and bands, the animation, the strain of a band of a sphere, the metric at the boundary of strained Faces, the origin at a pole, the residuals and the energy of the least strain, and angles on strained Faces. The user's decision: the maintainer solves them during development. Both documents signed off by the user.
+- 2026-12-05, during step 8: the rules of section 2 do not hold together where a Face of double curvature is joined to a developable one: a rigid developable Face, the flat C1 across the join, and the least strain refined to the linear resolution leave E without a least (the refinement only halved the change per step on a plate with the round of its rim). Offered: C0 only at such joins, the developable Face strained as well, or a bending term in E. The user's decision: such joins stay refused, by an explicit rule (`DevelopmentsDoNotFit` naming each join, section 2), and the code for rigid pieces in the least strain stays for a later decision. The table of fits follows the rule.

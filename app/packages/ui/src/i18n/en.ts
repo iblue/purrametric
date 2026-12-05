@@ -1376,7 +1376,7 @@ export const en = {
   'error.Parameter.NoFlattening':
     '{objects} close on themselves and cannot be laid out in a plane. Leave out faces so that they open.',
   'error.Parameter.DevelopmentsDoNotFit':
-    'These faces cannot be laid flat together with their true lengths (for example cylinders of different diameter around one band, or the faces around a rounded corner): {objects}. Remove one face of each outlined path.',
+    'These faces cannot be laid flat together with their true lengths (for example cylinders of different diameter around one band, the faces around a rounded corner, or a round of double curvature beside a face that unrolls): {objects}. Remove one face of each outlined path.',
   'error.Parameter.NoSmoothCover': 'The surface of {o0} has a tip there. Sketch on faces that stay clear of it.',
   'error.Parameter.FlatteningOverlaps':
     '{objects} wind over themselves when laid flat. Fewer faces, winding less than once, can be laid flat.',
