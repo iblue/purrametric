@@ -945,7 +945,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// i) · w^(i) · C^(k−i)) / w^(0) (Piegl–Tiller A4.2), summed in a fixed order.
     ///
     /// # Cost
-    /// O(log n + p² + p · `order`) for n knots and the degree p, without allocation.
+    /// That of [`KnotVector::basis`] and p + 1 control points per derivative, p the degree; no allocation.
     fn inside(&self, t: f64, order: usize) -> [P; MAX_DERIVATIVE_ORDER + 1] {
         with_width!(self.knots.degree(), W => self.inside_of::<W>(t, order))
     }

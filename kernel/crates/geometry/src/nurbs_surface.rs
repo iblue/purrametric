@@ -452,8 +452,8 @@ impl NurbsSurface {
     /// `iu`, `jv` ≤ [`MAX_DERIVATIVE_ORDER`].
     ///
     /// # Cost
-    /// For the degrees p and q: the two bases, (p + 1)(q + 1)(`jv` + 1) control points weighed and p + 1 inner sums
-    /// per entry; no allocation.
+    /// For the degrees p and q: the two bases, (p + 1)(q + 1) control points weighed once per order in v, and p + 1
+    /// terms per entry; no allocation.
     fn inside(&self, u: f64, v: f64, iu: usize, jv: usize, total: usize) -> Table {
         let bu = self.u_knots.basis(u, iu);
         let bv = self.v_knots.basis(v, jv);

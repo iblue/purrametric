@@ -29,7 +29,7 @@ pub const SPAN_REFERENCE_DEGREE: usize = 3;
 pub const MAX_NURBS_DEGREE: usize = 11;
 
 /// The rows of a table of basis functions: the value and the derivatives up to [`MAX_DERIVATIVE_ORDER`].
-pub(crate) const BASIS_ORDERS: usize = MAX_DERIVATIVE_ORDER + 1;
+const BASIS_ORDERS: usize = MAX_DERIVATIVE_ORDER + 1;
 
 /// The number of entries of a [`Basis`]: (`MAX_DERIVATIVE_ORDER` + 1) derivatives of (`MAX_NURBS_DEGREE` + 1)
 /// functions. Follows from both.
@@ -904,7 +904,7 @@ impl KnotVector {
     /// As for [`KnotVector::span`]; `order` ≤ `MAX_DERIVATIVE_ORDER`.
     ///
     /// # Cost
-    /// O(log n + degree²) without derivatives, O(log n + degree² · `order`) with them.
+    /// O(log n + degree² + degree · `order`²) for n knots, without allocation.
     pub fn basis(&self, t: f64, order: usize) -> Basis {
         let mut basis = Basis {
             first: 0,
