@@ -171,23 +171,20 @@ fn retry_steps(attempt: usize) -> f64 {
 }
 
 /// `Boundary` with the nearest lane if the point x = surface(uv) lies within the tolerance of the edge of a lane:
-/// candidates are the lanes whose edge has a box, grown by its tolerance, that contains x; for those the projection of
-/// x onto the curve. The smallest distance wins, on equal distances the first lane.
+/// candidates are the lanes whose edge has a box, grown by its tolerance, that contains x (found through `index`, which
+/// keeps those boxes, or by the box of every edge); for those the projection of x onto the curve. The smallest distance
+/// wins, on equal distances the first lane.
 fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&LaneIndex>) -> Option<Containment> {
     let x = source.surface().eval(uv.x, uv.y);
     let mut best: Option<(f64, LanePos, f64)> = None;
     let mut consider = |lane: LanePos| {
         let edge = source.lane_edge(lane);
-        let tol = edge.tolerance();
-        if !edge.space_box().expanded(tol).contains(x) {
-            return;
-        }
         // An index keeps the curves of the edges prepared.
         let (t, distance) = match index {
             Some(ix) => ix.edge_curve(lane).project(x),
             None => edge.curve().project(x, edge.t0(), edge.t1()),
         };
-        match classify_value(distance, tol) {
+        match classify_value(distance, edge.tolerance()) {
             // The point lies within the tolerance of the edge. A distance is not negative, so it never lies below
             // zero by more than the tolerance.
             Comparison::Less | Comparison::Within => {}
@@ -206,7 +203,13 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
     };
     match index {
         Some(ix) => ix.near_in_space(x).for_each(&mut consider),
-        None => source.lanes().for_each(&mut consider),
+        None => source
+            .lanes()
+            .filter(|&lane| {
+                let edge = source.lane_edge(lane);
+                edge.space_box().expanded(edge.tolerance()).contains(x)
+            })
+            .for_each(&mut consider),
     }
     best.map(|(_, lane, t)| Containment::Boundary(lane, t))
 }
@@ -413,7 +416,14 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
             }
         };
         let pcurve = prepared.curve();
-        let points = segment_meets(&segment, reach, length, prepared, tol)?;
+        // An index gives only the lanes whose box meets the segment.
+        if index.is_none() && !pcurve.bounding_box(t0, t1).intersects(&reach) {
+            return Some(());
+        }
+        let points = segment_meets(&segment, length, prepared, tol)?;
+        if points.is_empty() {
+            return Some(());
+        }
         // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
         // start of the next copy, which reports the same hit.
         let wound = edge.is_ring() && !pcurve.eval(t1).coincides(pcurve.eval(t0), tol);
@@ -437,7 +447,7 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
     };
     match index {
         Some(ix) => {
-            for shift in shifts(ix.range(), reach, periods) {
+            for shift in shifts(|| ix.range(), reach, periods) {
                 for lane in ix.near_in_plane(LaneIndex::moved(reach, -shift)) {
                     lane_hits(lane, shift)?;
                 }
@@ -445,7 +455,7 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
         }
         None => {
             for r#loop in 0..source.loop_count() {
-                for shift in shifts(source.loop_uv_box(r#loop), reach, periods) {
+                for shift in shifts(|| source.loop_uv_box(r#loop), reach, periods) {
                     for index in 0..source.lane_count(r#loop) {
                         lane_hits(LanePos { r#loop, index }, shift)?;
                     }
@@ -456,20 +466,10 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
     Some(())
 }
 
-/// The meetings of the line `segment` over [0, `length`] with the curve `other` over its range, ascending: no meeting
-/// if the box of the curve misses `reach` (the box of the segment grown by `tol`); empty if the segment runs along the
-/// curve within `tol` in the parameter plane or the intersection fails.
-fn segment_meets(
-    segment: &PCurve,
-    reach: Box2,
-    length: f64,
-    other: &PreparedPCurve,
-    tol: f64,
-) -> Option<Vec<CurvePoint>> {
-    let (t0, t1) = other.range();
-    if !other.curve().bounding_box(t0, t1).intersects(&reach) {
-        return Some(Vec::new());
-    }
+/// The meetings of the line `segment` over [0, `length`] with the curve `other` over its range, ascending; empty if the
+/// segment runs along the curve within `tol` in the parameter plane or the intersection fails. The caller leaves out the
+/// curves whose box misses the box of the segment grown by `tol`, which meet it nowhere.
+fn segment_meets(segment: &PCurve, length: f64, other: &PreparedPCurve, tol: f64) -> Option<Vec<CurvePoint>> {
     let x = segment.intersect_prepared(other, 0.0, length, tol).ok()?;
     x.overlaps.is_empty().then_some(x.points)
 }
@@ -493,9 +493,13 @@ pub(crate) fn first_crossing<'c>(
     let reach = Box2::from_points([start, start + direction * length]).expanded(UV_CROSSING_TOL);
     let mut first: Option<f64> = None;
     for (curve, t0, t1) in curves {
-        for shift in shifts(curve.bounding_box(t0, t1), reach, surface.periods()) {
-            let shifted = PreparedPCurve::new(curve.shifted(shift), t0, t1);
-            for p in segment_meets(&segment, reach, length, &shifted, UV_CROSSING_TOL)? {
+        for shift in shifts(|| curve.bounding_box(t0, t1), reach, surface.periods()) {
+            let shifted = curve.shifted(shift);
+            if !shifted.bounding_box(t0, t1).intersects(&reach) {
+                continue;
+            }
+            let shifted = PreparedPCurve::new(shifted, t0, t1);
+            for p in segment_meets(&segment, length, &shifted, UV_CROSSING_TOL)? {
                 if at_path_start(p.t, UV_CROSSING_TOL) {
                     continue;
                 }
@@ -557,7 +561,7 @@ pub(crate) fn lies_beside<'w, S: FaceSource<'w>>(source: S, uv: Box2, tol: f64) 
         }
         let lane = LanePos { r#loop, index: 0 };
         let start = source.lane_pcurve(lane).eval(source.lane_edge(lane).t0());
-        if shifts(source.loop_uv_box(r#loop), rect, periods).any(|shift| rect.contains(start + shift)) {
+        if shifts(|| source.loop_uv_box(r#loop), rect, periods).any(|shift| rect.contains(start + shift)) {
             return false;
         }
     }
@@ -566,16 +570,29 @@ pub(crate) fn lies_beside<'w, S: FaceSource<'w>>(source: S, uv: Box2, tol: f64) 
 
 /// The shifts by multiples of the periods (u, v) at which the box `range` can reach the box `reach` of a segment, u
 /// by u and in each v by v; none for an empty box, that of a face without lanes. Without a period the coordinate of
-/// the shift is 0.
-fn shifts(range: Box2, reach: Box2, (pu, pv): (Option<f64>, Option<f64>)) -> impl Iterator<Item = Vec2> {
+/// the shift is 0. Without any period the one shift is 0 and `range` is not asked for: the caller tests the box of
+/// every curve it visits at that shift, of which a face without lanes has none.
+///
+/// # Cost
+/// That of `range` where there is a period.
+fn shifts(
+    range: impl FnOnce() -> Box2,
+    reach: Box2,
+    (pu, pv): (Option<f64>, Option<f64>),
+) -> impl Iterator<Item = Vec2> {
     let axis = |b: Box2, k: usize| Range::new(b.min.component(k), b.max.component(k));
-    let (us, vs) = if range.is_empty() {
-        (0..0, 0..0)
+    let (us, vs) = if pu.is_none() && pv.is_none() {
+        (0..1, 0..1)
     } else {
-        (
-            periods_meeting(axis(range, 0), axis(reach, 0), pu),
-            periods_meeting(axis(range, 1), axis(reach, 1), pv),
-        )
+        let range = range();
+        if range.is_empty() {
+            (0..0, 0..0)
+        } else {
+            (
+                periods_meeting(axis(range, 0), axis(reach, 0), pu),
+                periods_meeting(axis(range, 1), axis(reach, 1), pv),
+            )
+        }
     };
     us.flat_map(move |ku| {
         vs.clone()
