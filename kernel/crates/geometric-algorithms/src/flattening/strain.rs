@@ -54,12 +54,18 @@
 //!    envelope the residuals couple, in unknowns scaled to a unit diagonal of JᵀJ, with every diagonal entry raised by
 //!    μ. Where H + μ I is not positive, μ grows by [`POSITIVE_GROWTH`]; a step is kept where E falls, and μ follows its
 //!    gain ratio ρ, the fall of E against the one its model predicts (Nielsen's update, falling by at most
-//!    [`DAMPING_FALL`]). E does not change under rigid motions of the plane: the first rigid piece keeps its motion, or
-//!    without one the control point nearest the middle of the first bent patch keeps its place and its neighbour
-//!    across the period it winds around (along u where it does not wind) the coordinate across the direction between
-//!    them; a rigid motion turns about the middle of its extent. The solve ends where a step moves the maps by less than
-//!    a tenth of [`LINEAR_RESOLUTION`], taken where it lowers E and left where it does not, since at the least E changes
-//!    within its rounding.
+//!    [`DAMPING_FALL`]). The step holds the ties to first order. Where a tie is not linear in the unknowns, through an
+//!    angle (of R, which a tie across a turn compares by exp(σξ), or of a rigid component), it misses by its terms of
+//!    higher order, which a stiff tie weighs far above the strain: along a soft direction, such as the opening of a ring
+//!    whose R is solved, they would hold every step to a small turn. So each step takes its second-order correction:
+//!    what the ties miss after it beyond their linear prediction, taken back through the same factored equations; E is
+//!    compared at the corrected state, and ρ may exceed 1 where the correction lowers E beyond the model. E does not
+//!    change under rigid motions of the plane: the first rigid piece keeps its motion, or without one the control point
+//!    nearest the middle of the first bent patch keeps its place and its neighbour across the period it winds around
+//!    (along u where it does not wind) the coordinate across the direction between them; a rigid motion turns about the
+//!    middle of its extent. The solve ends where a step, corrected, moves the maps by less than a tenth of
+//!    [`LINEAR_RESOLUTION`], taken where it lowers E and left where it does not, since at the least E changes within
+//!    its rounding.
 //! 4. **Refinement.** Each bent patch starts from its start's points at the Greville abscissae of its grid coarsened to
 //!    about [`DEVELOPMENT_START_CELLS`] cells per direction, keeping the spans of the surface ([`GridMap::coarsened`],
 //!    [`SplineMap::on_lines`]); where it winds, turned back by the twist of the start once around, which makes Ψ
@@ -514,6 +520,20 @@ struct TiePoint {
 /// The residuals of a point: three of the strain on a bent patch, three per component of the continuation beyond it, or
 /// four of a tie; unused places are zero.
 type Residuals = [f64; 6];
+
+/// The ties linearized at a state, for the second-order correction of a step from it (step 3 of the module doc): per
+/// tie point its residuals and the end of its derivatives in `rows`, which hold those of every point by the unknowns
+/// that act on it and are not held, point after point.
+///
+/// Invariant: one entry of `points` per tie point, in their order, the ends rising to the length of `rows`.
+/// Established by [`assembled`].
+///
+/// # Cost
+/// 56 bytes per tie point and per unknown that acts on it, two allocations per step of the solve.
+struct TieLinearization {
+    points: Vec<(Residuals, usize)>,
+    rows: Vec<(usize, Residuals)>,
+}
 
 /// The maps of least strain of `problem` (module doc).
 ///
@@ -1714,11 +1734,16 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
     Err(StrainError::TiesDoNotHold(missing))
 }
 
-/// `state` at the least of the residuals of `samples` and `ties`, by Gauss–Newton damped as Levenberg and Marquardt
-/// damp it (step 3 of the module doc), the unknowns `held` kept.
+/// `state` at the least of the residuals of `samples` and `ties`, by Newton's method damped as Levenberg and Marquardt
+/// damp it, each step with its second-order correction of the ties (step 3 of the module doc), the unknowns `held`
+/// kept.
 ///
 /// # Errors
 /// [`StrainError::NotComputed`] where the solve does not converge.
+///
+/// # Cost
+/// Per step one assembly and per damping tried one factorization of the envelope, two solves with it where there are
+/// ties (one without), the residuals of the ties at the step and E at the corrected step.
 fn minimized(
     problem: &Problem<'_>,
     mut state: State,
@@ -1733,7 +1758,7 @@ fn minimized(
     let mut damping = DAMPING_START;
     let mut growth = DAMPING_GROWTH;
     for _ in 0..STRAIN_MAX_STEPS {
-        let (normal, gradient, squares) = assembled(problem, &state, unknowns, samples, ties, first, held);
+        let (normal, gradient, squares, linear) = assembled(problem, &state, unknowns, samples, ties, first, held);
         // Solved in unknowns scaled to a unit diagonal: those beyond the patches weigh many orders less than those on
         // them, and the decomposition judges a pivot against the largest. An unknown nothing depends on, and the gauge,
         // keep their value.
@@ -1774,7 +1799,14 @@ fn minimized(
                 }
             };
             let solution = factor.solve(&rhs);
-            let full = |i: usize| solution.values()[i] / scale[i];
+            let newton = |i: usize| solution.values()[i] / scale[i];
+            // The step with its second-order correction of the ties, solved by the same factor.
+            let unscaled = |b: &[f64]| -> Vec<f64> {
+                let x = factor.solve(&Vector::from_values((0..n).map(|i| b[i] / scale[i]).collect()));
+                (0..n).map(|i| x.values()[i] / scale[i]).collect()
+            };
+            let correction = tie_correction(problem, &state, unknowns, ties, &linear, &newton, &unscaled);
+            let full = |i: usize| newton(i) + correction.as_ref().map_or(0.0, |c| c[i]);
             // How far the step moves the maps: at the points of the quadrature on the bent patches, linear in the
             // step, and over the extent of each rigid component.
             let mut moved: f64 = 0.0;
@@ -1818,9 +1850,10 @@ fn minimized(
                 grow(&mut damping, &mut growth)?;
                 continue;
             }
-            // The gain ratio ρ: the decrease of E against the one the damped model predicts, 2 (−gᵀδ − ½ δᵀHδ) = δ̂ᵀr̂
-            // + μ |δ̂|² in the scaled unknowns δ̂ with the scaled right side r̂. μ falls by up to a third where the model
-            // holds (ρ near 1) and grows where it does not (ρ near 0).
+            // The gain ratio ρ: the decrease of E against the one the damped model predicts for the Newton step,
+            // 2 (−gᵀδ − ½ δᵀHδ) = δ̂ᵀr̂ + μ |δ̂|² in the scaled unknowns δ̂ with the scaled right side r̂. μ falls, to
+            // DAMPING_FALL of itself at most, where the model holds (ρ near 1, or above it where the correction gains
+            // more) and grows where it does not (ρ near 0).
             let values = solution.values();
             let predicted: f64 = (0..n)
                 .map(|i| rhs.values()[i] * values[i] + damping * values[i] * values[i])
@@ -1842,7 +1875,7 @@ fn minimized(
 }
 
 /// Newton's equations of E at `state` with the unknowns `unknowns`, the points `samples` and `ties`: H, of the envelope
-/// `first`, Jᵀr and the diagonal of JᵀJ, leaving out the unknowns `held`.
+/// `first`, Jᵀr and the diagonal of JᵀJ, leaving out the unknowns `held`; and the ties linearized there.
 fn assembled(
     problem: &Problem<'_>,
     state: &State,
@@ -1851,7 +1884,7 @@ fn assembled(
     ties: &[TiePoint],
     first: &[usize],
     held: &dyn Fn(usize) -> bool,
-) -> (SymmetricEnvelope, Vec<f64>, Vec<f64>) {
+) -> (SymmetricEnvelope, Vec<f64>, Vec<f64>, TieLinearization) {
     // Newton's equations H δ = −Jᵀr: H = JᵀJ and, of the strain, Σ rₖ ∇²rₖ, which Gauss–Newton leaves out and
     // which in a soft direction (a narrow band bent in the plane) is as large as JᵀJ, so that Gauss–Newton would
     // only converge linearly there. The strain is quadratic in the control points: its second derivatives are
@@ -1923,11 +1956,17 @@ fn assembled(
     }
     let mut second: Curvatures = Vec::new();
     let dot = |a: &Residuals, b: &Residuals| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let mut linear = TieLinearization {
+        points: Vec::with_capacity(ties.len()),
+        rows: Vec::new(),
+    };
     for point in ties {
         rows.clear();
         second.clear();
         let residuals = tie_residuals(problem, state, unknowns, point, Some(&mut rows), Some(&mut second));
         accumulate(&mut normal, &mut gradient, &mut squares, residuals, &mut rows, held);
+        linear.rows.extend_from_slice(&rows);
+        linear.points.push((residuals, linear.rows.len()));
         // Σ rₖ ∇²rₖ of the tie: under a stiff tie, W c is its force, as large as the strain it holds.
         for (i, j, curvature) in &second {
             if held(*i) || held(*j) {
@@ -1937,7 +1976,46 @@ fn assembled(
             normal.add(hi, lo, dot(&residuals, curvature));
         }
     }
-    (normal, gradient, squares)
+    (normal, gradient, squares, linear)
+}
+
+/// The second-order correction of the step `step` from `state` (step 3 of the module doc): the residuals of the ties
+/// `ties` after the step, less those at `state` and their linear change, `linear` their linearization there, taken
+/// back by `solve`, the damped Newton equations of the step (a right side to its solution); none without ties. Where
+/// the ties are linear in the unknowns, they miss nothing beyond the rounding, and the correction vanishes.
+///
+/// # Cost
+/// The residuals of the ties at the step, their rows times the step, and one solve.
+fn tie_correction(
+    problem: &Problem<'_>,
+    state: &State,
+    unknowns: &Unknowns,
+    ties: &[TiePoint],
+    linear: &TieLinearization,
+    step: &dyn Fn(usize) -> f64,
+    solve: &dyn Fn(&[f64]) -> Vec<f64>,
+) -> Option<Vec<f64>> {
+    if ties.is_empty() {
+        return None;
+    }
+    let after = stepped(state, unknowns, step);
+    let mut rhs = vec![0.0; unknowns.count];
+    let mut start = 0;
+    for (point, &(before, end)) in ties.iter().zip(&linear.points) {
+        let rows = &linear.rows[start..end];
+        start = end;
+        let reached = tie_residuals(problem, &after, unknowns, point, None, None);
+        let mut miss = [0.0; 6];
+        for (k, m) in miss.iter_mut().enumerate() {
+            let change: f64 = rows.iter().map(|(u, d)| d[k] * step(*u)).sum();
+            *m = reached[k] - before[k] - change;
+        }
+        // The force of the miss, −Jᵀ m, on the unknowns that act.
+        for (u, d) in rows {
+            rhs[*u] -= d.iter().zip(&miss).map(|(a, b)| a * b).sum::<f64>();
+        }
+    }
+    Some(solve(&rhs))
 }
 
 /// μ grown by `growth` after a step that does not lower E, and `growth` doubled for the next one.

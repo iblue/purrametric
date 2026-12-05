@@ -2240,3 +2240,71 @@ fn a_band_of_a_sphere_and_a_dome_with_a_vent_go_around_as_their_least_strain_lay
         );
     }
 }
+
+#[test]
+fn a_band_of_a_sphere_in_two_halves_goes_around_as_the_band_in_one_piece() {
+    // The band from the equator to 20° north, once as one patch that winds, once as two halves joined along the
+    // meridians u = π and u = 0, a ring of two bent pieces whose R the energy decides: the same flat.
+    let height = 20f64.to_radians();
+    let surface = sphere(Vec3::Z, Vec3::X);
+    let whole = FlatPatch {
+        surface: surface.clone(),
+        against: false,
+        loops: vec![
+            vec![lane(Vec2::ZERO, Vec2::X, TAU, false, None)],
+            vec![lane(Vec2::new(0.0, height), Vec2::X, TAU, true, None)],
+        ],
+        winds: Some(0),
+    };
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(1.0, height / 2.0),
+    };
+    let one = Flattening::new(vec![whole], Vec::new(), origin).expect("the band lies flat");
+    let halves = vec![
+        quad(surface.clone(), 0.0, PI, height, [None, Some(0), None, Some(1)]),
+        quad(surface, PI, TAU, height, [None, Some(1), None, Some(0)]),
+    ];
+    let two = Flattening::new(halves, vec![beside(0, 1), beside(1, 0)], origin).expect("the halves lie flat");
+    let (r1, r2) = (
+        one.turns().motion().expect("around"),
+        two.turns().motion().expect("around"),
+    );
+    assert!(
+        (r1.shift().length() - r2.shift().length()).abs() < 4.0 * LINEAR_RESOLUTION,
+        "{r1:?} {r2:?}"
+    );
+    assert!(
+        (r1.angle() - r2.angle()).abs() < LINEAR_RESOLUTION / r1.shift().length(),
+        "{r1:?} {r2:?}"
+    );
+    let largest = |f: &Flattening| f.largest_change().expect("strained").length;
+    assert!(
+        (largest(&one) - largest(&two)).abs() < 1e-3,
+        "{} {}",
+        largest(&one),
+        largest(&two)
+    );
+    // The flat continued along u from the origin: the main turn of the band begins half a period before the origin,
+    // that of the halves at u = 0, so a place beyond u = 1 + π lies on the next turn of the band and on the main turn
+    // of the halves.
+    let places = [
+        (0, Vec2::new(0.5, 0.1)),
+        (0, Vec2::new(2.5, 0.3)),
+        (1, Vec2::new(3.5, 0.05)),
+        (1, Vec2::new(5.5, 0.2)),
+    ];
+    let images = |f: &Flattening, split: bool| -> Vec<Vec2> {
+        places
+            .iter()
+            .map(|&(patch, uv)| f.point(if split { patch } else { 0 }, uv))
+            .collect()
+    };
+    let (a, b) = (images(&one, false), images(&two, true));
+    for i in 0..a.len() {
+        for j in i + 1..a.len() {
+            let (da, db) = ((a[i] - a[j]).length(), (b[i] - b[j]).length());
+            assert!((da - db).abs() < 4.0 * LINEAR_RESOLUTION, "{i} {j}: {da} against {db}");
+        }
+    }
+}
