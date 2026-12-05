@@ -35,13 +35,16 @@
 //!    **The quadrature** integrates over the patch the same at every grid: a knot span the boundary of the patch does
 //!    not pass through ([`RegionNear::crosses`]) takes the Gauss–Legendre rule of [`STRAIN_RULE_POINTS`] points per
 //!    direction, on the patch or beyond it as the patch covers it ([`RegionNear::covers`]); one it passes through is
-//!    halved, and its parts the boundary does not pass through take the rule of [`PART_RULE_POINTS`], down to parts
-//!    [`BOUNDARY_HALVINGS`] halvings below the spans of the first grid. Such a smallest part counts by the piece of the
-//!    patch in it, at its centroid with its area ([`RegionNear::clipped`]), and by the rest beyond. Each span, and each
-//!    part of it the boundary passes through, is told by the region near it ([`PatchRegion::near`]), the boundary near
-//!    its column narrowed to it, so that the boundary far from a part costs it nothing. These parts lie on one lattice at every grid, so every grid minimizes the same E, until
-//!    the spans come near the lattice: a span is cut into at least [`SPAN_HALVINGS`] halvings, so that it keeps as many
-//!    points as a whole span has, and the lattice follows the spans from there.
+//!    halved, and its parts the boundary does not pass through take the rule of [`PART_RULE_POINTS`], down to the
+//!    lattice of the finest spans: each span of the first grid halved until it is no wider than the extent of the patch
+//!    in its direction over [`STRAIN_FINEST_CELLS`] ([`Levels`]). Such a smallest part counts by the piece of the patch
+//!    in it, at its centroid with its area ([`RegionNear::clipped`]), and by the rest beyond. Each span, and each part
+//!    of it the boundary passes through, is told by the region near it ([`PatchRegion::near`]), the boundary near its
+//!    column narrowed to it, so that the boundary far from a part costs it nothing. These parts lie on one lattice at
+//!    every grid, so every grid minimizes the same E, until the spans come near the lattice: a span is cut into at
+//!    least [`SPAN_HALVINGS`] halvings, so that it keeps as many points as a whole span has, and the lattice follows
+//!    the spans from there. The lattice is a share of the patch, not of its first grid, whose spans follow the knots of
+//!    its surface.
 //! 2. **Ties.** A join between two pieces holds the two sides together C1, as the flat is across joins: at the Gauss
 //!    points along it, the points of the two sides agree, Φ_a = Rᵏ Φ_b, and so do their derivatives across it, along
 //!    the direction m that is tangent to both surfaces there and across the edge (d_s the direction of m in the
@@ -76,16 +79,17 @@
 //!    [`LINEAR_RESOLUTION`], taken where it lowers E and left where it does not, since at the least E changes within
 //!    its rounding.
 //! 4. **Refinement.** Each bent patch starts from its start's points at the Greville abscissae of its grid coarsened to
-//!    about [`DEVELOPMENT_START_CELLS`] cells per direction, keeping the spans of the surface ([`GridMap::coarsened`],
-//!    [`SplineMap::on_lines`]); where it winds, turned back by the twist of the start once around, which makes Ψ
-//!    periodic. The spans are halved, which keeps the map, and solved again: first every span, then at every node on
+//!    at most [`DEVELOPMENT_START_CELLS`] cells per direction, every other line of it while it has more
+//!    ([`GridMap::coarsened`], [`SplineMap::on_lines`]); where it winds, turned back by the twist of the start once
+//!    around, which makes Ψ periodic. The spans are halved, which keeps the map, and solved again: first every span, then at every node on
 //!    the patch where the map (R^s ∘ Ψ where it winds, as solved) changed by more than [`LINEAR_RESOLUTION`], after the
 //!    motion of the plane that brings the new flat best onto the old (E does not see it, and the gauge fixes it by
 //!    control points, which change with the grid; the rigid components count by the corners of their extents), the two
 //!    spans about it in the direction the map resolves worse there ([`SplineMap::refined_lines`]): where its third
 //!    derivative jumps more across the knot line, times the cube of the span, the bound of what a cubic leaves of the
 //!    fourth derivative; along a period the spans about the end of the window are its last and its first. This goes on
-//!    until the maps change by less at every node on their patches. The flat takes a map that winds on the knot lines
+//!    until the maps change by less at every node on their patches; a span is halved no finer than the extent of its
+//!    patch over [`STRAIN_FINEST_CELLS`] ([`Levels`]). The flat takes a map that winds on the knot lines
 //!    of Ψ with its spans along the period halved until its Hermite cells follow the turn ([`flat_maps`]).
 //! 5. **Folds.** On every cell of a bent patch that meets it, det J is a polynomial of degree 5 in u and in v. Its
 //!    Bernstein coefficients prove it positive; where they do not, the cell is halved, down to [`FOLD_HALVINGS`] times,
@@ -122,19 +126,18 @@ pub const STRAIN_RULE_POINTS: usize = 4;
 /// strain, which a rule exact for cubics in each direction integrates within the rounding. Depends on nothing else.
 pub const PART_RULE_POINTS: usize = 2;
 
-/// The halvings of the spans of the first grid down to which the quadrature follows the boundary of the patch (module
-/// doc): its smallest parts lie on one lattice 1/64 of a span of the first grid wide at every grid, which takes the
-/// patch to within that share of a span. Depends on nothing else.
-pub const BOUNDARY_HALVINGS: u32 = 6;
+/// The finest spans of a map of least strain, per direction the extent of its patch over this many (module doc): the
+/// refinement halves a span no further than to that width or the first below it, and the quadrature follows the
+/// boundary of the patch down to parts that wide, one lattice at every grid, which takes the patch to within that
+/// share of its extent. About a thousandth of the patch: a map that still changes by more than the accuracy at spans
+/// that fine does not converge by refinement. A power of two, so that a first grid of equal cells in a power of two
+/// reaches it exactly. Depends on nothing else.
+pub const STRAIN_FINEST_CELLS: u32 = 1024;
 
 /// The halvings of a span crossed by the boundary at least, also where its spans have reached the lattice of
-/// [`BOUNDARY_HALVINGS`]: into 4 by 4 parts, whose rules give the piece of the patch in the span as many points as a whole
-/// span has, so that they determine its control points. Depends on nothing else.
+/// [`STRAIN_FINEST_CELLS`]: into 4 by 4 parts, whose rules give the piece of the patch in the span as many points as a
+/// whole span has, so that they determine its control points. Depends on nothing else.
 pub const SPAN_HALVINGS: u32 = 2;
-
-/// The most a column or row of spans of the first grid is halved by the refinement: to 1/64 of its width. A map that
-/// still changes by more than the accuracy there does not converge by refinement. Depends on nothing else.
-pub const STRAIN_MAX_HALVINGS: u32 = 6;
 
 /// The Gauss–Newton steps per solve at most. From a start one refinement away, a few steps converge; from the
 /// quasi-interpolated start, tens. Depends on nothing else.
@@ -306,7 +309,11 @@ pub(super) enum StrainError {
     TiesDoNotHold(Vec<usize>),
 }
 
-/// The halvings since the first grid of every column (in u) and row (in v) of knot spans of a bent patch.
+/// The halvings still allowed to every column (in u) and row (in v) of knot spans of a bent patch: down to the finest
+/// spans, the extent of the patch in that direction over [`STRAIN_FINEST_CELLS`].
+///
+/// Invariant: a column's halvings are those of the span of the first grid it lies in ([`Levels::first`]) less the
+/// halvings since; established by [`Levels::first`] and kept by [`Levels::refined`].
 #[derive(Clone, Debug)]
 struct Levels {
     columns: Vec<u32>,
@@ -314,20 +321,51 @@ struct Levels {
 }
 
 impl Levels {
-    /// The levels after the columns `columns` and the rows `rows` are halved ([`SplineMap::refined_lines`]): each halved
-    /// one becomes two one level deeper.
-    fn refined(&self, columns: &[bool], rows: &[bool]) -> Levels {
-        let split = |levels: &[u32], flags: &[bool]| -> Vec<u32> {
-            levels
-                .iter()
-                .zip(flags)
-                .flat_map(|(&level, &halved)| if halved { vec![level + 1; 2] } else { vec![level] })
-                .collect()
+    /// The halvings allowed to the spans between the lines `lines` of one direction of a first grid: per span the
+    /// fewest that bring it to no more than the extent of the lines over [`STRAIN_FINEST_CELLS`].
+    ///
+    /// # Preconditions
+    /// At least two lines, ascending.
+    fn first(lines: &[f64]) -> Vec<u32> {
+        let finest = (lines[lines.len() - 1] - lines[0]) / f64::from(STRAIN_FINEST_CELLS);
+        lines
+            .windows(2)
+            .map(|pair| {
+                let (mut width, mut halvings) = (pair[1] - pair[0], 0);
+                while compare_exact(
+                    width,
+                    finest,
+                    "widths of spans halved exactly against their finest; at equality the span is that fine",
+                ) == Ordering::Greater
+                {
+                    width /= 2.0;
+                    halvings += 1;
+                }
+                halvings
+            })
+            .collect()
+    }
+
+    /// The halvings allowed after the columns `columns` and the rows `rows` are halved ([`SplineMap::refined_lines`]):
+    /// each halved one becomes two with one halving fewer. None where a halved one had none left: its spans are as fine
+    /// as a map of least strain gets.
+    fn refined(&self, columns: &[bool], rows: &[bool]) -> Option<Levels> {
+        let split = |left: &[u32], flags: &[bool]| -> Option<Vec<u32>> {
+            let mut found = Vec::with_capacity(left.len());
+            for (&halvings, &halved) in left.iter().zip(flags) {
+                if halved {
+                    let fewer = halvings.checked_sub(1)?;
+                    found.extend([fewer; 2]);
+                } else {
+                    found.push(halvings);
+                }
+            }
+            Some(found)
         };
-        Levels {
-            columns: split(&self.columns, columns),
-            rows: split(&self.rows, rows),
-        }
+        Some(Levels {
+            columns: split(&self.columns, columns)?,
+            rows: split(&self.rows, rows)?,
+        })
     }
 }
 
@@ -601,7 +639,7 @@ struct TieLinearization {
 ///
 /// # Errors
 /// [`StrainError::NotComputed`] where a surface is not regular at a point of the quadrature, or the solve or the
-/// refinement does not converge within [`STRAIN_MAX_STEPS`], [`STRAIN_MAX_POINTS`] and [`STRAIN_MAX_HALVINGS`];
+/// refinement does not converge within [`STRAIN_MAX_STEPS`], [`STRAIN_MAX_POINTS`] and [`STRAIN_FINEST_CELLS`];
 /// [`StrainError::TiesDoNotHold`] for ties that do not hold after [`TIE_ROUNDS`]; [`StrainError::Folds`] where a map
 /// folds its patch.
 ///
@@ -626,16 +664,12 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
         let mut finer = state.clone();
         for (p, spline) in finer.splines.iter_mut().enumerate() {
             *spline = spline.refined_lines(&marked[p].0, &marked[p].1);
-            levels[p] = levels[p].refined(&marked[p].0, &marked[p].1);
+            levels[p] = levels[p]
+                .refined(&marked[p].0, &marked[p].1)
+                .ok_or(StrainError::NotComputed)?;
         }
         let points: usize = finer.splines.iter().map(|s| s.points().len()).sum();
-        let deepest = levels
-            .iter()
-            .flat_map(|l| l.columns.iter().chain(&l.rows))
-            .copied()
-            .max()
-            .unwrap_or(0);
-        if points > STRAIN_MAX_POINTS || deepest > STRAIN_MAX_HALVINGS {
+        if points > STRAIN_MAX_POINTS {
             return Err(StrainError::NotComputed);
         }
         let (finer, finer_quadrature) = solved(problem, finer, &levels)?;
@@ -697,9 +731,9 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
 }
 
 /// The start of the solve of `problem` (step 4 of the module doc): per bent patch the spline on the lines of its
-/// start coarsened to about [`DEVELOPMENT_START_CELLS`] cells per direction through its start's points, placed, turned
-/// back by the twist where it winds, its pole rows one point; the rigid components at their places and R at its start;
-/// and per bent patch the levels of its first grid.
+/// start coarsened to at most [`DEVELOPMENT_START_CELLS`] cells per direction through its start's points, placed,
+/// turned back by the twist where it winds, its pole rows one point; the rigid components at their places and R at its
+/// start; and per bent patch the halvings its first grid allows ([`Levels::first`]).
 ///
 /// # Preconditions
 /// Those of [`solve`].
@@ -713,7 +747,7 @@ fn started(problem: &Problem<'_>) -> (State, Vec<Levels>) {
     for bent in &problem.bent {
         assert!(bent.start.period().is_none(), "a start of least strain has no period");
         // The lines of the first grid: those of the start with every other one left out while more than
-        // DEVELOPMENT_START_CELLS cells remain in an even number, which keeps the spans of the surface it follows.
+        // DEVELOPMENT_START_CELLS cells remain.
         let mut lines = bent.start.clone();
         loop {
             let fewer = lines.coarsened(DEVELOPMENT_START_CELLS);
@@ -742,8 +776,8 @@ fn started(problem: &Problem<'_>) -> (State, Vec<Levels>) {
             }
         });
         levels.push(Levels {
-            columns: vec![0; lines.us().len() - 1],
-            rows: vec![0; lines.vs().len() - 1],
+            columns: Levels::first(lines.us()),
+            rows: Levels::first(lines.vs()),
         });
     }
     let turn = match problem.holonomy {
@@ -974,8 +1008,8 @@ fn rule(points: usize) -> Vec<(f64, f64)> {
 }
 
 /// The points of the quadrature of the knot spans of `spline`, the map of bent patch `p`, over its region (module doc),
-/// a span crossed by the boundary halved in each direction down to the lattice [`BOUNDARY_HALVINGS`] halvings below the
-/// first grid, at least [`SPAN_HALVINGS`] times; `levels` the halvings of its columns and rows since the first grid.
+/// a span crossed by the boundary halved in each direction down to the lattice of [`STRAIN_FINEST_CELLS`], at least
+/// [`SPAN_HALVINGS`] times; `levels` the halvings still allowed to its columns and rows ([`Levels`]).
 /// Appended to `found`, span by span.
 ///
 /// # Errors
@@ -1014,7 +1048,7 @@ fn samples(
             let mut parts: Vec<(Box2, u32, u32, bool, Rc<RegionNear>)> = Vec::new();
             {
                 let span = Box2::new(Vec2::new(us[i], vs[j]), Vec2::new(us[i + 1], vs[j + 1]));
-                let halvings = |level: u32| BOUNDARY_HALVINGS.saturating_sub(level).max(SPAN_HALVINGS);
+                let halvings = |left: u32| left.max(SPAN_HALVINGS);
                 let near = Rc::new(near_columns[i].near(&span));
                 parts.push((span, halvings(levels.columns[i]), halvings(levels.rows[j]), true, near));
                 while let Some((part, in_u, in_v, whole, near)) = parts.pop() {
@@ -2700,3 +2734,7 @@ fn half(c: [f64; 36], upper_u: bool, upper_v: bool) -> [f64; 36] {
 #[cfg(test)]
 #[path = "strain_equations_tests.rs"]
 mod equations_tests;
+
+#[cfg(test)]
+#[path = "strain_levels_tests.rs"]
+mod levels_tests;
