@@ -72,9 +72,9 @@ Developable Faces joined along a smooth Edge meet exactly: each is moved as a wh
 
 #### The developments must fit
 
-**Rule: laid out rigidly, the developable Faces must fit the flat. Along every closed path through developable Faces joined along smooth Edges, the layout must come back to itself, or, once around a band, to its copy under R (section 4), with the same R for every such path. Where it does not, the developable Faces cannot all keep their true lengths, and the sketch is not created: `DevelopmentsDoNotFit`, naming the Faces of every path that does not come back.**
+**Rule: laid out rigidly, the developable Faces must fit the flat. The two developments of every Edge that joins them meet within the sum of their tolerances, and along every closed path through them the layout comes back to itself, or, once around a band, to its copy under R (section 4), with the same R for every such path. Where an Edge does not fit, the sketch is not created: `DevelopmentsDoNotFit`, naming its Faces. Where closed paths come back by motions that are not the powers of one R, two independent ways go around: `NoFlattening` (section 4).**
 
-A closed path on developable Faces comes back moved: turned by the Gaussian curvature it encloses (Gauss–Bonnet), and in general shifted as well. Around a band it comes back moved by the motion its developments give. No strain of the Faces inside the path changes either, because the path itself is rigid. The message says that these Faces cannot be laid flat together with their true lengths, and that removing one Face of each named path from the Faces of the sketch lets the rest be laid flat.
+A closed path on developable Faces comes back moved: turned by the Gaussian curvature it encloses (Gauss–Bonnet), and in general shifted as well. Around a band it comes back moved by the motion its developments give. No strain of the Faces inside the path changes either, because the path itself is rigid. Developable Faces have no curvature and are joined only to each other (below), so two paths around the same way come back by the same motion: the motion belongs to the way, and paths that come back by different motions run around different ways, which section 4 decides. The message of `DevelopmentsDoNotFit` says that these Faces cannot be laid flat together with their true lengths, and that removing one Face of each named path from the Faces of the sketch lets the rest be laid flat.
 
 | Developable Faces | Result |
 |---|---|
@@ -83,7 +83,7 @@ A closed path on developable Faces comes back moved: turned by the Gaussian curv
 | a plate around a round hole and the fillet into the hole, the bore not among the Faces | refused (below): the fillet into a round hole is a torus joined to the plate; the plate alone fits and comes back to itself |
 | a ring around a band whose Faces all give the same motion: the sides and fillets of a rounded block (a translation by the length of the ring) | fit; they fix R |
 | the top of a box with rounded corners, its fillets and the blends at its corners, without the sides | refused (below): the blends at the corners are of double curvature and joined to the fillets; the top with its fillets alone fits, as no closed path on developable Faces runs around a corner |
-| the same with the sides and the fillets between them | `DevelopmentsDoNotFit`: around each corner, the path through the top, the sides and their fillets comes back turned by a quarter turn, the curvature of the corner; and the blends at the corners are refused (below) |
+| the same with the sides and the fillets between them | `DevelopmentsDoNotFit`: the blends at the corners are refused (below); without them, the path around each corner comes back turned by a quarter turn, the curvature of the corner, so the ways around two corners go around by different motions: `NoFlattening` (section 4) |
 | a stepped shaft: two cylinders of different radius, with fillets and a shoulder between them | `DevelopmentsDoNotFit`: the fillets at the shoulder are tori joined to the cylinders and the shoulder (below); the cylinders alone give translations by 2π·r₁ and 2π·r₂, the shoulder none |
 | a boss on a plate, with the fillet at its base | `DevelopmentsDoNotFit`: the fillet at the base of a round boss is a torus joined to the plate and the boss (below); the plate alone comes back to itself, the boss moves by 2π·r |
 | a cone and a cylinder joined by a fillet | `DevelopmentsDoNotFit`: the fillet between them is a torus joined to both (below); the cone gives a rotation, the cylinder a translation |
@@ -139,21 +139,41 @@ So a curve drawn across a smooth Edge continues on the next Face, tangent on the
 
 The Faces, joined along their smooth Edges, form one surface D. A way around D is a **hole** or a **band**.
 
-**Rule: a hole was cut out of a Surface. A boundary Loop around it lies on one Surface of the Faces, and that Surface continues beyond the Loop and closes there smoothly. A band goes around by itself: no Surface of the Faces closes it. Around a hole the flat is one piece. Around a band it continues by a motion R of the plane: going around once moves the flat by R. Where developable Faces go around the band, their developments fix R (section 2); otherwise the flattening finds R together with Φ. Where R is the identity, every turn is the main turn, and the flat is one piece, as around a hole.**
+**Rule: a way around comes back as a hole where going around it moves the flat by the identity, and goes around as a band otherwise: going around once moves the flat by a motion R of the plane. Where developable Faces go around it, their developments fix R (section 2); otherwise the least strain finds R together with Φ, as the least E lays the Faces out, so that a band of a sphere lies flat as a strip or a sector rather than as an annulus. Only where a Face of double curvature reaches a smooth pole that closes it (a cap) does its way around come back by a whole turn about the image of the pole, as a hole. Where R is the identity, every turn is the main turn, and the flat is one piece, as around a hole.**
+
+Measured on a sphere of radius 10, the largest change of lengths with the way laid out as a hole (an annulus) and with R from the least E: a band of ±10° about the equator 18 % against 1 % (a strip); bands of ±30° and of 0° to 30° no annulus against 9.7 % and 2.4 % (a sector); a band of 40° to 60° 6.5 % against 1.1 %; a dome with a vent of 0.15 or 0.5 rad no annulus against 19.8 % and 6 % (sectors). So a dome lies flat as a disc without a vent and as a sector of least strain with one.
 
 Around a band, the flat is therefore not one image of the Faces but a row of them: the **main turn** and its copies under R^k, the **turns** k = …, −1, 0, 1, …, each of them the Faces once more. A point of the plane on turn k lies on the Faces where the point R^−k(x, y) of the main turn lies. A pole where the Surface is smooth (the pole of a sphere, or of a revolved NURBS Surface) is an ordinary point of D (section 2). The apex of a cone is a corner, so a cone does not close smoothly over its apex: a Face around a frustum of a cone is a band, and a Face that reaches the apex has no smooth cover there.
 
 | Faces | Way around | Flat |
 |---|---|---|
 | a piece of a Surface, Faces joined without a ring, a cap of a sphere over its pole | none | one piece |
-| a plate with a drilled hole; a dome with a vent, at its pole or not; a NURBS Surface with a cut-out | a hole | one piece |
-| a band of a sphere between two parallels | a hole: the sphere closes on either side | one piece, strained like every Face of a sphere |
-| a plate around a hole with the fillet into the hole, the bore not among the Faces | a band whose R is the identity (the plate fixes it) | one piece |
+| a plate with a drilled hole; a dome with a vent away from its pole; a NURBS Surface with a cut-out | a hole | one piece |
+| a band of a sphere between two parallels; a dome with a vent at its pole | a band whose R the least strain finds | turns: a strip beside itself about the equator, sectors about a point elsewhere |
+| a plate around a hole with the fillet into the hole, the bore not among the Faces | – | refused where the fillet is of double curvature (section 2) |
 | a Face around a cylinder; a ring of Faces that unrolls into a strip (the sides and fillets of a rounded block) | a band | turns side by side, shifted by R without end |
 | a Face around a frustum of a cone; a ring of a torus; a NURBS tube | a band | turns about a point c (on a cone, by 2π · sin α about the image of its apex), out to half a turn on each side of the middle of the main turn; beyond lies the **cut**, a ray from c |
 | any number of holes together with at most one band | as above | as above |
 | a Face that reaches the apex of a cone or a pole of a spindle torus | – | `NoSmoothCover` (section 2) |
-| two bands (a whole torus, a T of tubes), closed with no boundary (a whole sphere), or a ring of a sheet without two sides (a Möbius strip: going around would reflect the flat) | – | `NoFlattening`: no row of copies under a motion lays it out in a plane |
+| two independent ways that go around (a T of tubes), a handle (a whole torus, a torus with a hole), closed with no boundary (a whole sphere), or a ring of a sheet without two sides (a Möbius strip: going around would reflect the flat) | – | `NoFlattening`: no row of copies under one motion lays it out in a plane (below) |
+
+#### At most one way around goes around
+
+**Rule: the Faces lie flat with at most one independent way around that goes around. D has genus g and b boundary Loops, counted from the Euler characteristic of the Faces, their Loops and the Edges that join them (a Face on a Surface closed in both directions whose Loops all bound holes, such as a torus with a hole cut in it, closes over a handle), and 2g + b − 1 independent ways around. A way around a handle is the rim of nothing, so a handle gives two ways that go around: where g ≥ 1 the sketch is not created, `NoFlattening`, decided before anything is laid out. Without a handle (g = 0), every way around runs around boundary Loops; it comes back as a hole where its motion is the identity, and goes around otherwise. Where two independent ways go around, the sketch is not created: `NoFlattening`, naming the Faces of the ways.**
+
+On developable Faces the motion of a way is that of the developments along any path around it (section 2): a way whose motion is neither the identity nor a power of the R of the first way that goes around runs around another way, which goes around as well. On Faces of double curvature the least strain finds R for the first way that goes around and holds every other to a power of it; where they cannot hold together, two ways go around.
+
+| Faces | g, b | Result |
+|---|---|---|
+| a plate with holes; a NURBS Face with cut-outs | 0, 1 + holes | one piece |
+| a band (around a cylinder, a frustum of a cone, a ring of a torus, a band of a sphere), with holes | 0, 2 + holes | one band |
+| the top of a box, its fillets and its sides, without the blends at its corners | 0, 5 | `NoFlattening`: the ways around two corners come back turned about different points |
+| a T of tubes of double curvature | 0, 3 | `NoFlattening`: the tubes go around by different motions, which one R does not hold |
+| a torus with a hole cut in it; Faces around a handle | ≥ 1 | `NoFlattening`, before anything is laid out |
+| a whole torus, a whole sphere | b = 0 | `NoFlattening`: closed, no boundary |
+| a Möbius strip | – | `NoFlattening`: going around reflects the flat |
+
+A T of cylinders is joined by Faces of double curvature, which section 2 refuses beside developable Faces.
 
 **The main turn** is every Face once, laid out from the Face of the origin across the joins, and cut where the band closes: at the seam of a Face closed around its Surface, or at the Edge where laying out a ring of Faces meets itself again. The main turn and its cut are only how the flat is drawn. The mapping is the same on every turn.
 
@@ -353,8 +373,8 @@ For every point, the kernel sends its place on the Faces and its place in the fl
 |---|---|---|
 | `FeatureError::Reference` | a Face is lost | as for every lost reference |
 | `NotTangent` | a Face is not joined to the others by a smooth Edge; names the Face | the Face is not joined to the others tangentially; choose Faces that are |
-| `NoFlattening` | the Faces form two bands, close without a boundary, or have no two sides | these Faces close on themselves and cannot be laid out in a plane; leave out Faces so that they open |
-| `DevelopmentsDoNotFit` | the developable Faces cannot keep their true lengths together, or a Face of double curvature is joined to a developable one (section 2); names the Faces of every path that does not come back and of every such join | these Faces cannot be laid flat together with their true lengths (for example cylinders of different diameter around one band, the Faces around a rounded corner, or a round of double curvature beside a Face that unrolls); remove one Face of each outlined path |
+| `NoFlattening` | two independent ways go around the Faces, they close over a handle or without a boundary, or they have no two sides (section 4) | these Faces close on themselves and cannot be laid out in a plane; leave out Faces so that they open |
+| `DevelopmentsDoNotFit` | the two developments of an Edge that joins developable Faces do not meet, or a Face of double curvature is joined to a developable one (section 2); names the Faces of every such Edge | these Faces cannot be laid flat together with their true lengths (for example cylinders of different diameter around one band, the Faces around a rounded corner, or a round of double curvature beside a Face that unrolls); remove one Face of each outlined path |
 | `NoSmoothCover` | a Face reaches a point where its Surface is not smooth (section 2); names the Face and the point | the Surface has a tip there; sketch on Faces that stay clear of it |
 | `FlatteningOverlaps` | the flat lies over itself (section 4); names the Faces that come to lie over each other | the Faces wind over themselves when laid flat; fewer Faces, winding less than once, can be laid flat |
 | `FlatteningFolds` | the least strain folds the Faces | the Faces are curved too strongly to be laid flat together; fewer Faces can be |
@@ -446,3 +466,4 @@ Mirror and pattern are later (below).
   - The differential geometry is to be checked by mathematicians.
 - 2026-12-04, second review after the sign-off: twelve possible problems, recorded in [surface-sketch-possible-problems.md](surface-sketch-possible-problems.md): where an image crosses an Edge, the cut of turns about a point, which Faces are developable, the stability of the parameterizations that places are carried by, the Transform of a Surface Sketch, the test of holes and bands, the animation, the strain of a band of a sphere, the metric at the boundary of strained Faces, the origin at a pole, the residuals and the energy of the least strain, and angles on strained Faces. The user's decision: the maintainer solves them during development. Both documents signed off by the user.
 - 2026-12-05, during step 8: the rules of section 2 do not hold together where a Face of double curvature is joined to a developable one: a rigid developable Face, the flat C1 across the join, and the least strain refined to the linear resolution leave E without a least (the refinement only halved the change per step on a plate with the round of its rim). Offered: C0 only at such joins, the developable Face strained as well, or a bending term in E. The user's decision: such joins stay refused, by an explicit rule (`DevelopmentsDoNotFit` naming each join, section 2), and the code for rigid pieces in the least strain stays for a later decision. The table of fits follows the rule.
+- 2026-12-05, after an audit of the plan against the code: two bands were not refused as section 4 said (a T of tubes ended as `DevelopmentsDoNotFit`, a torus with a hole passed every check), and sections 2 and 4 disagreed on a T of cylinders. Offered: the genus alone with the T left to the fit; refusal by the motions; or the exact rule that tells two independent ways that go around from one way whose developments disagree. The user's decision: the exact rule (section 4, at most one way around goes around): a handle refused by the topology, two independent ways that go around refused with `NoFlattening`. With developable Faces joined only to each other, the developments of one way agree, so the fit of section 2 keeps only Edges that do not meet.
