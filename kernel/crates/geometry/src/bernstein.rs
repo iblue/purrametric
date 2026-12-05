@@ -1315,13 +1315,13 @@ impl Patch {
     }
 
     /// The bound of [`Patch::mixed_derivative_bound`] for the polynomial patch with the coefficients `coefficient(k)`
-    /// (place k as in the patch, each given by the ranges of its coordinates, which hold the exact one) over the
-    /// degrees and the region of this patch.
-    fn coefficient_derivative_bound(
+    /// of D coordinates (place k as in the patch, each given by the ranges of its coordinates, which hold the exact one)
+    /// over the degrees and the region of this patch: the points (D = 3), or the weights alone (D = 1).
+    fn coefficient_derivative_bound<const D: usize>(
         &self,
         i: usize,
         j: usize,
-        coefficient: impl Fn(usize) -> [Range; 3],
+        coefficient: impl Fn(usize) -> [Range; D],
     ) -> UpperBound {
         let (p, q) = (self.degree_u, self.degree_v);
         if i > p || j > q {
@@ -1343,7 +1343,7 @@ impl Patch {
         for k in 0..=p - i {
             for l in 0..=q - j {
                 // The mixed difference per coordinate on ranges, so that the exact one lies in them.
-                let mut difference = [Range::point(0.0); 3];
+                let mut difference = [Range::point(0.0); D];
                 for a in 0..=i {
                     for b in 0..=j {
                         let c = sign(i - a + j - b) * binomial(i, a) * binomial(j, b);
@@ -1377,8 +1377,9 @@ impl Patch {
     /// The region has a width in both directions.
     ///
     /// # Cost
-    /// Not rational: nine bounds of mixed differences. Rational: thirty of them (of G and of w for each order up to
-    /// the fourth) and the induction over fifteen multi-indices; no allocation.
+    /// Not rational: nine bounds of mixed differences. Rational: fourteen of G and fourteen of w (one for each of the
+    /// multi-indices up to the fourth order but 0, those of w of one coordinate), G computed once per coefficient and
+    /// kept on the stack, and the induction over those multi-indices; no allocation.
     pub(crate) fn derivative_bounds_to_fourth(&self) -> ([UpperBound; 4], [UpperBound; 5]) {
         if !self.rational {
             let bound =
@@ -1392,12 +1393,22 @@ impl Patch {
         let projected = |k: usize| Range::coordinates_of(self.points[k]).map(|h| h.over(Range::point(self.weights[k])));
         let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
         let centre = Range::coordinates_of(centre);
-        // G = H − c w, the coefficients on ranges.
-        let centred = |k: usize| {
+        // G = H − c w, the coefficients on ranges, each computed once: every order of its derivative reads all of them.
+        let mut centred = [[Range::point(0.0); 3]; PATCH_CAPACITY];
+        for (k, slot) in centred.iter_mut().enumerate().take(count) {
             let (h, w) = (Range::coordinates_of(self.points[k]), Range::point(self.weights[k]));
-            std::array::from_fn(|d| h[d].minus(centre[d].times(w)))
-        };
-        let weight = |k: usize| [Range::point(self.weights[k]), Range::point(0.0), Range::point(0.0)];
+            *slot = std::array::from_fn(|d| h[d].minus(centre[d].times(w)));
+        }
+        // The bounds of the derivatives of w, at place c · ORDERS + d for (c, d), each computed once: the induction
+        // below reads every one of them for each multi-index above it.
+        let mut weight_bounds = [UpperBound::ZERO; ORDERS * ORDERS];
+        for order in 1..ORDERS {
+            for c in 0..=order {
+                let d = order - c;
+                weight_bounds[c * ORDERS + d] =
+                    self.coefficient_derivative_bound(c, d, |k| [Range::point(self.weights[k])]);
+            }
+        }
         let lightest = LowerBound::new(smallest_exact(
             self.weights[..count].iter().copied(),
             f64::INFINITY,
@@ -1414,13 +1425,13 @@ impl Patch {
         for order in 1..ORDERS {
             for a in 0..=order {
                 let b = order - a;
-                let mut sum = self.coefficient_derivative_bound(a, b, centred);
+                let mut sum = self.coefficient_derivative_bound(a, b, |k| centred[k]);
                 for c in 0..=a {
                     for d in 0..=b {
                         if c + d == 0 {
                             continue;
                         }
-                        let w = self.coefficient_derivative_bound(c, d, weight);
+                        let w = weight_bounds[c * ORDERS + d];
                         let binomials = UpperBound::new(binomial(a, c) * binomial(b, d));
                         sum = sum + binomials * (w * about[(a - c) * ORDERS + (b - d)]);
                     }
@@ -2256,6 +2267,56 @@ mod tests {
         let line = p.subdivided(Box2::new(Vec2::new(0.25, 1.0), Vec2::new(0.75, 1.0)));
         let across = line.derivative_bounds();
         assert!(across.x.is_finite() && across.y == f64::INFINITY, "{across:?}");
+    }
+
+    /// A rational patch of degree (4, 5) with weights from 0.75 to 2.75, over [0, 1] × [0, 2].
+    fn sample_rational_patch() -> Patch {
+        let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0));
+        let mut p = Patch::new(4, 5, region, true);
+        for i in 0..=4 {
+            for j in 0..=5 {
+                let k = p.index(i, j);
+                let w = 0.75 + 0.25 * ((2 * i + 3 * j) % 9) as f64;
+                let x = Vec3::new(i as f64, j as f64 * 0.8, ((i * j) % 3) as f64 * 0.7);
+                (p.points[k], p.weights[k]) = (x * w, w);
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn the_bounds_of_the_higher_derivatives_of_a_rational_patch_hold_its_fourth_derivatives() {
+        let p = sample_rational_patch();
+        let (third, fourth) = p.derivative_bounds_to_fourth();
+        assert!(third.iter().all(|b| b.is_finite()));
+        for k in 0..=8 {
+            for l in 0..=8 {
+                let (u, v) = (k as f64 / 8.0, 2.0 * l as f64 / 8.0);
+                for (i, (d, bound)) in p.fourth_derivatives_at(u, v).iter().zip(fourth).enumerate() {
+                    assert!(
+                        d.length() <= bound.value(),
+                        "entry {i} at ({u}, {v}): {} against {}",
+                        d.length(),
+                        bound.value()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_bound_of_the_derivative_of_the_weights_is_that_of_a_point_with_two_coordinates_zero() {
+        // The weights alone (one coordinate) give what the general case with the weights as a point on an axis gives.
+        let p = sample_rational_patch();
+        for i in 0..=5 {
+            for j in 0..=6 {
+                let alone = p.coefficient_derivative_bound(i, j, |k| [Range::point(p.weights[k])]);
+                let padded = p.coefficient_derivative_bound(i, j, |k| {
+                    [Range::point(p.weights[k]), Range::point(0.0), Range::point(0.0)]
+                });
+                assert_eq!(alone, padded, "({i}, {j})");
+            }
+        }
     }
 
     #[test]
