@@ -1208,9 +1208,9 @@ fn the_mantle_laid_into_the_flat_covers_one_turn_and_is_cut_where_the_next_begin
         }
     }
     // The main turn ends at both ends of the window, along the height of the mantle; nothing joins inside.
-    assert_eq!(laid.cuts.len(), 2);
-    for cut in &laid.cuts {
-        assert!(near(polyline_length(cut), HEIGHT), "{}", polyline_length(cut));
+    assert_eq!(laid.ends.len(), 2);
+    for end in &laid.ends {
+        assert!(near(polyline_length(end), HEIGHT), "{}", polyline_length(end));
     }
     assert!(laid.joins.is_empty());
     // The outline, filled even-odd, holds the same area.
@@ -1241,7 +1241,7 @@ fn faces_joined_inside_the_main_turn_are_laid_beside_each_other_with_their_edges
     }
     // Two Edges join the round to the lid and to the side, each drawn once; the flat does not go around.
     assert_eq!(laid.joins.len(), 2, "{:?}", laid.joins.len());
-    assert!(laid.cuts.is_empty());
+    assert!(laid.ends.is_empty());
     // Each Edge lies on the outlines of both its Faces: its ends are corners of both.
     for join in &laid.joins {
         for end in [join[0], join[join.len() - 1]] {

@@ -8,8 +8,9 @@ use pm_numerics::{Box2, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, sqrt};
 
 use crate::development::{Development, DevelopmentError};
 use crate::{
-    Circle, Circle2, Cone, Curve, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line2, NurbsSurface, PCurve,
-    PCurveEval, Plane, Sphere, Surface, SurfaceEval,
+    Circle, Circle2, Cone, Curve, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2, LoftBlend,
+    LoftSection, LoftSurface, NurbsCurve, NurbsSurface, OffsetSurface, PCurve, PCurveEval, Plane, SectionMap, Sphere,
+    StraightSurface, Surface, SurfaceEval, SweepSurface, Twist,
 };
 
 fn frame() -> Frame {
@@ -430,6 +431,124 @@ fn the_rule_flips_at_the_linear_resolution() {
         Development::of(&bump(above), region, |_| true),
         Err(DevelopmentError::NotDevelopable { .. })
     ));
+}
+
+/// Whether `surface` is developable over `region` by the one rule of [`Development::of`]: a development, or
+/// [`DevelopmentError::NotDevelopable`]; any other error fails the test.
+fn developable(surface: &Surface, region: Box2) -> bool {
+    match Development::of(surface, region, |_| true) {
+        Ok(_) => true,
+        Err(DevelopmentError::NotDevelopable { deviation }) => {
+            assert!(deviation > LINEAR_RESOLUTION, "{deviation}");
+            false
+        }
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
+/// The circle of radius `radius` about z at the height `height`, starting on +x.
+fn circle_at(height: f64, radius: f64) -> Curve {
+    Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("a frame"),
+        radius,
+    ))
+}
+
+#[test]
+fn an_offset_surface_is_developable_where_its_base_is() {
+    // The offset of a circle extruded along z is a cylinder of the larger radius; the offset of a bumped patch is
+    // curved as the patch is.
+    let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle_at(0.0, 2.0), Vec3::Z)));
+    let wider = Surface::Offset(Arc::new(
+        OffsetSurface::on(extrusion, 0.5).expect("an extrusion carries an offset"),
+    ));
+    let region = Box2::new(Vec2::ZERO, Vec2::new(FRAC_PI_2, 2.0));
+    assert!(developable(&wider, region));
+    let bumped = patch(|i, j| 0.05 * [0.0, 1.0, 1.0, 0.0][i] * [0.0, 1.0, 1.0, 0.0][j]);
+    let lifted = Surface::Offset(Arc::new(
+        OffsetSurface::on(bumped, 0.1).expect("a patch carries an offset"),
+    ));
+    assert!(!developable(&lifted, Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))));
+}
+
+#[test]
+fn a_straight_surface_is_developable_beside_a_developable_base() {
+    // A parabola extruded along z, running straight on beyond u = 0.75 along its tangent planes: developable across
+    // the end of its box. Beside a bumped patch, over the box, it is the patch, curved.
+    let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+    let points = vec![
+        Vec3::new(-1.0, 1.0, 0.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+    ];
+    let profile = Curve::Nurbs(Arc::new(NurbsCurve::new(knots, points, Vec::new()).expect("regular")));
+    let base = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+    let over = Box2::new(Vec2::new(0.25, 0.0), Vec2::new(0.75, 1.0));
+    let straight = Surface::Straight(Arc::new(
+        StraightSurface::beside(base, over).expect("an extrusion runs on"),
+    ));
+    assert!(developable(
+        &straight,
+        Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.0, 1.0))
+    ));
+    let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    let bumped = patch(|i, j| 0.05 * [0.0, 1.0, 1.0, 0.0][i] * [0.0, 1.0, 1.0, 0.0][j]);
+    let beside = Surface::Straight(Arc::new(
+        StraightSurface::beside(bumped, unit).expect("a patch runs on"),
+    ));
+    assert!(!developable(&beside, unit));
+}
+
+#[test]
+fn a_sweep_is_developable_without_twist_and_not_with_it() {
+    // A segment swept up along z: without twist a plane strip, with a quarter turn per unit a helicoid.
+    let profile = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    let region = Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.5, 1.0));
+    let sweep = |rate: f64| {
+        Surface::Sweep(Arc::new(SweepSurface::new(
+            profile.clone(),
+            spine.clone(),
+            Vec3::Y,
+            0.0,
+            Twist::Rate(rate),
+        )))
+    };
+    assert!(developable(&sweep(0.0), region));
+    assert!(!developable(&sweep(FRAC_PI_2), region));
+}
+
+#[test]
+fn a_loft_is_developable_between_two_circles_about_one_axis_and_not_between_skew_segments() {
+    // Two circles about z, of radius 2 at the height 0 and 3 at the height 2, at equal angles: a frustum of a cone.
+    // Two skew segments: a hyperbolic paraboloid.
+    let map = SectionMap::Affine {
+        t_start: 0.0,
+        t_end: TAU,
+    };
+    let frustum = Surface::Loft(Arc::new(LoftSurface::new(
+        vec![
+            LoftSection::new(circle_at(0.0, 2.0), map),
+            LoftSection::new(circle_at(2.0, 3.0), map),
+        ],
+        LoftBlend::new(&[0.0, 1.0]),
+    )));
+    assert!(developable(
+        &frustum,
+        Box2::new(Vec2::new(0.2, 0.0), Vec2::new(0.6, 1.0))
+    ));
+    let unit = SectionMap::Affine {
+        t_start: 0.0,
+        t_end: 1.0,
+    };
+    let saddle = Surface::Loft(Arc::new(LoftSurface::new(
+        vec![
+            LoftSection::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), unit),
+            LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y)), unit),
+        ],
+        LoftBlend::new(&[0.0, 1.0]),
+    )));
+    assert!(!developable(&saddle, Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))));
 }
 
 /// Checks that `image` with (scale, shift) is the image of `curve` under `development`, at points of [t0, t1].

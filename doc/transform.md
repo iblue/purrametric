@@ -115,6 +115,7 @@ A rigid motion is the special case s = 1 of every row; the tests check the image
 | Construction point | T(p) | the entry is replaced; name and place stay | a new point `Transform n · Copy(x)` after the existing ones |
 | Sketch, rigid motion (s = 1) | the frame becomes the image of the frame (`Frame::transformed`); the geometry in the frame stays, also the geometry derived from the model | the entry is replaced (`State::move_sketch`, as for the copy of a seed feature); the names of the sketch and of all its objects stay | D1 |
 | Sketch, scaling (s ≠ 1) | origin T(o), axes Q x, Q y, Q z; the geometry in the frame scaled by s about the origin of the frame | D2 | D1 |
+| Surface Sketch ([surface-sketch.md](surface-sketch.md)) | none: it lies on its Faces, which do not move with it, so a moved Surface Sketch would no longer lie on them | refused: `ParameterError::SketchOnFaces`, naming the sketch | refused, the same |
 
 The row of the scaled sketch follows from T(o + a · x + b · y) = T(o) + s · (a · Q x + b · Q y): the frame moves rigidly and the coordinates in it are multiplied by s. A plane and a point have no size, so a scaling only moves them. The frame of a plane is a function of the plane (the invariant of `PlaneEntry`), not a coordinate system of its own: a rotation about the normal of a plane leaves it as it is, and a sketch placed on the plane later takes its x axis by the rule of the planes.
 
@@ -136,6 +137,7 @@ The row of the scaled sketch follows from T(o + a · x + b · y) = T(o) + s · (
 | the same object selected several times | moved or copied once |
 | a sketch on a moved plane or face, a plane offset from a moved plane | stays (section 7) |
 | a sketch with `copy` | D1 |
+| a Surface Sketch, moved or copied | `ParameterError::SketchOnFaces`, naming the sketch (section 7) |
 | Scale with a sketch | D2 |
 | Along: the object gives no direction | `ParameterError::NoDirection` |
 | Rotate: the object gives no line (planar face, plane, nothing) | `ParameterError::NoAxisLine` |

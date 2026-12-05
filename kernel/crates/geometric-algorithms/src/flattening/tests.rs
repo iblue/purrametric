@@ -1293,10 +1293,10 @@ fn the_mesh_of_a_band_is_laid_onto_the_main_turn_cut_at_its_ends() {
     }
     let area = mesh_area(&laid.flat, &laid.triangles);
     assert!((area - 2.0 * TAU * 3.0).abs() < 1e-9, "{area}");
-    // The cuts run along both ends of the main turn, each over the height of the band, at u = 0.3 + π.
-    assert_eq!(laid.cuts.len(), 2, "one chain along each end");
+    // The ends of the main turn run along both sides of the window, each over the height of the band, at u = 0.3 + π.
+    assert_eq!(laid.ends.len(), 2, "one chain along each end");
     let mut lengths: [f64; 2] = [0.0, 0.0];
-    for chain in &laid.cuts {
+    for chain in &laid.ends {
         for w in chain.windows(2) {
             let (p, q) = (laid.flat[w[0] as usize], laid.flat[w[1] as usize]);
             let coordinate = flat.turns().coordinate(p);
@@ -1335,9 +1335,9 @@ fn a_mesh_whose_seam_lies_on_the_ends_of_the_main_turn_is_laid_as_it_is_given() 
     assert_eq!(laid.triangles, triangles);
     assert_eq!(laid.uvs, uvs);
     assert!(laid.turns.iter().all(|&k| k == 0));
-    assert_eq!(laid.cuts.len(), 2);
+    assert_eq!(laid.ends.len(), 2);
     assert!(
-        laid.cuts.iter().all(|chain| chain.len() == 2),
+        laid.ends.iter().all(|chain| chain.len() == 2),
         "one side of the grid along each end"
     );
     let area = mesh_area(&laid.flat, &laid.triangles);
@@ -1358,7 +1358,7 @@ fn a_patch_that_does_not_wind_is_laid_as_it_is() {
     let (uvs, triangles) = grid_mesh((0.0, 4.0), (0.0, 3.0), 3, 2);
     let laid = flat.laid_mesh(0, &uvs, &triangles);
     assert_eq!(laid.triangles, triangles);
-    assert!(laid.cuts.is_empty());
+    assert!(laid.ends.is_empty());
     // The outline is the rectangle, once around: 2 · (3 + 2) sides of the grid.
     assert_eq!(laid.outline.len(), 1);
     assert_eq!(laid.outline[0].len(), 11);
@@ -1968,13 +1968,11 @@ fn a_cap_of_a_sphere_over_its_pole_lies_flat_as_the_same_cap_away_from_the_poles
 /// linear resolution.
 const DOME_MERIDIAN_INTERVALS: usize = 32;
 
-#[test]
-fn a_nurbs_dome_turned_from_a_meridian_lies_flat_as_the_cap_of_the_sphere() {
-    // The cap of the sphere about its north pole as a NURBS of revolution: a cubic spline through its meridian from the
-    // pole, tangent to it at both ends, turned once about z. Its row at v = 0 is the pole, along which S_u is only the
-    // rounding of a sum that cancels; the dome winds around it and closes there, and lies flat as the cap of the
-    // sphere: the distances between the images of the same points agree. It lies within a tenth of the linear
-    // resolution of the sphere, at u the angle about z and v the angle from the pole on the nodes of the meridian.
+/// The cap of [`CAP_ANGLE`] about the north pole of the sphere as a NURBS of revolution: a cubic spline through its
+/// meridian from the pole, tangent to it at both ends, turned once about z. Its row at v = 0 is the pole, along which
+/// S_u is only the rounding of a sum that cancels; it lies within a tenth of the linear resolution of the sphere, at u
+/// the angle about z and v the angle from the pole on the nodes of the meridian. The patch winds around its pole.
+fn nurbs_dome() -> FlatPatch {
     let nodes: Vec<f64> = (0..=DOME_MERIDIAN_INTERVALS)
         .map(|k| CAP_ANGLE * k as f64 / DOME_MERIDIAN_INTERVALS as f64)
         .collect();
@@ -1997,14 +1995,46 @@ fn a_nurbs_dome_turned_from_a_meridian_lies_flat_as_the_cap_of_the_sphere() {
         surface.is_pole(Vec2::new(1.0, 0.0), LINEAR_RESOLUTION),
         "the row v = 0 is the pole"
     );
-    let cap = FlatPatch {
+    FlatPatch {
         surface,
         against: false,
         loops: vec![vec![lane(Vec2::new(0.0, CAP_ANGLE), Vec2::X, TAU, true, None)]],
         winds: Some(0),
-    };
+    }
+}
+
+/// The places of the tests of the NURBS dome, as (angle from the pole, angle about z): the pole, three points of the
+/// rim and one between.
+const DOME_PLACES: [(f64, f64); 5] = [
+    (0.0, 0.0),
+    (CAP_ANGLE, 0.0),
+    (CAP_ANGLE, 2.0),
+    (CAP_ANGLE, 4.0),
+    (CAP_ANGLE / 2.0, 1.0),
+];
+
+/// The distances between the images under `flat` of the places [`DOME_PLACES`], each at the parameters `at` gives it.
+fn dome_distances(flat: &Flattening, at: &dyn Fn(f64, f64) -> Vec2) -> Vec<f64> {
+    let images: Vec<Vec2> = DOME_PLACES
+        .iter()
+        .map(|&(from, around)| flat.point(0, at(from, around)))
+        .collect();
+    let mut found = Vec::new();
+    for (k, a) in images.iter().enumerate() {
+        for b in &images[k + 1..] {
+            found.push((*a - *b).length());
+        }
+    }
+    found
+}
+
+#[test]
+fn a_nurbs_dome_turned_from_a_meridian_lies_flat_as_the_cap_of_the_sphere() {
+    // The dome winds around its pole and closes there, and lies flat as the cap of the sphere: the distances between
+    // the images of the same points agree.
     let middle = Vec2::new(1.0, CAP_ANGLE / 2.0);
-    let flat = Flattening::new(vec![cap], Vec::new(), FlatOrigin { patch: 0, uv: middle }).expect("the dome lies flat");
+    let flat = Flattening::new(vec![nurbs_dome()], Vec::new(), FlatOrigin { patch: 0, uv: middle })
+        .expect("the dome lies flat");
     assert_eq!(
         flat.turns(),
         Turns::None,
@@ -2017,32 +2047,35 @@ fn a_nurbs_dome_turned_from_a_meridian_lies_flat_as_the_cap_of_the_sphere() {
             "at u = {u}"
         );
     }
-    // The pole, three points of the rim and one between, as (angle from the pole, angle about z).
-    let places = [
-        (0.0, 0.0),
-        (CAP_ANGLE, 0.0),
-        (CAP_ANGLE, 2.0),
-        (CAP_ANGLE, 4.0),
-        (CAP_ANGLE / 2.0, 1.0),
-    ];
-    let distances = |flat: &Flattening, at: &dyn Fn(f64, f64) -> Vec2| -> Vec<f64> {
-        let images: Vec<Vec2> = places
-            .iter()
-            .map(|&(from, around)| flat.point(0, at(from, around)))
-            .collect();
-        let mut found = Vec::new();
-        for (k, a) in images.iter().enumerate() {
-            for b in &images[k + 1..] {
-                found.push((*a - *b).length());
-            }
-        }
-        found
-    };
     let (sphere_cap, _) = cap_over_its_pole();
     assert_same_distances(
-        &distances(&sphere_cap, &|from, around| Vec2::new(around, FRAC_PI_2 - from)),
-        &distances(&flat, &|from, around| Vec2::new(around, from)),
+        &dome_distances(&sphere_cap, &|from, around| Vec2::new(around, FRAC_PI_2 - from)),
+        &dome_distances(&flat, &|from, around| Vec2::new(around, from)),
     );
+}
+
+#[test]
+fn a_nurbs_dome_laid_flat_from_its_pole_takes_x_along_its_meridian_and_lies_as_from_its_middle() {
+    // The origin at the pole of the NURBS of revolution, where S_u vanishes: it goes to (0, 0), and +x is the limit of
+    // S_u along the u of the origin, from the side of the Face, which on a dome closed by its pole is the direction of
+    // the meridian at that u leaving the pole. The flat is the one laid from the middle of the dome, moved.
+    const ORIGIN_U: f64 = 1.0;
+    // A step from the pole along the meridian, as an angle from the pole: its image leaves the origin along +x, turned
+    // by less than the step (the chord of the image turns from its tangent by about half the step times the curvature
+    // of the image over that of the meridian, which is below one).
+    const STEP: f64 = 1e-3;
+    let pole = Vec2::new(ORIGIN_U, 0.0);
+    let flat =
+        Flattening::new(vec![nurbs_dome()], Vec::new(), FlatOrigin { patch: 0, uv: pole }).expect("the dome lies flat");
+    assert!(flat.point(0, pole).coincides(Vec2::ZERO, LINEAR_RESOLUTION));
+    let step = flat.point(0, Vec2::new(ORIGIN_U, STEP));
+    let direction = step.normalized().expect("a step off the pole");
+    assert!(direction.angle(Vec2::X) < STEP, "{direction:?}");
+    let middle = Vec2::new(ORIGIN_U, CAP_ANGLE / 2.0);
+    let from_middle = Flattening::new(vec![nurbs_dome()], Vec::new(), FlatOrigin { patch: 0, uv: middle })
+        .expect("the dome lies flat");
+    let at = |from: f64, around: f64| Vec2::new(around, from);
+    assert_same_distances(&dome_distances(&from_middle, &at), &dome_distances(&flat, &at));
 }
 
 #[test]

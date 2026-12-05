@@ -11,8 +11,8 @@
 //!
 //! **Edges.** A lane of a Face that belongs to a join runs along an Edge between two Faces of the sketch. Both sides
 //! lie on each other on the main turn, so the Edge is drawn once, from the first side, laid onto the main turn as the
-//! Faces are ([`Flattening::laid_polyline`](pm_geometric_algorithms::Flattening::laid_polyline)). Where the main turn
-//! ends, the sides of the laid triangles along its ends are the cuts. A lane that joins nothing is the boundary of the
+//! Faces are ([`Flattening::laid_polyline`](pm_geometric_algorithms::Flattening::laid_polyline)). The sides of the laid
+//! triangles along the ends of the main turn are drawn as its ends. A lane that joins nothing is the boundary of the
 //! Faces, which the sketch draws as the curves of its boundary.
 //!
 //! **Stages.** Between the Faces and the flat the laid Faces are shown at a stage s from 0 (on the Faces) to 1 (in the
@@ -91,7 +91,7 @@ pub struct LaidFaces {
     /// The Edges between two Faces, each once, as polylines in the flat on the main turn.
     pub joins: Vec<Vec<Vec2>>,
     /// Where the main turn ends and the next begins, as polylines in the flat.
-    pub cuts: Vec<Vec<Vec2>>,
+    pub ends: Vec<Vec<Vec2>>,
 }
 
 impl SurfacePlacement {
@@ -138,7 +138,7 @@ impl SurfacePlacement {
                 sources,
                 triangles,
                 outline,
-                cuts,
+                ends,
             } = flattening.laid_mesh(f, &mesh.uvs, &mesh.triangles);
             let between =
                 |values: &[Vec3], (a, b, w): (u32, u32, f64)| values[a as usize] * (1.0 - w) + values[b as usize] * w;
@@ -151,8 +151,8 @@ impl SurfacePlacement {
                         .unwrap_or(mesh.normals[s.0 as usize])
                 })
                 .collect();
-            laid.cuts.extend(
-                cuts.iter()
+            laid.ends.extend(
+                ends.iter()
                     .map(|chain| chain.iter().map(|&c| flat[c as usize]).collect()),
             );
             let face = world.face(id);

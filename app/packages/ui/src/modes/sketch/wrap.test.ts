@@ -44,7 +44,7 @@ function cylinderFace(face: NameId, from: number, to: number, steps: number, mir
 
 /** The Faces laid flat. */
 function wrapping(...faces: Revived<LaidFaceView>[]): Wrapping {
-  return Wrapping.of({ faces, joins: [], cuts: [] });
+  return Wrapping.of({ faces, joins: [], ends: [] });
 }
 
 /** A half cylinder in 8 strips, one Face named 7. */

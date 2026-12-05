@@ -224,7 +224,7 @@ fn the_meshes_of_a_ring_lie_on_the_main_turn_once() {
             assert!(flat.turns().coordinate(middle).abs() < 0.5, "{f}: {middle:?}");
         }
         total += area(&laid);
-        cut += laid.cuts.len();
+        cut += laid.ends.len();
     }
     let (corners, triangles) = grid(2.0, 2.0 + TAU, 24);
     let expected = area(&whole.laid_mesh(0, &corners, &triangles));

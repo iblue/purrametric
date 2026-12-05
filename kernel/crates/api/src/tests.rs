@@ -10089,7 +10089,7 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
     let triangles = face["triangles"]["len"].as_u64().expect("a buffer");
     assert!(triangles > 0 && triangles % 3 == 0);
     // The main turn ends twice, along the height of the mantle; no Edge joins it to itself inside.
-    assert_eq!((laid.cuts.len(), laid.joins.len()), (2, 0));
+    assert_eq!((laid.ends.len(), laid.joins.len()), (2, 0));
     // The turns: the main one as it is, and beside it as far as the sketch reaches and one more on each side, each
     // labelled at its middle; a cylinder has no cut.
     let numbers: Vec<i32> = surface.turns.iter().map(|t| t.turn).collect();

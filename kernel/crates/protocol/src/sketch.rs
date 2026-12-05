@@ -1001,7 +1001,7 @@ pub struct LaidFacesView {
     /// flat.
     pub joins: Vec<F32Buffer>,
     /// Where the main turn ends and the next one begins, drawn dashed: `x, y` per point of the flat.
-    pub cuts: Vec<F32Buffer>,
+    pub ends: Vec<F32Buffer>,
 }
 
 /// A Face of a Surface Sketch laid into the flat on the main turn: its mesh, with the point in the flat and the point on

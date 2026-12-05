@@ -50,7 +50,7 @@ function cylinder(): Revived<LaidFaceView> {
   };
 }
 
-const WRAPPING = Wrapping.of({ faces: [cylinder()], joins: [], cuts: [] });
+const WRAPPING = Wrapping.of({ faces: [cylinder()], joins: [], ends: [] });
 
 /** The turn `k` of the band: the main turn moved k times once around. */
 function turn(k: number): Revived<TurnView> {

@@ -27,7 +27,7 @@ import type { Planar } from './planar';
  * at their places in the flat in the plane z = 0 of `frame`, facing along its z axis, in their looks; nothing else of
  * the model, which is hidden. A Face that `base` does not show (its body is hidden) is not shown either. The Faces keep
  * their names, bodies and features, so that they are emphasized and picked as the Faces they are; their edges are left
- * to the overlay of the sketch, which draws the boundary, the joins and the cuts.
+ * to the overlay of the sketch, which draws the boundary, the joins, the ends of the main turn and the cut.
  *
  * # Cost
  * O(corners + triangles) of the laid Faces: their points are carried into the world anew.
@@ -70,8 +70,8 @@ interface LaidMesh {
 /**
  * The view of the Faces of `base` that `laid` lays into the flat, with their triangles at the points and normals that
  * `meshOf` gives the Face at its place among them (none: not shown), and nothing else of the model; a Face that `base`
- * does not show is not shown either. The Faces keep their names, bodies, features and looks; their edges are left to the
- * overlay of the sketch.
+ * does not show is not shown either. The Faces keep their names, bodies, features and looks; their edges are left to
+ * the overlay of the sketch.
  *
  * # Cost
  * O(corners) for the bounds, and what `meshOf` costs.

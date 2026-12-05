@@ -319,7 +319,7 @@ function surfaceSketchOf(request: Request, strained: boolean): ScriptedAnswer {
       },
     ],
     joins: [],
-    cuts: [pack.f32([0, 0, 0, h]), pack.f32([w, 0, w, h])],
+    ends: [pack.f32([0, 0, 0, h]), pack.f32([w, 0, w, h])],
   };
   const turn = (k: number): TurnView => ({
     turn: k,

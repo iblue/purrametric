@@ -20,7 +20,7 @@ function laidInEnvelope(): Revived<LaidFacesView> {
       },
     ],
     joins: [new Float32Array(envelope, 160, 4)],
-    cuts: [new Float32Array(envelope, 176, 4)],
+    ends: [new Float32Array(envelope, 176, 4)],
   };
 }
 
@@ -80,6 +80,6 @@ describe('keptFlat', () => {
     expect(face?.flat.buffer).not.toBe(sent?.flat.buffer);
     expect(face?.sideNormals.buffer).not.toBe(sent?.sideNormals.buffer);
     expect(face?.outline[0]?.buffer).not.toBe(sent?.outline[0]?.buffer);
-    expect(kept?.cuts[0]?.buffer).not.toBe(laid.cuts[0]?.buffer);
+    expect(kept?.ends[0]?.buffer).not.toBe(laid.ends[0]?.buffer);
   });
 });

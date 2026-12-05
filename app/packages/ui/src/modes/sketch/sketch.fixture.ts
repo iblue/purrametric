@@ -134,7 +134,7 @@ export const LAID_SQUARE: Revived<LaidFacesView> = {
     },
   ],
   joins: [new Float32Array([5, -5, 5, 5])],
-  cuts: [new Float32Array([15, -5, 15, 5])],
+  ends: [new Float32Array([15, -5, 15, 5])],
 };
 
 /**

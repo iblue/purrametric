@@ -577,8 +577,8 @@ function drawFlatEdges(context: CanvasRenderingContext2D, laid: Revived<LaidFace
   for (const join of laid.joins) {
     stroke(context, flatPolyline(join, project), SKETCH_COLORS.flatEdge, FLAT_EDGE_WIDTH, false);
   }
-  for (const cut of laid.cuts) {
-    stroke(context, flatPolyline(cut, project), SKETCH_COLORS.flatEdge, FLAT_EDGE_WIDTH, true);
+  for (const end of laid.ends) {
+    stroke(context, flatPolyline(end, project), SKETCH_COLORS.flatEdge, FLAT_EDGE_WIDTH, true);
   }
 }
 

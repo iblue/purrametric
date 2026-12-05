@@ -35,7 +35,7 @@ use super::{Continued, Flattening, PatchMap, Window, turn_of_coordinate};
 /// A mesh of a patch laid into the flat on the main turn ([`Flattening::laid_mesh`]).
 ///
 /// Invariant: `uvs`, `flat`, `turns` and `sources` have one entry per corner; every index of `triangles`, `outline` and
-/// `cuts` is below their length; `triangles` has three per triangle, in the order of the corners of the triangle they
+/// `ends` is below their length; `triangles` has three per triangle, in the order of the corners of the triangle they
 /// come from, all on one turn; the corner c lies at R^turns[c] of Φ_f at uvs[c] as the parameters continue
 /// ([`Flattening::continued`]). Established by [`Flattening::laid_mesh`].
 #[derive(Clone, Debug, PartialEq)]
@@ -56,7 +56,7 @@ pub struct LaidMesh {
     /// The outline of the laid triangles (module doc): closed chains of corners, each ending at its first.
     pub outline: Vec<Vec<u32>>,
     /// Where the main turn ends: chains of corners along its ends.
-    pub cuts: Vec<Vec<u32>>,
+    pub ends: Vec<Vec<u32>>,
 }
 
 /// Where a corner of a clipped triangle comes from.
@@ -140,7 +140,7 @@ impl Flattening {
     /// // One triangle of the plane, which does not go around: laid as it is.
     /// let laid = flattening.laid_mesh(0, &[Vec2::ZERO, Vec2::new(4.0, 0.0), Vec2::new(4.0, 3.0)], &[0, 1, 2]);
     /// assert_eq!(laid.triangles, [0, 1, 2]);
-    /// assert!(laid.cuts.is_empty());
+    /// assert!(laid.ends.is_empty());
     /// ```
     pub fn laid_mesh(&self, f: usize, uvs: &[Vec2], triangles: &[u32]) -> LaidMesh {
         let continued: Vec<Continued> = uvs.iter().map(|&uv| self.continued(f, uv)).collect();
@@ -151,7 +151,7 @@ impl Flattening {
             sources: Vec::new(),
             triangles: Vec::with_capacity(triangles.len()),
             outline: Vec::new(),
-            cuts: Vec::new(),
+            ends: Vec::new(),
         };
         // The pieces of every triangle, each on its turn: their corners one after the other in `pieced`.
         let mut pieces: Vec<(i32, std::ops::Range<usize>)> = Vec::with_capacity(triangles.len() / 3);
@@ -211,7 +211,7 @@ impl Flattening {
             laid.turns.push(-n);
             laid.sources.push((i as u32, i as u32, 0.0));
         }
-        let mut cuts: Vec<[u32; 2]> = Vec::new();
+        let mut ends: Vec<[u32; 2]> = Vec::new();
         for (n, range) in pieces {
             let piece = &pieced[range];
             let corners: Vec<u32> = piece
@@ -239,12 +239,12 @@ impl Flattening {
             for k in 0..piece.len() {
                 let (a, b) = (&piece[k], &piece[(k + 1) % piece.len()]);
                 if a.end.is_some() && a.end == b.end {
-                    cuts.push([corners[k], corners[(k + 1) % piece.len()]]);
+                    ends.push([corners[k], corners[(k + 1) % piece.len()]]);
                 }
             }
         }
         laid.outline = chained(&outline_sides(&laid.triangles));
-        laid.cuts = chained(&cuts);
+        laid.ends = chained(&ends);
         laid
     }
 

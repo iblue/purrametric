@@ -1863,7 +1863,7 @@ fn surface_view(
             })
             .collect(),
         joins: laid.joins.iter().map(|j| writer.push_f32(&flat_xy(j))).collect(),
-        cuts: laid.cuts.iter().map(|c| writer.push_f32(&flat_xy(c))).collect(),
+        ends: laid.ends.iter().map(|c| writer.push_f32(&flat_xy(c))).collect(),
     });
     let drawn = content.union(&extent);
     // Rotations keep the distance from the centre, so every turn of what is drawn lies within this radius.

@@ -39,6 +39,6 @@ function copied(laid: Revived<LaidFacesView>): Revived<LaidFacesView> {
       changes: face.changes.slice(),
     })),
     joins: laid.joins.map((join) => join.slice()),
-    cuts: laid.cuts.map((cut) => cut.slice()),
+    ends: laid.ends.map((end) => end.slice()),
   };
 }

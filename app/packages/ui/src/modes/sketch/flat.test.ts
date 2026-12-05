@@ -100,7 +100,7 @@ const LAID: Revived<LaidFacesView> = {
     },
   ],
   joins: [],
-  cuts: [],
+  ends: [],
 };
 
 describe('flatView', () => {

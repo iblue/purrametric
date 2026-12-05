@@ -18,4 +18,4 @@ joins: Array<F32Buffer>,
 /**
  * Where the main turn ends and the next one begins, drawn dashed: `x, y` per point of the flat.
  */
-cuts: Array<F32Buffer>, };
+ends: Array<F32Buffer>, };
