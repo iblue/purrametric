@@ -11,6 +11,7 @@ use pm_numerics::{
     larger_exact, part_bounds, same_parameter,
 };
 
+use super::meridian;
 use super::region::PatchRegion;
 use super::strain::{Bent, Holonomy, Problem, Rigid, Side, StrainError, Tie, Winding, solve};
 use super::{
@@ -144,19 +145,24 @@ pub(super) fn lay_out(
     if !mixed.is_empty() {
         return Err(FlatteningError::DevelopmentsDoNotFit(mixed));
     }
-    // The patches that cannot be unrolled take the strain together.
+    // The patches that cannot be unrolled take the strain together: all patches then, as the patches are connected
+    // through their joins and none of those joins a developable one. On one torus their flat is in closed form,
+    // elsewhere solved.
     let mut largest_change: Option<LargestChange> = None;
     if developments.iter().any(Option::is_none) {
-        let (bent, largest) = bent(
-            patches,
-            joins,
-            regions,
-            &windows,
-            &developments,
-            &parameter_boxes,
-            origin,
-        )?;
-        for (f, development) in bent {
+        let (strained, largest) = match meridian::flats(patches, joins, regions) {
+            Some(flats) => flats?,
+            None => bent(
+                patches,
+                joins,
+                regions,
+                &windows,
+                &developments,
+                &parameter_boxes,
+                origin,
+            )?,
+        };
+        for (f, development) in strained {
             developments[f] = Some(development);
         }
         largest_change = Some(largest);

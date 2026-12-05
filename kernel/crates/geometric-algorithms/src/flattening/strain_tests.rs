@@ -77,7 +77,7 @@ fn on_a_developable_surface_the_least_strain_is_the_development() {
     for &(u, v) in &[(0.1, 0.3), (0.7, 1.9), (0.4, 1.0)] {
         let a = strained.map.point(Vec2::new(u, v));
         let b = strained.map.point(Vec2::new(0.0, 0.0));
-        let closed = Development::Cylinder { radius: 3.0 };
+        let closed = Development::cylinder(3.0);
         let expected = (closed.point(Vec2::new(u, v)) - closed.point(Vec2::ZERO)).length();
         assert!(
             ((a - b).length() - expected).abs() < 10.0 * LINEAR_RESOLUTION,

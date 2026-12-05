@@ -15,13 +15,15 @@ use super::equations_tests::problem;
 use super::*;
 
 /// The largest distance between the points of the start of the first bent patch of `problem` and those of its map in
-/// `state`, over the nodes of the grid of the start.
+/// `state`, over the nodes of the grid of the start on the patch: beyond it the surface does not shape the flat.
 fn miss_of(problem: &Problem<'_>, state: &State) -> f64 {
-    let start = &problem.bent[0].start;
+    let bent = &problem.bent[0];
+    let start = &bent.start;
     start
         .us()
         .iter()
         .flat_map(|&u| start.vs().iter().map(move |&v| Vec2::new(u, v)))
+        .filter(|&uv| bent.region.holds(uv))
         .map(|uv| (flat_derivatives(problem, state, 0, uv)[0] - start.point(uv)).length())
         .fold(0.0, f64::max)
 }
@@ -119,11 +121,13 @@ fn the_first_grid_of_a_flight_keeps_the_lines_its_turn_needs() {
     let mut lines = [start.us().to_vec(), start.vs().to_vec()];
     let whole = start_spline(bent, &[], &lines);
     let held = held_of(bent, Twist2::ZERO, &whole);
-    assert_eq!(
-        held.len(),
-        (start.us().len() - 1) * (start.vs().len() - 1),
-        "a place per cell"
-    );
+    let middles = |lines: &[f64]| -> Vec<f64> { lines.windows(2).map(|pair| (pair[0] + pair[1]) / 2.0).collect() };
+    let on_patch = middles(start.us())
+        .iter()
+        .flat_map(|&u| middles(start.vs()).into_iter().map(move |v| Vec2::new(u, v)))
+        .filter(|&uv| region.holds(uv))
+        .count();
+    assert_eq!(held.len(), on_patch, "a place per cell on the patch");
     assert!(holds_start(bent, Twist2::ZERO, &held, &whole), "the start holds itself");
     assert!(holds_start(bent, Twist2::ZERO, &held, &state.splines[0]));
     while lines[1].len() - 1 > DEVELOPMENT_START_CELLS {

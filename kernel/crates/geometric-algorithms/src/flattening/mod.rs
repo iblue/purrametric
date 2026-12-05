@@ -41,10 +41,11 @@
 //! **One-to-one.** The flat must not lie over itself within its reach ([`FlatteningError::Overlaps`]); [`proof`]
 //! proves it.
 //!
-//! **Curved patches.** A patch whose surface cannot be unrolled is laid flat by the map of least strain together with
-//! the other such patches it is joined to ([`strain`]). A join between such a patch and a developable one is refused
-//! ([`FlatteningError::DevelopmentsDoNotFit`] naming it): the developable patch keeps its lengths and the flat is C1
-//! across every join, which no map of least strain is beside a rigid side.
+//! **Curved patches.** A patch whose surface cannot be unrolled is laid flat together with the other such patches it is
+//! joined to: where they all lie on one torus, by the map of least strain that keeps its meridians, in closed form
+//! ([`meridian`]); otherwise by the map of least strain, solved ([`strain`]). A join between such a patch
+//! and a developable one is refused ([`FlatteningError::DevelopmentsDoNotFit`] naming it): the developable patch keeps
+//! its lengths and the flat is C1 across every join, which no map of least strain is beside a rigid side.
 
 mod bending;
 #[cfg(test)]
@@ -54,6 +55,9 @@ mod laid;
 mod layout;
 #[cfg(test)]
 mod main_turn_tests;
+mod meridian;
+#[cfg(test)]
+mod meridian_tests;
 mod metric;
 #[cfg(test)]
 mod metric_tests;
@@ -93,6 +97,7 @@ pub use metric::{FacesMetric, METRIC_FADE_SHARE};
 pub use pieces::{CUT_TOLERANCE, FlatCrossing, FlatPiece, PiecesError};
 pub use proof::{ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, PROBE_DEPTH, PROBE_OFFSET};
 use region::PatchRegion;
+pub use strain::STRAIN_ACCURACY_SHARE;
 
 /// A lane of the boundary of a patch: the curve in the parameter plane of its surface over the range of its edge, run
 /// from t0 to t1 or backwards, the patch on its left seen from the side the patch faces.
@@ -1033,7 +1038,7 @@ impl PatchMap {
 /// identity; the flat does not lie over itself within its reach. Established by [`Flattening::new`].
 ///
 /// # Cost
-/// Per patch its development (16 bytes or a grid), its placement and the polylines of its loops in the parameter plane;
+/// Per patch its development (a few dozen bytes or a grid), its placement and the polylines of its loops in the parameter plane;
 /// the curves of the boundary in the flat.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flattening {

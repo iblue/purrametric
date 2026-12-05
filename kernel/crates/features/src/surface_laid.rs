@@ -30,7 +30,9 @@
 //! imprint, laid into the flat as the Faces are, are cut by the triangles of the laid Faces of their patches
 //! ([`overlay`]), so that every corner of a region lies in a triangle of a laid Face, at its weights there. Its point
 //! in the flat, on the Faces and at every stage is the point of that triangle there: the region is drawn on the
-//! triangles the view shows, wherever it shows them.
+//! triangles the view shows, wherever it shows them. A Face of the imprint with the boundary of its Face before the
+//! imprint, which no curve cut, has the same mesh, so its pieces are the triangles of the laid Face, without a second
+//! mesh and overlay.
 //!
 //! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`](pm_geometric_algorithms::Flattening::laid_mesh),
 //! three normals per laid triangle, and per Edge of a join one polyline laid
@@ -41,9 +43,9 @@
 use std::cmp::Ordering;
 
 use pm_analysis::{AnalysisFaceRef, MeshQuality};
-use pm_geometric_algorithms::{LaidMesh, LargestChange, OverlayCorner, overlay};
-use pm_numerics::{Transform, Vec2, Vec3, compare_exact};
-use pm_topology::{FaceId, World};
+use pm_geometric_algorithms::{LaidMesh, LargestChange, Overlay, OverlayCorner, overlay};
+use pm_numerics::{Transform, Vec2, Vec3, compare_exact, equal_exact};
+use pm_topology::{Direction, EdgeId, FaceId, FaceRef, World};
 
 use crate::reference::Located;
 use crate::state::State;
@@ -370,9 +372,15 @@ impl SurfaceRegions {
                         continue;
                     };
                     let base = &laid.faces[place];
-                    let mesh = self.world().face(face).mesh(quality);
-                    let cover = flattening.laid_mesh(patch, &mesh.uvs, &mesh.triangles);
-                    let pieces = overlay(&base.flat, &base.triangles, &cover.flat, &cover.triangles);
+                    let pieces = if same_boundary(self.input().face(self.faces()[patch]), self.world().face(face)) {
+                        // The Face of the region is the Face as it was: its mesh is that of the laid Face, whose
+                        // triangles are the pieces.
+                        whole(&base.triangles)
+                    } else {
+                        let mesh = self.world().face(face).mesh(quality);
+                        let cover = flattening.laid_mesh(patch, &mesh.uvs, &mesh.triangles);
+                        overlay(&base.flat, &base.triangles, &cover.flat, &cover.triangles)
+                    };
                     let first = laid_region.corners.len() as u32;
                     laid_region
                         .corners
@@ -400,6 +408,43 @@ impl SurfaceRegions {
             &self.faces().iter().copied().map(Some).collect::<Vec<_>>(),
             quality,
         )
+    }
+}
+
+/// True if the Faces `a` and `b`, of one surface, have the same boundary: loops of the same lanes in their order, each
+/// along an Edge of the same ID over the same range. Their meshes are then the same.
+///
+/// # Cost
+/// O(lanes).
+fn same_boundary(a: FaceRef<'_>, b: FaceRef<'_>) -> bool {
+    let loops = |face: FaceRef<'_>| -> Vec<Vec<(EdgeId, Direction, f64, f64)>> {
+        face.loops()
+            .map(|lp| {
+                lp.lanes()
+                    .map(|lane| {
+                        let edge = lane.edge();
+                        (edge.id(), lane.direction(), edge.t0(), edge.t1())
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    equal_exact(
+        &loops(a),
+        &loops(b),
+        "lanes of one Face and of its copy: the imprint leaves the Edges it does not split as they are",
+    )
+}
+
+/// The overlay of the triangles `triangles` of a mesh with themselves: every triangle one piece, its corners the corners
+/// of the triangle.
+fn whole(triangles: &[u32]) -> Overlay {
+    let corners = (0..triangles.len() as u32 / 3).flat_map(|triangle| {
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|weights| OverlayCorner { triangle, weights })
+    });
+    Overlay {
+        corners: corners.collect(),
+        triangles: (0..triangles.len() as u32).collect(),
     }
 }
 

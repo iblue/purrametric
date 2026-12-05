@@ -4,8 +4,8 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
-use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{STRAIN_ACCURACY_SHARE, Turns};
 use pm_geometry::{Curve, CurveEval, Line, SurfaceEval};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
@@ -2040,12 +2040,13 @@ fn a_dome_lies_flat_over_its_pole_and_a_line_through_its_pole_halves_it() {
         .expect("a limit at the pole");
     assert!(frame.x().coincides(x, 1e-12), "{:?} against {x:?}", frame.x());
     // A short step along x in the flat goes along x on the dome: the chord turns from the tangent by half the step
-    // over the radius, and the map by as much again.
+    // over the radius, and the map by as much again; and the solved map is accurate to a share of its size, which its
+    // directions miss by about as much.
     let step = 1e-3;
     let (along, _) = placement.point(Vec2::new(step, 0.0)).expect("on the dome");
     let direction = (along - top).normalized().expect("a step");
     assert!(
-        direction.angle(frame.x()) < step / DOME_RADIUS,
+        direction.angle(frame.x()) < step / DOME_RADIUS + STRAIN_ACCURACY_SHARE,
         "{direction:?} against {:?}",
         frame.x()
     );

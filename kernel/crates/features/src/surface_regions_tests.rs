@@ -717,6 +717,52 @@ fn the_regions_laid_on_the_laid_faces_tile_them_and_lie_on_their_triangles() {
 }
 
 #[test]
+fn a_region_of_a_face_no_curve_cuts_is_the_laid_face_triangle_by_triangle_as_the_overlay_finds_it() {
+    // The mantle without a curve: one region, the whole Face, whose pieces are the triangles of the laid Face. The
+    // general way, the overlay of the laid Face with the mesh of the region's Face laid alike, covers the same area on
+    // the same triangles.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &[]).expect("flat");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let (placement, regions) = (
+        entry.faces().expect("on Faces"),
+        entry.regions_on_faces().expect("on Faces"),
+    );
+    let laid = regions.laid_faces(placement, laid_quality());
+    let [region] = &regions.laid(placement, &laid, laid_quality())[..] else {
+        panic!("one region")
+    };
+    let [face] = &laid.faces[..] else { panic!("one Face") };
+    assert_eq!(region.triangles.len(), face.triangles.len());
+    for (k, &(place, corner)) in region.corners.iter().enumerate() {
+        assert_eq!(place, 0);
+        let [a, b, c] = corner.weights;
+        let at = corner.triangle as usize * 3;
+        let vertex = face.triangles[at + k % 3] as usize;
+        assert_eq!(k / 3, corner.triangle as usize);
+        let interpolated = face.flat[face.triangles[at] as usize] * a
+            + face.flat[face.triangles[at + 1] as usize] * b
+            + face.flat[face.triangles[at + 2] as usize] * c;
+        assert_eq!(interpolated, face.flat[vertex]);
+    }
+    let [(of_region, patch)] = regions.regions()[0].faces[..] else {
+        panic!("one Face of the region")
+    };
+    let mesh = pm_analysis::AnalysisFaceRef::mesh(regions.world().face(of_region), laid_quality());
+    let cover = placement.flattening().laid_mesh(patch, &mesh.uvs, &mesh.triangles);
+    let general = pm_geometric_algorithms::overlay(&face.flat, &face.triangles, &cover.flat, &cover.triangles);
+    let general_area = flat_area(&general.interpolated(&face.flat, &face.triangles), &general.triangles);
+    let area = flat_area(&region.flat(&laid), &region.triangles);
+    assert!(
+        (area - general_area).abs() < 1e-9 * area,
+        "{area} against {general_area}"
+    );
+}
+
+#[test]
 fn a_face_the_laid_faces_leave_out_is_left_out_of_the_regions_on_it() {
     // A rectangle across the join of two Faces of the wall of a slot, laid on the Faces without the first.
     let (mut part, at, wall) = slot();

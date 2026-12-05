@@ -36,9 +36,9 @@
 //!    not pass through ([`RegionNear::crosses`]) takes the Gauss–Legendre rule of [`STRAIN_RULE_POINTS`] points per
 //!    direction, on the patch or beyond it as the patch covers it ([`RegionNear::covers`]); one it passes through is
 //!    halved, and its parts the boundary does not pass through take the rule of [`PART_RULE_POINTS`], down to the
-//!    lattice of the finest spans: each span of the first grid halved until it is no wider than the extent of the patch
-//!    in its direction over [`STRAIN_FINEST_CELLS`] ([`Levels`]). Such a smallest part counts by the piece of the patch
-//!    in it, at its centroid with its area ([`RegionNear::clipped`]), and by the rest beyond. Each span, and each part
+//!    lattice of the quadrature: each span of the first grid halved until it is no wider than the extent of the patch
+//!    in its direction over [`STRAIN_QUADRATURE_CELLS`] ([`Levels`]). Such a smallest part counts by the piece of the
+//!    patch in it, at its centroid with its area ([`RegionNear::clipped`]), and by the rest beyond. Each span, and each part
 //!    of it the boundary passes through, is told by the region near it ([`PatchRegion::near`]), the boundary near its
 //!    column narrowed to it, so that the boundary far from a part costs it nothing. These parts lie on one lattice at
 //!    every grid, so every grid minimizes the same E, until the spans come near the lattice: a span is cut into at
@@ -83,21 +83,23 @@
 //!    the twist of the start once around, which makes Ψ periodic. Its first grid is the grid of its start with every
 //!    other line of a direction left out, in u and in v in turns, while the direction has more than
 //!    [`DEVELOPMENT_START_CELLS`] cells and the spline without them holds the start: at the middle of every cell of the
-//!    start, the strain between its map and that of the spline on all the lines, the length of the difference of their
-//!    derivatives in an orthonormal frame of the tangent plane, is at most [`START_STRAIN`]. So the first grid is as
+//!    start on the patch, the strain between its map and that of the spline on all the lines, the length of the
+//!    difference of their derivatives in an orthonormal frame of the tangent plane, is at most [`START_STRAIN`] (beyond
+//!    the patch the surface does not shape the flat). So the first grid is as
 //!    coarse as the start allows, and the solve finds the least on few unknowns before it refines it; and a start that
 //!    turns in the flat, as that of a strip that curls, keeps the lines its turn needs: a spline on fewer would cut the
 //!    turn short and start the solve compressed, far from the least. The spans are halved, which keeps the map, and
 //!    solved again: first every span, then at every node on the patch where the map (R^s ∘ Ψ where it winds, as solved)
-//!    changed by more than [`LINEAR_RESOLUTION`], after the motion of the plane that brings the new flat best onto the
-//!    old (E does not see it, and the gauge fixes it by control points, which change with the grid; the rigid
-//!    components count by the corners of their extents), the two spans about it in the direction the map resolves worse
+//!    changed by more than their **accuracy**, [`STRAIN_ACCURACY_SHARE`] of the size of the flat and at least
+//!    [`LINEAR_RESOLUTION`], after the motion of the plane that brings the new flat best onto the old (E does not see
+//!    it, and the gauge fixes it by control points, which change with the grid; the rigid components count by the
+//!    corners of their extents), the two spans about it in the direction the map resolves worse
 //!    there ([`SplineMap::refined_lines`]): where its third derivative jumps more across the knot line, times the cube
 //!    of the span, the bound of what a cubic leaves of the fourth derivative; along a period the spans about the end of
 //!    the window are its last and its first. This goes on until the maps change by less at every node on their patches;
 //!    a span is halved no finer than the extent of its patch over [`STRAIN_FINEST_CELLS`] ([`Levels`]). The flat takes
 //!    a map that winds on the knot lines of Ψ with its spans along the period halved until its Hermite cells follow the
-//!    turn ([`flat_maps`]).
+//!    turn within a tenth of the accuracy ([`flat_maps`]).
 //! 5. **Folds.** On every cell of a bent patch that meets it, det J is a polynomial of degree 5 in u and in v. Its
 //!    Bernstein coefficients prove it positive; where they do not, the cell is halved, down to [`FOLD_HALVINGS`] times,
 //!    and a part whose corner has det J ≤ 0 on the patch folds the flat there. The map of every grid is proven so
@@ -137,15 +139,23 @@ pub const STRAIN_RULE_POINTS: usize = 4;
 pub const PART_RULE_POINTS: usize = 2;
 
 /// The finest spans of a map of least strain, per direction the extent of its patch over this many (module doc): the
-/// refinement halves a span no further than to that width or the first below it, and the quadrature follows the
-/// boundary of the patch down to parts that wide, one lattice at every grid, which takes the patch to within that
-/// share of its extent. About a thousandth of the patch: a map that still changes by more than the accuracy at spans
-/// that fine does not converge by refinement. A power of two, so that a first grid of equal cells in a power of two
-/// reaches it exactly. Depends on nothing else.
+/// refinement halves a span no further than to that width or the first below it. About a thousandth of the patch: a
+/// map that still changes by more than the accuracy at spans that fine does not converge by refinement. A power of
+/// two, so that a first grid of equal cells in a power of two reaches it exactly. Depends on nothing else.
 pub const STRAIN_FINEST_CELLS: u32 = 1024;
 
+/// The parts down to which the quadrature follows the boundary of a patch, per direction the extent of the patch over
+/// this many (module doc), one lattice at every grid. The rule of a part the boundary passes through takes its area
+/// and centroid exactly, so its error is of the second order in its width: about (1/128)², 6·10⁻⁵ of the patch, well
+/// below [`STRAIN_ACCURACY_SHARE`], the accuracy it integrates for. A power of two that divides
+/// [`STRAIN_FINEST_CELLS`]. Depends on [`STRAIN_ACCURACY_SHARE`].
+pub const STRAIN_QUADRATURE_CELLS: u32 = 128;
+
+/// The halvings from the lattice of the quadrature to that of the finest spans.
+const QUADRATURE_COARSER: u32 = (STRAIN_FINEST_CELLS / STRAIN_QUADRATURE_CELLS).ilog2();
+
 /// The halvings of a span crossed by the boundary at least, also where its spans have reached the lattice of
-/// [`STRAIN_FINEST_CELLS`]: into 4 by 4 parts, whose rules give the piece of the patch in the span as many points as a
+/// [`STRAIN_QUADRATURE_CELLS`]: into 4 by 4 parts, whose rules give the piece of the patch in the span as many points as a
 /// whole span has, so that they determine its control points. Depends on nothing else.
 pub const SPAN_HALVINGS: u32 = 2;
 
@@ -302,6 +312,23 @@ pub(super) struct Problem<'a> {
     /// The size of the flat at the start, the diagonal of the box of its pieces: the lever of an angle at a tie, which
     /// turns everything beyond it.
     pub(super) size: f64,
+}
+
+/// The accuracy of a map of least strain, as a share of the size of the flat: a thousandth, about a pixel of a view that
+/// shows the whole flat. The accuracy decides only the shape of the flat: lengths are measured on the patches and
+/// images of curves lie on their surfaces whatever the map. Depends on the width of a view in pixels.
+pub const STRAIN_ACCURACY_SHARE: f64 = 1e-3;
+
+impl Problem<'_> {
+    /// The accuracy of the maps of least strain: [`STRAIN_ACCURACY_SHARE`] of the size of the flat, at least the linear
+    /// resolution.
+    fn accuracy(&self) -> f64 {
+        larger_exact(
+            self.size * STRAIN_ACCURACY_SHARE,
+            LINEAR_RESOLUTION,
+            "an accuracy, at least the linear resolution",
+        )
+    }
 }
 
 /// The solution of a [`Problem`].
@@ -733,7 +760,7 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
         }
         for (k, &(p, a, b)) in nodes.iter().enumerate() {
             let moved = (onto.apply(after[k]) - before[k]).length();
-            if compare_with(moved, LINEAR_RESOLUTION) == Comparison::Greater {
+            if compare_with(moved, problem.accuracy()) == Comparison::Greater {
                 converged = false;
                 mark(&finer.splines[p], a, b, &mut marked[p]);
             }
@@ -978,8 +1005,10 @@ struct Held {
 }
 
 /// The places at which a first grid of `bent` is held against `whole`, the spline through its start on all the lines
-/// of its grid ([`holds_start`]): the middles of the cells of the grid of the start at which the surface is regular,
-/// with the derivatives of the map of `whole` there, R the exp of `turn` ([`flat_of`]). The middle of a cell lies
+/// of its grid ([`holds_start`]): the middles of the cells of the grid of the start that lie on the patch and at which
+/// the surface is regular, with the derivatives of the map of `whole` there, R the exp of `turn` ([`flat_of`]). Beyond
+/// the patch the surface does not shape the flat, also where it is no surface of the Face but its extrapolation, which
+/// must not hold the grid fine. The middle of a cell lies
 /// between the lines of every grid tried, where the derivatives of the splines through them differ, and never on a
 /// pole line, where the surface has no frame.
 ///
@@ -990,6 +1019,7 @@ fn held_of(bent: &Bent<'_>, turn: Twist2, whole: &SplineMap) -> Vec<Held> {
     let (us, vs) = (middles(bent.start.us()), middles(bent.start.vs()));
     us.iter()
         .flat_map(|&u| vs.iter().map(move |&v| Vec2::new(u, v)))
+        .filter(|&uv| bent.region.holds(uv))
         .filter_map(|uv| {
             let (linv, _) = frame_at(bent.surface, uv)?;
             let [_, by_u, by_v, _] = flat_of(bent, whole, turn, uv);
@@ -1049,7 +1079,7 @@ fn flat_of(bent: &Bent<'_>, spline: &SplineMap, turn: Twist2, uv: Vec2) -> [Vec2
 /// ([`flat_derivatives`] at their nodes). A patch that does not wind is its spline on its knot lines, which it is
 /// exactly. One that winds is R^s ∘ Ψ with its period and R in its plane once around, on the knot lines of Ψ with its
 /// spans along the period halved until the Hermite map leaves the turn at the middle of every cell within a tenth of
-/// [`LINEAR_RESOLUTION`]: on a halved span Ψ stays one bicubic, and what a cubic leaves of a turn by the angle φ over a
+/// the accuracy of the maps ([`Problem::accuracy`]): on a halved span Ψ stays one bicubic, and what a cubic leaves of a turn by the angle φ over a
 /// cell of the radius ρ falls as φ⁴ ρ.
 fn flat_maps(problem: &Problem<'_>, state: &State) -> Vec<GridMap> {
     (0..problem.bent.len())
@@ -1079,7 +1109,7 @@ fn flat_maps(problem: &Problem<'_>, state: &State) -> Vec<GridMap> {
                         );
                         let hermite = (a[0] + b[0]) * 0.5 + (a[derivative] - b[derivative]) * (h / 8.0);
                         let exact = flat_derivatives(problem, state, p, at(middle, c))[0];
-                        compare_with((hermite - exact).length(), LINEAR_RESOLUTION / TENTH) == Comparison::Greater
+                        compare_with((hermite - exact).length(), problem.accuracy() / TENTH) == Comparison::Greater
                     });
                     if leaves {
                         finer.push(middle);
@@ -1202,7 +1232,7 @@ fn rule(points: usize) -> Vec<(f64, f64)> {
 }
 
 /// The points of the quadrature of the knot spans of `spline`, the map of bent patch `p`, over its region (module doc),
-/// a span crossed by the boundary halved in each direction down to the lattice of [`STRAIN_FINEST_CELLS`], at least
+/// a span crossed by the boundary halved in each direction down to the lattice of [`STRAIN_QUADRATURE_CELLS`], at least
 /// [`SPAN_HALVINGS`] times; `levels` the halvings still allowed to its columns and rows ([`Levels`]).
 /// Appended to `found`, span by span.
 ///
@@ -1242,7 +1272,7 @@ fn samples(
             let mut parts: Vec<(Box2, u32, u32, bool, Rc<RegionNear>)> = Vec::new();
             {
                 let span = Box2::new(Vec2::new(us[i], vs[j]), Vec2::new(us[i + 1], vs[j + 1]));
-                let halvings = |left: u32| left.max(SPAN_HALVINGS);
+                let halvings = |left: u32| left.saturating_sub(QUADRATURE_COARSER).max(SPAN_HALVINGS);
                 let near = Rc::new(near_columns[i].near(&span));
                 parts.push((span, halvings(levels.columns[i]), halvings(levels.rows[j]), true, near));
                 while let Some((part, in_u, in_v, whole, near)) = parts.pop() {

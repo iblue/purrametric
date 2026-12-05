@@ -16,10 +16,19 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{PCurveEval, SurfaceEval};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, compare_exact, smaller_exact};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, compare_exact, gauss_legendre, smaller_exact};
 
 use super::FlatPatch;
 use crate::GeometricAlgorithmsPCurve;
+
+/// The longest part in v of a segment of a region's polyline, and of a side that closes a winding loop, that
+/// [`PatchRegion::integral_across`] integrates by one rule: a sixteenth of a half turn, small against the angles over
+/// which the functions integrated over a surface of revolution change. Depends on nothing else.
+const INTEGRAL_STEP: f64 = std::f64::consts::PI / 16.0;
+
+/// The Gauss points per part of [`PatchRegion::integral_across`]: a rule exact for polynomials of degree 7, so that a
+/// part of the width of [`INTEGRAL_STEP`] is integrated within the rounding. Depends on nothing else.
+const INTEGRAL_POINTS: usize = 4;
 
 /// The region of a patch in its parameter plane.
 ///
@@ -152,6 +161,55 @@ impl PatchRegion {
     /// The polylines of the loops, in the parameters of the patch.
     pub(super) fn loops(&self) -> &[Vec<Vec2>] {
         &self.loops
+    }
+
+    /// ∫∫ f(v) du dv over the region, for N functions `f` of v alone at once, by Green's theorem: the line integral
+    /// ∮ (u − u_c) f(v) dv over the loops, u_c any constant, each segment of their polylines split into parts no longer
+    /// in v than [`INTEGRAL_STEP`] with [`INTEGRAL_POINTS`] Gauss points. A loop that winds along u does not close: it
+    /// is closed through a line of constant v, over which dv = 0, by two sides at its ends, which together add (u_end −
+    /// u_start) ∫ f dv from its end to that line. Loops that wind along v need no such sides where f repeats with the
+    /// period, as the sides of two loops cancel.
+    ///
+    /// # Preconditions
+    /// For a region whose loops wind along v, f has the period of the surface in v.
+    ///
+    /// # Cost
+    /// O(points of the polylines) evaluations of `f`.
+    pub(super) fn integral_across<const N: usize>(&self, f: impl Fn(f64) -> [f64; N]) -> [f64; N] {
+        let (nodes, weights) = gauss_legendre(INTEGRAL_POINTS);
+        let center = self.bounds.center();
+        let mut total = [0.0; N];
+        // The parts of the straight line from `a` to `b`, with du the factor of f there.
+        let mut line = |a: f64, b: f64, du: &dyn Fn(f64) -> f64| {
+            let parts = ((b - a).abs() / INTEGRAL_STEP).ceil();
+            let step = (b - a) / parts;
+            for part in 0..parts as usize {
+                let from = a + step * part as f64;
+                for (x, w) in nodes.iter().zip(&weights) {
+                    let v = from + step * (x + 1.0) / 2.0;
+                    let factor = du(v) * w * step / 2.0;
+                    for (sum, value) in total.iter_mut().zip(f(v)) {
+                        *sum += factor * value;
+                    }
+                }
+            }
+        };
+        let along_u = matches!(self.periods, (Some(_), _));
+        for polyline in &self.loops {
+            for pair in polyline.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                // u along the segment as a function of v; a segment at one v adds nothing.
+                let rate = (b.x - a.x) / (b.y - a.y);
+                if rate.is_finite() {
+                    line(a.y, b.y, &|v| a.x + rate * (v - a.y) - center.x);
+                }
+            }
+            if along_u {
+                let (first, last) = (polyline[0], polyline[polyline.len() - 1]);
+                line(last.y, center.y, &|_| last.x - first.x);
+            }
+        }
+        total.map(|sum| sum * f64::from(self.inside))
     }
 
     /// True if `uv` lies on the patch, for a patch that winds in any period copy of it: the signed count of the

@@ -88,7 +88,8 @@
         "NewtonSolves": 8,
         "NewtonSteps": 2,
         "Projections": 59,
-        "SurfaceEvaluations": 85
+        "RootSteps": 6,
+        "SurfaceEvaluations": 91
       }
     },
     {
@@ -114,27 +115,27 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 3060,
+        "CurveEvaluations": 3048,
         "Fits": 6,
         "NewtonSolves": 204,
         "NewtonSteps": 264,
         "Projections": 36,
-        "SurfaceEvaluations": 6744
+        "SurfaceEvaluations": 6736
       }
     },
     {
       "feature": "SurfaceSketch 2",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 30157,
-        "Fits": 12,
+        "CurveEvaluations": 16197,
+        "Fits": 6,
         "LeafCopies": 2,
-        "NewtonSolves": 2139,
-        "NewtonSteps": 261,
-        "Projections": 2938,
-        "QuadratureIntervals": 12,
-        "RootSteps": 64,
-        "SurfaceEvaluations": 91064
+        "NewtonSolves": 1579,
+        "NewtonSteps": 181,
+        "Projections": 2060,
+        "QuadratureIntervals": 18,
+        "RootSteps": 32,
+        "SurfaceEvaluations": 35564
       }
     }
   ]

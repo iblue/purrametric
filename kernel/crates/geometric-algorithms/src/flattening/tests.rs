@@ -7,6 +7,7 @@ use pm_geometry::{
 };
 use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter, sin_cos};
 
+use super::strain::STRAIN_ACCURACY_SHARE;
 use super::*;
 
 /// A lane over [0, `length`] of the line from `from` in the direction `direction` (unit), run forward or backwards.
@@ -2008,12 +2009,17 @@ fn flat_distances(flat: &Flattening, surface: &Surface, points: &[Vec3], near: V
     distances
 }
 
-/// The distances `special` and `general` of two flats of one patch compared: each map is refined until it changes by
-/// less than [`LINEAR_RESOLUTION`] over the patch, so a distance between two of its points is within twice that, and
-/// two of them within four times.
-fn assert_same_distances(special: &[f64], general: &[f64]) {
+/// How far a distance measured on one solved flat of a patch may differ from that on another of the same patch: each map
+/// is refined until it changes by less than its accuracy, [`STRAIN_ACCURACY_SHARE`] of the size of the flat, so a
+/// distance between two of its points is within twice that, and two of them within four times.
+fn same_within(flat: &Flattening) -> f64 {
+    4.0 * (STRAIN_ACCURACY_SHARE * flat.extent().diagonal()).max(LINEAR_RESOLUTION)
+}
+
+/// The distances `special` and `general` of two flats of one patch compared within `tolerance` ([`same_within`]).
+fn assert_same_distances(special: &[f64], general: &[f64], tolerance: f64) {
     for (k, (a, b)) in special.iter().zip(general).enumerate() {
-        assert!((a - b).abs() < 4.0 * LINEAR_RESOLUTION, "distance {k}: {a} against {b}");
+        assert!((a - b).abs() < tolerance, "distance {k}: {a} against {b}");
     }
 }
 
@@ -2115,7 +2121,11 @@ fn a_cap_of_a_sphere_over_its_pole_lies_flat_as_the_same_cap_away_from_the_poles
             FlatOrigin { patch: 0, uv: center },
         )
         .expect("the cap lies flat away from the poles");
-        assert_same_distances(&expected, &flat_distances(&general, &away, &points, center));
+        assert_same_distances(
+            &expected,
+            &flat_distances(&general, &away, &points, center),
+            same_within(&flat),
+        );
     }
 }
 
@@ -2207,6 +2217,7 @@ fn a_nurbs_dome_turned_from_a_meridian_lies_flat_as_the_cap_of_the_sphere() {
     assert_same_distances(
         &dome_distances(&sphere_cap, &|from, around| Vec2::new(around, FRAC_PI_2 - from)),
         &dome_distances(&flat, &|from, around| Vec2::new(around, from)),
+        same_within(&flat),
     );
 }
 
@@ -2231,7 +2242,11 @@ fn a_nurbs_dome_laid_flat_from_its_pole_takes_x_along_its_meridian_and_lies_as_f
     let from_middle = Flattening::new(vec![nurbs_dome()], Vec::new(), FlatOrigin { patch: 0, uv: middle })
         .expect("the dome lies flat");
     let at = |from: f64, around: f64| Vec2::new(around, from);
-    assert_same_distances(&dome_distances(&from_middle, &at), &dome_distances(&flat, &at));
+    assert_same_distances(
+        &dome_distances(&from_middle, &at),
+        &dome_distances(&flat, &at),
+        same_within(&flat),
+    );
 }
 
 #[test]
@@ -2276,6 +2291,7 @@ fn a_hemisphere_below_its_equator_lies_flat_as_the_one_above_mirrored() {
     assert_same_distances(
         &flat_distances(&flats[1], &surface, &points(-1.0), Vec2::new(1.0, -0.7)),
         &flat_distances(&flats[0], &surface, &points(1.0), Vec2::new(1.0, 0.7)),
+        same_within(&flats[0]),
     );
 }
 
@@ -2339,7 +2355,11 @@ fn a_quarter_cap_with_a_corner_on_the_pole_lies_flat_as_the_same_quarter_away_fr
         }
         let flat = Flattening::new(vec![quarter], Vec::new(), FlatOrigin { patch: 0, uv: middle })
             .expect("the quarter lies flat over the pole");
-        assert_same_distances(&flat_distances(&flat, &over, &points, middle), &expected);
+        assert_same_distances(
+            &flat_distances(&flat, &over, &points, middle),
+            &expected,
+            same_within(&flat),
+        );
     }
 }
 
@@ -2513,7 +2533,11 @@ fn a_nurbs_triangle_whose_side_is_one_point_lies_flat_as_the_same_triangle_witho
                 .coincides(pole, LINEAR_RESOLUTION),
             "swapped: {swapped}"
         );
-        assert_same_distances(&distances(&special, &|p| at(on_pointed(p))), &expected);
+        assert_same_distances(
+            &distances(&special, &|p| at(on_pointed(p))),
+            &expected,
+            same_within(&special),
+        );
     }
 }
 
@@ -2593,12 +2617,13 @@ fn a_band_of_a_sphere_in_two_halves_goes_around_as_the_band_in_one_piece() {
         one.turns().motion().expect("around"),
         two.turns().motion().expect("around"),
     );
+    let within = same_within(&one);
     assert!(
-        (r1.shift().length() - r2.shift().length()).abs() < 4.0 * LINEAR_RESOLUTION,
+        (r1.shift().length() - r2.shift().length()).abs() < within,
         "{r1:?} {r2:?}"
     );
     assert!(
-        (r1.angle() - r2.angle()).abs() < LINEAR_RESOLUTION / r1.shift().length(),
+        (r1.angle() - r2.angle()).abs() < within / r1.shift().length(),
         "{r1:?} {r2:?}"
     );
     let largest = |f: &Flattening| f.largest_change().expect("strained").length;
@@ -2627,7 +2652,7 @@ fn a_band_of_a_sphere_in_two_halves_goes_around_as_the_band_in_one_piece() {
     for i in 0..a.len() {
         for j in i + 1..a.len() {
             let (da, db) = ((a[i] - a[j]).length(), (b[i] - b[j]).length());
-            assert!((da - db).abs() < 4.0 * LINEAR_RESOLUTION, "{i} {j}: {da} against {db}");
+            assert!((da - db).abs() < within, "{i} {j}: {da} against {db}");
         }
     }
 }

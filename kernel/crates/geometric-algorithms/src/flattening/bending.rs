@@ -32,7 +32,7 @@
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 
-use pm_geometry::{Development, PCurveEval, SurfaceEval};
+use pm_geometry::{Development, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{Mat3, Transform, Vec2, Vec3, compare_exact, sin_cos, sinc, sqrt};
 
 use super::Flattening;
@@ -107,18 +107,30 @@ pub struct BentFlat<'b, 'a> {
 }
 
 impl Flattening {
-    /// The bending of the patches from their surfaces into the flat (module doc); none if a patch has a computed
-    /// development or a map of least strain, which have no family in closed form.
+    /// The bending of the patches from their surfaces into the flat (module doc); none if a patch is not developed in
+    /// closed form: one with a computed development or a map of least strain, and one on a torus, whose map changes
+    /// lengths, has no family of shapes that keeps them.
     ///
     /// # Cost
     /// O(patches + joins), one evaluation of the surface per patch.
     pub fn bending(&self) -> Option<Bending<'_>> {
         let families = (0..self.patches.len())
-            .map(|f| match self.maps[f].development {
-                Development::Plane => Some(Family::Plane),
-                Development::Cylinder { radius } => Some(Family::Cylinder { radius }),
-                Development::Cone { radius, sin_half_angle } => Some(Family::Cone { radius, sin_half_angle }),
-                Development::Computed(_) | Development::Strained(_) => None,
+            .map(|f| match (&self.maps[f].development, &self.patches[f].surface) {
+                (Development::Plane, _) => Some(Family::Plane),
+                (Development::Strip { .. }, Surface::Cylinder(cylinder)) => Some(Family::Cylinder {
+                    radius: cylinder.radius(),
+                }),
+                (Development::Sector { .. }, Surface::Cone(cone)) => Some(Family::Cone {
+                    radius: cone.radius(),
+                    sin_half_angle: sin_cos(cone.half_angle()).0,
+                }),
+                (
+                    Development::Strip { .. }
+                    | Development::Sector { .. }
+                    | Development::Computed(_)
+                    | Development::Strained(_),
+                    _,
+                ) => None,
             })
             .collect::<Option<Vec<Family>>>()?;
         let origin = self.origin;

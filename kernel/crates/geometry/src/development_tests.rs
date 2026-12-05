@@ -265,7 +265,10 @@ fn the_parameters_on_a_cone_are_those_nearest_the_given_ones() {
     // A point of the development of a cone lies at the angles that differ by a full turn of the plane: 2π / sin α in
     // u. The one nearest the given parameters is taken.
     let d = Development::of(&cone(), Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)), |_| true).expect("a cone");
-    let Development::Cone { sin_half_angle, .. } = d else {
+    let Development::Sector {
+        rate: sin_half_angle, ..
+    } = d
+    else {
         panic!("a cone develops in closed form");
     };
     let uv = Vec2::new(0.5, 1.0);
@@ -334,7 +337,7 @@ fn an_extrusion_unrolls_with_its_true_lengths() {
         Vec3::Z,
     )));
     let along = Development::of(&straight, region, |_| true).expect("a cylinder");
-    let cylinder = Development::Cylinder { radius: 2.0 };
+    let cylinder = Development::cylinder(2.0);
     agree_up_to_a_motion(&cylinder, &along, region);
 }
 
@@ -566,7 +569,7 @@ fn is_developed(development: &Development, curve: &PCurve, image: &(PCurve, f64,
 fn the_image_of_a_curve_is_exact_where_a_kind_represents_it() {
     let line = |o: Vec2, d: Vec2| PCurve::Line2(Line2::new(o, d));
     let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(0.5, 1.0), Vec2::X, Vec2::Y), 0.3));
-    let cylinder = Development::Cylinder { radius: 2.0 };
+    let cylinder = Development::cylinder(2.0);
     for curve in [
         line(Vec2::ZERO, Vec2::new(1.0, 0.0)),
         line(Vec2::new(0.2, 0.1), Vec2::new(0.4, 1.0)),
@@ -583,10 +586,7 @@ fn the_image_of_a_curve_is_exact_where_a_kind_represents_it() {
     assert!(matches!(plane.image(&circle).expect("an image").0, PCurve::Circle2(_)));
     // On a cone: a generator to a line through the apex, a parallel to an arc about it, either way round; an oblique
     // line has no exact image.
-    let cone = Development::Cone {
-        radius: 1.0,
-        sin_half_angle: 0.4,
-    };
+    let cone = Development::cone(1.0, 0.4);
     let generator = line(Vec2::new(0.7, 0.2), Vec2::new(0.0, 1.5));
     let image = cone.image(&generator).expect("a generator is a line");
     is_developed(&cone, &generator, &image, 0.0, 1.0);
@@ -626,7 +626,7 @@ fn the_preimage_of_a_curve_of_the_flat_is_exact_where_a_kind_represents_it_and_u
     let frame = Frame2::new(Vec2::new(0.5, 1.0), Vec2::new(0.6, 0.8), Vec2::new(-0.8, 0.6));
     let flat_circle = PCurve::Circle2(Circle2::new(frame, 0.3));
     // The plane and the cylinder invert every curve; the preimage of the image is the curve.
-    for development in [Development::Plane, Development::Cylinder { radius: 2.0 }] {
+    for development in [Development::Plane, Development::cylinder(2.0)] {
         for curve in [line(Vec2::new(0.2, 0.1), Vec2::new(0.4, 1.0)), flat_circle.clone()] {
             let found = development.preimage(&curve, (-1.0, 2.0), Vec2::ZERO).expect("affine");
             is_preimage(&development, &curve, &found, -1.0, 2.0);
@@ -639,10 +639,7 @@ fn the_preimage_of_a_curve_of_the_flat_is_exact_where_a_kind_represents_it_and_u
     }
     // On a cone: a line through the apex is a generator on either side of it, running out or in; an arc about the
     // apex a parallel, either way round; the u of the middle is the one nearest `near`.
-    let cone = Development::Cone {
-        radius: 1.0,
-        sin_half_angle: 0.4,
-    };
+    let cone = Development::cone(1.0, 0.4);
     for (o, d) in [
         (Vec2::new(3.0, 1.0), Vec2::new(1.5, 0.5)),
         (Vec2::new(-3.0, 1.0), Vec2::new(1.5, -0.5)),
@@ -698,12 +695,9 @@ fn cylinder_surface() -> Surface {
 fn a_development_covers_the_plane_and_the_cylinder_everywhere_a_cone_beyond_its_apex_and_a_computed_one_its_grid() {
     let far = Vec2::new(1e3, -1e3);
     assert!(Development::Plane.covers(far));
-    assert!(Development::Cylinder { radius: 3.0 }.covers(far));
+    assert!(Development::cylinder(3.0).covers(far));
     // The apex of a cone of radius 2 and sine 0.5 lies at v = −4: covered only beyond it, by more than the resolution.
-    let cone = Development::Cone {
-        radius: 2.0,
-        sin_half_angle: 0.5,
-    };
+    let cone = Development::cone(2.0, 0.5);
     assert!(cone.covers(Vec2::new(7.0, -4.0 + 10.0 * LINEAR_RESOLUTION)));
     assert!(
         !cone.covers(Vec2::new(7.0, -4.0 + 0.5 * LINEAR_RESOLUTION)),
@@ -722,4 +716,138 @@ fn a_development_covers_the_plane_and_the_cylinder_everywhere_a_cone_beyond_its_
     let patch = Development::computed(&cylinder(), Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))).expect("computed");
     assert!(patch.covers(Vec2::new(0.5, 0.5)));
     assert!(!patch.covers(Vec2::new(0.5 + 2.0 * TAU, 0.5)), "no copies of a patch");
+}
+
+/// The strip and the sectors of a torus: meridians of the length 3 per unit of v, about the parameters (0.4, −0.2), the
+/// parallels straight, on circles with a positive rate and on circles with a negative one, whose distances are
+/// negative.
+fn torus_maps() -> [Development; 3] {
+    let origin = Vec2::new(0.4, -0.2);
+    [
+        Development::Strip {
+            radius: 5.0,
+            scale: 3.0,
+            origin,
+            closes_v: true,
+        },
+        Development::Sector {
+            distance: 9.0,
+            rate: 0.6,
+            scale: 3.0,
+            origin,
+        },
+        Development::Sector {
+            distance: -9.0,
+            rate: -0.6,
+            scale: 3.0,
+            origin,
+        },
+    ]
+}
+
+/// The region of the tests of [`torus_maps`], on which every parallel of the sectors has a length.
+fn torus_region() -> Box2 {
+    Box2::new(Vec2::new(-0.5, -1.0), Vec2::new(1.2, 1.0))
+}
+
+#[test]
+fn the_maps_by_meridians_have_the_lengths_and_derivatives_they_say_and_invert() {
+    // At each of the three: a step along v is 3 long, a step along u as long as the parallel (the radius of the strip,
+    // |distance + 3 (v − v₀)| · |rate| on a sector), the derivatives are those of the point, the orientation is kept,
+    // and a point is found again.
+    let h = 1e-6;
+    for map in torus_maps() {
+        for uv in samples(torus_region(), 4) {
+            assert!(map.covers(uv));
+            let [ju, jv] = map.jacobian(uv);
+            assert!((jv.length() - 3.0).abs() < 1e-12, "{map:?} {uv:?}");
+            let parallel = match &map {
+                Development::Sector {
+                    distance, rate, origin, ..
+                } => ((distance + 3.0 * (uv.y - origin.y)) * rate).abs(),
+                _ => 5.0,
+            };
+            assert!(
+                (ju.length() - parallel).abs() < 1e-12,
+                "{map:?} {uv:?}: {}",
+                ju.length()
+            );
+            assert!(ju.cross(jv) > 0.0, "{map:?} {uv:?}");
+            let du = (map.point(uv + Vec2::new(h, 0.0)) - map.point(uv - Vec2::new(h, 0.0))) * (0.5 / h);
+            let dv = (map.point(uv + Vec2::new(0.0, h)) - map.point(uv - Vec2::new(0.0, h))) * (0.5 / h);
+            assert!(du.coincides(ju, 1e-6) && dv.coincides(jv, 1e-6), "{map:?} {uv:?}");
+            let [by_uu, by_uv, by_vv] = map.second_derivatives(uv);
+            let along_u =
+                (map.jacobian(uv + Vec2::new(h, 0.0))[0] - map.jacobian(uv - Vec2::new(h, 0.0))[0]) * (0.5 / h);
+            let along_v =
+                (map.jacobian(uv + Vec2::new(0.0, h))[0] - map.jacobian(uv - Vec2::new(0.0, h))[0]) * (0.5 / h);
+            assert!(
+                along_u.coincides(by_uu, 1e-5) && along_v.coincides(by_uv, 1e-5),
+                "{map:?} {uv:?}"
+            );
+            assert_eq!(by_vv, Vec2::ZERO);
+            let back = map
+                .parameters(map.point(uv), uv + Vec2::new(0.1, -0.1))
+                .expect("parameters");
+            assert!(back.coincides(uv, 1e-9), "{map:?} {uv:?}: {back:?}");
+        }
+    }
+}
+
+#[test]
+fn going_around_a_map_by_meridians_moves_it_along_u_and_along_v_where_a_strip_closes() {
+    for map in torus_maps() {
+        let around = map.period_motion(0, TAU).expect("a torus closes along u");
+        for uv in samples(torus_region(), 3) {
+            assert!(
+                around
+                    .apply(map.point(uv))
+                    .coincides(map.point(uv + Vec2::new(TAU, 0.0)), 1e-9),
+                "{map:?} {uv:?}"
+            );
+        }
+        match map {
+            Development::Strip { .. } => {
+                let tube = map.period_motion(1, TAU).expect("a strip that closes along v");
+                for uv in samples(torus_region(), 3) {
+                    assert!(
+                        tube.apply(map.point(uv))
+                            .coincides(map.point(uv + Vec2::new(0.0, TAU)), 1e-9)
+                    );
+                }
+            }
+            _ => assert_eq!(map.period_motion(1, TAU), None),
+        }
+    }
+    // A cylinder closes along u only.
+    assert_eq!(Development::cylinder(2.0).period_motion(1, TAU), None);
+}
+
+#[test]
+fn the_images_and_preimages_of_a_map_by_meridians_are_exact_as_on_a_cone() {
+    let line = |o: Vec2, d: Vec2| PCurve::Line2(Line2::new(o, d));
+    for map in torus_maps() {
+        // A meridian goes to a line, a parallel to a line or an arc, either way round; the preimage of each image is the
+        // curve again.
+        for curve in [
+            line(Vec2::new(0.7, -0.6), Vec2::new(0.0, 1.5)),
+            line(Vec2::new(0.3, 0.5), Vec2::new(1.0, 0.0)),
+            line(Vec2::new(0.9, -0.5), Vec2::new(-2.0, 0.0)),
+        ] {
+            let (image, scale, shift) = map.image(&curve).expect("exact");
+            is_developed(&map, &curve, &(image.clone(), scale, shift), 0.0, 0.7);
+            let range = (shift, 0.7 * scale + shift);
+            let (back, rate, from) = map.preimage(&image, range, curve.eval(0.35)).expect("a preimage");
+            for k in 0..=4 {
+                let t = 0.7 * f64::from(k) / 4.0;
+                let uv = back.eval(rate * (scale * t + shift) + from);
+                assert!(uv.coincides(curve.eval(t), 1e-9), "{map:?} {curve:?} at {t}: {uv:?}");
+            }
+        }
+    }
+    // An oblique line has an exact image on the strip only.
+    let oblique = line(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    let [strip, positive, negative] = torus_maps();
+    assert!(strip.image(&oblique).is_some());
+    assert!(positive.image(&oblique).is_none() && negative.image(&oblique).is_none());
 }

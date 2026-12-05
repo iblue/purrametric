@@ -1,5 +1,5 @@
 # Proposed from the result of the kernel: check every value against what the part should be.
-description = "Surface Sketches on two fillets that run around a boss (rings of tori between a chamfer cone, the boss and a plane): each lies flat as a turn about a point, nearly a whole annulus where the fillet meets the plane, solved as R^s of a periodic map with R found with it."
+description = "Surface Sketches on two fillets that run around a boss (rings of tori between a chamfer cone, the boss and a plane): each lies flat in closed form by its meridians as a turn about a point, nearly a whole annulus where the fillet meets the plane."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
