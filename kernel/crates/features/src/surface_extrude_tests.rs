@@ -131,6 +131,26 @@ fn a_region_raised_sunk_or_made_a_body_is_the_piece_of_the_mantle_thickened() {
 }
 
 #[test]
+fn a_region_intersected_with_its_body_into_the_material_leaves_the_piece_of_the_mantle_thickened_inwards() {
+    // Into the material the thickened disc lies inside the cylinder, so of the cylinder remains that piece.
+    let (mut part, sketch, _) = sketch_on_cylinder();
+    let cylinder = crate::tests::body_reference(&part, sketch);
+    let region = disc(&part, sketch);
+    let at = extrude_with(
+        &mut part,
+        region,
+        blind(DEPTH),
+        true,
+        ToolOperation::Intersect(vec![cylinder]),
+        |f| f,
+    )
+    .expect("intersects");
+    let found = volumes(&part, at);
+    assert_eq!(found.len(), 1, "one body");
+    assert!(close(found[0], -shell(-DEPTH)), "{found:?} against {}", -shell(-DEPTH));
+}
+
+#[test]
 fn the_options_that_need_a_plane_and_a_depth_that_is_no_length_are_refused() {
     let (mut part, sketch, _) = sketch_on_cylinder();
     let sketch_name = part.features()[sketch].name().clone();

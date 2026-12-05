@@ -146,10 +146,12 @@ impl Surface {
 mod tests {
     use std::sync::Arc;
 
-    use pm_numerics::{Vec2, Vec3};
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, sin_cos};
 
     use super::*;
-    use crate::{Cone, Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Torus};
+    use crate::{Cone, CubicEnds, Cylinder, Frame, KnotVector, NurbsCurve, NurbsSurface, Plane, Sphere, Torus};
 
     /// A bilinear NURBS patch over the knots [lo, hi] in both directions, spanning the square of side 2 in the plane
     /// z = 0.
@@ -203,5 +205,49 @@ mod tests {
         // From a plane to the patch: the values.
         let carried = plane.carried(Vec2::new(1.0, 3.0));
         assert_eq!(patch(0.0, 4.0).parameters_of(&carried), Vec2::new(1.0, 3.0));
+    }
+
+    /// A dome of radius `radius` about z as a NURBS of revolution: a cubic spline through the meridian of the sphere
+    /// from its north pole down to the angle 1/2 from it, through the nodes 0, 1, 2, 3 times `scale`, turned once about
+    /// z. Its row at v = 0 is the pole; its knots in v span [0, 3 · scale].
+    fn nurbs_dome(radius: f64, scale: f64) -> Surface {
+        const NODES: usize = 3;
+        const ANGLE: f64 = 0.5;
+        let at = |k: usize| ANGLE * k as f64 / NODES as f64;
+        let on_meridian = |t: f64| {
+            let (s, c) = sin_cos(t);
+            Vec3::new(s, 0.0, c) * radius
+        };
+        let tangent = |t: f64| {
+            let (s, c) = sin_cos(t);
+            Vec3::new(c, 0.0, -s) * (radius * ANGLE / (NODES as f64 * scale))
+        };
+        let nodes: Vec<f64> = (0..=NODES).map(|k| k as f64 * scale).collect();
+        let points: Vec<Vec3> = (0..=NODES).map(|k| on_meridian(at(k))).collect();
+        let ends = CubicEnds::Open([Some(tangent(0.0)), Some(tangent(ANGLE))]);
+        let meridian = NurbsCurve::interpolating(&nodes, &points, ends).expect("a regular meridian");
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::revolution(&meridian, &axis, TAU, LINEAR_RESOLUTION).expect("a regular dome"),
+        ))
+    }
+
+    #[test]
+    fn a_place_at_a_pole_stays_the_pole() {
+        // On a sphere the angle from the equator keeps its value, π/2 at the pole; on a NURBS dome refitted with
+        // other knots and another radius, the share 0 of the pole row. At any u.
+        let sphere = Surface::Sphere(Sphere::new(Frame::WORLD, 2.0));
+        let wider = Surface::Sphere(Sphere::new(Frame::WORLD, 3.0));
+        let old = nurbs_dome(10.0, 1.0);
+        let new = nurbs_dome(12.0, 4.0);
+        for u in [0.0, 1.0, 4.5] {
+            let pole = Vec2::new(u, FRAC_PI_2);
+            assert!(sphere.is_pole(pole, LINEAR_RESOLUTION));
+            assert!(wider.is_pole(wider.parameters_of(&sphere.carried(pole)), LINEAR_RESOLUTION));
+            let pole = Vec2::new(u, 0.0);
+            assert!(old.is_pole(pole, LINEAR_RESOLUTION));
+            let carried = new.parameters_of(&old.carried(pole));
+            assert!(new.is_pole(carried, LINEAR_RESOLUTION), "{carried:?}");
+        }
     }
 }

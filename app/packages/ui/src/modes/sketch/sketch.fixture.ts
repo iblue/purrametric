@@ -3,8 +3,8 @@
 // an arc 8 around point 9 at (30, 0) from point 10 at (32, 0) over point 11 at (30, 2) to point 12 at (28, 0), a
 // horizontal constraint 13 on line 1000 and a distance 14 of 10 between points 1 and 2; the origin is point 50. In the
 // model before it lie a vertex 200, a straight edge 201, a circular edge 202, a planar face 203, an elliptical edge 204
-// and a curved face 209, all of body 205, and a construction plane 208. The same sketch as a Surface Sketch has turns 40
-// apart along x and copies the kernel made on turn +1; as one on a cone its turns lie a quarter turn apart about the
+// and a curved face 209, all of body 205, and a construction plane 208. The same sketch as a Surface Sketch has turns
+// 40 apart along x and copies the kernel made on turn +1; as one on a cone its turns lie a quarter turn apart about the
 // origin.
 import type { LaidFacesView, NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { ViewObject } from '@purrametric/store';
@@ -119,7 +119,9 @@ export const RATIO_SKETCH: Revived<SketchView> = {
 /** The name of the first line (its number differs from its points', so that tests tell them apart). */
 export const LINE_1 = 1000;
 
-/** The Face 1 of a Surface Sketch laid as the square from (−5, −5) to (15, 5), with a join and a cut. */
+/**
+ * The Face 1 of a Surface Sketch laid as the square from (−5, −5) to (15, 5), with a join and an end of the main turn.
+ */
 export const LAID_SQUARE: Revived<LaidFacesView> = {
   faces: [
     {

@@ -420,6 +420,84 @@ describe('a Surface Sketch', () => {
     expect(curves.some(({ name }) => name === 61)).toBe(false);
   });
 
+  it('strokes the Edges between its Faces and the cut solid and the ends of the main turn dashed', () => {
+    const strokes: { readonly points: readonly (readonly [number, number])[]; readonly dashed: boolean }[] = [];
+    let path: [number, number][] = [];
+    let dash: readonly number[] = [];
+    const recorder = {
+      measureText: () => ({ width: 0 }),
+      setLineDash(segments: readonly number[]) {
+        dash = segments;
+      },
+      beginPath() {
+        path = [];
+      },
+      moveTo(x: number, y: number) {
+        path.push([x, y]);
+      },
+      lineTo(x: number, y: number) {
+        path.push([x, y]);
+      },
+      stroke() {
+        strokes.push({ points: path, dashed: dash.length > 0 });
+      },
+    };
+    const surface = SURFACE_SKETCH.surface;
+    if (!surface) {
+      throw new Error('the sketch of the tests lies on Faces');
+    }
+    const sketch = {
+      ...SURFACE_SKETCH,
+      surface: {
+        ...surface,
+        cut: [
+          [0, -20],
+          [0, -60],
+        ] as const,
+      },
+    };
+    paintSketch(
+      { ...OVERLAY, context: silentContext(recorder) },
+      {
+        sketch,
+        frame: sketch.frame,
+        selection: new Set(),
+        hover: null,
+        preview: NO_PREVIEW,
+        labels: sketchLabels('en'),
+        originShown: true,
+        snapPoints: [],
+        snap: null,
+        grid: null,
+        workPlane: null,
+        facing: [0, 0, 1],
+        laid: LAID_SQUARE,
+        wrapped: null,
+        shadows: 1,
+      },
+    );
+    const stroked = (points: readonly (readonly [number, number])[]) =>
+      strokes.filter((s) => JSON.stringify(s.points) === JSON.stringify(points)).map((s) => s.dashed);
+    expect(
+      stroked([
+        [5, -5],
+        [5, 5],
+      ]),
+    ).toEqual([false]);
+    expect(
+      stroked([
+        [15, -5],
+        [15, 5],
+      ]),
+    ).toEqual([true]);
+    expect(
+      stroked([
+        [0, -20],
+        [0, -60],
+      ]),
+    ).toEqual([false]);
+  });
+
   it('labels every turn beside the main one with its sign', () => {
     const { texts } = surfaceIndex();
     expect(texts).toContain('+1');

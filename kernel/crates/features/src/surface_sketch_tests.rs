@@ -529,6 +529,173 @@ fn a_face_not_joined_smoothly_to_the_origin_is_refused() {
     );
 }
 
+#[test]
+fn a_face_of_another_body_is_refused() {
+    // A second cylinder beside the first, as a body of its own: its mantle is joined to nothing of the first.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let beside = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &circle(4.0 * RADIUS, 0.0, RADIUS),
+    );
+    let beside = extrude_with(
+        &mut part,
+        beside,
+        ExtrudeExtent::OneSide(EndCondition::Blind(HEIGHT)),
+        false,
+    )
+    .expect("extrudes");
+    let state = part.state_after(beside).expect("computed");
+    let creator = part.features()[beside].name();
+    let other = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(
+            |n| matches!(n.body(), pm_naming::NameBody::Created { creator: c, role: Token::Side, .. } if c == creator),
+        )
+        .expect("the mantle of the second cylinder");
+    let other = Reference::new(state, other).expect("the mantle exists");
+    let origin = middle_of(&part, at, &mantle, 0);
+    let error = surface_sketch(&mut part, vec![mantle, other.clone()], origin, &[]).expect_err("another Body");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::NotTangent { face }) if face == other.name()),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_face_lost_upstream_fails_the_sketch_as_a_lost_reference() {
+    // The Surface Sketch on the mantle, then the extrusion that made the mantle removed.
+    let (mut part, sketch, _) = sketch_on_cylinder();
+    let extrusion = sketch - 1;
+    assert!(matches!(part.features()[extrusion], Feature::Extrude(_)));
+    part.remove(extrusion);
+    let error = part.regenerate(sketch - 1).expect_err("the mantle is lost").error;
+    assert!(
+        matches!(error, FeatureError::Reference(_, ReferenceError::Lost)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_revolve_and_a_planar_surface_refuse_a_surface_sketch() {
+    let (mut part, sketch, names) = sketch_on_cylinder();
+    // The disc inside the circle on the mantle, revolved about a line of Top: it has no plane to revolve in.
+    let axis = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &line_edits(Vec2::new(-10.0, 10.0), Vec2::new(10.0, 10.0)),
+    );
+    let axis = Name::numbered(Some(part.features()[axis].name().clone()), Token::Line, 1);
+    let state = part.state_after(part.features().len() - 1).expect("computed");
+    let axis = Reference::new(state, axis).expect("the line");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let regions = entry.regions_on_faces().expect("on Faces").regions();
+    let disc = regions.iter().min_by_key(|r| r.bounds.len()).expect("two regions");
+    let disc = Reference::new(state, disc.name.clone()).expect("the disc");
+    let circle_ref = Reference::new(state, names[1][0].clone()).expect("the circle");
+    let name = part.new_feature_name(Token::Revolve);
+    let at = part.insert(Feature::Revolve(RevolveFeature::new(
+        name,
+        vec![disc],
+        axis,
+        RevolveExtent::OneSide(TAU),
+        false,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    )));
+    let error = part.regenerate(at).expect_err("a profile on Faces").error;
+    assert!(
+        matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)),
+        "{error:?}"
+    );
+    part.remove(at);
+    // The circle as the boundary of a planar surface: it lies in no plane.
+    let name = part.new_feature_name(Token::PlanarSurface);
+    let at = part.insert(Feature::PlanarSurface(crate::PlanarSurfaceFeature::new(
+        name,
+        vec![circle_ref],
+    )));
+    let error = part.regenerate(at).expect_err("a boundary on Faces").error;
+    assert!(
+        matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)),
+        "{error:?}"
+    );
+}
+
+/// The half axis of the apple torus of [`an_apple_torus_has_no_smooth_cover_at_its_poles`]: its profile, a circle
+/// about (3, 0) of Top through (0, ±4), meets the axis there at an angle.
+const APPLE_POLE: f64 = 4.0;
+
+#[test]
+fn an_apple_torus_has_no_smooth_cover_at_its_poles() {
+    // The arc of radius 5 about (3, 0) of Top from (0, −4) through (8, 0) to (0, 4), closed by its chord on the y axis
+    // of Top and turned about it: the outer part of a spindle torus, whose profile meets the axis at an angle, so the
+    // Surface has a tip at both poles.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let corners = [
+        Vec2::new(3.0, 0.0),
+        Vec2::new(0.0, -APPLE_POLE),
+        Vec2::new(8.0, 0.0),
+        Vec2::new(0.0, APPLE_POLE),
+    ];
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|c| SketchEdit::AddPoint {
+            position: c.with_z(0.0),
+        })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(pm_sketch::ArcEntity {
+            center: created(0),
+            start: created(1),
+            mid: created(2),
+            end: created(3),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(3),
+            end: created(1),
+        }),
+        construction: false,
+    });
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 1);
+    let state = part.state_after(profile).expect("computed");
+    let axis = Reference::new(state, axis).expect("the chord on the axis exists");
+    let name = part.new_feature_name(Token::Revolve);
+    let at = part.insert(Feature::Revolve(RevolveFeature::new(
+        name,
+        vec![crate::tests::region_reference(&part, profile, 0)],
+        axis,
+        RevolveExtent::OneSide(TAU),
+        false,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    )));
+    part.regenerate(at).expect("the apple regenerates");
+    let state = part.state_after(at).expect("computed");
+    let apple = state
+        .world()
+        .faces()
+        .iter()
+        .find(|(_, f)| matches!(f.surface(), pm_geometry::Surface::Torus(_)))
+        .map(|(_, f)| f.name().clone())
+        .expect("a Face on a torus");
+    let apple = Reference::new(state, apple).expect("the apple exists");
+    let origin = middle_of(&part, at, &apple, 0);
+    let poles = [-APPLE_POLE, APPLE_POLE].map(|y| BasePlane::Top.frame(false).global(Vec3::new(0.0, y, 0.0)));
+    let error = surface_sketch(&mut part, vec![apple.clone()], origin, &[]).expect_err("the tips");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::NoSmoothCover { face, point })
+            if face == apple.name() && poles.iter().any(|p| point.coincides(*p, LINEAR_RESOLUTION))),
+        "{error:?}"
+    );
+}
+
 /// A body revolved by `angle` from a circle of radius 1 around (5, 0) of Top about the y axis of Top: a torus, or a
 /// piece of one with two plane caps. The part and the index of the revolution.
 fn torus(angle: f64) -> (Part, usize) {
