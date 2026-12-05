@@ -123,19 +123,25 @@ fn the_jacobian_is_the_derivative_of_the_point() {
 }
 
 #[test]
-fn the_mixed_derivative_is_the_derivative_of_the_jacobian() {
-    // By v of the derivative by u, on the closed forms and on the computed development of an extrusion.
+fn the_second_derivatives_are_the_derivatives_of_the_jacobian() {
+    // On the closed forms and on the computed development of an extrusion; on a plane they vanish.
+    assert_eq!(
+        Development::Plane.second_derivatives(Vec2::new(0.4, 0.2)),
+        [Vec2::ZERO; 3]
+    );
     let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
     let extruded = extrusion_of_an_oblique_circle();
     for (surface, tol) in [(cone(), 1e-7), (cylinder(), 1e-7), (extruded, 1e-5)] {
         let d = Development::of(&surface, region, |_| true).expect("developable");
         let h = 1e-6;
         for uv in samples(region, 3) {
-            let by_v = (d.jacobian(uv + Vec2::new(0.0, h))[0] - d.jacobian(uv - Vec2::new(0.0, h))[0]) * (0.5 / h);
-            assert!(d.mixed(uv).coincides(by_v, tol), "{uv:?}: {:?} {by_v:?}", d.mixed(uv));
+            let [uu, uv_, vv] = d.second_derivatives(uv);
+            let by = |step: Vec2, k: usize| (d.jacobian(uv + step)[k] - d.jacobian(uv - step)[k]) * (0.5 / h);
+            assert!(uu.coincides(by(Vec2::new(h, 0.0), 0), tol), "{uv:?}: {uu:?}");
+            assert!(uv_.coincides(by(Vec2::new(0.0, h), 0), tol), "{uv:?}: {uv_:?}");
+            assert!(vv.coincides(by(Vec2::new(0.0, h), 1), tol), "{uv:?}: {vv:?}");
         }
     }
-    assert_eq!(Development::Plane.mixed(Vec2::new(0.4, 0.2)), Vec2::ZERO);
 }
 
 #[test]

@@ -32,6 +32,9 @@ mod bending_tests;
 mod boundary;
 mod laid;
 mod layout;
+mod metric;
+#[cfg(test)]
+mod metric_tests;
 mod pieces;
 #[cfg(test)]
 mod pieces_tests;
@@ -62,6 +65,7 @@ pub use bending::{Bending, BentFlat};
 pub use boundary::{FlatCurve, FlatImage};
 pub use laid::LaidMesh;
 pub use layout::{JOIN_PARTS, SWEEP_PARTS};
+pub use metric::{FacesMetric, METRIC_FADE_SHARE};
 pub use pieces::{CUT_TOLERANCE, FlatCrossing, FlatPiece, PiecesError};
 pub use proof::{ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, PROBE_DEPTH, PROBE_OFFSET};
 use region::PatchRegion;
@@ -819,6 +823,13 @@ impl PatchMap {
             .map(|d| self.place.apply_vector(self.mirror(d)))
     }
 
+    /// The second derivatives of Φ at `uv`: by u twice, by u and v, by v twice.
+    fn second_derivatives(&self, uv: Vec2) -> [Vec2; 3] {
+        self.development
+            .second_derivatives(uv)
+            .map(|d| self.place.apply_vector(self.mirror(d)))
+    }
+
     /// The direction of Φ along u at `uv` on the surface `surface`: that of Φ_u, and where the u line contracts there to
     /// a pole, where Φ_u vanishes as S_u does, its limit from the side of `inside`: that of Φ_uv, turned round where
     /// `inside` lies below the pole in v, as [`Surface::u_direction`] takes S_u. None where it vanishes, and at a pole
@@ -829,7 +840,7 @@ impl PatchMap {
         }
         let mixed = self
             .place
-            .apply_vector(self.mirror(self.development.mixed(uv)))
+            .apply_vector(self.mirror(self.development.second_derivatives(uv)[1]))
             .normalized()?;
         Some(if ParameterAxis::U.beyond_line(uv, inside)? {
             mixed

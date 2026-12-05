@@ -82,9 +82,10 @@ pub use curve_distance::CurveFoot;
 pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
 pub use flattening::{
-    ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, Bending, BentFlat, CUT_TOLERANCE, FLATTENINGS_KEPT, FlatCrossing, FlatCurve,
-    FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPath, FlatPiece, FlatPlace, Flattening, FlatteningError,
-    JOIN_PARTS, LaidMesh, LargestChange, PROBE_DEPTH, PROBE_OFFSET, PartInReach, PiecesError, SWEEP_PARTS, Turns,
+    ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, Bending, BentFlat, CUT_TOLERANCE, FLATTENINGS_KEPT, FacesMetric,
+    FlatCrossing, FlatCurve, FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPath, FlatPiece, FlatPlace,
+    Flattening, FlatteningError, JOIN_PARTS, LaidMesh, LargestChange, METRIC_FADE_SHARE, PROBE_DEPTH, PROBE_OFFSET,
+    PartInReach, PiecesError, SWEEP_PARTS, Turns,
 };
 pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};

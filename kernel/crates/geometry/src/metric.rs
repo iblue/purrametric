@@ -62,6 +62,29 @@ impl SymmetricForm2 {
         a.x * (self.xx * b.x + self.xy * b.y) + a.y * (self.xy * b.x + self.yy * b.y)
     }
 
+    /// The form pulled back through the linear map with the columns `columns` = (k₀, k₁): Kᵀ·g·K, whose entries are
+    /// g between the columns. E.g. the metric of a surface in the coordinates of a map of it, K the inverse of the
+    /// map's derivatives; or g turned by a rotation, K its inverse.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SymmetricForm2;
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A map that halves x: lengths along x count twice as much, so the form there is four times as large.
+    /// let g = SymmetricForm2 { xx: 1.0, xy: 0.5, yy: 2.0 };
+    /// let pulled = g.pulled([Vec2::new(2.0, 0.0), Vec2::Y]);
+    /// assert_eq!(pulled, SymmetricForm2 { xx: 4.0, xy: 1.0, yy: 2.0 });
+    /// ```
+    pub fn pulled(&self, columns: [Vec2; 2]) -> SymmetricForm2 {
+        let [k0, k1] = columns;
+        SymmetricForm2 {
+            xx: self.between(k0, k0),
+            xy: self.between(k0, k1),
+            yy: self.between(k1, k1),
+        }
+    }
+
     /// The form times `factor`, entry by entry.
     pub fn scaled(&self, factor: f64) -> SymmetricForm2 {
         SymmetricForm2 {

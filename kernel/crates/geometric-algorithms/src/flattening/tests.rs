@@ -973,7 +973,7 @@ fn two_halves_of_a_cone_go_around_by_the_same_motion_as_the_whole() {
 
 /// A piece of the torus about z with R = 5 and r = 1 over u ∈ [0, `width`], around its tube: its loops wind around v,
 /// the lane at u = `width` towards +v and the one at u = 0 towards −v, the patch on their left.
-fn torus_band(width: f64) -> FlatPatch {
+pub(super) fn torus_band(width: f64) -> FlatPatch {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
     FlatPatch {
         surface: Surface::Torus(pm_geometry::Torus::new(frame, 5.0, 1.0)),

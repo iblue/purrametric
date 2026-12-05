@@ -287,21 +287,27 @@ impl Development {
         }
     }
 
-    /// The mixed derivative of the development by u and v at `uv`: where the u line contracts to a pole the derivative
-    /// by u vanishes and is (v − v_pole) times this one nearby, so that its direction there is the limit of that of the
-    /// derivative by u, as for the surface ([`crate::Surface::u_direction`]).
+    /// The second derivatives of the development at `uv`: by u twice, by u and v, by v twice. Where the u line contracts
+    /// to a pole the derivative by u vanishes and is (v − v_pole) times the one by u and v nearby, so that the direction
+    /// of that one there is the limit of the direction of the derivative by u, as for the surface
+    /// ([`crate::Surface::u_direction`]).
     ///
     /// # Preconditions
     /// As for [`Development::point`].
-    pub fn mixed(&self, uv: Vec2) -> Vec2 {
+    pub fn second_derivatives(&self, uv: Vec2) -> [Vec2; 3] {
         match self {
-            Development::Plane | Development::Cylinder { .. } => Vec2::ZERO,
-            Development::Cone { sin_half_angle, .. } => {
+            Development::Plane | Development::Cylinder { .. } => [Vec2::ZERO; 3],
+            Development::Cone { radius, sin_half_angle } => {
                 let (sin, cos) = sin_cos(-uv.x * sin_half_angle);
-                Vec2::new(sin, -cos) * *sin_half_angle
+                let distance = radius / sin_half_angle + uv.y;
+                [
+                    Vec2::new(cos, sin) * (-sin_half_angle * sin_half_angle * distance),
+                    Vec2::new(sin, -cos) * *sin_half_angle,
+                    Vec2::ZERO,
+                ]
             }
-            Development::Computed(c) => c.grid.mixed(uv),
-            Development::Strained(grid) => grid.mixed(uv),
+            Development::Computed(c) => c.grid.second_derivatives(uv),
+            Development::Strained(grid) => grid.second_derivatives(uv),
         }
     }
 

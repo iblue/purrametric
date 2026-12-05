@@ -248,6 +248,68 @@ impl GridMap {
         found
     }
 
+    /// The second derivatives of the map at `uv` (in the grid, not reduced): by u twice, by u and v, by v twice, from
+    /// the second derivatives of the cubic Hermite bases of its cell.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn second_derivatives_in_grid(&self, uv: Vec2) -> [Vec2; 3] {
+        let (i, j, s, t) = self.cell(uv);
+        let hu = self.us[i + 1] - self.us[i];
+        let hv = self.vs[j + 1] - self.vs[j];
+        // The bases for the value and the slope at 0 and at 1, and their first and second derivatives, at x.
+        let bases = |x: f64| {
+            let (x2, x3) = (x * x, x * x * x);
+            [
+                [
+                    2.0 * x3 - 3.0 * x2 + 1.0,
+                    x3 - 2.0 * x2 + x,
+                    -2.0 * x3 + 3.0 * x2,
+                    x3 - x2,
+                ],
+                [
+                    6.0 * x2 - 6.0 * x,
+                    3.0 * x2 - 4.0 * x + 1.0,
+                    -6.0 * x2 + 6.0 * x,
+                    3.0 * x2 - 2.0 * x,
+                ],
+                [12.0 * x - 6.0, 6.0 * x - 4.0, -12.0 * x + 6.0, 6.0 * x - 2.0],
+            ]
+        };
+        let (bu, bv) = (bases(s), bases(t));
+        // The weight of the value and of the slope of side a along an axis of width h at the derivative of order k:
+        // the bases by x, scaled to the parameter, the slopes by the width.
+        let along = |b: &[[f64; 4]; 3], a: usize, h: f64, k: usize| {
+            let scale = [1.0, 1.0 / h, 1.0 / (h * h)][k];
+            [b[k][2 * a] * scale, b[k][2 * a + 1] * h * scale]
+        };
+        let mut found = [Vec2::ZERO; 3];
+        for c in 0..4 {
+            let (a, b) = (c % 2, c / 2);
+            let data = self.nodes[self.index(i + a, j + b)].data();
+            for (slot, (ku, kv)) in found.iter_mut().zip([(2, 0), (1, 1), (0, 2)]) {
+                let (wu, wv) = (along(&bu, a, hu, ku), along(&bv, b, hv, kv));
+                // The data of a node: the point, the slope by u, by v, and by u and v.
+                let weights = [wu[0] * wv[0], wu[1] * wv[0], wu[0] * wv[1], wu[1] * wv[1]];
+                for (datum, weight) in data.iter().zip(weights) {
+                    *slot = *slot + *datum * weight;
+                }
+            }
+        }
+        found
+    }
+
+    /// The second derivatives by u twice, by u and v and by v twice at `uv`, continued across the period as
+    /// [`GridMap::jacobian`].
+    pub fn second_derivatives(&self, uv: Vec2) -> [Vec2; 3] {
+        let (reduced, k) = self.reduced(uv);
+        let found = self.second_derivatives_in_grid(reduced);
+        match self.period {
+            Some((_, _, t)) => found.map(|d| t.power(k).apply_vector(d)),
+            None => found,
+        }
+    }
+
     /// The point at `uv`, continued across the period by the motion once around.
     pub fn point(&self, uv: Vec2) -> Vec2 {
         let (reduced, k) = self.reduced(uv);
@@ -268,16 +330,6 @@ impl GridMap {
                 [turn.apply_vector(du), turn.apply_vector(dv)]
             }
             None => [du, dv],
-        }
-    }
-
-    /// The mixed derivative by u and v at `uv`, continued across the period as [`GridMap::jacobian`].
-    pub fn mixed(&self, uv: Vec2) -> Vec2 {
-        let (reduced, k) = self.reduced(uv);
-        let [_, _, _, duv] = self.derivatives(reduced);
-        match self.period {
-            Some((_, _, t)) => t.power(k).apply_vector(duv),
-            None => duv,
         }
     }
 
@@ -511,14 +563,17 @@ mod tests {
     }
 
     #[test]
-    fn the_mixed_derivative_is_that_of_the_cell_and_turns_with_the_map_across_the_period() {
+    fn the_second_derivatives_of_a_bicubic_are_taken_exactly_and_turn_across_the_period() {
+        // (u, v) ↦ (u² v, u + v³): by u twice (2v, 0), by u and v (2u, 0), by v twice (0, 6v).
         let map = polynomial();
-        for &(u, v) in &[(0.3, 0.7), (1.5, 0.2)] {
-            let uv = Vec2::new(u, v);
-            assert_eq!(map.mixed(uv), map.derivatives(uv)[3]);
+        for &(u, v) in &[(0.3, 0.7), (1.5, 0.2), (1.0, 0.5)] {
+            let [uu, uv, vv] = map.second_derivatives(Vec2::new(u, v));
+            assert!((uu - Vec2::new(2.0 * v, 0.0)).length() < 1e-12, "{uu:?} at {u}, {v}");
+            assert!((uv - Vec2::new(2.0 * u, 0.0)).length() < 1e-12, "{uv:?} at {u}, {v}");
+            assert!((vv - Vec2::new(0.0, 6.0 * v)).length() < 1e-12, "{vv:?} at {u}, {v}");
+            assert!(uv.coincides(map.derivatives(Vec2::new(u, v))[3], 1e-12));
         }
-        // A map over one period 2 in u whose copies are turned by a quarter about the origin: one period on, the mixed
-        // derivative is that of the main period, turned.
+        // On a map whose copies turn by a quarter, the second derivatives of the next period are those turned.
         let node = |u: f64, v: f64| {
             GridNode::of([
                 Vec2::new(1.5 * u, v + u * v),
@@ -531,11 +586,13 @@ mod tests {
         let nodes = us.iter().flat_map(|&u| vs.iter().map(move |&v| node(u, v))).collect();
         let turn = Motion2::new(std::f64::consts::FRAC_PI_2, Vec2::ZERO);
         let map = GridMap::new(us, vs, nodes, Some((0, 2.0, turn)));
-        let (main, next) = (Vec2::new(0.5, 0.5), Vec2::new(2.5, 0.5));
-        assert!(map.mixed(next).coincides(turn.apply_vector(map.mixed(main)), 1e-12));
-        let h = 1e-6;
-        let by_v = (map.jacobian(next + Vec2::new(0.0, h))[0] - map.jacobian(next - Vec2::new(0.0, h))[0]) * (0.5 / h);
-        assert!(map.mixed(next).coincides(by_v, 1e-8), "{:?} {by_v:?}", map.mixed(next));
+        let (main, next) = (
+            map.second_derivatives(Vec2::new(0.5, 0.5)),
+            map.second_derivatives(Vec2::new(2.5, 0.5)),
+        );
+        for (a, b) in main.iter().zip(&next) {
+            assert!(b.coincides(turn.apply_vector(*a), 1e-12));
+        }
     }
 
     #[test]
