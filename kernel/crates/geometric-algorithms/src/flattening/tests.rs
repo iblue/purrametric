@@ -2065,3 +2065,137 @@ fn a_curve_through_the_image_of_a_pole_is_cut_there_into_pieces_that_end_on_the_
         "a line beside the pole is one piece"
     );
 }
+
+/// The biquadratic NURBS surface over [0, 1]² with the control points `points`, row by row in u.
+fn biquadratic(points: [[Vec3; 3]; 3]) -> Surface {
+    let quadratic = std::sync::Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots"));
+    let surface = pm_geometry::NurbsSurface::new(quadratic.clone(), quadratic, points.concat(), Vec::new())
+        .expect("a regular patch");
+    Surface::Nurbs(std::sync::Arc::new(surface))
+}
+
+#[test]
+fn a_nurbs_triangle_whose_side_is_one_point_lies_flat_as_the_same_triangle_without_it() {
+    // The triangle 0 <= x <= 1, |y| <= x on z = 0.3 (x² + y²): once as (x, y) = (u, u (2v − 1)), whose side u = 0 is
+    // the corner at the origin, a pole where the loop runs straight along the pole line from its last lane back to its
+    // first; once as a patch of (x, y) = (u, 2v − 1) over the square, where that corner is an ordinary one.
+    let point = |x: f64, y: f64, z: f64| Vec3::new(x, y, 0.3 * z);
+    let pointed = biquadratic([
+        [Vec3::ZERO; 3],
+        [point(0.5, -0.5, 0.0), point(0.5, 0.0, 0.0), point(0.5, 0.5, 0.0)],
+        [point(1.0, -1.0, 2.0), point(1.0, 0.0, 0.0), point(1.0, 1.0, 2.0)],
+    ]);
+    assert!(
+        pointed.is_pole(Vec2::new(0.0, 0.3), LINEAR_RESOLUTION),
+        "the side u = 0 is one point"
+    );
+    let square = biquadratic([
+        [point(0.0, -1.0, 1.0), point(0.0, 0.0, -1.0), point(0.0, 1.0, 1.0)],
+        [point(0.5, -1.0, 1.0), point(0.5, 0.0, -1.0), point(0.5, 1.0, 1.0)],
+        [point(1.0, -1.0, 2.0), point(1.0, 0.0, 0.0), point(1.0, 1.0, 2.0)],
+    ]);
+    // The points of the triangle by (x, y), with their parameters on either surface.
+    let places = [
+        (0.0, 0.0),
+        (1.0, -1.0),
+        (1.0, 1.0),
+        (1.0, 0.0),
+        (0.5, 0.2),
+        (0.7, -0.3),
+        (0.3, 0.25),
+    ];
+    let on_pointed = |(x, y): (f64, f64)| {
+        if x == 0.0 {
+            Vec2::new(0.0, 0.5)
+        } else {
+            Vec2::new(x, (y / x + 1.0) / 2.0)
+        }
+    };
+    let on_square = |(x, y): (f64, f64)| Vec2::new(x, (y + 1.0) / 2.0);
+    for &(x, y) in &places {
+        let expected = Vec3::new(x, y, 0.3 * (x * x + y * y));
+        for (surface, uv) in [(&pointed, on_pointed((x, y))), (&square, on_square((x, y)))] {
+            assert!(surface.eval(uv.x, uv.y).coincides(expected, 1e-12), "({x}, {y})");
+        }
+    }
+    let distances = |flat: &Flattening, at: &dyn Fn((f64, f64)) -> Vec2| -> Vec<f64> {
+        let images: Vec<Vec2> = places.iter().map(|&p| flat.point(0, at(p))).collect();
+        let mut d = Vec::new();
+        for (k, a) in images.iter().enumerate() {
+            for b in &images[k + 1..] {
+                d.push((*a - *b).length());
+            }
+        }
+        d
+    };
+    let corners = [Vec2::new(0.0, 0.5), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0)];
+    let general = Flattening::new(
+        vec![patch(
+            square.clone(),
+            vec![
+                segment(corners[0], corners[1], None),
+                segment(corners[1], corners[2], None),
+                segment(corners[2], corners[0], None),
+            ],
+        )],
+        Vec::new(),
+        FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(0.6, 0.5),
+        },
+    )
+    .expect("the triangle lies flat");
+    let expected = distances(&general, &on_square);
+    // The pointed patch, and the same with u and v swapped, whose pole is then a line of u, where S_u vanishes and
+    // the frame of the development takes its limit. Each loop runs along the square with the patch on its left.
+    for swapped in [false, true] {
+        let at = |p: Vec2| if swapped { Vec2::new(p.y, p.x) } else { p };
+        let surface = if swapped {
+            let Surface::Nurbs(n) = &pointed else {
+                unreachable!("built as a NURBS surface")
+            };
+            let column = |j: usize| [0, 1, 2].map(|i| n.points()[3 * i + j]);
+            biquadratic([column(0), column(1), column(2)])
+        } else {
+            pointed.clone()
+        };
+        let mut corners = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(0.0, 1.0),
+        ]
+        .map(at);
+        if swapped {
+            corners.reverse();
+        }
+        let lanes = vec![
+            segment(corners[0], corners[1], None),
+            segment(corners[1], corners[2], None),
+            segment(corners[2], corners[3], None),
+        ];
+        let region = super::region::PatchRegion::new(&patch(surface.clone(), lanes.clone()));
+        assert!(
+            region.holds(Vec2::new(0.5, 0.5)) && region.holds(at(Vec2::new(0.1, 0.9))),
+            "the whole square, swapped: {swapped}"
+        );
+        let special = Flattening::new(
+            vec![patch(surface, lanes)],
+            Vec::new(),
+            FlatOrigin {
+                patch: 0,
+                uv: at(Vec2::new(0.6, 0.5)),
+            },
+        )
+        .expect("the triangle lies flat with its corner on the pole");
+        // The pole line is one point in the flat.
+        let pole = special.point(0, Vec2::ZERO);
+        assert!(
+            special
+                .point(0, at(Vec2::new(0.0, 0.7)))
+                .coincides(pole, LINEAR_RESOLUTION),
+            "swapped: {swapped}"
+        );
+        assert_same_distances(&distances(&special, &|p| at(on_pointed(p))), &expected);
+    }
+}

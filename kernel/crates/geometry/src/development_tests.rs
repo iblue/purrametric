@@ -158,6 +158,43 @@ fn an_integrated_grid_ends_at_a_pole_and_is_widened_elsewhere() {
 }
 
 #[test]
+fn a_development_reaches_a_side_that_is_one_point_along_either_parameter() {
+    // A planar triangle as a bilinear patch whose side u = 0 is its corner at the origin, and the same with u and v
+    // swapped: its development keeps the distances of its points, the side that is one point coming to one point.
+    let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+    let (a, b) = (Vec3::new(1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.5));
+    for (points, swapped) in [
+        (vec![Vec3::ZERO, Vec3::ZERO, a, b], false),
+        (vec![Vec3::ZERO, a, Vec3::ZERO, b], true),
+    ] {
+        let surface = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(linear.clone(), linear.clone(), points, Vec::new()).expect("a patch with a pole"),
+        ));
+        let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let d = Development::of(&surface, region, |_| true).expect("a plane is developable");
+        let at = |u: f64, v: f64| if swapped { Vec2::new(v, u) } else { Vec2::new(u, v) };
+        let pole = d.point(at(0.0, 0.2));
+        assert!(
+            d.point(at(0.0, 0.9)).coincides(pole, LINEAR_RESOLUTION),
+            "swapped: {swapped}"
+        );
+        let places = [at(0.0, 0.5), at(1.0, 0.0), at(1.0, 1.0), at(0.5, 0.3), at(0.25, 0.8)];
+        for p in &places {
+            for q in &places {
+                let (in_space, flat) = (
+                    surface.eval(p.x, p.y).dist(surface.eval(q.x, q.y)),
+                    (d.point(*p) - d.point(*q)).length(),
+                );
+                assert!(
+                    (in_space - flat).abs() < LINEAR_RESOLUTION,
+                    "{p:?} {q:?}: {in_space} {flat}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn the_parameters_of_a_point_are_found_back() {
     let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
     let extruded = extrusion_of_an_oblique_circle();

@@ -581,13 +581,25 @@ struct State {
 }
 
 /// The rates along a parameter line at a parameter point: (ω, a, b) with the step (a, b) in the frame (e₁, e₂) per
-/// unit of the parameter.
+/// unit of the parameter. On a pole of the surface, a line of parameters that is one point, the step along it is zero
+/// and the frame turns about the limit of the normal there ([`SurfaceEval::normal`]): on a line of v as S_u turns;
+/// on a line of u, where S_u vanishes and e₁ is the direction of ±S_uv in the limit, as S_uv turns, by
+/// S_uuv · (n × Ŝ_uv) / |S_uv| from either side. None across a line of u that is a pole, where the frame has no e₁.
 fn rates(surface: &Surface, uv: Vec2, axis: usize) -> Option<(f64, Vec2)> {
     let d = surface.derivatives(uv.x, uv.y, 2);
     let (su, sv) = (d.at(1, 0), d.at(0, 1));
     let length = su.length();
-    let n = su.cross(sv).normalized()?;
-    let e1 = su.normalized()?;
+    // S_u × S_v is the normal where it does not vanish, as the surface gives it, without evaluating again.
+    let n = su.cross(sv).normalized().unwrap_or_else(|| surface.normal(uv.x, uv.y));
+    let Some(e1) = su.normalized() else {
+        if axis != 0 {
+            return None;
+        }
+        let third = surface.derivatives(uv.x, uv.y, 3);
+        let twisted = third.at(1, 1);
+        let along = twisted.normalized()?;
+        return Some((third.at(2, 1).dot(n.cross(along)) / twisted.length(), Vec2::ZERO));
+    };
     let e2 = n.cross(e1);
     let (second, step) = match axis {
         0 => (d.at(2, 0), Vec2::new(length, 0.0)),
@@ -844,6 +856,7 @@ impl ComputedDevelopment {
             point: Vec2::ZERO,
         };
         let v0 = vs[mid_v];
+        let base_uv = Vec2::new(us[mid_u], v0);
         let mut row: Vec<State> = vec![start; nu];
         for i in (mid_u + 1)..nu {
             row[i] = integrate(surface, Vec2::new(us[i - 1], v0), 0, us[i], &row[i - 1], tol, lever).ok_or(fail)?;
@@ -868,7 +881,7 @@ impl ComputedDevelopment {
         let mut nodes = Vec::with_capacity(states.len());
         for (i, &u) in us.iter().enumerate() {
             for (j, &v) in vs.iter().enumerate() {
-                nodes.push(node(surface, Vec2::new(u, v), &states[i * nv + j]).ok_or(fail)?);
+                nodes.push(node(surface, Vec2::new(u, v), &states[i * nv + j], base_uv).ok_or(fail)?);
             }
         }
         let period = match period {
@@ -979,22 +992,25 @@ impl ComputedDevelopment {
     }
 }
 
-/// The node at `uv` with the integrated `state`: its point, and the derivatives of the map from the frame there.
-fn node(surface: &Surface, uv: Vec2, state: &State) -> Option<GridNode> {
+/// The node at `uv` with the integrated `state`: its point, and the derivatives of the map from the frame there; on a
+/// pole of the surface the limits of the frame from the side of `inside`, a node of the grid off the pole.
+fn node(surface: &Surface, uv: Vec2, state: &State, inside: Vec2) -> Option<GridNode> {
     let d = surface.derivatives(uv.x, uv.y, 2);
     let (su, sv, suv) = (d.at(1, 0), d.at(0, 1), d.at(1, 1));
-    let length = su.length();
-    let n = su.cross(sv).normalized()?;
-    let e1 = su.normalized()?;
+    // S_u × S_v and S_u give the frame where they do not vanish, as the surface's normal and the direction of S_u do,
+    // without evaluating again; on a pole, their limits.
+    let n = su.cross(sv).normalized().unwrap_or_else(|| surface.normal(uv.x, uv.y));
+    let e1 = su
+        .normalized()
+        .or_else(|| surface.u_direction(uv, inside, LINEAR_RESOLUTION))?;
     let e2 = n.cross(e1);
     let turn = Motion2::new(state.angle, Vec2::ZERO);
-    let omega_v = suv.dot(e2) / length;
-    let length_v = suv.dot(su) / length;
+    // The derivative by v of |S_u| (θ_u, θ the angle of the frame) is S_uv · e₁, and |S_u| θ_v is S_uv · e₂.
     Some(GridNode {
         point: state.point,
-        du: turn.apply_vector(Vec2::new(length, 0.0)),
+        du: turn.apply_vector(Vec2::new(su.length(), 0.0)),
         dv: turn.apply_vector(Vec2::new(sv.dot(e1), sv.dot(e2))),
-        duv: turn.apply_vector(Vec2::new(length_v, omega_v * length)),
+        duv: turn.apply_vector(Vec2::new(suv.dot(e1), suv.dot(e2))),
     })
 }
 
