@@ -28,7 +28,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::sync::Arc;
 
-use pm_cache::KeyedCache;
+use pm_cache::Cache;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range, SolveError,
@@ -278,27 +278,27 @@ pub struct Nurbs<P> {
 /// bound over a range reads them, and a curve asked over many ranges (the spans of a projection, the leaves of a
 /// search) would extract every interval again each time. The store is kept with the curve, shared by its clones, and
 /// is no part of its value (== and the hash ignore it); per interval it keeps the p + 1 Bernstein points and, for a
-/// rational curve only, their weights.
+/// rational curve only, their weights, in a slot per knot found by the index of the span.
 ///
 /// Invariant: an interval kept is the extraction of the knots, points and weights of its curve. Established by
-/// [`Nurbs::extracted`]; every construction that changes them starts with an empty store.
+/// [`Nurbs::kept`]; every construction that changes them starts with an empty store.
 ///
 /// # Cost
-/// Per interval asked a map node and its p + 1 points: about 0.2 KB for a quintic in space, as much as its data (D7:
-/// 3 control points and one knot of multiplicity 3 per interval, about 0.1 KB in space); nothing until an interval is
-/// asked. Thread-safe: each interval is built at most once ([`KeyedCache`]).
-struct Extractions<P>(KeyedCache<usize, Kept<P>>);
+/// Nothing until an interval is asked, then 40 bytes per knot for the slots, and per interval asked its p + 1 points:
+/// about 0.2 KB for a quintic in space, as much as its data (D7: 3 control points and one knot of multiplicity 3 per
+/// interval, about 0.1 KB in space). Reading a kept interval is one atomic load. Thread-safe: each interval is built
+/// at most once ([`Cache`]).
+struct Extractions<P>(Cache<Box<[Cache<Kept<P>>]>>);
 
 /// An interval kept by [`Extractions`]: its Bernstein points, and its weights where the curve is rational.
-#[derive(Clone)]
 struct Kept<P> {
-    points: Arc<[P]>,
-    weights: Option<Arc<[f64]>>,
+    points: Box<[P]>,
+    weights: Option<Box<[f64]>>,
 }
 
-impl<P: Copy> Default for Extractions<P> {
+impl<P> Default for Extractions<P> {
     fn default() -> Extractions<P> {
-        Extractions(KeyedCache::new())
+        Extractions(Cache::new())
     }
 }
 
@@ -1092,8 +1092,15 @@ impl<P: InnerProductSpace> Nurbs<P> {
     }
 
     /// The kept Bernstein points (and weights) of the knot interval `span` ([`Extractions`]), extracted on first use.
-    fn kept(&self, span: usize) -> Kept<P> {
-        self.extractions.0.get_or_build(span, || {
+    ///
+    /// # Preconditions
+    /// `span` is a knot interval of the range (periodic in [0, N)).
+    fn kept(&self, span: usize) -> &Kept<P> {
+        let slots = self
+            .extractions
+            .0
+            .get_or_build(|| (0..self.knots.knots().len()).map(|_| Cache::new()).collect());
+        slots[span].get_or_build(|| {
             let s = self.extract(span);
             let n = s.degree + 1;
             Kept {
