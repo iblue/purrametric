@@ -537,7 +537,16 @@ impl<P: VectorSpace> Segment<P> {
     /// The knot interval [knot(span), knot(span + 1)] of a B-spline with the control points of index span − p to span
     /// (read by `point`, homogeneous for a rational one with `weight`), extracted to Bernstein form: coefficient k is
     /// the blossom at (a, …, a, b, …, b) with k times b, computed with de Boor's scheme with a varying argument per
-    /// level (Piegl–Tiller, The NURBS Book, ch. 5).
+    /// level (Piegl–Tiller, The NURBS Book, ch. 5). The levels with the argument a come first, so every coefficient
+    /// shares them with those of fewer times a: they are computed once for all.
+    ///
+    /// # Preconditions
+    /// `span` is a knot interval of positive width of the range of `knots`; `weight` is 1 for every index where the
+    /// piece is not rational (it is not read then: de Boor's scheme keeps ones as they are).
+    ///
+    /// # Cost
+    /// One read of each control point and weight and of the 2p knots around the interval; O(p³) steps of de Boor's scheme, about two thirds of those of p + 1
+    /// blossoms evaluated one by one; no allocation.
     pub fn extracted(
         knots: &KnotVector,
         span: usize,
@@ -549,26 +558,44 @@ impl<P: VectorSpace> Segment<P> {
         let s = span as isize;
         let (a, b) = (knots.knot(s), knots.knot(s + 1));
         let mut seg = Segment::empty(p, a, b, rational);
-        for k in 0..=p {
-            let mut d = [P::ZERO; MAX_NURBS_DEGREE + 1];
-            let mut w = [1.0; MAX_NURBS_DEGREE + 1];
-            for r in 0..=p {
-                let i = s - p as isize + r as isize;
-                d[r] = point(i);
-                w[r] = weight(i);
+        // The control points and weights of the interval, after the levels with the argument a taken so far.
+        let mut points = [P::ZERO; MAX_NURBS_DEGREE + 1];
+        let mut weights = [1.0; MAX_NURBS_DEGREE + 1];
+        for r in 0..=p {
+            let i = s - p as isize + r as isize;
+            points[r] = point(i);
+            if rational {
+                weights[r] = weight(i);
             }
-            for j in 1..=p {
-                let x = if j <= p - k { a } else { b };
-                for r in (j..=p).rev() {
-                    let lo = knots.knot(s - p as isize + r as isize);
-                    let hi = knots.knot(s + 1 + r as isize - j as isize);
-                    let alpha = (x - lo) / (hi - lo);
-                    d[r] = d[r - 1] * (1.0 - alpha) + d[r] * alpha;
+        }
+        // The knots the levels read, knot(span − p + 1) to knot(span + p), each looked up once.
+        let mut near = [0.0; 2 * MAX_NURBS_DEGREE];
+        for (k, slot) in near.iter_mut().enumerate().take(2 * p) {
+            *slot = knots.knot(s - p as isize + 1 + k as isize);
+        }
+        // Level j of de Boor's scheme with the argument x, on the entries j to p.
+        let level = |d: &mut [P; MAX_NURBS_DEGREE + 1], w: &mut [f64; MAX_NURBS_DEGREE + 1], j: usize, x: f64| {
+            for r in (j..=p).rev() {
+                // knot(span − p + r) and knot(span + 1 + r − j).
+                let (lo, hi) = (near[r - 1], near[p + r - j]);
+                let alpha = (x - lo) / (hi - lo);
+                d[r] = d[r - 1] * (1.0 - alpha) + d[r] * alpha;
+                if rational {
                     w[r] = w[r - 1] * (1.0 - alpha) + w[r] * alpha;
                 }
             }
-            seg.points[k] = d[p];
-            seg.weights[k] = w[p];
+        };
+        // After `taken` levels with a, the remaining levels with b give coefficient p − taken.
+        for taken in 0..=p {
+            let (mut d, mut w) = (points, weights);
+            for j in taken + 1..=p {
+                level(&mut d, &mut w, j, b);
+            }
+            seg.points[p - taken] = d[p];
+            seg.weights[p - taken] = w[p];
+            if taken < p {
+                level(&mut points, &mut weights, taken + 1, a);
+            }
         }
         seg
     }
@@ -2315,6 +2342,74 @@ mod tests {
                     [Range::point(p.weights[k]), Range::point(0.0), Range::point(0.0)]
                 });
                 assert_eq!(alone, padded, "({i}, {j})");
+            }
+        }
+    }
+
+    /// Coefficient k of the piece of the interval `span` by itself: the blossom at (a, …, a, b, …, b) with k times b,
+    /// all levels of de Boor's scheme on all control points of the interval. The general case of
+    /// [`Segment::extracted`], homogeneous point and weight.
+    fn blossom_of_interval(knots: &KnotVector, span: usize, control: &[(Vec3, f64)], k: usize) -> (Vec3, f64) {
+        let p = knots.degree();
+        let s = span as isize;
+        let (a, b) = (knots.knot(s), knots.knot(s + 1));
+        let mut d = [Vec3::ZERO; MAX_NURBS_DEGREE + 1];
+        let mut w = [1.0; MAX_NURBS_DEGREE + 1];
+        for r in 0..=p {
+            let i = (s - p as isize + r as isize).rem_euclid(control.len() as isize) as usize;
+            (d[r], w[r]) = (control[i].0 * control[i].1, control[i].1);
+        }
+        for j in 1..=p {
+            let x = if j <= p - k { a } else { b };
+            for r in (j..=p).rev() {
+                let lo = knots.knot(s - p as isize + r as isize);
+                let hi = knots.knot(s + 1 + r as isize - j as isize);
+                let alpha = (x - lo) / (hi - lo);
+                d[r] = d[r - 1] * (1.0 - alpha) + d[r] * alpha;
+                w[r] = w[r - 1] * (1.0 - alpha) + w[r] * alpha;
+            }
+        }
+        (d[p], w[p])
+    }
+
+    #[test]
+    fn the_extraction_of_an_interval_gives_the_blossom_of_every_coefficient() {
+        let open = |degree: usize, inner: &[f64]| {
+            let ends = |x: f64| std::iter::repeat_n(x, degree + 1);
+            let knots = ends(0.0).chain(inner.iter().copied()).chain(ends(3.0)).collect();
+            KnotVector::new(degree, knots, false).expect("valid knots")
+        };
+        let vectors = [
+            open(1, &[]),
+            open(2, &[]),
+            open(3, &[0.3, 1.7, 2.0]),
+            open(5, &[0.7, 0.7, 1.1, 2.9]),
+            KnotVector::new(3, vec![0.0, 1.0, 2.5, 3.0, 4.2], true).expect("valid knots"),
+        ];
+        for knots in vectors {
+            let (p, n) = (knots.degree(), knots.count());
+            for rational in [false, true] {
+                let control: Vec<(Vec3, f64)> = (0..n)
+                    .map(|i| {
+                        let t = i as f64;
+                        let w = if rational { 1.0 + 0.3 * (i % 4) as f64 } else { 1.0 };
+                        (Vec3::new(t * 0.1, 1.0 / (t + 3.0), t * t * 0.7), w)
+                    })
+                    .collect();
+                let at = |i: isize| control[i.rem_euclid(n as isize) as usize];
+                // Every knot interval of the range that has a width: from the degree on if open.
+                let first = if knots.period().is_some() { 0 } else { p };
+                for span in (first..n).filter(|&i| knots.knot(i as isize) < knots.knot(i as isize + 1)) {
+                    let piece = Segment::extracted(&knots, span, |i| at(i).0 * at(i).1, |i| at(i).1, rational);
+                    for k in 0..=p {
+                        let (point, weight) = blossom_of_interval(&knots, span, &control, k);
+                        assert_eq!(
+                            (piece.points[k], piece.weights[k]),
+                            (point, weight),
+                            "degree {p}, interval {span}, coefficient {k}, rational {rational}"
+                        );
+                    }
+                }
             }
         }
     }
