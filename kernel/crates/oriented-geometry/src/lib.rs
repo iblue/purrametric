@@ -215,8 +215,10 @@ pub trait OrientedLoopRef {
     /// degenerate), and if a quadrature does not converge.
     ///
     /// # Cost
-    /// An adaptive quadrature over each span of each lane, to [`LOOP_SIGN_FIRST_TARGET`] of the area of the box of the
-    /// loop, usually one rule per span; refined by [`LOOP_SIGN_REFINEMENT`] while the sign is not certain.
+    /// Per span of each lane, where its curve is a polynomial of degree p (a line, a NURBS curve without weights), p
+    /// evaluations of the curve and its derivative, which integrate it exactly; otherwise an adaptive quadrature to
+    /// [`LOOP_SIGN_FIRST_TARGET`] of the area of the box of the loop, usually one rule per span. Again for every
+    /// refinement by [`LOOP_SIGN_REFINEMENT`] while the sign is not certain.
     fn surrounds_face(self) -> Option<bool>;
 
     /// The area the loop encloses in (u, v), run with the face on its left, and the centroid of that area: positive

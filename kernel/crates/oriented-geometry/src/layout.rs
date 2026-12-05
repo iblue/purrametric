@@ -12,7 +12,7 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
+use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
 use pm_numerics::{
     Box2, Comparison, Integrand, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, SolveError, TARGET_DIVISOR, Vec2,
     classify, compare_exact, larger_exact, same_parameter,
@@ -21,6 +21,11 @@ use pm_topology::{FaceRef, Facing, LaneRef, LoopRef};
 
 use crate::sign;
 use crate::{OrientedFaceRef, OrientedLoopRef};
+
+/// The degree of the polynomial of the straight continuation of a NURBS curve beyond its data over its transition to a
+/// ray (its span between the end of the data and the ray, where a cubic fades the curvature out), which a span of the
+/// curve may be whatever its degree.
+const TRANSITION_DEGREE: usize = 3;
 
 /// The first accuracy of the area of a loop in the parameter plane, relative to the area of its box, when only its
 /// sign is asked for ([`OrientedLoopRef::surrounds_face`]). Coarse, because a loop around a region that is not thin
@@ -68,8 +73,8 @@ pub(crate) fn uv_winding(l: LoopRef<'_>) -> (i32, i32) {
 }
 
 /// See [`OrientedLoopRef::surrounds_face`]: the sign of the area by Green's theorem, ∮ u dv ([`around_loop`]). Every
-/// span is integrated to the target t, so the error of the sum is at most t times the number of spans; the sign is
-/// certain once the area exceeds that, otherwise the target is refined.
+/// span is integrated to the target t ([`area_of_spans`]), so the error of the sum is at most t times the number of
+/// spans; the sign is certain once the area exceeds that, otherwise the target is refined.
 pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     if l.winding() != (0, 0) {
         return None;
@@ -95,8 +100,7 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     {
         let (area, spans) = around_loop(
             l,
-            target,
-            |p, d| p.x * d.y,
+            |pcurve, spans| area_of_spans(pcurve, spans, target),
             |from, to| (from.x + to.x) / 2.0 * (to.y - from.y),
         )
         .ok()?;
@@ -110,6 +114,52 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
         target *= LOOP_SIGN_REFINEMENT;
     }
     None
+}
+
+/// The degree of the polynomial that `pcurve` is on every one of its spans ([`PCurveEval::spans`]), its continuation
+/// beyond its data included: 1 for a line, that of a NURBS curve without weights, at least [`TRANSITION_DEGREE`]; empty
+/// for a curve that is no polynomial.
+fn span_degree(pcurve: &PCurve) -> Option<usize> {
+    match pcurve {
+        PCurve::Line2(_) => Some(1),
+        PCurve::Nurbs2(n) if !n.is_rational() => Some(n.knots().degree().max(TRANSITION_DEGREE)),
+        PCurve::Nurbs2(_) | PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) => None,
+    }
+}
+
+/// ∫ u dv over the spans of `pcurve` between consecutive ones of `spans`. Where the curve is a polynomial of degree p on
+/// each ([`span_degree`]), the integrand u v′ is one of degree 2p − 1, and the rule exact for it gives the integral up
+/// to rounding ([`Quadrature::polynomial`]); otherwise the adaptive quadrature of each span to `target`.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if the adaptive quadrature does not converge.
+///
+/// # Cost
+/// Per span, p evaluations of the curve with its first derivative for a polynomial of degree p, otherwise an adaptive
+/// quadrature.
+fn area_of_spans(pcurve: &PCurve, spans: &[f64], target: f64) -> Result<f64, SolveError> {
+    let integrand = |t: f64| {
+        let d = pcurve.derivatives(t, 1);
+        d.at(0).x * d.at(1).y
+    };
+    match span_degree(pcurve) {
+        Some(p) => Ok(Quadrature::polynomial(integrand, spans, 2 * p - 1)),
+        None => integral_by_spans(integrand, spans, target),
+    }
+}
+
+/// The integrals of `f` over the spans between consecutive ones of `spans`, each by the adaptive quadrature to `target`
+/// so that it is smooth, summed.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if the quadrature of a span does not converge.
+///
+/// # Cost
+/// An adaptive quadrature per span.
+fn integral_by_spans<T: Integrand>(f: impl Fn(f64) -> T, spans: &[f64], target: f64) -> Result<T, SolveError> {
+    spans.windows(2).try_fold(T::ZERO, |sum, span| {
+        Ok(sum.plus(Quadrature::integrate(&f, span[0], span[1], target)?))
+    })
 }
 
 /// See [`OrientedLoopRef::uv_area_centroid`]: by Green's theorem ([`around_loop`]) the area ∮ u dv and the first
@@ -136,12 +186,18 @@ pub(crate) fn uv_area_centroid(l: LoopRef<'_>, target: f64) -> Result<(f64, Vec2
     );
     let scale = 1.0 / size;
     let local = |p: Vec2| (p - centre) * scale;
+    let moments = |p: Vec2, d: Vec2| {
+        let (q, dq) = (local(p), d * scale);
+        [q.x * dq.y, q.x * q.x / 2.0 * dq.y, -(q.y * q.y) / 2.0 * dq.x]
+    };
     let (sum, spans) = around_loop(
         l,
-        target,
-        |p, d| {
-            let (q, dq) = (local(p), d * scale);
-            [q.x * dq.y, q.x * q.x / 2.0 * dq.y, -(q.y * q.y) / 2.0 * dq.x]
+        |pcurve, spans| {
+            let integrand = |t: f64| {
+                let d = pcurve.derivatives(t, 1);
+                moments(d.at(0), d.at(1))
+            };
+            integral_by_spans(integrand, spans, target)
         },
         |from, to| {
             let (a, c) = (local(from), local(to));
@@ -163,21 +219,20 @@ pub(crate) fn uv_area_centroid(l: LoopRef<'_>, target: f64) -> Result<(f64, Vec2
 }
 
 /// The integral around the loop `l` in the parameter plane, signed so that the loop runs with the face on its left: of
-/// `along(point, derivative)` over the curve of every lane, each span of a curve integrated on its own to `target` so
-/// that the integrand is smooth, and of `chord(from, to)` over the way along a pole between two lanes
-/// ([`pole_chord`]). Returns the integral and the number of spans integrated.
+/// `along(curve, spans)` over the curve of every lane, with the bounds of its spans over the range of the lane
+/// ([`PCurveEval::spans`]), which integrates span by span so that the integrand is smooth, and of `chord(from, to)` over
+/// the way along a pole between two lanes ([`pole_chord`]). Returns the integral and the number of spans integrated.
 ///
 /// One walk around the loop for every integral of Green's theorem, the sign of its area and its centroid.
 ///
 /// # Errors
-/// [`SolveError::NotConverged`] if the quadrature of a span does not converge.
+/// That of `along`.
 ///
 /// # Cost
-/// An adaptive quadrature per span of each lane; one allocation for the lanes.
+/// The spans of each lane and `along` over them; one allocation for the lanes.
 fn around_loop<T: Integrand>(
     l: LoopRef<'_>,
-    target: f64,
-    along: impl Fn(Vec2, Vec2) -> T,
+    along: impl Fn(&PCurve, &[f64]) -> Result<T, SolveError>,
     chord: impl Fn(Vec2, Vec2) -> T,
 ) -> Result<(T, f64), SolveError> {
     let facing = l.face().facing();
@@ -186,15 +241,9 @@ fn around_loop<T: Integrand>(
     for (k, &lane) in lanes.iter().enumerate() {
         let e = lane.edge();
         let pcurve = lane.pcurve();
-        let mut integral = T::ZERO;
-        for span in pcurve.spans(e.t0(), e.t1()).windows(2) {
-            let integrand = |t: f64| {
-                let d = pcurve.derivatives(t, 1);
-                along(d.at(0), d.at(1))
-            };
-            integral = integral.plus(Quadrature::integrate(integrand, span[0], span[1], target)?);
-            spans += 1.0;
-        }
+        let bounds = pcurve.spans(e.t0(), e.t1());
+        let integral = along(pcurve, &bounds)?;
+        spans += bounds.windows(2).len() as f64;
         sum = sum.plus(integral.times(sign::uv_tangent(facing, lane.direction())));
         let at_pole = pole_chord(lane, lanes[(k + 1) % lanes.len()]).map_or(T::ZERO, |(from, to)| chord(from, to));
         sum = sum.plus(at_pole.times(sign::normal(facing)));
@@ -458,7 +507,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::test_support::blend_fixtures;
-    use pm_geometry::{Cone, Cylinder, Frame, Plane, Sphere, Torus};
+    use pm_geometry::{Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere, Torus};
     use pm_numerics::Vec3;
 
     use super::*;
@@ -499,6 +548,49 @@ mod tests {
         let both_poles = Box2::new(Vec2::new(0.0, -2.0), Vec2::new(1.0, 2.0));
         assert_eq!(lies_inside_a_loop(&sphere, both_poles), Some(false));
         assert_eq!(lies_inside_a_loop(&sphere, Box2::unbounded()), Some(false));
+    }
+
+    #[test]
+    fn the_area_of_polynomial_spans_is_that_of_the_adaptive_quadrature() {
+        // A line, a quadratic, a cubic and a quintic NURBS curve, each over its spans from before its data to
+        // beyond them (the transition and the ray of the continuation): the rule exact for the polynomial of a span
+        // gives what the adaptive quadrature gives.
+        const TARGET: f64 = 1e-12;
+        let knots =
+            |degree: usize, knots: &[f64]| Arc::new(KnotVector::new(degree, knots.to_vec(), false).expect("valid"));
+        let nurbs = |knots: Arc<KnotVector>, points: &[(f64, f64)]| {
+            let points = points.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
+            PCurve::Nurbs2(Arc::new(NurbsCurve2::new(knots, points, Vec::new()).expect("regular")))
+        };
+        let quadratic = nurbs(
+            knots(2, &[0.0, 0.0, 0.0, 2.0, 2.0, 2.0]),
+            &[(0.0, 0.0), (1.0, 2.0), (4.0, 3.0)],
+        );
+        let cubic = nurbs(
+            knots(3, &[0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0]),
+            &[(0.0, 0.0), (1.0, 0.5), (1.5, 2.0), (3.0, 2.5), (4.0, 4.0)],
+        );
+        let quintic = nurbs(
+            knots(5, &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]),
+            &[(0.0, 0.0), (1.0, 0.5), (1.5, 2.0), (2.5, 2.2), (3.0, 3.5), (4.0, 4.0)],
+        );
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.5, -1.0), Vec2::new(0.6, 0.8)));
+        for (curve, degree) in [(line, 1), (quadratic, TRANSITION_DEGREE), (cubic, 3), (quintic, 5)] {
+            assert_eq!(span_degree(&curve), Some(degree));
+            let spans = curve.spans(-1.5, 3.5);
+            let integrand = |t: f64| {
+                let d = curve.derivatives(t, 1);
+                d.at(0).x * d.at(1).y
+            };
+            for span in spans.windows(2) {
+                let area = area_of_spans(&curve, span, TARGET).expect("exact");
+                let adaptive = integral_by_spans(integrand, span, TARGET).expect("converges");
+                assert!((area - adaptive).abs() <= 1e-10, "{span:?}: {area} against {adaptive}");
+            }
+        }
+        // A circle is no polynomial.
+        let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::new(0.0, 1.0)), 1.0));
+        assert_eq!(span_degree(&circle), None);
     }
 
     #[test]

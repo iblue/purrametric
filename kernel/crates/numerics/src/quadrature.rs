@@ -305,6 +305,48 @@ impl Quadrature {
         sum.times(half)
     }
 
+    /// The integral of `f` over [bounds[0], bounds[last]] for an `f` that is a polynomial of degree at most `degree`
+    /// between every two consecutive bounds, e.g. over the spans of a B-spline: exact up to rounding, by the
+    /// Gauss–Legendre rule with the fewest points exact for it ([`gauss_legendre`]), ⌊degree / 2⌋ + 1, on each of them,
+    /// without an estimate of an error. E.g. u v′ over the spans of a curve of degree p in a parameter plane, of degree
+    /// 2p − 1, with p points per span where the 15 of [`Quadrature::kronrod`] would evaluate the curve several times as
+    /// often.
+    ///
+    /// # Preconditions
+    /// The bounds ascend and are finite.
+    ///
+    /// # Cost
+    /// ⌊degree / 2⌋ + 1 evaluations of `f` per pair of consecutive bounds; the rule once, O(degree²) arithmetic with a
+    /// cosine per two points and two allocations, none without such a pair.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Quadrature;
+    ///
+    /// // x⁵ for x < 1 and 1 beyond, over [0, 2] by three points each: 1 / 6 + 1.
+    /// let f = |x: f64| if x < 1.0 { x * x * x * x * x } else { 1.0 };
+    /// let integral = Quadrature::polynomial(f, &[0.0, 1.0, 2.0], 5);
+    /// assert!((integral - 7.0 / 6.0).abs() < 1e-14);
+    /// ```
+    pub fn polynomial<T: Integrand>(mut f: impl FnMut(f64) -> T, bounds: &[f64], degree: usize) -> T {
+        assert!(
+            bounds.is_sorted() && bounds.iter().all(|b| b.is_finite()),
+            "integration over finite, ascending bounds, got {bounds:?}"
+        );
+        if bounds.len() < 2 {
+            return T::ZERO;
+        }
+        let (nodes, weights) = gauss_legendre(degree / 2 + 1);
+        bounds.windows(2).fold(T::ZERO, |integral, w| {
+            let (half, mid) = ((w[1] - w[0]) * 0.5, w[0] + (w[1] - w[0]) * 0.5);
+            let sum = nodes
+                .iter()
+                .zip(&weights)
+                .fold(T::ZERO, |sum, (&x, &weight)| sum.plus(f(mid + half * x).times(weight)));
+            integral.plus(sum.times(half))
+        })
+    }
+
     /// The integral of `f` over a rectangle, with the tensor product of the Gauss-Kronrod rules: while the error
     /// estimates (of the worst component) of the cells sum to more than `target` allows, the cell with the largest
     /// estimate is split into four.
@@ -721,6 +763,26 @@ mod tests {
         let adaptive = Quadrature::integrate(sin, 0.0, 0.5, 1e-14).expect("converges");
         assert!((Quadrature::kronrod(sin, 0.0, 0.5) - adaptive).abs() <= 1e-14);
         assert_eq!(Quadrature::kronrod(|x: f64| x, 1.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn the_rule_of_the_fewest_points_integrates_a_polynomial_of_its_degree() {
+        // xⁿ over [−1, 2]: (2ⁿ⁺¹ − (−1)ⁿ⁺¹) / (n + 1), for every degree up to the highest of two NURBS factors, over
+        // one piece and over three.
+        for n in 0..=21 {
+            let power = |x: f64| (0..n).fold(1.0, |p, _| p * x);
+            let end = |x: f64| (0..=n).fold(1.0, |p, _| p * x);
+            let exact = (end(2.0) - end(-1.0)) / (n + 1) as f64;
+            for bounds in [&[-1.0, 2.0][..], &[-1.0, -0.25, 0.5, 2.0]] {
+                let rule = Quadrature::polynomial(power, bounds, n);
+                assert!(
+                    (rule - exact).abs() <= 1e-12 * exact.abs().max(1.0),
+                    "degree {n} over {bounds:?}: {rule} for {exact}"
+                );
+            }
+        }
+        assert_eq!(Quadrature::polynomial(|x: f64| x, &[1.0, 1.0], 1), 0.0);
+        assert_eq!(Quadrature::polynomial(|x: f64| x, &[1.0], 1), 0.0);
     }
 
     #[test]
