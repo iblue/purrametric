@@ -2847,8 +2847,9 @@ impl Measured {
     /// no more.
     ///
     /// # Cost
-    /// One measure on the surface ([`foot`]) for the centre and one per side that may be split, and the normal at the
-    /// foot of the centre ([`normal_at_foot`]).
+    /// One measure on the surface ([`foot`]) for the centre and one per side that may be split, up to the first that
+    /// misses the quality; the normal at the foot of the centre ([`normal_at_foot`]), which costs as much as several of
+    /// them, only where no side misses. The sides it measures are kept for the choice of the side to split.
     fn is_coarse<S: Meshed>(&mut self, face: &S, quality: MeshQuality) -> bool {
         let centre = (self.point[0] + self.point[1] + self.point[2]) * (1.0 / 3.0);
         let found = foot(
@@ -2860,19 +2861,18 @@ impl Measured {
         if beyond_chord(found.deviation, quality) {
             return true;
         }
+        if (0..3).any(|i| !self.fixed[i] && misses_quality(self.side_error(face, quality, i))) {
+            return true;
+        }
         let longest = largest_exact(
             (0..3).map(|i| self.point[i].dist(self.point[(i + 1) % 3])),
             0.0,
             "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
         );
-        let bent = || {
+        beyond_chord(longest, quality) && {
             let n_centre = normal_at_foot(face, quality, centre, &found);
             self.normal.iter().any(|&n| beyond_angle(n, n_centre, quality))
-        };
-        if beyond_chord(longest, quality) && bent() {
-            return true;
         }
-        (0..3).any(|i| !self.fixed[i] && misses_quality(self.side_error(face, quality, i)))
     }
 
     /// How far side `i` (opposite corner i) misses the quality, as a multiple of it: the larger of the deviation of
@@ -3016,6 +3016,58 @@ mod tests {
         assert_eq!(taken, expected);
         assert_eq!(taken.len(), 4);
         assert!(taken[0].0 > taken[2].0);
+    }
+
+    /// The triangle with the corners `uv` on `surface`, no side on a lane, nothing measured yet.
+    fn measured(surface: &Surface, uv: [Vec2; 3]) -> Measured {
+        Measured {
+            uv,
+            point: uv.map(|p| Meshed::point(surface, p)),
+            normal: uv.map(|p| Meshed::normal(surface, p)),
+            fixed: [false; 3],
+            side_errors: [None; 3],
+        }
+    }
+
+    /// Triangles over `measured_surfaces`, from fine to several steps of the quality, both ways round.
+    fn measured_triangles() -> Vec<(Surface, [Vec2; 3])> {
+        let mut triangles = Vec::new();
+        for (surface, region) in measured_surfaces() {
+            let across = (region.max - region.min) * (1.0 / 8.0);
+            for i in 0..8 {
+                for j in 0..8 {
+                    let a = region.min + Vec2::new(across.x * i as f64, across.y * j as f64);
+                    for span in [0.02, 0.1, 0.4, 1.2] {
+                        let b = region.held(a + Vec2::new(span, 0.1 * span));
+                        let c = region.held(a + Vec2::new(0.3 * span, span));
+                        triangles.push((surface.clone(), [a, b, c]));
+                        triangles.push((surface.clone(), [a, c, b]));
+                    }
+                }
+            }
+        }
+        triangles
+    }
+
+    #[test]
+    fn a_triangle_is_coarse_if_its_centre_a_side_or_the_normal_at_its_centre_misses() {
+        let quality = MeshQuality::new(0.0625, 0.2);
+        let mut seen = [0; 2];
+        for (surface, uv) in measured_triangles() {
+            let mut triangle = measured(&surface, uv);
+            // The general case: every criterion evaluated, none spared by another.
+            let centre = (triangle.point[0] + triangle.point[1] + triangle.point[2]) * (1.0 / 3.0);
+            let found = foot(&surface, quality, centre, (uv[0] + uv[1] + uv[2]) * (1.0 / 3.0));
+            let off = beyond_chord(found.deviation, quality);
+            let sides = [0, 1, 2].map(|i| misses_quality(triangle.measure_side(&surface, quality, i)));
+            let n_centre = normal_at_foot(&surface, quality, centre, &found);
+            let long = (0..3).any(|i| beyond_chord(triangle.point[i].dist(triangle.point[(i + 1) % 3]), quality));
+            let bent = long && triangle.normal.iter().any(|&n| beyond_angle(n, n_centre, quality));
+            let coarse = off || sides.contains(&true) || bent;
+            assert_eq!(triangle.is_coarse(&surface, quality), coarse, "{uv:?} on {surface:?}");
+            seen[usize::from(coarse)] += 1;
+        }
+        assert!(seen[0] > 0 && seen[1] > 0, "both outcomes occur: {seen:?}");
     }
 
     /// Surfaces with what the bound has to get right: a pole, an apex, a tube.
