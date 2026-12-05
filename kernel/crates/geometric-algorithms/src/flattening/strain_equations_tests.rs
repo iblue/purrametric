@@ -91,8 +91,9 @@ fn check(problem: &Problem<'_>, stride: usize) {
 }
 
 /// The problem of the one bent patch `region` of `surface` from `start`, winding with the twist of the start where
-/// `winds` gives it as the window, R solved, the patch mirrored where `mirrored`.
-fn problem<'a>(
+/// `winds` gives it as the window, R solved, the patch mirrored where `mirrored`: the flat is then the start mirrored,
+/// and its twist that of the start mirrored.
+pub(super) fn problem<'a>(
     surface: &'a Surface,
     region: &'a PatchRegion,
     start: &GridMap,
@@ -103,7 +104,7 @@ fn problem<'a>(
         axis: 0,
         start: 0.0,
         period,
-        twist: Twist2::of(around, start.turning(0, region.middle().y)),
+        twist: in_map(Twist2::of(around, start.turning(0, region.middle().y)), mirrored),
     });
     Problem {
         bent: vec![Bent {

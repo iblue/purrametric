@@ -2228,7 +2228,7 @@ fn a_curve_through_the_image_of_a_pole_is_cut_there_into_pieces_that_end_on_the_
 }
 
 /// The biquadratic NURBS surface over [0, 1]² with the control points `points`, row by row in u.
-fn biquadratic(points: [[Vec3; 3]; 3]) -> Surface {
+pub(super) fn biquadratic(points: [[Vec3; 3]; 3]) -> Surface {
     let quadratic = std::sync::Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots"));
     let surface = pm_geometry::NurbsSurface::new(quadratic.clone(), quadratic, points.concat(), Vec::new())
         .expect("a regular patch");
@@ -2608,31 +2608,41 @@ fn a_curved_patch_joined_to_a_plane_along_a_straight_line_is_refused_as_well() {
     );
 }
 
-/// The pitch of the screw flight of [`a_screw_flight_over_one_and_a_half_revolutions_overlaps`]: the height it rises
-/// per revolution.
-const FLIGHT_PITCH: f64 = 2.0;
+/// The pitch of the screw flight of [`screw_flight`]: the height it rises per revolution.
+pub(super) const FLIGHT_PITCH: f64 = 2.0;
 
-/// The revolutions of the screw flight of [`a_screw_flight_over_one_and_a_half_revolutions_overlaps`]: more than the
-/// one revolution its flat curls by about once around.
-const FLIGHT_REVOLUTIONS: f64 = 1.5;
+/// The radii between which the flight of [`screw_flight`] lies: from its shaft to its outer edge.
+pub(super) const FLIGHT_RADII: (f64, f64) = (1.0, 2.0);
 
-#[test]
-fn a_screw_flight_over_one_and_a_half_revolutions_overlaps() {
-    // The flight of a screw conveyor between the radii 1 and 2 over one and a half revolutions: a segment out from the
-    // axis swept up along it with a whole turn per pitch, a helicoid. Its outer edge is longer than its inner one, so
-    // laid flat it curls nearly once around per revolution and comes to lie over itself.
-    let flight = Surface::Sweep(std::sync::Arc::new(pm_geometry::SweepSurface::new(
+/// The surface of the flight of a screw conveyor about the z axis: a segment out from the axis swept up along it with
+/// a whole turn per [`FLIGHT_PITCH`], a helicoid; u the distance from the axis, v the height.
+pub(super) fn screw_flight() -> Surface {
+    Surface::Sweep(std::sync::Arc::new(pm_geometry::SweepSurface::new(
         pm_geometry::Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X)),
         pm_geometry::Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::Z)),
         Vec3::Y,
         0.0,
         pm_geometry::Twist::Rate(TAU / FLIGHT_PITCH),
-    )));
+    )))
+}
+
+/// The box in the parameters of [`screw_flight`] of the flight between [`FLIGHT_RADII`] over `revolutions`.
+pub(super) fn flight_box(revolutions: f64) -> Box2 {
+    Box2::new(
+        Vec2::new(FLIGHT_RADII.0, 0.0),
+        Vec2::new(FLIGHT_RADII.1, revolutions * FLIGHT_PITCH),
+    )
+}
+
+/// The flattening of the flight of [`screw_flight`] over `revolutions`, laid from its middle. Its outer edge is longer
+/// than its inner one, so laid flat it curls: by nearly a revolution per revolution.
+fn flight_laid_flat(revolutions: f64) -> Result<Flattening, FlatteningError> {
+    let area = flight_box(revolutions);
     let (a, b, c, d) = (
-        Vec2::new(1.0, 0.0),
-        Vec2::new(2.0, 0.0),
-        Vec2::new(2.0, FLIGHT_REVOLUTIONS * FLIGHT_PITCH),
-        Vec2::new(1.0, FLIGHT_REVOLUTIONS * FLIGHT_PITCH),
+        area.min,
+        Vec2::new(area.max.x, area.min.y),
+        area.max,
+        Vec2::new(area.min.x, area.max.y),
     );
     let lanes = vec![
         segment(a, b, None),
@@ -2642,8 +2652,35 @@ fn a_screw_flight_over_one_and_a_half_revolutions_overlaps() {
     ];
     let origin = FlatOrigin {
         patch: 0,
-        uv: Vec2::new(1.5, FLIGHT_REVOLUTIONS * FLIGHT_PITCH / 2.0),
+        uv: area.center(),
     };
-    let error = Flattening::new(vec![patch(flight, lanes)], Vec::new(), origin).expect_err("it curls over itself");
-    assert_eq!(error, FlatteningError::Overlaps(vec![0]));
+    Flattening::new(vec![patch(screw_flight(), lanes)], Vec::new(), origin)
+}
+
+#[test]
+fn a_screw_flight_over_more_than_a_revolution_overlaps() {
+    // Over one and a half revolutions, over nearly two and over three: the flat curls around once per revolution,
+    // about, and comes to lie over itself, however often it goes around.
+    for revolutions in [1.5, 1.8, 3.0] {
+        let error = flight_laid_flat(revolutions).expect_err("it curls over itself");
+        assert_eq!(error, FlatteningError::Overlaps(vec![0]), "{revolutions} revolutions");
+    }
+}
+
+#[test]
+fn a_screw_flight_short_of_a_revolution_lies_flat_nearly_unstrained() {
+    // Nine tenths of a revolution curl by less than a whole turn in the flat: the flight lies beside itself, and a
+    // helicoid this narrow against its pitch is strained by less than a hundredth.
+    let flat = flight_laid_flat(0.9).expect("it lies flat");
+    let largest = flat.largest_change().expect("a strained patch");
+    assert!(largest.length > 1e-4 && largest.length < 1e-2, "{largest:?}");
+    // The outer edge keeps its length in the flat within that strain: the helix of radius 2 over 0.9 revolutions.
+    let area = flight_box(0.9);
+    let on_edge = |k: usize| Vec2::new(area.max.x, area.max.y * k as f64 / 64.0);
+    let length: f64 = (0..64)
+        .map(|k| (flat.point(0, on_edge(k + 1)) - flat.point(0, on_edge(k))).length())
+        .sum();
+    let rise = FLIGHT_PITCH / TAU;
+    let helix = 0.9 * TAU * pm_numerics::sqrt(FLIGHT_RADII.1 * FLIGHT_RADII.1 + rise * rise);
+    assert!((length / helix - 1.0).abs() < 1e-2, "{length} against {helix}");
 }

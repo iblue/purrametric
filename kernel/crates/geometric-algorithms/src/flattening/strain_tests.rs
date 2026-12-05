@@ -48,7 +48,7 @@ fn square(lo: Vec2, hi: Vec2) -> Box2 {
 }
 
 /// The region of the patch of `surface` over the box `b` of its parameters, its loop counterclockwise.
-fn region_of(surface: &Surface, b: Box2) -> PatchRegion {
+pub(super) fn region_of(surface: &Surface, b: Box2) -> PatchRegion {
     let (p, q, r, t) = (b.min, Vec2::new(b.max.x, b.min.y), b.max, Vec2::new(b.min.x, b.max.y));
     let lanes = vec![
         segment(p, q, None),
@@ -289,10 +289,10 @@ fn a_map_that_turns_over_folds_the_patch_and_one_that_keeps_orientation_does_not
     ));
     let region = region_of(&plane, square(Vec2::ZERO, Vec2::new(1.0, 1.0)));
     let lines: Vec<f64> = vec![-0.25, 0.25, 0.75, 1.25];
-    let identity = pm_geometry::SplineMap::on_lines(&lines, &lines, None, |p| p).grid_map();
+    let identity = pm_geometry::SplineMap::through(&lines, &lines, None, |p| p).grid_map();
     assert!(!folds(&identity, &region, &[]));
     let folded =
-        pm_geometry::SplineMap::on_lines(&lines, &lines, None, |p| Vec2::new(p.x * (1.0 - p.x), p.y)).grid_map();
+        pm_geometry::SplineMap::through(&lines, &lines, None, |p| Vec2::new(p.x * (1.0 - p.x), p.y)).grid_map();
     assert!(folds(&folded, &region, &[]));
 }
 

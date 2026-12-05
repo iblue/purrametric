@@ -400,7 +400,7 @@ impl GridMap {
     /// use pm_numerics::Vec2;
     ///
     /// // A straight map does not turn.
-    /// let map = SplineMap::on_lines(&[0.0, 1.0, 2.0], &[0.0, 1.0], None, |p| Vec2::new(3.0 * p.x, p.y)).grid_map();
+    /// let map = SplineMap::through(&[0.0, 1.0, 2.0], &[0.0, 1.0], None, |p| Vec2::new(3.0 * p.x, p.y)).grid_map();
     /// assert!(map.turning(0, 0.5).abs() < 1e-15);
     /// ```
     pub fn turning(&self, axis: usize, across: f64) -> f64 {
@@ -464,38 +464,6 @@ impl GridMap {
     }
 }
 
-impl GridMap {
-    /// The map on every other line of its grid, and its last line, in each direction with more than `cells` cells: the
-    /// nodes on the kept lines with their data. Of an odd number of cells the last stays as it is. Not the same map in
-    /// general, only where the map is one bicubic on each new cell; e.g. a coarse start for a solve that refines
-    /// ([`GridMap::refined`]).
-    ///
-    /// # Cost
-    /// The nodes kept, copied.
-    pub fn coarsened(&self, cells: usize) -> GridMap {
-        let keeps = |lines: &[f64]| lines.len() - 1 > cells;
-        let (by_u, by_v) = (keeps(&self.us), keeps(&self.vs));
-        let kept = |lines: &[f64], halve: bool| -> Vec<usize> {
-            let last = lines.len() - 1;
-            (0..lines.len())
-                .filter(|&k| !halve || k.is_multiple_of(2) || k == last)
-                .collect()
-        };
-        let (iu, iv) = (kept(&self.us, by_u), kept(&self.vs, by_v));
-        let nodes = iu
-            .iter()
-            .flat_map(|&i| iv.iter().map(move |&j| (i, j)))
-            .map(|(i, j)| self.nodes[self.index(i, j)])
-            .collect();
-        GridMap::new(
-            iu.iter().map(|&i| self.us[i]).collect(),
-            iv.iter().map(|&j| self.vs[j]).collect(),
-            nodes,
-            self.period,
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,29 +503,6 @@ mod tests {
             assert!((dv - Vec2::new(u * u, 3.0 * v * v)).length() < 1e-12);
             assert!((duv - Vec2::new(2.0 * u, 0.0)).length() < 1e-12);
             assert_eq!(map.jacobian(Vec2::new(u, v)), [du, dv]);
-        }
-    }
-
-    #[test]
-    fn a_coarsened_grid_keeps_every_other_line_where_it_has_more_cells_than_asked() {
-        // The polynomial on 8 by 4 cells: halved in each direction with more than 2.
-        let map = polynomial_on(8, 4);
-        let coarse = map.coarsened(2);
-        assert_eq!((coarse.us().len(), coarse.vs().len()), (5, 3));
-        // A bicubic on every new cell: the polynomial stays.
-        for &(u, v) in &[(0.3, 0.7), (1.7, 0.1)] {
-            let uv = Vec2::new(u, v);
-            assert!((coarse.point(uv) - map.point(uv)).length() < 1e-12);
-        }
-        assert_eq!(map.coarsened(8), map, "no direction has more than 8 cells");
-        // Of 5 cells along u the lines 0, 2 and 4 stay, and the last, which closes the last cell as it was.
-        let odd = polynomial_on(5, 2).coarsened(2);
-        let lines = polynomial_on(5, 2).us().to_vec();
-        assert_eq!(odd.us(), &[lines[0], lines[2], lines[4], lines[5]]);
-        assert_eq!(odd.vs().len(), 3, "2 cells along v are not more than asked");
-        for &(u, v) in &[(0.3, 0.7), (1.9, 0.1)] {
-            let uv = Vec2::new(u, v);
-            assert!((odd.point(uv) - map.point(uv)).length() < 1e-12);
         }
     }
 

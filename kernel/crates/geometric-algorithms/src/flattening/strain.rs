@@ -78,19 +78,26 @@
 //!    middle of its extent. The solve ends where a step, corrected, moves the maps by less than a tenth of
 //!    [`LINEAR_RESOLUTION`], taken where it lowers E and left where it does not, since at the least E changes within
 //!    its rounding.
-//! 4. **Refinement.** Each bent patch starts from its start's points at the Greville abscissae of its grid coarsened to
-//!    at most [`DEVELOPMENT_START_CELLS`] cells per direction, every other line of it while it has more
-//!    ([`GridMap::coarsened`], [`SplineMap::on_lines`]); where it winds, turned back by the twist of the start once
-//!    around, which makes Ψ periodic. The spans are halved, which keeps the map, and solved again: first every span, then at every node on
-//!    the patch where the map (R^s ∘ Ψ where it winds, as solved) changed by more than [`LINEAR_RESOLUTION`], after the
-//!    motion of the plane that brings the new flat best onto the old (E does not see it, and the gauge fixes it by
-//!    control points, which change with the grid; the rigid components count by the corners of their extents), the two
-//!    spans about it in the direction the map resolves worse there ([`SplineMap::refined_lines`]): where its third
-//!    derivative jumps more across the knot line, times the cube of the span, the bound of what a cubic leaves of the
-//!    fourth derivative; along a period the spans about the end of the window are its last and its first. This goes on
-//!    until the maps change by less at every node on their patches; a span is halved no finer than the extent of its
-//!    patch over [`STRAIN_FINEST_CELLS`] ([`Levels`]). The flat takes a map that winds on the knot lines
-//!    of Ψ with its spans along the period halved until its Hermite cells follow the turn ([`flat_maps`]).
+//! 4. **Refinement.** Each bent patch starts as the bicubic spline through the points of its start
+//!    ([`SplineMap::through`]): placed, with every pole line of its grid one point, and where it winds turned back by
+//!    the twist of the start once around, which makes Ψ periodic. Its first grid is the grid of its start with every
+//!    other line of a direction left out, in u and in v in turns, while the direction has more than
+//!    [`DEVELOPMENT_START_CELLS`] cells and the spline without them holds the start: at the middle of every cell of the
+//!    start, the strain between its map and that of the spline on all the lines, the length of the difference of their
+//!    derivatives in an orthonormal frame of the tangent plane, is at most [`START_STRAIN`]. So the first grid is as
+//!    coarse as the start allows, and the solve finds the least on few unknowns before it refines it; and a start that
+//!    turns in the flat, as that of a strip that curls, keeps the lines its turn needs: a spline on fewer would cut the
+//!    turn short and start the solve compressed, far from the least. The spans are halved, which keeps the map, and
+//!    solved again: first every span, then at every node on the patch where the map (R^s ∘ Ψ where it winds, as solved)
+//!    changed by more than [`LINEAR_RESOLUTION`], after the motion of the plane that brings the new flat best onto the
+//!    old (E does not see it, and the gauge fixes it by control points, which change with the grid; the rigid
+//!    components count by the corners of their extents), the two spans about it in the direction the map resolves worse
+//!    there ([`SplineMap::refined_lines`]): where its third derivative jumps more across the knot line, times the cube
+//!    of the span, the bound of what a cubic leaves of the fourth derivative; along a period the spans about the end of
+//!    the window are its last and its first. This goes on until the maps change by less at every node on their patches;
+//!    a span is halved no finer than the extent of its patch over [`STRAIN_FINEST_CELLS`] ([`Levels`]). The flat takes
+//!    a map that winds on the knot lines of Ψ with its spans along the period halved until its Hermite cells follow the
+//!    turn ([`flat_maps`]).
 //! 5. **Folds.** On every cell of a bent patch that meets it, det J is a polynomial of degree 5 in u and in v. Its
 //!    Bernstein coefficients prove it positive; where they do not, the cell is halved, down to [`FOLD_HALVINGS`] times,
 //!    and a part whose corner has det J ≤ 0 on the patch folds the flat there.
@@ -139,9 +146,19 @@ pub const STRAIN_FINEST_CELLS: u32 = 1024;
 /// whole span has, so that they determine its control points. Depends on nothing else.
 pub const SPAN_HALVINGS: u32 = 2;
 
-/// The Gauss–Newton steps per solve at most. From a start one refinement away, a few steps converge; from the
-/// quasi-interpolated start, tens. Depends on nothing else.
+/// The Gauss–Newton steps per solve at most. From a start one refinement away, a few steps converge; from the first
+/// grid, tens. Depends on nothing else.
 pub const STRAIN_MAX_STEPS: usize = 60;
+
+/// The strain a first grid of a bent patch may add to its start (step 4 of the module doc): the most by which the
+/// derivatives of the map of the spline through the start on the first grid differ from those of the spline on all the
+/// lines of the start, in an orthonormal frame of the tangent plane. A hundredth: far below the compression at which E
+/// stops being convex (its second variation along a shear at the stretch λ in every direction is 2λ² − 1, negative
+/// below 1 / √2), which a grid that cuts short the turns of its start reaches, and small against the strain a solve
+/// takes away. The value matters little: the derivative of a cubic spline through a smooth map is of the third order,
+/// so the strain falls to an eighth where the cells are halved, and a tenth of this value asks for at most one halving
+/// more. Depends on nothing else.
+pub const START_STRAIN: f64 = 0.01;
 
 /// The most control points of the maps of least strain together: 160 by 160, whose normal equations (two unknowns per
 /// control point, banded by three rows of them) factor in seconds. Patches that need more are not smooth enough to be
@@ -456,10 +473,16 @@ impl PoleRow {
 /// The pole rows of the spline `spline` of the bent patch `bent`: its first and last line across the lines along an
 /// axis where they lie on a pole of its surface ([`pm_geometry::SingularityKind::Pole`]).
 fn pole_rows(bent: &Bent<'_>, spline: &SplineMap) -> Vec<PoleRow> {
+    pole_rows_on(bent.surface, &spline.us(), &spline.vs())
+}
+
+/// The pole rows of a grid on the lines `us` and `vs` over `surface`: its first and last line across the lines along
+/// an axis where they lie on a pole of the surface.
+fn pole_rows_on(surface: &Surface, us: &[f64], vs: &[f64]) -> Vec<PoleRow> {
     let mut rows = Vec::new();
-    for pole in bent.surface.poles() {
+    for pole in surface.poles() {
         let axis = pole.axis.index();
-        let across = if axis == 0 { spline.vs() } else { spline.us() };
+        let across = if axis == 0 { vs } else { us };
         for (last, line) in [(false, across[0]), (true, across[across.len() - 1])] {
             if same_parameter(line, pole.at) {
                 rows.push(PoleRow { axis, last });
@@ -730,56 +753,21 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
     })
 }
 
-/// The start of the solve of `problem` (step 4 of the module doc): per bent patch the spline on the lines of its
-/// start coarsened to at most [`DEVELOPMENT_START_CELLS`] cells per direction through its start's points, placed,
-/// turned back by the twist where it winds, its pole rows one point; the rigid components at their places and R at its
-/// start; and per bent patch the halvings its first grid allows ([`Levels::first`]).
+/// The start of the solve of `problem` (step 4 of the module doc): per bent patch the spline through its start
+/// ([`start_spline`]) on its first grid, the lines of the grid of its start of which every other one of a direction
+/// is left out, in u and in v in turns, while the direction has more than [`DEVELOPMENT_START_CELLS`] cells and the
+/// spline without them holds the start ([`holds_start`]); the rigid components at their places and R at its start;
+/// and per bent patch the halvings its first grid allows ([`Levels::first`]).
 ///
 /// # Preconditions
 /// Those of [`solve`].
 ///
 /// # Cost
-/// Per bent patch an evaluation of its start per control point.
+/// Per bent patch and grid tried, at most the halvings of the cells of its start in u and in v together, a spline
+/// through the start on it and its derivatives at the middle of every cell of the start; once an evaluation of the
+/// surface there.
 fn started(problem: &Problem<'_>) -> (State, Vec<Levels>) {
     assert!(!problem.bent.is_empty(), "a problem of least strain has a bent patch");
-    let mut levels = Vec::with_capacity(problem.bent.len());
-    let mut splines = Vec::with_capacity(problem.bent.len());
-    for bent in &problem.bent {
-        assert!(bent.start.period().is_none(), "a start of least strain has no period");
-        // The lines of the first grid: those of the start with every other one left out while more than
-        // DEVELOPMENT_START_CELLS cells remain.
-        let mut lines = bent.start.clone();
-        loop {
-            let fewer = lines.coarsened(DEVELOPMENT_START_CELLS);
-            if fewer.nodes().len() == lines.nodes().len() {
-                break;
-            }
-            lines = fewer;
-        }
-        // The control points in the plane of the map: the start placed, mirrored back where the flat mirrors it; where
-        // the patch winds, turned back by the twist of the start once around, which makes Ψ periodic.
-        let to_map = |p: Vec2| mirror(bent.mirrored, bent.place.apply(mirror(bent.mirrored, p)));
-        splines.push(match bent.window {
-            None => SplineMap::on_lines(lines.us(), lines.vs(), None, |uv| to_map(bent.start.point(uv))),
-            Some(winding) => {
-                let along = if winding.axis == 0 { lines.us() } else { lines.vs() };
-                assert!(
-                    same_parameter(along[0], winding.start)
-                        && same_parameter(along[along.len() - 1], winding.start + winding.period),
-                    "the start of a patch that winds covers its window once"
-                );
-                let back = in_map(winding.twist, bent.mirrored);
-                SplineMap::on_lines(lines.us(), lines.vs(), Some(winding.axis), |uv| {
-                    let s = (uv.component(winding.axis) - winding.start) / winding.period;
-                    back.exp(-s).apply(to_map(bent.start.point(uv)))
-                })
-            }
-        });
-        levels.push(Levels {
-            columns: Levels::first(lines.us()),
-            rows: Levels::first(lines.vs()),
-        });
-    }
     let turn = match problem.holonomy {
         Holonomy::Identity => {
             assert!(
@@ -790,31 +778,48 @@ fn started(problem: &Problem<'_>) -> (State, Vec<Levels>) {
         }
         Holonomy::Fixed(twist) | Holonomy::Free(twist) => twist,
     };
-    // A pole row starts as one point: where the patch winds the centre of R in the plane of its map, which every time
-    // of R keeps, else the mean of the row.
-    for (p, bent) in problem.bent.iter().enumerate() {
-        let spline = &splines[p];
-        let (nu, nv) = spline.count();
-        let mut points = spline.points().to_vec();
-        for row in pole_rows(bent, spline) {
-            let members: Vec<usize> = (0..nu)
-                .flat_map(|i| (0..nv).map(move |j| (i, j)))
-                .filter(|&at| row.holds(at, (nu, nv)))
-                .map(|(i, j)| spline.index(i, j))
-                .collect();
-            let point = match bent.window {
-                Some(_) => in_map(turn, bent.mirrored)
-                    .center()
-                    .expect("a patch that winds around its pole turns about it"),
-                None => {
-                    members.iter().map(|&k| points[k]).fold(Vec2::ZERO, |a, b| a + b) * (1.0 / members.len() as f64)
-                }
+    let mut levels = Vec::with_capacity(problem.bent.len());
+    let mut splines = Vec::with_capacity(problem.bent.len());
+    for bent in &problem.bent {
+        assert!(bent.start.period().is_none(), "a start of least strain has no period");
+        if let Some(winding) = bent.window {
+            let along = if winding.axis == 0 {
+                bent.start.us()
+            } else {
+                bent.start.vs()
             };
-            for k in members {
-                points[k] = point;
+            assert!(
+                same_parameter(along[0], winding.start)
+                    && same_parameter(along[along.len() - 1], winding.start + winding.period),
+                "the start of a patch that winds covers its window once"
+            );
+        }
+        let poles = pole_lines(bent, turn);
+        let mut lines = [bent.start.us().to_vec(), bent.start.vs().to_vec()];
+        let mut spline = start_spline(bent, &poles, &lines);
+        let held = held_of(bent, turn, &spline);
+        loop {
+            let mut coarser = false;
+            for axis in 0..2 {
+                if lines[axis].len() - 1 <= DEVELOPMENT_START_CELLS {
+                    continue;
+                }
+                let mut fewer = lines.clone();
+                fewer[axis] = every_other(&lines[axis]);
+                let candidate = start_spline(bent, &poles, &fewer);
+                if holds_start(bent, turn, &held, &candidate) {
+                    (lines, spline, coarser) = (fewer, candidate, true);
+                }
+            }
+            if !coarser {
+                break;
             }
         }
-        splines[p] = spline.with_points(points);
+        splines.push(spline);
+        levels.push(Levels {
+            columns: Levels::first(&lines[0]),
+            rows: Levels::first(&lines[1]),
+        });
     }
     let state = State {
         splines,
@@ -828,16 +833,190 @@ fn started(problem: &Problem<'_>) -> (State, Vec<Levels>) {
     (state, levels)
 }
 
+/// A line of the grid of the start of a bent patch on a pole of its surface, as the solve takes it: one point.
+#[derive(Clone, Copy, Debug)]
+struct PoleLine {
+    /// The row of control points on the line.
+    row: PoleRow,
+    /// The parameter of the line, across its direction.
+    at: f64,
+    /// The point the map takes the line to, the image of the pole.
+    point: Vec2,
+}
+
+/// The pole lines of the grid of the start of `bent` ([`pole_rows_on`]), each with the point the solve takes it to:
+/// where the patch winds the centre of R, the exp of `turn`, in the plane of its map, which every time of R keeps;
+/// else the mean of the points of the start on the nodes of the line, which a start that does not unroll its surface
+/// spreads.
+///
+/// # Cost
+/// An evaluation of the start per node of a pole line.
+fn pole_lines(bent: &Bent<'_>, turn: Twist2) -> Vec<PoleLine> {
+    let (us, vs) = (bent.start.us(), bent.start.vs());
+    pole_rows_on(bent.surface, us, vs)
+        .into_iter()
+        .map(|row| {
+            let (along, across) = if row.axis == 0 { (us, vs) } else { (vs, us) };
+            let at = across[if row.last { across.len() - 1 } else { 0 }];
+            let point = match bent.window {
+                Some(_) => in_map(turn, bent.mirrored)
+                    .center()
+                    .expect("a patch that winds around its pole turns about it"),
+                None => {
+                    let node = |t: f64| {
+                        if row.axis == 0 {
+                            Vec2::new(t, at)
+                        } else {
+                            Vec2::new(at, t)
+                        }
+                    };
+                    let sum = along
+                        .iter()
+                        .fold(Vec2::ZERO, |sum, &t| sum + start_at(bent, &[], node(t)));
+                    sum * (1.0 / along.len() as f64)
+                }
+            };
+            PoleLine { row, at, point }
+        })
+        .collect()
+}
+
+/// The spline of the map of `bent` through its start on `lines`, lines of the grid of its start in u and in v
+/// ([`SplineMap::through`] of [`start_at`] with the pole lines `poles`), periodic along its window where it winds;
+/// the control points of a pole row, which the spline through the one point of its line leaves at that point within
+/// the rounding, are that point.
+///
+/// # Preconditions
+/// `lines` hold the first and the last line of the start in each direction; along the window at least five.
+///
+/// # Cost
+/// An evaluation of the start per node of the lines, and a cubic spline through every line of them.
+fn start_spline(bent: &Bent<'_>, poles: &[PoleLine], lines: &[Vec<f64>; 2]) -> SplineMap {
+    let periodic = bent.window.map(|winding| winding.axis);
+    let spline = SplineMap::through(&lines[0], &lines[1], periodic, |uv| start_at(bent, poles, uv));
+    if poles.is_empty() {
+        return spline;
+    }
+    let count = spline.count();
+    let mut points = spline.points().to_vec();
+    for i in 0..count.0 {
+        for j in 0..count.1 {
+            if let Some(pole) = poles.iter().find(|pole| pole.row.holds((i, j), count)) {
+                points[spline.index(i, j)] = pole.point;
+            }
+        }
+    }
+    spline.with_points(points)
+}
+
+/// The point of the start of `bent` at `uv` as the spline of its map takes it (step 4 of the module doc): on one of
+/// the pole lines `poles` its point; else the point of its start placed, in the plane of its map, before the flat
+/// mirrors it; where it winds, turned back by the twist ξ of the start along its window, exp(−sξ) of it with
+/// s = (t − start) / P for the parameter t along the window, which is periodic over it.
+///
+/// # Preconditions
+/// `uv` lies on the grid of the start.
+fn start_at(bent: &Bent<'_>, poles: &[PoleLine], uv: Vec2) -> Vec2 {
+    if let Some(pole) = poles
+        .iter()
+        .find(|pole| same_parameter(uv.component(1 - pole.row.axis), pole.at))
+    {
+        return pole.point;
+    }
+    let placed = mirror(
+        bent.mirrored,
+        bent.place.apply(mirror(bent.mirrored, bent.start.point(uv))),
+    );
+    match bent.window {
+        None => placed,
+        Some(winding) => {
+            let s = (uv.component(winding.axis) - winding.start) / winding.period;
+            in_map(winding.twist, bent.mirrored).exp(-s).apply(placed)
+        }
+    }
+}
+
+/// Every other line of `lines`, and the last: the lines of a grid of half as many cells, the last cell of an odd
+/// number as it was.
+///
+/// # Preconditions
+/// At least two lines.
+fn every_other(lines: &[f64]) -> Vec<f64> {
+    let last = lines.len() - 1;
+    lines
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| k.is_multiple_of(2) || k == last)
+        .map(|(_, &line)| line)
+        .collect()
+}
+
+/// A place at which a first grid of a bent patch is held against its start ([`holds_start`]).
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    /// The place, in the parameters of the patch.
+    uv: Vec2,
+    /// L⁻¹ of the surface there ([`frame_at`]).
+    linv: [f64; 3],
+    /// The derivatives by u and by v there of the map of the spline through the start on all the lines of its grid.
+    along: [Vec2; 2],
+}
+
+/// The places at which a first grid of `bent` is held against `whole`, the spline through its start on all the lines
+/// of its grid ([`holds_start`]): the middles of the cells of the grid of the start at which the surface is regular,
+/// with the derivatives of the map of `whole` there, R the exp of `turn` ([`flat_of`]). The middle of a cell lies
+/// between the lines of every grid tried, where the derivatives of the splines through them differ, and never on a
+/// pole line, where the surface has no frame.
+///
+/// # Cost
+/// Per cell of the start an evaluation of the first derivatives of the surface and one of the spline.
+fn held_of(bent: &Bent<'_>, turn: Twist2, whole: &SplineMap) -> Vec<Held> {
+    let middles = |lines: &[f64]| -> Vec<f64> { lines.windows(2).map(|pair| (pair[0] + pair[1]) / 2.0).collect() };
+    let (us, vs) = (middles(bent.start.us()), middles(bent.start.vs()));
+    us.iter()
+        .flat_map(|&u| vs.iter().map(move |&v| Vec2::new(u, v)))
+        .filter_map(|uv| {
+            let (linv, _) = frame_at(bent.surface, uv)?;
+            let [_, by_u, by_v, _] = flat_of(bent, whole, turn, uv);
+            Some(Held {
+                uv,
+                linv,
+                along: [by_u, by_v],
+            })
+        })
+        .collect()
+}
+
+/// True if `spline`, the spline of `bent` through its start on some of the lines of its grid, holds the start (step 4
+/// of the module doc): at every place of `held` ([`held_of`]) the strain between its map, R the exp of `turn`, and
+/// the map held there is at most [`START_STRAIN`]: the length of (J − J_held) L⁻ᵀ, the difference of their
+/// derivatives in an orthonormal frame of the tangent plane.
+///
+/// # Cost
+/// An evaluation of the spline per place.
+fn holds_start(bent: &Bent<'_>, turn: Twist2, held: &[Held], spline: &SplineMap) -> bool {
+    held.iter().all(|place| {
+        let [_, by_u, by_v, _] = flat_of(bent, spline, turn, place.uv);
+        let [xx, _, yy] = metric(place.linv, products([by_u - place.along[0], by_v - place.along[1]]));
+        compare_with(sqrt(xx + yy), START_STRAIN) != Comparison::Greater
+    })
+}
+
 /// The point and the derivatives by u, by v and by u and v of the map of bent patch `p` of `state` at `uv`, in the plane
-/// before the flat mirrors it: its spline, or where it winds R^s ∘ Ψ by the rule of the product, the turn by sω and the
-/// term of the twist (ω ⊥Ψ + v) / P along the period, s = (t − start) / P.
+/// before the flat mirrors it ([`flat_of`] with its spline and R as solved).
 fn flat_derivatives(problem: &Problem<'_>, state: &State, p: usize, uv: Vec2) -> [Vec2; 4] {
-    let (spline, bent) = (&state.splines[p], &problem.bent[p]);
+    flat_of(&problem.bent[p], &state.splines[p], state.turn, uv)
+}
+
+/// The point and the derivatives by u, by v and by u and v at `uv` of the map of `bent` whose spline is `spline`, with
+/// R the exp of `turn`, in the plane before the flat mirrors it: its spline, or where it winds R^s ∘ Ψ by the rule of
+/// the product, the turn by sω and the term of the twist (ω ⊥Ψ + v) / P along the period, s = (t − start) / P.
+fn flat_of(bent: &Bent<'_>, spline: &SplineMap, turn: Twist2, uv: Vec2) -> [Vec2; 4] {
     let [psi, du, dv, duv] = spline.derivatives(uv);
     let Some(winding) = bent.window else {
         return [psi, du, dv, duv];
     };
-    let twist = in_map(state.turn, bent.mirrored);
+    let twist = in_map(turn, bent.mirrored);
     let (axis, period) = (winding.axis, winding.period);
     let turn = twist.exp((uv.component(axis) - winding.start) / period);
     let mut d = [du, dv];
@@ -1136,6 +1315,24 @@ fn samples(
 /// [`StrainError::NotComputed`] where the surface is not regular at `uv`: S_u or S_v vanishes, or the angle between
 /// them is within [`ANGULAR_RESOLUTION`] of zero.
 fn on_patch(p: usize, surface: &Surface, spline: &SplineMap, uv: Vec2, area: f64) -> Result<Sample, StrainError> {
+    let (linv, det) = frame_at(surface, uv).ok_or(StrainError::NotComputed)?;
+    Ok(Sample {
+        patch: p,
+        weights: spline.weights(uv),
+        area,
+        scale: sqrt(area * sqrt(det)),
+        linv: Some(linv),
+    })
+}
+
+/// L⁻¹ = [[p, 0], [q, r]] as (p, q, r), with g = L Lᵀ the first fundamental form of `surface` at `uv` (its Cholesky
+/// factor: the rows of L⁻¹ take derivatives by the parameters to an orthonormal frame of the tangent plane), and
+/// det g; none where the surface is not regular there: S_u or S_v is zero, or the angle between them is within
+/// [`ANGULAR_RESOLUTION`] of zero.
+///
+/// # Cost
+/// An evaluation of the first derivatives of the surface.
+fn frame_at(surface: &Surface, uv: Vec2) -> Option<([f64; 3], f64)> {
     let d = surface.derivatives(uv.x, uv.y, 1);
     let (su, sv) = (d.at(1, 0), d.at(0, 1));
     let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
@@ -1144,17 +1341,11 @@ fn on_patch(p: usize, surface: &Surface, spline: &SplineMap, uv: Vec2, area: f64
     let moving =
         |speed: f64| compare_exact(speed, 0.0, "a speed of a surface, zero exactly at a pole") == Ordering::Greater;
     if !moving(lu) || !moving(lv) || classify(sqrt(det) / (lu * lv), ANGULAR_RESOLUTION) != Comparison::Greater {
-        return Err(StrainError::NotComputed);
+        return None;
     }
     let (l11, l22) = (lu, sqrt(det / e));
     let l21 = f / l11;
-    Ok(Sample {
-        patch: p,
-        weights: spline.weights(uv),
-        area,
-        scale: sqrt(area * sqrt(det)),
-        linv: Some([1.0 / l11, -l21 / (l11 * l22), 1.0 / l22]),
-    })
+    Some(([1.0 / l11, -l21 / (l11 * l22), 1.0 / l22], det))
 }
 
 /// The point of the quadrature of bent patch `p` at `uv` beyond the patch, with the weight `area` in the parameters:
@@ -2738,3 +2929,7 @@ mod equations_tests;
 #[cfg(test)]
 #[path = "strain_levels_tests.rs"]
 mod levels_tests;
+
+#[cfg(test)]
+#[path = "strain_start_tests.rs"]
+mod start_tests;

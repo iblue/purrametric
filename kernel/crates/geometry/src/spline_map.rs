@@ -9,6 +9,7 @@
 use pm_numerics::Vec2;
 
 use crate::grid_map::{GridMap, GridNode};
+use crate::interpolation::{CubicEnds, free_end_slopes, spline_points};
 use crate::knots::{KnotVector, insert_knot, insert_periodic_knot};
 
 /// The degree of a spline map in each direction: cubic, the lowest whose Jacobian is C1 and whose strain, a quadratic
@@ -61,7 +62,7 @@ impl SplineWeights {
 ///
 /// Invariant: both knot vectors are cubic with every knot once; each is open and clamped (the first and the last knot
 /// four times), or periodic over one period with at least four spans, at most one of them periodic; `points` holds one
-/// control point per pair of indices, row by row in v ([`SplineMap::index`]). Established by [`SplineMap::on_lines`]
+/// control point per pair of indices, row by row in v ([`SplineMap::index`]). Established by [`SplineMap::through`]
 /// and kept by [`SplineMap::refined_lines`] and [`SplineMap::with_points`].
 ///
 /// # Cost
@@ -89,14 +90,6 @@ fn knots_on(lines: &[f64], periodic: bool) -> KnotVector {
         .expect("cubic knots on increasing lines, a period of at least four spans")
 }
 
-/// The Greville abscissae of `knots` (cubic): per control point the mean of the three knots after its first one, where
-/// it acts most; in a periodic direction taken into the period.
-fn greville(knots: &KnotVector) -> Vec<f64> {
-    (0..knots.count() as isize)
-        .map(|i| knots.reduce((knots.knot(i + 1) + knots.knot(i + 2) + knots.knot(i + 3)) / 3.0))
-        .collect()
-}
-
 /// The knot lines of `knots`: periodic its knots, clamped without the repeated ends.
 fn lines_of(knots: &KnotVector) -> Vec<f64> {
     let k = knots.knots();
@@ -115,32 +108,69 @@ fn first_of(basis: &crate::knots::Basis, count: usize) -> usize {
 
 impl SplineMap {
     /// The spline map whose knot spans are the cells of the lines `us` and `vs`, periodic along the axis `periodic`
-    /// (0 for u, 1 for v) with its lines there one period, its control points those of `at` at the Greville abscissae
-    /// (Schoenberg's quasi-interpolation): within the square of the size of a cell of `at`, and exact for a linear one.
-    /// E.g. the start of a solve from a map known on the grid. Along a periodic axis `at` is asked within the period.
+    /// (0 for u, 1 for v) with its lines there one period, through `at`: the bicubic spline that takes the points of
+    /// `at` at every node of the lines, and nothing else of it. Along a direction that is not periodic its third
+    /// derivative is continuous across the second and the second to last line (the spline without a knot there);
+    /// line by line in u, then in v through the control points. It keeps a smooth `at` within the fourth power of the
+    /// size of a cell, and is `at` where that is one bicubic. E.g. the start of a solve from a map whose points are
+    /// known on a grid.
+    ///
+    /// # Parameters
+    /// - `us`, `vs`: the knot lines.
+    /// - `periodic`: the axis along which the map is periodic, if any.
+    /// - `at`: the map to take, asked at the nodes of the lines; along a periodic axis not on the last line, which is
+    ///   the first again.
     ///
     /// # Preconditions
-    /// The lines strictly increasing, at least two each; along a periodic axis at least five, four spans.
+    /// The lines strictly increasing, at least two each; along a periodic axis at least five, four spans, and `at`
+    /// repeats with the period.
+    ///
+    /// # Cost
+    /// An evaluation of `at` per node; a cubic spline through the nodes of every line in u and of every line of
+    /// control points in v, each linear in its nodes.
     ///
     /// # Examples
     /// ```
     /// use pm_geometry::SplineMap;
     /// use pm_numerics::Vec2;
     ///
-    /// // A linear map is taken exactly.
-    /// let map = SplineMap::on_lines(&[0.0, 1.0, 2.0], &[0.0, 1.0], None, |p| Vec2::new(2.0 * p.x + p.y, p.y));
-    /// assert!((map.point(Vec2::new(1.5, 0.25)) - Vec2::new(3.25, 0.25)).length() < 1e-12);
+    /// // A map that is one bicubic is taken exactly: (u, v) ↦ (u² v, u + v).
+    /// let lines = [0.0, 1.0, 2.0, 3.0];
+    /// let map = SplineMap::through(&lines, &lines, None, |p| Vec2::new(p.x * p.x * p.y, p.x + p.y));
+    /// assert!((map.point(Vec2::new(1.5, 0.25)) - Vec2::new(0.5625, 1.75)).length() < 1e-12);
     /// // Periodic in u over [0, 4], with a map that does not depend on u: it repeats beyond the period.
-    /// let ring = SplineMap::on_lines(&[0.0, 1.0, 2.0, 3.0, 4.0], &[0.0, 1.0], Some(0), |p| Vec2::new(p.y, 1.0));
+    /// let ring = SplineMap::through(&[0.0, 1.0, 2.0, 3.0, 4.0], &[0.0, 1.0], Some(0), |p| Vec2::new(p.y, 1.0));
     /// assert!((ring.point(Vec2::new(5.5, 0.5)) - Vec2::new(0.5, 1.0)).length() < 1e-12);
     /// ```
-    pub fn on_lines(us: &[f64], vs: &[f64], periodic: Option<usize>, at: impl Fn(Vec2) -> Vec2) -> SplineMap {
-        let (u, v) = (knots_on(us, periodic == Some(0)), knots_on(vs, periodic == Some(1)));
-        let (gu, gv) = (greville(&u), greville(&v));
-        let points = gu
+    pub fn through(us: &[f64], vs: &[f64], periodic: Option<usize>, at: impl Fn(Vec2) -> Vec2) -> SplineMap {
+        let (around_u, around_v) = (periodic == Some(0), periodic == Some(1));
+        let (u, v) = (knots_on(us, around_u), knots_on(vs, around_v));
+        // The nodes that carry points: along a periodic axis the last line is the first again.
+        let (nu, nv) = (us.len() - usize::from(around_u), vs.len() - usize::from(around_v));
+        // The control points of the spline through `values` at the nodes of `lines` on `knots`.
+        let line = |knots: &KnotVector, lines: &[f64], values: &[Vec2]| -> Vec<Vec2> {
+            let ends = if knots.is_periodic() {
+                CubicEnds::Closed
+            } else {
+                let [first, last] = free_end_slopes(lines, values);
+                CubicEnds::Open([Some(first), Some(last)])
+            };
+            spline_points(knots, lines, values, ends)
+        };
+        // Along u, through the nodes of every line in v.
+        let along_u: Vec<Vec<Vec2>> = vs[..nv]
             .iter()
-            .flat_map(|&u| gv.iter().map(move |&v| Vec2::new(u, v)))
-            .map(at)
+            .map(|&t| {
+                let values: Vec<Vec2> = us[..nu].iter().map(|&s| at(Vec2::new(s, t))).collect();
+                line(&u, us, &values)
+            })
+            .collect();
+        // Along v, per control point in u, through its values on those lines.
+        let points = (0..u.count())
+            .flat_map(|a| {
+                let values: Vec<Vec2> = along_u.iter().map(|points| points[a]).collect();
+                line(&v, vs, &values)
+            })
             .collect();
         SplineMap { u, v, points }
     }
@@ -335,13 +365,14 @@ impl SplineMap {
 mod tests {
     use super::*;
 
-    /// A map that is no polynomial: its spline is one in general.
+    /// A map that is no bicubic: its spline is another map in general.
     fn curved(p: Vec2) -> Vec2 {
-        Vec2::new(p.x + 0.1 * (p.y * p.y), p.y + 0.2 * p.x * p.y)
+        let (sin, _) = pm_numerics::sin_cos(p.x);
+        Vec2::new(sin + 0.1 * (p.y * p.y), p.y + 0.2 * p.x * p.y)
     }
 
     fn spline() -> SplineMap {
-        SplineMap::on_lines(&[0.0, 0.5, 1.0, 2.0], &[0.0, 1.0, 1.5], None, curved)
+        SplineMap::through(&[0.0, 0.5, 1.0, 2.0], &[0.0, 1.0, 1.5], None, curved)
     }
 
     #[test]
@@ -434,31 +465,114 @@ mod tests {
     }
 
     #[test]
-    fn the_quasi_interpolation_of_a_smooth_map_is_close_and_a_linear_one_exact() {
-        // Within the square of the size of a cell: a hundredth of a cell of a tenth.
-        let lines: Vec<f64> = (0..=10).map(|k| f64::from(k) / 10.0).collect();
-        let map = SplineMap::on_lines(&lines, &lines, None, curved);
-        for &(u, v) in &[(0.13, 0.27), (0.55, 0.91)] {
+    fn the_spline_through_a_bicubic_is_that_bicubic() {
+        // The general case against the special case it must reproduce: a bicubic, on uneven lines.
+        let at = |p: Vec2| {
+            let (u, v) = (p.x, p.y);
+            Vec2::new(u * u * u * v - 2.0 * v * v, u + u * v * v * v)
+        };
+        let by_u = |p: Vec2| Vec2::new(3.0 * p.x * p.x * p.y, 1.0 + p.y * p.y * p.y);
+        let map = SplineMap::through(&[0.0, 0.3, 1.0, 1.2, 2.0], &[-1.0, -0.2, 0.1, 0.5], None, at);
+        for &(u, v) in &[(0.0, -1.0), (0.1, -0.7), (0.65, 0.1), (1.9, 0.45), (2.0, 0.5)] {
             let uv = Vec2::new(u, v);
-            assert!((map.point(uv) - curved(uv)).length() < 0.01, "at {uv:?}");
+            let found = map.derivatives(uv);
+            assert!((found[0] - at(uv)).length() < 1e-11, "at {uv:?}");
+            assert!((found[1] - by_u(uv)).length() < 1e-10, "by u at {uv:?}");
         }
+    }
+
+    #[test]
+    fn the_spline_through_a_map_takes_its_points_at_the_nodes() {
+        let map = spline();
+        for u in [0.0, 0.5, 1.0, 2.0] {
+            for v in [0.0, 1.0, 1.5] {
+                let uv = Vec2::new(u, v);
+                assert!((map.point(uv) - curved(uv)).length() < 1e-12, "at {uv:?}");
+            }
+        }
+        // Along a period as well, in either direction, also on the last line, which the map is not asked at.
+        for axis in 0..2 {
+            let map = ring(axis);
+            for t in RING_LINES {
+                for s in RING_OTHER {
+                    let uv = if axis == 0 { Vec2::new(t, s) } else { Vec2::new(s, t) };
+                    assert!(
+                        (map.point(uv) - ring_at(axis, uv)).length() < 1e-12,
+                        "axis {axis} at {uv:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_spline_through_a_line_of_one_point_stays_at_that_point() {
+        // A line of nodes that the map takes to one point, as the pole of a surface: its control points are the point.
+        let pole = Vec2::new(0.3, -0.7);
+        let at = |p: Vec2| if p.y == 1.5 { pole } else { curved(p) };
+        let map = SplineMap::through(&[0.0, 0.5, 1.0, 2.0], &[0.0, 1.0, 1.5], None, at);
+        let (nu, nv) = map.count();
+        for i in 0..nu {
+            assert!(
+                (map.points()[map.index(i, nv - 1)] - pole).length() < 1e-14,
+                "control point {i}"
+            );
+        }
+        assert!((map.point(Vec2::new(0.77, 1.5)) - pole).length() < 1e-14);
+    }
+
+    /// The largest distance between the points of the circle of radius 1 about the origin, the angle its parameter in
+    /// u, and its spline on `spans` equal spans over three quarters of a turn, at the middles of the spans.
+    fn miss_of_an_arc(spans: usize) -> f64 {
+        let arc = |p: Vec2| {
+            let (sin, cos) = pm_numerics::sin_cos(p.x);
+            Vec2::new(cos, sin) * (1.0 + p.y)
+        };
+        let sweep = 1.5 * std::f64::consts::PI;
+        let us: Vec<f64> = (0..=spans).map(|k| sweep * k as f64 / spans as f64).collect();
+        let map = SplineMap::through(&us, &[0.0, 1.0], None, arc);
+        us.windows(2)
+            .map(|pair| {
+                let uv = Vec2::new((pair[0] + pair[1]) / 2.0, 0.0);
+                (map.point(uv) - arc(uv)).length()
+            })
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn the_spline_through_an_arc_keeps_it_within_the_fourth_power_of_its_spans() {
+        // Spans of an eighth of a turn miss the arc by a hundredth of its radius; halving the spans lowers the miss by
+        // 16.
+        let coarse = miss_of_an_arc(6);
+        assert!(
+            coarse > 5e-3 && coarse < 2e-2,
+            "spans of an eighth of a turn miss by {coarse}"
+        );
+        let (wide, narrow) = (miss_of_an_arc(12), miss_of_an_arc(24));
+        assert!(narrow < wide / 14.0 && narrow > wide / 18.0, "{wide} against {narrow}");
     }
 
     /// A periodic map along `axis` over [0, 3] with five spans, not periodic in itself: a smooth function of the angle
     /// of the period and of the other parameter.
     fn ring(axis: usize) -> SplineMap {
-        let lines = [0.0, 0.5, 1.2, 1.8, 2.4, 3.0];
-        let other = [0.0, 0.4, 1.0];
-        let at = |p: Vec2| {
-            let (t, s) = if axis == 0 { (p.x, p.y) } else { (p.y, p.x) };
-            let (sin, cos) = pm_numerics::sin_cos(t * std::f64::consts::TAU / 3.0);
-            Vec2::new(cos * (2.0 + s), sin * (2.0 + s) + s * s)
-        };
         if axis == 0 {
-            SplineMap::on_lines(&lines, &other, Some(0), at)
+            SplineMap::through(&RING_LINES, &RING_OTHER, Some(0), |p| ring_at(axis, p))
         } else {
-            SplineMap::on_lines(&other, &lines, Some(1), at)
+            SplineMap::through(&RING_OTHER, &RING_LINES, Some(1), |p| ring_at(axis, p))
         }
+    }
+
+    /// The lines of [`ring`] along its period.
+    const RING_LINES: [f64; 6] = [0.0, 0.5, 1.2, 1.8, 2.4, 3.0];
+
+    /// The lines of [`ring`] across its period.
+    const RING_OTHER: [f64; 3] = [0.0, 0.4, 1.0];
+
+    /// The map [`ring`] goes through, periodic along `axis`.
+    fn ring_at(axis: usize, p: Vec2) -> Vec2 {
+        let (t, s) = if axis == 0 { (p.x, p.y) } else { (p.y, p.x) };
+        let (sin, cos) = pm_numerics::sin_cos(t * std::f64::consts::TAU / 3.0);
+        Vec2::new(cos * (2.0 + s), sin * (2.0 + s) + s * s)
     }
 
     #[test]

@@ -157,21 +157,94 @@ impl<P: FitPoint> Nurbs<P> {
             values.len()
         );
         let knots = Arc::new(spline_knots(nodes, closed)?);
-        let seconds = second_derivatives(nodes, values, ends);
-        let pieces = bezier_pieces(nodes, values, &seconds, closed);
-        let points = (0..knots.count())
-            .map(|j| {
-                let j = j as isize;
-                blossom_of(
-                    nodes,
-                    &pieces,
-                    closed,
-                    [knots.knot(j + 1), knots.knot(j + 2), knots.knot(j + 3)],
-                )
-            })
-            .collect();
+        let points = spline_points(&knots, nodes, values, ends);
         Nurbs::new(knots, points, Vec::new())
     }
+}
+
+/// Steps 2 to 4: the control points on `knots` of the cubic spline through `values` at `nodes` with its ends fixed by
+/// `ends`, in the order of the knots. E.g. one line of the control points of a spline map through the nodes of a grid
+/// ([`crate::SplineMap::through`]), where a line of values may be a single point, which is no regular curve.
+///
+/// # Preconditions
+/// `nodes`, `values` and `ends` as for [`Nurbs::interpolating`]; `knots` are the knots of a spline over `nodes`: cubic,
+/// simple at the nodes, clamped at the ends of an open spline and periodic over the range of the nodes of a closed
+/// one, whose intervals they may halve.
+///
+/// # Cost
+/// O(n) for n nodes: one tridiagonal system (with corners for a closed spline) decomposed within its envelope, a solve
+/// per coordinate, a Bézier piece per interval and a blossom per control point.
+pub(crate) fn spline_points<P: FitPoint>(
+    knots: &KnotVector,
+    nodes: &[f64],
+    values: &[P],
+    ends: CubicEnds<P>,
+) -> Vec<P> {
+    let closed = matches!(ends, CubicEnds::Closed);
+    let seconds = second_derivatives(nodes, values, ends);
+    let pieces = bezier_pieces(nodes, values, &seconds, closed);
+    (0..knots.count())
+        .map(|j| {
+            let j = j as isize;
+            blossom_of(
+                nodes,
+                &pieces,
+                closed,
+                [knots.knot(j + 1), knots.knot(j + 2), knots.knot(j + 3)],
+            )
+        })
+        .collect()
+}
+
+/// The first derivatives at the first and at the last node of the cubic spline through `values` at `nodes` that takes
+/// nothing but the values: its third derivative is continuous across its second and its second to last node, so that
+/// its first two intervals are one cubic, and its last two (the spline without a knot there). The spline keeps a
+/// smooth function within the fourth power of the intervals, these derivatives of it within the third, and a cubic
+/// exactly. Through fewer than four nodes: the derivatives of the polynomial through them, a line or a parabola. E.g.
+/// the ends of a spline through the points of a map of which no derivative is known
+/// ([`crate::SplineMap::through`]).
+///
+/// The spline clamped with the derivatives d₀ and d₁ has second derivatives M = M⁰ + d₀ a + d₁ b at its nodes: M⁰
+/// those with both derivatives zero, a and b those of the spline through zeros with one derivative 1. The jumps of
+/// the third derivative across the two nodes are linear in M, which gives two equations for d₀ and d₁.
+///
+/// # Preconditions
+/// At least two nodes, ascending, apart by more than the parameter resolution; a value per node.
+///
+/// # Cost
+/// Three tridiagonal systems of the nodes.
+pub(crate) fn free_end_slopes<P: FitPoint>(nodes: &[f64], values: &[P]) -> [P; 2] {
+    let n = nodes.len() - 1;
+    assert!(n >= 1 && values.len() == n + 1, "a value per node, of at least two");
+    let h = |i: usize| nodes[i + 1] - nodes[i];
+    let slope = |i: usize| (values[i + 1] - values[i]) * (1.0 / h(i));
+    if n == 1 {
+        return [slope(0), slope(0)];
+    }
+    if n == 2 {
+        // The parabola through three points: its second divided difference bends the two chords.
+        let bend = (slope(1) - slope(0)) * (1.0 / (h(0) + h(1)));
+        return [slope(0) - bend * h(0), slope(1) + bend * h(1)];
+    }
+    let clamped = |values: &[P], d0: P, d1: P| second_derivatives(nodes, values, CubicEnds::Open([Some(d0), Some(d1)]));
+    let unit = {
+        let mut c = vec![0.0; P::COORDINATES];
+        c[0] = 1.0;
+        P::from_coordinates(&c)
+    };
+    let zeros = vec![P::ZERO; n + 1];
+    let m0 = clamped(values, P::ZERO, P::ZERO);
+    let a: Vec<f64> = clamped(&zeros, unit, P::ZERO).iter().map(|m| m.coordinate(0)).collect();
+    let b: Vec<f64> = clamped(&zeros, P::ZERO, unit).iter().map(|m| m.coordinate(0)).collect();
+    // The jump of the third derivative across node i, a difference of the slopes of the second derivative.
+    let jump = |m: &dyn Fn(usize) -> f64, i: usize| (m(i + 1) - m(i)) / h(i) - (m(i) - m(i - 1)) / h(i - 1);
+    let jump_of = |m: &[P], i: usize| (m[i + 1] - m[i]) * (1.0 / h(i)) - (m[i] - m[i - 1]) * (1.0 / h(i - 1));
+    let (first, last) = (1, n - 1);
+    let (a1, b1) = (jump(&|i| a[i], first), jump(&|i| b[i], first));
+    let (an, bn) = (jump(&|i| a[i], last), jump(&|i| b[i], last));
+    let (r1, rn) = (jump_of(&m0, first), jump_of(&m0, last));
+    let det = a1 * bn - b1 * an;
+    [(rn * b1 - r1 * bn) * (1.0 / det), (r1 * an - rn * a1) * (1.0 / det)]
 }
 
 /// Step 1: the knots of a spline over `nodes`, open and clamped, or periodic with every interval halved until there
@@ -359,6 +432,50 @@ mod tests {
             let t = k as f64 / 40.0;
             assert!(curve.eval(t).dist(c(t)) < 1e-12, "at {t}");
         }
+    }
+
+    #[test]
+    fn the_free_end_slopes_of_a_cubic_are_its_derivatives_and_with_few_nodes_those_of_the_polynomial_through_them() {
+        // A cubic at uneven nodes: the spline without a knot at its second and second to last node is the cubic.
+        let c = |t: f64| Vec3::new(t * t * t - 2.0 * t, 3.0 * t * t + t, 0.5 - t * t * t);
+        let dc = |t: f64| Vec3::new(3.0 * t * t - 2.0, 6.0 * t + 1.0, -3.0 * t * t);
+        for nodes in [vec![0.0, 0.15, 0.4, 1.0], vec![0.0, 0.15, 0.4, 0.45, 0.8, 1.0]] {
+            let values: Vec<Vec3> = nodes.iter().map(|&t| c(t)).collect();
+            let [d0, d1] = free_end_slopes(&nodes, &values);
+            assert!(
+                d0.dist(dc(0.0)) < 1e-11 && d1.dist(dc(1.0)) < 1e-11,
+                "{} nodes",
+                nodes.len()
+            );
+        }
+        // Three nodes: the parabola through them, here (t, t²).
+        let p = |t: f64| Vec3::new(t, t * t, 0.0);
+        let [d0, d1] = free_end_slopes(&[0.0, 0.3, 1.0], &[p(0.0), p(0.3), p(1.0)]);
+        assert!(d0.dist(Vec3::new(1.0, 0.0, 0.0)) < 1e-12 && d1.dist(Vec3::new(1.0, 2.0, 0.0)) < 1e-12);
+        // Two nodes: the line between them.
+        let [d0, d1] = free_end_slopes(&[1.0, 3.0], &[Vec3::ZERO, Vec3::new(4.0, 2.0, 0.0)]);
+        assert!(d0.dist(Vec3::new(2.0, 1.0, 0.0)) < 1e-12 && d1.dist(d0) < 1e-12);
+    }
+
+    #[test]
+    fn the_free_end_slopes_of_an_arc_come_nearer_by_the_cube_of_its_intervals() {
+        // A quarter of the unit circle, by its angle: the derivative at its start is (0, 1).
+        let miss = |intervals: usize| {
+            let nodes: Vec<f64> = (0..=intervals)
+                .map(|k| std::f64::consts::FRAC_PI_2 * k as f64 / intervals as f64)
+                .collect();
+            let values: Vec<Vec2> = nodes
+                .iter()
+                .map(|&t| {
+                    let (sin, cos) = pm_numerics::sin_cos(t);
+                    Vec2::new(cos, sin)
+                })
+                .collect();
+            (free_end_slopes(&nodes, &values)[0] - Vec2::Y).length()
+        };
+        let (wide, narrow) = (miss(8), miss(16));
+        assert!(wide > 1e-3 && wide < 2e-3, "{wide}");
+        assert!(narrow < wide / 7.0 && narrow > wide / 9.0, "{wide} against {narrow}");
     }
 
     #[test]
