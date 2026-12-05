@@ -566,22 +566,27 @@ impl SymmetricEnvelope {
             last,
         };
         for i in 0..n {
-            for j in l.first[i]..i {
-                let mut s = l.at(i, j);
-                for k in l.first[i].max(l.first[j])..j {
-                    s -= l.at(i, k) * l.at(j, k);
+            let (fi, si) = (l.first[i], l.start[i]);
+            // The rows before i, finished, and row i from its first column, in place.
+            let (before, row) = l.values.split_at_mut(si);
+            for j in fi..i {
+                let (fj, sj) = (l.first[j], l.start[j]);
+                let k0 = fi.max(fj);
+                // Σ L_ik L_jk over the columns both rows hold, in the order of the columns.
+                let mut s = row[j - fi];
+                for (a, b) in row[k0 - fi..j - fi].iter().zip(&before[sj + k0 - fj..sj + j - fj]) {
+                    s -= a * b;
                 }
-                let v = s / l.at(j, j);
-                l.set(i, j, v);
+                row[j - fi] = s / before[sj + j - fj];
             }
-            let mut d = l.at(i, i);
-            for k in l.first[i]..i {
-                d -= l.at(i, k) * l.at(i, k);
+            let mut d = row[i - fi];
+            for a in &row[..i - fi] {
+                d -= a * a;
             }
             if d.is_nan() || d <= SINGULAR_PIVOT * largest {
                 return Err(SolveError::Singular);
             }
-            l.set(i, i, sqrt(d));
+            row[i - fi] = sqrt(d);
         }
         Ok(l)
     }
@@ -610,12 +615,6 @@ impl Cholesky {
     /// L at (i, k), within the envelope: k from `first[i]` to i.
     fn at(&self, i: usize, k: usize) -> f64 {
         self.values[self.start[i] + k - self.first[i]]
-    }
-
-    /// Sets L at (i, k), within the envelope.
-    fn set(&mut self, i: usize, k: usize, value: f64) {
-        let index = self.start[i] + k - self.first[i];
-        self.values[index] = value;
     }
 
     /// The solution x of A·x = b, by forward and back substitution, each within the envelope.
