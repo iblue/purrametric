@@ -11,7 +11,8 @@
 //!
 //! 1. **Rings.** The boundary of the patches, joined along their joins, is walked into rings: the lanes that belong
 //!    to no join, each followed by the next one around its end vertex. Each lane is placed on the turn on which it
-//!    continues the one before; a ring that goes around the band ends on its start moved by Rᵐ.
+//!    continues the one before, decided in the cover, where its copies are its points on the main turn moved by steps
+//!    of R; a ring that goes around the band ends on its start moved by Rᵐ.
 //! 2. **Crossings.** Two boundary images that cross, or lie on each other running the same way, have two places on
 //!    one side of them: [`FlatteningError::Overlaps`]. Each image is intersected with itself, with every other one and
 //!    with the copies under Rᵏ that reach it. Images that only touch, or lie on each other running opposite ways (the two sides
@@ -32,7 +33,7 @@ use pm_numerics::{
 use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve};
 
 use super::boundary::FlatCurve;
-use super::{Flattening, FlatteningError, Turns, angle_about};
+use super::{Flattening, FlatteningError, Turns};
 use crate::result::Contact;
 
 /// How far beside an image the count of places is taken, in the plane: half the tolerance of the intersections of the
@@ -61,8 +62,9 @@ pub const ANGLE_DISTANCE_RATIO: f64 = 2.0;
 enum Cover {
     /// The plane itself.
     Plane,
-    /// The unrolled polar plane about the centre.
-    Polar(Vec2),
+    /// The unrolled polar plane about the centre `center`, in which the main turn has the angles within a half turn
+    /// of `middle`, the angle of its middle.
+    Polar { center: Vec2, middle: f64 },
 }
 
 impl Cover {
@@ -70,10 +72,18 @@ impl Cover {
     fn point(&self, p: Vec2, near: f64) -> Vec2 {
         match self {
             Cover::Plane => p,
-            Cover::Polar(c) => {
-                let d = p - *c;
+            Cover::Polar { center, .. } => {
+                let d = p - *center;
                 Vec2::new(ln(d.length()), unroll(atan2(d.y, d.x), near, TAU))
             }
+        }
+    }
+
+    /// The point of the cover of `p`, a point of the main turn: on the sheet of the main turn.
+    fn on_main_turn(&self, p: Vec2) -> Vec2 {
+        match self {
+            Cover::Plane => p,
+            Cover::Polar { middle, .. } => self.point(p, *middle),
         }
     }
 
@@ -81,7 +91,7 @@ impl Cover {
     fn plane_point(&self, q: Vec2) -> Vec2 {
         match self {
             Cover::Plane => q,
-            Cover::Polar(c) => *c + Vec2::new(pm_numerics::cos(q.y), pm_numerics::sin(q.y)) * exp(q.x),
+            Cover::Polar { center, .. } => *center + Vec2::new(pm_numerics::cos(q.y), pm_numerics::sin(q.y)) * exp(q.x),
         }
     }
 
@@ -90,7 +100,7 @@ impl Cover {
     fn box_of(&self, b: &Box2, near: f64) -> Option<Box2> {
         match self {
             Cover::Plane => Some(*b),
-            Cover::Polar(c) => {
+            Cover::Polar { center: c, .. } => {
                 let nearest = b.distance_to(*c);
                 if compare_exact(nearest, 0.0, "a distance, zero exactly where the box holds the centre")
                     != Ordering::Greater
@@ -133,7 +143,7 @@ impl Piece {
 
     /// The unrolled angle about the centre at the lane parameter `t`.
     fn angle_at(&self, cover: &Cover, t: f64) -> f64 {
-        let Cover::Polar(c) = cover else {
+        let Cover::Polar { center: c, .. } = cover else {
             return 0.0;
         };
         let i = self
@@ -214,32 +224,16 @@ fn next_boundary_lane(flattening: &Flattening, lane: (usize, usize, usize)) -> (
     unreachable!("a vertex on the boundary has a boundary lane after every lane that ends at it")
 }
 
-/// The turn, relative to the end `end` of a piece, on which a piece that starts at `start` continues it: the k for
-/// which Rᵏ(start) lies nearest to `end`, among the turn the step of R estimates and the turns beside it (about a
-/// point, an angle of R beyond a half turn is seen as its rest to a whole turn).
-fn continuing_turn(turns: &Turns, start: Vec2, end: Vec2) -> i32 {
-    let estimate = match turns {
-        Turns::None => return 0,
-        Turns::Beside(r) => {
-            let t = r.shift();
-            ((end - start).dot(t) / t.dot(t)).round() as i32
-        }
-        Turns::About { center, angle, .. } => {
-            let (a, b) = (start - *center, end - *center);
-            (atan2(a.cross(b), a.dot(b)) / angle).round() as i32
-        }
+/// The turn on which a piece that starts at `start`, a point of the main turn, continues the piece before it, which
+/// ends at the point `end` of `cover`: the k for which the copy of `start` on turn k, in the cover the point of `start`
+/// on the main turn moved by k times the step `step` of R, lies nearest `end`; 0 without R. In the plane a rotation
+/// cannot tell its turns apart by more than a revolution: one by more than a half turn comes near a point from both
+/// sides.
+fn continuing_turn(cover: &Cover, step: Option<Vec2>, start: Vec2, end: Vec2) -> i32 {
+    let Some(t) = step else {
+        return 0;
     };
-    let distance = |k: i32| (turns.power(k).apply(start) - end).length();
-    [estimate - 1, estimate + 1].into_iter().fold(estimate, |best, k| {
-        match compare_exact(
-            distance(k),
-            distance(best),
-            "distances of candidates, the nearest is taken",
-        ) {
-            Ordering::Less => k,
-            Ordering::Equal | Ordering::Greater => best,
-        }
-    })
+    ((end - cover.on_main_turn(start)).dot(t) / t.dot(t)).round() as i32
 }
 
 /// The parameters and unrolled angles about `center` along `curve`, in the direction of the lane parameter, each step
@@ -289,11 +283,11 @@ fn angle_table(curve: &FlatCurve, center: Vec2, near: f64) -> Option<Vec<(f64, f
     Some(table)
 }
 
-/// The rings of the boundary of `flattening`, each piece on its turn.
+/// The rings of the boundary of `flattening`, each piece on its turn, in `cover`, in which R is the step `step`.
 ///
 /// # Errors
 /// [`FlatteningError::NotComputed`] where a copy of an image under R cannot be fitted.
-fn rings(flattening: &Flattening, cover: &Cover) -> Result<Vec<Ring>, FlatteningError> {
+fn rings(flattening: &Flattening, cover: &Cover, step: Option<Vec2>) -> Result<Vec<Ring>, FlatteningError> {
     let curves = flattening.boundary();
     let index = |lane: (usize, usize, usize)| {
         curves
@@ -311,15 +305,7 @@ fn rings(flattening: &Flattening, cover: &Cover) -> Result<Vec<Ring>, Flattening
         let mut pieces: Vec<Piece> = Vec::new();
         let mut at = first;
         let mut turn = 0;
-        let mut angle = match cover {
-            Cover::Plane => 0.0,
-            Cover::Polar(c) => {
-                let Turns::About { middle, .. } = turns else {
-                    panic!("a polar cover is that of turns about a point");
-                };
-                angle_about(*c, middle, curves[first].ends().0)
-            }
-        };
+        let mut angle = cover.on_main_turn(curves[first].ends().0).y;
         let winds = loop {
             done[at] = true;
             let curve = if turn == 0 {
@@ -329,8 +315,9 @@ fn rings(flattening: &Flattening, cover: &Cover) -> Result<Vec<Ring>, Flattening
             };
             let angles = match cover {
                 Cover::Plane => Vec::new(),
-                Cover::Polar(c) => {
-                    let table = angle_table(&curve, *c, angle).ok_or(FlatteningError::Overlaps(vec![curve.lane.0]))?;
+                Cover::Polar { center, .. } => {
+                    let table =
+                        angle_table(&curve, *center, angle).ok_or(FlatteningError::Overlaps(vec![curve.lane.0]))?;
                     angle = if curve.backwards {
                         table[0].1
                     } else {
@@ -347,12 +334,12 @@ fn rings(flattening: &Flattening, cover: &Cover) -> Result<Vec<Ring>, Flattening
             });
             let end = pieces.last().expect("just pushed").curve.ends().1;
             let next = index(next_boundary_lane(flattening, curves[at].lane));
-            let step = continuing_turn(&turns, curves[next].ends().0, turns.power(-turn).apply(end));
+            let next_turn = continuing_turn(cover, step, curves[next].ends().0, cover.point(end, angle));
             if next == first {
-                break turn + step;
+                break next_turn;
             }
             at = next;
-            turn += step;
+            turn = next_turn;
         };
         rings.push(Ring { pieces, winds });
     }
@@ -365,7 +352,7 @@ fn piece_box(curve: &FlatCurve, cover: &Cover, angles: &[(f64, f64)]) -> Box2 {
     let (r0, r1) = curve.curve_range();
     match cover {
         Cover::Plane => curve.curve.bounding_box(r0, r1),
-        Cover::Polar(_) => angles
+        Cover::Polar { .. } => angles
             .windows(2)
             .map(|w| {
                 let (s0, s1) = (curve.scale * w[0].0 + curve.shift, curve.scale * w[1].0 + curve.shift);
@@ -407,7 +394,9 @@ pub(super) fn prove(flattening: &Flattening) -> Result<(), FlatteningError> {
     let (cover, step) = match turns {
         Turns::None => (Cover::Plane, None),
         Turns::Beside(r) => (Cover::Plane, Some(r.shift())),
-        Turns::About { center, angle, .. } => {
+        Turns::About {
+            center, angle, middle, ..
+        } => {
             // Going once around turns the flat by a revolution or more: the reach cannot hold every place once.
             if compare_exact(angle.abs(), TAU, "the angle of R against a revolution, as unrolled") != Ordering::Less {
                 return Err(FlatteningError::Overlaps(all));
@@ -417,10 +406,10 @@ pub(super) fn prove(flattening: &Flattening) -> Result<(), FlatteningError> {
             if !on.is_empty() {
                 return Err(FlatteningError::Overlaps(on));
             }
-            (Cover::Polar(center), Some(Vec2::new(0.0, angle)))
+            (Cover::Polar { center, middle }, Some(Vec2::new(0.0, angle)))
         }
     };
-    let rings = rings(flattening, &cover)?;
+    let rings = rings(flattening, &cover, step)?;
     let pieces: Vec<&Piece> = rings.iter().flat_map(|r| r.pieces.iter()).collect();
     let copies = copy_reach(&pieces, step);
     let cuts = crossings(flattening, &cover, &pieces, step, copies)?;
@@ -466,7 +455,7 @@ const IMAGE_TOLERANCE: f64 = 2.0 * LINEAR_RESOLUTION;
 fn same_sheet(cover: &Cover, a: &Piece, ta: f64, b: &Piece, tb: f64, k: i32, step: Option<Vec2>) -> bool {
     match cover {
         Cover::Plane => true,
-        Cover::Polar(_) => {
+        Cover::Polar { .. } => {
             let shift = step.map_or(0.0, |t| t.y * f64::from(k));
             let apart = a.angle_at(cover, ta) - (b.angle_at(cover, tb) + shift);
             compare_exact(
@@ -555,7 +544,7 @@ fn crossings(
                 let moved = Box2::new(pieces[b].cover_box.min + shift, pieces[b].cover_box.max + shift);
                 let margin = match cover {
                     Cover::Plane => IMAGE_TOLERANCE,
-                    Cover::Polar(_) => {
+                    Cover::Polar { .. } => {
                         IMAGE_TOLERANCE
                             * exp(-pm_numerics::smaller_exact(
                                 pieces[a].cover_box.min.x,
@@ -734,8 +723,8 @@ fn check_part(
             }
             let (tangent, offset) = match counter.cover {
                 Cover::Plane => (d, PROBE_OFFSET),
-                Cover::Polar(c) => {
-                    let w = p - c;
+                Cover::Polar { center, .. } => {
+                    let w = p - center;
                     let r2 = w.dot(w);
                     (
                         Vec2::new(d.dot(w), w.cross(d)) * (1.0 / r2),

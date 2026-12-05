@@ -939,36 +939,44 @@ fn a_ring_of_planes_and_half_cylinders_unrolls_into_a_strip_of_turns() {
 
 #[test]
 fn two_halves_of_a_cone_go_around_by_the_same_motion_as_the_whole() {
-    let surface = || cone(1.0, 0.4, 0.0);
-    let patches = vec![
-        quad(surface(), 0.0, PI, 2.0, [None, Some(0), None, Some(1)]),
-        quad(surface(), PI, TAU, 2.0, [None, Some(1), None, Some(0)]),
-    ];
-    let flat = Flattening::new(
-        patches,
-        vec![beside(0, 1), beside(1, 0)],
-        FlatOrigin {
-            patch: 0,
-            uv: Vec2::new(0.5, 1.0),
-        },
-    )
-    .expect("a flattening");
-    let whole = cone_band(0.0);
-    let (
-        Turns::About {
-            motion, center, angle, ..
-        },
-        Turns::About {
-            motion: m2,
-            center: c2,
-            angle: a2,
-            ..
-        },
-    ) = (flat.turns(), whole.turns())
-    else {
-        panic!("turns about a point")
-    };
-    assert!(center.coincides(c2, 1e-9) && (angle - a2).abs() < 1e-9 && (motion.angle() - m2.angle()).abs() < 1e-9);
+    // Cones whose flats turn by less than a half revolution (2π · sin 0.4 ≈ 0.78π), by more than a half and less than
+    // two thirds (2π · sin 0.6 ≈ 1.13π), where a rotation brings a point near itself from both sides, and by more
+    // (2π · sin 0.8 ≈ 1.43π): the boundary of the halves closes its rings across the joins on the turn R takes them to,
+    // and the halves lie flat as the whole band does.
+    for alpha in [0.4, 0.6, 0.8] {
+        let halves = cone_halves(alpha, 0.5);
+        let whole = Flattening::new(
+            vec![band(cone(1.0, alpha, 0.0), 2.0)],
+            Vec::new(),
+            FlatOrigin {
+                patch: 0,
+                uv: Vec2::new(0.5, 1.0),
+            },
+        )
+        .expect("a flattening");
+        let (
+            Turns::About {
+                motion, center, angle, ..
+            },
+            Turns::About {
+                motion: m2,
+                center: c2,
+                angle: a2,
+                ..
+            },
+        ) = (halves.turns(), whole.turns())
+        else {
+            panic!("turns about a point")
+        };
+        assert!(
+            (angle.abs() - TAU * sin_cos(alpha).0).abs() < 1e-9,
+            "α {alpha}: {angle}"
+        );
+        assert!(
+            center.coincides(c2, 1e-9) && (angle - a2).abs() < 1e-9 && (motion.angle() - m2.angle()).abs() < 1e-9,
+            "α {alpha}: {center:?} {angle} against {c2:?} {a2}"
+        );
+    }
 }
 
 /// A piece of the torus about z with R = 5 and r = 1 over u ∈ [0, `width`], around its tube: its loops wind around v,
