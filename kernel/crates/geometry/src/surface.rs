@@ -3417,6 +3417,45 @@ mod tests {
         assert!(cone.is_smooth_at_pole(&apex, (0.0, TAU), 0.0));
     }
 
+    /// How closely the NURBS of revolution of the test of their poles follow the circles of their turn: far below the
+    /// angle a normal may turn by over the lever of that test.
+    const REVOLUTION_ACCURACY: f64 = 1e-9;
+
+    #[test]
+    fn a_nurbs_of_revolution_is_smooth_where_its_meridian_meets_the_axis_at_a_right_angle_and_not_at_a_tip() {
+        // Turned about z from the axis outwards: a quarter of a circle of radius 2 from its top, tangent to x there,
+        // which closes the dome smoothly; and a segment down at 45°, which leaves a tip as the apex of a cone.
+        let revolved = |points: &[Vec3], tangents: [Vec3; 2]| {
+            let profile = crate::NurbsCurve::interpolating(
+                &[0.0, 1.0, 2.0][..points.len()],
+                points,
+                crate::CubicEnds::Open([Some(tangents[0]), Some(tangents[1])]),
+            )
+            .expect("a regular profile");
+            Surface::Nurbs(std::sync::Arc::new(
+                crate::NurbsSurface::revolution(&profile, &axes(), TAU, REVOLUTION_ACCURACY).expect("regular"),
+            ))
+        };
+        let (s, c) = sin_cos(FRAC_PI_2 / 2.0);
+        let dome = revolved(
+            &[
+                Vec3::new(0.0, 0.0, 2.0),
+                Vec3::new(2.0 * s, 0.0, 2.0 * c),
+                Vec3::new(2.0, 0.0, 0.0),
+            ],
+            [Vec3::X * (PI / 2.0), Vec3::Z * (-PI / 2.0)],
+        );
+        let tip = revolved(
+            &[Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 0.0)],
+            [Vec3::new(2.0, 0.0, -2.0), Vec3::new(2.0, 0.0, -2.0)],
+        );
+        for (surface, smooth) in [(dome, true), (tip, false)] {
+            let poles = surface.poles();
+            assert_eq!(poles.len(), 1, "the start of the profile, on the axis");
+            assert_eq!(surface.is_smooth_at_pole(&poles[0], (0.0, TAU), 10.0), smooth);
+        }
+    }
+
     #[test]
     fn analytic_surfaces_invert_in_closed_form() {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");

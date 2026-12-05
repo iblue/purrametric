@@ -2607,3 +2607,43 @@ fn a_curved_patch_joined_to_a_plane_along_a_straight_line_is_refused_as_well() {
         }])
     );
 }
+
+/// The pitch of the screw flight of [`a_screw_flight_over_one_and_a_half_revolutions_overlaps`]: the height it rises
+/// per revolution.
+const FLIGHT_PITCH: f64 = 2.0;
+
+/// The revolutions of the screw flight of [`a_screw_flight_over_one_and_a_half_revolutions_overlaps`]: more than the
+/// one revolution its flat curls by about once around.
+const FLIGHT_REVOLUTIONS: f64 = 1.5;
+
+#[test]
+fn a_screw_flight_over_one_and_a_half_revolutions_overlaps() {
+    // The flight of a screw conveyor between the radii 1 and 2 over one and a half revolutions: a segment out from the
+    // axis swept up along it with a whole turn per pitch, a helicoid. Its outer edge is longer than its inner one, so
+    // laid flat it curls nearly once around per revolution and comes to lie over itself.
+    let flight = Surface::Sweep(std::sync::Arc::new(pm_geometry::SweepSurface::new(
+        pm_geometry::Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X)),
+        pm_geometry::Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::Z)),
+        Vec3::Y,
+        0.0,
+        pm_geometry::Twist::Rate(TAU / FLIGHT_PITCH),
+    )));
+    let (a, b, c, d) = (
+        Vec2::new(1.0, 0.0),
+        Vec2::new(2.0, 0.0),
+        Vec2::new(2.0, FLIGHT_REVOLUTIONS * FLIGHT_PITCH),
+        Vec2::new(1.0, FLIGHT_REVOLUTIONS * FLIGHT_PITCH),
+    );
+    let lanes = vec![
+        segment(a, b, None),
+        segment(b, c, None),
+        segment(c, d, None),
+        segment(d, a, None),
+    ];
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(1.5, FLIGHT_REVOLUTIONS * FLIGHT_PITCH / 2.0),
+    };
+    let error = Flattening::new(vec![patch(flight, lanes)], Vec::new(), origin).expect_err("it curls over itself");
+    assert_eq!(error, FlatteningError::Overlaps(vec![0]));
+}
