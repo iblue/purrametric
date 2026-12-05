@@ -25,6 +25,11 @@
 //!
 //! **One-to-one.** The flat must not lie over itself within its reach ([`FlatteningError::Overlaps`]); [`proof`]
 //! proves it.
+//!
+//! **Curved patches.** A patch whose surface cannot be unrolled is laid flat by the map of least strain together with
+//! the other such patches it is joined to ([`strain`]). A join between such a patch and a developable one is refused
+//! ([`FlatteningError::DevelopmentsDoNotFit`] naming it): the developable patch keeps its lengths and the flat is C1
+//! across every join, which no map of least strain is beside a rigid side.
 
 mod bending;
 #[cfg(test)]
@@ -194,7 +199,8 @@ impl LargestChange {
 pub enum FlatteningError {
     /// The map of least strain folds these patches: they are curved too strongly to be laid flat together.
     Folds(Vec<usize>),
-    /// The developments do not fit: every way named does not come back to itself or to its copy under R.
+    /// The developments do not fit: every way named does not come back to itself or to its copy under R, or is a join
+    /// between a developable patch and one that cannot be unrolled (module doc).
     DevelopmentsDoNotFit(Vec<FlatPath>),
     /// The join can only be laid out by a reflection: the patches have no two sides.
     Reflects(usize),
@@ -990,8 +996,9 @@ impl Flattening {
     /// # Errors
     /// [`FlatteningError::NotComputed`] where a development or the least strain fails;
     /// [`FlatteningError::Folds`] where the least strain folds patches; [`FlatteningError::Reflects`] for a join that only a reflection lays out;
-    /// [`FlatteningError::DevelopmentsDoNotFit`] for the ways that do not come back; [`FlatteningError::Overlaps`] where
-    /// the flat lies over itself.
+    /// [`FlatteningError::DevelopmentsDoNotFit`] for the ways that do not come back, and for the joins between a
+    /// developable patch and one that cannot be unrolled; [`FlatteningError::Overlaps`] where the flat lies over
+    /// itself.
     ///
     /// # Preconditions
     /// At least one patch; the patches are connected through the joins and have a boundary (a lane that belongs to no

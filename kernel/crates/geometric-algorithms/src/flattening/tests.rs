@@ -2402,3 +2402,135 @@ fn a_band_of_a_sphere_in_two_halves_goes_around_as_the_band_in_one_piece() {
         }
     }
 }
+
+/// The torus about z through `center` with the radii `major` and `minor`: u around z from x, v around the tube from
+/// outside, towards +z.
+fn torus(center: Vec3, major: f64, minor: f64) -> Surface {
+    Surface::Torus(pm_geometry::Torus::new(
+        Frame::new(center, Vec3::Z, Vec3::X).expect("a frame"),
+        major,
+        minor,
+    ))
+}
+
+#[test]
+fn a_curved_patch_joined_to_developable_ones_is_refused_at_every_such_join() {
+    // A quarter disc of radius 4 on z = 0, the quarter torus that rounds its rim down to radius 5, and the quarter of
+    // the cylinder of radius 5 below it: the disc and the wall are developable, the round is not, and each of its two
+    // joins is named as a way that does not fit, before anything is solved.
+    let (rho, r) = (4.0, 1.0);
+    let disc = patch(
+        ground(),
+        vec![
+            segment(Vec2::ZERO, Vec2::new(rho, 0.0), None),
+            FlatLane {
+                pcurve: PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), rho)),
+                range: (0.0, FRAC_PI_2),
+                backwards: false,
+                join: Some(0),
+            },
+            segment(Vec2::new(0.0, rho), Vec2::ZERO, None),
+        ],
+    );
+    let round = patch(
+        torus(Vec3::new(0.0, 0.0, -r), rho, r),
+        vec![
+            lane(Vec2::ZERO, Vec2::X, FRAC_PI_2, false, Some(1)),
+            lane(Vec2::new(FRAC_PI_2, 0.0), Vec2::Y, FRAC_PI_2, false, None),
+            lane(Vec2::new(0.0, FRAC_PI_2), Vec2::X, FRAC_PI_2, true, Some(0)),
+            lane(Vec2::ZERO, Vec2::Y, FRAC_PI_2, true, None),
+        ],
+    );
+    let wall = patch(
+        cylinder(rho + r),
+        vec![
+            lane(Vec2::new(0.0, -3.0), Vec2::X, FRAC_PI_2, false, None),
+            lane(Vec2::new(FRAC_PI_2, -3.0), Vec2::Y, 3.0 - r, false, None),
+            lane(Vec2::new(0.0, -r), Vec2::X, FRAC_PI_2, true, Some(1)),
+            lane(Vec2::new(0.0, -3.0), Vec2::Y, 3.0 - r, true, None),
+        ],
+    );
+    let joins = vec![
+        FlatJoin {
+            sides: [(0, 0, 1), (1, 0, 2)],
+        },
+        FlatJoin {
+            sides: [(1, 0, 0), (2, 0, 2)],
+        },
+    ];
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(1.0, 1.0),
+    };
+    let error = Flattening::new(vec![disc, round, wall], joins, origin).expect_err("a round between developables");
+    assert_eq!(
+        error,
+        FlatteningError::DevelopmentsDoNotFit(vec![
+            FlatPath {
+                joins: vec![0],
+                patches: vec![0, 1],
+            },
+            FlatPath {
+                joins: vec![1],
+                patches: vec![1, 2],
+            },
+        ])
+    );
+}
+
+#[test]
+fn a_curved_patch_joined_to_a_plane_along_a_straight_line_is_refused_as_well() {
+    // The plane z = 0 over [−1, 0] × [0, 1] and the patch z = x² y over [0, 1]², tangent to it along x = 0, where z_x
+    // and z_y vanish, but curved beyond (K = −4 x² / (1 + z_x² + z_y²)²): along a straight join a cubic map follows
+    // the plane's side exactly, and the join is refused all the same, by the rule and not as a solve happens to fail.
+    let saddle = biquadratic([
+        [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.5, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ],
+        [
+            Vec3::new(0.5, 0.0, 0.0),
+            Vec3::new(0.5, 0.5, 0.0),
+            Vec3::new(0.5, 1.0, 0.0),
+        ],
+        [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.5, 0.5),
+            Vec3::new(1.0, 1.0, 1.0),
+        ],
+    ]);
+    assert!(
+        saddle.eval(0.6, 0.7).coincides(Vec3::new(0.6, 0.7, 0.36 * 0.7), 1e-12),
+        "the patch is z = x² y"
+    );
+    assert!(
+        saddle.normal(0.0, 0.4).coincides(Vec3::Z, 1e-12),
+        "tangent to the plane along x = 0"
+    );
+    let plane = rectangle(-1.0, 0.0, 0.0, 1.0, [None, Some(0), None, None]);
+    let curved = patch(
+        saddle,
+        vec![
+            segment(Vec2::ZERO, Vec2::new(1.0, 0.0), None),
+            segment(Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), None),
+            segment(Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0), None),
+            back(Vec2::ZERO, Vec2::new(0.0, 1.0), Some(0)),
+        ],
+    );
+    let joins = vec![FlatJoin {
+        sides: [(0, 0, 1), (1, 0, 3)],
+    }];
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(-0.5, 0.5),
+    };
+    let error = Flattening::new(vec![plane, curved], joins, origin).expect_err("a curved patch beside a plane");
+    assert_eq!(
+        error,
+        FlatteningError::DevelopmentsDoNotFit(vec![FlatPath {
+            joins: vec![0],
+            patches: vec![0, 1],
+        }])
+    );
+}

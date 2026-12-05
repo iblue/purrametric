@@ -1767,3 +1767,64 @@ fn a_dimensioned_segment_with_its_ends_on_the_rim_of_a_strained_face_holds_its_l
         );
     }
 }
+
+#[test]
+fn a_lid_with_the_round_of_its_rim_is_refused_naming_each_join_of_the_round_with_a_developable_face() {
+    // The cylinder with the Edge of its lid rounded: the round is a quarter torus, which cannot be unrolled, joined to
+    // the lid and to the mantle, which can. A Surface Sketch on the lid and the round, and on all three, is refused
+    // with DevelopmentsDoNotFit naming the Faces of each such join.
+    let (mut part, at) = cylinder();
+    let lid = face_reference(&part, at, Token::End);
+    let mantle = face_reference(&part, at, Token::Side);
+    let edge = {
+        let state = part.state_after(at).expect("computed");
+        let Some(Located::Face(lid)) = state.locate(lid.name()) else {
+            panic!("the lid")
+        };
+        let edge = state.world().face(lid).lanes().next().expect("a lane").edge();
+        Reference::new(state, edge.name().expect("named").clone()).expect("the edge exists")
+    };
+    let name = part.new_feature_name(Token::Fillet);
+    let set = crate::FilletSet {
+        targets: vec![edge],
+        radius: 1.0,
+    };
+    let at = part.insert(Feature::Fillet(crate::FilletFeature::new(name, vec![set], true)));
+    part.regenerate(at).expect("the rim rounds");
+    let round = face_reference(&part, at, Token::Blend);
+    let state = part.state_after(at).expect("computed").clone();
+    let Some(Located::Face(round_id)) = state.locate(round.name()) else {
+        panic!("the round")
+    };
+    assert!(matches!(
+        state.world().face(round_id).surface(),
+        pm_geometry::Surface::Torus(_)
+    ));
+    let lid = Reference::new(&state, lid.name().clone()).expect("the lid exists");
+    let mantle = Reference::new(&state, mantle.name().clone()).expect("the mantle exists");
+    let origin = middle_of(&part, at, &lid, 0);
+    let refused = |faces: &[Reference]| {
+        SurfacePlacement::new(&state, &resolve_faces(faces, &state).expect("resolved"), &origin)
+            .expect_err("a round between developable Faces")
+    };
+    let name_of = |r: &Reference| r.name().clone();
+    let error = refused(&[lid.clone(), round.clone()]);
+    assert!(
+        matches!(
+            &error,
+            FeatureError::Parameter(ParameterError::DevelopmentsDoNotFit(paths))
+                if paths == &[vec![name_of(&lid), name_of(&round)]]
+        ),
+        "{error:?}"
+    );
+    let FeatureError::Parameter(ParameterError::DevelopmentsDoNotFit(paths)) =
+        refused(&[lid.clone(), round.clone(), mantle.clone()])
+    else {
+        panic!("DevelopmentsDoNotFit")
+    };
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    for path in &paths {
+        assert!(path.contains(&name_of(&round)), "{paths:?}");
+    }
+    assert!(paths.iter().any(|p| p.contains(&name_of(&lid))) && paths.iter().any(|p| p.contains(&name_of(&mantle))));
+}

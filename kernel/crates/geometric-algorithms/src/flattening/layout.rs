@@ -122,7 +122,23 @@ pub(super) fn lay_out(
             },
         );
     }
-    // The patches that cannot be unrolled take the strain, solved with the developable ones joined to them.
+    // A join between a developable patch and one that cannot be unrolled is refused: the developable one keeps its
+    // lengths and the flat is C1 across the join, which no map of least strain is (its energy has only the first
+    // derivatives, so a rigid side would fix both the points along the edge and their derivatives across it). Each
+    // such join is named as a way that does not fit.
+    let mixed: Vec<FlatPath> = joins
+        .iter()
+        .enumerate()
+        .filter(|(_, join)| developments[join.sides[0].0].is_some() != developments[join.sides[1].0].is_some())
+        .map(|(j, join)| FlatPath {
+            joins: vec![j],
+            patches: vec![join.sides[0].0, join.sides[1].0],
+        })
+        .collect();
+    if !mixed.is_empty() {
+        return Err(FlatteningError::DevelopmentsDoNotFit(mixed));
+    }
+    // The patches that cannot be unrolled take the strain together.
     let mut largest_change: Option<LargestChange> = None;
     if developments.iter().any(Option::is_none) {
         let (bent, largest) = bent(
