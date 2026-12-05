@@ -440,32 +440,59 @@ impl NurbsSurface {
         ]
     }
 
-    /// ∂u^i ∂v^j S for i ≤ `iu`, j ≤ `jv` at (u, v) in the range of the knots (periodic: reduced), by the basis
-    /// functions: not rational S^(k,l) = Σ_r N_r^(k)(u) · (Σ_c N_c^(l)(v) · P_rc), inner over c, outer over r; rational
-    /// first the homogeneous A^(k,l) and w^(k,l), then S^(k,l) = (A^(k,l) − Σ_{i=1..k} binom(k, i) w^(i,0) S^(k−i,l) −
-    /// Σ_{j=1..l} binom(l, j) w^(0,j) S^(k,l−j) − Σ_{i=1..k} binom(k, i) Σ_{j=1..l} binom(l, j) w^(i,j) S^(k−i,l−j)) /
-    /// w^(0,0) (Piegl–Tiller A4.4), in a fixed order.
-    fn inside(&self, u: f64, v: f64, iu: usize, jv: usize) -> Table {
+    /// ∂u^i ∂v^j S for i ≤ `iu`, j ≤ `jv` with i + j ≤ `total` at (u, v) in the range of the knots (periodic: reduced),
+    /// the other entries 0, by the basis functions: not rational S^(k,l) = Σ_r N_r^(k)(u) · (Σ_c N_c^(l)(v) · P_rc),
+    /// inner over c, outer over r, each inner sum once for every k; rational first the homogeneous A^(k,l) and w^(k,l),
+    /// then S^(k,l) = (A^(k,l) − Σ_{i=1..k} binom(k, i) w^(i,0) S^(k−i,l) − Σ_{j=1..l} binom(l, j) w^(0,j) S^(k,l−j) −
+    /// Σ_{i=1..k} binom(k, i) Σ_{j=1..l} binom(l, j) w^(i,j) S^(k−i,l−j)) / w^(0,0) (Piegl–Tiller A4.4), in a fixed
+    /// order. Every entry takes only entries of no higher order in u and in v, so the entries asked are those of the
+    /// whole table.
+    ///
+    /// # Preconditions
+    /// `iu`, `jv` ≤ [`MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Cost
+    /// For the degrees p and q: the two bases, (p + 1)(q + 1)(`jv` + 1) control points weighed and p + 1 inner sums
+    /// per entry; no allocation.
+    fn inside(&self, u: f64, v: f64, iu: usize, jv: usize, total: usize) -> Table {
         let bu = self.u_knots.basis(u, iu);
         let bv = self.v_knots.basis(v, jv);
         let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
+        let rational = !self.weights.is_empty();
+        // Where the control points of the p + 1 rows and q + 1 columns the functions weigh lie: row plus column.
+        let rows: [usize; MAX_NURBS_DEGREE + 1] = std::array::from_fn(|r| {
+            if r <= p {
+                self.index(bu.first() + r as isize, 0)
+            } else {
+                0
+            }
+        });
+        let columns: [usize; MAX_NURBS_DEGREE + 1] = std::array::from_fn(|c| {
+            if c <= q {
+                self.index(0, bv.first() + c as isize)
+            } else {
+                0
+            }
+        });
         let mut a = [[Vec3::ZERO; TABLE]; TABLE];
         let mut w = [[0.0; TABLE]; TABLE];
-        let rational = !self.weights.is_empty();
-        for k in 0..=iu {
-            for l in 0..=jv {
-                for r in 0..=p {
-                    let i = bu.first() + r as isize;
-                    let mut inner = Vec3::ZERO;
-                    let mut inner_w = 0.0;
-                    for c in 0..=q {
-                        let j = bv.first() + c as isize;
-                        let n = bv.at(l, c);
-                        inner = inner + self.homogeneous(i, j) * n;
-                        if rational {
-                            inner_w += self.weight(i, j) * n;
-                        }
+        for l in 0..=jv.min(total) {
+            for (r, &row) in rows.iter().enumerate().take(p + 1) {
+                let mut inner = Vec3::ZERO;
+                let mut inner_w = 0.0;
+                for (c, &column) in columns.iter().enumerate().take(q + 1) {
+                    let at = row + column;
+                    let n = bv.at(l, c);
+                    if rational {
+                        // The homogeneous control point w · P and its weight.
+                        let weight = self.weights[at];
+                        inner = inner + self.points[at] * weight * n;
+                        inner_w += weight * n;
+                    } else {
+                        inner = inner + self.points[at] * n;
                     }
+                }
+                for k in 0..=iu.min(total - l) {
                     a[k][l] = a[k][l] + inner * bu.at(k, r);
                     w[k][l] += inner_w * bu.at(k, r);
                 }
@@ -475,8 +502,8 @@ impl NurbsSurface {
             return a;
         }
         let mut s = [[Vec3::ZERO; TABLE]; TABLE];
-        for k in 0..=iu {
-            for l in 0..=jv {
+        for k in 0..=iu.min(total) {
+            for l in 0..=jv.min(total - k) {
                 let mut x = a[k][l];
                 for i in 1..=k {
                     x = x - s[k - i][l] * (binomial(k, i) * w[i][0]);
@@ -495,10 +522,10 @@ impl NurbsSurface {
         s
     }
 
-    /// The derivatives up to `order` at any (u, v) of the domain: in the range from the basis functions, beyond it by
-    /// the extension in u, then in v. With σ the sign of s against the parameter and T the table at the end:
-    /// S = T_0 + σ s T_1 + φ T_2, ∂ = T_1 + σ φ′ T_2, ∂² = φ″ T_2, ∂³ = σ φ‴ T_2. At the end of the range the piece
-    /// nearer the knots holds.
+    /// The derivatives ∂u^i ∂v^j S with i + j ≤ `order` at any (u, v) of the domain: in the range from the basis
+    /// functions, beyond it by the extension in u, then in v. With σ the sign of s against the parameter and T the
+    /// table at the end: S = T_0 + σ s T_1 + φ T_2, ∂ = T_1 + σ φ′ T_2, ∂² = φ″ T_2, ∂³ = σ φ‴ T_2. At the end of the
+    /// range the piece nearer the knots holds. The entries with i + j > `order` have no meaning.
     fn table(&self, u: f64, v: f64, order: usize) -> Table {
         let [au, av] = self.axes();
         let (pu, pv) = (au.place(u), av.place(v));
@@ -510,7 +537,14 @@ impl NurbsSurface {
             Place::Inside(r) => (r, order),
             Place::Beyond(end, _) => (av.end(end), 2),
         };
-        let mut t = self.inside(cu, cv, iu.min(MAX_DERIVATIVE_ORDER), jv.min(MAX_DERIVATIVE_ORDER));
+        let (iu, jv_inside) = (iu.min(MAX_DERIVATIVE_ORDER), jv.min(MAX_DERIVATIVE_ORDER));
+        // In the range only the derivatives asked; the extension across a side takes those up to the second order
+        // across it with every order along it.
+        let total = match (pu, pv) {
+            (Place::Inside(_), Place::Inside(_)) => order.min(MAX_DERIVATIVE_ORDER),
+            _ => iu + jv_inside,
+        };
+        let mut t = self.inside(cu, cv, iu, jv_inside, total);
         if let Place::Beyond(end, s) = pu {
             let f = fade(s, au.ell(end));
             let sigma = end.sign();
@@ -773,7 +807,7 @@ impl NurbsSurface {
             (Kind::Transition(a) | Kind::Ray(a), Kind::Transition(b) | Kind::Ray(b)) => (a, b),
             _ => unreachable!("a corner lies in both extensions"),
         };
-        let t = self.inside(au.end(eu), av.end(ev), 2, 2);
+        let t = self.inside(au.end(eu), av.end(ev), 2, 2, 4);
         let (ru, nu) = extension_rows(pu.kind, pu, &au);
         let (rv, nv) = extension_rows(pv.kind, pv, &av);
         let span = |kind: Kind, piece: &Piece, axis: &Axis| match kind {

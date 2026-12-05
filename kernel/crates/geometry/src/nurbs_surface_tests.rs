@@ -11,8 +11,8 @@ use crate::test_support::{
     reflection,
 };
 use crate::{
-    Curve, CurveEval, DomainLimit, Frame, KnotVector, NurbsError, NurbsSurface, ParameterAxis, Plane, Singularity,
-    SingularityKind, Surface, SurfaceEval, SurfaceSide,
+    Curve, CurveEval, DomainLimit, Frame, KnotVector, MAX_DERIVATIVE_ORDER, NurbsError, NurbsSurface, ParameterAxis,
+    Plane, Singularity, SingularityKind, Surface, SurfaceEval, SurfaceSide,
 };
 
 /// A clamped knot vector of `degree` over [0, 1] with the inner knots `inner`.
@@ -132,6 +132,32 @@ fn derivatives_match_differences_inside_and_in_the_extension() {
     let r = quarter_cylinder();
     for (u, v) in [(1.2, 0.5), (-0.3, 0.5), (0.5, 1.6), (1.4, -0.7)] {
         check_surface_derivatives(&r, u, v);
+    }
+}
+
+#[test]
+fn the_derivatives_up_to_an_order_are_those_of_the_highest_order() {
+    // Only the derivatives asked are summed: the same values as among all of them, in the range, across a side and at a
+    // corner, rational or not.
+    for s in [wave(), quarter_cylinder(), cap(), tube()] {
+        for (u, v) in [(0.2, 0.3), (0.7, 0.9), (1.4, 0.5), (-0.3, 0.6), (0.4, 1.4), (1.3, 1.7)] {
+            if !s.domain(region(u, u, v, v)).range.contains(Vec2::new(u, v)) {
+                continue;
+            }
+            let all = s.derivatives(u, v, MAX_DERIVATIVE_ORDER);
+            for order in 0..MAX_DERIVATIVE_ORDER {
+                let some = s.derivatives(u, v, order);
+                for i in 0..=order {
+                    for j in 0..=order - i {
+                        assert_eq!(
+                            some.at(i, j),
+                            all.at(i, j),
+                            "∂u^{i} ∂v^{j} at ({u}, {v}), order {order}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -41,7 +41,7 @@ use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives};
 use crate::domain::{CurveDomain, DomainLimit};
 use crate::eval::{CurveEval, PCurveEval, derivative_box_from};
-use crate::knots::{KnotVector, NurbsError};
+use crate::knots::{KnotVector, NurbsError, with_width};
 use crate::normal_cone::NormalCone;
 use crate::nurbs_axis::{Axis, End, Kind, Place};
 use crate::pcurve::PCurve;
@@ -943,25 +943,41 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// The point and its derivatives up to `order` at t in the range of the knots (periodic: reduced), by the basis
     /// functions; rational with the homogeneous derivatives A^(k) and w^(k) and C^(k) = (A^(k) − Σ_{i=1..k} binom(k,
     /// i) · w^(i) · C^(k−i)) / w^(0) (Piegl–Tiller A4.2), summed in a fixed order.
+    ///
+    /// # Cost
+    /// O(log n + p² + p · `order`) for n knots and the degree p, without allocation.
     fn inside(&self, t: f64, order: usize) -> [P; MAX_DERIVATIVE_ORDER + 1] {
-        let basis = self.knots.basis(t, order);
-        let p = self.knots.degree();
+        with_width!(self.knots.degree(), W => self.inside_of::<W>(t, order))
+    }
+
+    /// [`Nurbs::inside`] compiled for the degree `W` − 1.
+    fn inside_of<const W: usize>(&self, t: f64, order: usize) -> [P; MAX_DERIVATIVE_ORDER + 1] {
+        let basis = self.knots.local_basis::<W>(t, order);
+        // The control points the functions weigh: of an open direction the W that follow the first one.
+        let points: [P; W] = if self.knots.is_periodic() {
+            std::array::from_fn(|r| self.point(basis.first + r as isize))
+        } else {
+            let first = basis.first as usize;
+            self.points[first..first + W]
+                .try_into()
+                .expect("a slice of W points is an array of W points")
+        };
         let mut out = [P::ZERO; MAX_DERIVATIVE_ORDER + 1];
         if self.weights.is_empty() {
-            for (k, slot) in out.iter_mut().enumerate().take(order + 1) {
-                for r in 0..=p {
-                    *slot = *slot + self.point(basis.first() + r as isize) * basis.at(k, r);
+            for (slot, values) in out.iter_mut().zip(&basis.values).take(order + 1) {
+                for (&point, &n) in points.iter().zip(values) {
+                    *slot = *slot + point * n;
                 }
             }
             return out;
         }
+        let weights: [f64; W] = std::array::from_fn(|r| self.weight(basis.first + r as isize));
         let mut a = [P::ZERO; MAX_DERIVATIVE_ORDER + 1];
         let mut w = [0.0; MAX_DERIVATIVE_ORDER + 1];
         for k in 0..=order {
-            for r in 0..=p {
-                let i = basis.first() + r as isize;
-                let nw = basis.at(k, r) * self.weight(i);
-                a[k] = a[k] + self.point(i) * nw;
+            for r in 0..W {
+                let nw = basis.values[k][r] * weights[r];
+                a[k] = a[k] + points[r] * nw;
                 w[k] += nw;
             }
         }

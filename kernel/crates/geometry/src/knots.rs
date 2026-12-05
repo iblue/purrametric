@@ -28,17 +28,70 @@ pub const SPAN_REFERENCE_DEGREE: usize = 3;
 /// little to the shape but cost quadratically in the buffers and the evaluation; the import approximates them.
 pub const MAX_NURBS_DEGREE: usize = 11;
 
-/// The width of the tables of the basis functions for the degrees up to 3: cubic is the degree of every fit, so almost
-/// every NURBS the kernel evaluates. Degree + 1 functions need degree + 1 entries per row.
-const SMALL_TABLE: usize = 4;
+/// The rows of a table of basis functions: the value and the derivatives up to [`MAX_DERIVATIVE_ORDER`].
+pub(crate) const BASIS_ORDERS: usize = MAX_DERIVATIVE_ORDER + 1;
 
 /// The number of entries of a [`Basis`]: (`MAX_DERIVATIVE_ORDER` + 1) derivatives of (`MAX_NURBS_DEGREE` + 1)
 /// functions. Follows from both.
-pub const BASIS_SLOTS: usize = (MAX_DERIVATIVE_ORDER + 1) * (MAX_NURBS_DEGREE + 1);
+pub const BASIS_SLOTS: usize = BASIS_ORDERS * (MAX_NURBS_DEGREE + 1);
 
-/// The knots around a span that its basis functions read: 2 · degree of them, from knot(span − degree + 1) to
-/// knot(span + degree). Follows from [`MAX_NURBS_DEGREE`].
-const WINDOW: usize = 2 * MAX_NURBS_DEGREE;
+/// Runs `$body` with the constant `$width` = `$degree` + 1, the number of basis functions of a degree of a
+/// [`KnotVector`], so that code over them (the basis and the sums over the control points it weighs) is compiled once
+/// per degree with loops of constant length and tables sized to the degree. The same code and arithmetic for every
+/// degree.
+macro_rules! with_width {
+    ($degree:expr, $width:ident => $body:expr) => {{
+        const _: () = assert!($crate::knots::MAX_NURBS_DEGREE == 11, "an arm per degree");
+        match $degree {
+            1 => {
+                const $width: usize = 2;
+                $body
+            }
+            2 => {
+                const $width: usize = 3;
+                $body
+            }
+            3 => {
+                const $width: usize = 4;
+                $body
+            }
+            4 => {
+                const $width: usize = 5;
+                $body
+            }
+            5 => {
+                const $width: usize = 6;
+                $body
+            }
+            6 => {
+                const $width: usize = 7;
+                $body
+            }
+            7 => {
+                const $width: usize = 8;
+                $body
+            }
+            8 => {
+                const $width: usize = 9;
+                $body
+            }
+            9 => {
+                const $width: usize = 10;
+                $body
+            }
+            10 => {
+                const $width: usize = 11;
+                $body
+            }
+            11 => {
+                const $width: usize = 12;
+                $body
+            }
+            degree => unreachable!("a knot vector has a degree from 1 to MAX_NURBS_DEGREE, got {degree}"),
+        }
+    }};
+}
+pub(crate) use with_width;
 
 /// Why a knot vector or a NURBS cannot be built: the invariant it violates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -371,6 +424,22 @@ pub struct Basis {
     first: isize,
     order: usize,
     values: [f64; BASIS_SLOTS],
+}
+
+/// The basis functions that do not vanish at a parameter with their derivatives, as a [`Basis`], in tables sized to the
+/// degree: for the evaluations of this crate, which are compiled per degree ([`with_width`]).
+///
+/// Invariant: `W` is the degree + 1; the rows above the order the basis was computed with are 0. Established by
+/// [`KnotVector::local_basis`].
+///
+/// # Cost
+/// 32 · `W` bytes and a word, `Copy`, on the stack.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LocalBasis<const W: usize> {
+    /// The index of the first control point whose function does not vanish ([`Basis::first`]).
+    pub(crate) first: isize,
+    /// `values[k][r]`: the k-th derivative of the basis function `first + r`.
+    pub(crate) values: [[f64; W]; BASIS_ORDERS],
 }
 
 impl Basis {
@@ -828,52 +897,83 @@ impl KnotVector {
         i
     }
 
-    /// The 2 · degree knots that the basis functions of the interval `span` read: knot(span − degree + 1) to
-    /// knot(span + degree).
-    fn window(&self, span: usize) -> [f64; WINDOW] {
-        let p = self.degree as isize;
-        let mut w = [0.0; WINDOW];
-        for (k, slot) in w.iter_mut().enumerate().take(2 * self.degree) {
-            *slot = self.knot(span as isize - p + 1 + k as isize);
-        }
-        w
-    }
-
     /// The degree + 1 basis functions that do not vanish at t, with their derivatives up to `order` (A2.3), without
     /// allocation.
     ///
     /// # Preconditions
     /// As for [`KnotVector::span`]; `order` ≤ `MAX_DERIVATIVE_ORDER`.
+    ///
+    /// # Cost
+    /// O(log n + degree²) without derivatives, O(log n + degree² · `order`) with them.
     pub fn basis(&self, t: f64, order: usize) -> Basis {
+        let mut basis = Basis {
+            first: 0,
+            order,
+            values: [0.0; BASIS_SLOTS],
+        };
+        with_width!(self.degree, W => {
+            let local = self.local_basis::<W>(t, order);
+            basis.first = local.first;
+            let (rows, _) = basis.values.as_chunks_mut::<{ MAX_NURBS_DEGREE + 1 }>();
+            for (row, values) in rows.iter_mut().zip(&local.values) {
+                row[..W].copy_from_slice(values);
+            }
+        });
+        basis
+    }
+
+    /// [`KnotVector::basis`] in tables of the width `W`: without derivatives the triangle of the values (A2.2), with
+    /// them the same triangle kept whole and the derivatives from it (A2.3), with the same arithmetic for the values,
+    /// so the same values.
+    ///
+    /// # Preconditions
+    /// As for [`KnotVector::basis`]; `W` is the degree + 1 ([`with_width`]).
+    pub(crate) fn local_basis<const W: usize>(&self, t: f64, order: usize) -> LocalBasis<W> {
         assert!(
             order <= MAX_DERIVATIVE_ORDER,
             "derivatives up to order {MAX_DERIVATIVE_ORDER}, got {order}"
         );
-        if order == 0 {
-            return self.values(t);
-        }
-        if self.degree < SMALL_TABLE {
-            self.derivatives::<SMALL_TABLE>(t, order)
-        } else {
-            self.derivatives::<{ MAX_NURBS_DEGREE + 1 }>(t, order)
-        }
-    }
-
-    /// [`KnotVector::basis`] with derivatives, with tables of width `W` (at least degree + 1), so that a NURBS of low
-    /// degree does not set up the tables of the highest; the same arithmetic for every width.
-    fn derivatives<const W: usize>(&self, t: f64, order: usize) -> Basis {
-        const STRIDE: usize = MAX_NURBS_DEGREE + 1;
-        let p = self.degree;
+        assert_eq!(W, self.degree + 1, "the tables of a basis are sized to its degree");
+        let p = W - 1;
         let span = self.span(t);
-        // u[span + 1 − j] is w[p − j], u[span + j] is w[p − 1 + j].
-        let w = self.window(span);
-        let mut ndu = [[0.0; W]; W];
+        // For j in 1..=p: left[j] = t − u[span + 1 − j] and right[j] = u[span + j] − t, with u the knots (of a periodic
+        // vector continued by its period).
         let mut left = [0.0; W];
         let mut right = [0.0; W];
+        if self.periodic {
+            for j in 1..W {
+                left[j] = t - self.knot((span + 1) as isize - j as isize);
+                right[j] = self.knot((span + j) as isize) - t;
+            }
+        } else {
+            // The 2p knots u[span − p + 1] … u[span + p] around the span.
+            let around = &self.knots[span + 1 - p..span + 1 + p];
+            for j in 1..W {
+                left[j] = t - around[p - j];
+                right[j] = around[p - 1 + j] - t;
+            }
+        }
+        let mut basis = LocalBasis {
+            first: span as isize - p as isize,
+            values: [[0.0; W]; BASIS_ORDERS],
+        };
+        if order == 0 {
+            let n = &mut basis.values[0];
+            n[0] = 1.0;
+            for j in 1..W {
+                let mut saved = 0.0;
+                for r in 0..j {
+                    let temp = n[r] / (right[r + 1] + left[j - r]);
+                    n[r] = saved + right[r + 1] * temp;
+                    saved = left[j - r] * temp;
+                }
+                n[j] = saved;
+            }
+            return basis;
+        }
+        let mut ndu = [[0.0; W]; W];
         ndu[0][0] = 1.0;
-        for j in 1..=p {
-            left[j] = t - w[p - j];
-            right[j] = w[p - 1 + j] - t;
+        for j in 1..W {
             let mut saved = 0.0;
             for r in 0..j {
                 ndu[j][r] = right[r + 1] + left[j - r];
@@ -883,14 +983,9 @@ impl KnotVector {
             }
             ndu[j][j] = saved;
         }
-        let mut basis = Basis {
-            first: span as isize - p as isize,
-            order,
-            values: [0.0; BASIS_SLOTS],
-        };
         let values = &mut basis.values;
-        for j in 0..=p {
-            values[j] = ndu[j][p];
+        for j in 0..W {
+            values[0][j] = ndu[j][p];
         }
         // The derivatives: for each function r the coefficients a of its k-th derivative as a combination of the
         // functions of degree p − k, two rows that alternate as k grows.
@@ -917,57 +1012,17 @@ impl KnotVector {
                     a[s2][k as usize] = -a[s1][(k - 1) as usize] / ndu[(pk + 1) as usize][r as usize];
                     d += a[s2][k as usize] * ndu[r as usize][pk as usize];
                 }
-                values[k as usize * STRIDE + r as usize] = d;
+                values[k as usize][r as usize] = d;
                 std::mem::swap(&mut s1, &mut s2);
             }
         }
         // The factors p!/(p − k)! of the k-th derivative.
         let mut factor = p as f64;
-        for k in 1..=order.min(p) {
-            for r in 0..=p {
-                values[k * STRIDE + r] *= factor;
+        for (k, row) in values.iter_mut().enumerate().take(order.min(p) + 1).skip(1) {
+            for value in row {
+                *value *= factor;
             }
             factor *= (p - k) as f64;
-        }
-        basis
-    }
-
-    /// The values of the degree + 1 basis functions that do not vanish at t, without derivatives (A2.2): the triangle
-    /// of [`KnotVector::basis`] without the table its derivatives need, with the same arithmetic, so the same values.
-    fn values(&self, t: f64) -> Basis {
-        if self.degree < SMALL_TABLE {
-            self.values_in::<SMALL_TABLE>(t)
-        } else {
-            self.values_in::<{ MAX_NURBS_DEGREE + 1 }>(t)
-        }
-    }
-
-    /// [`KnotVector::values`] with tables of width `W` (at least degree + 1), written into the basis it returns, so
-    /// that a NURBS of low degree neither sets up the tables of the highest nor copies the values: the same arithmetic
-    /// for every width.
-    fn values_in<const W: usize>(&self, t: f64) -> Basis {
-        let p = self.degree;
-        let span = self.span(t);
-        let w = self.window(span);
-        let mut basis = Basis {
-            first: span as isize - p as isize,
-            order: 0,
-            values: [0.0; BASIS_SLOTS],
-        };
-        let n = &mut basis.values;
-        let mut left = [0.0; W];
-        let mut right = [0.0; W];
-        n[0] = 1.0;
-        for j in 1..=p {
-            left[j] = t - w[p - j];
-            right[j] = w[p - 1 + j] - t;
-            let mut saved = 0.0;
-            for r in 0..j {
-                let temp = n[r] / (right[r + 1] + left[j - r]);
-                n[r] = saved + right[r + 1] * temp;
-                saved = left[j - r] * temp;
-            }
-            n[j] = saved;
         }
         basis
     }
@@ -1082,6 +1137,54 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// An open vector of `degree` over [0, 4] with the inner knots 1, 2.5 and 3 (without them below degree 3, which
+    /// allows no inner knot) and, from degree 3 on, a periodic one with degree + 2 knot intervals.
+    fn of_degree(degree: usize) -> Vec<KnotVector> {
+        let inner: &[f64] = if degree >= 3 { &[1.0, 2.5, 3.0] } else { &[] };
+        let mut open = vec![0.0; degree + 1];
+        open.extend_from_slice(inner);
+        open.extend(vec![4.0; degree + 1]);
+        let mut vectors = vec![KnotVector::new(degree, open, false).expect("a clamped vector")];
+        if degree >= 3 {
+            let count = degree + 2;
+            let around = (0..=count).map(|i| 4.0 * i as f64 / count as f64).collect();
+            vectors.push(KnotVector::new(degree, around, true).expect("a periodic vector"));
+        }
+        vectors
+    }
+
+    #[test]
+    fn the_basis_of_every_degree_sums_to_one_and_is_the_one_in_tables_of_its_degree() {
+        for degree in 1..=MAX_NURBS_DEGREE {
+            for k in of_degree(degree) {
+                for i in 0..=40 {
+                    let t = i as f64 * 0.1;
+                    for order in 0..=MAX_DERIVATIVE_ORDER {
+                        let b = k.basis(t, order);
+                        let sum: f64 = (0..=degree).map(|r| b.at(0, r)).sum();
+                        assert!((sum - 1.0).abs() < 1e-13, "degree {degree} at {t}: {sum}");
+                        with_width!(degree, W => {
+                            let local = k.local_basis::<W>(t, order);
+                            assert_eq!(local.first, b.first());
+                            for (d, row) in local.values.iter().enumerate() {
+                                for (r, &value) in row.iter().enumerate() {
+                                    let expected = if d <= order { b.at(d, r) } else { 0.0 };
+                                    assert_eq!(value, expected, "degree {degree}, order {d} of function {r} at {t}");
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "sized to its degree")]
+    fn tables_of_another_width_than_the_degree_plus_one_are_refused() {
+        open().local_basis::<3>(0.5, 0);
     }
 
     #[test]
