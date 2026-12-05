@@ -6094,8 +6094,9 @@ struct RegionChord {
 /// [`BlendError::NotManifold`] if a planned boundary cannot be classified.
 ///
 /// # Cost
-/// O(boundary lanes) cloned lane specifications, then a search over the paths of the cuts and a classification per
-/// candidate. A piece has a handful of cuts; the classifier is shared with created faces.
+/// The vertices of each cut and of each boundary lane once, then a search over the paths of the cuts by their
+/// vertices, and per candidate a classification; the lane specifications of a region are cloned only for the first
+/// candidate classified in it. A piece has a handful of cuts; the classifier is shared with created faces.
 fn find_chord(
     world: &World,
     surface: &Surface,
@@ -6103,7 +6104,7 @@ fn find_chord(
     regions: &[PlannedRegion],
     open: &[PlannedLane],
 ) -> Result<Option<RegionChord>, BlendError> {
-    let plans: Vec<Vec<LoopSpec>> = regions.iter().map(PlannedRegion::loop_specs).collect();
+    let mut plans: Vec<Option<Vec<LoopSpec>>> = vec![None; regions.len()];
     let rims: Vec<(usize, usize, BTreeSet<VertexId>)> = regions
         .iter()
         .enumerate()
@@ -6114,31 +6115,35 @@ fn find_chord(
                 .map(move |(boundary, lanes)| (at, boundary, lanes.iter().filter_map(|l| l.start(world)).collect()))
         })
         .collect();
+    // The start and the end of each cut run along its direction; run against it, the two change places.
+    let vertices: Vec<[Option<VertexId>; 2]> = open.iter().map(|c| [c.start(world), c.end(world)]).collect();
+    let start_of = |(k, forward): (usize, bool)| vertices[k][usize::from(!forward)];
+    let end_of = |(k, forward): (usize, bool)| vertices[k][usize::from(forward)];
     for (at, boundary, rim) in &rims {
         let mut stack: Vec<Vec<(usize, bool)>> = Vec::new();
-        for (k, cut) in open.iter().enumerate() {
+        for k in 0..open.len() {
             for forward in [true, false] {
-                let lane = if forward { cut.clone() } else { cut.reversed() };
-                if lane.start(world).is_some_and(|v| rim.contains(&v)) {
+                if start_of((k, forward)).is_some_and(|v| rim.contains(&v)) {
                     stack.push(vec![(k, forward)]);
                 }
             }
         }
         while let Some(path) = stack.pop() {
-            let lanes: Vec<PlannedLane> = path
-                .iter()
-                .map(|&(k, forward)| if forward { open[k].clone() } else { open[k].reversed() })
-                .collect();
-            let start = lanes[0].start(world).expect("checked above");
-            let end = lanes[lanes.len() - 1].end(world).expect("an open cut has vertices");
+            let start = start_of(path[0]).expect("checked above");
+            let end = end_of(path[path.len() - 1]).expect("an open cut has vertices");
             if rim.contains(&end) {
-                let e = world.edge(lanes[0].edge);
-                let probe = lanes[0].pcurve.eval((e.t0() + e.t1()) / 2.0);
-                let plan = PlannedFace::new(world, surface, facing, &plans[*at]);
-                let place = plan
+                let cut = &open[path[0].0];
+                let e = world.edge(cut.edge);
+                let probe = cut.pcurve.eval((e.t0() + e.t1()) / 2.0);
+                let specs = plans[*at].get_or_insert_with(|| regions[*at].loop_specs());
+                let place = PlannedFace::new(world, surface, facing, specs)
                     .try_classify(probe)
                     .ok_or_else(|| BlendError::NotManifold(vec![surface.eval(probe.x, probe.y)]))?;
                 if end != start && place != Containment::Outside {
+                    let lanes = path
+                        .iter()
+                        .map(|&(k, forward)| if forward { open[k].clone() } else { open[k].reversed() })
+                        .collect();
                     let mut used: Vec<usize> = path.iter().map(|&(k, _)| k).collect();
                     used.sort_unstable();
                     return Ok(Some(RegionChord {
@@ -6150,18 +6155,15 @@ fn find_chord(
                 }
                 continue;
             }
-            for (k, cut) in open.iter().enumerate() {
+            for k in 0..open.len() {
                 if path.iter().any(|&(x, _)| x == k) {
                     continue;
                 }
                 for forward in [true, false] {
-                    let lane = if forward { cut.clone() } else { cut.reversed() };
                     // A chord passes a vertex once: one that came back to it (four cuts meet where three blends do)
                     // would be no cut of the region in two.
-                    let again = lane
-                        .end(world)
-                        .is_some_and(|v| lanes.iter().any(|l| l.start(world) == Some(v)));
-                    if lane.start(world) == Some(end) && !again {
+                    let again = end_of((k, forward)).is_some_and(|v| path.iter().any(|&l| start_of(l) == Some(v)));
+                    if start_of((k, forward)) == Some(end) && !again {
                         let mut next = path.clone();
                         next.push((k, forward));
                         stack.push(next);
