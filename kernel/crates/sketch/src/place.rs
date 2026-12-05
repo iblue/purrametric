@@ -4,7 +4,8 @@
 //!
 //! **The Faces as the sketch sees them** ([`FacesLaidFlat`]): the feature hands them over with every regeneration, as
 //! it hands over the frame, and the sketch keeps those of its last solve. From them it takes R (the motion by which
-//! the flat goes around), the place of every point, and the point of a place carried from other Faces.
+//! the flat goes around), the place of every point, the point of a place carried from other Faces, and the metric in
+//! which it measures its lengths.
 //!
 //! **Carrying** ([`Sketch::laid_on`]): with p the position of a point and k its turn, q = R_old⁻ᵏ(p) is where it lay
 //! on the old main turn. Its place gives the point q′ on the new main turn; of q′, R_new(q′) and R_new⁻¹(q′) the one
@@ -19,7 +20,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::Turns;
-use pm_geometry::{CarriedParameters, Frame};
+use pm_geometry::{CarriedParameters, Frame, PlaneMetric};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, compare_with_tolerance};
 
 use crate::entity::TurnCopy;
@@ -74,6 +75,12 @@ pub trait FacesLaidFlat: fmt::Debug + Send + Sync {
     /// its parameters carried to their Surfaces ([`pm_geometry::Surface::parameters_of`]); none where the Faces have
     /// no point there (the Face of the place is gone, or its parameters lie beyond what the flat lays out).
     fn point_at(&self, place: &SurfacePlace) -> Option<Vec2>;
+
+    /// The metric of the sketch on these Faces and beyond them, in which the sketch measures every length it holds: on
+    /// the Faces their own, so that the length of a segment of the flat is that of its image on the Faces; beyond them
+    /// (outside the Faces, over a hole, beyond the cut) the flat's own. None where it is the flat's own everywhere, as
+    /// on Faces that unroll without strain.
+    fn metric(&self) -> Option<Arc<dyn PlaneMetric>>;
 }
 
 /// What a Surface Sketch knows of its Faces: those of its last solve, or, in a sketch restored from its content until
@@ -116,6 +123,17 @@ impl Sketch {
     /// sketch and in a Surface Sketch restored from its content before its feature handed its Faces over.
     pub fn turns(&self) -> Turns {
         self.faces_laid_flat().map_or(Turns::None, |faces| faces.turns())
+    }
+
+    /// The metric of the sketch, in which it measures every length it holds: that of its Faces laid flat
+    /// ([`FacesLaidFlat::metric`]); none where it is the flat's own everywhere: in every sketch but a Surface Sketch on
+    /// Faces that do not unroll without strain, and in a Surface Sketch restored from its content before its feature
+    /// handed its Faces over.
+    ///
+    /// # Cost
+    /// One [`FacesLaidFlat::metric`].
+    pub(crate) fn metric(&self) -> Option<Arc<dyn PlaneMetric>> {
+        self.faces_laid_flat()?.metric()
     }
 
     /// R of a Surface Sketch: the motion by which its flat goes around, none where it does not or in every other

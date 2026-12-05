@@ -61,6 +61,7 @@ mod fillet;
 mod graph;
 mod history;
 mod id;
+mod lengths;
 mod loops;
 mod offset;
 mod order;
@@ -99,6 +100,8 @@ mod control_point_tests;
 mod copies_tests;
 #[cfg(test)]
 mod fixed_curve_tests;
+#[cfg(test)]
+mod metric_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]

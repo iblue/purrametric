@@ -4,7 +4,7 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::Turns;
-use pm_geometry::{CurveEval, Frame};
+use pm_geometry::{CurveEval, Frame, PlaneMetric};
 use pm_naming::Name;
 use pm_numerics::{Motion2, SKETCH_RESOLUTION, Vec2, Vec3, atan2, sin_cos};
 
@@ -443,6 +443,10 @@ impl FacesLaidFlat for Strip {
     fn point_at(&self, place: &SurfacePlace) -> Option<Vec2> {
         Some(place.parameters.uv)
     }
+
+    fn metric(&self) -> Option<Arc<dyn PlaneMetric>> {
+        None
+    }
 }
 
 #[test]
@@ -580,6 +584,10 @@ impl FacesLaidFlat for Fan {
     }
 
     fn point_at(&self, _: &SurfacePlace) -> Option<Vec2> {
+        None
+    }
+
+    fn metric(&self) -> Option<Arc<dyn PlaneMetric>> {
         None
     }
 }

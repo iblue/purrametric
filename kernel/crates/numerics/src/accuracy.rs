@@ -54,6 +54,16 @@ pub const SKETCH_RESOLUTION: f64 = LINEAR_RESOLUTION / TENTH;
 /// "solved"; the two orders of magnitude leave room for the residuals of a later regeneration.
 pub const SKETCH_TARGET: f64 = SKETCH_RESOLUTION / TARGET_DIVISOR;
 
+/// The error the integration of a length in the metric of a sketch may leave, in mm: the length of a segment, a circle
+/// or an arc that a dimension of a Surface Sketch holds on its Faces.
+///
+/// A tenth of [`SKETCH_RESOLUTION`], so that a sketch solved to its resolution holds its lengths on the Faces within
+/// that resolution, of which the integration takes a tenth. It may lie above [`SKETCH_TARGET`]: the integration of a
+/// length gives the same value at every evaluation that does not change its pieces, so the solver meets its target on
+/// the integrated lengths; where a change of the ends changes the pieces, the length jumps by less than this, which a
+/// solve that ends within the sketch resolution covers.
+pub const SKETCH_LENGTH_ACCURACY: f64 = SKETCH_RESOLUTION / TENTH;
+
 /// The largest deviation of a fit or of the pieces of a traced curve from the exact geometry at their places of
 /// measurement, in mm. It enters the tolerance of an edge and therefore lies a tenth below the [`LINEAR_RESOLUTION`],
 /// like the resolution of the sketch: no tolerance falls below the linear resolution, so a fit does not raise the
@@ -779,6 +789,7 @@ mod tests {
     fn derived_constants_follow_the_linear_resolution() {
         assert!((SKETCH_RESOLUTION - 1e-6).abs() <= 1e-6 * f64::EPSILON);
         const { assert!(SKETCH_TARGET < SKETCH_RESOLUTION) };
+        const { assert!(SKETCH_LENGTH_ACCURACY < SKETCH_RESOLUTION) };
         assert_eq!(MAX_LOCAL_TOL, 1e-3);
         assert_eq!(MIN_FEATURE_FACTOR * MAX_LOCAL_TOL, 1e-2);
     }

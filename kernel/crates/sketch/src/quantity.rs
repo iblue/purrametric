@@ -109,6 +109,14 @@ impl Scalar {
             grad: Grad::unit(column),
         }
     }
+
+    /// A constant, e.g. the radius of a circle of a solved sketch that a dimension measures.
+    pub(crate) fn constant(value: f64) -> Scalar {
+        Scalar {
+            value,
+            grad: Grad::zero(),
+        }
+    }
 }
 
 /// A coordinate axis of the frame of the sketch.
@@ -223,6 +231,63 @@ impl Spatial {
         let mut grad = Grad::combined(dn.x, &self.x, dn.y, &self.y);
         grad.add_scaled(dn.z, &self.z);
         Scalar { value: n, grad }
+    }
+
+    /// The scalar product with the constant vector `v`.
+    pub(crate) fn dot(&self, v: Vec3) -> Scalar {
+        let mut grad = Grad::combined(v.x, &self.x, v.y, &self.y);
+        grad.add_scaled(v.z, &self.z);
+        Scalar {
+            value: self.value.dot(v),
+            grad,
+        }
+    }
+
+    /// This point with its component along `axis` taken from `other`: the end of the segment along the axis from this
+    /// point to the line (in space the plane) through `other` across the axis.
+    pub(crate) fn with_component(&self, axis: Axis, other: &Spatial) -> Spatial {
+        let mut point = *self;
+        match axis {
+            Axis::X => (point.value.x, point.x) = (other.value.x, other.x),
+            Axis::Y => (point.value.y, point.y) = (other.value.y, other.y),
+            Axis::Z => (point.value.z, point.z) = (other.value.z, other.z),
+        }
+        point
+    }
+
+    /// The foot of this point on the straight line through `start` along `direction`: start + λ·direction with λ =
+    /// (p − start) · d / |d|², whose derivative is (d · dq + (q − 2λ·d) · dd) / |d|² for q = p − start and d the
+    /// direction; the division by |d|² is guarded as one by the square of a length, so that a line whose ends meet has
+    /// its foot at its start.
+    ///
+    /// # Preconditions
+    /// The three lie in the plane (their z is 0 and no unknown): there the foot depends on at most the six unknowns
+    /// of a point and a line, as many as a quantity holds.
+    pub(crate) fn foot_on(&self, start: &Spatial, direction: &Spatial) -> Spatial {
+        let q = self.minus(start);
+        let d = direction.value;
+        let k = guarded_inverse(d.length());
+        let k2 = k * k;
+        let lambda = q.value.dot(d) * k2;
+        let toward = (q.value - d * (2.0 * lambda)) * k2;
+        let mut by = Grad::zero();
+        for axis in [Axis::X, Axis::Y] {
+            let i = axis.index();
+            by.add_scaled(d[i] * k2, q.grad(axis));
+            by.add_scaled(toward[i], direction.grad(axis));
+        }
+        let component = |axis: Axis| {
+            let i = axis.index();
+            let mut g = Grad::combined(1.0, start.grad(axis), lambda, direction.grad(axis));
+            g.add_scaled(d[i], &by);
+            g
+        };
+        Spatial {
+            value: start.value + d * lambda,
+            x: component(Axis::X),
+            y: component(Axis::Y),
+            z: Grad::zero(),
+        }
     }
 }
 
@@ -750,6 +815,73 @@ mod tests {
         assert_eq!(l.value, 5.0);
         assert_eq!(l.grad.len, 2 * 3);
         assert_eq!(p.grad(Axis::Z).columns[0], 2);
+    }
+
+    /// The derivative of the scalar `f` of the unknowns `x` by unknown `k` from `g`, against its central difference
+    /// quotient.
+    fn matches_quotient(f: impl Fn(&[f64]) -> f64, g: &Grad, x: &[f64], k: usize) -> bool {
+        let h = 1e-6;
+        let at = |d: f64| {
+            let mut y = x.to_vec();
+            y[k] += d;
+            f(&y)
+        };
+        let numeric = (at(h) - at(-h)) / (2.0 * h);
+        let analytic = (0..g.len)
+            .filter(|&i| g.columns[i] == k)
+            .map(|i| g.values[i])
+            .sum::<f64>();
+        (analytic - numeric).abs() <= 1e-7 * (1.0 + numeric.abs())
+    }
+
+    #[test]
+    fn the_foot_on_a_line_and_its_derivatives() {
+        // The point (0, 1), the line from (2, 3) to (5, 4): λ = (q · d) / |d|² = (−6 − 2) / 10, up to the guard
+        // of the division.
+        let x = [0.0, 1.0, 2.0, 3.0, 5.0, 4.0];
+        let foot = |x: &[f64]| {
+            let (p, s, e) = (
+                Spatial::point(x, 0, 2),
+                Spatial::point(x, 2, 2),
+                Spatial::point(x, 4, 2),
+            );
+            p.foot_on(&s, &e.minus(&s))
+        };
+        let f = foot(&x);
+        assert!(
+            (f.value - Vec3::new(2.0 - 3.0 * 0.8, 3.0 - 0.8, 0.0)).length() < 1e-10,
+            "{:?}",
+            f.value
+        );
+        for k in 0..x.len() {
+            assert!(matches_quotient(|y| foot(y).value.x, &f.x, &x, k), "x by {k}");
+            assert!(matches_quotient(|y| foot(y).value.y, &f.y, &x, k), "y by {k}");
+        }
+        // A line whose ends meet has its foot at its start.
+        let start = Spatial::point(&[2.0, 3.0], 0, 2);
+        let degenerate = Spatial::point(&x, 0, 2).foot_on(&start, &start.minus(&start));
+        assert_eq!(degenerate.value, Vec3::new(2.0, 3.0, 0.0));
+    }
+
+    #[test]
+    fn a_point_takes_one_component_of_another_and_a_scalar_product_with_a_vector() {
+        let x = [1.0, 2.0, 3.0, 4.0, 6.0, 3.0];
+        let (p, q) = (Spatial::point(&x, 0, 3), Spatial::point(&x, 3, 3));
+        let r = p.with_component(Axis::Y, &q);
+        assert_eq!(r.value, Vec3::new(1.0, 6.0, 3.0));
+        assert_eq!((r.x.columns[0], r.y.columns[0], r.z.columns[0]), (0, 4, 2));
+        let s = q.dot(Vec3::new(0.5, 0.0, -1.0));
+        assert_eq!(s.value, -1.0);
+        for k in 0..x.len() {
+            let v = Vec3::new(0.5, 0.0, -1.0);
+            assert!(matches_quotient(
+                |y| Spatial::point(y, 3, 3).value.dot(v),
+                &s.grad,
+                &x,
+                k
+            ));
+        }
+        assert_eq!(Scalar::constant(2.5).grad.len, 0);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use pm_font::test_support::SampleFonts;
 use pm_geometric_algorithms::Turns;
-use pm_geometry::{CarriedParameters, CubicEnds, Frame};
+use pm_geometry::{CarriedParameters, CubicEnds, Frame, PlaneMetric};
 use pm_naming::{Name, Token};
 use pm_numerics::{Motion2, Vec2, Vec3, Vector};
 
@@ -345,5 +345,10 @@ impl FacesLaidFlat for Mantle {
         let uv = place.parameters.uv;
         let main = Vec2::new(self.radius * uv.x, uv.y);
         Some(self.turns().power(self.moved).apply(main))
+    }
+
+    /// None: a mantle unrolls without strain.
+    fn metric(&self) -> Option<Arc<dyn PlaneMetric>> {
+        None
     }
 }

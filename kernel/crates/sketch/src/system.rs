@@ -21,6 +21,11 @@
 //! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they were added, so the
 //! newer of two contradicting constraints is the one reported.
 //!
+//! **Lengths** that the dimensions hold (a distance, a length, a radius, their ratios and equalities) are measured in
+//! the metric of the sketch, through [`Lengths`]: on the Faces of a Surface Sketch their own, elsewhere the flat's own,
+//! in which they are the planar formulas. A distance that keeps a side (from a line, in x or y) is a signed length.
+//! Every other condition holds in the flat.
+//!
 //! **Formulations** avoid gradients that vanish where they matter: tangency at a common point is "radius
 //! perpendicular to the line" (line and arc) or "centres and common point on a straight line" (two arcs) instead of a
 //! distance equal to a radius. A common point is any point that the structure of the sketch puts on both curves: a
@@ -40,11 +45,12 @@ use std::sync::Arc;
 use pm_numerics::{LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, larger_exact, smaller_exact};
 
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
-use pm_geometry::{Curve, CurveEval, unroll};
+use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
+use crate::lengths::Lengths;
 use crate::quantity::{
     Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
     arc_counterclockwise, binormal_curvature_along, binormal_curvature_change_along, cross_over_length,
@@ -52,16 +58,24 @@ use crate::quantity::{
 };
 use crate::sketch::Sketch;
 
-/// The unknowns at which the equations are evaluated, with the number of coordinates of a point.
+/// The unknowns at which the equations are evaluated, with the number of coordinates of a point and the metric of the
+/// sketch.
 ///
-/// Invariant: `dimension` is 2 or 3.
+/// Invariant: `dimension` is 2 or 3; with a metric it is 2.
 #[derive(Clone, Copy)]
 struct At<'a> {
     x: &'a [f64],
     dimension: usize,
+    /// The metric of the sketch, in which the lengths of its dimensions are measured; none for the flat's own.
+    metric: Option<&'a dyn PlaneMetric>,
 }
 
 impl At<'_> {
+    /// The lengths in the metric of the sketch.
+    fn lengths(&self) -> Lengths<'_> {
+        Lengths::new(self.metric)
+    }
+
     /// The point whose x coordinate is in `column`.
     fn point(&self, column: usize) -> Spatial {
         Spatial::point(self.x, column, self.dimension)
@@ -165,8 +179,15 @@ impl ArcColumns {
 enum RoundColumns {
     /// A circle with its radius as an unknown.
     Circle { center: usize, radius: usize },
-    /// An arc, whose radius is the distance of its start from its centre.
-    Arc { center: usize, start: usize },
+    /// An arc, whose radius is the distance of its start from its centre, running from its start to its end
+    /// counterclockwise for `sense` 1, clockwise for −1, in the plane where signs are taken from; a spatial sketch
+    /// measures its radii in the flat, where the sense does not enter.
+    Arc {
+        center: usize,
+        start: usize,
+        end: usize,
+        sense: f64,
+    },
 }
 
 impl RoundColumns {
@@ -182,11 +203,26 @@ impl RoundColumns {
         }
     }
 
-    /// Stage 1 of a circle or an arc: its radius, an unknown of a circle, |start − center| of an arc.
+    /// Stage 1 of a circle or an arc: its radius in the flat, an unknown of a circle, |start − center| of an arc.
     fn radius(&self, at: At<'_>) -> Scalar {
         match *self {
             RoundColumns::Circle { radius, .. } => at.scalar(radius),
-            RoundColumns::Arc { center, start } => at.point(start).minus(&at.point(center)).length(),
+            RoundColumns::Arc { center, start, .. } => at.point(start).minus(&at.point(center)).length(),
+        }
+    }
+
+    /// Stage 1 of a circle or an arc: its radius as a dimension holds it, in the metric of the sketch
+    /// ([`Lengths::circle_radius`], [`Lengths::arc_radius`]).
+    fn held_radius(&self, at: At<'_>) -> Scalar {
+        let lengths = at.lengths();
+        match *self {
+            RoundColumns::Circle { center, radius } => lengths.circle_radius(&at.point(center), &at.scalar(radius)),
+            RoundColumns::Arc {
+                center,
+                start,
+                end,
+                sense,
+            } => lengths.arc_radius(&at.point(center), &at.point(start), &at.point(end), sense),
         }
     }
 }
@@ -271,8 +307,17 @@ enum Equation {
         mid: usize,
         end: usize,
     },
-    /// sign · (x[b] − x[a]) − value, on single coordinates: horizontal, vertical, distances in x and y.
+    /// sign · (x[b] − x[a]) − value, on single coordinates: horizontal, vertical, two points along an axis.
     Coordinate { a: usize, b: usize, sign: f64, value: f64 },
+    /// sign · (the signed length along `axis` from point a to the line through point b across it,
+    /// [`Lengths::along_axis`]) − value: the distance in x, y or z.
+    AxisDistance {
+        a: usize,
+        b: usize,
+        axis: Axis,
+        sign: f64,
+        value: f64,
+    },
     /// n · (p − o), the signed distance of the point from the plane through o across the unit normal n: a point on a
     /// plane, and with both ends a line on a plane.
     OnPlane { point: usize, origin: Vec3, normal: Vec3 },
@@ -300,8 +345,9 @@ enum Equation {
         t1: f64,
         across: Across,
     },
-    /// sign · (signed distance of the point from the straight line through `line`) − value, in the plane: the
-    /// distance of a point from a line, and with both points of another line the distance of lines.
+    /// sign · (the signed length of the segment across the straight line through `line` from it to the point,
+    /// [`Lengths::across_line`]) − value, in the plane: the distance of a point from a line, and with both points of
+    /// another line the distance of lines.
     LineDistance {
         line: LineColumns,
         point: usize,
@@ -353,9 +399,9 @@ enum Equation {
     CentersAligned { point: usize, a: usize, b: usize },
     /// The coordinates of a − b: the same centre, and two arcs curvature continuous at a common point.
     SameCenter { a: usize, b: usize },
-    /// |da| − |db|.
+    /// The length of a − the length of b ([`Lengths::segment`]).
     EqualLength { a: LineColumns, b: LineColumns },
-    /// ra − rb.
+    /// The radius of a − the radius of b, as a dimension holds them ([`RoundColumns::held_radius`]).
     EqualRadius { a: RoundColumns, b: RoundColumns },
     /// The coordinates of point − (start + end) / 2.
     Midpoint { point: usize, line: LineColumns },
@@ -395,7 +441,7 @@ enum Equation {
         original: usize,
         motion: Motion2,
     },
-    /// |b − a| − value.
+    /// The length of the segment from a to b ([`Lengths::segment`]) − value.
     Distance { a: usize, b: usize, value: f64 },
     /// |da| · (angle from da to db − target), the angle difference wrapped into [−π, π], in the plane.
     Angle {
@@ -405,12 +451,15 @@ enum Equation {
     },
     /// |da| · (angle between da and db − value), the angle in [0, π] without a sense, in space.
     AngleInSpace { a: LineColumns, b: LineColumns, value: f64 },
-    /// factor · r − value: radius (factor 1) and diameter (factor 2).
+    /// factor · the radius as a dimension holds it ([`RoundColumns::held_radius`]) − value: radius (factor 1) and
+    /// diameter (factor 2).
     Radius {
         round: RoundColumns,
         factor: f64,
         value: f64,
     },
+    /// x[radius] − value: the radius of a circle of a derivation where the derivation put it, in the flat.
+    HeldRadius { radius: usize, value: f64 },
     /// |start − c| · (opening angle − value), the opening angle measured in the direction `sign` (1
     /// counterclockwise) in [0, 2π), in the plane.
     ArcAngle {
@@ -420,7 +469,8 @@ enum Equation {
         sign: f64,
         value: f64,
     },
-    /// |b − a| = `value` · |d − c|: the ratio of two distances, in mm as the first distance's gap.
+    /// |b − a| = `value` · |d − c|, both lengths of segments ([`Lengths::segment`]): the ratio of two distances, in mm
+    /// as the first distance's gap.
     DistanceRatio {
         a: usize,
         b: usize,
@@ -459,6 +509,8 @@ impl Equation {
             | Equation::OnTurn { .. }
             | Equation::AtJet { .. } => dimension,
             Equation::Coordinate { .. }
+            | Equation::AxisDistance { .. }
+            | Equation::HeldRadius { .. }
             | Equation::OnPlane { .. }
             | Equation::Perpendicular { .. }
             | Equation::LineDistance { .. }
@@ -510,6 +562,19 @@ impl Equation {
                 rows.row(sign * (at.x[b] - at.x[a]) - value)
                     .grad(sign, &Grad::unit(b))
                     .grad(-sign, &Grad::unit(a));
+            }
+            Equation::AxisDistance {
+                a,
+                b,
+                axis,
+                sign,
+                value,
+            } => {
+                let l = at.lengths().along_axis(&at.point(a), &at.point(b), axis);
+                rows.row(sign * l.value - value).scalar(sign, &l);
+            }
+            Equation::HeldRadius { radius, value } => {
+                rows.row(at.x[radius] - value).grad(1.0, &Grad::unit(radius));
             }
             Equation::OnPlane { point, origin, normal } => {
                 let p = at.point(point);
@@ -564,10 +629,10 @@ impl Equation {
                 sign,
                 value,
             } => {
-                let (s, d) = (line.start(at), line.direction(at));
-                let q = at.point(point).minus(&s);
-                let (r, gq, gd) = cross_over_length(q.value, d.value, Axis::Z);
-                rows.row(sign * r - value).spatial(gq * sign, &q).spatial(gd * sign, &d);
+                let l = at
+                    .lengths()
+                    .across_line(&at.point(point), &line.start(at), &line.direction(at));
+                rows.row(sign * l.value - value).scalar(sign, &l);
             }
             Equation::GapFromLine { line, point, value } => {
                 let (s, d) = (line.start(at), line.direction(at));
@@ -681,11 +746,13 @@ impl Equation {
                 }
             }
             Equation::EqualLength { a, b } => {
-                let (la, lb) = (a.direction(at).length(), b.direction(at).length());
+                let lengths = at.lengths();
+                let la = lengths.segment(&a.start(at), &a.end(at));
+                let lb = lengths.segment(&b.start(at), &b.end(at));
                 rows.row(la.value - lb.value).scalar(1.0, &la).scalar(-1.0, &lb);
             }
             Equation::EqualRadius { a, b } => {
-                let (ra, rb) = (a.radius(at), b.radius(at));
+                let (ra, rb) = (a.held_radius(at), b.held_radius(at));
                 rows.row(ra.value - rb.value).scalar(1.0, &ra).scalar(-1.0, &rb);
             }
             Equation::Midpoint { point, line } => {
@@ -793,7 +860,7 @@ impl Equation {
                 }
             }
             Equation::Distance { a, b, value } => {
-                let l = at.point(b).minus(&at.point(a)).length();
+                let l = at.lengths().segment(&at.point(a), &at.point(b));
                 rows.row(l.value - value).scalar(1.0, &l);
             }
             Equation::Angle { a, b, target } => {
@@ -817,7 +884,7 @@ impl Equation {
                     .spatial(gb * la.value, &db);
             }
             Equation::Radius { round, factor, value } => {
-                let radius = round.radius(at);
+                let radius = round.held_radius(at);
                 rows.row(factor * radius.value - value).scalar(factor, &radius);
             }
             Equation::ArcAngle {
@@ -839,8 +906,9 @@ impl Equation {
                     .planar(gw * lever, &w);
             }
             Equation::DistanceRatio { a, b, c, d, value } => {
-                let measured = at.point(b).minus(&at.point(a)).length();
-                let reference = at.point(d).minus(&at.point(c)).length();
+                let lengths = at.lengths();
+                let measured = lengths.segment(&at.point(a), &at.point(b));
+                let reference = lengths.segment(&at.point(c), &at.point(d));
                 rows.row(measured.value - value * reference.value)
                     .scalar(1.0, &measured)
                     .scalar(-value, &reference);
@@ -902,12 +970,15 @@ pub(crate) fn sign_of(value: f64) -> f64 {
 /// The system of equations of a sketch, built once per solve.
 ///
 /// Invariant: every column of an equation is below `unknowns`; `owners` has one entry per row, the constraint of the
-/// row or empty for an implicit equation. Established by [`System::new`].
+/// row or empty for an implicit equation; `metric` is none in a spatial sketch. Established by [`System::new`].
 ///
 /// # Cost
-/// 8 bytes per unknown for the start values, a map entry per point and circle, about 80 bytes per equation.
+/// 8 bytes per unknown for the start values, a map entry per point and circle, about 100 bytes per equation, and a
+/// shared pointer to the metric of a Surface Sketch.
 pub(crate) struct System {
     dimension: usize,
+    /// The metric of the sketch, in which the lengths of its dimensions are measured; none for the flat's own.
+    metric: Option<Arc<dyn PlaneMetric>>,
     start: Vec<f64>,
     points: BTreeMap<SketchPointId, usize>,
     radii: BTreeMap<EntityId, usize>,
@@ -933,6 +1004,11 @@ impl System {
     /// O(points + entities + constraints · log points).
     pub(crate) fn new(sketch: &Sketch, before: &Sketch) -> System {
         let dimension = sketch.dimension();
+        let metric = sketch.metric();
+        assert!(
+            metric.is_none() || dimension == 2,
+            "only a Surface Sketch has a metric of its own, and a Surface Sketch is planar"
+        );
         let mut start = Vec::new();
         let mut points = BTreeMap::new();
         for (id, p) in sketch.points() {
@@ -985,6 +1061,7 @@ impl System {
         }
         let mut builder = Builder {
             dimension,
+            metric: metric.as_deref(),
             sketch,
             before,
             points: &points,
@@ -1085,9 +1162,8 @@ impl System {
             if let (Some(_), EntityGeometry::Circle(c)) = (e.derivation, &e.geometry) {
                 builder.push(
                     None,
-                    Equation::Radius {
-                        round: builder.round(id),
-                        factor: 1.0,
+                    Equation::HeldRadius {
+                        radius: radii[&id],
                         value: c.radius,
                     },
                 );
@@ -1099,6 +1175,7 @@ impl System {
         let (equations, owners, curves, jets) = (builder.equations, builder.owners, builder.curves, builder.jets);
         System {
             dimension,
+            metric,
             start,
             points,
             radii,
@@ -1163,7 +1240,9 @@ impl System {
     /// `x` has one entry per unknown.
     ///
     /// # Cost
-    /// O(rows) evaluations without allocation, plus the two results: m entries and a dense m × n matrix.
+    /// O(rows) evaluations without allocation, plus the two results: m entries and a dense m × n matrix. With a metric,
+    /// every row that holds a length integrates it adaptively ([`Lengths`]): 15 evaluations of the metric per piece,
+    /// one piece where the metric changes slowly along the segment or the arc, and the queue of the pieces.
     pub(crate) fn evaluate(&self, x: &Vector) -> (Vector, Matrix) {
         assert_eq!(x.len(), self.unknowns(), "one value per unknown");
         let mut residuals = Vector::zeros(self.rows());
@@ -1172,6 +1251,7 @@ impl System {
         let at = At {
             x: x.values(),
             dimension: self.dimension,
+            metric: self.metric.as_deref(),
         };
         for e in &self.equations {
             e.evaluate(at, &self.curves, &self.jets, &mut rows);
@@ -1184,6 +1264,8 @@ impl System {
 /// Translates constraints into equations.
 struct Builder<'a> {
     dimension: usize,
+    /// The metric of the sketch; none for the flat's own.
+    metric: Option<&'a dyn PlaneMetric>,
     sketch: &'a Sketch,
     before: &'a Sketch,
     points: &'a BTreeMap<SketchPointId, usize>,
@@ -1245,6 +1327,8 @@ impl Builder<'_> {
             RoundEntity::Arc(a) => RoundColumns::Arc {
                 center: self.column(a.center),
                 start: self.column(a.start),
+                end: self.column(a.end),
+                sense: if self.counterclockwise(e) { 1.0 } else { -1.0 },
             },
         }
     }
@@ -1254,6 +1338,7 @@ impl Builder<'_> {
         At {
             x: self.signs,
             dimension: self.dimension,
+            metric: self.metric,
         }
     }
 
@@ -1362,11 +1447,13 @@ impl Builder<'_> {
 
     /// The distance of `b` from `a` along `axis`, in the direction they have where signs are taken from.
     fn axis_distance(&self, a: SketchPointId, b: SketchPointId, axis: Axis, value: f64) -> Equation {
-        let (ca, cb) = (self.column(a) + axis.index(), self.column(b) + axis.index());
-        Equation::Coordinate {
+        let (ca, cb) = (self.column(a), self.column(b));
+        let k = axis.index();
+        Equation::AxisDistance {
             a: ca,
             b: cb,
-            sign: sign_of(self.signs[cb] - self.signs[ca]),
+            axis,
+            sign: sign_of(self.signs[cb + k] - self.signs[ca + k]),
             value,
         }
     }

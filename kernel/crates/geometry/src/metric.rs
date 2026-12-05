@@ -6,6 +6,9 @@
 //! the same pieces as the length, so that a solver gets the length and its gradient from one integration. A segment
 //! is the curve a + t·(b − a) over [0, 1] with the coordinates of its ends as unknowns.
 //!
+//! **The signed length of a segment** along a direction u is the integral of ⟨c′, u⟩_g / |u|_g: ± its length where it
+//! runs along u, and smooth where its ends meet, where the length has no derivative; for a length that keeps a side.
+//!
 //! **The flat's own metric** ([`FlatMetric`]) is the identity everywhere: its lengths are those of the plane. On Faces
 //! that unroll without strain the metric of the sketch is that one, so that its lengths are the special case of the
 //! general integral, and the planar formulas give them.
@@ -15,7 +18,7 @@ use std::fmt;
 
 use pm_numerics::{
     InnerProductSpace, Integrand, Quadrature, QuadratureTarget, SolveError, Vec2, compare_exact, larger_exact, max_abs,
-    sqrt,
+    sin_cos, sqrt,
 };
 
 /// A symmetric form of the plane (a 2 × 2 symmetric matrix): xx, xy = yx and yy.
@@ -201,6 +204,74 @@ pub struct CurveJet<const N: usize> {
     pub tangent_by: [Vec2; N],
 }
 
+impl CurveJet<SEGMENT_UNKNOWNS> {
+    /// The segment a + t·(b − a) at `t`, with the coordinates of its ends (a.x, a.y, b.x, b.y) as its unknowns.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::CurveJet;
+    /// use pm_numerics::Vec2;
+    ///
+    /// let jet = CurveJet::segment(Vec2::ZERO, Vec2::new(4.0, 2.0), 0.25);
+    /// assert_eq!((jet.point, jet.tangent), (Vec2::new(1.0, 0.5), Vec2::new(4.0, 2.0)));
+    /// // Moving b.x moves the point at t = 1/4 by a quarter of it.
+    /// assert_eq!(jet.point_by[2], Vec2::new(0.25, 0.0));
+    /// ```
+    pub fn segment(a: Vec2, b: Vec2, t: f64) -> CurveJet<SEGMENT_UNKNOWNS> {
+        let d = b - a;
+        CurveJet {
+            point: a + d * t,
+            tangent: d,
+            point_by: [
+                Vec2::new(1.0 - t, 0.0),
+                Vec2::new(0.0, 1.0 - t),
+                Vec2::new(t, 0.0),
+                Vec2::new(0.0, t),
+            ],
+            tangent_by: [-Vec2::X, -Vec2::Y, Vec2::X, Vec2::Y],
+        }
+    }
+}
+
+impl CurveJet<ARC_UNKNOWNS> {
+    /// The arc about `center` that starts at `center + start` and turns by `sweep` (counterclockwise where positive),
+    /// at `t` in [0, 1]: c(t) = center + R(t·sweep)·start for the rotation R, with (center.x, center.y, start.x,
+    /// start.y, sweep) as its unknowns. A circle of radius r is the arc with `start` (r, 0) and `sweep` 2π.
+    ///
+    /// With J the rotation by a quarter turn, c′ = sweep·J·R·start, ∂c/∂sweep = t·J·R·start and ∂c′/∂sweep =
+    /// J·R·start − t·sweep·R·start.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::PI;
+    ///
+    /// use pm_geometry::CurveJet;
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A half turn of radius 2 about (1, 0), from (3, 0): at its middle (1, 2), running in −x at the speed 2π.
+    /// let jet = CurveJet::arc(Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0), PI, 0.5);
+    /// assert!((jet.point - Vec2::new(1.0, 2.0)).length() < 1e-12);
+    /// assert!((jet.tangent - Vec2::new(-2.0 * PI, 0.0)).length() < 1e-12);
+    /// ```
+    pub fn arc(center: Vec2, start: Vec2, sweep: f64, t: f64) -> CurveJet<ARC_UNKNOWNS> {
+        let (s, c) = sin_cos(t * sweep);
+        let rotated = |v: Vec2| Vec2::new(c * v.x - s * v.y, s * v.x + c * v.y);
+        let (r, rx, ry) = (rotated(start), rotated(Vec2::X), rotated(Vec2::Y));
+        CurveJet {
+            point: center + r,
+            tangent: r.perpendicular() * sweep,
+            point_by: [Vec2::X, Vec2::Y, rx, ry, r.perpendicular() * t],
+            tangent_by: [
+                Vec2::ZERO,
+                Vec2::ZERO,
+                rx.perpendicular() * sweep,
+                ry.perpendicular() * sweep,
+                r.perpendicular() - r * (t * sweep),
+            ],
+        }
+    }
+}
+
 /// A length in a metric with its derivatives by the `N` unknowns of what it measures.
 ///
 /// # Cost
@@ -241,6 +312,11 @@ impl<const N: usize> Integrand for MeasuredLength<N> {
 
 /// A metric of the plane (module doc): a symmetric positive definite form at every point, with its derivatives. The
 /// lengths it measures are those of [`MetricLength`], which every metric has.
+///
+/// Invariant: the form and its derivatives are finite at every finite point, the form is positive definite there and
+/// bounded with its derivatives over every bounded region, and it is continuous but for jumps across finitely many
+/// curves; so the adaptive integration of a length reaches every target above the rounding of the length. Established
+/// by the implementor.
 pub trait PlaneMetric: fmt::Debug + Send + Sync {
     /// The form and its derivatives at `p`.
     ///
@@ -339,19 +415,87 @@ pub trait MetricLength: PlaneMetric {
         b: Vec2,
         target: impl Into<QuadratureTarget>,
     ) -> Result<MeasuredLength<SEGMENT_UNKNOWNS>, SolveError> {
-        let d = b - a;
-        let jet = |t: f64| CurveJet {
-            point: a + d * t,
-            tangent: d,
-            point_by: [
-                Vec2::new(1.0 - t, 0.0),
-                Vec2::new(0.0, 1.0 - t),
-                Vec2::new(t, 0.0),
-                Vec2::new(0.0, t),
-            ],
-            tangent_by: [-Vec2::X, -Vec2::Y, Vec2::X, Vec2::Y],
-        };
-        self.length_of_curve(jet, 0.0, 1.0, target)
+        self.length_of_curve(|t| CurveJet::segment(a, b, t), 0.0, 1.0, target)
+    }
+
+    /// The length of the segment from `a` to `b` that runs along the direction `along`, signed: positive where b − a
+    /// points along `along`, negative where against it; with its derivatives by (a.x, a.y, b.x, b.y), `along` held.
+    ///
+    /// It is the integral over the segment c(t) = a + t·(b − a), t in [0, 1], of the component of the step along
+    /// `along` in this metric, ⟨b − a, u⟩_g / |u|_g with u = `along` and g at c(t). For b − a = s·u that is s·|u|_g,
+    /// so the integral is ±[`MetricLength::length_of_segment`], and unlike the length it is smooth where the ends
+    /// meet: its derivative there is that of the length from the side of `along`. Where the segment runs along
+    /// `along` its derivatives are also those of the signed length when `along` turns with the ends, because turning
+    /// u changes the integrand only to second order. For a segment across `along` it is the extent of its steps along
+    /// `along` in this metric, not its length.
+    ///
+    /// # Parameters
+    /// - `a`, `b`: the ends of the segment.
+    /// - `along`: the direction the segment runs along, of any length; of no length it has no extent, and the
+    ///   integral is 0 without derivatives.
+    /// - `target`: the error the integration may leave, in the units of the length.
+    ///
+    /// # Errors
+    /// As for [`MetricLength::length_of_curve`].
+    ///
+    /// # Preconditions
+    /// `a`, `b` and `along` are finite.
+    ///
+    /// # Cost
+    /// As for [`MetricLength::length_of_curve`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{FlatMetric, MetricLength};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // In the flat: the extent along the direction, negative against it.
+    /// let measured = FlatMetric
+    ///     .signed_length_of_segment(Vec2::new(5.0, 1.0), Vec2::new(2.0, 1.0), Vec2::X, 1e-12)
+    ///     .expect("converges");
+    /// assert!((measured.length + 3.0).abs() < 1e-12);
+    /// // Where the ends meet, moving b along x lengthens it at the rate 1.
+    /// let met = FlatMetric.signed_length_of_segment(Vec2::X, Vec2::X, Vec2::X, 1e-12).expect("converges");
+    /// assert!((met.gradient[2] - 1.0).abs() < 1e-12);
+    /// ```
+    fn signed_length_of_segment(
+        &self,
+        a: Vec2,
+        b: Vec2,
+        along: Vec2,
+        target: impl Into<QuadratureTarget>,
+    ) -> Result<MeasuredLength<SEGMENT_UNKNOWNS>, SolveError> {
+        Quadrature::integrate(
+            |t| {
+                let c = CurveJet::segment(a, b, t);
+                let form = self.form(c.point);
+                // w = |u|_g, and the integrand P / w with P = ⟨c′, u⟩_g. By an unknown θ: (∂P/∂θ) / w − P·∂(w²)/∂θ
+                // / (2·w³), where g changes with the point and c′ with θ.
+                let w = sqrt(form.value.between(along, along));
+                let no_extent = compare_exact(
+                    w,
+                    0.0,
+                    "the measure of a direction in a positive definite form, 0 exactly for the zero direction",
+                )
+                .is_eq();
+                if no_extent {
+                    return MeasuredLength::ZERO;
+                }
+                let p = form.value.between(c.tangent, along);
+                let gradient = std::array::from_fn(|k| {
+                    let change = form.along(c.point_by[k]);
+                    let dp = form.value.between(c.tangent_by[k], along) + change.between(c.tangent, along);
+                    dp / w - p * change.between(along, along) / (2.0 * w * w * w)
+                });
+                MeasuredLength {
+                    length: p / w,
+                    gradient,
+                }
+            },
+            0.0,
+            1.0,
+            target,
+        )
     }
 }
 
@@ -359,6 +503,10 @@ impl<M: PlaneMetric + ?Sized> MetricLength for M {}
 
 /// The number of unknowns of a segment: the two coordinates of each end, (a.x, a.y, b.x, b.y).
 pub const SEGMENT_UNKNOWNS: usize = 4;
+
+/// The number of unknowns of an arc ([`CurveJet::arc`]): the two coordinates of its centre and of its start relative
+/// to the centre, and the angle it turns by, (center.x, center.y, start.x, start.y, sweep).
+pub const ARC_UNKNOWNS: usize = 5;
 
 /// The flat's own metric: the identity everywhere, which measures the lengths of the plane.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -498,6 +646,122 @@ mod tests {
                 "{k}: {measured:?} against {quotient}"
             );
         }
+    }
+
+    #[test]
+    fn the_signed_length_is_the_length_with_its_side_and_smooth_where_the_ends_meet() {
+        let (a, u) = (Vec2::new(0.5, -1.0), Vec2::new(0.6, 0.8));
+        let b = a + u * 3.0;
+        let length = Stretched.length_of_segment(a, b, TARGET).expect("converges");
+        for (along, side) in [(u, 1.0), (u * -2.5, -1.0)] {
+            let signed = Stretched
+                .signed_length_of_segment(a, b, along, TARGET)
+                .expect("converges");
+            assert!((signed.length - side * length.length).abs() < 1e-11, "{signed:?}");
+            for k in 0..SEGMENT_UNKNOWNS {
+                assert!(
+                    (signed.gradient[k] - side * length.gradient[k]).abs() < 1e-11,
+                    "{k}: {signed:?} against {length:?}"
+                );
+            }
+        }
+        // Where the ends meet: 0, and moving b along u lengthens it at |u|_g / |u| per unit, from either side.
+        let met = Stretched.signed_length_of_segment(a, a, u, TARGET).expect("converges");
+        assert_eq!(met.length, 0.0);
+        let rate = sqrt(Stretched.form(a).value.between(u, u));
+        let along_b = met.gradient[2] * u.x + met.gradient[3] * u.y;
+        assert!((along_b - rate).abs() < 1e-12, "{met:?}");
+        let along_a = met.gradient[0] * u.x + met.gradient[1] * u.y;
+        assert!((along_a + rate).abs() < 1e-12, "{met:?}");
+        // In the flat: the extent along the direction, with any length of the direction.
+        let flat = FlatMetric
+            .signed_length_of_segment(Vec2::new(1.0, 2.0), Vec2::new(4.0, -2.0), Vec2::new(0.0, -3.0), TARGET)
+            .expect("converges");
+        assert!((flat.length - 4.0).abs() < 1e-12);
+        for (got, want) in flat.gradient.iter().zip([0.0, 1.0, 0.0, -1.0]) {
+            assert!((got - want).abs() < 1e-12, "{flat:?}");
+        }
+        // A direction of no length has no extent.
+        let none = Stretched
+            .signed_length_of_segment(a, b, Vec2::ZERO, TARGET)
+            .expect("converges");
+        assert_eq!((none.length, none.gradient), (0.0, [0.0; SEGMENT_UNKNOWNS]));
+    }
+
+    #[test]
+    fn the_derivatives_of_the_signed_length_are_those_of_the_integral() {
+        // Against central difference quotients, for a segment across the direction and for one whose ends meet.
+        let step = 1e-6;
+        let along = Vec2::new(1.0, 0.5);
+        for (a, b) in [
+            (Vec2::new(0.5, -1.0), Vec2::new(3.0, 2.0)),
+            (Vec2::new(1.0, 1.0), Vec2::new(1.0, 1.0)),
+        ] {
+            let measured = Stretched
+                .signed_length_of_segment(a, b, along, TARGET)
+                .expect("converges");
+            let ends = [a.x, a.y, b.x, b.y];
+            for k in 0..SEGMENT_UNKNOWNS {
+                let at = |delta: f64| {
+                    let mut e = ends;
+                    e[k] += delta;
+                    Stretched
+                        .signed_length_of_segment(Vec2::new(e[0], e[1]), Vec2::new(e[2], e[3]), along, TARGET)
+                        .expect("converges")
+                        .length
+                };
+                let quotient = (at(step) - at(-step)) / (2.0 * step);
+                assert!(
+                    (measured.gradient[k] - quotient).abs() < 1e-7,
+                    "{k}: {measured:?} against {quotient}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_jet_of_an_arc_is_the_arc_with_its_derivatives() {
+        let step = 1e-6;
+        let unknowns = [1.0, -0.5, 2.0, 1.0, 2.5];
+        let jet = |u: [f64; ARC_UNKNOWNS], t: f64| CurveJet::arc(Vec2::new(u[0], u[1]), Vec2::new(u[2], u[3]), u[4], t);
+        let close = |a: Vec2, b: Vec2| (a - b).length() < 1e-8;
+        for t in [0.0, 0.3, 1.0] {
+            let at = jet(unknowns, t);
+            // The tangent is the derivative of the point by t.
+            let by_t = (jet(unknowns, t + step).point - jet(unknowns, t - step).point) * (1.0 / (2.0 * step));
+            assert!(close(at.tangent, by_t), "{t}: {at:?}");
+            for k in 0..ARC_UNKNOWNS {
+                let shifted = |delta: f64| {
+                    let mut u = unknowns;
+                    u[k] += delta;
+                    jet(u, t)
+                };
+                let (plus, minus) = (shifted(step), shifted(-step));
+                let quotient = |p: Vec2, m: Vec2| (p - m) * (1.0 / (2.0 * step));
+                assert!(close(at.point_by[k], quotient(plus.point, minus.point)), "{t} {k}");
+                assert!(
+                    close(at.tangent_by[k], quotient(plus.tangent, minus.tangent)),
+                    "{t} {k}"
+                );
+            }
+        }
+        // It starts at centre + start and ends turned by the sweep; in the flat it is |start| · |sweep| long, and a
+        // circle of radius 3 is 6π long.
+        let start = jet(unknowns, 0.0).point;
+        assert!(close(start, Vec2::new(3.0, 0.5)));
+        let measured = FlatMetric
+            .length_of_curve(|t| jet(unknowns, t), 0.0, 1.0, TARGET)
+            .expect("converges");
+        assert!((measured.length - sqrt(5.0) * 2.5).abs() < 1e-12);
+        let circle = FlatMetric
+            .length_of_curve(
+                |t| CurveJet::arc(Vec2::ZERO, Vec2::new(3.0, 0.0), 2.0 * PI, t),
+                0.0,
+                1.0,
+                TARGET,
+            )
+            .expect("converges");
+        assert!((circle.length - 6.0 * PI).abs() < 1e-12);
     }
 
     #[test]

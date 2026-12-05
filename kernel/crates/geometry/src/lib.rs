@@ -188,7 +188,8 @@ pub use line::Line;
 pub use line2::Line2;
 pub use loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
 pub use metric::{
-    CurveJet, FlatMetric, MeasuredLength, MetricForm, MetricLength, PlaneMetric, SEGMENT_UNKNOWNS, SymmetricForm2,
+    ARC_UNKNOWNS, CurveJet, FlatMetric, MeasuredLength, MetricForm, MetricLength, PlaneMetric, SEGMENT_UNKNOWNS,
+    SymmetricForm2,
 };
 pub use normal_cone::NormalCone;
 pub use nurbs::{EXTENSION_TRANSITION_SPANS, NotC2Quintics, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};

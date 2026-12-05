@@ -46,7 +46,7 @@ use pm_geometric_algorithms::{
     FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening, FlatteningError,
     PiecesError, Turns,
 };
-use pm_geometry::{Curve, Frame, PCurve, Plane, Surface, SurfaceEval};
+use pm_geometry::{Curve, Frame, PCurve, Plane, PlaneMetric, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance};
 use pm_oriented_geometry::prelude::*;
@@ -550,6 +550,12 @@ impl FacesLaidFlat for SurfacePlacement {
             beyond = beyond.or(Some((f, uv)));
         }
         beyond.map(|(f, uv)| self.flattening.point(f, uv))
+    }
+
+    /// None: the flat's own metric on every Face. Limit: on a Face laid flat with strain the sketch thereby measures
+    /// its lengths in the flat, where they differ from those on the Face by the strain.
+    fn metric(&self) -> Option<Arc<dyn PlaneMetric>> {
+        None
     }
 }
 

@@ -4,7 +4,8 @@
 //! draws dimensions and offers them from this, without computing geometry of its own.
 //!
 //! The quantities are measured as the solver's equations measure them (the angle between directions, the opening of an
-//! arc in its direction), through the same functions.
+//! arc in its direction), through the same functions; a length (a distance, a radius) in the metric of the sketch, so
+//! that a dimension of a Surface Sketch shows the length on its Faces.
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
@@ -17,7 +18,10 @@ use crate::curve::arc_normal;
 use crate::entity::{EntityGeometry, RoundEntity};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, SketchObject, SketchPointId};
-use crate::quantity::{angle_about, angle_between, angle_in_space, arc_counterclockwise, guarded_inverse, opening};
+use crate::lengths::Lengths;
+use crate::quantity::{
+    Axis, Scalar, Spatial, angle_about, angle_between, angle_in_space, arc_counterclockwise, guarded_inverse, opening,
+};
 use crate::sketch::{Sketch, SketchSpace};
 
 /// Where a dimension lies, in the sketch's coordinates: in a planar sketch in its plane (z = 0), in a spatial one in
@@ -102,7 +106,7 @@ impl Sketch {
     /// The constraint exists in this sketch.
     ///
     /// # Cost
-    /// O(1).
+    /// O(1); a length in the metric of a Surface Sketch on strained Faces one adaptive integration.
     pub fn measure(&self, id: ConstraintId) -> Option<MeasuredDimension> {
         match &self.constraint(id).constraint {
             Constraint::Value(v) => Some(self.measure_value(v)),
@@ -265,25 +269,38 @@ impl Sketch {
         }
     }
 
-    /// What a dimension measures now and where it lies.
+    /// What a dimension measures now and where it lies. A length is measured as the solver holds it ([`Lengths`]), in
+    /// the metric of the sketch; the geometry lies in the flat.
     ///
     /// # Preconditions
     /// The points and entities of the dimension exist and have the kinds it needs.
     pub(crate) fn measure_value(&self, v: &ValueConstraint<SketchPointId, EntityId>) -> MeasuredDimension {
         use ValueConstraint as V;
-        let linear = |a: Vec3, b: Vec3, axis: Option<Vec3>| {
-            let value = match axis {
-                Some(axis) => (b - a).dot(axis).abs(),
-                None => (b - a).length(),
-            };
-            MeasuredDimension {
-                value,
-                geometry: DimensionGeometry::Linear { a, b, axis },
-            }
+        let metric = self.metric();
+        let lengths = Lengths::new(metric.as_deref());
+        let point = |p: SketchPointId| Spatial::constant(self.at(p));
+        let linear = |value: f64, a: Vec3, b: Vec3, axis: Option<Vec3>| MeasuredDimension {
+            value,
+            geometry: DimensionGeometry::Linear { a, b, axis },
+        };
+        // The distance of b from a along an axis, without its side.
+        let along = |a: SketchPointId, b: SketchPointId, axis: Axis| {
+            let value = lengths.along_axis(&point(a), &point(b), axis).value.abs();
+            linear(value, self.at(a), self.at(b), Some(axis.unit()))
+        };
+        // The distance of a point from a line, without its side, drawn to its foot.
+        let from_line = |p: SketchPointId, line: EntityId| {
+            let (s, _) = self.line_ends(line);
+            let direction = Spatial::constant(self.direction(line));
+            let value = lengths.across_line(&point(p), &point(s), &direction).value.abs();
+            linear(value, self.at(p), self.foot(self.at(p), line), None)
         };
         let planar = self.space() == SketchSpace::Planar;
         match *v {
-            V::PointPointDistance { a, b, .. } => linear(self.at(a), self.at(b), None),
+            V::PointPointDistance { a, b, .. } => {
+                let value = lengths.segment(&point(a), &point(b)).value;
+                linear(value, self.at(a), self.at(b), None)
+            }
             // From the start of the curve to the point, with the fraction of the range at the point's foot; the value
             // held where the curve is degenerate.
             V::CurveFraction { point, curve, value } => {
@@ -308,24 +325,15 @@ impl Sketch {
             }
             // Along the measured distance, with the ratio as its value.
             V::DistanceRatio { a, b, c, d, parts, .. } => {
-                let (a, b) = (self.at(a), self.at(b));
-                let part = self.at(c).dist(self.at(d)) / f64::from(parts);
-                MeasuredDimension {
-                    value: a.dist(b) * guarded_inverse(part),
-                    geometry: DimensionGeometry::Linear { a, b, axis: None },
-                }
+                let part = lengths.segment(&point(c), &point(d)).value / f64::from(parts);
+                let value = lengths.segment(&point(a), &point(b)).value * guarded_inverse(part);
+                linear(value, self.at(a), self.at(b), None)
             }
-            V::HorizontalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec3::X)),
-            V::VerticalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec3::Y)),
-            V::DepthDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec3::Z)),
-            V::PointLineDistance { point, line, .. } => {
-                let p = self.at(point);
-                linear(p, self.foot(p, line), None)
-            }
-            V::LineLineDistance { line_a, line_b, .. } => {
-                let p = self.at(self.line_ends(line_b).0);
-                linear(p, self.foot(p, line_a), None)
-            }
+            V::HorizontalDistance { a, b, .. } => along(a, b, Axis::X),
+            V::VerticalDistance { a, b, .. } => along(a, b, Axis::Y),
+            V::DepthDistance { a, b, .. } => along(a, b, Axis::Z),
+            V::PointLineDistance { point, line, .. } => from_line(point, line),
+            V::LineLineDistance { line_a, line_b, .. } => from_line(self.line_ends(line_b).0, line_a),
             V::Angle {
                 line_a,
                 line_b,
@@ -358,8 +366,9 @@ impl Sketch {
             V::Radius { circle, .. } | V::Diameter { circle, .. } => {
                 let diameter = matches!(v, V::Diameter { .. });
                 let (center, radius, normal) = self.round(circle);
+                let measured = self.held_radius(&lengths, circle);
                 MeasuredDimension {
-                    value: if diameter { 2.0 * radius } else { radius },
+                    value: if diameter { 2.0 * measured } else { measured },
                     geometry: DimensionGeometry::Radial {
                         center,
                         radius,
@@ -440,6 +449,28 @@ impl Sketch {
         }
         let (s, t) = Vec3::nearest_on_lines(pa, da, pb, db);
         (pa + da * s + pb + db * t) * 0.5
+    }
+
+    /// The radius of a circle or an arc as a dimension holds it, in the metric of `lengths`
+    /// ([`Lengths::circle_radius`], [`Lengths::arc_radius`]), an arc with the sense from its start through its middle
+    /// to its end, as the solver takes it.
+    fn held_radius(&self, lengths: &Lengths<'_>, e: EntityId) -> f64 {
+        let point = |p: SketchPointId| Spatial::constant(self.at(p));
+        match self.entity(e).geometry.round() {
+            RoundEntity::Circle(c) => {
+                lengths
+                    .circle_radius(&point(c.center), &Scalar::constant(c.radius))
+                    .value
+            }
+            RoundEntity::Arc(a) => {
+                let counterclockwise =
+                    arc_counterclockwise(self.at(a.start).xy(), self.at(a.mid).xy(), self.at(a.end).xy());
+                let sense = if counterclockwise { 1.0 } else { -1.0 };
+                lengths
+                    .arc_radius(&point(a.center), &point(a.start), &point(a.end), sense)
+                    .value
+            }
+        }
     }
 
     /// The centre, the radius and the unit normal of the plane of a circle or an arc: +z of the sketch in a planar
