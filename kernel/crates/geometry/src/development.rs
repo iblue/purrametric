@@ -32,6 +32,7 @@ use pm_numerics::{
 };
 
 use crate::circle2::Circle2;
+use crate::domain::ParameterAxis;
 use crate::eval::{PCurveEval, SurfaceEval};
 use crate::frame::Frame2;
 use crate::grid_map::{GridMap, GridNode};
@@ -194,7 +195,8 @@ impl Development {
     ///
     /// # Cost
     /// Per refinement, O(cells²) integrations of a cell, each from [`DEVELOPMENT_START_STEPS`] steps of two
-    /// evaluations of the second derivatives of the surface; about 15 000 evaluations for a grid of 32 × 32.
+    /// evaluations of the second derivatives of the surface, on a surface with poles each with the test for one
+    /// ([`Surface::pole_axis`], an evaluation per pole); about 15 000 evaluations for a grid of 32 × 32 without poles.
     pub fn computed(surface: &Surface, region: Box2) -> Result<Development, DevelopmentError> {
         Ok(Development::Computed(Arc::new(ComputedDevelopment::new(
             surface, region, None, true,
@@ -591,13 +593,15 @@ struct State {
 /// and the frame turns about the limit of the normal there ([`SurfaceEval::normal`]): on a line of v as S_u turns;
 /// on a line of u, where S_u vanishes and e₁ is the direction of ±S_uv in the limit, as S_uv turns, by
 /// S_uuv · (n × Ŝ_uv) / |S_uv| from either side. None across a line of u that is a pole, where the frame has no e₁.
+/// A pole is one the surface names, within [`LINEAR_RESOLUTION`] ([`Surface::pole_axis`]): there the derivative along
+/// its line is the rounding of a sum that cancels, whose direction says nothing, and so is S_u × S_v.
 fn rates(surface: &Surface, uv: Vec2, axis: usize) -> Option<(f64, Vec2)> {
     let d = surface.derivatives(uv.x, uv.y, 2);
     let (su, sv) = (d.at(1, 0), d.at(0, 1));
     let length = su.length();
-    // S_u × S_v is the normal where it does not vanish, as the surface gives it, without evaluating again.
-    let n = su.cross(sv).normalized().unwrap_or_else(|| surface.normal(uv.x, uv.y));
-    let Some(e1) = su.normalized() else {
+    let pole = surface.pole_axis(uv, LINEAR_RESOLUTION);
+    let n = frame_normal(surface, uv, su, sv, pole);
+    if pole == Some(ParameterAxis::U) {
         if axis != 0 {
             return None;
         }
@@ -605,7 +609,8 @@ fn rates(surface: &Surface, uv: Vec2, axis: usize) -> Option<(f64, Vec2)> {
         let twisted = third.at(1, 1);
         let along = twisted.normalized()?;
         return Some((third.at(2, 1).dot(n.cross(along)) / twisted.length(), Vec2::ZERO));
-    };
+    }
+    let e1 = su.normalized()?;
     let e2 = n.cross(e1);
     let (second, step) = match axis {
         0 => (d.at(2, 0), Vec2::new(length, 0.0)),
@@ -999,16 +1004,17 @@ impl ComputedDevelopment {
 }
 
 /// The node at `uv` with the integrated `state`: its point, and the derivatives of the map from the frame there; on a
-/// pole of the surface the limits of the frame from the side of `inside`, a node of the grid off the pole.
+/// pole of the surface ([`Surface::pole_axis`] within [`LINEAR_RESOLUTION`]) the limits of the frame from the side of
+/// `inside`, a node of the grid off the pole.
 fn node(surface: &Surface, uv: Vec2, state: &State, inside: Vec2) -> Option<GridNode> {
     let d = surface.derivatives(uv.x, uv.y, 2);
     let (su, sv, suv) = (d.at(1, 0), d.at(0, 1), d.at(1, 1));
-    // S_u × S_v and S_u give the frame where they do not vanish, as the surface's normal and the direction of S_u do,
-    // without evaluating again; on a pole, their limits.
-    let n = su.cross(sv).normalized().unwrap_or_else(|| surface.normal(uv.x, uv.y));
-    let e1 = su
-        .normalized()
-        .or_else(|| surface.u_direction(uv, inside, LINEAR_RESOLUTION))?;
+    let pole = surface.pole_axis(uv, LINEAR_RESOLUTION);
+    let n = frame_normal(surface, uv, su, sv, pole);
+    let e1 = match pole {
+        Some(ParameterAxis::U) => surface.u_direction(uv, inside, LINEAR_RESOLUTION),
+        Some(ParameterAxis::V) | None => su.normalized(),
+    }?;
     let e2 = n.cross(e1);
     let turn = Motion2::new(state.angle, Vec2::ZERO);
     // The derivative by v of |S_u| (θ_u, θ the angle of the frame) is S_uv · e₁, and |S_u| θ_v is S_uv · e₂.
@@ -1018,6 +1024,16 @@ fn node(surface: &Surface, uv: Vec2, state: &State, inside: Vec2) -> Option<Grid
         dv: turn.apply_vector(Vec2::new(sv.dot(e1), sv.dot(e2))),
         duv: turn.apply_vector(Vec2::new(suv.dot(e1), suv.dot(e2))),
     })
+}
+
+/// The normal of the frame at `uv`, S_u × S_v (`su`, `sv`) normalized as the surface gives it, without evaluating
+/// again; on the pole `pole` of the surface, or where the product vanishes, the limit of the normal there
+/// ([`SurfaceEval::normal`]).
+fn frame_normal(surface: &Surface, uv: Vec2, su: Vec3, sv: Vec3, pole: Option<ParameterAxis>) -> Vec3 {
+    match pole {
+        Some(ParameterAxis::U | ParameterAxis::V) => surface.normal(uv.x, uv.y),
+        None => su.cross(sv).normalized().unwrap_or_else(|| surface.normal(uv.x, uv.y)),
+    }
 }
 
 /// The larger of |S_u| and |S_v| at `uv`: the length per unit of parameter that turns a parameter lever into a length.

@@ -201,6 +201,51 @@ fn a_development_reaches_a_side_that_is_one_point_along_either_parameter() {
 }
 
 #[test]
+fn a_development_reaches_a_pole_whose_derivative_along_it_is_rounding() {
+    // A planar triangle as a patch cubic in u with uneven knots and linear in v, whose side v = 0 is its corner c away
+    // from the origin: along that side S_u is a sum of the basis derivatives times c that cancels only up to rounding,
+    // as on a pole of a surface of revolution, so its direction says nothing there. The development keeps the
+    // distances of the points of the triangle, the side v = 0 coming to one point.
+    let cubic = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.37, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+    let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+    let on_plane = |x: f64, y: f64| Vec3::new(x, y, 0.1 * x + 0.2 * y);
+    let (c, a, b) = (on_plane(0.3, 0.7), on_plane(2.1, -0.4), on_plane(1.7, 1.9));
+    // Along u the far side runs from a to b, its control points at the Greville abscissae of the knots in u.
+    let greville = [0.0, 0.37 / 3.0, 1.37 / 3.0, 2.37 / 3.0, 1.0];
+    let points: Vec<Vec3> = greville.iter().flat_map(|&g| [c, a + (b - a) * g]).collect();
+    let surface = Surface::Nurbs(Arc::new(
+        NurbsSurface::new(cubic, linear, points, Vec::new()).expect("a patch with a pole"),
+    ));
+    assert!(
+        surface.is_pole(Vec2::new(0.6, 0.0), LINEAR_RESOLUTION),
+        "the side v = 0 is one point"
+    );
+    let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    let d = Development::of(&surface, region, |_| true).expect("a plane is developable");
+    let pole = d.point(Vec2::new(0.1, 0.0));
+    assert!(d.point(Vec2::new(0.8, 0.0)).coincides(pole, LINEAR_RESOLUTION));
+    let places = [
+        Vec2::new(0.5, 0.0),
+        Vec2::new(0.0, 1.0),
+        Vec2::new(1.0, 1.0),
+        Vec2::new(0.3, 0.5),
+        Vec2::new(0.8, 0.25),
+    ];
+    for p in &places {
+        for q in &places {
+            let (in_space, flat) = (
+                surface.eval(p.x, p.y).dist(surface.eval(q.x, q.y)),
+                (d.point(*p) - d.point(*q)).length(),
+            );
+            assert!(
+                (in_space - flat).abs() < LINEAR_RESOLUTION,
+                "{p:?} {q:?}: {in_space} {flat}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_parameters_of_a_point_are_found_back() {
     let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
     let extruded = extrusion_of_an_oblique_circle();

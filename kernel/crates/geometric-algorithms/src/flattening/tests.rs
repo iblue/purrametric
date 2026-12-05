@@ -1847,13 +1847,11 @@ fn assert_same_distances(special: &[f64], general: &[f64]) {
     }
 }
 
-#[test]
-fn a_cap_of_a_sphere_over_its_pole_lies_flat_as_the_same_cap_away_from_the_poles() {
-    // The cap around +z, once on the sphere with its north pole there, around which it winds, and once on the sphere
-    // with its poles on the x axis, where it is an ordinary patch about (π/2, 0).
-    let over = sphere(Vec3::Z, Vec3::X);
+/// The cap of [`CAP_ANGLE`] about the north pole of the sphere whose poles lie on z, winding around its pole, laid flat
+/// from the middle of its height: the flattening and that middle.
+fn cap_over_its_pole() -> (Flattening, Vec2) {
     let cap = FlatPatch {
-        surface: over.clone(),
+        surface: sphere(Vec3::Z, Vec3::X),
         against: false,
         loops: vec![vec![lane(
             Vec2::new(0.0, FRAC_PI_2 - CAP_ANGLE),
@@ -1864,14 +1862,20 @@ fn a_cap_of_a_sphere_over_its_pole_lies_flat_as_the_same_cap_away_from_the_poles
         )]],
         winds: Some(0),
     };
-    let region = super::region::PatchRegion::new(&cap);
-    assert!(
-        region.holds(Vec2::new(1.0, FRAC_PI_2 - CAP_ANGLE / 2.0)),
-        "the cap holds what lies above its rim"
-    );
-    assert!(!region.holds(Vec2::new(1.0, 0.0)), "and not what lies below");
     let middle = Vec2::new(1.0, FRAC_PI_2 - CAP_ANGLE / 2.0);
     let flat = Flattening::new(vec![cap], Vec::new(), FlatOrigin { patch: 0, uv: middle }).expect("the cap lies flat");
+    (flat, middle)
+}
+
+#[test]
+fn a_cap_of_a_sphere_over_its_pole_lies_flat_as_the_same_cap_away_from_the_poles() {
+    // The cap around +z, once on the sphere with its north pole there, around which it winds, and once on the sphere
+    // with its poles on the x axis, where it is an ordinary patch about (π/2, 0).
+    let (flat, middle) = cap_over_its_pole();
+    let over = flat.patches()[0].surface.clone();
+    let region = super::region::PatchRegion::new(&flat.patches()[0]);
+    assert!(region.holds(middle), "the cap holds what lies above its rim");
+    assert!(!region.holds(Vec2::new(1.0, 0.0)), "and not what lies below");
     assert_eq!(flat.turns(), Turns::None, "a cap closed by its pole does not go around");
     // The pole line is one point in the flat, and the place of that point is on the pole.
     let pole = flat.point(0, Vec2::new(0.0, FRAC_PI_2));
@@ -1923,6 +1927,88 @@ fn a_cap_of_a_sphere_over_its_pole_lies_flat_as_the_same_cap_away_from_the_poles
         .expect("the cap lies flat away from the poles");
         assert_same_distances(&expected, &flat_distances(&general, &away, &points, center));
     }
+}
+
+/// The intervals of the meridian a NURBS dome of the tests of poles is turned from: its cubic spline through the
+/// meridian at their ends misses it by about 5/384 · h⁴ · r, below 10⁻⁸ for h = 0.5 / 32 and r = 10, far within the
+/// linear resolution.
+const DOME_MERIDIAN_INTERVALS: usize = 32;
+
+#[test]
+fn a_nurbs_dome_turned_from_a_meridian_lies_flat_as_the_cap_of_the_sphere() {
+    // The cap of the sphere about its north pole as a NURBS of revolution: a cubic spline through its meridian from the
+    // pole, tangent to it at both ends, turned once about z. Its row at v = 0 is the pole, along which S_u is only the
+    // rounding of a sum that cancels; the dome winds around it and closes there, and lies flat as the cap of the
+    // sphere: the distances between the images of the same points agree. It lies within a tenth of the linear
+    // resolution of the sphere, at u the angle about z and v the angle from the pole on the nodes of the meridian.
+    let nodes: Vec<f64> = (0..=DOME_MERIDIAN_INTERVALS)
+        .map(|k| CAP_ANGLE * k as f64 / DOME_MERIDIAN_INTERVALS as f64)
+        .collect();
+    let meridian: Vec<Vec3> = nodes.iter().map(|&t| on_sphere(t, 0.0)).collect();
+    let tangent = |t: f64| {
+        let (s, c) = sin_cos(t);
+        Vec3::new(c, 0.0, -s) * SPHERE_RADIUS
+    };
+    let profile = pm_geometry::NurbsCurve::interpolating(
+        &nodes,
+        &meridian,
+        pm_geometry::CubicEnds::Open([Some(tangent(0.0)), Some(tangent(CAP_ANGLE))]),
+    )
+    .expect("a regular meridian");
+    let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let dome = pm_geometry::NurbsSurface::revolution(&profile, &axis, TAU, LINEAR_RESOLUTION / pm_numerics::TENTH)
+        .expect("a regular dome");
+    let surface = Surface::Nurbs(std::sync::Arc::new(dome));
+    assert!(
+        surface.is_pole(Vec2::new(1.0, 0.0), LINEAR_RESOLUTION),
+        "the row v = 0 is the pole"
+    );
+    let cap = FlatPatch {
+        surface,
+        against: false,
+        loops: vec![vec![lane(Vec2::new(0.0, CAP_ANGLE), Vec2::X, TAU, true, None)]],
+        winds: Some(0),
+    };
+    let middle = Vec2::new(1.0, CAP_ANGLE / 2.0);
+    let flat = Flattening::new(vec![cap], Vec::new(), FlatOrigin { patch: 0, uv: middle }).expect("the dome lies flat");
+    assert_eq!(
+        flat.turns(),
+        Turns::None,
+        "a dome closed by its pole does not go around"
+    );
+    let pole = flat.point(0, Vec2::ZERO);
+    for u in [1.0, 2.5, 4.0] {
+        assert!(
+            flat.point(0, Vec2::new(u, 0.0)).coincides(pole, LINEAR_RESOLUTION),
+            "at u = {u}"
+        );
+    }
+    // The pole, three points of the rim and one between, as (angle from the pole, angle about z).
+    let places = [
+        (0.0, 0.0),
+        (CAP_ANGLE, 0.0),
+        (CAP_ANGLE, 2.0),
+        (CAP_ANGLE, 4.0),
+        (CAP_ANGLE / 2.0, 1.0),
+    ];
+    let distances = |flat: &Flattening, at: &dyn Fn(f64, f64) -> Vec2| -> Vec<f64> {
+        let images: Vec<Vec2> = places
+            .iter()
+            .map(|&(from, around)| flat.point(0, at(from, around)))
+            .collect();
+        let mut found = Vec::new();
+        for (k, a) in images.iter().enumerate() {
+            for b in &images[k + 1..] {
+                found.push((*a - *b).length());
+            }
+        }
+        found
+    };
+    let (sphere_cap, _) = cap_over_its_pole();
+    assert_same_distances(
+        &distances(&sphere_cap, &|from, around| Vec2::new(around, FRAC_PI_2 - from)),
+        &distances(&flat, &|from, around| Vec2::new(around, from)),
+    );
 }
 
 #[test]
