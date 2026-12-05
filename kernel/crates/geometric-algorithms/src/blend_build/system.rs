@@ -3,6 +3,7 @@
 //! theorem, the march with a step control by the turn of the ball, the first cross section by continuation in the
 //! radius, and the second order of the solution.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -53,6 +54,7 @@ enum Refused {
 ///
 /// Invariant: `centres` and `columns` are those of `a` and `b` at the radius they were made for. Established by
 /// [`Build::offsets`].
+#[derive(Clone, Copy)]
 pub(super) struct Offsets {
     /// The left support at its contact point.
     pub(super) a: SupportPoint,
@@ -62,6 +64,18 @@ pub(super) struct Offsets {
     pub(super) centres: [Vec3; 2],
     /// The derivatives of the difference of both centres by (u, v) of the left and of the right support.
     pub(super) columns: [Vec3; 4],
+}
+
+/// The system of a cross section evaluated at one x ([`Build::evaluation`]): the offsets of the balls there, the
+/// values, the Jacobian and the partial derivative by u at fixed x.
+///
+/// Invariant: all of them are those of one x, one u and one radius. Established by [`Build::evaluation`].
+#[derive(Clone, Copy)]
+pub(super) struct Evaluation {
+    offsets: Offsets,
+    value: [f64; 4],
+    jacobian: [[f64; 4]; 4],
+    partial: [f64; 4],
 }
 
 impl Offsets {
@@ -144,6 +158,9 @@ impl Build<'_> {
 
     /// The system of the cross section at u for the unknowns x: values and Jacobian, and with them the centre of the
     /// ball, its partial derivative by u at fixed x, and the contact points. Empty at a pole of a support.
+    ///
+    /// # Cost
+    /// As for [`Self::evaluation`].
     #[allow(
         clippy::type_complexity,
         reason = "the values, the Jacobian and the partial derivative of one evaluation of the system"
@@ -154,22 +171,36 @@ impl Build<'_> {
         x: &[f64; 4],
         r: [f64; 3],
     ) -> Option<([f64; 4], [[f64; 4]; 4], [f64; 4], Vec3)> {
+        let e = self.evaluation(u, x, r)?;
+        Some((e.value, e.jacobian, e.partial, e.offsets.centres[0]))
+    }
+
+    /// The system of the cross section at u for the unknowns x and the radius r, with the offsets of the balls there:
+    /// see [`Self::system`]. Empty at a pole of a support.
+    ///
+    /// # Cost
+    /// The derivatives of both supports and of the course up to the second order.
+    fn evaluation(&self, u: f64, x: &[f64; 4], r: [f64; 3]) -> Option<Evaluation> {
         let o = self.offsets(x, r[0])?;
         let ed = self.course().derivatives(u, 2);
         let speed = ed.at(1).length();
         let t = ed.at(1) * (1.0 / speed);
         let t_rate = (ed.at(2) - t * t.dot(ed.at(2))) * (1.0 / speed);
         let (value, jacobian) = o.equations(ed.at(0), t);
-        let ca = o.centres[0];
         let ball_by_u = o.a.normal * (self.sigma(0) * r[1]);
         let du = ball_by_u - o.b.normal * (self.sigma(1) * r[1]);
         let partial = [
             du.x,
             du.y,
             du.z,
-            ball_by_u.dot(t) - ed.at(1).dot(t) + (ca - ed.at(0)).dot(t_rate),
+            ball_by_u.dot(t) - ed.at(1).dot(t) + (o.centres[0] - ed.at(0)).dot(t_rate),
         ];
-        Some((value, jacobian, partial, ca))
+        Some(Evaluation {
+            offsets: o,
+            value,
+            jacobian,
+            partial,
+        })
     }
 
     /// Newton on the four unknowns from `x0` to the residual `target`, for the equations `equations` (empty at a pole
@@ -263,22 +294,28 @@ impl Build<'_> {
         }
         Trace::count(Counter::BlendSections, 1);
         let r = self.radius(u)?;
+        // The system at u with its last evaluation kept: a Newton ends at the unknowns it evaluated last, where what
+        // follows reads the system again.
+        let last: Cell<Option<([u64; 4], Option<Evaluation>)>> = Cell::new(None);
+        let evaluate = |x: &[f64; 4]| -> Option<Evaluation> {
+            let bits = x.map(f64::to_bits);
+            if let Some((at, evaluation)) = last.get()
+                && at == bits
+            {
+                return evaluation;
+            }
+            let evaluation = self.evaluation(u, x, r);
+            last.set(Some((bits, evaluation)));
+            evaluation
+        };
+        let equations = |x: &[f64; 4]| evaluate(x).map(|e| (e.value, e.jacobian));
         let (lower, upper) = self.bounds(&x0);
-        let (x, start) = self.newton(
-            x0,
-            (lower, upper),
-            |x: &[f64; 4]| self.system(u, x, r).map(|(value, jacobian, _, _)| (value, jacobian)),
-            CORRECTOR_TARGET,
-        )?;
+        let (x, start) = self.newton(x0, (lower, upper), equations, CORRECTOR_TARGET)?;
         // A residual of the target leaves the solution off by the target times the amplification of the system:
         // where that exceeds the accuracy of the point, the solve goes on to the residual that keeps the point within
         // it, as far as the rounding of the supports allows.
-        let (value, jacobian, _, _) = self.system(u, &x, r).ok_or(SolveError::Singular)?;
-        let (a, b) = (
-            self.support_point(0, x[0], x[1]).ok_or(SolveError::Singular)?,
-            self.support_point(1, x[2], x[3]).ok_or(SolveError::Singular)?,
-        );
-        let target = Self::conditioned_target(&jacobian, &a, &b)?;
+        let found = evaluate(&x).ok_or(SolveError::Singular)?;
+        let target = Self::conditioned_target(&found.jacobian, &found.offsets.a, &found.offsets.b)?;
         // Beside a run-out the rates of the cross sections are extrapolated to the end, and they need the residual of
         // the run-out ([`RUN_OUT_CORRECTOR_TARGET`]), which the accuracy of the point does not ask for.
         let target = if matches!(self.definition.start(), BlendStart::RunOuts(_)) {
@@ -291,11 +328,8 @@ impl Build<'_> {
             target
         };
         let corrected = Newton::solve_from(
-            |x: &[f64; 4]| match self.system(u, x, r) {
-                Some((value, jacobian, _, _)) => (value, jacobian),
-                None => ([f64::NAN; 4], [[0.0; 4]; 4]),
-            },
-            (value, jacobian),
+            |x: &[f64; 4]| equations(x).unwrap_or(([f64::NAN; 4], [[0.0; 4]; 4])),
+            (found.value, found.jacobian),
             x,
             lower,
             upper,
@@ -303,21 +337,17 @@ impl Build<'_> {
         )
         .unwrap_or(x);
         let solved = self.on_sheet(corrected, start);
-        // The supports evaluated above serve where the solution kept their place.
+        // The evaluation above serves where the solution kept its place.
         let same = solved.iter().zip(&x).all(|(p, q)| p.to_bits() == q.to_bits());
-        let (a, b) = if same {
-            (a, b)
+        let at = if same {
+            found
         } else {
-            (
-                self.support_point(0, solved[0], solved[1])
-                    .ok_or(SolveError::Singular)?,
-                self.support_point(1, solved[2], solved[3])
-                    .ok_or(SolveError::Singular)?,
-            )
+            evaluate(&solved).ok_or(SolveError::Singular)?
         };
         let x = solved;
-        let (_, jacobian, partial, ball) = self.system(u, &x, r).ok_or(SolveError::Singular)?;
-        let rate = solve_small(jacobian, partial.map(|p| -p)).ok_or(SolveError::Singular)?;
+        let Offsets { a, b, centres, .. } = at.offsets;
+        let ball = centres[0];
+        let rate = solve_small(at.jacobian, at.partial.map(|p| -p)).ok_or(SolveError::Singular)?;
         let sa = self.sigma(0) * r[0];
         let ball_rate = (a.su + a.nu * sa) * rate[0] + (a.sv + a.nv * sa) * rate[1] + a.normal * (self.sigma(0) * r[1]);
         Ok(SectionSolution {

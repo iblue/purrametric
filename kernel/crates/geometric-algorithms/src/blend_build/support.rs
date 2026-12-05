@@ -10,6 +10,7 @@ use super::Build;
 
 /// A support evaluated at (u, v) for the system: the point, the unit normal (that of the surface) and its
 /// derivatives by u and v, and the derivatives of the point.
+#[derive(Clone, Copy)]
 pub(crate) struct SupportPoint {
     pub(crate) point: Vec3,
     pub(crate) normal: Vec3,
