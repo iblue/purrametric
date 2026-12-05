@@ -116,13 +116,26 @@ impl Build<'_> {
         marched.push(start);
         for &b in &order[1..] {
             let before = marched[marched.len() - 1];
-            match self.march(&before, b).map(|s| (self.section_end(&s), s)) {
-                Ok((None, s)) => marched.push(s),
-                Ok((Some(why), _)) => return (marched, Some((b, why))),
-                Err(_) => return (marched, Some((b, DomainLimit::NoSection))),
+            match self.counted_march(&before, b) {
+                Ok(s) => marched.push(s),
+                Err(why) => return (marched, Some((b, why))),
             }
         }
         (marched, None)
+    }
+
+    /// The cross section at u marched from `from` ([`Self::march`]) where it counts ([`Self::section_end`]).
+    ///
+    /// # Errors
+    /// Why there is none: the reason of [`Self::section_end`], or [`DomainLimit::NoSection`] where the march fails.
+    ///
+    /// # Cost
+    /// A march.
+    fn counted_march(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, DomainLimit> {
+        match self.march(from, u) {
+            Ok(s) => self.section_end(&s).map_or(Ok(s), Err),
+            Err(_) => Err(DomainLimit::NoSection),
+        }
     }
 
     /// The solutions at `breaks` marched from `start`, which lies between two of them, towards both ends
@@ -645,26 +658,43 @@ impl Build<'_> {
     }
 
     /// The last parameter from `from` (whose solution is `start`) towards `to` at which there is a cross section that
-    /// counts ([`Self::section_end`]), by bisection over [`BLEND_MARCH_HALVINGS`] levels, with its solution, empty if
-    /// there is none beyond `from`; and why the range ends after it, the reason at the nearest place found without.
+    /// counts ([`Self::counted_march`]): `to` itself where the march reaches it, otherwise as
+    /// [`Self::bisected_section`] between `from` and `to`.
+    ///
+    /// # Cost
+    /// A march to `to` and, where it fails, that of [`Self::bisected_section`].
     fn last_section(
         &self,
         from: f64,
         to: f64,
         start: SectionSolution,
     ) -> (Option<(f64, SectionSolution)>, DomainLimit) {
-        let end = |u: f64, from: &SectionSolution| match self.march(from, u) {
-            Ok(s) => self.section_end(&s).map_or(Ok(s), Err),
-            Err(_) => Err(DomainLimit::NoSection),
-        };
+        match self.counted_march(&start, to) {
+            Ok(s) => (Some((to, s)), DomainLimit::NoSection),
+            Err(why) => self.bisected_section((from, start), (to, why)),
+        }
+    }
+
+    /// The last parameter between `from` (with its solution) and `bad` at which there is a cross section that counts,
+    /// by bisection over [`BLEND_MARCH_HALVINGS`] levels, each a march from the last one found, with its solution,
+    /// empty if there is none beyond `from`; and why the range ends after it, the reason at the nearest place found
+    /// without.
+    ///
+    /// # Preconditions
+    /// The march from the solution of `from` finds no cross section that counts at the place of `bad`, for its reason
+    /// ([`Self::counted_march`]).
+    ///
+    /// # Cost
+    /// [`BLEND_MARCH_HALVINGS`] marches.
+    fn bisected_section(
+        &self,
+        (from, start): (f64, SectionSolution),
+        mut bad: (f64, DomainLimit),
+    ) -> (Option<(f64, SectionSolution)>, DomainLimit) {
         let mut good = (from, start);
-        let mut bad = match end(to, &start) {
-            Ok(s) => return (Some((to, s)), DomainLimit::NoSection),
-            Err(why) => (to, why),
-        };
         for _ in 0..BLEND_MARCH_HALVINGS {
             let middle = (good.0 + bad.0) / 2.0;
-            match end(middle, &good.1) {
+            match self.counted_march(&good.1, middle) {
                 Ok(s) => good = (middle, s),
                 Err(why) => bad = (middle, why),
             }
@@ -757,10 +787,11 @@ impl Build<'_> {
         let range = |o: f64| if ahead { (inner, o) } else { (o, inner) };
         let (a, b) = range(outer);
         let (mut marched, stop) = self.march_breaks(&self.course().spans(a, b), start);
-        if let Some((bad, _)) = stop {
-            // The cross sections end in the span before `bad`: the chunk ends at the last of them.
+        if let Some(bad) = stop {
+            // The cross sections end in the span before `bad`: the chunk ends at the last of them. The march through
+            // the breaks has just failed from the last of its solutions to `bad`.
             let good = marched[marched.len() - 1];
-            let (last, why) = self.last_section(good.u, bad, good);
+            let (last, why) = self.bisected_section((good.u, good), bad);
             if let Some((_, at_end)) = last {
                 marched.push(at_end);
             }
