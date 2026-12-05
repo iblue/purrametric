@@ -280,6 +280,7 @@ pub fn compare_parameters(a: f64, b: f64) -> Comparison {
 ///
 /// # Cost
 /// O(1).
+#[inline]
 pub fn same_parameter(a: f64, b: f64) -> bool {
     compare_parameters(a, b) == Comparison::Within
 }

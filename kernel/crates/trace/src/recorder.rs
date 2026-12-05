@@ -186,6 +186,12 @@ fn with_recording(f: impl FnOnce(&mut Recording)) {
     });
 }
 
+/// [`Trace::count`] with a recording: apart, so that the check of the level is all that is inlined at a call.
+#[inline(never)]
+fn count_recorded(counter: Counter, n: u64) {
+    with_recording(|r| r.counters_mut().count(counter, n));
+}
+
 /// A recording installed on this thread for the duration of a body. Dropping it, also while unwinding, restores the
 /// recording that was there before.
 struct Scope {
@@ -255,12 +261,14 @@ impl Trace {
     /// Adds `n` to the counter in the innermost open span. At `Off` nothing.
     ///
     /// # Cost
-    /// At `Off` one comparison. Otherwise one addition into the buffer of the thread, no atomic operation.
+    /// At `Off` one comparison, inline at the call. Otherwise one addition into the buffer of the thread, no atomic
+    /// operation.
+    #[inline]
     pub fn count(counter: Counter, n: u64) {
         if LEVEL.get() == TraceLevel::Off {
             return;
         }
-        with_recording(|r| r.counters_mut().count(counter, n));
+        count_recorded(counter, n);
     }
 
     /// At `Full`, calls `build` and appends the event. Otherwise `build` is not called, so nothing is computed or

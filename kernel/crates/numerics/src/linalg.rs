@@ -397,6 +397,7 @@ impl IndexMut<(usize, usize)> for Matrix {
 ///
 /// # Cost
 /// O(n), no allocation.
+#[inline]
 pub fn max_abs(values: &[f64]) -> f64 {
     values.iter().fold(0.0, |m: f64, &v| {
         if v.is_nan() || m.is_nan() {
