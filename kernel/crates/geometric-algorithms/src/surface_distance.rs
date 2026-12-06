@@ -11,7 +11,8 @@
 //! ([`pm_geometry::BlendSurface::nearest`]), a special case of the general way tested against it.
 
 use std::cell::{Cell, OnceCell};
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
+use std::collections::BinaryHeap;
 use std::f64::consts::TAU;
 
 use pm_geometry::{
@@ -451,6 +452,64 @@ struct General {
     points: Vec<OnceCell<Box<[Cell<Vec3>]>>>,
 }
 
+/// The most start values of a direction that a span area owns and its neighbours reach: the [`DISTANCE_SAMPLES`] it
+/// owns (the last area of a direction also its end, one more) and the neighbour on each side that its local minima are
+/// compared with, less one, as the first area has none before it.
+const AREA_STARTS: usize = DISTANCE_SAMPLES + 2;
+
+/// The distances of a point from the surface at the start values of one span area and of the ring of neighbours around
+/// it, each computed on first use: the comparisons of the neighbours of every start value read each distance once
+/// instead of evaluating the point and its square root again.
+///
+/// Invariant: `cells` holds NaN or the distance at the start value (i, j) with `first.0 ≤ i < first.0 + AREA_STARTS`,
+/// likewise j. Established by [`AreaDistances::new`].
+struct AreaDistances<'a> {
+    general: &'a General,
+    surface: &'a Surface,
+    point: Vec3,
+    first: (usize, usize),
+    cells: [Cell<f64>; AREA_STARTS * AREA_STARTS],
+}
+
+impl<'a> AreaDistances<'a> {
+    /// The distances of `point` from `surface` over the area that owns the start values `is` × `js` of `general` and
+    /// the ring around them.
+    ///
+    /// # Cost
+    /// An array of [`AREA_STARTS`]² NaN; no evaluation yet.
+    fn new(
+        general: &'a General,
+        surface: &'a Surface,
+        point: Vec3,
+        (is, js): (&std::ops::Range<usize>, &std::ops::Range<usize>),
+    ) -> AreaDistances<'a> {
+        AreaDistances {
+            general,
+            surface,
+            point,
+            first: (is.start.saturating_sub(1), js.start.saturating_sub(1)),
+            cells: std::array::from_fn(|_| Cell::new(f64::NAN)),
+        }
+    }
+
+    /// The distance at the start value (i, j), evaluated on first use.
+    ///
+    /// # Preconditions
+    /// (i, j) lies in the area or its ring of neighbours.
+    fn at(&self, i: usize, j: usize) -> f64 {
+        let (di, dj) = (i - self.first.0, j - self.first.1);
+        assert!(
+            di < AREA_STARTS && dj < AREA_STARTS,
+            "the start value ({i}, {j}) lies beyond the ring around the area"
+        );
+        let cell = &self.cells[di * AREA_STARTS + dj];
+        if cell.get().is_nan() {
+            cell.set(self.point.dist(self.general.point(self.surface, i, j)));
+        }
+        cell.get()
+    }
+}
+
 impl General {
     /// The surface `s` over `uv` prepared for [`project_general`].
     ///
@@ -511,18 +570,17 @@ impl General {
         let starts = &self.starts;
         let [su, sv] = starts;
         let (nu, nv) = (su.len(), sv.len());
-        let at = |i: usize, j: usize| p.dist(self.point(s, i, j));
         let rim = |i: usize, j: usize| i == 0 || j == 0 || i + 1 == nu || j + 1 == nv;
         // True if the value at (i, j) is not larger than those of its neighbours among `steps` within the grid; inside,
         // the rim does not count, so that a minimum just inside a rim that falls towards it is not hidden by the rim.
-        let lowest = |i: usize, j: usize, steps: &[(isize, isize)]| {
+        let lowest = |at: &AreaDistances<'_>, i: usize, j: usize, steps: &[(isize, isize)]| {
             steps
                 .iter()
                 .all(|&(di, dj)| match (i.checked_add_signed(di), j.checked_add_signed(dj)) {
                     (Some(k), Some(l)) if k < nu && l < nv && (rim(i, j) || !rim(k, l)) => {
                         compare_exact(
-                            at(i, j),
-                            at(k, l),
+                            at.at(i, j),
+                            at.at(k, l),
                             "distances of samples: a local minimum of the grid starts Newton, a tie from both",
                         ) != Ordering::Greater
                     }
@@ -539,9 +597,10 @@ impl General {
                 break;
             }
             let (is, js) = (self.owned(0, a), self.owned(1, b));
+            let at = AreaDistances::new(self, s, p, (&is, &js));
             for i in is.clone() {
                 for j in js.clone() {
-                    better(&mut best, Vec2::new(su[i], sv[j]), at(i, j));
+                    better(&mut best, Vec2::new(su[i], sv[j]), at.at(i, j));
                 }
             }
             let mut consider = |q: Vec2| better(&mut best, q, p.dist(s.eval(q.x, q.y)));
@@ -563,7 +622,7 @@ impl General {
                             ParameterAxis::V => (index, k, [(0, -1), (0, 1)]),
                             ParameterAxis::U => (k, index, [(-1, 0), (1, 0)]),
                         };
-                        if !lowest(i, j, &steps) {
+                        if !lowest(&at, i, j, &steps) {
                             continue;
                         }
                         if let Some(q) = side_foot(s, p, line, side, starts[axis][k], (lo, hi)) {
@@ -574,7 +633,7 @@ impl General {
             }
             for i in is.clone() {
                 for j in js.clone() {
-                    if lowest(i, j, &around)
+                    if lowest(&at, i, j, &around)
                         && let Ok(foot) = s.foot(p, Vec2::new(su[i], sv[j]), uv, PROJECTION_TARGET)
                     {
                         consider(foot);
@@ -659,60 +718,120 @@ fn nearer_area(x: (f64, usize), y: (f64, usize)) -> Ordering {
 /// The span areas of a range by the boxes of the surface over them, to visit them nearest to a point first (see
 /// [`General`]).
 ///
-/// Invariant: `tree` holds the finite, non-empty boxes of `boxes`, `tree_areas` the area of each, `loose` the other
-/// areas ascending. Established by [`NearestAreas::new`].
+/// The first search over the areas takes them from a heap of all their distances, which costs a pass over the boxes
+/// and a few steps for the areas it gives out; the tree of the boxes is built only for a second search, which then
+/// finds its areas without a pass over all. A general projection that is asked once (the usual one) so pays no tree.
+///
+/// Invariant: `boxes` holds the box of every area. Once built, `tree` holds the finite, non-empty boxes of `boxes`,
+/// `tree_areas` the area of each, `loose` the other areas ascending. Established by [`NearestAreas::new`].
 struct NearestAreas {
     boxes: Vec<Box3>,
+    searched: Cell<bool>,
+    tree: OnceCell<AreaTree>,
+}
+
+/// The tree over the finite boxes of the areas of [`NearestAreas`] and the areas it cannot hold.
+struct AreaTree {
     tree: BoxTree,
     tree_areas: Vec<usize>,
     loose: Vec<usize>,
+}
+
+/// An area waiting in the heap of the first search of [`NearestAreas`]: the distance of its box and its index, ordered
+/// exactly by both ([`nearer_area`]).
+struct Waiting {
+    reach: f64,
+    area: usize,
+}
+
+impl PartialEq for Waiting {
+    fn eq(&self, other: &Waiting) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Waiting {}
+
+impl PartialOrd for Waiting {
+    fn partial_cmp(&self, other: &Waiting) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Waiting {
+    fn cmp(&self, other: &Waiting) -> Ordering {
+        nearer_area((self.reach, self.area), (other.reach, other.area))
+    }
 }
 
 impl NearestAreas {
     /// The areas of the boxes `boxes`, one per area.
     ///
     /// # Cost
-    /// The tree of the boxes, O(n log n); three allocations.
+    /// None beyond keeping the boxes.
     fn new(boxes: Vec<Box3>) -> NearestAreas {
-        let (tree_areas, loose): (Vec<usize>, Vec<usize>) =
-            (0..boxes.len()).partition(|&k| !boxes[k].is_empty() && boxes[k].is_finite());
         NearestAreas {
-            tree: BoxTree::new(tree_areas.iter().map(|&k| boxes[k]).collect()),
-            tree_areas,
-            loose,
             boxes,
+            searched: Cell::new(false),
+            tree: OnceCell::new(),
         }
     }
 
+    /// The distance of the box of area `k` from `p`; 0 for an empty box.
+    fn reach(&self, k: usize, p: Vec3) -> f64 {
+        let bounds = &self.boxes[k];
+        if bounds.is_empty() { 0.0 } else { bounds.distance_to(p) }
+    }
+
     /// The areas as (distance of their box from `p`, area), nearest first, on equal distances by index; an empty box
-    /// at distance 0. The areas the tree cannot hold are merged in at the place a sort gives them.
+    /// at distance 0.
     ///
     /// # Cost
-    /// That of [`BoxTree::nearest_first`] for the areas taken, and a sort of the loose areas.
-    fn nearest_first(&self, p: Vec3) -> impl Iterator<Item = (f64, usize)> + '_ {
-        let reach = move |k: usize| {
-            let bounds = &self.boxes[k];
-            if bounds.is_empty() { 0.0 } else { bounds.distance_to(p) }
-        };
-        let mut loose: Vec<(f64, usize)> = self.loose.iter().map(|&k| (reach(k), k)).collect();
+    /// The first search: a pass over the boxes and O(log n) per area taken, one allocation of n entries. Every later
+    /// one: that of [`BoxTree::nearest_first`] for the areas taken, and a sort of the areas the tree cannot hold; the
+    /// first of them builds the tree, O(n log n).
+    fn nearest_first(&self, p: Vec3) -> Box<dyn Iterator<Item = (f64, usize)> + '_> {
+        if !self.searched.replace(true) {
+            let mut waiting: BinaryHeap<Reverse<Waiting>> = (0..self.boxes.len())
+                .map(|k| {
+                    Reverse(Waiting {
+                        reach: self.reach(k, p),
+                        area: k,
+                    })
+                })
+                .collect();
+            return Box::new(std::iter::from_fn(move || {
+                waiting.pop().map(|Reverse(w)| (w.reach, w.area))
+            }));
+        }
+        let indexed = self.tree.get_or_init(|| {
+            let (tree_areas, loose): (Vec<usize>, Vec<usize>) =
+                (0..self.boxes.len()).partition(|&k| !self.boxes[k].is_empty() && self.boxes[k].is_finite());
+            AreaTree {
+                tree: BoxTree::new(tree_areas.iter().map(|&k| self.boxes[k]).collect()),
+                tree_areas,
+                loose,
+            }
+        });
+        let mut loose: Vec<(f64, usize)> = indexed.loose.iter().map(|&k| (self.reach(k, p), k)).collect();
         loose.sort_by(|x, y| nearer_area(*x, *y));
         let mut loose = loose.into_iter().peekable();
-        let mut near = self
+        let mut near = indexed
             .tree
             .nearest_first(p)
             .map(move |i| {
-                let k = self.tree_areas[i];
-                (reach(k), k)
+                let k = indexed.tree_areas[i];
+                (self.reach(k, p), k)
             })
             .peekable();
-        std::iter::from_fn(move || {
+        Box::new(std::iter::from_fn(move || {
             let take_loose = match (loose.peek(), near.peek()) {
                 (Some(x), Some(y)) => nearer_area(*x, *y).is_lt(),
                 (Some(_), None) => true,
                 (None, _) => false,
             };
             if take_loose { loose.next() } else { near.next() }
-        })
+        }))
     }
 }
 
@@ -881,6 +1000,68 @@ mod tests {
         let lemon = Torus::new(frame(), -0.5, 1.5);
         let end = lemon.spindle_end();
         compare(&Surface::Torus(lemon), &[b(0.0, TAU, -end, end), b(0.5, 2.0, 0.0, end)]);
+    }
+
+    #[test]
+    fn the_areas_come_nearest_first_on_every_search_and_the_tree_is_built_for_the_second() {
+        // Boxes of every kind: near and far, two at one distance (ordered by index), an empty one (distance 0), a
+        // half-unbounded one (which the tree cannot hold) and one that holds the point.
+        let boxes = vec![
+            Box3::new(Vec3::new(5.0, 0.0, 0.0), Vec3::new(6.0, 1.0, 1.0)),
+            Box3::new(Vec3::new(-6.0, 0.0, 0.0), Vec3::new(-5.0, 1.0, 1.0)),
+            Box3::empty(),
+            Box3::new(Vec3::new(-1.0, -1.0, 9.0), Vec3::new(f64::INFINITY, 1.0, 10.0)),
+            Box3::new(Vec3::new(-0.5, -0.5, -0.5), Vec3::new(0.5, 0.5, 0.5)),
+            Box3::new(Vec3::new(0.0, 3.0, 0.0), Vec3::new(1.0, 4.0, 1.0)),
+            Box3::new(Vec3::new(0.0, 0.0, -4.0), Vec3::new(1.0, 1.0, -3.0)),
+            Box3::new(Vec3::new(-2.0, -2.0, 4.0), Vec3::new(2.0, 2.0, 5.0)),
+        ];
+        let p = Vec3::ZERO;
+        let mut expected: Vec<(f64, usize)> = boxes
+            .iter()
+            .enumerate()
+            .map(|(k, b)| (if b.is_empty() { 0.0 } else { b.distance_to(p) }, k))
+            .collect();
+        expected.sort_by(|x, y| nearer_area(*x, *y));
+        let areas = NearestAreas::new(boxes);
+        assert_eq!(areas.nearest_first(p).collect::<Vec<_>>(), expected, "the first search");
+        assert!(areas.tree.get().is_none(), "a single search builds no tree");
+        assert_eq!(
+            areas.nearest_first(p).collect::<Vec<_>>(),
+            expected,
+            "the second search"
+        );
+        assert!(areas.tree.get().is_some(), "the second search builds the tree");
+        let q = Vec3::new(3.0, -2.0, 7.0);
+        let mut expected: Vec<(f64, usize)> = (0..areas.boxes.len()).map(|k| (areas.reach(k, q), k)).collect();
+        expected.sort_by(|x, y| nearer_area(*x, *y));
+        assert_eq!(
+            areas.nearest_first(q).collect::<Vec<_>>(),
+            expected,
+            "another point, by the tree"
+        );
+    }
+
+    #[test]
+    fn the_distances_of_an_area_and_its_ring_are_those_of_the_points_at_its_start_values() {
+        // A cylinder over three quarters of a turn: three areas in u, one in v.
+        let surface = Surface::Cylinder(Cylinder::new(frame(), 1.5));
+        let range = b(0.0, 3.0 * FRAC_PI_2, -1.0, 2.0);
+        let general = General::new(&surface, range);
+        assert_eq!(general.spans, [3, 1]);
+        let p = Vec3::new(0.3, -2.0, 1.1);
+        for a in 0..3 {
+            let (is, js) = (general.owned(0, a), general.owned(1, 0));
+            let at = AreaDistances::new(&general, &surface, p, (&is, &js));
+            // Every start value of the area and the ring of neighbours around it.
+            for i in is.start.saturating_sub(1)..=(is.end).min(general.starts[0].len() - 1) {
+                for j in 0..general.starts[1].len() {
+                    let expected = p.dist(surface.eval(general.starts[0][i], general.starts[1][j]));
+                    assert_eq!(at.at(i, j), expected, "area {a}, start value ({i}, {j})");
+                    assert_eq!(at.at(i, j), expected, "again");
+                }
+            }
+        }
     }
 
     #[test]
