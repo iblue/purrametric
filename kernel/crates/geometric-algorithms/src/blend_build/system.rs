@@ -66,10 +66,23 @@ pub(super) struct Offsets {
     pub(super) columns: [Vec3; 4],
 }
 
-/// The system of a cross section evaluated at one x ([`Build::evaluation`]): the offsets of the balls there, the
+/// The plane of the cross sections at one u: the point E of the course there, its derivative E′ by u, its unit
+/// tangent T = E′ / |E′| and T′; what the fourth equation of the system of a cross section reads of the course, the
+/// same for every unknown at that u.
+///
+/// Invariant: the four values are those of one course at one u. Established by [`Build::section_plane`].
+#[derive(Clone, Copy)]
+pub(super) struct SectionPlane {
+    point: Vec3,
+    rate: Vec3,
+    tangent: Vec3,
+    tangent_rate: Vec3,
+}
+
+/// The system of a cross section evaluated at one x ([`Build::system_in`]): the offsets of the balls there, the
 /// values, the Jacobian and the partial derivative by u at fixed x.
 ///
-/// Invariant: all of them are those of one x, one u and one radius. Established by [`Build::evaluation`].
+/// Invariant: all of them are those of one x, one u and one radius. Established by [`Build::system_in`].
 #[derive(Clone, Copy)]
 pub(super) struct Evaluation {
     offsets: Offsets,
@@ -156,11 +169,54 @@ impl Build<'_> {
         Some(Offsets { a, b, centres, columns })
     }
 
+    /// The plane of the cross sections at u ([`SectionPlane`]).
+    ///
+    /// # Cost
+    /// The derivatives of the course up to the second order.
+    pub(super) fn section_plane(&self, u: f64) -> SectionPlane {
+        let ed = self.course().derivatives(u, 2);
+        let speed = ed.at(1).length();
+        let tangent = ed.at(1) * (1.0 / speed);
+        let tangent_rate = (ed.at(2) - tangent * tangent.dot(ed.at(2))) * (1.0 / speed);
+        SectionPlane {
+            point: ed.at(0),
+            rate: ed.at(1),
+            tangent,
+            tangent_rate,
+        }
+    }
+
+    /// The system of the cross section in `plane` for the unknowns x and the radius r with its derivatives by u: see
+    /// [`Self::system`]. Empty at a pole of a support.
+    ///
+    /// # Cost
+    /// The derivatives of both supports up to the second order.
+    pub(super) fn system_in(&self, plane: &SectionPlane, x: &[f64; 4], r: [f64; 3]) -> Option<Evaluation> {
+        let o = self.offsets(x, r[0])?;
+        let (value, jacobian) = o.equations(plane.point, plane.tangent);
+        let ball_by_u = o.a.normal * (self.sigma(0) * r[1]);
+        let du = ball_by_u - o.b.normal * (self.sigma(1) * r[1]);
+        let partial = [
+            du.x,
+            du.y,
+            du.z,
+            ball_by_u.dot(plane.tangent) - plane.rate.dot(plane.tangent)
+                + (o.centres[0] - plane.point).dot(plane.tangent_rate),
+        ];
+        Some(Evaluation {
+            offsets: o,
+            value,
+            jacobian,
+            partial,
+        })
+    }
+
     /// The system of the cross section at u for the unknowns x: values and Jacobian, and with them the centre of the
     /// ball, its partial derivative by u at fixed x, and the contact points. Empty at a pole of a support.
     ///
     /// # Cost
-    /// As for [`Self::evaluation`].
+    /// The derivatives of the course and of both supports up to the second order; for many x at one u,
+    /// [`Self::section_plane`] once and [`Self::system_in`] per x.
     #[allow(
         clippy::type_complexity,
         reason = "the values, the Jacobian and the partial derivative of one evaluation of the system"
@@ -171,36 +227,8 @@ impl Build<'_> {
         x: &[f64; 4],
         r: [f64; 3],
     ) -> Option<([f64; 4], [[f64; 4]; 4], [f64; 4], Vec3)> {
-        let e = self.evaluation(u, x, r)?;
+        let e = self.system_in(&self.section_plane(u), x, r)?;
         Some((e.value, e.jacobian, e.partial, e.offsets.centres[0]))
-    }
-
-    /// The system of the cross section at u for the unknowns x and the radius r, with the offsets of the balls there:
-    /// see [`Self::system`]. Empty at a pole of a support.
-    ///
-    /// # Cost
-    /// The derivatives of both supports and of the course up to the second order.
-    fn evaluation(&self, u: f64, x: &[f64; 4], r: [f64; 3]) -> Option<Evaluation> {
-        let o = self.offsets(x, r[0])?;
-        let ed = self.course().derivatives(u, 2);
-        let speed = ed.at(1).length();
-        let t = ed.at(1) * (1.0 / speed);
-        let t_rate = (ed.at(2) - t * t.dot(ed.at(2))) * (1.0 / speed);
-        let (value, jacobian) = o.equations(ed.at(0), t);
-        let ball_by_u = o.a.normal * (self.sigma(0) * r[1]);
-        let du = ball_by_u - o.b.normal * (self.sigma(1) * r[1]);
-        let partial = [
-            du.x,
-            du.y,
-            du.z,
-            ball_by_u.dot(t) - ed.at(1).dot(t) + (o.centres[0] - ed.at(0)).dot(t_rate),
-        ];
-        Some(Evaluation {
-            offsets: o,
-            value,
-            jacobian,
-            partial,
-        })
     }
 
     /// Newton on the four unknowns from `x0` to the residual `target`, for the equations `equations` (empty at a pole
@@ -294,6 +322,7 @@ impl Build<'_> {
         }
         Trace::count(Counter::BlendSections, 1);
         let r = self.radius(u)?;
+        let plane = self.section_plane(u);
         // The system at u with its last evaluation kept: a Newton ends at the unknowns it evaluated last, where what
         // follows reads the system again.
         // It is lent, not handed out: the iterations of Newton read only its values and Jacobian.
@@ -301,7 +330,7 @@ impl Build<'_> {
         let evaluate = |x: &[f64; 4]| -> Ref<'_, Option<Evaluation>> {
             let bits = x.map(f64::to_bits);
             if !matches!(&*last.borrow(), Some((at, _)) if *at == bits) {
-                *last.borrow_mut() = Some((bits, self.evaluation(u, x, r)));
+                *last.borrow_mut() = Some((bits, self.system_in(&plane, x, r)));
             }
             Ref::map(last.borrow(), |kept| &kept.as_ref().expect("kept just above").1)
         };
@@ -697,6 +726,7 @@ impl Build<'_> {
         let r = self.radius(at)?;
         let mut x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
         let (lower, upper) = self.bounds(&x);
+        let plane = self.section_plane(at);
         for k in (0..=BLEND_MARCH_HALVINGS).rev() {
             let scale = 1.0 / (1u64 << k) as f64;
             let rk = r.map(|v| v * scale);
@@ -709,8 +739,8 @@ impl Build<'_> {
                 )
             });
             x = Newton::solve(
-                |x: &[f64; 4]| match self.system(at, x, rk) {
-                    Some((value, jacobian, _, _)) => (value, jacobian),
+                |x: &[f64; 4]| match self.system_in(&plane, x, rk) {
+                    Some(e) => (e.value, e.jacobian),
                     None => ([f64::NAN; 4], [[0.0; 4]; 4]),
                 },
                 start,
@@ -719,9 +749,9 @@ impl Build<'_> {
                 CORRECTOR_TARGET,
             )?;
             if Trace::records_steps()
-                && let Some((_, _, _, ball)) = self.system(at, &x, rk)
+                && let Some(e) = self.system_in(&plane, &x, rk)
             {
-                grown.push(ball);
+                grown.push(e.offsets.centres[0]);
             }
         }
         self.solve(at, x)
