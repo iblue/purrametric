@@ -41,7 +41,8 @@ use crate::surface::Surface;
 /// are asked for, so that the many intersections and projections on a long curve (a contact curve of a round) build
 /// them once. So are the bounds of its derivatives per range asked for ([`CurveEval::derivative_bounds_to_fourth`]),
 /// which take those of the surface over the curve: a surface built on this curve asks them again for every piece of
-/// itself that shares the range.
+/// itself that shares the range. And so are its boxes per range ([`CurveEval::bounding_box`]), which take a box of the
+/// surface over each cut end: the box of an edge on this curve is asked for every curve and point tested against it.
 ///
 /// The box of a span the range cuts at an end is the union of the kept boxes of the [`CUT_BOX_PIECES`] equal pieces of
 /// its part that the cut piece meets ([`SurfaceCurve::cut_box`]); the box of a range is the union of the kept boxes of
@@ -53,13 +54,15 @@ use crate::surface::Surface;
 /// the curve in the parameter plane, keyed by its bounds, its division, the boxes of its parts and those of the pieces
 /// of a part as the definition gives them. Established by [`SurfaceCurve::natural`]. `bounds` holds per range, keyed by
 /// its ends as given, what [`SurfaceCurve::composed_bounds_to_fourth`] gives over it. Established by
-/// [`CurveEval::derivative_bounds_to_fourth`]. `unbounded` holds, once asked, what [`SurfaceCurve::domain_over`] gives
+/// [`CurveEval::derivative_bounds_to_fourth`]. `boxes` holds per range, keyed alike, what [`SurfaceCurve::box_over`]
+/// gives over it. Established by [`CurveEval::bounding_box`]. `unbounded` holds, once asked, what [`SurfaceCurve::domain_over`] gives
 /// over the whole parameter line. Established by [`CurveEval::domain`].
 ///
 /// # Cost
 /// The surface and the curve in the parameter plane, both cheap to clone. Per span asked for an entry of about 100
 /// bytes and a box (48 bytes) per part once the boxes are asked for; per part a range has cut [`CUT_BOX_PIECES`]
-/// boxes more. Per range whose derivative bounds are asked for an entry of about 80 bytes, kept as long as the curve.
+/// boxes more. Per range whose derivative bounds or box are asked for an entry of about 80 bytes each, kept as long as
+/// the curve.
 #[derive(Clone, Debug)]
 pub struct SurfaceCurve {
     surface: Surface,
@@ -70,6 +73,8 @@ pub struct SurfaceCurve {
     spans: KeyedCache<(i64, i64), Arc<SpanParts>>,
     /// The bounds of the derivatives per range asked for.
     bounds: KeyedCache<(i64, i64), Option<[UpperBound; 4]>>,
+    /// The boxes per range asked for.
+    boxes: KeyedCache<(i64, i64), Box3>,
     /// The range beyond which the curve is not evaluated ([`CurveEval::held_range`]), found on first use; empty where
     /// none is proven.
     held: Cache<Option<Range>>,
@@ -197,6 +202,7 @@ impl SurfaceCurve {
             closes: None,
             spans: KeyedCache::new(),
             bounds: KeyedCache::new(),
+            boxes: KeyedCache::new(),
             held: Cache::new(),
             unbounded: Cache::new(),
         }
@@ -777,6 +783,30 @@ impl SurfaceCurve {
         }
     }
 
+    /// The box of the curve over [t0, t1] ([`CurveEval::bounding_box`]): the union of the boxes of the spans, each
+    /// that of the surface over a part of the curve in the parameter plane: the kept boxes of the whole parts (see
+    /// [`SurfaceCurve`]), at the ends the kept box of the part cut by the box of the surface over the cut piece; over a
+    /// range that is not finite or has no width the box of the surface over the box of the curve in the parameter
+    /// plane. Conservative.
+    ///
+    /// # Cost
+    /// The pieces ([`SurfaceCurve::pieces`]), a lookup and a union per span and the boxes of the surface over the
+    /// cut pieces at the ends.
+    fn box_over(&self, t0: f64, t1: f64) -> Box3 {
+        if !is_finite_range(t0, t1)
+            || compare_exact(
+                t0,
+                t1,
+                "the ends of a range as given: only one of no width has no pieces",
+            ) == Ordering::Equal
+        {
+            return self.part_box(t0, t1);
+        }
+        self.boxes_of(&self.pieces(t0, t1), CutEnds::Exact)
+            .iter()
+            .fold(Box3::empty(), |b, x| b.union(x))
+    }
+
     /// The box of the curve over the part [t0, t1] of a span: that of the surface over the box of the curve in the
     /// parameter plane.
     fn part_box(&self, t0: f64, t1: f64) -> Box3 {
@@ -1132,27 +1162,13 @@ impl CurveEval for SurfaceCurve {
         self.domain_over(t0, t1)
     }
 
-    /// The union of the boxes of the spans, each that of the surface over a part of the curve in the parameter plane:
-    /// the kept boxes of the whole parts (see [`SurfaceCurve`]), at the ends the kept box of the part cut by the box of
-    /// the surface over the cut piece; over a range that is not finite or has no width the box of the surface over the
-    /// box of the curve in the parameter plane. Conservative.
+    /// [`SurfaceCurve::box_over`] the range, computed once per range and kept. Conservative.
     ///
     /// # Cost
-    /// The pieces ([`SurfaceCurve::pieces`]), a lookup and a union per span and the boxes of the surface over the
-    /// cut pieces at the ends.
+    /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
-        if !is_finite_range(t0, t1)
-            || compare_exact(
-                t0,
-                t1,
-                "the ends of a range as given: only one of no width has no pieces",
-            ) == Ordering::Equal
-        {
-            return self.part_box(t0, t1);
-        }
-        self.boxes_of(&self.pieces(t0, t1), CutEnds::Exact)
-            .iter()
-            .fold(Box3::empty(), |b, x| b.union(x))
+        let key = (total_order_key(t0), total_order_key(t1));
+        self.boxes.get_or_build(key, || self.box_over(t0, t1))
     }
 
     /// The spans of the curve in the parameter plane, each divided into as many equal parts as its box there meets
@@ -1845,6 +1861,16 @@ mod tests {
             assert_eq!(over_region.union(&c.bounding_box(t0, t1)), over_region, "[{t0}, {t1}]");
         }
         assert_eq!(c.bounding_box(1.5, 1.5), c.part_box(1.5, 1.5));
+        // Kept per range: the first ask computes it, further asks and a fresh curve give the same.
+        for (t0, t1) in ranges() {
+            let fresh = SurfaceCurve::new(c.surface().clone(), c.pcurve().clone());
+            let computed = fresh.box_over(t0, t1);
+            assert_eq!(
+                (fresh.bounding_box(t0, t1), fresh.bounding_box(t0, t1)),
+                (computed, computed)
+            );
+            assert_eq!(c.bounding_box(t0, t1), computed, "[{t0}, {t1}]");
+        }
         let h = helix();
         assert_eq!(h.bounding_box(0.0, f64::INFINITY), h.part_box(0.0, f64::INFINITY));
     }
