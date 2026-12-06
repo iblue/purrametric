@@ -2352,7 +2352,7 @@ fn an_index_over_given_faces_classifies_as_the_index_of_their_body() {
 }
 
 #[test]
-fn the_index_of_the_lanes_keeps_the_curve_of_every_lane_over_the_range_of_its_edge() {
+fn the_index_of_the_lanes_keeps_the_curves_of_every_lane_over_the_range_of_its_edge() {
     let mut world = World::new();
     let body = unit(&mut world);
     let (top, disk) = holed(&mut world, body);
@@ -2368,6 +2368,12 @@ fn the_index_of_the_lanes_keeps_the_curve_of_every_lane_over_the_range_of_its_ed
                 let (curve, lane) = (index.curve(place), f.lane_at(place));
                 let edge = lane.edge();
                 assert_eq!((curve.curve(), curve.range()), (lane.pcurve(), (edge.t0(), edge.t1())));
+                // The projection onto the prepared edge is that onto its curve.
+                let point = edge.curve().eval((edge.t0() + edge.t1()) / 2.0) + Vec3::new(0.1, 0.2, 0.3);
+                assert_eq!(
+                    index.edge_curve(place).project(point),
+                    edge.curve().project(point, edge.t0(), edge.t1())
+                );
             }
         }
     }

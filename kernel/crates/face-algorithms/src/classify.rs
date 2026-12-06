@@ -182,7 +182,11 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
         if !edge.space_box().expanded(tol).contains(x) {
             return;
         }
-        let (t, distance) = edge.curve().project(x, edge.t0(), edge.t1());
+        // An index keeps the curves of the edges prepared.
+        let (t, distance) = match index {
+            Some(ix) => ix.edge_curve(lane).project(x),
+            None => edge.curve().project(x, edge.t0(), edge.t1()),
+        };
         match classify_value(distance, tol) {
             // The point lies within the tolerance of the edge. A distance is not negative, so it never lies below
             // zero by more than the tolerance.
