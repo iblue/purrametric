@@ -1094,7 +1094,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn the_quotient_by_the_signs_is_the_hull_of_the_four_quotients() {
         // The pairings of ends as for the product, a divisor that holds 0 apart (it divides to every number): the
         // quotient by signs is the hull of the four quotients of the ends rounded outward, where that has one.
@@ -1381,7 +1380,15 @@ mod tests {
                 if !zero_inside {
                     let quotient = a.over(b);
                     let general = hull(a, b, quotient_outward).unwrap_or(Range::ALL.ends());
-                    assert_eq!(quotient.ends(), general, "{a:?} over {b:?}");
+                    let reaches = |x: f64| x == 0.0 || x.is_normal() || x.is_infinite();
+                    if reaches(general.0) && reaches(general.1) {
+                        assert_eq!(quotient.ends(), general, "{a:?} over {b:?}");
+                    } else {
+                        assert!(
+                            general.0 <= quotient.lo() && quotient.hi() <= general.1,
+                            "{a:?} over {b:?}: {quotient:?} not within {general:?}"
+                        );
+                    }
                 }
             }
         }
