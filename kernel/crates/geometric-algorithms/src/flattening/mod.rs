@@ -74,6 +74,7 @@ mod tests;
 #[cfg(test)]
 mod ways_tests;
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 use std::ops::RangeInclusive;
@@ -1083,8 +1084,22 @@ type Recent = Vec<(
 /// few megabytes for a Face of least strain. Depends on nothing else.
 pub const FLATTENINGS_KEPT: usize = 16;
 
-/// The flattenings computed lately ([`Flattening::shared`]).
+/// The flattenings computed lately ([`Flattening::shared`]), for the threads that keep none of their own.
 static RECENT: Mutex<Recent> = Mutex::new(Vec::new());
+
+thread_local! {
+    /// The flattenings the calling thread keeps for itself inside [`Flattening::with_own_shared`].
+    static OWN: RefCell<Option<Recent>> = const { RefCell::new(None) };
+}
+
+/// `f` on the list of the flattenings computed lately that the calling thread uses: its own inside
+/// [`Flattening::with_own_shared`], else the list of the process.
+fn with_recent<T>(f: impl FnOnce(&mut Recent) -> T) -> T {
+    OWN.with(|own| match own.borrow_mut().as_mut() {
+        Some(kept) => f(kept),
+        None => f(&mut RECENT.lock().expect("no thread panics while holding the flattenings")),
+    })
+}
 
 impl Flattening {
     /// The flattening of `patches`, `joins` and `origin` ([`Flattening::new`]), shared: where one of the last
@@ -1107,26 +1122,51 @@ impl Flattening {
         origin: FlatOrigin,
     ) -> Result<Arc<Flattening>, FlatteningError> {
         let inputs = (patches, joins, origin);
-        let recent = |kept: &mut Recent| -> Option<Result<Arc<Flattening>, FlatteningError>> {
-            let at = kept.iter().position(|(key, _)| *key == inputs)?;
+        // The outcome kept for the inputs, moved to the front.
+        fn recent(
+            kept: &mut Recent,
+            inputs: &(Vec<FlatPatch>, Vec<FlatJoin>, FlatOrigin),
+        ) -> Option<Result<Arc<Flattening>, FlatteningError>> {
+            let at = kept.iter().position(|(key, _)| key == inputs)?;
             let entry = kept.remove(at);
             let outcome = entry.1.clone();
             kept.insert(0, entry);
             Some(outcome)
-        };
-        if let Some(outcome) = recent(&mut RECENT.lock().expect("no thread panics while holding the flattenings")) {
+        }
+        if let Some(outcome) = with_recent(|kept| recent(kept, &inputs)) {
             return outcome;
         }
         // Computed without the lock, so that other flattenings go on meanwhile; equal inputs computed twice at once give
         // the same outcome, and the first kept stays.
         let outcome = Flattening::new(inputs.0.clone(), inputs.1.clone(), inputs.2).map(Arc::new);
-        let mut kept = RECENT.lock().expect("no thread panics while holding the flattenings");
-        if let Some(earlier) = recent(&mut kept) {
-            return earlier;
+        with_recent(|kept| {
+            if let Some(earlier) = recent(kept, &inputs) {
+                return earlier;
+            }
+            kept.insert(0, (inputs, outcome.clone()));
+            kept.truncate(FLATTENINGS_KEPT);
+            outcome
+        })
+    }
+
+    /// Runs `body` with [`Flattening::shared`] on this thread keeping its own flattenings, empty at the start and
+    /// dropped at the end, instead of those of the process: what `body` lays flat is taken again by `body` alone,
+    /// and what other bodies laid flat before is not taken. For work that must not profit from other work, such as
+    /// the build of each part in a measurement of the time all parts take. The list of the process is back after
+    /// `body`, also if it unwinds.
+    ///
+    /// # Preconditions
+    /// Every call of [`Flattening::shared`] that `body` makes is on the calling thread; on another thread it takes
+    /// the list of the process.
+    pub fn with_own_shared<R>(body: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Recent>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                OWN.with(|own| *own.borrow_mut() = self.0.take());
+            }
         }
-        kept.insert(0, (inputs, outcome.clone()));
-        kept.truncate(FLATTENINGS_KEPT);
-        outcome
+        let _restore = Restore(OWN.with(|own| own.borrow_mut().replace(Vec::new())));
+        body()
     }
 
     /// The flattening of `patches`, joined by `joins`, laid out from `origin` (module doc).

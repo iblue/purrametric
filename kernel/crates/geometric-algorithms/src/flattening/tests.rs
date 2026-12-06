@@ -1954,6 +1954,39 @@ fn flattenings_of_equal_inputs_are_shared_and_of_others_computed() {
     );
 }
 
+#[test]
+fn flattenings_of_a_body_with_its_own_are_shared_inside_it_and_with_no_other() {
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(0.3, 0.0),
+    };
+    let outside = Flattening::shared(vec![sphere_square()], Vec::new(), origin).expect("strained");
+    let (first, second) = Flattening::with_own_shared(|| {
+        let first = Flattening::shared(vec![sphere_square()], Vec::new(), origin).expect("strained");
+        let second = Flattening::shared(vec![sphere_square()], Vec::new(), origin).expect("strained");
+        (first, second)
+    });
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &second),
+        "inside the body the same inputs give the flattening kept"
+    );
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &outside),
+        "what was laid flat outside is not taken inside"
+    );
+    assert_eq!(*first, *outside, "the outcome is the same either way");
+    let again = Flattening::shared(vec![sphere_square()], Vec::new(), origin).expect("strained");
+    assert!(
+        std::sync::Arc::ptr_eq(&again, &outside),
+        "after the body the list of the process is back, without what the body laid flat"
+    );
+    // A body that unwinds gives the list of the process back as well.
+    let unwound = std::panic::catch_unwind(|| Flattening::with_own_shared(|| panic!("a bug in the body")));
+    assert!(unwound.is_err());
+    let after = Flattening::shared(vec![sphere_square()], Vec::new(), origin).expect("strained");
+    assert!(std::sync::Arc::ptr_eq(&after, &outside));
+}
+
 /// The radius of the spheres of the tests of poles.
 const SPHERE_RADIUS: f64 = 10.0;
 

@@ -15,6 +15,7 @@ use std::time::Instant;
 use pm_api::file::read_part;
 use pm_api::monotonic_clock;
 use pm_features::Part;
+use pm_geometric_algorithms::Flattening;
 use serde::Serialize;
 
 use crate::parallel::in_parallel;
@@ -73,13 +74,14 @@ pub fn build_parts(tests: &[&PartTest], jobs: usize) -> Result<BuildReport, Stri
         let at = monotonic_clock();
         let thread = pm_trace::thread_index().unwrap_or(0);
         let sink = Arc::new(BugFiles::new(std::env::temp_dir().join("pm-build"), name.clone()));
-        let regenerated = match read_part(content, &pm_font::NoFonts) {
+        // What a part lays flat is kept for that part alone: no part profits from the work of another.
+        let regenerated = Flattening::with_own_shared(|| match read_part(content, &pm_font::NoFonts) {
             Ok(opened) => {
                 let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
                 part.regenerate(0).is_ok()
             }
             Err(_) => false,
-        };
+        });
         Built {
             test: name.clone(),
             start: at.saturating_sub(origin),
