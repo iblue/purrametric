@@ -80,10 +80,10 @@ use pm_geometry::{
     Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Band, BandBounds, BandError, BandPart, Box2, DISPLACEMENT_FACTOR, Jet, Jet3, MIN_FEATURE_FACTOR, Mat3, Range,
-    Roots, Vec2, Vec3, Verdict, clamp_exact, compare_exact, cross_of_ranges, is_regular_within,
-    is_same_curvature_within, is_same_normal_within, larger_exact, largest_exact, parameter_resolution_at,
-    same_parameter, second_order_reach, smaller_exact, smallest_exact, sqrt,
+    Band, BandBounds, BandError, BandPart, Box2, Comparison, DISPLACEMENT_FACTOR, Jet, Jet3, MIN_FEATURE_FACTOR,
+    MODEL_SPACING, Mat3, Range, Roots, Vec2, Vec3, Verdict, clamp_exact, classify, compare_exact, cross_of_ranges,
+    is_regular_within, is_same_curvature_within, is_same_normal_within, larger_exact, largest_exact,
+    parameter_resolution_at, same_parameter, second_order_reach, smaller_exact, smallest_exact, sqrt,
 };
 
 use crate::{PROJECTION_TARGET, surface_distance};
@@ -325,6 +325,12 @@ pub(crate) struct Lies {
     /// a step towards the rim of a region from a place beside it. Empty where the gap has no curvature.
     pub(crate) critical: Option<Vec2>,
 }
+
+/// The margin by which a value of the gap must lie beyond the band of the tolerance to count as beyond it
+/// ([`Gap::straddles_band`]): sixteen times the spacing of numbers at the edge of the model ([`MODEL_SPACING`], about
+/// 10⁻¹⁰ mm), 1.8 · 10⁻⁹ mm, the rounding of an evaluation of a surface and of its signed distance, a few dozen
+/// operations, and three orders below the linear resolution.
+const EVALUATION_MARGIN: f64 = 16.0 * MODEL_SPACING;
 
 impl<'s> Gap<'s> {
     /// The gap of `surface` from `other`, on the side `side` (1 or −1).
@@ -571,6 +577,31 @@ impl<'s> Gap<'s> {
             t = within(t + step);
         }
         None
+    }
+
+    /// True if the gap has a value beyond the band of the tolerance `tol` on each side at the points `places` of the
+    /// parameter plane of P: above it at one, below it at another. Then the surfaces cross over any rectangle that
+    /// holds them, and no certificate of the gap over it ([`Gap::banded`]) can find it within the band as a whole or
+    /// beyond it as a whole, which a certified bound of the gap would contradict. Only with a signed distance, which
+    /// is evaluated at the point of P; false where the gap is measured at feet, which is not evaluated here.
+    ///
+    /// # Cost
+    /// An evaluation of P and of the signed distance per place, in closed form.
+    pub(crate) fn straddles_band(&self, places: &[Vec2], tol: f64) -> bool {
+        let Other::Distance(level) = self.other else {
+            return false;
+        };
+        let (mut above, mut below) = (false, false);
+        for uv in places {
+            let gap = self.side * level.signed_distance(self.surface.eval(uv.x, uv.y)).0;
+            // Beyond the band by the rounding of the evaluation: a value at its edge decides nothing.
+            match classify(gap, tol + EVALUATION_MARGIN) {
+                Comparison::Greater => above = true,
+                Comparison::Less => below = true,
+                Comparison::Within => {}
+            }
+        }
+        above && below
     }
 
     /// What is proven of the gap over the rectangle `piece` of the parameter plane of P against the band of the

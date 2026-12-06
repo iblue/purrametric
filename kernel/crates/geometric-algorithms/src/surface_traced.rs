@@ -2830,6 +2830,18 @@ impl<'s> Search<'s> {
         };
         let surface = self.surface_of(side);
         let gap = Gap::new(surface, Other::Distance(level), 1.0);
+        let places = [
+            piece.center(),
+            piece.min,
+            piece.max,
+            Vec2::new(piece.min.x, piece.max.y),
+            Vec2::new(piece.max.x, piece.min.y),
+        ];
+        // The surfaces cross over the piece where its places lie beyond the band on both sides: the certificate below
+        // would say the piece may cross, at a cost far above these evaluations.
+        if gap.straddles_band(&places, self.tol) {
+            return Flat::Open;
+        }
         let within = match gap.banded(piece, self.tol) {
             Banded::Beyond => return Flat::Apart,
             Banded::Unknown => return Flat::Open,
@@ -2842,13 +2854,6 @@ impl<'s> Search<'s> {
             }
             Banded::Open(_) => false,
         };
-        let places = [
-            piece.center(),
-            piece.min,
-            piece.max,
-            Vec2::new(piece.min.x, piece.max.y),
-            Vec2::new(piece.max.x, piece.min.y),
-        ];
         let mut all = true;
         // A place within the band: without one, what of the piece lies within the band is not seen, and nothing is
         // said of it.
@@ -12431,6 +12436,41 @@ mod tests {
         let tilted = graph(&|x, _| 1e-3 * x);
         let search = Search::new(&tilted, &plane, &region, &Hints::default(), TOL).expect("a search");
         assert_eq!(search.seek_flat(Side::A, about(0.0, 0.0005)), Flat::Open, "a crossing");
+    }
+
+    #[test]
+    fn places_beyond_the_band_on_both_sides_are_a_piece_the_certificate_finds_open() {
+        // The general case against which the test of the places is made: the certificate of the gap over the piece.
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)));
+        let level = plane.implicit().expect("a signed distance");
+        let breaks = vec![-5.0, -2.5, 0.0, 2.5, 5.0];
+        let (tilted, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| Ok(Vec3::new(x, y, 1e-3 * x)))
+            .expect("a smooth graph");
+        let tilted = Surface::Nurbs(Arc::new(tilted));
+        let gap = Gap::new(&tilted, Other::Distance(level), 1.0);
+        let mut straddling = 0;
+        for k in 0..40 {
+            let (x, half) = (-0.5 + 0.025 * f64::from(k), 0.01 * f64::from(1 + k % 8));
+            let piece = Box2::new(Vec2::new(x - half, -half), Vec2::new(x + half, half));
+            let places = [
+                piece.center(),
+                piece.min,
+                piece.max,
+                Vec2::new(piece.min.x, piece.max.y),
+                Vec2::new(piece.max.x, piece.min.y),
+            ];
+            if gap.straddles_band(&places, TOL) {
+                straddling += 1;
+                let open = matches!(gap.banded(piece, TOL), Banded::Open(_) | Banded::Unknown);
+                assert!(open, "a piece about x = {x} of half width {half} crosses the plane");
+            }
+        }
+        assert!(straddling >= 3, "pieces cross the plane: {straddling}");
+        // Above the band at every place, or within it: no crossing.
+        let above = [Vec2::new(4.0, 0.0), Vec2::new(4.0, 0.1)];
+        assert!(!gap.straddles_band(&above, TOL));
+        let at = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.1)];
+        assert!(!gap.straddles_band(&at, TOL));
     }
 
     /// The touch of [`two_patches_that_touch_along_a_line_from_rim_to_rim_of_both_touch_along_it`], along x = 0 from
