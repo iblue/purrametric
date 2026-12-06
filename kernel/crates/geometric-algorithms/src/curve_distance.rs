@@ -32,16 +32,52 @@ pub(crate) fn project(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64
 /// one more value than `boxes`; box i holds the curve over [bounds[i], bounds[i + 1]] (the first and the last may hold
 /// it over more of the span the range cuts them from, see [`CurveEval::span_boxes`]: every use, the order of the general
 /// projection and the spans near another curve, needs boxes that hold the curve, not tight ones); `whole` is the union
-/// of the boxes. Established by [`SpanBoxes::new`].
+/// of the boxes; `starts` holds a slot per span, which keeps, once a projection visited the span, the curve at its start
+/// values ([`Starts`]). Established by [`SpanBoxes::new`].
 ///
 /// # Cost
-/// The curve (cheap to clone) and per span a box and its bound: 56 bytes; two allocations.
+/// The curve (cheap to clone) and per span a box, its bound and a slot: 72 bytes; three allocations; per span visited
+/// by a projection the [`Starts`] of its curve.
 #[derive(Clone, Debug)]
 pub(crate) struct SpanBoxes {
     curve: Curve,
     bounds: Vec<f64>,
     boxes: Vec<Box3>,
     whole: Box3,
+    starts: Vec<Cache<Box<Starts>>>,
+}
+
+/// What the projections onto a span of a curve read of the curve at the start values of the span ([`distance_samples`]
+/// of its bounds): the point at each of the [`DISTANCE_SAMPLES`] + 1 of them, as the general projection takes them (the
+/// ends from their derivatives), and the derivatives up to the first order at the two ends. A projection onto the span
+/// measures from these points to its point; the curve is evaluated only where Newton starts.
+///
+/// Invariant: `points[j]` is the point of the curve at the start value j of the span, `ends` the derivatives at its
+/// start and its end. Established by [`Starts::of`].
+///
+/// # Cost
+/// 9 points and 2 derivatives with their order: about 450 bytes per span visited by a projection.
+#[derive(Clone, Debug)]
+struct Starts {
+    points: [Vec3; DISTANCE_SAMPLES + 1],
+    ends: [CurveDerivatives; 2],
+}
+
+impl Starts {
+    /// The start values of the span [w0, w1] of `curve`.
+    ///
+    /// # Cost
+    /// [`DISTANCE_SAMPLES`] − 1 evaluations of the curve and two with the first derivative.
+    fn of(curve: &Curve, w0: f64, w1: f64) -> Starts {
+        let at = |j: usize| part_bound(w0, w1, DISTANCE_SAMPLES, j);
+        let ends = [0, DISTANCE_SAMPLES].map(|j| curve.derivatives(at(j), 1));
+        let points = std::array::from_fn(|j| match j {
+            0 => ends[0].at(0),
+            DISTANCE_SAMPLES => ends[1].at(0),
+            _ => curve.eval(at(j)),
+        });
+        Starts { points, ends }
+    }
 }
 
 impl SpanBoxes {
@@ -70,11 +106,13 @@ impl SpanBoxes {
             curve.domain(t0, t1)
         );
         let whole = boxes.iter().fold(Box3::empty(), |w, b| w.union(b));
+        let starts = boxes.iter().map(|_| Cache::new()).collect();
         SpanBoxes {
             curve: curve.clone(),
             bounds,
             boxes,
             whole,
+            starts,
         }
     }
 
@@ -614,18 +652,13 @@ fn visit_span(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, best: &mu
 fn span_candidates(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, consider: &mut impl FnMut(f64, f64, bool)) {
     let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
     let at = |j: usize| part_bound(w0, w1, DISTANCE_SAMPLES, j);
-    let mut distances = [0.0; DISTANCE_SAMPLES + 1];
+    let starts = spans.starts[i].get_or_build(|| Box::new(Starts::of(curve, w0, w1)));
+    let distances: [f64; DISTANCE_SAMPLES + 1] = std::array::from_fn(|j| point.dist(starts.points[j]));
     // Whether the distance falls into the span at its start and at its end.
-    let mut inwards = [false; 2];
-    for (j, d) in distances.iter_mut().enumerate() {
-        if j == 0 || j == DISTANCE_SAMPLES {
-            let c = curve.derivatives(at(j), 1);
-            *d = point.dist(c.at(0));
-            inwards[usize::from(j > 0)] = falls_into(&c, point, j == 0);
-        } else {
-            *d = point.dist(curve.eval(at(j)));
-        }
-    }
+    let inwards = [
+        falls_into(&starts.ends[0], point, true),
+        falls_into(&starts.ends[1], point, false),
+    ];
     for j in 0..=DISTANCE_SAMPLES {
         let start = at(j);
         consider(start, distances[j], false);
@@ -1176,7 +1209,7 @@ mod tests {
 
     use pm_geometry::{Ellipse, Frame, KnotVector, NurbsCurve};
     use pm_numerics::{LINEAR_RESOLUTION, cos, sin};
-    use pm_trace::{TraceLevel, monotonic_clock};
+    use pm_trace::{Trace, TraceLevel, monotonic_clock};
 
     use super::*;
 
@@ -1270,6 +1303,31 @@ mod tests {
                 assert_eq!(prepared.project(p), project(curve, p, 0.3, 4.0), "again {p:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_span_projected_onto_again_evaluates_its_curve_at_the_foot_only() {
+        // The curve at the start values of a span is read once; a second projection onto the prepared curve
+        // evaluates it only where Newton goes, and finds what the first and a fresh curve find.
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let onto = PreparedCurve::new(&ellipse, 0.3, 4.0);
+        let evaluations = |onto: &PreparedCurve, point: Vec3| {
+            let (found, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+                onto.project(point)
+            });
+            (found, record.expect("recorded").counters.get(Counter::CurveEvaluations))
+        };
+        let (a, b) = (ellipse.eval(0.6) * 1.1, ellipse.eval(0.7) * 0.9);
+        let (first, first_count) = evaluations(&onto, a);
+        let (again, again_count) = evaluations(&onto, a);
+        let (other, _) = evaluations(&onto, b);
+        assert_eq!(first, again);
+        assert_eq!(first, PreparedCurve::new(&ellipse, 0.3, 4.0).project(a));
+        assert_eq!(other, PreparedCurve::new(&ellipse, 0.3, 4.0).project(b));
+        assert!(
+            again_count < first_count,
+            "{again_count} evaluations the second time, {first_count} the first"
+        );
     }
 
     #[test]
