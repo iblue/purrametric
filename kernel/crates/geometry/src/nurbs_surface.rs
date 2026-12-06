@@ -106,10 +106,10 @@ pub struct NurbsSurface {
     poles: [bool; 4],
     transitions: [[Option<f64>; 2]; 2],
     regular: Cache<RegularRange>,
-    /// Per pair of knot intervals what the bounds over a region take from it, its piece in Bernstein form and the values
-    /// of the bounds where it lies whole in the region, kept from one region to the next ([`NurbsSurface::kept`]): the
-    /// table on first use, an entry when it is first asked for. Index su · (knots of v) + sv for the intervals that
-    /// start at the knots su and sv.
+    /// Per pair of knot intervals what the bounds over a region take from it, its piece in Bernstein form, the values
+    /// of the bounds of the whole piece and the boxes of its span parts, kept from one region to the next
+    /// ([`KeptSpan`]): the table on first use, an entry when it is first asked for. Index su · (knots of v) + sv for the
+    /// intervals that start at the knots su and sv.
     spans: Cache<Box<[KeptSpan]>>,
     /// Per side of the range of the knots (in the order of [`SurfaceSide`]) and knot interval along it, the data of the
     /// side the extension across it is made of ([`NurbsSurface::side_data`]): the table of a side on first use, an
