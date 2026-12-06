@@ -13,9 +13,9 @@ use std::sync::Arc;
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
     Box2, Box3, Comparison, MODEL_EXTENT, Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, binomial,
-    clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, hypotenuse_integral, is_finite_range,
-    is_sliver, larger_exact, largest_exact, parameter_resolution_at, part_at, part_bound, same_parameter, sin_cos,
-    smaller_exact, total_order_key,
+    clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, hypotenuse_integral,
+    is_finite_range, is_sliver, larger_exact, largest_exact, parameter_resolution_at, part_at, part_bound,
+    same_parameter, sin_cos, smaller_exact, total_order_key,
 };
 
 use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
@@ -53,7 +53,8 @@ use crate::surface::Surface;
 /// the curve in the parameter plane, keyed by its bounds, its division, the boxes of its parts and those of the pieces
 /// of a part as the definition gives them. Established by [`SurfaceCurve::natural`]. `bounds` holds per range, keyed by
 /// its ends as given, what [`SurfaceCurve::composed_bounds_to_fourth`] gives over it. Established by
-/// [`CurveEval::derivative_bounds_to_fourth`].
+/// [`CurveEval::derivative_bounds_to_fourth`]. `unbounded` holds, once asked, what [`SurfaceCurve::domain_over`] gives
+/// over the whole parameter line. Established by [`CurveEval::domain`].
 ///
 /// # Cost
 /// The surface and the curve in the parameter plane, both cheap to clone. Per span asked for an entry of about 100
@@ -72,6 +73,8 @@ pub struct SurfaceCurve {
     /// The range beyond which the curve is not evaluated ([`CurveEval::held_range`]), found on first use; empty where
     /// none is proven.
     held: Cache<Option<Range>>,
+    /// The domain over the whole parameter line, found on first use.
+    unbounded: Cache<CurveDomain>,
 }
 
 /// The division of a span of the curve in the parameter plane into parts ([`SurfaceCurve::parts`]) and the boxes of
@@ -195,6 +198,7 @@ impl SurfaceCurve {
             spans: KeyedCache::new(),
             bounds: KeyedCache::new(),
             held: Cache::new(),
+            unbounded: Cache::new(),
         }
     }
 
@@ -648,6 +652,131 @@ impl SurfaceCurve {
             .fold(Box3::empty(), |b, x| b.union(x))
     }
 
+    /// The part of [t0, t1] in which the curve is defined ([`CurveEval::domain`]): where the curve in the parameter
+    /// plane is defined and lies in the domain of the surface. The curve is defined over one interval over which its
+    /// surface is (the curve on a blend surface ends with the chunks of its fit, the curve on a sphere at its pole); an
+    /// end of that interval inside
+    /// the request is where the curve in the parameter plane leaves the domain of the surface, found by bisection to
+    /// the parameter resolution, and its reason is the limit of the surface at the side it leaves across. A request
+    /// wholly beyond that interval has an empty range, with that limit at both ends. The surface is asked only over
+    /// the box of the curve in the parameter plane over the request, never over an unbounded region: of an unbounded
+    /// request a closed curve shows all of itself over one period ([`CurveEval::period`]), and every other curve is
+    /// asked within [`MODEL_EXTENT`] to both sides of the origin of its parameter, which holds the whole curve the model
+    /// can reach ([`crate::Curve::defined_range`]); an end beyond it is none.
+    ///
+    /// # Preconditions
+    /// The curve in the parameter plane lies in the domain of the surface over one interval of the request (see
+    /// [`SurfaceCurve`]).
+    ///
+    /// # Cost
+    /// The box of the curve in the parameter plane and the domain of the surface over it; where the surface ends
+    /// inside it, a bisection per end down to the parameter resolution, an evaluation of the curve in the parameter
+    /// plane per step.
+    fn domain_over(&self, t0: f64, t1: f64) -> CurveDomain {
+        let d = self.pcurve.domain(t0, t1);
+        let Some(range) = d.range else {
+            return d;
+        };
+        let (from, to) = range.ends();
+        // A curve that closes on its surface lies in the same places every period: the surface is asked over one.
+        let (from, to) = match self.period() {
+            Some(period) if !is_finite_range(from, to) => (0.0, period),
+            _ => (from, to),
+        };
+        // Beyond the model no end of the curve counts: the surface is asked within it.
+        let within = |t: f64| {
+            clamp_exact(
+                t,
+                -MODEL_EXTENT,
+                MODEL_EXTENT,
+                "an end of a request held to the model; a tie changes nothing",
+            )
+        };
+        let asked = is_finite_range(from, to);
+        let (from, to) = if asked { (from, to) } else { (within(from), within(to)) };
+        let on = self.surface.domain(self.pcurve.bounding_box(from, to));
+        if on.limits.iter().all(Option::is_none) {
+            return d;
+        }
+        // The side of the domain of the surface that the curve in the parameter plane lies beyond at t, if any.
+        let beyond = |t: f64| {
+            let p = self.pcurve.eval(t);
+            let r = on.range;
+            SurfaceSide::ALL.into_iter().find(|&side| {
+                // Exact: the bisection below finds the end to the parameter resolution from the inside, so that the
+                // domain never reaches beyond the side; a tolerance here would move its end out by the resolution
+                // (beyond the apex of a cone, onto the other nappe).
+                let beyond = |a: f64, b: f64| {
+                    compare_exact(
+                        a,
+                        b,
+                        "a point against a side of the domain, the end the bisection approaches",
+                    ) == Ordering::Less
+                };
+                on.limit(side).is_some()
+                    && match side {
+                        SurfaceSide::UMin => beyond(p.x, r.min.x),
+                        SurfaceSide::UMax => beyond(r.max.x, p.x),
+                        SurfaceSide::VMin => beyond(p.y, r.min.y),
+                        SurfaceSide::VMax => beyond(r.max.y, p.y),
+                    }
+            })
+        };
+        let middle = (from + to) / 2.0;
+        // Of an unbounded request the place is where the curve is: on the part of a line over the domain, at the bounds
+        // of the spans of any other curve.
+        let core = match &self.pcurve {
+            _ if asked => None,
+            PCurve::Line2(line) => on.range.clip_line(line.origin(), line.direction()),
+            _ => Some(self.core()),
+        }
+        .and_then(|core| core.meet_exact(Range::new(from, to)));
+        let anchor = std::iter::once(middle)
+            .chain(core.map(Range::middle))
+            .chain(core.map_or_else(
+                || self.pcurve.spans(from, to),
+                |core| self.pcurve.spans(core.lo(), core.hi()),
+            ))
+            .find(|&t| beyond(t).is_none());
+        let Some(anchor) = anchor else {
+            let side =
+                beyond(middle).expect("a place where the curve is not defined lies beyond a side of the surface");
+            return CurveDomain {
+                range: None,
+                start: on.limit(side),
+                end: on.limit(side),
+            };
+        };
+        // The end of the interval between the place `outside` beyond the side and `inside`, with its reason.
+        let edge = |mut outside: f64, mut inside: f64| {
+            while !same_parameter(outside, inside) {
+                let between = (outside + inside) / 2.0;
+                if beyond(between).is_some() {
+                    outside = between;
+                } else {
+                    inside = between;
+                }
+            }
+            let side = beyond(outside).expect("the bisection keeps a place beyond a side of the surface");
+            (inside, on.limit(side))
+        };
+        let (t0, start) = if beyond(from).is_some() {
+            edge(from, anchor)
+        } else {
+            (range.lo(), d.start)
+        };
+        let (t1, end) = if beyond(to).is_some() {
+            edge(to, anchor)
+        } else {
+            (range.hi(), d.end)
+        };
+        CurveDomain {
+            range: Some(Range::new(t0, t1)),
+            start,
+            end,
+        }
+    }
+
     /// The box of the curve over the part [t0, t1] of a span: that of the surface over the box of the curve in the
     /// parameter plane.
     fn part_box(&self, t0: f64, t1: f64) -> Box3 {
@@ -987,128 +1116,20 @@ impl CurveEval for SurfaceCurve {
         self.bounds.get_or_build(key, || self.composed_bounds_to_fourth(t0, t1))
     }
 
-    /// The part of [t0, t1] in which the curve is defined: where the curve in the parameter plane is defined and lies
-    /// in the domain of the surface. The curve is defined over one interval over which its surface is (the curve on a
-    /// blend surface ends with the chunks of its fit, the curve on a sphere at its pole); an end of that interval inside
-    /// the request is where the curve in the parameter plane leaves the domain of the surface, found by bisection to
-    /// the parameter resolution, and its reason is the limit of the surface at the side it leaves across. A request
-    /// wholly beyond that interval has an empty range, with that limit at both ends. The surface is asked only over
-    /// the box of the curve in the parameter plane over the request, never over an unbounded region: of an unbounded
-    /// request a closed curve shows all of itself over one period ([`CurveEval::period`]), and every other curve is
-    /// asked within [`MODEL_EXTENT`] to both sides of the origin of its parameter, which holds the whole curve the model
-    /// can reach ([`crate::Curve::defined_range`]); an end beyond it is none.
-    ///
-    /// # Preconditions
-    /// The curve in the parameter plane lies in the domain of the surface over one interval of the request (see
-    /// [`SurfaceCurve`]).
+    /// [`SurfaceCurve::domain_over`]. The domain over the whole parameter line, which a course asks at every evaluation
+    /// to tell its data from its continuation, is computed once and kept.
     ///
     /// # Cost
-    /// The box of the curve in the parameter plane and the domain of the surface over it; where the surface ends
-    /// inside it, a bisection per end down to the parameter resolution, an evaluation of the curve in the parameter
-    /// plane per step.
+    /// A read for the whole parameter line asked before; otherwise that of [`SurfaceCurve::domain_over`].
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
-        let d = self.pcurve.domain(t0, t1);
-        let Some(range) = d.range else {
-            return d;
-        };
-        let (from, to) = range.ends();
-        // A curve that closes on its surface lies in the same places every period: the surface is asked over one.
-        let (from, to) = match self.period() {
-            Some(period) if !is_finite_range(from, to) => (0.0, period),
-            _ => (from, to),
-        };
-        // Beyond the model no end of the curve counts: the surface is asked within it.
-        let within = |t: f64| {
-            clamp_exact(
-                t,
-                -MODEL_EXTENT,
-                MODEL_EXTENT,
-                "an end of a request held to the model; a tie changes nothing",
-            )
-        };
-        let asked = is_finite_range(from, to);
-        let (from, to) = if asked { (from, to) } else { (within(from), within(to)) };
-        let on = self.surface.domain(self.pcurve.bounding_box(from, to));
-        if on.limits.iter().all(Option::is_none) {
-            return d;
+        if equal_exact(
+            &(t0, t1),
+            &(f64::NEG_INFINITY, f64::INFINITY),
+            "a request as given: the whole parameter line",
+        ) {
+            return *self.unbounded.get_or_build(|| self.domain_over(t0, t1));
         }
-        // The side of the domain of the surface that the curve in the parameter plane lies beyond at t, if any.
-        let beyond = |t: f64| {
-            let p = self.pcurve.eval(t);
-            let r = on.range;
-            SurfaceSide::ALL.into_iter().find(|&side| {
-                // Exact: the bisection below finds the end to the parameter resolution from the inside, so that the
-                // domain never reaches beyond the side; a tolerance here would move its end out by the resolution
-                // (beyond the apex of a cone, onto the other nappe).
-                let beyond = |a: f64, b: f64| {
-                    compare_exact(
-                        a,
-                        b,
-                        "a point against a side of the domain, the end the bisection approaches",
-                    ) == Ordering::Less
-                };
-                on.limit(side).is_some()
-                    && match side {
-                        SurfaceSide::UMin => beyond(p.x, r.min.x),
-                        SurfaceSide::UMax => beyond(r.max.x, p.x),
-                        SurfaceSide::VMin => beyond(p.y, r.min.y),
-                        SurfaceSide::VMax => beyond(r.max.y, p.y),
-                    }
-            })
-        };
-        let middle = (from + to) / 2.0;
-        // Of an unbounded request the place is where the curve is: on the part of a line over the domain, at the bounds
-        // of the spans of any other curve.
-        let core = match &self.pcurve {
-            _ if asked => None,
-            PCurve::Line2(line) => on.range.clip_line(line.origin(), line.direction()),
-            _ => Some(self.core()),
-        }
-        .and_then(|core| core.meet_exact(Range::new(from, to)));
-        let anchor = std::iter::once(middle)
-            .chain(core.map(Range::middle))
-            .chain(core.map_or_else(
-                || self.pcurve.spans(from, to),
-                |core| self.pcurve.spans(core.lo(), core.hi()),
-            ))
-            .find(|&t| beyond(t).is_none());
-        let Some(anchor) = anchor else {
-            let side =
-                beyond(middle).expect("a place where the curve is not defined lies beyond a side of the surface");
-            return CurveDomain {
-                range: None,
-                start: on.limit(side),
-                end: on.limit(side),
-            };
-        };
-        // The end of the interval between the place `outside` beyond the side and `inside`, with its reason.
-        let edge = |mut outside: f64, mut inside: f64| {
-            while !same_parameter(outside, inside) {
-                let between = (outside + inside) / 2.0;
-                if beyond(between).is_some() {
-                    outside = between;
-                } else {
-                    inside = between;
-                }
-            }
-            let side = beyond(outside).expect("the bisection keeps a place beyond a side of the surface");
-            (inside, on.limit(side))
-        };
-        let (t0, start) = if beyond(from).is_some() {
-            edge(from, anchor)
-        } else {
-            (range.lo(), d.start)
-        };
-        let (t1, end) = if beyond(to).is_some() {
-            edge(to, anchor)
-        } else {
-            (range.hi(), d.end)
-        };
-        CurveDomain {
-            range: Some(Range::new(t0, t1)),
-            start,
-            end,
-        }
+        self.domain_over(t0, t1)
     }
 
     /// The union of the boxes of the spans, each that of the surface over a part of the curve in the parameter plane:
@@ -2187,6 +2208,25 @@ mod tests {
                 NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular in its range"),
             )),
         )
+    }
+
+    #[test]
+    fn the_domain_over_the_whole_parameter_line_is_kept_and_is_the_computed_one() {
+        // A curve to a pole, one that never ends, one that folds beyond its data and one on a blend.
+        let curves = [
+            down_a_cone(1.0),
+            helix(),
+            folding_at_both_ends(),
+            curve_along_the_end_of_the_round(),
+        ];
+        for curve in curves {
+            assert!(curve.unbounded.get().is_none(), "nothing is kept before it is asked");
+            let computed = curve.domain_over(f64::NEG_INFINITY, f64::INFINITY);
+            for _ in 0..2 {
+                assert_eq!(curve.domain(f64::NEG_INFINITY, f64::INFINITY), computed);
+            }
+            assert_eq!(curve.unbounded.get(), Some(&computed));
+        }
     }
 
     #[test]
