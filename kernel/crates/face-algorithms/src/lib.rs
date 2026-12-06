@@ -671,10 +671,14 @@ pub trait FaceAlgorithmsFaceRef {
 
     /// Whether this face and `other` lie on each other in their common region, which the branches of `ring` bound:
     /// the largest distance of the surface of the smaller face from that of the other, over the points inside it whose
-    /// projection lies inside the other, sampled over the box of the curves of `ring` on it (grown to the poles the
-    /// region reaches beyond a ring around a period), within the tolerance of the largest edge of both faces (from the other face if the samples of the smaller find no common point; if
-    /// neither finds one, over the points next to the ring, the middles of the ways from the middle of each branch
-    /// along its normal to the next crossing with the ring, which find a common region of any width).
+    /// projection lies inside the other, within the tolerance of the largest edge of both faces. The points are the
+    /// samples of a grid over the box of the curves of `ring` on the face (grown to the poles the region reaches
+    /// beyond a ring around a period), from the other face if the samples of the smaller find no common point, and
+    /// the points next to the ring, the middles of the ways from the middle of each branch along its normal to the
+    /// next crossing with the ring, which find a common region of any width. Between two analytic surfaces the
+    /// samples come first and the points next to the ring where they find none; for any other surface the points
+    /// next to the ring, whose ways meet the ring again or leave its box decide that there is no common region where
+    /// none of them is a common point, and the samples verify a region they find.
     /// `Same` if their normals point the same way at the first such point, otherwise `Opposite`; empty if the
     /// distance exceeds the tolerance, if the ring encloses nothing (its curves on either face lie on one line of
     /// constant parameter, unless it goes around a period of a surface whose face reaches a pole beyond it: the
@@ -693,9 +697,9 @@ pub trait FaceAlgorithmsFaceRef {
     /// # Cost
     /// Per sample over the box of the ring on the smaller face a projection onto the other; a classification in both
     /// faces only until the first common sample is found, then only for a sample farther than the tolerance (see
-    /// [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lying_at`]). A box per branch of the ring. Without a
-    /// common sample, per branch of the ring two lines against the branches and a classification per point next to
-    /// the ring.
+    /// [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lying_at`]). A box per branch of the ring. Per branch of
+    /// the ring two lines against the branches and a classification per point next to the ring, which for a surface
+    /// that is not analytic come before the samples and spare them where the ring decides.
     fn coincidence(
         self,
         other: FaceRef<'_>,

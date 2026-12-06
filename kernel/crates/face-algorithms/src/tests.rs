@@ -22,8 +22,8 @@ use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, VertexId, World,
 };
 
-use crate::classify::{classify, first_crossing};
-use crate::face_face::{encloses_nothing, lying_on, tolerance};
+use crate::classify::{Way, classify, first_crossing};
+use crate::face_face::{First, RingCurve, Side, beside_branch, coincidence_by, encloses_nothing, lying_on, tolerance};
 use crate::lower::{touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
@@ -1614,6 +1614,202 @@ fn hemispheres_of_one_sphere_lie_on_each_other_in_the_cap_their_ring_on_the_equa
     }
 }
 
+/// A half of the tube of the torus of the major radius 3 and the minor radius 1 about the z axis, in a body of its own:
+/// the outer one (`outer`, v from −π/2 to π/2) or the inner one (v from π/2 to 3π/2), bounded by the circles at the
+/// top and the bottom of the tube, each its own edge.
+fn tube_half(world: &mut World, outer: bool) -> FaceId {
+    let (major, minor) = (3.0, 1.0);
+    let body = world.add_body(BodyKind::Solid, name(9));
+    let shell = world.add_shell(body);
+    let mut rim = |z: f64| {
+        let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+        world.add_edge(
+            Curve::Circle(Circle::new(frame, major)),
+            0.0,
+            TAU,
+            None,
+            None,
+            None,
+            None,
+        )
+    };
+    let (top, bottom) = (rim(minor), rim(-minor));
+    let lane = |edge: EdgeId, v: f64, direction: Direction| LaneSpec {
+        edge,
+        direction,
+        pcurve: PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0))),
+    };
+    // The face lies left of every lane, towards +v along u: the lane at the lower end of the range runs along u, the
+    // one at the upper end against it.
+    let (lower, upper) = if outer {
+        (
+            lane(bottom, -FRAC_PI_2, Direction::Along),
+            lane(top, FRAC_PI_2, Direction::Against),
+        )
+    } else {
+        (
+            lane(top, FRAC_PI_2, Direction::Along),
+            lane(bottom, 3.0 * FRAC_PI_2, Direction::Against),
+        )
+    };
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    world.add_face(
+        shell,
+        Surface::Torus(Torus::new(frame, major, minor)),
+        Facing::Outward,
+        name(55),
+        None,
+        vec![LoopSpec { lanes: vec![lower] }, LoopSpec { lanes: vec![upper] }],
+    )
+}
+
+#[test]
+fn the_halves_of_a_tube_meet_only_along_their_rings_and_the_ring_decides_it_without_samples() {
+    // The ring of the outer and the inner half of one tube is its top and its bottom circle, each a line of constant v
+    // that goes around u. On the torus, closed in v, the way from a circle along v goes around the tube and meets the
+    // circles again: the points next to the ring are all there is to a region beside it, and none of them is a common
+    // point (the middles of the ways lie in the face itself and in the other half, farther than the tolerance from
+    // its surface). So the ring decides, in a few projections, what the samples would find in many.
+    use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+    let mut world = World::new();
+    let (outer, inner) = (tube_half(&mut world, true), tube_half(&mut world, false));
+    let around = ring(&world, outer, inner);
+    assert_eq!(around.len(), 4, "the two circles of each half");
+    let (a, b) = (world.face(outer), world.face(inner));
+    let count = |first: First| {
+        let (answer, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            coincidence_by(a, b, &around, [None, None], first)
+        });
+        (answer, record.expect("recorded").counters.get(Counter::Projections))
+    };
+    let (by_ring, at_ring) = count(First::Ring);
+    let (by_samples, over_samples) = count(First::Samples);
+    assert_eq!((by_ring, by_samples), (None, None));
+    assert!(
+        at_ring <= 4 * around.len() as u64,
+        "{at_ring} projections for {} branches",
+        around.len()
+    );
+    assert!(
+        over_samples > 10 * at_ring,
+        "{over_samples} projections over the samples, {at_ring} at the ring"
+    );
+}
+
+#[test]
+fn the_ring_and_the_samples_come_to_the_same_answer_in_either_order() {
+    // The special case of the ring before the samples, tested against the samples before the ring, on faces of every
+    // kind of ring: stacked boxes, a small face on a large one, a thin lens, the cap of a hemisphere, a thin ring, a
+    // disk cut out of its face, the halves of a tube.
+    let mut world = World::new();
+    let mut cases: Vec<(FaceId, FaceId, Option<Orientation>)> = Vec::new();
+    let a = unit(&mut world);
+    let b = cuboid(&mut world, 2, Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 1.0, 2.0));
+    let c = cuboid(&mut world, 3, Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
+    let (top_a, bottom_b, top_c, side_b) = (
+        box_face(&world, a, 1),
+        box_face(&world, b, 0),
+        box_face(&world, c, 1),
+        box_face(&world, b, 4),
+    );
+    cases.push((top_a, bottom_b, Some(Orientation::Opposite)));
+    cases.push((top_a, top_c, Some(Orientation::Same)));
+    cases.push((top_a, side_b, None));
+    let large = cuboid(&mut world, 4, Vec3::ZERO, Vec3::new(100.0, 100.0, 1.0));
+    let small = cuboid(&mut world, 5, Vec3::new(37.3, 61.7, 1.0), Vec3::new(37.4, 61.8, 1.5));
+    let (large_top, small_bottom) = (box_face(&world, large, 1), box_face(&world, small, 0));
+    cases.push((large_top, small_bottom, Some(Orientation::Opposite)));
+    cases.push((small_bottom, large_top, Some(Orientation::Opposite)));
+    let (up, cavity) = (
+        hemisphere(&mut world, true, Facing::Outward),
+        hemisphere(&mut world, true, Facing::Inward),
+    );
+    let down = hemisphere(&mut world, false, Facing::Outward);
+    cases.push((up, cavity, Some(Orientation::Opposite)));
+    cases.push((up, down, None));
+    let (outer, inner) = (tube_half(&mut world, true), tube_half(&mut world, false));
+    cases.push((outer, inner, None));
+    let (left, right) = (
+        cylinder_from(&mut world, Vec3::new(0.0, 50.0, 0.0), 10.0),
+        cylinder_from(&mut world, Vec3::new(19.5, 50.0, 0.0), 10.0),
+    );
+    let tops: Vec<FaceId> = [left, right]
+        .iter()
+        .map(|&body| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| matches!(f.surface(), Surface::Plane(_)) && f.point(f.inner_point()).z == 2.0)
+                .expect("the top of a cylinder")
+                .id()
+        })
+        .collect();
+    cases.push((tops[0], tops[1], Some(Orientation::Same)));
+    let block = cuboid(&mut world, 6, Vec3::new(0.0, 200.0, 0.0), Vec3::new(10.0, 210.0, 1.0));
+    let (plate, disk) = holed_at(&mut world, block, Vec3::new(5.0, 205.0, 1.0), 2.0);
+    cases.push((plate, disk, None));
+    for (a, b, expected) in cases {
+        let around = ring(&world, a, b);
+        for first in [First::Samples, First::Ring] {
+            assert_eq!(
+                coincidence_by(world.face(a), world.face(b), &around, [None, None], first),
+                expected,
+                "{a:?} on {b:?}, {first:?} first"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_points_next_to_a_ring_are_decisive_where_every_way_meets_the_ring_or_leaves_its_box() {
+    let mut world = World::new();
+    let plate = cuboid(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+    let block = cuboid(&mut world, 2, Vec3::new(2.0, 2.0, 1.0), Vec3::new(4.0, 5.0, 3.0));
+    let (top, bottom) = (box_face(&world, plate, 1), box_face(&world, block, 0));
+    let around = ring(&world, top, bottom);
+    assert_eq!(around.len(), 4, "the four rim edges of the block on the plate");
+    let (a, b) = (world.face(top), world.face(bottom));
+    let tol = tolerance(a, b);
+    let on_a: RingCurve = |branch| &branch.pcurve_a;
+    let ring_box = around.iter().fold(Box2::empty(), |all, branch| {
+        all.union(&branch.pcurve_a.bounding_box(branch.t0, branch.t1))
+    });
+    // On a plane the ways into the block meet its rim again, the ways out of it leave the box: decisive, and the
+    // points are common points of the faces, which lie on each other there.
+    let side = Side::new(a, None, (on_a, ring_box), tol);
+    let beside: Vec<_> = around
+        .iter()
+        .map(|branch| beside_branch(&side, &around, branch))
+        .collect();
+    assert!(beside.iter().all(|b| b.decisive));
+    assert_eq!(
+        beside.iter().map(|b| b.points.len()).sum::<usize>(),
+        4,
+        "the way into the block from each rim edge"
+    );
+    let footprint = Box3::new(Vec3::new(2.0, 2.0, 1.0), Vec3::new(4.0, 5.0, 1.0)).expanded(LINEAR_RESOLUTION);
+    assert!(
+        beside
+            .iter()
+            .flat_map(|b| &b.points)
+            .all(|&p| footprint.contains(a.point(p)) && classify(a, p) == Containment::Inside)
+    );
+    // Where the region reaches a pole beyond the ring nothing is decided by the ways: they lead to the pole.
+    let (up, cavity) = (
+        hemisphere(&mut world, true, Facing::Outward),
+        hemisphere(&mut world, true, Facing::Inward),
+    );
+    let around = ring(&world, up, cavity);
+    let (a, b) = (world.face(up), world.face(cavity));
+    let equator = around[0].pcurve_a.bounding_box(around[0].t0, around[0].t1);
+    let side = Side::new(a, None, (on_a, equator), tolerance(a, b));
+    assert!(
+        around
+            .iter()
+            .all(|branch| !beside_branch(&side, &around, branch).decisive)
+    );
+}
+
 #[test]
 fn a_thin_ring_between_the_samples_is_found_next_to_the_ring() {
     // A cylinder of radius 4.05 standing on a box whose top has a hole of radius 4 under it: the bottom of the
@@ -1659,9 +1855,12 @@ fn the_first_crossing_with_curves_is_found_across_a_period() {
     let start = PCurve::Line2(Line2::new(Vec2::new(0.2, 0.0), Vec2::new(0.0, 1.0)));
     let curves = [(&start, 0.0, 2.0), (&across, 0.0, 2.0)];
     let first = first_crossing(surface, Vec2::new(0.2, 1.0), Vec2::X, 1.0, curves.into_iter());
-    assert!(first.is_some_and(|t| (t - 0.3).abs() < 1e-12), "{first:?}");
+    assert!(
+        matches!(first, Way::Crossing(t) if (t - 0.3).abs() < 1e-12),
+        "{first:?}"
+    );
     let none = first_crossing(surface, Vec2::new(0.2, 1.0), -Vec2::X, 0.1, curves.into_iter());
-    assert_eq!(none, None, "nothing within reach the other way");
+    assert_eq!(none, Way::Free, "nothing within reach the other way");
 }
 
 /// A sheet of one planar face in z = 0 whose loops are the polygons `loops` (corners in (x, y), the outer one

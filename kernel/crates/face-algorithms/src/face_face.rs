@@ -21,7 +21,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, Facing};
 use pm_trace::{Counter, Module, Span, Trace};
 
-use crate::classify::{classify, classify_in, first_crossing};
+use crate::classify::{Way, classify, classify_in, first_crossing};
 use crate::lanes::LaneIndex;
 use crate::{Containment, FaceAlgorithmsFaceRef, FaceExtent, FaceIntersection, FacePiece};
 
@@ -276,22 +276,57 @@ fn piece_class(
     })
 }
 
-/// See [`crate::FaceAlgorithmsFaceRef::coincidence`]. Measured from the smaller face (by the diagonal of the box of its
-/// surface over its range) over the points inside it whose projection lies inside the other ([`lying_on`]); if its
-/// samples find no such point, from the other the same way. The distance of two surfaces lying on each other is the
-/// same both ways, and classifying the samples in a face with many loops (a plate with thousands of holes) costs as
-/// many lanes each. If the samples of neither face find a common point, the points next to the ring decide
-/// ([`beside_ring`]), first on the smaller face, then on the other.
+/// See [`crate::FaceAlgorithmsFaceRef::coincidence`]. Two stages, each from the smaller face (by the diagonal of the
+/// box of its surface over its range), then from the other: the samples, and the ring.
 ///
-/// The samples cover the box of the ring on the face they are taken on, not the range of the face: the common region
-/// lies inside its boundary, the ring, so no sample outside that box can be a common point. A common region thinner
-/// than the spacing of the samples has no sample in it; the points next to the ring find it at any width, after the
-/// samples.
+/// The samples: the points of a grid over the box of the ring that lie inside the face and whose projection lies
+/// inside the other ([`lying_on`]). The distance of two surfaces lying on each other is the same both ways, and
+/// classifying the samples in a face with many loops (a plate with thousands of holes) costs as many lanes each. The
+/// samples cover the box of the ring on the face they are taken on, not the range of the face: the common region lies
+/// inside its boundary, the ring, so no sample outside that box can be a common point.
+///
+/// The ring: the points next to it ([`beside_branch`]) each projected onto the other face ([`lying_on_at`]). A common
+/// region thinner than the spacing of the samples has no sample in it, but a point next to the ring at any width. And
+/// a point of the common region lies next to a branch that bounds it, so where the ways from every branch meet the
+/// ring again or leave its box ([`Beside::decisive`]) and none of the points next to the ring is a common point, the
+/// faces have no common region, whatever the samples would find.
+///
+/// A sample costs a projection onto the other surface. Between two analytic surfaces it is in closed form and the
+/// samples come first ([`First::Samples`]): the first of them that lies in both faces ends the search. For any other
+/// surface a projection is a search and the grid has a sample per span area of the surfaces over the box of the ring,
+/// so the ring comes first ([`First::Ring`]) and the samples follow only where a common point next to it asks them to
+/// verify that all of the region lies on the other face within the tolerance. A point farther than the tolerance from
+/// the other surface, in either stage, is a point where the faces lie apart.
 pub(crate) fn coincidence(
     a: FaceRef<'_>,
     b: FaceRef<'_>,
     ring: &[IntersectionBranch],
     indices: [Option<&LaneIndex>; 2],
+) -> Option<Orientation> {
+    let first = if a.surface().is_analytic() && b.surface().is_analytic() {
+        First::Samples
+    } else {
+        First::Ring
+    };
+    coincidence_by(a, b, ring, indices, first)
+}
+
+/// The stage of [`coincidence`] that comes first. Both orders give the same answer; they differ in what they cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum First {
+    /// The samples, then the ring where they find no common point.
+    Samples,
+    /// The ring, then the samples where it finds a common point or cannot decide.
+    Ring,
+}
+
+/// [`coincidence`] with the stage that comes `first`.
+pub(crate) fn coincidence_by(
+    a: FaceRef<'_>,
+    b: FaceRef<'_>,
+    ring: &[IntersectionBranch],
+    indices: [Option<&LaneIndex>; 2],
+    first: First,
 ) -> Option<Orientation> {
     Trace::span(Span::FaceCoincidence, Module::FaceAlgorithms, || {
         assert!(
@@ -305,53 +340,134 @@ pub(crate) fn coincidence(
             })
         };
         let (on_a, on_b): (RingCurve, RingCurve) = (|branch| &branch.pcurve_a, |branch| &branch.pcurve_b);
-        let (ring_a, ring_b) = (
-            region_box(a, indices[0], ring_box(on_a), tol),
-            region_box(b, indices[1], ring_box(on_b), tol),
+        let (side_a, side_b) = (
+            Side::new(a, indices[0], (on_a, ring_box(on_a)), tol),
+            Side::new(b, indices[1], (on_b, ring_box(on_b)), tol),
         );
-        if encloses_nothing(a.surface(), ring_a, tol) || encloses_nothing(b.surface(), ring_b, tol) {
+        if encloses_nothing(a.surface(), side_a.region, tol) || encloses_nothing(b.surface(), side_b.region, tol) {
             return None;
         }
-        let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
+        let size = |s: &Side<'_>| s.face.surface().bounding_box(uv_box(s.face, s.index)).diagonal();
         let smaller_b = compare_exact(
-            size(b, indices[1]),
-            size(a, indices[0]),
+            size(&side_b),
+            size(&side_a),
             "diagonals of boxes, the smaller of which is tried first; both are tried, so a tie changes nothing",
         ) == Ordering::Less;
-        let (small, large) = if smaller_b {
-            ((b, indices[1], ring_b, on_b), (a, indices[0], ring_a, on_a))
-        } else {
-            ((a, indices[0], ring_a, on_a), (b, indices[1], ring_b, on_b))
-        };
-        let orientation = |from: FaceRef<'_>, onto: FaceRef<'_>, p: Vec2, q: Vec2| match compare_exact(
-            from.normal(p).dot(onto.normal(q)),
+        let (small, large) = if smaller_b { (side_b, side_a) } else { (side_a, side_b) };
+        let orientation = |from: &Side<'_>, onto: &Side<'_>, p: Vec2, q: Vec2| match compare_exact(
+            from.face.normal(p).dot(onto.face.normal(q)),
             0.0,
             "the dot product of the normals of faces lying on each other, which are parallel: ±1, far from zero",
         ) {
             Ordering::Greater => Orientation::Same,
             Ordering::Less | Ordering::Equal => Orientation::Opposite,
         };
-        for (from, onto) in [(small, large), (large, small)] {
-            match lying_on((from.0, from.1, from.2), (onto.0, onto.1), tol) {
-                Lying::Apart => return None,
-                Lying::On(p, q) => return Some(orientation(from.0, onto.0, p, q)),
-                Lying::NoCommonPoint => {}
+        // At the ring: branch by branch, the points next to it, from the smaller face, then from the other.
+        let by_ring = || {
+            for (from, onto) in [(&small, &large), (&large, &small)] {
+                let mut decisive = !from.to_pole;
+                for branch in ring {
+                    let beside = beside_branch(from, ring, branch);
+                    decisive &= beside.decisive;
+                    match lying_on_at((from.face, from.index, &beside.points), (onto.face, onto.index), tol) {
+                        Lying::Apart => return Stage::Apart,
+                        Lying::On(p, q) => return Stage::On(orientation(from, onto, p, q)),
+                        Lying::NoCommonPoint => {}
+                    }
+                }
+                if decisive {
+                    return Stage::Nothing { decisive };
+                }
+            }
+            Stage::Nothing { decisive: false }
+        };
+        // Over the samples: from the smaller face, then from the other.
+        let by_samples = || {
+            for (from, onto) in [(&small, &large), (&large, &small)] {
+                match lying_on((from.face, from.index, from.region), (onto.face, onto.index), tol) {
+                    Lying::Apart => return Stage::Apart,
+                    Lying::On(p, q) => return Stage::On(orientation(from, onto, p, q)),
+                    Lying::NoCommonPoint => {}
+                }
+            }
+            Stage::Nothing { decisive: false }
+        };
+        if first == First::Samples {
+            match by_samples() {
+                Stage::Apart => None,
+                Stage::On(orientation) => Some(orientation),
+                Stage::Nothing { .. } => match by_ring() {
+                    Stage::On(orientation) => Some(orientation),
+                    Stage::Apart | Stage::Nothing { .. } => None,
+                },
+            }
+        } else {
+            match by_ring() {
+                Stage::Apart | Stage::Nothing { decisive: true } => None,
+                Stage::On(at_ring) => match by_samples() {
+                    Stage::Apart => None,
+                    Stage::On(orientation) => Some(orientation),
+                    Stage::Nothing { .. } => Some(at_ring),
+                },
+                Stage::Nothing { decisive: false } => match by_samples() {
+                    Stage::On(orientation) => Some(orientation),
+                    Stage::Apart | Stage::Nothing { .. } => None,
+                },
             }
         }
-        for (from, onto) in [(small, large), (large, small)] {
-            let points = beside_ring(from.0, ring, from.3, from.2.diagonal());
-            match lying_on_at((from.0, from.1, &points), (onto.0, onto.1), tol) {
-                Lying::Apart => return None,
-                Lying::On(p, q) => return Some(orientation(from.0, onto.0, p, q)),
-                Lying::NoCommonPoint => {}
-            }
-        }
-        None
     })
 }
 
+/// How far a stage of [`coincidence`] got.
+enum Stage {
+    /// A common point of the faces farther than the tolerance from the other surface: the faces lie apart.
+    Apart,
+    /// A common point within the tolerance, with the orientation of the faces there.
+    On(Orientation),
+    /// No common point. `decisive`: the stage looked at every place a common region can begin ([`Beside::decisive`]),
+    /// so there is none.
+    Nothing { decisive: bool },
+}
+
+/// One of the two faces of a [`coincidence`], with what the questions on its parameter plane need.
+///
+/// Invariant: `region` is the box of [`region_box`] over the box of the curves of the ring along `curve`, `to_pole`
+/// whether it reaches beyond that box. Established by [`coincidence`].
+#[derive(Clone, Copy)]
+pub(crate) struct Side<'a> {
+    face: FaceRef<'a>,
+    /// The index over the lanes of `face`, if one was built.
+    index: Option<&'a LaneIndex>,
+    /// The box in the parameter plane of `face` that holds the common region.
+    region: Box2,
+    /// Whether `region` reaches a pole of the surface beyond the ring ([`region_box`]).
+    to_pole: bool,
+    /// The curves of the branches of the ring on `face`.
+    curve: RingCurve,
+}
+
+impl<'a> Side<'a> {
+    /// The side of `face` for a ring whose branches have the curves `curve` on it, with the box `ring` over their
+    /// ranges, and the tolerance `tol` of the pair ([`region_box`]).
+    pub(crate) fn new(
+        face: FaceRef<'a>,
+        index: Option<&'a LaneIndex>,
+        (curve, ring): (RingCurve, Box2),
+        tol: f64,
+    ) -> Side<'a> {
+        let (region, to_pole) = region_box(face, index, ring, tol);
+        Side {
+            face,
+            index,
+            region,
+            to_pole,
+            curve,
+        }
+    }
+}
+
 /// The curve of a branch of a ring on one of the two faces (`pcurve_a` or `pcurve_b`).
-type RingCurve = fn(&IntersectionBranch) -> &PCurve;
+pub(crate) type RingCurve = fn(&IntersectionBranch) -> &PCurve;
 
 /// The box in the parameter plane of `face` that holds the common region of two faces whose ring has the box `ring`
 /// there: the box of the ring, and where the ring goes around a whole period of the surface, also across the ring to
@@ -374,12 +490,13 @@ type RingCurve = fn(&IntersectionBranch) -> &PCurve;
 ///   point), in model units.
 ///
 /// # Returns
-/// `ring`, grown in the direction across a period it spans to the sides of the range of `face` that are poles.
+/// `ring`, grown in the direction across a period it spans to the sides of the range of `face` that are poles, and
+/// whether it was grown.
 ///
 /// # Cost
 /// O(1) for a ring that spans no period; otherwise the range of the face (from `index` without cost) and two
 /// evaluations of the surface per side.
-fn region_box(face: FaceRef<'_>, index: Option<&LaneIndex>, ring: Box2, tol: f64) -> Box2 {
+fn region_box(face: FaceRef<'_>, index: Option<&LaneIndex>, ring: Box2, tol: f64) -> (Box2, bool) {
     let surface = face.surface();
     let (pu, pv) = surface.periods();
     let spans = |width: f64, period: Option<f64>| {
@@ -390,14 +507,16 @@ fn region_box(face: FaceRef<'_>, index: Option<&LaneIndex>, ring: Box2, tol: f64
     };
     let (around_u, around_v) = (spans(ring.max.x - ring.min.x, pu), spans(ring.max.y - ring.min.y, pv));
     if !around_u && !around_v {
-        return ring;
+        return (ring, false);
     }
     let range = uv_box(face, index);
     let mut region = ring;
+    let mut to_pole = false;
     if around_u {
         for v in [range.min.y, range.max.y] {
             if surface.is_pole(Vec2::new(ring.min.x, v), tol) {
                 region = region.union(&Box2::new(Vec2::new(ring.min.x, v), Vec2::new(ring.max.x, v)));
+                to_pole = true;
             }
         }
     }
@@ -405,17 +524,34 @@ fn region_box(face: FaceRef<'_>, index: Option<&LaneIndex>, ring: Box2, tol: f64
         for u in [range.min.x, range.max.x] {
             if surface.is_pole(Vec2::new(u, ring.min.y), tol) {
                 region = region.union(&Box2::new(Vec2::new(u, ring.min.y), Vec2::new(u, ring.max.y)));
+                to_pole = true;
             }
         }
     }
-    region
+    (region, to_pole)
 }
 
-/// Points next to the ring of two faces in the parameter plane of `face`, whose curves of the branches are `curve`:
-/// from the middle of every branch, to either side along the normal of its curve in the parameter plane, the middle
-/// of the way to the next crossing with a branch within `reach` (the diagonal of the box of the ring there, which
-/// every crossing lies in). Ascending by branch, the left side first; a branch without a tangent at its middle, a
-/// way without a crossing and a way along a branch give none.
+/// The points next to one branch of the ring of two faces in the parameter plane of a [`Side`]
+/// ([`beside_branch`]).
+///
+/// Invariant: `points` are the middles of the ways of [`beside_branch`] that meet the ring; `decisive` as there.
+/// Established by [`beside_branch`].
+pub(crate) struct Beside {
+    pub(crate) points: Vec<Vec2>,
+    /// True if the branch leaves no way to a common region unasked: both its ways either meet the ring or leave the
+    /// box of the region without meeting it (never run along it, never fail), and the box of the region reaches no
+    /// pole beyond the ring. A common region is bounded by the ring on every side but a pole, so a way into it meets
+    /// the ring before it leaves the box; a way that leaves the box leads into no region, and the way into a region
+    /// has its middle inside it. So where every branch of the ring is decisive and none of the points next to it is a
+    /// common point, the faces have no common region.
+    pub(crate) decisive: bool,
+}
+
+/// The points next to the branch `branch` of the ring of two faces in the parameter plane of `side`, whose curves of
+/// the branches of `ring` are `side.curve`: from the middle of the branch, to either side along the normal of its
+/// curve in the parameter plane, the middle of the way to the next crossing with a branch of the ring within `reach`
+/// (the diagonal of the box of the region there, which every crossing lies in). The left side first; a branch without
+/// a tangent at its middle, a way without a crossing and a way along a branch give none.
 ///
 /// The common region lies inside the ring, its boundary: a way from the ring into it runs inside it up to the next
 /// crossing with the ring, so its middle lies inside, as far from the boundary as the region allows along that way,
@@ -423,23 +559,29 @@ fn region_box(face: FaceRef<'_>, index: Option<&LaneIndex>, ring: Box2, tol: f64
 /// as a constant.
 ///
 /// # Cost
-/// Per branch two lines against every branch whose box meets them (see [`first_crossing`]).
-fn beside_ring(face: FaceRef<'_>, ring: &[IntersectionBranch], curve: RingCurve, reach: f64) -> Vec<Vec2> {
-    let mut points = Vec::with_capacity(2 * ring.len());
-    for branch in ring {
-        let middle = (branch.t0 + branch.t1) / 2.0;
-        let start = curve(branch).eval(middle);
-        let Some(tangent) = curve(branch).derivative(middle).normalized() else {
-            continue;
-        };
-        for side in [tangent.perpendicular(), -tangent.perpendicular()] {
-            let curves = ring.iter().map(|b| (curve(b), b.t0, b.t1));
-            if let Some(next) = first_crossing(face.surface(), start, side, reach, curves) {
-                points.push(start + side * (next / 2.0));
-            }
+/// Two lines against every branch whose box meets them (see [`first_crossing`]).
+pub(crate) fn beside_branch(side: &Side<'_>, ring: &[IntersectionBranch], branch: &IntersectionBranch) -> Beside {
+    let curve = side.curve;
+    let middle = (branch.t0 + branch.t1) / 2.0;
+    let start = curve(branch).eval(middle);
+    let mut beside = Beside {
+        points: Vec::with_capacity(2),
+        decisive: !side.to_pole,
+    };
+    let Some(tangent) = curve(branch).derivative(middle).normalized() else {
+        beside.decisive = false;
+        return beside;
+    };
+    let reach = side.region.diagonal();
+    for direction in [tangent.perpendicular(), -tangent.perpendicular()] {
+        let curves = ring.iter().map(|b| (curve(b), b.t0, b.t1));
+        match first_crossing(side.face.surface(), start, direction, reach, curves) {
+            Way::Crossing(next) => beside.points.push(start + direction * (next / 2.0)),
+            Way::Free => {}
+            Way::Undecided => beside.decisive = false,
         }
     }
-    points
+    beside
 }
 
 /// True if the box of a ring on a face whose surface is `surface` is a line of constant parameter within `tol`: its

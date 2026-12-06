@@ -474,11 +474,22 @@ fn segment_meets(segment: &PCurve, length: f64, other: &PreparedPCurve, tol: f64
     x.overlaps.is_empty().then_some(x.points)
 }
 
-/// The distance of the first meeting farther than [`UV_CROSSING_TOL`] from `start` of the segment from `start` along
-/// the unit `direction` over `length` with the curves `curves` (each with its range), each shifted by the multiples
-/// of the periods of `surface` at which its box can reach the segment; empty if the segment meets none of them, runs
-/// along one or an intersection fails. The curves need not form loops nor be aligned, e.g. the boundary of the
-/// common region of two faces, made of pieces of the edges of both.
+/// How the segment of a [`first_crossing`] meets the curves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Way {
+    /// The first meeting farther than [`UV_CROSSING_TOL`] from the start, at this distance along the segment.
+    Crossing(f64),
+    /// No meeting: the segment leaves the box of the curves without meeting one.
+    Free,
+    /// Nothing can be told: the segment runs along a curve, or an intersection fails.
+    Undecided,
+}
+
+/// How the segment from `start` along the unit `direction` over `length` meets the curves `curves` (each with its
+/// range), each shifted by the multiples of the periods of `surface` at which its box can reach the segment: at the
+/// first meeting farther than [`UV_CROSSING_TOL`] from `start` ([`Way::Crossing`]), not at all ([`Way::Free`]), or
+/// undecided where it runs along a curve or an intersection fails. The curves need not form loops nor be aligned, e.g.
+/// the boundary of the common region of two faces, made of pieces of the edges of both.
 ///
 /// # Cost
 /// An intersection per curve and shift whose box meets the segment; the shifted copies of the curves.
@@ -488,7 +499,7 @@ pub(crate) fn first_crossing<'c>(
     direction: Vec2,
     length: f64,
     curves: impl Iterator<Item = (&'c PCurve, f64, f64)>,
-) -> Option<f64> {
+) -> Way {
     let segment = PCurve::Line2(Line2::new(start, direction));
     let reach = Box2::from_points([start, start + direction * length]).expanded(UV_CROSSING_TOL);
     let mut first: Option<f64> = None;
@@ -499,7 +510,10 @@ pub(crate) fn first_crossing<'c>(
                 continue;
             }
             let shifted = PreparedPCurve::new(shifted, t0, t1);
-            for p in segment_meets(&segment, length, &shifted, UV_CROSSING_TOL)? {
+            let Some(meetings) = segment_meets(&segment, length, &shifted, UV_CROSSING_TOL) else {
+                return Way::Undecided;
+            };
+            for p in meetings {
                 if at_path_start(p.t, UV_CROSSING_TOL) {
                     continue;
                 }
@@ -516,7 +530,7 @@ pub(crate) fn first_crossing<'c>(
             }
         }
     }
-    first
+    first.map_or(Way::Free, Way::Crossing)
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::lies_beside`]: the rectangle `uv` grown by the parameter length that covers
