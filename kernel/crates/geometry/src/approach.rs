@@ -19,7 +19,8 @@
 //!    the pair falls away.
 //! 3. Where the clip took off at least [`CLIP_PROGRESS`] of the interval, the cut pair is tested again; otherwise the
 //!    larger of both pieces (by the diagonal of the box of its points) is split, the curve piece in halves, the patch
-//!    piece in quarters, each part paired with the other piece.
+//!    piece in halves across the direction in which its net reaches farther ([`Patch::halves`]), each part paired
+//!    with the other piece.
 //! 4. Where both pieces are no larger than the size asked, the pair is a place ([`Approach`]): the curve comes within
 //!    the reach of the patch somewhere over it, and nowhere outside the places.
 //!
@@ -418,12 +419,12 @@ impl Patch {
                 });
                 made += 2;
             } else {
-                for quarter in patch.region().quarters().into_iter().rev() {
-                    let cut = pieces.cut(k, quarter);
+                for half in patch.halves().into_iter().rev() {
+                    let cut = pieces.cut(k, half);
                     pairs.push(Pair { segment, patch: cut });
                 }
                 pieces.release(k);
-                made += 4;
+                made += 2;
             }
         }
         found.sort_by(|x, y| {
@@ -626,6 +627,75 @@ mod tests {
             assert!(!alone.is_empty());
             assert_eq!(square().approaches_in(segment, reach, size, &mut buffers), alone);
         }
+    }
+
+    /// The square [0, 1]² of the plane z = 0 as a patch of degree (1, 1) whose parameters (x, y) run over the region
+    /// [0, 1] × [0, `width`], while the points lie on the segment y = 0: a ribbon, long in u and no wide in v.
+    fn ribbon(width: f64) -> Patch {
+        let mut p = square();
+        p.region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, width));
+        for k in 0..4 {
+            p.points[k].y *= width;
+        }
+        p
+    }
+
+    #[test]
+    fn a_patch_is_halved_across_the_direction_in_which_its_net_reaches_farther() {
+        let u_half = |r: &Box2| (r.min.x, r.max.x);
+        // A square is halved in u on the tie, and its halves share the cut and together are the region.
+        let [low, high] = square().halves();
+        assert_eq!(low, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(0.5, 1.0)));
+        assert_eq!(high, Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.0, 1.0)));
+        // A net that reaches farther in v is halved in v, however its region is shaped.
+        let mut tall = square();
+        for k in 0..4 {
+            tall.points[k] = Vec3::new(tall.points[k].x * 0.1, tall.points[k].y * 3.0, 0.0);
+        }
+        let [low, high] = tall.halves();
+        assert_eq!(u_half(&low), (0.0, 1.0));
+        assert_eq!((low.max.y, high.min.y), (0.5, 0.5));
+        // A ribbon, whatever its width in the parameter plane, is halved along its length.
+        for width in [1.0, 1e-3, 1e-8] {
+            let [low, high] = ribbon(width).halves();
+            assert_eq!((low.max.x, high.min.x), (0.5, 0.5), "width {width}");
+            assert_eq!((low.max.y, high.max.y), (width, width), "width {width}");
+        }
+        // The halves of a rational patch are those of its projected points.
+        let mut rational = ribbon(1e-3);
+        rational.rational = true;
+        for k in 0..4 {
+            rational.weights[k] = 2.0;
+            rational.points[k] = rational.points[k] * 2.0;
+        }
+        assert_eq!(rational.halves(), ribbon(1e-3).halves());
+    }
+
+    #[test]
+    fn a_curve_along_a_ribbon_has_places_in_proportion_to_its_length_over_their_size() {
+        // The segment along the whole length of a ribbon whose width is a hundred millionth of its length lies within
+        // the reach of it everywhere. Quartered, the ribbon would be cut across its width as often as along its length
+        // and each place found 2^levels times; halved across its length, a place is found once, and the places of
+        // the size asked tile the segment.
+        let line = Segment::polynomial(0.0, 1.0, &[Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)]);
+        let size = 1e-2;
+        let places = ribbon(1e-8).approaches(&line, 1e-6, size);
+        let r = runs(&places);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!(r[0].0 <= 0.0 && r[0].1 >= 1.0, "{r:?}");
+        // Halving gives 2^k tiles, the least power of two at which a tile is no longer than the size asked; each tile
+        // of the curve meets its own tile of the patch and, within the reach, those beside it: three places.
+        let tiles = (1.0 / size) as usize;
+        let tiles = tiles.next_power_of_two();
+        assert!(
+            places.len() <= 3 * tiles,
+            "{} places for {tiles} tiles of the size asked",
+            places.len()
+        );
+        // The general case: the same line against a square of the same length, which both cuts the patch in the two
+        // directions as it needs, has the same range of t covered.
+        let square_places = square().approaches(&line, 1e-6, size);
+        assert_eq!(runs(&square_places), r);
     }
 
     #[test]
