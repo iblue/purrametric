@@ -590,6 +590,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         }
     };
     let mut cuts: Vec<SewCut> = Vec::new();
+    // The boxes of the faces and edges in space, each taken when first asked and once for all pieces: the cuts of the
+    // pieces only read the world.
+    let mut face_boxes: BTreeMap<FaceId, Box3> = BTreeMap::new();
+    let mut edge_boxes: BTreeMap<EdgeId, Box3> = BTreeMap::new();
     for (i, piece) in traced.pieces.iter().enumerate() {
         // The band of the piece (with its margin), as the architecture asks and as for the cuts between pieces:
         // beyond its contact curves the tube of the ball is no part of the sheet, and its cuts there go anyway, after
@@ -655,7 +659,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 if blended.contains(&e.id())
                     || !seen.insert(e.id())
                     || e.lanes().any(|o| on_supports[i].binary_search(&o.face().id()).is_ok())
-                    || !e.space_box().intersects(&own)
+                    || !edge_boxes
+                        .entry(e.id())
+                        .or_insert_with(|| e.space_box())
+                        .intersects(&own)
                 {
                     continue;
                 }
@@ -708,7 +715,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             } else {
                 own.expanded(2.0 * MAX_LOCAL_TOL)
             };
-            if !face.space_box().intersects(&near) {
+            let face_box = *face_boxes.entry(f).or_insert_with(|| face.space_box());
+            if !face_box.intersects(&near) {
                 continue;
             }
             let tol = face.largest_edge_tolerance();
@@ -812,7 +820,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 let search = SearchRegion {
                     uv_a: traced_in,
                     uv_b: face_region,
-                    space: space.union(&face.space_box().expanded(reach)),
+                    space: space.union(&face_box.expanded(reach)),
                 };
                 // The face lies on the surface of no support of the piece, or meets itself where the piece reaches
                 // it, and continues no support across a joint, the faces the piece touches by its construction; it
@@ -2062,7 +2070,7 @@ fn at_other_places(
     let mut out = BTreeSet::new();
     for &f in on_supports.iter().filter(|&&f| is_on_a_support(world, supports, f)) {
         for e in world.face(f).edges() {
-            if blended.contains(&e.id()) || !e.space_box().intersects(space) || !e.lies_at_two_places() {
+            if blended.contains(&e.id()) || !e.lies_at_two_places() || !e.space_box().intersects(space) {
                 continue;
             }
             let faces: Vec<FaceId> = e.faces().map(|g| g.id()).collect();
