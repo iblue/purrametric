@@ -1,6 +1,6 @@
 # Knit: joins by identity, and what is checked beside them
 
-Status: signed off and built (2026-11-28). Measured after: Knit in 214933 builds the solid in 0.3 s (was a failure after 4.7 s); with a Knit added to 214707, about 1 s. What remains is the boundary check itself, mostly two edges at the corners of the join against the fill (about 0.2 s each).
+Status: signed off and built (2026-11-28); the extension to copies within the tolerance (below) is signed off and built (2026-12-06). Measured after: Knit in 214933 builds the solid in 0.3 s (was a failure after 4.7 s); with a Knit added to 214707, about 1 s. What remains is the boundary check itself, mostly two edges at the corners of the join against the fill (about 0.2 s each).
 
 ## Goal
 
@@ -8,7 +8,7 @@ Knitting sheets whose boundary edges are copies of each other costs nothing wort
 
 ## Principle
 
-**What a join makes neighbours is not intersected along the join.** Two boundary edges of different sheets that are the same edge (the same curve by value, the same range, their ends within the sum of the vertices' tolerances, start with start) are joined by identity: the pair of counterparts is known without a section being computed. Two faces that a join makes neighbours, leaving it on different sides (their directions into the faces at the middle of the join not the same within the tolerance over the size of the faces), meet along it by the topology. Near the join they lie within the tolerance of each other over a band as wide as the join is close to tangent (tol / sin θ). Over that band an intersection decides nothing, because any two points of it lie on both surfaces within the tolerance. So neighbours are checked by their boundaries: each edge of one against the other face, and each vertex against it, as for every pair. Faces that are not neighbours are intersected with each other as now.
+**What a join makes neighbours is not intersected along the join.** Two boundary edges of different sheets that are the same edge (the same curve by value, or as a map within the tolerance, see below; the same range, their ends within the sum of the vertices' tolerances, start with start) are joined by identity: the pair of counterparts is known without a section being computed. Two faces that a join makes neighbours, leaving it on different sides (their directions into the faces at the middle of the join not the same within the tolerance over the size of the faces), meet along it by the topology. Near the join they lie within the tolerance of each other over a band as wide as the join is close to tangent (tol / sin θ). Over that band an intersection decides nothing, because any two points of it lie on both surfaces within the tolerance. So neighbours are checked by their boundaries: each edge of one against the other face, and each vertex against it, as for every pair. Faces that are not neighbours are intersected with each other as now.
 
 The rule follows from what a crossing of two neighbours away from their join looks like: its curve leaves the faces through an edge of one of them (seen by the edge against the other face), or it is a ring inside both faces.
 
@@ -30,7 +30,7 @@ A ring along which two neighbouring faces cross inside both (a bump of one throu
 
 ## Cost
 
-Pairing the identical edges: one box tree over the boundary edges, O(e log e), and a comparison of curves by value per candidate pair. Every neighbour pair saves its face × face intersection: in 214933, 4.6 s of the 4.7 s.
+Pairing the identical edges: one box tree over the boundary edges, O(e log e), and a comparison of curves per candidate pair (O(1) by value for most kinds, O(poles) for two NURBS curves). Every neighbour pair saves its face × face intersection: in 214933, 4.6 s of the 4.7 s.
 
 ## Why not in the intersection
 
@@ -41,3 +41,18 @@ Letting any known branch explain such a candidate (tried) removes that failure, 
 ## Effect on the boolean
 
 The identity of copied edges is an answer of the table, so the boolean takes it too (a mirror or a pattern merged into its original, a body united with its copy). The curves of a section on the faces of the partner are then the partner's own lanes, exact, where a computed curve is a fit: on the loft of bug report 151941 a computed one lay 1e-9 beyond the rim of the loft's parameter range, the lane exactly on it. That changes the failure of its Fillet 4, in a touch within the tolerance that is not resolved yet, from Operation.Blend.Unclosed to Operation.Blend.ConsumesBody; why it ends there is not analysed.
+
+## Copies within the tolerance
+
+**A copy that went through a sketch is the same edge.** A sketch holds a curve in its plane: the Convert of an edge projects it along the normal, so the copy differs from the edge by the distance the edge lies beside that plane, and the sketch placed on a face of the body does not take that away. An edge that is an intersection curve of two faces lies beside the plane of one of them by the tolerance of its fit (6e-9 mm in bug report 2026-12-06-190312, the cut end of three fused tubes), so its copy is never equal by value. Taken as different, the edge of the body and the rim of the loft that starts from it were intersected with each other's faces, a curve lying along the rim of a face over its whole length, which the intersection of a curve with a surface does not resolve: `Operation.Boolean.IntersectionFailed.NotConverged`. The loft was unbuildable whatever its connectors were.
+
+**Rule: two curves are the same edge's curve where they are equal by value, or are the same map within the tolerance, as their definitions show it.** The tolerance is the sum of the tolerances of the two edges, like every comparison of two objects. The maps are shown to agree for two NURBS curves that are polynomial, of the same degree, periodicity and knots (to the parameter resolution) and whose control points, and for a periodic one its windings, lie within the tolerance of each other: the difference of the two maps is the curve whose control points are the differences, and the basis functions are not negative and sum to 1, so it is nowhere longer than the longest of them (twice over one period of a periodic curve, where a control point and its winding both count).
+
+| Pair of curves | Same edge's curve | Why |
+|---|---|---|
+| equal by value (any kind) | yes | as before |
+| two NURBS curves, same degree, periodicity and knots, polynomial, control points and windings within the tolerance | yes | the bound above |
+| two NURBS curves on other knots or of another degree (the same shape on a refined knot vector), or with weights | no | not decided; as before |
+| every other pair (lines, circles, ellipses, curves on surfaces) | no, unless equal by value | not decided; they are intersected in closed form, so a copy that is not equal costs time, not a failure |
+
+The comparison is `Curve::equals_within`, used by `EdgeRef::is_same_edge_as`. Measured on all part tests: the Mirror of bug reports 212632 and 224856 does 60 % fewer projections (6709 to 2407 and 11097 to 3121), the mirrored edges on the mirror plane being copies within the tolerance; the volume and area of every body are unchanged within 1e-9 of their values. Part test `bugs/a-loft-added-at-the-cut-end-of-tubes-whose-section-edges-copy-the-body-edges` holds the loft of the report.

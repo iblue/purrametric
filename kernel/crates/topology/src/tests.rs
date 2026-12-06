@@ -4166,6 +4166,29 @@ fn a_copy_of_an_edge_is_the_same_edge_and_a_changed_one_is_not() {
 }
 
 #[test]
+fn a_copy_of_a_nurbs_edge_within_the_tolerance_is_the_same_edge_and_one_beyond_it_is_not() {
+    let mut world = World::new();
+    // A cubic Bézier edge whose second control point is lifted by `nudge`.
+    let (start, end) = (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0));
+    let (from, to) = (world.add_vertex(start, None, None), world.add_vertex(end, None, None));
+    let mut edge = |nudge: f64, tol: Option<f64>| {
+        let points = vec![start, Vec3::new(1.0, 2.0 + nudge, 0.0), Vec3::new(2.0, 2.0, 0.0), end];
+        let curve = Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("regular")));
+        world.add_edge(curve, 0.0, 1.0, Some(from), Some(to), tol, None)
+    };
+    // The tolerance of two edges is the sum of theirs: 2 · LINEAR_RESOLUTION without local ones.
+    let original = edge(0.0, None);
+    let within = edge(1.5 * LINEAR_RESOLUTION, None);
+    let beyond = edge(2.5 * LINEAR_RESOLUTION, None);
+    // Looser edges accept what tighter ones do not.
+    let loose = edge(2.5 * LINEAR_RESOLUTION, Some(2.0 * LINEAR_RESOLUTION));
+    let e = |id: EdgeId| world.edge(id);
+    assert!(e(original).is_same_edge_as(e(within)) && e(within).is_same_edge_as(e(original)));
+    assert!(!e(original).is_same_edge_as(e(beyond)) && !e(beyond).is_same_edge_as(e(original)));
+    assert!(e(original).is_same_edge_as(e(loose)) && e(loose).is_same_edge_as(e(original)));
+}
+
+#[test]
 fn faces_glued_along_every_edge_have_the_genus_of_their_shell_and_cut_edges_open_it() {
     let mut world = World::new();
     let body = cube(&mut world, 1);

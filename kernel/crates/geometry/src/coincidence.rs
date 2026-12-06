@@ -5,6 +5,10 @@
 //! The answer is three-valued ([`Coincidence`]): where the definitions decide it, the same set of points or two; where
 //! they do not (no canonical form of the kind, or an answer that depends on the place it is asked), undecided, which a
 //! caller treats as it treated two different values before.
+//!
+//! Beside it, whether two curves are one map, the same point at every parameter, within a tolerance
+//! ([`Curve::equals_within`]): a copy of a curve that went through a sketch and back is no longer equal by value,
+//! because the sketch holds it in its plane.
 
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
@@ -18,6 +22,7 @@ use crate::eval::SurfaceEval;
 use crate::extrusion::ExtrusionSurface;
 use crate::knots::KnotVector;
 use crate::line::Line;
+use crate::nurbs::NurbsCurve;
 use crate::nurbs_surface::NurbsSurface;
 use crate::plane::Plane;
 use crate::sphere::Sphere;
@@ -208,6 +213,88 @@ impl Curve {
             }
         }
     }
+}
+
+impl Curve {
+    /// Whether `other` is this curve as a map, within `tol`: the same point at every parameter of the range the
+    /// curves are used over, as a copy of a curve is that has been through a sketch and back (the sketch holds the
+    /// curve in its plane, so a copy of a curve that lies within the tolerance beside the plane is that much beside
+    /// the original). Decided from the definitions, per pair of kinds:
+    /// - equal values: always.
+    /// - two NURBS curves: polynomial, of the same degree, periodicity and knots (to the parameter resolution), whose
+    ///   control points lie within `tol` of each other, and whose windings do. The difference of the two maps is the
+    ///   curve whose control points are the differences, and the basis functions are not negative and sum to 1, so
+    ///   the maps differ by at most `tol` (open) and by at most 2 `tol` over one period (periodic, where a control
+    ///   point and its winding both count). A curve with weights, other knots or another degree is not decided: two
+    ///   curves of one shape on other knots are not recognised.
+    /// - every other pair: never; the values decide as they did before.
+    ///
+    /// # Parameters
+    /// - `other`: the curve to compare with; the question is symmetric.
+    /// - `tol`: the distance within which the maps count as one, in model units.
+    ///
+    /// # Returns
+    /// True if the definitions show that the maps agree within the tolerance; false where they differ or where the
+    /// definitions do not tell.
+    ///
+    /// # Preconditions
+    /// `tol` is not negative and finite.
+    ///
+    /// # Cost
+    /// O(1) for equal values and for kinds without a rule; O(control points) for two NURBS curves, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, NurbsCurve};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A cubic Bézier curve and a copy whose second control point lies 1e-7 beside it: one map within 1e-6, two
+    /// // within 1e-8.
+    /// let curve = |nudge: f64| {
+    ///     let points = vec![
+    ///         Vec3::ZERO,
+    ///         Vec3::new(1.0, 2.0 + nudge, 0.0),
+    ///         Vec3::new(2.0, 2.0, 0.0),
+    ///         Vec3::new(3.0, 0.0, 0.0),
+    ///     ];
+    ///     Curve::Nurbs(std::sync::Arc::new(NurbsCurve::bezier(points).expect("regular")))
+    /// };
+    /// assert!(curve(0.0).equals_within(&curve(1e-7), 1e-6));
+    /// assert!(!curve(0.0).equals_within(&curve(1e-7), 1e-8));
+    /// ```
+    pub fn equals_within(&self, other: &Curve, tol: f64) -> bool {
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") != Ordering::Less
+                && tol.is_finite(),
+            "a comparison of definitions has a finite tolerance that is not negative, got {tol}"
+        );
+        if self == other {
+            return true;
+        }
+        match (self, other) {
+            (Curve::Nurbs(a), Curve::Nurbs(b)) => nurbs_curves(a, b, tol),
+            _ => false,
+        }
+    }
+}
+
+/// Two NURBS curves as one map within the tolerance: both polynomial, of the same degree and periodicity, with as many
+/// knots (each pair the same to the parameter resolution) and control points, and the control points of the one within
+/// `tol` of the same ones of the other, and so their windings. See [`Curve::equals_within`].
+///
+/// # Cost
+/// O(control points + knots).
+fn nurbs_curves(a: &NurbsCurve, b: &NurbsCurve, tol: f64) -> bool {
+    let (ka, kb) = (a.knots(), b.knots());
+    !a.is_rational()
+        && !b.is_rational()
+        && ka.degree() == kb.degree()
+        && ka.is_periodic() == kb.is_periodic()
+        && ka.knots().len() == kb.knots().len()
+        && a.points().len() == b.points().len()
+        && ka.knots().iter().zip(kb.knots()).all(|(&s, &t)| same_parameter(s, t))
+        && a.points().iter().zip(b.points()).all(|(&p, &q)| p.coincides(q, tol))
+        && a.winding().coincides(b.winding(), tol)
 }
 
 /// The extent of a comparison, with its precondition checked.
@@ -410,6 +497,7 @@ mod tests {
     use super::*;
     use crate::circle::Circle;
     use crate::ellipse::Ellipse;
+    use crate::eval::CurveEval;
     use crate::frame::Frame;
     use crate::knots::KnotVector;
     use crate::nurbs_surface::NurbsSurface;
@@ -658,6 +746,100 @@ mod tests {
         // The same bilinear patch built twice with other values of its knots is one map on other parameters: equal
         // ranges are asked first.
         assert_eq!(both(&flat(Vec::new()), &flat(Vec::new())), Coincidence::Same);
+    }
+
+    /// The cubic Bézier curve through four control points of which the second is lifted by `nudge`.
+    fn bezier(nudge: f64) -> Curve {
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::new(1.0, 2.0 + nudge, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(3.0, 0.0, 0.0),
+        ];
+        Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("regular")))
+    }
+
+    #[test]
+    fn two_nurbs_curves_are_one_map_where_their_control_points_agree_within_the_tolerance() {
+        let base = bezier(0.0);
+        let near = bezier(0.9 * TOL);
+        // Symmetric, and the same as the general case it bounds: the points at equal parameters.
+        assert!(base.equals_within(&near, TOL) && near.equals_within(&base, TOL));
+        for i in 0..=100 {
+            let t = f64::from(i) / 100.0;
+            assert!(base.eval(t).dist(near.eval(t)) <= TOL, "at {t}");
+        }
+        assert!(!base.equals_within(&bezier(1.5 * TOL), TOL));
+        assert!(!bezier(1.5 * TOL).equals_within(&base, TOL));
+        // A tolerance of zero is equal values.
+        assert!(base.equals_within(&bezier(0.0), 0.0));
+        assert!(!base.equals_within(&near, 0.0));
+    }
+
+    #[test]
+    fn two_nurbs_curves_on_other_knots_with_weights_or_of_other_kinds_are_not_one_map() {
+        let base = bezier(0.0);
+        // Another degree, and the same shape on a knot vector with an inner knot: the knots decide, not the shape.
+        let quadratic = Curve::Nurbs(Arc::new(
+            NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::new(1.5, 3.0, 0.0), Vec3::new(3.0, 0.0, 0.0)]).expect("regular"),
+        ));
+        assert!(!base.equals_within(&quadratic, TOL));
+        let clamped = |inner: f64| {
+            let knots =
+                KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, inner, 1.0, 1.0, 1.0, 1.0], false).expect("clamped");
+            let points = vec![
+                Vec3::ZERO,
+                Vec3::new(0.25, 1.0, 0.0),
+                Vec3::new(0.5, 0.0, 0.0),
+                Vec3::new(0.75, 1.0, 0.0),
+                Vec3::X,
+            ];
+            Curve::Nurbs(Arc::new(
+                NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+            ))
+        };
+        assert!(clamped(0.5).equals_within(&clamped(0.5), TOL));
+        assert!(!clamped(0.5).equals_within(&clamped(0.5 + 1e-3), TOL));
+        // Weights: equal values only.
+        let rational = |nudge: f64| {
+            let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("clamped"));
+            let points = vec![Vec3::ZERO, Vec3::new(1.0, 1.0 + nudge, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+            Curve::Nurbs(Arc::new(
+                NurbsCurve::new(knots, points, vec![1.0, 0.5, 1.0]).expect("an arc"),
+            ))
+        };
+        assert!(rational(0.0).equals_within(&rational(0.0), TOL));
+        assert!(!rational(0.0).equals_within(&rational(0.1 * TOL), TOL));
+        // Another kind: the values decide.
+        let line = |origin: Vec3| Curve::Line(Line::new(origin, Vec3::X));
+        assert!(line(Vec3::ZERO).equals_within(&line(Vec3::ZERO), TOL));
+        assert!(!line(Vec3::ZERO).equals_within(&line(Vec3::new(0.0, 0.1 * TOL, 0.0)), TOL));
+        assert!(!line(Vec3::ZERO).equals_within(&base, TOL));
+    }
+
+    #[test]
+    fn two_periodic_nurbs_curves_are_one_map_where_their_control_points_and_windings_agree() {
+        // A closed cubic through six control points about a hexagon, and a helix-like one that rises by `rise` per
+        // period.
+        let hexagon = |nudge: f64, rise: f64| {
+            let points: Vec<Vec3> = (0..6)
+                .map(|i| {
+                    let (s, c) = sin_cos(f64::from(i) * std::f64::consts::FRAC_PI_3);
+                    Vec3::new(c, s + if i == 0 { nudge } else { 0.0 }, 0.0)
+                })
+                .collect();
+            let knots = Arc::new(KnotVector::new(3, (0..7).map(f64::from).collect(), true).expect("periodic"));
+            Curve::Nurbs(Arc::new(
+                NurbsCurve::wound(knots, points, Vec::new(), Vec3::new(0.0, 0.0, rise)).expect("regular"),
+            ))
+        };
+        let base = hexagon(0.0, 0.0);
+        assert!(base.equals_within(&hexagon(0.9 * TOL, 0.0), TOL));
+        assert!(!base.equals_within(&hexagon(1.5 * TOL, 0.0), TOL));
+        assert!(hexagon(0.0, 1.0).equals_within(&hexagon(0.0, 1.0 + 0.9 * TOL), TOL));
+        assert!(!hexagon(0.0, 1.0).equals_within(&hexagon(0.0, 1.0 + 1.5 * TOL), TOL));
+        // A periodic curve is no open one, whatever its control points.
+        assert!(!base.equals_within(&bezier(0.0), TOL));
     }
 
     #[test]
