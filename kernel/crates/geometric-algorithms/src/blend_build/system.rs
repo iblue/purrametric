@@ -3,7 +3,7 @@
 //! theorem, the march with a step control by the turn of the ball, the first cross section by continuation in the
 //! radius, and the second order of the solution.
 
-use std::cell::Cell;
+use std::cell::{Ref, RefCell};
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -296,25 +296,22 @@ impl Build<'_> {
         let r = self.radius(u)?;
         // The system at u with its last evaluation kept: a Newton ends at the unknowns it evaluated last, where what
         // follows reads the system again.
-        let last: Cell<Option<([u64; 4], Option<Evaluation>)>> = Cell::new(None);
-        let evaluate = |x: &[f64; 4]| -> Option<Evaluation> {
+        // It is lent, not handed out: the iterations of Newton read only its values and Jacobian.
+        let last: RefCell<Option<([u64; 4], Option<Evaluation>)>> = RefCell::new(None);
+        let evaluate = |x: &[f64; 4]| -> Ref<'_, Option<Evaluation>> {
             let bits = x.map(f64::to_bits);
-            if let Some((at, evaluation)) = last.get()
-                && at == bits
-            {
-                return evaluation;
+            if !matches!(&*last.borrow(), Some((at, _)) if *at == bits) {
+                *last.borrow_mut() = Some((bits, self.evaluation(u, x, r)));
             }
-            let evaluation = self.evaluation(u, x, r);
-            last.set(Some((bits, evaluation)));
-            evaluation
+            Ref::map(last.borrow(), |kept| &kept.as_ref().expect("kept just above").1)
         };
-        let equations = |x: &[f64; 4]| evaluate(x).map(|e| (e.value, e.jacobian));
+        let equations = |x: &[f64; 4]| evaluate(x).as_ref().map(|e| (e.value, e.jacobian));
         let (lower, upper) = self.bounds(&x0);
         let (x, start) = self.newton(x0, (lower, upper), equations, CORRECTOR_TARGET)?;
         // A residual of the target leaves the solution off by the target times the amplification of the system:
         // where that exceeds the accuracy of the point, the solve goes on to the residual that keeps the point within
         // it, as far as the rounding of the supports allows.
-        let found = evaluate(&x).ok_or(SolveError::Singular)?;
+        let found = (*evaluate(&x)).ok_or(SolveError::Singular)?;
         let target = Self::conditioned_target(&found.jacobian, &found.offsets.a, &found.offsets.b)?;
         // Beside a run-out the rates of the cross sections are extrapolated to the end, and they need the residual of
         // the run-out ([`RUN_OUT_CORRECTOR_TARGET`]), which the accuracy of the point does not ask for.
@@ -342,7 +339,7 @@ impl Build<'_> {
         let at = if same {
             found
         } else {
-            evaluate(&solved).ok_or(SolveError::Singular)?
+            (*evaluate(&solved)).ok_or(SolveError::Singular)?
         };
         let x = solved;
         let Offsets { a, b, centres, .. } = at.offsets;
