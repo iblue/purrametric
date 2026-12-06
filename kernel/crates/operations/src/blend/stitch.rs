@@ -6099,8 +6099,9 @@ struct RegionChord {
 ///
 /// # Cost
 /// The vertices of each cut and of each boundary lane once, then a search over the paths of the cuts by their
-/// vertices, and per candidate a classification; the lane specifications of a region are cloned only for the first
-/// candidate classified in it. A piece has a handful of cuts; the classifier is shared with created faces.
+/// vertices, and per first cut of a path in a region one classification; the lane specifications of a region are
+/// cloned only for the first candidate classified in it. A piece has a handful of cuts; the classifier is shared with
+/// created faces.
 fn find_chord(
     world: &World,
     surface: &Surface,
@@ -6109,6 +6110,8 @@ fn find_chord(
     open: &[PlannedLane],
 ) -> Result<Option<RegionChord>, BlendError> {
     let mut plans: Vec<Option<Vec<LoopSpec>>> = vec![None; regions.len()];
+    // Where the first cut of a path lies in a region: a path is judged by its first cut alone, at its middle.
+    let mut places: Vec<Vec<Option<Containment>>> = vec![vec![None; open.len()]; regions.len()];
     let rims: Vec<(usize, usize, BTreeSet<VertexId>)> = regions
         .iter()
         .enumerate()
@@ -6136,14 +6139,27 @@ fn find_chord(
             let start = start_of(path[0]).expect("checked above");
             let end = end_of(path[path.len() - 1]).expect("an open cut has vertices");
             if rim.contains(&end) {
-                let cut = &open[path[0].0];
-                let e = world.edge(cut.edge);
-                let probe = cut.pcurve.eval((e.t0() + e.t1()) / 2.0);
-                let specs = plans[*at].get_or_insert_with(|| regions[*at].loop_specs());
-                let place = PlannedFace::new(world, surface, facing, specs)
-                    .try_classify(probe)
-                    .ok_or_else(|| BlendError::NotManifold(vec![surface.eval(probe.x, probe.y)]))?;
-                if end != start && place != Containment::Outside {
+                let first = path[0].0;
+                let place = match places[*at][first] {
+                    Some(place) => place,
+                    None => {
+                        let cut = &open[first];
+                        let e = world.edge(cut.edge);
+                        let probe = cut.pcurve.eval((e.t0() + e.t1()) / 2.0);
+                        let specs = plans[*at].get_or_insert_with(|| regions[*at].loop_specs());
+                        let place = PlannedFace::new(world, surface, facing, specs)
+                            .try_classify(probe)
+                            .ok_or_else(|| BlendError::NotManifold(vec![surface.eval(probe.x, probe.y)]))?;
+                        places[*at][first] = Some(place);
+                        place
+                    }
+                };
+                if place == Containment::Outside {
+                    // No path that begins with this cut is a chord.
+                    stack.retain(|other| other[0].0 != first);
+                    continue;
+                }
+                if end != start {
                     let lanes = path
                         .iter()
                         .map(|&(k, forward)| if forward { open[k].clone() } else { open[k].reversed() })
