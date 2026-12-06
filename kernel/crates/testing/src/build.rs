@@ -2,7 +2,11 @@
 //! threads, parts side by side. The measure of the speed of the kernel on the parts of the repository, without the
 //! checks and the tessellation that other commands add to a build.
 //!
-//! The parts are taken largest file first, a cost known before building, so that the largest do not start last.
+//! The parts are taken largest file first, a cost known before building, so that the largest do not start last. The
+//! parts are the outer items of the pool of the kernel; the parallel phases inside a part (the questions of the
+//! arrangement table, the checks) are tasks of the same pool, so that threads that have no part left help the parts
+//! that are still running. `RAYON_NUM_THREADS=1` runs all of it on one thread, which keeps a count of instructions
+//! free of the threads of the pool looking for work.
 
 use std::fs;
 use std::sync::Arc;

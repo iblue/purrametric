@@ -96,6 +96,8 @@
 //! [`build_parts`]). It writes the wall time, the sum of the times of the parts and the slowest parts; with `--json`
 //! every part with its time. Status 0 once every part was read, [`NOT_RUN`] otherwise. Release builds only, on a
 //! machine on which nothing else runs, are meaningful for the time; instructions counted with `perf stat` are not.
+//! Counted on `--jobs 1` they include the idle threads of the pool of the kernel looking for work whenever a parallel
+//! phase of a part wakes them; `RAYON_NUM_THREADS=1` runs the whole kernel on one thread and counts the work alone.
 //!
 //! `certify` proves the data of the curves of intersections in every part test (each edge whose curve is data of a
 //! traced branch) and in every test of an intersection (each branch), knot interval by knot interval on each surface,
