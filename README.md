@@ -214,6 +214,13 @@ cargo run --release -p pm-testing -- phases --json > p.json # every path per kin
 
 How long the parts take as a whole is measured by `open`: it opens the part of every part test as the UI does, one request per part from its bytes to the bytes of the reply (reading the file, regenerating every feature, tessellating at a chord of 0.0625 mm and an angle of 0.2 rad, encoding the views), each in a session of its own and one part after the other, three times by default. It writes per part the median and the beginning of the checksum of the reply, then the sum over the parts, their median, 90th and 99th percentile and largest, and the sum of every run. A change that only makes the kernel faster leaves every checksum as it was. Times are meaningful only for release builds on a machine on which nothing else runs; instructions counted with `perf stat` do not depend on the load. What the speed of opening a part should be, where it stands and what is open is in [doc/performance.md](doc/performance.md).
 
+The time all parts take to build side by side (read the file, regenerate every feature, without checks or tessellation) is measured by `build`, on `--jobs` threads (by default one per processor), the parts starting in the order of two cost estimates known before building (the number of features and the size of the file). It writes the wall time, the sum of the times of the parts, the time the last thread ran beyond the mean (the tail) and the slowest parts. Instructions counted with `perf stat` on `--jobs 1` with `RAYON_NUM_THREADS=1` (an idle pool thread otherwise spins) are the measure that does not depend on the load of the machine.
+
+```sh
+cargo run --release -p pm-testing -- build                       # all part tests on every processor
+cargo run --release -p pm-testing -- build --jobs 1 --json       # one thread, every part with its time and start
+```
+
 ```sh
 cargo run --release -p pm-testing -- open                        # every part test
 cargo run --release -p pm-testing -- open --runs 5 fillet        # five runs over the tests under fillet/

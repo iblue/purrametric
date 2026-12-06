@@ -71,21 +71,21 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 518.1727735132008,
+      "area": 518.1727735132065,
       "centroid": [
-        -13.055868767549976,
-        12.196866555408572,
-        55.17977470777256
+        -13.05586876754993,
+        12.196866555408569,
+        55.17977470777255
       ],
       "min": [
-        -30.098298250488845,
-        6.696848251817226,
-        44.605549506923865
+        -30.098298250488792,
+        6.696848251817227,
+        44.60554950692384
       ],
       "max": [
-        3.986560715388895,
-        17.69688485899992,
-        65.75399990862125
+        3.9865607153889333,
+        17.696884858999912,
+        65.75399990862127
       ],
       "faceNames": [
         "MeowNurbs 1 · Face(SpatialSketch 2 / Line 1, SpatialSketch 2 / Line 2, Sweep 2 · EndEdge(Sketch 1 / Arc 1), Edge(OffsetSurface 1 · Face(Sweep 2 · Side(Sketch 1 / Arc 1, SpatialSketch 1 / ControlPointSpline 1))) ‹OffsetSurface 1: Twin, Rank 4›)"
@@ -100,21 +100,21 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 1963.0610397742669,
+      "area": 1963.061039774272,
       "centroid": [
-        -19.346215391933505,
-        38.96973860586156,
-        29.1304287734985
+        -19.346215391933477,
+        38.96973860586142,
+        29.130428773498505
       ],
       "min": [
-        -43.449975294847285,
-        6.713160386344654,
-        -0.000013895439623130182
+        -43.449975294847256,
+        6.713160386344636,
+        -0.000013895439555024021
       ],
       "max": [
-        4.757544510980275,
-        71.22631682537846,
-        58.260871442436624
+        4.757544510980299,
+        71.2263168253782,
+        58.26087144243657
       ],
       "faceNames": [
         "MeowNurbs 2 · Face(SpatialSketch 3 / Line 2, Sweep 2 · SideEdge(Sketch 1 / SketchPoint 1, SpatialSketch 1 / ControlPointSpline 1), MeowNurbs 1 · Copy(SpatialSketch 2 / Line 2), Edge(OffsetSurface 1 · Face(Sweep 2 · Side(Sketch 1 / Arc 1, SpatialSketch 1 / ControlPointSpline 1))) ‹OffsetSurface 1: Twin, Rank 3›)"
@@ -129,21 +129,21 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 1660.11374313047,
+      "area": 1660.1137431301656,
       "centroid": [
-        -41.28591957647775,
-        25.89673357501444,
-        30.506316772615644
+        -41.28591957647768,
+        25.89673357501446,
+        30.50631677261558
       ],
       "min": [
-        -64.46313533308191,
-        6.722716882555604,
-        -0.000010036001711526086
+        -64.46313533308174,
+        6.7227168825556465,
+        -0.000010036001732848631
       ],
       "max": [
-        -18.108703819873604,
-        45.07075026747328,
-        61.012643581233
+        -18.108703819873625,
+        45.07075026747327,
+        61.01264358123289
       ],
       "faceNames": [
         "MeowNurbs 3 · Face(SpatialSketch 4 / Line 2, Sweep 2 · SideEdge(Sketch 1 / SketchPoint 2, SpatialSketch 1 / ControlPointSpline 1), MeowNurbs 1 · Copy(SpatialSketch 2 / Line 1), Edge(OffsetSurface 1 · Face(Sweep 2 · Side(Sketch 1 / Arc 1, SpatialSketch 1 / ControlPointSpline 1))) ‹OffsetSurface 1: Twin, Rank 1›)"
@@ -166,33 +166,33 @@
       "feature": "Sweep 2",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 1794,
+        "CurveEvaluations": 1114,
         "CurveSurfaceIntersections": 1,
         "Projections": 1,
         "QuadratureIntervals": 21,
         "RootSteps": 2,
-        "SurfaceEvaluations": 294
+        "SurfaceEvaluations": 34
       }
     },
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 12589,
+        "CurveEvaluations": 11289,
         "QuadratureIntervals": 23,
-        "SurfaceEvaluations": 6058
+        "SurfaceEvaluations": 5018
       }
     },
     {
       "feature": "ExtendSurface 3",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 130432,
+        "CurveEvaluations": 126068,
         "Fits": 1,
         "LeafCopies": 6,
         "NewtonSolves": 4,
         "NewtonSteps": 9,
         "Projections": 2,
-        "SurfaceEvaluations": 125088
+        "SurfaceEvaluations": 121606
       }
     },
     {
@@ -210,7 +210,7 @@
         "NewtonSteps": 1225,
         "Projections": 29,
         "QuadratureIntervals": 100,
-        "SurfaceEvaluations": 14860
+        "SurfaceEvaluations": 13102
       }
     },
     {
@@ -222,19 +222,19 @@
     {
       "feature": "MeowNurbs 2",
       "counters": {
-        "CurveEvaluations": 38968,
+        "CurveEvaluations": 38983,
         "Fits": 4,
         "NewtonSolves": 2530,
         "NewtonSteps": 3728,
         "Projections": 32,
         "QuadratureIntervals": 164,
-        "SurfaceEvaluations": 42979
+        "SurfaceEvaluations": 40969
       }
     },
     {
       "feature": "SpatialSketch 4",
       "counters": {
-        "CurveEvaluations": 4800,
+        "CurveEvaluations": 4791,
         "Fits": 2,
         "LeafCopies": 4,
         "NewtonSolves": 12,
@@ -252,7 +252,7 @@
         "NewtonSteps": 4003,
         "Projections": 32,
         "QuadratureIntervals": 400,
-        "SurfaceEvaluations": 54160
+        "SurfaceEvaluations": 52270
       }
     }
   ]

@@ -12,12 +12,12 @@
       "edges": 120,
       "vertices": 72,
       "genus": 1,
-      "volume": 28840973.622473408,
-      "area": 1088921.2107624616,
+      "volume": 28840973.622473035,
+      "area": 1088921.2107624598,
       "centroid": [
-        -473.8632481317663,
-        -4.628012286190937e-13,
-        1.1795802011317785e-11
+        -473.8632481317652,
+        -3.580616638850212e-13,
+        1.4582361594010637e-11
       ],
       "min": [
         -1026.5479827989375,
@@ -25,7 +25,7 @@
         -552.6847346475455
       ],
       "max": [
-        78.82148649615344,
+        78.82148649615341,
         78.82146583908091,
         549.6130012780634
       ],
@@ -100,18 +100,18 @@
       "counters": {
         "CandidatePairs": 574,
         "Classifications": 46,
-        "CurveEvaluations": 267961,
+        "CurveEvaluations": 136243,
         "CurveSurfaceIntersections": 251,
         "FaceIntersections": 54,
         "Fits": 12,
         "IsolationParts": 2840,
-        "NewtonSolves": 16361,
-        "NewtonSteps": 27059,
-        "NotConverged": 9,
-        "Projections": 8484,
+        "NewtonSolves": 7316,
+        "NewtonSteps": 8519,
+        "NotConverged": 11,
+        "Projections": 5939,
         "RootSteps": 138,
         "SubdivisionPairs": 96,
-        "SurfaceEvaluations": 188744,
+        "SurfaceEvaluations": 64163,
         "SurfaceIntersections": 54
       }
     },
@@ -120,17 +120,17 @@
       "counters": {
         "BlendSections": 6038,
         "Classifications": 372,
-        "CurveEvaluations": 1210234,
+        "CurveEvaluations": 571513,
         "CurveSurfaceIntersections": 564,
         "Fits": 444,
         "LeafCopies": 66,
-        "NewtonSolves": 64032,
-        "NewtonSteps": 113372,
-        "NotConverged": 120,
-        "Projections": 57514,
+        "NewtonSolves": 61830,
+        "NewtonSteps": 111247,
+        "NotConverged": 125,
+        "Projections": 54230,
         "QuadratureIntervals": 377,
-        "RootSteps": 2930,
-        "SurfaceEvaluations": 987223
+        "RootSteps": 2354,
+        "SurfaceEvaluations": 378470
       }
     }
   ]

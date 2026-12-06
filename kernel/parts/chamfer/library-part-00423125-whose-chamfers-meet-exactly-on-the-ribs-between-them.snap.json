@@ -202,7 +202,7 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 312,
+        "CurveEvaluations": 336,
         "SurfaceEvaluations": 264
       }
     },
@@ -211,27 +211,26 @@
       "counters": {
         "CandidatePairs": 576,
         "Classifications": 1474,
-        "CurveEvaluations": 24412,
+        "CurveEvaluations": 16800,
         "CurveSurfaceIntersections": 288,
         "FaceIntersections": 288,
         "LeafCopies": 4,
-        "Projections": 4532,
-        "SurfaceEvaluations": 12576,
+        "Projections": 3168,
+        "SurfaceEvaluations": 12432,
         "SurfaceIntersections": 288
       }
     },
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 11207,
-        "CurveEvaluations": 586675,
+        "Classifications": 14927,
+        "CurveEvaluations": 259524,
         "CurveSurfaceIntersections": 35685,
         "LeafCopies": 840,
-        "NewtonSolves": 76,
-        "NewtonSteps": 8,
-        "Projections": 188518,
+        "NewtonSolves": 28,
+        "Projections": 86664,
         "RootSteps": 1156,
-        "SurfaceEvaluations": 106076,
+        "SurfaceEvaluations": 113626,
         "SurfaceIntersections": 3685
       }
     }

@@ -968,13 +968,13 @@
       "counters": {
         "CandidatePairs": 4,
         "Classifications": 24,
-        "CurveEvaluations": 62887,
+        "CurveEvaluations": 692,
         "CurveSurfaceIntersections": 1,
         "FaceIntersections": 2,
         "IsolationParts": 36,
         "LeafCopies": 117,
-        "Projections": 153,
-        "SurfaceEvaluations": 59746,
+        "Projections": 84,
+        "SurfaceEvaluations": 205,
         "SurfaceIntersections": 2
       }
     }

@@ -44,20 +44,20 @@
       "vertices": 6,
       "genus": 0,
       "volume": 0.0,
-      "area": 52.5086778603958,
+      "area": 52.50867786039338,
       "centroid": [
-        -44.7261701252869,
-        -4.982932313467597,
-        -68.0167425987943
+        -44.72617012532152,
+        -4.982932313467855,
+        -68.01674259874326
       ],
       "min": [
-        -48.48401886419107,
-        -8.87635560479996,
-        -70.49073939483945
+        -48.484018864260236,
+        -8.876355604800136,
+        -70.4907393947374
       ],
       "max": [
-        -40.96832138638273,
-        -1.089509022135234,
+        -40.96832138638279,
+        -1.089509022135575,
         -65.54274580274914
       ],
       "faceNames": [
@@ -83,59 +83,53 @@
       "feature": "SurfaceSketch 1",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 264,
+        "CurveEvaluations": 160,
         "LeafCopies": 6,
-        "NewtonSolves": 8,
-        "NewtonSteps": 2,
-        "Projections": 59,
-        "RootSteps": 6,
-        "SurfaceEvaluations": 91
+        "Projections": 44,
+        "SurfaceEvaluations": 16
       }
     },
     {
       "feature": "SplitLine 1",
       "counters": {
         "Classifications": 3,
-        "CurveEvaluations": 605,
+        "CurveEvaluations": 292,
         "LeafCopies": 6,
-        "NewtonSolves": 16,
-        "NewtonSteps": 4,
-        "Projections": 74,
-        "SurfaceEvaluations": 511
+        "Projections": 44,
+        "SurfaceEvaluations": 249
       }
     },
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 66,
+        "CurveEvaluations": 78,
         "LeafCopies": 6,
-        "SurfaceEvaluations": 110
+        "SurfaceEvaluations": 118
       }
     },
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 3048,
+        "CurveEvaluations": 3072,
         "Fits": 6,
         "NewtonSolves": 204,
         "NewtonSteps": 264,
         "Projections": 36,
-        "SurfaceEvaluations": 6736
+        "SurfaceEvaluations": 4228
       }
     },
     {
       "feature": "SurfaceSketch 2",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 16197,
+        "CurveEvaluations": 8457,
         "Fits": 6,
         "LeafCopies": 2,
-        "NewtonSolves": 1579,
-        "NewtonSteps": 181,
-        "Projections": 2060,
-        "QuadratureIntervals": 18,
+        "NewtonSolves": 1507,
+        "NewtonSteps": 121,
+        "Projections": 1988,
         "RootSteps": 32,
-        "SurfaceEvaluations": 35564
+        "SurfaceEvaluations": 35550
       }
     }
   ]

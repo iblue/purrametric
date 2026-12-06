@@ -46,13 +46,13 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 304,
+        "CurveEvaluations": 336,
         "SurfaceEvaluations": 264
       }
     },
@@ -64,7 +64,6 @@
       "feature": "Mirror 1",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 36,
         "LeafCopies": 2,
         "SurfaceEvaluations": 8
       }

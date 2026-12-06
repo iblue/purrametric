@@ -70,11 +70,10 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 8,
-        "CurveEvaluations": 4449,
+        "CurveEvaluations": 3993,
         "Fits": 2,
         "LeafCopies": 10,
-        "NewtonSolves": 40,
-        "Projections": 84,
+        "Projections": 4,
         "SurfaceEvaluations": 20643
       }
     }
