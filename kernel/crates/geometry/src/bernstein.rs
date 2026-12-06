@@ -1724,18 +1724,9 @@ impl Patch {
         let mut out;
         if !self.rational {
             out = NormalBuffer::new(2 * a - 1, 2 * b - 1);
-            for i1 in 0..a {
-                for i2 in 0..=a {
-                    let fu = binomial(a - 1, i1) * binomial(a, i2) / binomial(2 * a - 1, i1 + i2);
-                    for j1 in 0..=b {
-                        for j2 in 0..b {
-                            let fv = binomial(b, j1) * binomial(b - 1, j2) / binomial(2 * b - 1, j1 + j2);
-                            let k = out.index(i1 + i2, j1 + j2);
-                            out.coefficients[k] = out.coefficients[k] + du(i1, j1).cross(dv(i2, j2)) * (fu * fv);
-                        }
-                    }
-                }
-            }
+            add_product(&mut out.coefficients, (a - 1, b), (a, b - 1), |i1, j1, i2, j2| {
+                du(i1, j1).cross(dv(i2, j2))
+            });
         } else {
             out = NormalBuffer::new(3 * a - 1, 3 * b - 1);
             let w = |i: usize, j: usize| self.weights[self.index(i, j)];
@@ -1766,6 +1757,47 @@ impl Patch {
 /// more than the largest degree of a patch.
 const FACTOR_POINTS: usize = MAX_NURBS_DEGREE + 1;
 
+/// Adds to `values` the Bernstein coefficients of the product of two Bernstein polynomials in two parameters of the
+/// degrees `f` and `g`, whose coefficients combine by `pair` (coefficient (i1, j1) of the first with (i2, j2) of the
+/// second): degree f + g, coefficient (i, j) at i · (f.1 + g.1 + 1) + j. The weights of the pairs in v are found once,
+/// not per pair in u.
+///
+/// # Preconditions
+/// `values` has at least (f.0 + g.0 + 1)(f.1 + g.1 + 1) places; f.1 and g.1 below [`FACTOR_POINTS`].
+///
+/// # Cost
+/// A call of `pair` and a weighted sum per pair of coefficients; the weights on the stack, no allocation.
+fn add_product(
+    values: &mut [Vec3],
+    f: (usize, usize),
+    g: (usize, usize),
+    pair: impl Fn(usize, usize, usize, usize) -> Vec3,
+) {
+    let (nu, nv) = (f.0 + g.0, f.1 + g.1);
+    assert!(
+        (nu + 1) * (nv + 1) <= values.len() && f.1 < FACTOR_POINTS && g.1 < FACTOR_POINTS,
+        "a product of degree ({nu}, {nv}) fits {} places",
+        values.len()
+    );
+    let mut weights_v = [[0.0; FACTOR_POINTS]; FACTOR_POINTS];
+    for (j1, row) in weights_v.iter_mut().enumerate().take(f.1 + 1) {
+        for (j2, w) in row.iter_mut().enumerate().take(g.1 + 1) {
+            *w = binomial(f.1, j1) * binomial(g.1, j2) / binomial(nv, j1 + j2);
+        }
+    }
+    for i1 in 0..=f.0 {
+        for i2 in 0..=g.0 {
+            let fu = binomial(f.0, i1) * binomial(g.0, i2) / binomial(nu, i1 + i2);
+            for (j1, row) in weights_v.iter().enumerate().take(f.1 + 1) {
+                for (j2, &fv) in row.iter().enumerate().take(g.1 + 1) {
+                    let k = (i1 + i2) * (nv + 1) + j1 + j2;
+                    values[k] = values[k] + pair(i1, j1, i2, j2) * (fu * fv);
+                }
+            }
+        }
+    }
+}
+
 /// A grid of Bernstein coefficients in two directions, the product of two factors: of a rational normal, or of the
 /// normal of a quarter of a blend surface; N places, of which (degree_u + 1)(degree_v + 1) are used.
 struct Grid<const N: usize> {
@@ -1776,42 +1808,20 @@ struct Grid<const N: usize> {
 
 impl<const N: usize> Grid<N> {
     /// The product of two Bernstein polynomials of the degrees `f` and `g` whose coefficients combine by `pair`
-    /// (coefficient (i1, j1) of the first with (i2, j2) of the second): degree f + g. The weights of the pairs in v
-    /// are found once, not per pair in u.
+    /// ([`add_product`]): degree f + g.
     ///
     /// # Preconditions
     /// (f.0 + g.0 + 1)(f.1 + g.1 + 1) ≤ N; f.1 and g.1 below [`FACTOR_POINTS`].
     ///
     /// # Cost
-    /// A call of `pair` and a weighted sum per pair of coefficients; the grid and the weights on the stack.
+    /// That of [`add_product`]; the grid on the stack.
     fn product(f: (usize, usize), g: (usize, usize), pair: impl Fn(usize, usize, usize, usize) -> Vec3) -> Grid<N> {
-        let (nu, nv) = (f.0 + g.0, f.1 + g.1);
-        assert!(
-            (nu + 1) * (nv + 1) <= N && f.1 < FACTOR_POINTS && g.1 < FACTOR_POINTS,
-            "a product of degree ({nu}, {nv}) fits a grid of {N} places"
-        );
         let mut grid = Grid {
-            degree_u: nu,
-            degree_v: nv,
+            degree_u: f.0 + g.0,
+            degree_v: f.1 + g.1,
             values: [Vec3::ZERO; N],
         };
-        let mut weights_v = [[0.0; FACTOR_POINTS]; FACTOR_POINTS];
-        for (j1, row) in weights_v.iter_mut().enumerate().take(f.1 + 1) {
-            for (j2, w) in row.iter_mut().enumerate().take(g.1 + 1) {
-                *w = binomial(f.1, j1) * binomial(g.1, j2) / binomial(nv, j1 + j2);
-            }
-        }
-        for i1 in 0..=f.0 {
-            for i2 in 0..=g.0 {
-                let fu = binomial(f.0, i1) * binomial(g.0, i2) / binomial(nu, i1 + i2);
-                for (j1, row) in weights_v.iter().enumerate().take(f.1 + 1) {
-                    for (j2, &fv) in row.iter().enumerate().take(g.1 + 1) {
-                        let k = (i1 + i2) * (nv + 1) + j1 + j2;
-                        grid.values[k] = grid.values[k] + pair(i1, j1, i2, j2) * (fu * fv);
-                    }
-                }
-            }
-        }
+        add_product(&mut grid.values, f, g, pair);
         grid
     }
 
