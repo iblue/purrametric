@@ -477,41 +477,42 @@ impl Axis<'_> {
     /// t0 ≤ t1; a periodic range is finite.
     ///
     /// # Cost
-    /// O(spans in the range), one allocation for the result and one for the boundaries before sorting.
+    /// O(spans in the range); one allocation for a range within one knot interval, further ones as the result grows
+    /// beyond that.
     pub(crate) fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         let m = self.knots.parts_per_interval();
-        let mut inner = Vec::new();
+        // A range within one knot interval has t0, at most its m boundaries and t1.
+        let mut spans = Vec::with_capacity(m + 2);
+        spans.push(t0);
+        // A boundary within the parameter resolution of an end of the range would leave a sliver (see
+        // [`is_sliver`]); it is none, and the end is the end.
+        let mut keep = |b: f64| match (compare_parameters(b, t0), compare_parameters(b, t1)) {
+            (Comparison::Greater, Comparison::Less) => spans.push(b),
+            (Comparison::Less | Comparison::Within, _) | (_, Comparison::Within | Comparison::Greater) => {}
+        };
         self.pieces(t0, t1, |p| match p.kind {
             // The end of an interval is the start of the next piece, or not below t1.
             Kind::Interval(span) => {
                 let (a, b) = (self.knots.knot(span as isize), self.knots.knot(span as isize + 1));
-                inner.extend((0..m).map(|k| part_bound(a, b, m, k) + p.shift));
+                for k in 0..m {
+                    keep(part_bound(a, b, m, k) + p.shift);
+                }
             }
             Kind::Transition(end) => {
                 let e = self.end(end);
-                inner.push(e);
-                inner.push(e + end.sign() * self.ell(end));
+                keep(e);
+                keep(e + end.sign() * self.ell(end));
             }
             Kind::Ray(_) => {}
         });
-        inner.sort_by(|a, b| {
+        // The boundaries after t0, which the transition before the data gives in falling order.
+        spans[1..].sort_by(|a, b| {
             compare_exact(
                 *a,
                 *b,
                 "boundaries of spans sorted exactly, an order with a tolerance would not be transitive",
             )
         });
-        let mut spans = vec![t0];
-        // A boundary within the parameter resolution of an end of the range would leave a sliver (see
-        // [`is_sliver`]); it is none, and the end is the end.
-        spans.extend(
-            inner
-                .into_iter()
-                .filter(|&b| match (compare_parameters(b, t0), compare_parameters(b, t1)) {
-                    (Comparison::Greater, Comparison::Less) => true,
-                    (Comparison::Less | Comparison::Within, _) | (_, Comparison::Within | Comparison::Greater) => false,
-                }),
-        );
         if compare_exact(
             t1,
             t0,
