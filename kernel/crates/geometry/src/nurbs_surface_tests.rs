@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 use std::sync::Arc;
 
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, sin_cos, sqrt};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, sin_cos, sqrt};
 
 use crate::test_support::{
     check_surface_bounds, check_surface_derivative_bounds, check_surface_derivatives, check_surface_transform, motion,
@@ -316,6 +316,39 @@ fn the_bounds_over_a_region_do_not_depend_on_what_was_asked_before() {
     unasked(wave, &waves);
     unasked(quarter_cylinder, &cylinders);
     unasked(tube, &tubes);
+}
+
+#[test]
+fn the_box_of_a_span_area_is_the_box_of_its_patch_however_often_it_is_asked() {
+    // The box of the general case: the hull of the patch over the area, grown by the linear resolution. For surfaces
+    // whose knot intervals the spans divide, also with only one direction divided, whose boxes are kept.
+    let divided = |u: usize, v: usize| {
+        let w = wave();
+        NurbsSurface::new(
+            Arc::new(w.u_knots().with_parts_per_interval(u)),
+            Arc::new(w.v_knots().with_parts_per_interval(v)),
+            w.points().to_vec(),
+            Vec::new(),
+        )
+        .expect("the wave with its intervals divided")
+    };
+    for (u, v) in [(2, 3), (1, 2), (3, 1), (1, 1)] {
+        let s = divided(u, v);
+        let (us, vs) = s.spans(s.knot_range());
+        assert_eq!((us.len(), vs.len()), (2 * u + 1, v + 1));
+        let areas: Vec<Box2> = us
+            .windows(2)
+            .flat_map(|u| vs.windows(2).map(move |v| region(u[0], u[1], v[0], v[1])))
+            .collect();
+        let general: Vec<_> = areas
+            .iter()
+            .map(|&area| Box3::from_points(s.exact_patch(area).expect("one piece").hull()).expanded(LINEAR_RESOLUTION))
+            .collect();
+        for _ in 0..2 {
+            assert_eq!(s.span_boxes(s.knot_range()), general, "divided into {u} and {v}");
+            assert_eq!(areas.iter().map(|&a| s.bounding_box(a)).collect::<Vec<_>>(), general);
+        }
+    }
 }
 
 #[test]

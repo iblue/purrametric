@@ -36,8 +36,8 @@ use std::sync::Arc;
 use pm_cache::Cache;
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, bernstein_product, binomial,
-    compare_exact, compare_parameters, equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact,
-    smallest_exact,
+    compare_exact, compare_parameters, equal_exact, larger_exact, largest_exact, part_bound, same_parameter,
+    smaller_exact, smallest_exact,
 };
 
 use crate::approximation::HigherDerivativeBounds;
@@ -92,7 +92,7 @@ pub struct RegularRange {
 /// # Cost
 /// 24 bytes per control point, 8 per weight, both knot vectors, 64 bytes of transitions and the cache of the regular
 /// range: about 2.8 KB for a bicubic surface with 10 × 10 control points, 3.6 KB rational. Once a bound over a region
-/// is asked, 264 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`]), and per pair of
+/// is asked, 288 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`]), and per pair of
 /// knot intervals a bound has met its points in Bernstein form, 32 bytes per point (512 for bicubic); once a bound
 /// reaches into the extension, 16 bytes per knot along that side and per knot interval met the data of the side
 /// ([`KeptSide`], 440 bytes for bicubic): about 47 KB
@@ -128,13 +128,18 @@ pub struct NurbsSurface {
 /// Established by the bounds and the extraction, which build them on first use.
 ///
 /// # Cost
-/// 264 bytes: six values with a word of state each; once the piece is extracted, 32 bytes per point of it.
+/// 288 bytes: seven values with a word of state each; once the piece is extracted, 32 bytes per point of it, and once
+/// a part is asked, 56 bytes per part.
 #[derive(Clone, Debug, Default)]
 struct KeptSpan {
     /// The points and weights of the piece in Bernstein form, row by row as in a [`Patch`].
     bernstein: Cache<Box<[(Vec3, f64)]>>,
     /// The box of the Bézier points of the piece ([`SurfaceEval::bounding_box`]).
     hull: Cache<Box3>,
+    /// The same for each of the parts the spans divide the intervals into, where they divide them
+    /// ([`KnotVector::parts_per_interval`]): part (i, j) at i · (parts in v) + j. The areas of those parts are the span
+    /// areas, whose boxes every general projection onto the surface asks for ([`SurfaceEval::span_boxes`]).
+    parts: Cache<Box<[Cache<Box3>]>>,
     /// The cone of the coefficients of the numerator of its normal ([`SurfaceEval::normal_cone`]).
     cone: Cache<NormalCone>,
     /// The bounds of its first derivatives ([`SurfaceEval::derivative_bounds`]).
@@ -866,7 +871,7 @@ impl NurbsSurface {
     /// are asked.
     ///
     /// # Cost
-    /// O(1); the first call allocates the table, 264 bytes per pair of knots.
+    /// O(1); the first call allocates the table, 288 bytes per pair of knots.
     fn kept(&self, pu: &Piece, pv: &Piece) -> Option<&KeptSpan> {
         let [au, av] = self.axes();
         let whole = |axis: &Axis, piece: &Piece| match piece.kind {
@@ -884,6 +889,26 @@ impl NurbsSurface {
         };
         let (su, sv) = (whole(&au, pu)?, whole(&av, pv)?);
         Some(self.kept_interval(su, sv))
+    }
+
+    /// Where the box of the Bézier points of the pieces `pu` × `pv` is kept: for a pair of whole knot intervals with
+    /// its values ([`KeptSpan::hull`]), for a pair of the parts the spans divide the intervals into likewise
+    /// ([`KeptSpan::parts`]); nowhere for any other piece, one the region cuts elsewhere, a transition or a ray.
+    ///
+    /// # Cost
+    /// O(parts per interval); the first call for a pair of intervals allocates its table of parts.
+    fn kept_hull(&self, pu: &Piece, pv: &Piece) -> Option<&Cache<Box3>> {
+        if let Some(kept) = self.kept(pu, pv) {
+            return Some(&kept.hull);
+        }
+        let [au, av] = self.axes();
+        let ((su, i), (sv, j)) = (part_of_interval(&au, pu)?, part_of_interval(&av, pv)?);
+        let (mu, mv) = (au.knots.parts_per_interval(), av.knots.parts_per_interval());
+        let parts = self
+            .kept_interval(su, sv)
+            .parts
+            .get_or_build(|| (0..mu * mv).map(|_| Cache::new()).collect());
+        Some(&parts[i * mv + j])
     }
 
     /// The region over which [`NurbsSurface::whole_patch`] lays the pieces `pu` × `pv` ([`whole_span`] per direction).
@@ -923,7 +948,7 @@ impl NurbsSurface {
     /// `su` and `sv` are knot intervals of the surface.
     ///
     /// # Cost
-    /// O(1); the first call allocates the table, 264 bytes per pair of knots.
+    /// O(1); the first call allocates the table, 288 bytes per pair of knots.
     fn kept_interval(&self, su: usize, sv: usize) -> &KeptSpan {
         let across = self.v_knots.knots().len();
         let table = self.spans.get_or_build(|| {
@@ -1352,6 +1377,30 @@ fn whole_span(axis: &Axis, piece: &Piece) -> (f64, f64) {
     }
 }
 
+/// The knot interval of the piece `piece` of the direction `axis` and the number of the part of it that the piece is,
+/// of the equal parts the spans divide an interval into ([`KnotVector::parts_per_interval`]); empty for a piece that is
+/// none of them, cut elsewhere, or of the extension.
+///
+/// # Cost
+/// O(parts per interval).
+fn part_of_interval(axis: &Axis, piece: &Piece) -> Option<(usize, usize)> {
+    let Kind::Interval(span) = piece.kind else {
+        return None;
+    };
+    let (a, b) = whole_span(axis, piece);
+    let m = axis.knots.parts_per_interval();
+    let (lo, hi) = piece.part();
+    (0..m)
+        .find(|&k| {
+            equal_exact(
+                &[lo, hi],
+                &[part_bound(a, b, m, k), part_bound(a, b, m, k + 1)],
+                "the part of a piece against the boundaries of a span, computed alike: only the same values are it",
+            )
+        })
+        .map(|k| (span, k))
+}
+
 /// The parts of the pieces `pu` × `pv` in the range of the knots, as a region.
 fn part_of(pu: &Piece, pv: &Piece) -> Box2 {
     let (u0, u1) = pu.part();
@@ -1494,8 +1543,8 @@ impl SurfaceEval for NurbsSurface {
                     return;
                 }
                 let hull = || Box3::from_points(self.patch(&pu, &pv).hull());
-                b = b.union(&match self.kept(&pu, &pv) {
-                    Some(kept) => *kept.hull.get_or_build(hull),
+                b = b.union(&match self.kept_hull(&pu, &pv) {
+                    Some(kept) => *kept.get_or_build(hull),
                     None => hull(),
                 });
             });
