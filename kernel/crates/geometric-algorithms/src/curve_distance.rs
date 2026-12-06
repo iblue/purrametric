@@ -651,9 +651,9 @@ fn span_candidates(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, cons
         if falling
             && into
             && rising
-            && let Some(t) = newton_foot(curve, point, start, w0, w1)
+            && let Some((t, d)) = newton_foot(curve, point, start, w0, w1)
         {
-            consider(t, point.dist(curve.eval(t)), true);
+            consider(t, d, true);
         }
     }
 }
@@ -678,9 +678,11 @@ fn falls_into(at: &CurveDerivatives, point: Vec3, start: bool) -> bool {
 }
 
 /// The foot of `point` on `curve` by Newton from `start` on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″,
-/// bounded by [w0, w1]; empty where the curve stands still at `start` or Newton does not converge.
-fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<f64> {
-    newton_foot_from(curve, point, (start, curve.derivatives(start, 2)), (w0, w1)).map(|(t, _)| t)
+/// bounded by [w0, w1], and its distance from `point`; empty where the curve stands still at `start` or Newton does
+/// not converge.
+fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<(f64, f64)> {
+    newton_foot_from(curve, point, (start, curve.derivatives(start, 2)), (w0, w1))
+        .map(|(t, at_foot)| (t, point.dist(at_foot.at(0))))
 }
 
 /// [`newton_foot`] for a caller that holds the derivatives of the curve at `start` up to the second order, and the
@@ -760,10 +762,9 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
             return (start, point.dist(d.at(0)));
         }
     }
-    let Some(t) = newton_foot(curve, point, start, t0, t1) else {
+    let Some(foot) = newton_foot(curve, point, start, t0, t1) else {
         return project(curve, point, t0, t1);
     };
-    let foot = (t, point.dist(curve.eval(t)));
     let end = nearer_end(curve, point, t0, t1);
     match compare_exact(
         end.1,
@@ -1412,7 +1413,7 @@ mod tests {
         for w in curve.spans(t0, t1).windows(2) {
             for start in distance_samples(w) {
                 consider(start);
-                if let Some(t) = newton_foot(curve, point, start, w[0], w[1]) {
+                if let Some((t, _)) = newton_foot(curve, point, start, w[0], w[1]) {
                     consider(t);
                 }
             }
@@ -1511,9 +1512,18 @@ mod tests {
                 for start in [t, t + 0.05 * (t1 - t0), t - 0.1 * (t1 - t0)].map(|s| s.clamp(t0, t1)) {
                     let found = newton_foot(curve, point, start, t0, t1);
                     let from = newton_foot_from(curve, point, (start, curve.derivatives(start, 2)), (t0, t1));
-                    assert_eq!(from.map(|(t, _)| t), found, "from {start} for {point:?}");
+                    assert_eq!(
+                        from.map(|(t, _)| t),
+                        found.map(|(t, _)| t),
+                        "from {start} for {point:?}"
+                    );
                     if let Some((foot, at)) = from {
                         assert_eq!(at, curve.derivatives(foot, 2), "at the foot {foot}");
+                        assert_eq!(
+                            found,
+                            Some((foot, point.dist(curve.eval(foot)))),
+                            "the distance at {foot}"
+                        );
                     }
                 }
             }
@@ -1813,7 +1823,7 @@ mod tests {
             frame().local(hairpin.eval(general.0)).y > 0.3,
             "the nearest point lies on the arm back: {general:?}"
         );
-        let local = newton_foot(&hairpin, point, 2.8, 0.0, 13.0).expect("Newton converges on the arm out");
+        let (local, _) = newton_foot(&hairpin, point, 2.8, 0.0, 13.0).expect("Newton converges on the arm out");
         assert!(
             frame().local(hairpin.eval(local)).y < 0.1,
             "a local foot on the arm out: {local}"
