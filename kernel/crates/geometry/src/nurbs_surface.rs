@@ -95,7 +95,7 @@ pub struct RegularRange {
 /// is asked, 264 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`]), and per pair of
 /// knot intervals a bound has met its points in Bernstein form, 32 bytes per point (512 for bicubic); once a bound
 /// reaches into the extension, 16 bytes per knot along that side and per knot interval met the data of the side
-/// ([`KeptSide`], 320 bytes for bicubic): about 44 KB
+/// ([`KeptSide`], 440 bytes for bicubic): about 47 KB
 /// for that surface. Behind the `Arc` of [`Surface::Nurbs`].
 #[derive(Clone, Debug)]
 pub struct NurbsSurface {
@@ -118,10 +118,10 @@ pub struct NurbsSurface {
 }
 
 /// What the bounds of a NURBS surface over a region take from one pair of knot intervals: the piece in Bernstein form,
-/// which every bound over a region that meets the piece starts from, and the values of the bounds where the region
-/// holds the piece whole. Each is a function of the control points of that piece alone, so the same for every region.
-/// A region of a search holds hundreds of pieces whole and cuts those at its border, and the searches of many questions
-/// about one surface meet the same pieces; without these values every question extracted every piece anew.
+/// which every bound over a region that meets the piece starts from, and the values of the bounds of the whole piece.
+/// Each is a function of the control points of that piece alone, so the same for every region. A region of a search
+/// holds hundreds of pieces whole and cuts those at its border, and the searches of many questions about one surface
+/// meet the same pieces; without these values every question extracted every piece anew.
 ///
 /// Invariant: a value present is the one its bound computes for the piece; `bernstein` holds the (p + 1)(q + 1)
 /// points and weights of the piece over its knot intervals as [`NurbsSurface::interval_patch`] lays them out.
@@ -140,7 +140,7 @@ struct KeptSpan {
     /// The bounds of its first derivatives ([`SurfaceEval::derivative_bounds`]).
     rates: Cache<Vec2>,
     /// The bounds of its mixed derivatives of the third and of the fourth order
-    /// ([`SurfaceEval::higher_derivative_bounds`]).
+    /// ([`NurbsSurface::whole_higher_bounds`]), which a region that cuts the piece takes too.
     higher: KeptHigher,
 }
 
@@ -185,15 +185,19 @@ impl KeptHigher {
 /// is made of and their common weight, and the degree. A function of the control points near that side alone, so the
 /// same for every piece of the extension along the interval.
 ///
-/// Invariant: `data` and `weights` have degree + 1 entries. Established by [`NurbsSurface::kept_side`].
+/// Invariant: `data` and `weights` have degree + 1 entries; a value of `transition` present is that of the transition
+/// made of them. Established by [`NurbsSurface::kept_side`] and [`NurbsSurface::whole_higher_bounds`].
 ///
 /// # Cost
-/// 80 bytes per coefficient: q + 1 coefficients, 3q + 1 for a rational surface.
+/// 80 bytes per coefficient (q + 1 coefficients, 3q + 1 for a rational surface) and 120 bytes of the bounds.
 #[derive(Clone, Debug)]
 struct KeptSide {
     data: Box<[[Vec3; 3]]>,
     weights: Box<[f64]>,
     degree: usize,
+    /// The bounds of the higher derivatives of the whole transition across the side along the interval
+    /// ([`NurbsSurface::whole_higher_bounds`]).
+    transition: KeptHigher,
 }
 
 impl PartialEq for NurbsSurface {
@@ -689,6 +693,7 @@ impl NurbsSurface {
                 data: (0..=degree).map(|l| [data[0][l], data[1][l], data[2][l]]).collect(),
                 weights: weight[..=degree].into(),
                 degree,
+                transition: KeptHigher::default(),
             }
         })
     }
@@ -801,14 +806,7 @@ impl NurbsSurface {
         let degree = side.degree;
         let along_knots = if across == 0 { &self.v_knots } else { &self.u_knots };
         let (a0, a1) = (along_knots.knot(span as isize), along_knots.knot(span as isize + 1));
-        let (c0, c1) = match piece.kind {
-            Kind::Transition(e) => {
-                let x = axis.end(e);
-                let y = x + e.sign() * axis.ell(e);
-                Range::spanning(x, y).ends()
-            }
-            _ => piece.part(),
-        };
+        let (c0, c1) = whole_span(axis, piece);
         let rational = self.is_rational();
         let (du, dv, region) = if across == 0 {
             (count - 1, degree, Box2::new(Vec2::new(c0, a0), Vec2::new(c1, a1)))
@@ -843,17 +841,7 @@ impl NurbsSurface {
         let t = self.inside(au.end(eu), av.end(ev), 2, 2, 4);
         let (ru, nu) = extension_rows(pu.kind, pu, &au);
         let (rv, nv) = extension_rows(pv.kind, pv, &av);
-        let span = |kind: Kind, piece: &Piece, axis: &Axis| match kind {
-            Kind::Transition(e) => {
-                let x = axis.end(e);
-                let y = x + e.sign() * axis.ell(e);
-                Range::spanning(x, y).ends()
-            }
-            _ => piece.part(),
-        };
-        let (u0, u1) = span(pu.kind, pu, &au);
-        let (v0, v1) = span(pv.kind, pv, &av);
-        let mut patch = Patch::new(nu - 1, nv - 1, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)), false);
+        let mut patch = Patch::new(nu - 1, nv - 1, self.whole_region(pu, pv), false);
         let (su, sv) = (eu.sign(), ev.sign());
         let signed = |row: &[f64; 3], sign: f64| [row[0], row[1] * sign, row[2]];
         for (k, row_u) in ru.iter().enumerate().take(nu) {
@@ -880,20 +868,53 @@ impl NurbsSurface {
     /// # Cost
     /// O(1); the first call allocates the table, 264 bytes per pair of knots.
     fn kept(&self, pu: &Piece, pv: &Piece) -> Option<&KeptSpan> {
-        let whole = |piece: &Piece, knots: &KnotVector| match piece.kind {
+        let [au, av] = self.axes();
+        let whole = |axis: &Axis, piece: &Piece| match piece.kind {
             Kind::Interval(s) => {
                 let (lo, hi) = piece.part();
+                let (from, to) = whole_span(axis, piece);
                 equal_exact(
                     &[lo, hi],
-                    &[knots.knot(s as isize), knots.knot(s as isize + 1)],
+                    &[from, to],
                     "the part of a piece against its knot interval: only the same values are the whole interval",
                 )
                 .then_some(s)
             }
             Kind::Transition(_) | Kind::Ray(_) => None,
         };
-        let (su, sv) = (whole(pu, &self.u_knots)?, whole(pv, &self.v_knots)?);
+        let (su, sv) = (whole(&au, pu)?, whole(&av, pv)?);
         Some(self.kept_interval(su, sv))
+    }
+
+    /// The region over which [`NurbsSurface::whole_patch`] lays the pieces `pu` × `pv` ([`whole_span`] per direction).
+    fn whole_region(&self, pu: &Piece, pv: &Piece) -> Box2 {
+        let [au, av] = self.axes();
+        let ((u0, u1), (v0, v1)) = (whole_span(&au, pu), whole_span(&av, pv));
+        Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
+    }
+
+    /// The bounds of the higher derivatives of the whole pieces `pu` × `pv` ([`Patch::higher_derivative_bounds`]), of
+    /// the fourth order only where `fourth` asks them. Where the whole piece does not depend on the region, they are
+    /// kept with the data it is made of: for a pair of knot intervals in [`KeptSpan`], for a transition along a knot
+    /// interval in [`KeptSide`]. Those of a corner and of a ray, whose patch lies over its part, are computed as asked.
+    ///
+    /// # Preconditions
+    /// Both pieces are bounded.
+    ///
+    /// # Cost
+    /// O(1) where kept; otherwise that of the patch and its bounds.
+    fn whole_higher_bounds(&self, pu: &Piece, pv: &Piece, fourth: bool) -> HigherDerivativeBounds {
+        let of = |fourth: bool| self.whole_patch(pu, pv).higher_derivative_bounds(fourth);
+        let kept = match (pu.kind, pv.kind) {
+            (Kind::Interval(su), Kind::Interval(sv)) => Some(&self.kept_interval(su, sv).higher),
+            (Kind::Interval(su), Kind::Transition(end)) => Some(&self.kept_side(1, end, su).transition),
+            (Kind::Transition(end), Kind::Interval(sv)) => Some(&self.kept_side(0, end, sv).transition),
+            (Kind::Ray(_), _) | (_, Kind::Ray(_)) | (Kind::Transition(_), Kind::Transition(_)) => None,
+        };
+        match kept {
+            Some(kept) => kept.get_or_build(fourth, of),
+            None => of(fourth),
+        }
     }
 
     /// The values kept for the pair of knot intervals that start at the knots `su` and `sv` ([`KeptSpan`]).
@@ -1315,6 +1336,22 @@ fn piece_at(axis: &Axis, t: f64) -> Piece {
     }
 }
 
+/// The range over which a patch lays the whole of the piece `piece` of the direction `axis`: its knot interval, its
+/// transition, or for a ray, which has no end, its part.
+///
+/// # Preconditions
+/// `piece` is a piece of `axis`, bounded.
+fn whole_span(axis: &Axis, piece: &Piece) -> (f64, f64) {
+    match piece.kind {
+        Kind::Interval(s) => (axis.knots.knot(s as isize), axis.knots.knot(s as isize + 1)),
+        Kind::Transition(end) => {
+            let x = axis.end(end);
+            Range::spanning(x, x + end.sign() * axis.ell(end)).ends()
+        }
+        Kind::Ray(_) => piece.part(),
+    }
+}
+
 /// The parts of the pieces `pu` × `pv` in the range of the knots, as a region.
 fn part_of(pu: &Piece, pv: &Piece) -> Box2 {
     let (u0, u1) = pu.part();
@@ -1627,8 +1664,8 @@ impl SurfaceEval for NurbsSurface {
     /// infinity.
     ///
     /// # Cost
-    /// Per piece over `region` at most the bounds of the whole piece and of its part, both without the fourth order where
-    /// the region holds several pieces; for a pair of knot intervals held whole kept ([`KeptSpan`]).
+    /// Per piece over `region` the bounds of the whole piece, mostly kept ([`NurbsSurface::whole_higher_bounds`]), and
+    /// of its part where `region` cuts it, both without the fourth order where the region holds several pieces.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let [au, av] = self.axes();
         let wide = |p: &Piece| {
@@ -1667,24 +1704,17 @@ impl SurfaceEval for NurbsSurface {
                 if !wide(&pv) {
                     return;
                 }
-                let bounds = |fourth: bool| {
-                    let whole = self.whole_patch(&pu, &pv);
-                    let of_whole = whole.higher_derivative_bounds(fourth);
-                    let part = part_of(&pu, &pv);
-                    if equal_exact(
-                        &part,
-                        &whole.region,
-                        "the part of a piece against the region of its patch: only the same values are the whole piece",
-                    ) {
-                        of_whole
-                    } else {
-                        of_whole.smaller(whole.subdivided(part).higher_derivative_bounds(fourth))
-                    }
+                let of_whole = self.whole_higher_bounds(&pu, &pv, one_piece);
+                let bounds = if equal_exact(
+                    &part_of(&pu, &pv),
+                    &self.whole_region(&pu, &pv),
+                    "the part of a piece against the region of its whole: only the same values are the whole piece",
+                ) {
+                    of_whole
+                } else {
+                    of_whole.smaller(self.patch(&pu, &pv).higher_derivative_bounds(one_piece))
                 };
-                largest = largest.larger(match self.kept(&pu, &pv) {
-                    Some(kept) => kept.higher.get_or_build(one_piece, bounds),
-                    None => bounds(one_piece),
-                });
+                largest = largest.larger(bounds);
             });
         });
         (!unbounded).then_some(largest)
