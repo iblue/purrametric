@@ -346,3 +346,83 @@ fn a_gap_between_two_pieces_within_their_tolerance_is_no_kink() {
     ]));
     assert!(found.is_empty(), "{found:?}");
 }
+
+/// The banded system of the tests: size n, half bandwidth b, entries from a fixed sequence, the diagonal dominant so
+/// that it is positive definite; as a banded matrix and as dense rows.
+fn banded_system(n: usize, b: usize) -> (super::support::Banded, Vec<Vec<f64>>) {
+    let mut k = super::support::Banded::new(n, b);
+    let mut dense = vec![vec![0.0; n]; n];
+    let entry = |i: usize, j: usize| ((i * 7 + j * 13) % 11) as f64 / 11.0 - 0.45;
+    for i in 0..n {
+        for j in i.saturating_sub(b)..i {
+            let v = entry(i, j);
+            k.add(i, j, v);
+            dense[i][j] += v;
+            dense[j][i] += v;
+        }
+        let d = 2.0 * b as f64 + 1.0 + (i % 3) as f64;
+        k.add(i, i, d);
+        dense[i][i] += d;
+    }
+    (k, dense)
+}
+
+#[test]
+fn a_banded_system_is_solved_for_every_size_and_band() {
+    for (n, b) in [(1, 0), (2, 1), (9, 3), (9, 8), (20, 5), (37, 6), (50, 11), (64, 1)] {
+        let (mut k, dense) = banded_system(n, b);
+        let x: Vec<f64> = (0..n).map(|i| 1.0 + 0.5 * pm_numerics::sin(i as f64)).collect();
+        let mut y: Vec<f64> = dense
+            .iter()
+            .map(|row| row.iter().zip(&x).map(|(a, x)| a * x).sum())
+            .collect();
+        k.factor().expect("positive definite");
+        k.solve(&mut y);
+        for (got, want) in y.iter().zip(&x) {
+            assert!((got - want).abs() < 1e-12, "n = {n}, b = {b}: {got} against {want}");
+        }
+    }
+}
+
+#[test]
+fn a_banded_system_gives_the_entries_it_was_given_and_zero_beyond_the_band() {
+    let (k, dense) = banded_system(12, 3);
+    for i in 0..12 {
+        for j in 0..12 {
+            assert_eq!(k.get(i, j), dense[i][j], "({i}, {j})");
+        }
+    }
+}
+
+#[test]
+fn a_banded_system_that_is_not_positive_definite_does_not_factor() {
+    let mut k = super::support::Banded::new(4, 1);
+    for i in 0..4 {
+        k.add(i, i, 1.0);
+    }
+    k.add(1, 0, 2.0);
+    assert_eq!(k.factor(), Err(pm_numerics::SolveError::Singular));
+}
+
+#[test]
+fn a_banded_system_is_solved_as_the_envelope_of_the_numerics_solves_it() {
+    let (n, b) = (40, 7);
+    let (mut k, dense) = banded_system(n, b);
+    let mut envelope = pm_numerics::SymmetricEnvelope::zeros((0..n).map(|i| i.saturating_sub(b)).collect());
+    for i in 0..n {
+        for j in i.saturating_sub(b)..=i {
+            envelope.add(i, j, dense[i][j]);
+        }
+    }
+    let rhs: Vec<f64> = (0..n).map(|i| pm_numerics::cos(i as f64 * 0.3)).collect();
+    let reference = envelope
+        .cholesky()
+        .expect("positive definite")
+        .solve(&pm_numerics::Vector::from_values(rhs.clone()));
+    let mut y = rhs;
+    k.factor().expect("positive definite");
+    k.solve(&mut y);
+    for (got, want) in y.iter().zip(reference.values()) {
+        assert!((got - want).abs() < 1e-13, "{got} against {want}");
+    }
+}

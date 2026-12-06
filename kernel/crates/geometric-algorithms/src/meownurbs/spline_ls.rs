@@ -187,6 +187,12 @@ impl Grid {
     pub fn idx(&self, iu: usize, iv: usize, c: usize) -> usize {
         self.at_scalar(iu, iv) * 3 + c
     }
+    /// How far the unknown of a scalar field lies from that of the control point before it along u and along v:
+    /// `at_scalar(iu, iv)` = `iu` · strides.0 + `iv` · strides.1.
+    #[inline]
+    pub fn scalar_strides(&self) -> (usize, usize) {
+        if self.v_inner { (self.cv, 1) } else { (1, self.cu) }
+    }
     /// The unknown of control point (iu, iv) of a scalar field (one per
     /// control point, the order of `idx`).
     #[inline]
@@ -1069,6 +1075,22 @@ impl Rows {
             .map(move |(x, &f)| (su + x / m1, sv + x % m1, f))
     }
 
+    /// The unknowns of row r's terms in a scalar field, in the order of [`Rows::terms`] (the first `(p + 1)²`).
+    #[inline]
+    fn scalar_unknowns(&self, grid: &Grid, r: usize) -> [usize; MAX_LOCAL] {
+        let m1 = self.p + 1;
+        let (su, sv) = self.first[r];
+        let (by_u, by_v) = grid.scalar_strides();
+        let base = su * by_u + sv * by_v;
+        let mut ix = [0; MAX_LOCAL];
+        for i in 0..m1 {
+            for j in 0..m1 {
+                ix[i * m1 + j] = base + i * by_u + j * by_v;
+            }
+        }
+        ix
+    }
+
     /// Row r's value for the unknowns x of a layout (the full fill's: its
     /// direction's component).
     pub fn value(&self, grid: &Grid, layout: Layout, r: usize, x: &[f64]) -> f64 {
@@ -1081,7 +1103,14 @@ impl Rows {
                     f * (n.x * x[i] + n.y * x[i + 1] + n.z * x[i + 2])
                 })
                 .sum(),
-            Layout::Scalar { .. } => self.terms(r).map(|(iu, iv, f)| f * x[grid.at_scalar(iu, iv)]).sum(),
+            Layout::Scalar { .. } => {
+                let m = (self.p + 1) * (self.p + 1);
+                let ix = self.scalar_unknowns(grid, r);
+                self.vals[r * m..(r + 1) * m]
+                    .iter()
+                    .zip(&ix)
+                    .fold(0.0, |s, (&f, &i)| s + f * x[i])
+            }
         }
     }
 
@@ -1123,13 +1152,10 @@ impl Rows {
                     }
                 }
                 Layout::Scalar { .. } => {
+                    let ix = self.scalar_unknowns(grid, r);
                     for a in 0..m {
                         for b in 0..=a {
-                            k.add(
-                                grid.at_scalar(t[a].0, t[a].1),
-                                grid.at_scalar(t[b].0, t[b].1),
-                                wr * t[a].2 * t[b].2,
-                            );
+                            k.add(ix[a], ix[b], wr * t[a].2 * t[b].2);
                         }
                     }
                 }
@@ -1146,14 +1172,17 @@ impl Rows {
                 continue;
             }
             let (wr, n) = (wgt * self.w[r], self.dir[r]);
+            if let Layout::Scalar { .. } = layout {
+                let m = (self.p + 1) * (self.p + 1);
+                let ix = self.scalar_unknowns(grid, r);
+                for (&f, &i) in self.vals[r * m..(r + 1) * m].iter().zip(&ix) {
+                    rhs[i] += wr * f * t;
+                }
+                continue;
+            }
             for (iu, iv, f) in self.terms(r) {
-                match layout {
-                    Layout::Coupled => {
-                        for c in 0..3 {
-                            rhs[grid.idx(iu, iv, c)] += wr * f * n[c] * t;
-                        }
-                    }
-                    Layout::Scalar { .. } => rhs[grid.at_scalar(iu, iv)] += wr * f * t,
+                for c in 0..3 {
+                    rhs[grid.idx(iu, iv, c)] += wr * f * n[c] * t;
                 }
             }
         }

@@ -15,7 +15,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Cholesky, SolveError, SymmetricEnvelope, Vec2, Vec3, acos, orient, sqrt};
+use pm_numerics::{SINGULAR_PIVOT, SolveError, Vec2, Vec3, acos, orient, sqrt};
 
 /// The highest degree of the fill plus one: the basis functions not zero at a point.
 pub(super) const MAX_ORDER: usize = 8;
@@ -212,13 +212,22 @@ pub(super) fn ders_basis_funs<const M: usize>(
 /// A symmetric positive definite matrix of half bandwidth `b`, its lower triangle within the band, and once
 /// [`Banded::factor`] has run its Cholesky factor.
 ///
-/// Invariant: every entry added lies within the band. Established by [`Banded::add`].
+/// Row i holds its entries of the columns i − b to i, the diagonal last, in `b + 1` places of one row-major array
+/// (the places of columns before the first one stay zero). The factor takes the places of the matrix. A row of the
+/// factor and the vector it is applied to are read along stretches of memory, in sums of several parts that the
+/// processor runs side by side ([`dot`]), and the substitution backwards runs down a row of the factor as it lies.
+///
+/// Invariant: every entry added lies within the band; `factored` tells whether `a` holds the factor. Established by
+/// [`Banded::add`] and [`Banded::factor`].
+///
+/// # Cost
+/// 8 bytes per place, n · (b + 1) of them. The factor O(n · b²), a solution O(n · b).
 #[derive(Clone, Debug)]
 pub(super) struct Banded {
     n: usize,
     b: usize,
-    matrix: SymmetricEnvelope,
-    factor: Option<Cholesky>,
+    a: Vec<f64>,
+    factored: bool,
 }
 
 impl Banded {
@@ -227,8 +236,8 @@ impl Banded {
         Banded {
             n,
             b,
-            matrix: SymmetricEnvelope::zeros((0..n).map(|i| i.saturating_sub(b)).collect()),
-            factor: None,
+            a: vec![0.0; n * (b + 1)],
+            factored: false,
         }
     }
 
@@ -242,40 +251,131 @@ impl Banded {
         self.b
     }
 
+    /// The place of the entry (i, j), j ≤ i.
+    ///
+    /// # Preconditions
+    /// i − j ≤ the band, i < n.
+    #[inline]
+    fn place(&self, i: usize, j: usize) -> usize {
+        debug_assert!(
+            j <= i && i - j <= self.b && i < self.n,
+            "({i}, {j}) lies in the band of the matrix"
+        );
+        i * (self.b + 1) + self.b + j - i
+    }
+
     /// Adds v at (i, j) and (j, i).
     ///
     /// # Preconditions
     /// |i − j| ≤ the band; not factored.
+    #[inline]
     pub(super) fn add(&mut self, i: usize, j: usize, v: f64) {
         let (i, j) = if i >= j { (i, j) } else { (j, i) };
-        self.matrix.add(i, j, v);
+        let at = self.place(i, j);
+        self.a[at] += v;
     }
 
-    /// The entry at (i, j) (before the factorization).
+    /// The entry at (i, j) (before the factorization); zero beyond the band.
     pub(super) fn get(&self, i: usize, j: usize) -> f64 {
         let (i, j) = if i >= j { (i, j) } else { (j, i) };
-        self.matrix.at(i, j)
+        if i - j > self.b { 0.0 } else { self.a[self.place(i, j)] }
     }
 
-    /// Factors the matrix (Cholesky).
+    /// Factors the matrix (Cholesky), in place.
     ///
     /// # Errors
-    /// [`SolveError::Singular`] where it is not positive definite.
+    /// [`SolveError::Singular`] where it is not positive definite: a pivot not above [`SINGULAR_PIVOT`] times the
+    /// largest diagonal entry.
     pub(super) fn factor(&mut self) -> Result<(), SolveError> {
-        let matrix = std::mem::replace(&mut self.matrix, SymmetricEnvelope::zeros(Vec::new()));
-        self.factor = Some(matrix.cholesky()?);
+        assert!(!self.factored, "a matrix is factored once");
+        let (n, b) = (self.n, self.b);
+        let w = b + 1;
+        let largest = (0..n).fold(0.0, |m: f64, i| m.max(self.a[i * w + b].abs()));
+        for i in 0..n {
+            let first = i.saturating_sub(b);
+            // The rows before i, finished, and row i from its first column, in place.
+            let (before, tail) = self.a.split_at_mut(i * w);
+            let row = &mut tail[..w];
+            for j in first..i {
+                // Σ L_ik L_jk over the columns of row i before j; row j holds all of them, as j − b ≤ first.
+                let at_i = first + b - i;
+                let at_j = j * w + first + b - j;
+                let len = j - first;
+                let s = row[at_i + len] - dot(&row[at_i..at_i + len], &before[at_j..at_j + len]);
+                row[at_i + len] = s / before[j * w + b];
+            }
+            let at_i = first + b - i;
+            let used = &row[at_i..b];
+            let d = row[b] - dot(used, used);
+            if d.is_nan() || d <= SINGULAR_PIVOT * largest {
+                return Err(SolveError::Singular);
+            }
+            row[b] = sqrt(d);
+        }
+        self.factored = true;
         Ok(())
     }
 
-    /// Solves the factored system for the right-hand side y, in place.
+    /// Solves the factored system for the right-hand side y, in place: forward with a row of the factor at a time,
+    /// then backwards by taking the column of the unknown just found off the rest.
     ///
     /// # Preconditions
-    /// Factored.
+    /// Factored; `y` has the size of the matrix.
     pub(super) fn solve(&self, y: &mut [f64]) {
-        let factor = self.factor.as_ref().expect("a factored system is solved");
-        factor.solve_in_place(y);
+        assert!(self.factored, "a factored system is solved");
+        let (n, b) = (self.n, self.b);
+        assert_eq!(y.len(), n, "the right-hand side has the size of the matrix");
+        let w = b + 1;
+        for i in 0..n {
+            let first = i.saturating_sub(b);
+            let row = &self.a[i * w..(i + 1) * w];
+            let at_i = first + b - i;
+            y[i] = (y[i] - dot(&row[at_i..b], &y[first..i])) / row[b];
+        }
+        for i in (0..n).rev() {
+            let first = i.saturating_sub(b);
+            let row = &self.a[i * w..(i + 1) * w];
+            let at_i = first + b - i;
+            let yi = y[i] / row[b];
+            y[i] = yi;
+            for (yk, l) in y[first..i].iter_mut().zip(&row[at_i..b]) {
+                *yk -= l * yi;
+            }
+        }
     }
 }
+
+/// The sum of the products of two slices of equal length: four partial sums over the elements by their place modulo
+/// four, which the processor adds side by side, and the sum of these and of the rest. The same on every platform.
+///
+/// # Preconditions
+/// The slices have one length.
+#[inline(always)]
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    debug_assert_eq!(a.len(), b.len(), "slices of one length");
+    let n = a.len();
+    let b = &b[..n];
+    let whole = n - n % DOT_PARTS;
+    let mut parts = [0.0; DOT_PARTS];
+    let mut k = 0;
+    while k < whole {
+        parts[0] += a[k] * b[k];
+        parts[1] += a[k + 1] * b[k + 1];
+        parts[2] += a[k + 2] * b[k + 2];
+        parts[3] += a[k + 3] * b[k + 3];
+        k += DOT_PARTS;
+    }
+    let mut rest = 0.0;
+    while k < n {
+        rest += a[k] * b[k];
+        k += 1;
+    }
+    (parts[0] + parts[1]) + (parts[2] + parts[3]) + rest
+}
+
+/// The partial sums of [`dot`]: the lanes of a vector register of four doubles, about the length of a multiplication's
+/// latency in the processor's cycles, so that the products and sums of a long row run side by side.
+const DOT_PARTS: usize = 4;
 
 /// Closed polygons in the plane of the domain: the outline of a fill over its parameters, the outer loop
 /// counterclockwise and holes clockwise. Each loop closes from its last point back to its first.
