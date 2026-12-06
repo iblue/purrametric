@@ -28,12 +28,12 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::sync::Arc;
 
-use pm_cache::Cache;
+use pm_cache::{Cache, KeyedCache};
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range, SolveError,
     Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, equal_exact, is_sliver,
-    larger_exact, largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
+    larger_exact, largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt, total_order_key,
 };
 
 use crate::bernstein::{Coordinates, SEGMENT_CAPACITY, Segment, cone_of, derivative_coefficient_ranges, length_of};
@@ -275,6 +275,7 @@ pub struct Nurbs<P> {
     winding: P,
     ends: [Option<CurveEnd<P>>; 2],
     extractions: Arc<Extractions<P>>,
+    boxes: Arc<Boxes>,
 }
 
 /// The knot intervals of a curve in Bernstein form, each extracted on its first use and kept: every box, extent and
@@ -292,6 +293,24 @@ pub struct Nurbs<P> {
 /// interval, about 0.1 KB in space). Reading a kept interval is one atomic load. Thread-safe: each interval is built
 /// at most once ([`Cache`]).
 struct Extractions<P>(Cache<Box<[Cache<Kept<P>>]>>);
+
+/// The boxes of a curve over the ranges asked, kept: the box of an edge or of a lane is asked again and again for the
+/// same range (at every question about it, over every knot interval of it), and the hulls of the pieces it takes the
+/// union of cost the points of every interval. The store is kept with the curve, shared by its clones, and is no part
+/// of its value (== and the hash ignore it); a curve in space keeps its boxes in `space`, one in a plane in `plane`.
+///
+/// Invariant: a box kept is the box of its curve over the range it is kept for, which depends on the knots, the points,
+/// the weights, the winding and the ends of the curve. Established by [`Nurbs::bounding_box`]; every construction that
+/// changes any of them, [`Nurbs::set_ends`] included, starts with an empty store.
+///
+/// # Cost
+/// Nothing until a box is asked, then about 100 bytes per range asked. A kept box is a read lock and a search in a
+/// tree of the ranges. Thread-safe: a box is built once per range asked at the same time at most ([`KeyedCache`]).
+#[derive(Default)]
+struct Boxes {
+    space: KeyedCache<(i64, i64), Box3>,
+    plane: KeyedCache<(i64, i64), Box2>,
+}
 
 /// An interval kept by [`Extractions`]: its Bernstein points, and its weights where the curve is rational.
 struct Kept<P> {
@@ -315,6 +334,19 @@ impl<P> PartialEq for Extractions<P> {
 impl<P> fmt::Debug for Extractions<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Extractions")
+    }
+}
+
+/// A store of derived values is no part of the value.
+impl PartialEq for Boxes {
+    fn eq(&self, _: &Boxes) -> bool {
+        true
+    }
+}
+
+impl fmt::Debug for Boxes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Boxes")
     }
 }
 
@@ -411,9 +443,10 @@ impl<P: InnerProductSpace> Nurbs<P> {
             winding,
             ends: [None, None],
             extractions: Arc::default(),
+            boxes: Arc::default(),
         };
         curve.check_regular()?;
-        curve.ends = curve.extensions().map(|e| e.map(CurveEnd::Continued));
+        curve.set_ends(curve.extensions().map(|e| e.map(CurveEnd::Continued)));
         Ok(curve)
     }
 
@@ -451,8 +484,15 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// ```
     pub fn bounded(mut self, limits: [DomainLimit; 2]) -> Nurbs<P> {
         assert!(!self.knots.is_periodic(), "only an open curve has ends to bound");
-        self.ends = limits.map(|limit| Some(CurveEnd::Bounded(limit)));
+        self.set_ends(limits.map(|limit| Some(CurveEnd::Bounded(limit))));
         self
+    }
+
+    /// Puts `ends` on the curve and drops the boxes kept for the ends it had ([`Boxes`]); the intervals kept do not
+    /// depend on them.
+    fn set_ends(&mut self, ends: [Option<CurveEnd<P>>; 2]) {
+        self.ends = ends;
+        self.boxes = Arc::default();
     }
 
     /// The same curve on `knots`, a knot vector with its own knots, shared: several curves over one parameter (a curve
@@ -555,7 +595,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
         let joined = Nurbs::from_c2_quintics(&breaks, &pieces, None)?;
         let knots = Arc::new(joined.knots.with_parts_per_interval(self.knots.parts_per_interval()));
         let mut joined = joined.on_knots(&knots);
-        joined.ends = [self.ends[0], next.ends[1]];
+        joined.set_ends([self.ends[0], next.ends[1]]);
         Ok(joined)
     }
 
@@ -589,6 +629,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             winding: self.winding,
             ends: [self.ends[1], self.ends[0]],
             extractions: Arc::default(),
+            boxes: Arc::default(),
         }
     }
 
@@ -684,18 +725,20 @@ impl<P: InnerProductSpace> Nurbs<P> {
         let whole = Nurbs::from_c2_quintics(&breaks, &pieces, None)?;
         let knots = Arc::new(whole.knots.with_parts_per_interval(self.knots.parts_per_interval()));
         let mut whole = whole.on_knots(&knots);
-        whole.ends = [self.ends[0], next.ends[1]];
+        whole.set_ends([self.ends[0], next.ends[1]]);
         Ok(whole)
     }
 
     /// The ends of `ends` that are bounded, put on this curve of the same range: for a curve rebuilt from the data of
     /// another one, whose bounds it keeps.
     fn bounded_like(mut self, ends: &[Option<CurveEnd<P>>; 2]) -> Nurbs<P> {
-        for (end, of) in self.ends.iter_mut().zip(ends) {
+        let mut bounded = self.ends;
+        for (end, of) in bounded.iter_mut().zip(ends) {
             if let Some(CurveEnd::Bounded(limit)) = of {
                 *end = Some(CurveEnd::Bounded(*limit));
             }
         }
+        self.set_ends(bounded);
         self
     }
 
@@ -1050,6 +1093,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             winding: self.winding,
             ends: self.ends.map(|e| e.map(|e| e.reparametrized(factor))),
             extractions: Arc::default(),
+            boxes: Arc::default(),
         })
     }
 
@@ -1065,6 +1109,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             winding: vector(self.winding),
             ends: self.ends.map(|e| e.map(|e| e.mapped(&point, &vector))),
             extractions: Arc::default(),
+            boxes: Arc::default(),
         }
     }
 
@@ -1091,6 +1136,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             winding: vector(self.winding),
             ends: self.ends.map(|e| e.map(|e| e.mapped(&point, &vector))),
             extractions: Arc::default(),
+            boxes: Arc::default(),
         }
     }
 
@@ -1533,10 +1579,13 @@ impl Nurbs<f64> {
             winding: 0.0,
             ends: [None, None],
             extractions: Arc::default(),
+            boxes: Arc::default(),
         };
-        function.ends = function
-            .extensions_by(Extension::unfolding)
-            .map(|e| e.map(CurveEnd::Continued));
+        function.set_ends(
+            function
+                .extensions_by(Extension::unfolding)
+                .map(|e| e.map(CurveEnd::Continued)),
+        );
         Ok(function)
     }
 
@@ -1902,16 +1951,24 @@ impl CurveEval for NurbsCurve {
 
     /// The hulls of the pieces, united in their order and grown by the linear resolution for the rounding of the
     /// extraction and the subdivision; unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// Kept per range ([`Boxes`]): a lookup for a range asked before; otherwise O(degree) per knot interval of
+    /// the range.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
-        let mut b = Box3::empty();
-        let reach = self.hull_points(t0, t1, |p| b = b.union(&Box3::from_points([p])));
-        match reach {
-            Reach::Bounded => b.expanded(LINEAR_RESOLUTION),
-            Reach::Unbounded => Box3::new(
-                Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
-                Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
-            ),
-        }
+        self.boxes
+            .space
+            .get_or_build((total_order_key(t0), total_order_key(t1)), || {
+                let mut b = Box3::empty();
+                let reach = self.hull_points(t0, t1, |p| b = b.union(&Box3::from_points([p])));
+                match reach {
+                    Reach::Bounded => b.expanded(LINEAR_RESOLUTION),
+                    Reach::Unbounded => Box3::new(
+                        Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+                        Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+                    ),
+                }
+            })
     }
 
     /// The hulls of the pieces along d, grown like the bounding box by the linear resolution times |d|; unbounded
@@ -2033,20 +2090,28 @@ impl PCurveEval for NurbsCurve2 {
 
     /// The hulls of the pieces moved by their windings, united and grown by the parameter resolution at the largest
     /// coordinate; unbounded where a ray reaches to infinity.
+    ///
+    /// # Cost
+    /// Kept per range ([`Boxes`]): a lookup for a range asked before; otherwise O(degree) per knot interval of
+    /// the range.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box2 {
-        let mut b = Box2::empty();
-        let reach = self.hull_points(t0, t1, |p| b = b.union(&Box2::from_points([p])));
-        match reach {
-            Reach::Bounded => {
-                let size = largest_exact(
-                    [b.min.y.abs(), b.max.x.abs(), b.max.y.abs()],
-                    b.min.x.abs(),
-                    "coordinates of one box, the largest of which scales it; a tie changes nothing",
-                );
-                b.expanded(parameter_resolution_at(size))
-            }
-            Reach::Unbounded => Box2::unbounded(),
-        }
+        self.boxes
+            .plane
+            .get_or_build((total_order_key(t0), total_order_key(t1)), || {
+                let mut b = Box2::empty();
+                let reach = self.hull_points(t0, t1, |p| b = b.union(&Box2::from_points([p])));
+                match reach {
+                    Reach::Bounded => {
+                        let size = largest_exact(
+                            [b.min.y.abs(), b.max.x.abs(), b.max.y.abs()],
+                            b.min.x.abs(),
+                            "coordinates of one box, the largest of which scales it; a tie changes nothing",
+                        );
+                        b.expanded(parameter_resolution_at(size))
+                    }
+                    Reach::Unbounded => Box2::unbounded(),
+                }
+            })
     }
 
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
@@ -2212,6 +2277,42 @@ mod tests {
         let points =
             [(0.0, 0.0), (2.0, -1.0), (4.0, 0.0), (5.0, 2.0), (2.0, 4.0)].map(|(x, y)| Vec3::new(x, y, 0.5 * x));
         NurbsCurve::new(k, points.to_vec(), Vec::new()).expect("a regular loop")
+    }
+
+    #[test]
+    fn the_box_over_a_range_asked_again_is_the_one_of_the_first_ask_and_of_a_fresh_curve() {
+        let c = curve();
+        let fresh = |t0: f64, t1: f64| NurbsCurve::clone(&c).moved(|p| p, |v| v).bounding_box(t0, t1);
+        for (t0, t1) in [(0.0, 4.0), (0.3, 3.7), (1.0, 2.5), (2.2, 2.2)] {
+            let first = c.bounding_box(t0, t1);
+            assert_eq!(first, fresh(t0, t1), "[{t0}, {t1}]");
+            assert_eq!(c.bounding_box(t0, t1), first, "[{t0}, {t1}] asked again");
+        }
+        // The ranges are told apart exactly, and a clone shares what is kept and answers the same.
+        assert_ne!(c.bounding_box(0.0, 4.0), c.bounding_box(0.0, 1.0));
+        assert_eq!(c.clone().bounding_box(0.3, 3.7), c.bounding_box(0.3, 3.7));
+        // A curve made from it keeps nothing of it: the box of the curve moved by 10 along x is moved by 10.
+        let moved = c.moved(|p| p + Vec3::new(10.0, 0.0, 0.0), |v| v);
+        let (b, m) = (c.bounding_box(0.0, 4.0), moved.bounding_box(0.0, 4.0));
+        assert!(
+            (m.min.x - b.min.x - 10.0).abs() < 1e-12 && (m.max.x - b.max.x - 10.0).abs() < 1e-12,
+            "{b:?} {m:?}"
+        );
+        // The ends are part of what a box depends on: the curve bounded after it was asked is not served the box of its
+        // continuation beyond the knots.
+        let continued = c.bounding_box(3.0, 5.0);
+        let bounded = c.clone().bounded([DomainLimit::EndOfData; 2]);
+        assert_eq!(
+            bounded.bounding_box(3.0, 4.0),
+            curve().bounded([DomainLimit::EndOfData; 2]).bounding_box(3.0, 4.0)
+        );
+        assert_ne!(continued, bounded.bounding_box(3.0, 4.0));
+        // The curve in a plane keeps its boxes as well.
+        let flat =
+            NurbsCurve2::bezier(vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0), Vec2::new(3.0, 0.0)]).expect("ok");
+        let (once, again) = (flat.bounding_box(0.0, 0.5), flat.bounding_box(0.0, 0.5));
+        assert_eq!(once, again);
+        assert_ne!(flat.bounding_box(0.0, 1.0), once);
     }
 
     #[test]
