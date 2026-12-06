@@ -43,6 +43,7 @@ mod flatten;
 mod flattening;
 #[cfg(test)]
 mod imported_edge_tests;
+mod line_crossing;
 #[cfg(test)]
 mod lying_tests;
 mod march;

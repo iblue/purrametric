@@ -708,6 +708,21 @@ impl<P: VectorSpace> Segment<P> {
         self.rational
     }
 
+    /// The range [t0, t1] of the parameter the piece is in Bernstein form over.
+    pub fn range(&self) -> (f64, f64) {
+        (self.t0, self.t1)
+    }
+
+    /// The same piece over the range moved by `by`: the point at t + `by` is the point of this piece at t, as a piece
+    /// of a periodic curve stands for the same piece a period on.
+    pub fn moved(&self, by: f64) -> Segment<P> {
+        Segment {
+            t0: self.t0 + by,
+            t1: self.t1 + by,
+            ..*self
+        }
+    }
+
     /// The projected points P = H / w: the curve lies in their convex hull.
     pub fn hull(&self) -> impl Iterator<Item = P> + Clone + '_ {
         (0..=self.degree).map(|k| {

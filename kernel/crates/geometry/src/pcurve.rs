@@ -10,6 +10,7 @@ use pm_numerics::{
     larger_exact, same_parameter,
 };
 
+use crate::bernstein::Segment;
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::curve::Curve;
@@ -23,8 +24,8 @@ use crate::frame::Frame;
 use crate::frame::Frame2;
 use crate::line::Line;
 use crate::line2::Line2;
-use crate::nurbs::NurbsCurve2;
-use crate::nurbs::TRANSITION_DEGREE;
+use crate::nurbs::{NurbsCurve2, Reach, TRANSITION_DEGREE};
+use crate::periodic::covers_period;
 use crate::sinusoid2::Sinusoid2;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -138,6 +139,35 @@ impl PCurveEval for PCurve {
     }
 }
 
+/// The pieces of a NURBS curve over [t0, t1] for [`PCurve::bernstein_pieces`]. A range of a whole period or more of a
+/// closed curve is visited by the curve as the one period of its knots, which holds all of the curve but is not the
+/// range asked for; it is halved until each part is shorter than the period, except for the period of the knots itself.
+fn nurbs_pieces(nurbs: &NurbsCurve2, t0: f64, t1: f64, visit: &mut impl FnMut(&Segment<Vec2>, Vec2)) -> bool {
+    if let Some(period) = nurbs.period() {
+        let (first, _) = nurbs.knots().range();
+        let is_period = equal_exact(
+            &(t0, t1),
+            &(first, first + period),
+            "the range asked for against the period of the knots: the same numbers where it is that period",
+        );
+        if covers_period(t0, t1, period) && !is_period {
+            let middle = t0 + (t1 - t0) / 2.0;
+            return nurbs_pieces(nurbs, t0, middle, visit) && nurbs_pieces(nurbs, middle, t1, visit);
+        }
+    }
+    nurbs.moved_pieces(t0, t1, |piece, (a, b), shift, turned| {
+        if equal_exact(
+            &piece.range(),
+            &(a, b),
+            "the part of a piece the range holds, the piece itself where they are the same numbers",
+        ) {
+            visit(&piece.moved(turned), shift);
+        } else {
+            visit(&piece.subdivided(a, b).moved(turned), shift);
+        }
+    }) == Reach::Bounded
+}
+
 impl PCurve {
     /// A bound of the degree of the polynomial that the curve is between every two consecutive ones of its spans
     /// ([`PCurveEval::spans`]), its extension beyond its data included: 1 for a line; for a NURBS curve without weights
@@ -163,6 +193,46 @@ impl PCurve {
             PCurve::Line2(_) => Some(1),
             PCurve::Nurbs2(n) if !n.is_rational() => Some(n.knots().degree().max(TRANSITION_DEGREE)),
             PCurve::Nurbs2(_) | PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) => None,
+        }
+    }
+
+    /// Visits the pieces of the curve over [t0, t1] as polynomials in Bernstein form (rational ones with weights), in
+    /// ascending order of the parameter, each with the vector by which the curve is moved there (a wound NURBS curve
+    /// by one step per turn, any other curve by none): a line is one piece of degree 1, a NURBS curve its knot
+    /// intervals cut to the range, each over the parameters it has in the range (a closed curve over more than its range
+    /// of knots has the pieces of the periods before and after it). The pieces are those the boxes and bounds of the
+    /// curve are made of, so that what a caller proves about them holds for the curve over the range.
+    ///
+    /// # Returns
+    /// True if every piece was visited. False, with the pieces visited so far not to be relied on, for a curve that is
+    /// no piecewise (rational) polynomial (a circle, an ellipse, a sinusoid) and for one whose range reaches a ray
+    /// that runs to infinity.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval and a lookup of its kept points; O(degree²) per interval the range cuts.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Line2, PCurve};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(2.0, 0.0)));
+    /// let mut pieces = Vec::new();
+    /// assert!(line.bernstein_pieces(1.0, 3.0, |piece, shift| pieces.push((piece.range(), shift))));
+    /// assert_eq!(pieces, vec![((1.0, 3.0), Vec2::ZERO)]);
+    /// ```
+    pub fn bernstein_pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(&Segment<Vec2>, Vec2)) -> bool {
+        match self {
+            PCurve::Line2(line) => {
+                let at = |t: f64| line.origin() + line.direction() * t;
+                visit(&Segment::polynomial(t0, t1, &[at(t0), at(t1)]), Vec2::ZERO);
+                true
+            }
+            PCurve::Nurbs2(nurbs) => nurbs_pieces(nurbs, t0, t1, &mut visit),
+            PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) => false,
         }
     }
 

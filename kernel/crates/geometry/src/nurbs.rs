@@ -1160,6 +1160,21 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
     pub(crate) fn whole_pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(&Segment<P>, (f64, f64), P)) -> Reach {
+        self.moved_pieces(t0, t1, |segment, part, shift, _| visit(segment, part, shift))
+    }
+
+    /// [`Nurbs::whole_pieces`] with, for each piece, the shift of the parameter that brings the piece, over the range
+    /// of the knots, to the range asked for: the pieces of a periodic curve beyond its range of knots are those of the
+    /// periods before and after it, so the parameter of a point of such a piece is its parameter in the piece plus this.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite.
+    pub(crate) fn moved_pieces(
+        &self,
+        t0: f64,
+        t1: f64,
+        mut visit: impl FnMut(&Segment<P>, (f64, f64), P, f64),
+    ) -> Reach {
         let axis = self.axis();
         let (t0, t1) = match self.period() {
             Some(period) if covers_period(t0, t1, period) => {
@@ -1173,7 +1188,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             let (a, b) = piece.part();
             match piece.kind {
                 Kind::Interval(span) => {
-                    visit(&self.extracted(span), (a, b), self.winding * piece.turn);
+                    visit(&self.extracted(span), (a, b), self.winding * piece.turn, piece.shift);
                 }
                 Kind::Transition(end) => {
                     let e = self.extension(end);
@@ -1184,7 +1199,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
                         }
                         End::Max => Segment::polynomial(axis.end(end), axis.end(end) + e.length, &q),
                     };
-                    visit(&s, (a, b), P::ZERO);
+                    visit(&s, (a, b), P::ZERO, 0.0);
                 }
                 Kind::Ray(_) => {
                     if !piece.is_bounded() {
@@ -1195,6 +1210,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
                         &Segment::polynomial(a, b, &[self.eval(a), self.eval(b)]),
                         (a, b),
                         P::ZERO,
+                        0.0,
                     );
                 }
             }

@@ -64,6 +64,7 @@ use crate::create;
 use crate::curve_distance::{
     PreparedCurve, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
 };
+use crate::line_crossing::clean_crossings;
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DISTANCE_SAMPLES, DistanceCheck,
     IntersectionError, PROJECTION_TARGET,
@@ -355,17 +356,37 @@ pub(crate) fn intersect_pcurve(
     intersect_prepared(a, range, &PreparedPCurve::new(b.clone(), s0, s1), tol)
 }
 
-/// See [`crate::GeometricAlgorithmsPCurve::intersect_prepared`]: both curves carried onto the plane z = 0 and
-/// intersected there as curves in a common plane (a line against a curve without a closed form by the signed
-/// distance, see the module); a pair without a closed form over the hulls of the spans of each curve that come within
-/// the tolerance of the other ([`near_hull`], [`reach_of`]), first the range of `b` against `a`, then that of `a`
-/// against what remains of `b`. The ranges are cut to what comes near the other curve before the intersection; over
-/// the cut ranges the general way finds the same within the tolerance.
+/// See [`crate::GeometricAlgorithmsPCurve::intersect_prepared`]: a line against a curve all of whose parts are far
+/// from it or cross it cleanly is answered by those crossings alone ([`clean_crossings`]); every other pair by the
+/// general way ([`intersect_prepared_general`]), which the clean way is an optimization of.
+///
+/// # Cost
+/// That of [`clean_crossings`] where it answers, otherwise that of [`intersect_prepared_general`] on top.
+pub(crate) fn intersect_prepared(
+    a: &PCurve,
+    (t0, t1): (f64, f64),
+    b: &PreparedPCurve,
+    tol: f64,
+) -> Result<CurveIntersection, IntersectionError> {
+    if let PCurve::Line2(line) = a
+        && let Some(found) = clean_crossings(line, (t0, t1), b.curve(), b.range(), tol)
+    {
+        return Ok(found);
+    }
+    intersect_prepared_general(a, (t0, t1), b, tol)
+}
+
+/// [`intersect_prepared`] by the general way alone: both curves carried onto the plane z = 0 and intersected there as
+/// curves in a common plane (a line against a curve without a closed form by the signed distance, see the module); a
+/// pair without a closed form over the hulls of the spans of each curve that come within the tolerance of the other
+/// ([`near_hull`], [`reach_of`]), first the range of `b` against `a`, then that of `a` against what remains of `b`. The
+/// ranges are cut to what comes near the other curve before the intersection; over the cut ranges the general way
+/// finds the same within the tolerance.
 ///
 /// # Cost
 /// Per curve without a closed form against the other its spans and the box of each in the parameter plane (those of `b`
 /// once for all its intersections); then the intersection over the hulls.
-pub(crate) fn intersect_prepared(
+pub(crate) fn intersect_prepared_general(
     a: &PCurve,
     (t0, t1): (f64, f64),
     b: &PreparedPCurve,
