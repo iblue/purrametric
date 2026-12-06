@@ -9,9 +9,11 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
+use pm_cache::{Cache, KeyedCache};
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, EdgeFaceIntersection, LaneIndex};
+use pm_face_algorithms::{Containment, EdgeFaceIntersection, FaceIntersection, LaneIndex};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
@@ -212,10 +214,10 @@ pub(crate) struct Table {
     pub(crate) groups: PointGroups,
     /// Per group whether a section or an imprinted piece ends at it.
     pub(crate) used: Vec<bool>,
-    /// The lane indices of the faces tested for lying on each other, built when first needed: the faces do not
-    /// change while the table is built, and a face with many loops is tested against many small faces (the ends of
-    /// a pattern of holes on a plate).
-    lane_indices: BTreeMap<FaceId, LaneIndex>,
+    /// The lane indices of the faces tested for lying on each other, built when first needed, once, by whichever
+    /// thread asks first: the faces do not change while the table is built, and a face with many loops is tested
+    /// against many small faces (the ends of a pattern of holes on a plate).
+    lane_indices: KeyedCache<FaceId, Arc<Cache<LaneIndex>>>,
     /// The sections that lie on a pair of faces, under the pair with the smaller face first, built once the sections
     /// are complete (after phase 2): a section on a face under that face with each face at its edge, a section on an
     /// edge under each face at its edge with each face at the other edge. Ascending.
@@ -224,6 +226,35 @@ pub(crate) struct Table {
     /// phase 2 and kept up to date as phase 3 adds events, so that a pair of faces finds the events it carries without
     /// testing all of them. Ascending.
     events_by_face: Option<Vec<BTreeMap<FaceId, Vec<usize>>>>,
+}
+
+/// What the geometry says of a pair of faces.
+enum Cut {
+    /// The faces lie on each other inside the ring of the sections on them, with this orientation.
+    Coincident(Orientation),
+    /// The cut of the two surfaces, with what the table needs of the question to take it.
+    Crossing {
+        /// The events at which the cut is asked to pass, those of the pair followed by those at the ends of the sections
+        /// on the pair, and the vertices that follow them as hints: the points of [`FaceIntersection::points`] with
+        /// a hint number their indices.
+        through: Vec<usize>,
+        /// The vertices of the pair that the faces of one participant share, in the order of their hints.
+        vertex_hints: Vec<VertexId>,
+        /// The sections on the pair.
+        on_pair: Vec<usize>,
+        /// The intersection.
+        x: FaceIntersection,
+    },
+}
+
+/// The question of phase 3 for a pair of faces and its answer. The question depends on the world, the participants, the
+/// sections (complete after phase 2) and the events of the pair. All pairs ask at once, from the events phase 2 found;
+/// a pair taken earlier can bring events to a pair taken later (a vertex where a piece of the earlier one ends),
+/// which [`Table::cut`] finds by the events of the pair and asks again for.
+struct AskedCut {
+    /// The events of the pair when the question was asked ([`Table::events_on`]).
+    events: Vec<usize>,
+    cut: Result<Cut, IntersectionError>,
 }
 
 /// What the geometry answers to a pair below faces against faces, asked before the table takes any answer. A question
@@ -343,7 +374,7 @@ impl Table {
                 group_of: Vec::new(),
             },
             used: Vec::new(),
-            lane_indices: BTreeMap::new(),
+            lane_indices: KeyedCache::new(),
             sections_by_pair: BTreeMap::new(),
             events_by_face: None,
         }
@@ -411,11 +442,25 @@ impl Table {
                 let joined = table.joined_faces(world);
                 faces.retain(|&(a, b)| !joined.contains(&(a.min(b), a.max(b))));
             }
+            let table_now = &table;
+            let asked = map_slots_until(
+                Module::Operations,
+                &faces,
+                |&(a, b)| {
+                    Trace::span(Span::ArrangementCut, Module::Operations, || {
+                        table_now.ask_cut(world, participants, a, b)
+                    })
+                },
+                |asked| asked.cut.is_err(),
+            );
+            // Behind a question that failed none was asked; if an event of an earlier pair made the failure void
+            // ([`Table::cut`]), the pairs behind it are asked now.
+            let mut asked = asked.into_iter();
             for (a, b) in faces {
-                Trace::span(Span::ArrangementCut, Module::Operations, || {
-                    table.cut(world, participants, a, b)
-                })
-                .map_err(|e| ArrangementError::IntersectionFailed(CandidatePair::FaceFace(a, b), e))?;
+                let asked = asked.next().unwrap_or_else(|| table.ask_cut(world, participants, a, b));
+                table
+                    .cut(world, participants, a, b, asked)
+                    .map_err(|e| ArrangementError::IntersectionFailed(CandidatePair::FaceFace(a, b), e))?;
             }
             Trace::span(Span::ArrangementEventsOnCuts, Module::Operations, || {
                 table.events_on_cuts(world, participants)
@@ -859,21 +904,37 @@ impl Table {
         both
     }
 
-    /// Phase 3 for a pair of faces: lying on each other if the sections on the pair form a ring and the faces lie on
-    /// each other inside it; otherwise the pieces of the cut curves, with the events of the pair as points and the
-    /// sections as known branches. The sections are the known branches of both questions, which bound the common
-    /// region with their curves on both faces. `a` is of the participant with the smaller index.
-    fn cut(
-        &mut self,
+    /// The question of phase 3 for a pair of faces, from the events the table holds now: lying on each other if the
+    /// sections on the pair form a ring and the faces lie on each other inside it; otherwise the cut of the two
+    /// surfaces, with the events of the pair as points and the sections as known branches. The sections are the known
+    /// branches of both questions, which bound the common region with their curves on both faces. `a` is of the
+    /// participant with the smaller index. Changes nothing in the table, so that the questions of all pairs can be
+    /// asked at once ([`Table::cut`] takes the answer).
+    ///
+    /// # Preconditions
+    /// The events are indexed ([`Table::index_events`]).
+    ///
+    /// # Cost
+    /// The test of lying on each other, where the sections form a ring, and one intersection of the faces.
+    fn ask_cut(&self, world: &World, participants: &Participants, a: FaceId, b: FaceId) -> AskedCut {
+        let of = [side(participants.of_face(a)), side(participants.of_face(b))];
+        let events = self.events_on(a, b, of);
+        let cut = self.cut_through(world, participants, [a, b], &events);
+        AskedCut { events, cut }
+    }
+
+    /// The answer of [`Table::ask_cut`] for the faces `a` and `b` with `events` the events of the pair.
+    fn cut_through(
+        &self,
         world: &World,
         participants: &Participants,
-        a: FaceId,
-        b: FaceId,
-    ) -> Result<(), IntersectionError> {
+        [a, b]: [FaceId; 2],
+        events: &[usize],
+    ) -> Result<Cut, IntersectionError> {
         let (fa, fb) = (world.face(a), world.face(b));
         let of = [side(participants.of_face(a)), side(participants.of_face(b))];
         let on_pair = self.sections_on(a, b);
-        let mut through: Vec<usize> = self.events_on(a, b, of);
+        let mut through: Vec<usize> = events.to_vec();
         let mut known = Vec::with_capacity(on_pair.len());
         for &i in &on_pair {
             let s = &self.sections[i];
@@ -920,18 +981,13 @@ impl Table {
             });
         }
         if !on_pair.is_empty() && self.has_ring(&on_pair) {
-            for f in [a, b] {
-                self.lane_indices
-                    .entry(f)
-                    .or_insert_with(|| LaneIndex::new(world.face(f)));
-            }
-            let indices = [self.lane_indices.get(&a), self.lane_indices.get(&b)];
-            if let Some(orientation) = fa.coincidence(fb, &known, indices) {
-                self.coincident.push(CoincidentFaces {
-                    faces: [a, b],
-                    orientation,
-                });
-                return Ok(());
+            let [la, lb] = [a, b].map(|f| {
+                let cache = self.lane_indices.get_or_build(f, || Arc::new(Cache::new()));
+                (cache, f)
+            });
+            let indices = [&la, &lb].map(|(cache, f)| cache.get_or_build(|| LaneIndex::new(world.face(*f))));
+            if let Some(orientation) = fa.coincidence(fb, &known, indices.map(Some)) {
+                return Ok(Cut::Coincident(orientation));
             }
         }
         // Two faces of one participant meet along their common edges and at their vertices by the topology: the edges
@@ -987,6 +1043,48 @@ impl Table {
             ..Hints::default()
         };
         let x = fa.intersect_over(fb, [participants.extent(a), participants.extent(b)], &hints)?;
+        Ok(Cut::Crossing {
+            through,
+            vertex_hints,
+            on_pair,
+            x,
+        })
+    }
+
+    /// Phase 3 for a pair of faces, with what the geometry answers ([`Table::ask_cut`]): the faces that lie on each
+    /// other, or the pieces of their cut and the events at their ends. The answer was asked from the events of the
+    /// pair as they were before the pairs before this one were taken; if they brought another event to this pair,
+    /// the question is asked again from the events now, so that the result is that of asking the pairs one after the
+    /// other.
+    fn cut(
+        &mut self,
+        world: &World,
+        participants: &Participants,
+        a: FaceId,
+        b: FaceId,
+        asked: AskedCut,
+    ) -> Result<(), IntersectionError> {
+        let of = [side(participants.of_face(a)), side(participants.of_face(b))];
+        let asked = if self.events_on(a, b, of) == asked.events {
+            asked
+        } else {
+            self.ask_cut(world, participants, a, b)
+        };
+        let (through, vertex_hints, on_pair, x) = match asked.cut? {
+            Cut::Coincident(orientation) => {
+                self.coincident.push(CoincidentFaces {
+                    faces: [a, b],
+                    orientation,
+                });
+                return Ok(());
+            }
+            Cut::Crossing {
+                through,
+                vertex_hints,
+                on_pair,
+                x,
+            } => (through, vertex_hints, on_pair, x),
+        };
         let mut event_of_point: BTreeMap<usize, usize> = BTreeMap::new();
         for (k, p) in x.points.iter().enumerate() {
             match p.hint {
