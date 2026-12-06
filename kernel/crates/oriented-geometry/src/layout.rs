@@ -22,11 +22,6 @@ use pm_topology::{FaceRef, Facing, LaneRef, LoopRef};
 use crate::sign;
 use crate::{OrientedFaceRef, OrientedLoopRef};
 
-/// The degree of the polynomial of the straight continuation of a NURBS curve beyond its data over its transition to a
-/// ray (its span between the end of the data and the ray, where a cubic fades the curvature out), which a span of the
-/// curve may be whatever its degree.
-const TRANSITION_DEGREE: usize = 3;
-
 /// The first accuracy of the area of a loop in the parameter plane, relative to the area of its box, when only its
 /// sign is asked for ([`OrientedLoopRef::surrounds_face`]). Coarse, because a loop around a region that is not thin
 /// encloses a large share of its box (a circle π/4 of it): one rule per span of a curve meets it, and the sign is
@@ -116,19 +111,8 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     None
 }
 
-/// The degree of the polynomial that `pcurve` is on every one of its spans ([`PCurveEval::spans`]), its continuation
-/// beyond its data included: 1 for a line, that of a NURBS curve without weights, at least [`TRANSITION_DEGREE`]; empty
-/// for a curve that is no polynomial.
-fn span_degree(pcurve: &PCurve) -> Option<usize> {
-    match pcurve {
-        PCurve::Line2(_) => Some(1),
-        PCurve::Nurbs2(n) if !n.is_rational() => Some(n.knots().degree().max(TRANSITION_DEGREE)),
-        PCurve::Nurbs2(_) | PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) => None,
-    }
-}
-
 /// ∫ u dv over the spans of `pcurve` between consecutive ones of `spans`. Where the curve is a polynomial of degree p on
-/// each ([`span_degree`]), the integrand u v′ is one of degree 2p − 1, and the rule exact for it gives the integral up
+/// each ([`PCurve::polynomial_degree`]), the integrand u v′ is one of degree 2p − 1, and the rule exact for it gives the integral up
 /// to rounding ([`Quadrature::polynomial`]); otherwise the adaptive quadrature of each span to `target`.
 ///
 /// # Errors
@@ -142,7 +126,7 @@ fn area_of_spans(pcurve: &PCurve, spans: &[f64], target: f64) -> Result<f64, Sol
         let d = pcurve.derivatives(t, 1);
         d.at(0).x * d.at(1).y
     };
-    match span_degree(pcurve) {
+    match pcurve.polynomial_degree() {
         Some(p) => Ok(Quadrature::polynomial(integrand, spans, 2 * p - 1)),
         None => integral_by_spans(integrand, spans, target),
     }
@@ -507,7 +491,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::test_support::blend_fixtures;
-    use pm_geometry::{Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere, Torus};
+    use pm_geometry::{Cone, Cylinder, Frame, KnotVector, Line2, NurbsCurve2, Plane, Sphere, Torus};
     use pm_numerics::Vec3;
 
     use super::*;
@@ -575,8 +559,8 @@ mod tests {
             &[(0.0, 0.0), (1.0, 0.5), (1.5, 2.0), (2.5, 2.2), (3.0, 3.5), (4.0, 4.0)],
         );
         let line = PCurve::Line2(Line2::new(Vec2::new(0.5, -1.0), Vec2::new(0.6, 0.8)));
-        for (curve, degree) in [(line, 1), (quadratic, TRANSITION_DEGREE), (cubic, 3), (quintic, 5)] {
-            assert_eq!(span_degree(&curve), Some(degree));
+        for curve in [line, quadratic, cubic, quintic] {
+            assert!(curve.polynomial_degree().is_some());
             let spans = curve.spans(-1.5, 3.5);
             let integrand = |t: f64| {
                 let d = curve.derivatives(t, 1);
@@ -588,9 +572,6 @@ mod tests {
                 assert!((area - adaptive).abs() <= 1e-10, "{span:?}: {area} against {adaptive}");
             }
         }
-        // A circle is no polynomial.
-        let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::new(0.0, 1.0)), 1.0));
-        assert_eq!(span_degree(&circle), None);
     }
 
     #[test]

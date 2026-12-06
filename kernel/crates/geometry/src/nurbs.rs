@@ -54,6 +54,9 @@ use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, hermite_poin
 /// along D + ℓ/2 · E) and an earlier fold where the end is concave. Depends on the parametrization, not on the size.
 pub const EXTENSION_TRANSITION_SPANS: f64 = 1.0;
 
+/// The degree of the polynomial that the extension is over its transition: φ is a cubic there.
+pub(crate) const TRANSITION_DEGREE: usize = 3;
+
 /// How often a piece is halved at most to prove its regularity: in the constructor of a NURBS and for the regular
 /// range of the extension of a surface. After 10 halvings a piece is a thousandth (2⁻¹⁰) of a span wide: so precisely
 /// lies the bound of the regular range, and a NURBS is refused only where it is almost singular on a thousandth of an

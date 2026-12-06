@@ -24,6 +24,7 @@ use crate::frame::Frame2;
 use crate::line::Line;
 use crate::line2::Line2;
 use crate::nurbs::NurbsCurve2;
+use crate::nurbs::TRANSITION_DEGREE;
 use crate::sinusoid2::Sinusoid2;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -124,6 +125,33 @@ impl PCurveEval for PCurve {
 }
 
 impl PCurve {
+    /// A bound of the degree of the polynomial that the curve is between every two consecutive ones of its spans
+    /// ([`PCurveEval::spans`]), its extension beyond its data included: 1 for a line; for a NURBS curve without weights
+    /// its degree, at least that of the transition of the extension, a cubic. `None` for a curve that is no polynomial:
+    /// a circle, an ellipse, a sinusoid and a rational NURBS curve.
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Line2, PCurve};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)));
+    /// assert_eq!(line.polynomial_degree(), Some(1));
+    /// ```
+    pub fn polynomial_degree(&self) -> Option<usize> {
+        match self {
+            PCurve::Line2(_) => Some(1),
+            PCurve::Nurbs2(n) if !n.is_rational() => Some(n.knots().degree().max(TRANSITION_DEGREE)),
+            PCurve::Nurbs2(_) | PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) => None,
+        }
+    }
+
     /// The same curve run the other way: its point at t is the point of this curve at −t, so that it runs over
     /// [−t1, −t0] from the end of [t0, t1] to its start, with the opposite tangent. Every kind stays the same kind: a
     /// line with the opposite direction, a circle and an ellipse with the other side of their frames, a sinusoid with
@@ -611,6 +639,42 @@ impl fmt::Display for PCurve {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_polynomial_degree_of_a_curve_counts_the_cubic_of_its_extension() {
+        use crate::knots::KnotVector;
+        let knots = |degree: usize| {
+            let ends = |t: f64| std::iter::repeat_n(t, degree + 1);
+            Arc::new(KnotVector::new(degree, ends(0.0).chain(ends(1.0)).collect(), false).expect("valid"))
+        };
+        let nurbs = |degree: usize, weights: Vec<f64>| {
+            let points = (0..=degree).map(|k| Vec2::new(k as f64, (k * k) as f64)).collect();
+            PCurve::Nurbs2(Arc::new(
+                NurbsCurve2::new(knots(degree), points, weights).expect("regular"),
+            ))
+        };
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.5, -1.0), Vec2::new(0.6, 0.8)));
+        assert_eq!(line.polynomial_degree(), Some(1));
+        // A degree below that of the transition counts as the transition's, one above as its own.
+        for (degree, bound) in [(1, 3), (2, 3), (3, 3), (5, 5)] {
+            assert_eq!(
+                nurbs(degree, Vec::new()).polynomial_degree(),
+                Some(bound),
+                "degree {degree}"
+            );
+        }
+        assert_eq!(nurbs(2, vec![1.0, 0.5, 1.0]).polynomial_degree(), None);
+        let frame = Frame2::new(Vec2::ZERO, Vec2::X, Vec2::new(0.0, 1.0));
+        assert_eq!(PCurve::Circle2(Circle2::new(frame, 1.0)).polynomial_degree(), None);
+        assert_eq!(
+            PCurve::Ellipse2(Ellipse2::new(frame, 2.0, 1.0)).polynomial_degree(),
+            None
+        );
+        assert_eq!(
+            PCurve::Sinusoid2(Sinusoid2::new(Vec2::ZERO, 1.0, 1.0, 0.0)).polynomial_degree(),
+            None
+        );
+    }
 
     #[test]
     fn the_enum_forwards_to_the_variant() {
