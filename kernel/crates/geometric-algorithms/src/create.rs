@@ -6,6 +6,7 @@
 //! Whoever builds a surface knows its parametrization and therefore the curves of its rims exactly; projecting later
 //! would be slower and only approximate.
 
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -25,6 +26,7 @@ use pm_numerics::{
 use pm_trace::{Module, Span, Trace};
 
 use crate::curve_distance::is_longer_than;
+use crate::surface_distance::OntoSurface;
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
 use crate::{check, surface_distance};
 
@@ -1695,16 +1697,11 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
     leaves.then(|| d.azimuth())
 }
 
-/// (u, v) on the NURBS surface `n` of the point `p` of `curve` at t where the curve ends at a pole of the surface and t
-/// lies within [`POLE_PROBE`] of the range [t0, t1] of that end: the foot of `p` with the parameter along the pole, which
+/// (u, v) on the NURBS surface of `inverse` of the point `p` of `curve` at t where the curve ends at a pole of the
+/// surface and t lies within [`POLE_PROBE`] of the range [t0, t1] of that end: the foot of `p` with the parameter along the pole, which
 /// no foot there determines, that of the foot at the far end of that stretch. Empty elsewhere.
-fn nurbs_pole_limit(
-    (n, surface): (&NurbsSurface, &Surface),
-    curve: &Curve,
-    (p, t): (Vec3, f64),
-    (t0, t1): (f64, f64),
-) -> Option<Vec2> {
-    let range = n.knot_range();
+fn nurbs_pole_limit(inverse: &Inverse<'_>, curve: &Curve, (p, t): (Vec3, f64), (t0, t1): (f64, f64)) -> Option<Vec2> {
+    let surface = inverse.surface;
     let stretch = POLE_PROBE * (t1 - t0);
     let in_stretch = |t: f64, end: f64| {
         compare_exact(
@@ -1718,14 +1715,14 @@ fn nurbs_pole_limit(
         .into_iter()
         .find(|&(end, _)| in_stretch(t, end))
         .map(|(end, far)| (curve.eval(end), far))?;
-    let foot = surface_distance::project(surface, far.0, range).0;
+    let foot = inverse.foot_in_defined(far.0);
     let pole = surface.poles().into_iter().find(|s| {
         let corner = foot.with_component(s.across(), s.at);
         surface.eval(corner.x, corner.y).coincides(far.0, LINEAR_RESOLUTION)
     })?;
     let free = pole.axis.index();
     // The feet as beyond the stretch: over the domain, a curve beside the patch has them on its continuation.
-    let foot = |x: Vec3| foot_on_continuation(surface, x, surface_distance::project(surface, x, range).0);
+    let foot = |x: Vec3| foot_on_continuation(surface, x, inverse.foot_in_defined(x));
     Some(foot(p).with_component(free, foot(curve.eval(far.1)).component(free)))
 }
 
@@ -1746,111 +1743,170 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
         .map_or(start, Minimum::point)
 }
 
-/// (u, v) on `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along the curve
-/// into the range [t0, t1]. An analytic surface inverts in closed form. A NURBS surface has none: the nearest point
-/// within its domain is sought by Newton from `near` ([`Surface::foot_within`] to [`PROJECTION_TARGET`]), so that it
-/// follows the curve as the table of [`unrolled`] steps along it: the foot, or where the foot lies beyond a side the
-/// surface does not continue (a point of a curve along that side, a rounding beside it), the place on that side where
-/// Newton ends held. Without `near` (the start of the table) Newton starts from the nearest point over the range of
-/// the knots, and may end on the continuation of the surface ([`foot_on_continuation`]), or that nearest point is
-/// taken itself at a pole. Where Newton from `near` does not converge, the nearest point of the domain. A loft, a
-/// blend, an extrusion, a sweep and an offset surface alike over the region their definitions give
-/// ([`SurfaceEval::defined_region`]); a sweep is searched there from its cross sections
-/// ([`surface_distance::project_sweep`]).
+/// The inverse of points of curves on one surface ([`Inverse::at`]) for a run of calls: the surface with the general
+/// projection onto it over the two regions the inverse searches, which the calls of the run share instead of
+/// preparing it for every point (the boxes of all its span areas, a search over them).
 ///
-/// Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole plane), not by
-/// those of a search window about `near`: a foot beside a side the surface does not continue stops at that end.
+/// Invariant: `defined` holds the projection over the region the surface is defined on, `held` the region wider than
+/// that, to which a point is held where Newton from the place before does not converge, and the projection over it;
+/// each prepared on first use, and only for the types of surface whose projection is the general way
+/// ([`surface_distance::projects_generally`]), for which it gives what [`surface_distance::project`] gives.
 ///
-/// # Preconditions
-/// None beyond the finite parameters of the curve: every type of surface inverts.
-pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Option<Vec2>) -> Vec2 {
-    let p = curve.eval(t);
-    let reference = near.unwrap_or(Vec2::ZERO);
-    let uv = match (surface, near) {
-        // Newton has no direction along a pole to go by: no search for a foot starts there.
-        (Surface::Nurbs(_), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
-            surface_distance::project(surface, p, region_to_invert(surface)).0
+/// # Cost
+/// A projection prepared once costs the boxes of the span areas of its region: O(areas) in time and memory.
+pub(crate) struct Inverse<'s> {
+    surface: &'s Surface,
+    defined: OnceCell<OntoSurface<'s>>,
+    held: OnceCell<(Box2, OntoSurface<'s>)>,
+}
+
+impl<'s> Inverse<'s> {
+    /// The inverse of curves on `surface`, nothing prepared yet.
+    pub(crate) fn new(surface: &'s Surface) -> Inverse<'s> {
+        Inverse {
+            surface,
+            defined: OnceCell::new(),
+            held: OnceCell::new(),
         }
-        (
-            Surface::Nurbs(_)
-            | Surface::Loft(_)
-            | Surface::GuidedLoft(_)
-            | Surface::Blend(_)
-            | Surface::Extrusion(_)
-            | Surface::Sweep(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_),
-            None,
-        ) => {
-            let start = surface_distance::project(surface, p, region_to_invert(surface)).0;
-            if surface.is_pole(start, LINEAR_RESOLUTION) {
-                start
-            } else {
-                foot_on_continuation(surface, p, start)
-            }
+    }
+
+    /// (u, v) of the nearest point of the surface to `p` over the region it is defined on ([`region_to_invert`]), as
+    /// [`surface_distance::project`] gives it.
+    ///
+    /// # Preconditions
+    /// The surface is defined over a region ([`SurfaceEval::defined_region`]) and finite over it for a NURBS surface.
+    fn foot_in_defined(&self, p: Vec3) -> Vec2 {
+        let region = region_to_invert(self.surface);
+        if surface_distance::projects_generally(self.surface) {
+            self.defined
+                .get_or_init(|| OntoSurface::new(self.surface, region))
+                .project(p)
+                .0
+        } else {
+            surface_distance::project(self.surface, p, region).0
         }
-        (
-            Surface::Nurbs(_)
-            | Surface::Loft(_)
-            | Surface::GuidedLoft(_)
-            | Surface::Blend(_)
-            | Surface::Extrusion(_)
-            | Surface::Sweep(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_),
-            Some(near),
-        ) => {
-            match surface.foot_within(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
-                Ok(found) => found.point(),
-                // Newton does not converge from `near`: the nearest point of the domain, unrolled nearest to `near`.
-                // Beyond the defined range where the other direction continues: a point beside the ruled side of a
-                // surface and near its end in the other direction would otherwise jump to the defined range, and the
-                // fit never close that jump.
-                Err(_) => {
-                    let defined = region_to_invert(surface);
-                    let (reach_u, reach_v) = (defined.max.x - defined.min.x, defined.max.y - defined.min.y);
-                    let wider = Box2::new(
-                        Vec2::new(defined.min.x - reach_u, defined.min.y - reach_v),
-                        Vec2::new(defined.max.x + reach_u, defined.max.y + reach_v),
-                    );
-                    let held = surface.domain(wider).range;
-                    surface.unrolled(surface_distance::project(surface, p, held).0, near)
+    }
+
+    /// (u, v) of the nearest point of the surface to `p` over the region wider than the one it is defined on, in
+    /// which the other direction of a surface that continues there is held ([`Surface::domain`]), as
+    /// [`surface_distance::project`] gives it.
+    ///
+    /// Beyond the defined range where the other direction continues: a point beside the ruled side of a surface and
+    /// near its end in the other direction would otherwise jump to the defined range, and the fit never close that
+    /// jump.
+    fn foot_in_held(&self, p: Vec3) -> Vec2 {
+        let (region, onto) = self.held.get_or_init(|| {
+            let defined = region_to_invert(self.surface);
+            let (reach_u, reach_v) = (defined.max.x - defined.min.x, defined.max.y - defined.min.y);
+            let wider = Box2::new(
+                Vec2::new(defined.min.x - reach_u, defined.min.y - reach_v),
+                Vec2::new(defined.max.x + reach_u, defined.max.y + reach_v),
+            );
+            let held = self.surface.domain(wider).range;
+            (held, OntoSurface::new(self.surface, held))
+        });
+        if surface_distance::projects_generally(self.surface) {
+            onto.project(p).0
+        } else {
+            surface_distance::project(self.surface, p, *region).0
+        }
+    }
+
+    /// (u, v) on `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along the curve
+    /// into the range [t0, t1]. An analytic surface inverts in closed form. A NURBS surface has none: the nearest point
+    /// within its domain is sought by Newton from `near` ([`Surface::foot_within`] to [`PROJECTION_TARGET`]), so that it
+    /// follows the curve as the table of [`unrolled`] steps along it: the foot, or where the foot lies beyond a side the
+    /// surface does not continue (a point of a curve along that side, a rounding beside it), the place on that side where
+    /// Newton ends held. Without `near` (the start of the table) Newton starts from the nearest point over the range of
+    /// the knots, and may end on the continuation of the surface ([`foot_on_continuation`]), or that nearest point is
+    /// taken itself at a pole. Where Newton from `near` does not converge, the nearest point of the domain. A loft, a
+    /// blend, an extrusion, a sweep and an offset surface alike over the region their definitions give
+    /// ([`SurfaceEval::defined_region`]); a sweep is searched there from its cross sections
+    /// ([`surface_distance::project_sweep`]).
+    ///
+    /// Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole plane), not by
+    /// those of a search window about `near`: a foot beside a side the surface does not continue stops at that end.
+    ///
+    /// # Preconditions
+    /// None beyond the finite parameters of the curve: every type of surface inverts.
+    pub(crate) fn at(&self, curve: &Curve, t: f64, (t0, t1): (f64, f64), near: Option<Vec2>) -> Vec2 {
+        let surface = self.surface;
+        let p = curve.eval(t);
+        let reference = near.unwrap_or(Vec2::ZERO);
+        let uv = match (surface, near) {
+            // Newton has no direction along a pole to go by: no search for a foot starts there.
+            (Surface::Nurbs(_), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => self.foot_in_defined(p),
+            (
+                Surface::Nurbs(_)
+                | Surface::Loft(_)
+                | Surface::GuidedLoft(_)
+                | Surface::Blend(_)
+                | Surface::Extrusion(_)
+                | Surface::Sweep(_)
+                | Surface::Offset(_)
+                | Surface::Straight(_),
+                None,
+            ) => {
+                let start = self.foot_in_defined(p);
+                if surface.is_pole(start, LINEAR_RESOLUTION) {
+                    start
+                } else {
+                    foot_on_continuation(surface, p, start)
                 }
             }
-        }
-        (Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_), _) => {
-            surface
+            (
+                Surface::Nurbs(_)
+                | Surface::Loft(_)
+                | Surface::GuidedLoft(_)
+                | Surface::Blend(_)
+                | Surface::Extrusion(_)
+                | Surface::Sweep(_)
+                | Surface::Offset(_)
+                | Surface::Straight(_),
+                Some(near),
+            ) => {
+                match surface.foot_within(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
+                    Ok(found) => found.point(),
+                    // Newton does not converge from `near`: the nearest point of the domain, unrolled nearest to
+                    // `near`.
+                    Err(_) => surface.unrolled(self.foot_in_held(p), near),
+                }
+            }
+            (
+                Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_),
+                _,
+            ) => surface
                 .uv_of(p, reference)
-                .expect("the curve in the parameter plane is fitted on a surface with an inverse")
-        }
-    };
-    // The parameters of the table and of the fit reach the end of the range exactly (`part_bound`, the breaks of the
-    // spans), so the end is recognized exactly.
-    let at_end = compare_exact(
-        t,
-        t1,
-        "a parameter of the table or of the fit, which reaches the end exactly",
-    ) != Ordering::Less
-        && compare_exact(
+                .expect("the curve in the parameter plane is fitted on a surface with an inverse"),
+        };
+        // The parameters of the table and of the fit reach the end of the range exactly (`part_bound`, the breaks of the
+        // spans), so the end is recognized exactly.
+        let at_end = compare_exact(
             t,
-            t0,
+            t1,
             "a parameter of the table or of the fit, which reaches the end exactly",
-        ) == Ordering::Greater;
-    let inward = if at_end {
-        -curve.derivative(t)
-    } else {
-        curve.derivative(t)
-    };
-    if let Surface::Nurbs(n) = surface {
-        return nurbs_pole_limit((n, surface), curve, (p, t), (t0, t1)).unwrap_or(uv);
-    }
-    match pole_azimuth(surface, p, inward) {
-        Some(azimuth) => Vec2::new(pm_geometry::unroll(azimuth, reference.x, std::f64::consts::TAU), uv.y),
-        None => uv,
+        ) != Ordering::Less
+            && compare_exact(
+                t,
+                t0,
+                "a parameter of the table or of the fit, which reaches the end exactly",
+            ) == Ordering::Greater;
+        let inward = if at_end {
+            -curve.derivative(t)
+        } else {
+            curve.derivative(t)
+        };
+        if matches!(surface, Surface::Nurbs(_)) {
+            return nurbs_pole_limit(self, curve, (p, t), (t0, t1)).unwrap_or(uv);
+        }
+        match pole_azimuth(surface, p, inward) {
+            Some(azimuth) => Vec2::new(pm_geometry::unroll(azimuth, reference.x, std::f64::consts::TAU), uv.y),
+            None => uv,
+        }
     }
 }
 
-/// True if [`inverse_at`] seeks the place of a point on `surface` by Newton from the place of the point before it: a
+/// True if [`Inverse::at`] seeks the place of a point on `surface` by Newton from the place of the point before it: a
 /// surface without an inverse in closed form, on which Newton can run to another stationary point of the distance.
 /// The analytic surfaces invert in closed form.
 fn follows_feet(surface: &Surface) -> bool {
@@ -1870,7 +1926,7 @@ fn follows_feet(surface: &Surface) -> bool {
 /// the nearest point of the surface ([`step_to`]): the reference for unrolling every point the fit asks for.
 fn unrolled(
     curve: &Curve,
-    surface: &Surface,
+    inverse: &Inverse<'_>,
     t0: f64,
     t1: f64,
     start: Vec2,
@@ -1880,7 +1936,7 @@ fn unrolled(
     for w in spans.windows(2) {
         for k in 1..=UNROLL_SAMPLES_PER_SPAN {
             let t = part_bound(w[0], w[1], UNROLL_SAMPLES_PER_SPAN, k);
-            step_to(curve, surface, t0, t1, &mut table, t, 0)?;
+            step_to(curve, inverse, t0, t1, &mut table, t, 0)?;
         }
     }
     Ok(table)
@@ -1899,15 +1955,16 @@ fn unrolled(
 /// three evaluations of the bound.
 fn step_to(
     curve: &Curve,
-    surface: &Surface,
+    inverse: &Inverse<'_>,
     t0: f64,
     t1: f64,
     table: &mut Vec<(f64, Vec2)>,
     t: f64,
     depth: usize,
 ) -> Result<(), IntersectionError> {
+    let surface = inverse.surface;
     let (last_t, last) = *table.last().expect("the table starts with the start");
-    let uv = inverse_at(curve, surface, t, t0, t1, Some(last));
+    let uv = inverse.at(curve, t, (t0, t1), Some(last));
     let step = uv - last;
     // Asked only where the foot is sought from the last one: an inverse in closed form is the nearest point.
     let nearest = !follows_feet(surface) || {
@@ -1937,8 +1994,8 @@ fn step_to(
         return Err(IntersectionError::NotConverged(curve.eval(t)));
     }
     let middle = (last_t + t) / 2.0;
-    step_to(curve, surface, t0, t1, table, middle, depth + 1)?;
-    step_to(curve, surface, t0, t1, table, t, depth + 1)
+    step_to(curve, inverse, t0, t1, table, middle, depth + 1)?;
+    step_to(curve, inverse, t0, t1, table, t, depth + 1)
 }
 
 /// The reference of the table at t: linear between the samples around it.
@@ -1965,7 +2022,7 @@ fn region_to_invert(surface: &Surface) -> Box2 {
 
 /// The largest distance of the curve at the parameters `ts` (ascending, within [t0, t1]) from the whole `surface`,
 /// unbounded by any range of a face: each point against its foot as [`pcurve_on`] finds it, sought from the foot of
-/// the point before ([`inverse_at`]), the first from `start`. Stops at the first point farther than `limit`.
+/// the point before ([`Inverse::at`]), the first from `start`. Stops at the first point farther than `limit`.
 ///
 /// # Preconditions
 /// `ts` is not empty; `start` lies near the foot of the first point (e.g. its foot over the range of a face).
@@ -1985,10 +2042,11 @@ pub(crate) fn distance_along(
         !ts.is_empty(),
         "the distance along a curve is measured at some parameter"
     );
+    let inverse = Inverse::new(surface);
     let mut near = start;
     let mut largest: f64 = 0.0;
     for &t in ts {
-        let uv = inverse_at(curve, surface, t, t0, t1, Some(near));
+        let uv = inverse.at(curve, t, (t0, t1), Some(near));
         let p = curve.eval(t);
         let d = p.dist(surface.eval(uv.x, uv.y));
         // A distance against the limit, the tolerance of the check: within it the point lies on the surface.
@@ -2028,7 +2086,8 @@ pub(crate) fn uv_box_on(
         compare_exact(reach, 0.0, "a reach, whose sign is a precondition checked as given") != Ordering::Less,
         "a reach is not negative, got {reach}"
     );
-    let table = unrolled(curve, surface, t0, t1, inverse_at(curve, surface, t0, t0, t1, None))?;
+    let inverse = Inverse::new(surface);
+    let table = unrolled(curve, &inverse, t0, t1, inverse.at(curve, t0, (t0, t1), None))?;
     let grow = surface.parameter_reach(table.iter().map(|&(_, uv)| uv), reach);
     let uv = Box2::from_points(table.iter().map(|&(_, uv)| uv).chain(tops_between_samples(&table)));
     let grown = Box2::new(uv.min - grow, uv.max + grow);
@@ -2076,14 +2135,16 @@ pub(crate) fn pcurve_on(
     t1: f64,
     closed: bool,
 ) -> Result<(PCurve, f64), IntersectionError> {
-    let start = inverse_at(curve, surface, t0, t0, t1, None);
-    pcurve_on_from(curve, surface, (t0, t1), closed, start)
+    let inverse = Inverse::new(surface);
+    let start = inverse.at(curve, t0, (t0, t1), None);
+    pcurve_on_with(curve, &inverse, (t0, t1), closed, start)
 }
 
 /// [`pcurve_on`] with the curve in the parameter plane starting at `start`, the place of the point at t0 that the
 /// caller chose where the surface reaches that point from several places that are no period apart (a blend along a
 /// half circle, whose continuation reaches the end of its own range through the other half): every later point is
-/// unrolled from it, as from the inverse there in [`pcurve_on`].
+/// unrolled from it, as from the inverse there in [`pcurve_on`]. The inverse of the surface is given, which the call
+/// shares with the one that found `start`.
 ///
 /// # Preconditions
 /// Those of [`pcurve_on`]; `start` is a place of the point of the curve at t0 on the surface, within the linear
@@ -2094,13 +2155,14 @@ pub(crate) fn pcurve_on(
 ///
 /// # Cost
 /// As for [`pcurve_on`], without the inverse at t0.
-pub(crate) fn pcurve_on_from(
+pub(crate) fn pcurve_on_with(
     curve: &Curve,
-    surface: &Surface,
+    inverse: &Inverse<'_>,
     (t0, t1): (f64, f64),
     closed: bool,
     start: Vec2,
 ) -> Result<(PCurve, f64), IntersectionError> {
+    let surface = inverse.surface;
     Trace::span(Span::PCurveOnSurface, Module::GeometricAlgorithms, || {
         assert!(
             compare_exact(
@@ -2121,10 +2183,9 @@ pub(crate) fn pcurve_on_from(
                 curve.period()
             );
         }
-        let table = unrolled(curve, surface, t0, t1, start)?;
-        let exact = |t: f64| -> Result<Vec2, SolveError> {
-            Ok(inverse_at(curve, surface, t, t0, t1, Some(reference(&table, t))))
-        };
+        let table = unrolled(curve, inverse, t0, t1, start)?;
+        let exact =
+            |t: f64| -> Result<Vec2, SolveError> { Ok(inverse.at(curve, t, (t0, t1), Some(reference(&table, t)))) };
         // The fit holds its control points in the domain of the surface (a pole of a NURBS surface, the end of the data
         // of a blend surface), which a curve that ends on or runs along such an end would overshoot by the accuracy of
         // the fit; what it measures is the held curve.
@@ -3181,6 +3242,30 @@ mod tests {
         let frame = Frame::from_axes(Vec3::ZERO, major, Vec3::X, major.cross(Vec3::X));
         let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0 * std::f64::consts::SQRT_2, 2.0));
         (Surface::Nurbs(Arc::new(nurbs)), cylinder, ellipse)
+    }
+
+    #[test]
+    fn the_inverse_kept_for_a_run_of_points_is_the_inverse_prepared_for_each() {
+        // The places of the points of a curve beside the quarter of a cylinder as a NURBS surface, without a place
+        // before and from places near and far beside the foot (also beyond the defined range, where the foot is held):
+        // the one inverse of the run answers each point as a new inverse does.
+        let (nurbs, _, ellipse) = quarter_cylinder();
+        let kept = Inverse::new(&nurbs);
+        let moved = ellipse.transformed(&Transform::from_translation(Vec3::new(0.3, -0.2, 0.1)));
+        for curve in [&ellipse, &moved] {
+            for k in 0..=12 {
+                let t = 0.1 + 1.3 * f64::from(k) / 12.0;
+                for near in [
+                    None,
+                    Some(Vec2::new(0.3, 0.4)),
+                    Some(Vec2::new(-0.5, 1.5)),
+                    Some(Vec2::new(3.0, -2.0)),
+                ] {
+                    let fresh = Inverse::new(&nurbs).at(curve, t, (0.1, 1.4), near);
+                    assert_eq!(kept.at(curve, t, (0.1, 1.4), near), fresh, "t = {t}, near {near:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -4410,9 +4495,10 @@ mod tests {
         let arc = Curve::Circle(pm_geometry::Circle::new(frame, radius));
         let (t0, t1) = (0.0, 1.0);
         let fitted = pcurve_on(&arc, &triangle, t0, t1, false).expect("a smooth curve");
-        let start = inverse_at(&arc, &triangle, t0, t0, t1, None);
-        let table = unrolled(&arc, &triangle, t0, t1, start).expect("the inverse along the curve");
-        let exact = |t: f64| Ok(inverse_at(&arc, &triangle, t, t0, t1, Some(reference(&table, t))));
+        let inverse = Inverse::new(&triangle);
+        let start = inverse.at(&arc, t0, (t0, t1), None);
+        let table = unrolled(&arc, &inverse, t0, t1, start).expect("the inverse along the curve");
+        let exact = |t: f64| Ok(inverse.at(&arc, t, (t0, t1), Some(reference(&table, t))));
         let general = triangle
             .fit_pcurve(fit_breaks(&arc, t0, t1), None, exact)
             .expect("a smooth curve");

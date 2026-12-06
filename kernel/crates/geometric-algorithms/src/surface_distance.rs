@@ -50,6 +50,16 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
     }
 }
 
+/// True if [`project`] projects onto `surface` by the general way ([`project_general`]) over the range as given, so that
+/// one projection prepared over a range ([`OntoSurface`]) gives for each point what [`project`] gives. The types of the
+/// arm of [`project`] that takes the general way.
+pub(crate) fn projects_generally(surface: &Surface) -> bool {
+    matches!(
+        surface,
+        Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) | Surface::Straight(_)
+    )
+}
+
 /// True if a point of the surface over `uv` lies within `distance` of `point`: for a blend surface its decision
 /// ([`pm_geometry::BlendSurface::within`], to the target of a projection), which stops at the first point within it;
 /// otherwise the distance of the projection ([`project`]) against it.
@@ -1000,6 +1010,30 @@ mod tests {
         let lemon = Torus::new(frame(), -0.5, 1.5);
         let end = lemon.spindle_end();
         compare(&Surface::Torus(lemon), &[b(0.0, TAU, -end, end), b(0.5, 2.0, 0.0, end)]);
+    }
+
+    #[test]
+    fn a_projection_prepared_over_a_range_is_that_of_project_where_project_takes_the_general_way() {
+        // For every type that `projects_generally` says: the prepared projection of one range gives for each point
+        // what `project` gives, bit for bit.
+        let range = b(0.0, 1.0, 0.0, 1.0);
+        let linear =
+            std::sync::Arc::new(pm_geometry::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+        let corners = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.5),
+            Vec3::new(4.0, 0.0, -0.5),
+            Vec3::new(4.0, 3.0, 0.0),
+        ];
+        let patch = pm_geometry::NurbsSurface::new(std::sync::Arc::clone(&linear), linear, corners, Vec::new())
+            .expect("a ruled patch");
+        let nurbs = Surface::Nurbs(std::sync::Arc::new(patch));
+        assert!(projects_generally(&nurbs));
+        assert!(!projects_generally(&Surface::Plane(Plane::new(frame()))));
+        let onto = OntoSurface::new(&nurbs, range);
+        for p in points() {
+            assert_eq!(onto.project(p), project(&nurbs, p, range), "{p:?}");
+        }
     }
 
     #[test]

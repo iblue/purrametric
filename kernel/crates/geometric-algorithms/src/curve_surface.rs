@@ -30,7 +30,7 @@
 //! plane fitted with the same parameter ([`crate::GeometricAlgorithmsCurve::pcurve_on`]), and its deviation is the
 //! largest distance of the curve from the image of the fit, so that the fit counts against the tolerance; on a surface
 //! without an inverse in closed form the fit follows the feet of the points, sought by Newton from the foot before
-//! (also on an extrusion and a blend surface, see [`crate::create::inverse_at`]).
+//! (also on an extrusion and a blend surface, see [`crate::create::Inverse::at`]).
 //!
 //! **The band** ([`band`]): a curve with Taylor pieces against a surface with a signed distance d (plane, cylinder,
 //! cone, sphere, torus with R > r) takes, where no closed form applies, the band {|d ∘ C| ≤ τ} in one dimension,
@@ -67,7 +67,7 @@ use pm_numerics::{
     same_parameter, second_order_reach, smaller_exact, sqrt,
 };
 
-use crate::create::{distance_along, in_plane, inverse_at, on_cylinder, pcurve_on_from};
+use crate::create::{Inverse, distance_along, in_plane, on_cylinder, pcurve_on_with};
 use crate::curve_curve::{Beyond, PROBE_GROWTH, data_range, nothing_beyond};
 use crate::curve_distance::{foot_accuracy, foot_motion, is_longer_than, project, samples, with_moving_foot};
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
@@ -1434,7 +1434,9 @@ impl<'g> Job<'g> {
     /// The fit, and one evaluation of curve, curve in the parameter plane and surface per start value.
     fn fitted(&self, t0: f64, t1: f64, deviation: f64) -> Result<CurveSurfaceSection, IntersectionError> {
         let closed = self.curve.period().is_some_and(|p| same_parameter(t1 - t0, p));
-        let (pcurve, _) = pcurve_on_from(self.curve, self.surface, (t0, t1), closed, self.fit_start(t0, t1))?;
+        let inverse = Inverse::new(self.surface);
+        let start = self.fit_start(&inverse, t0, t1);
+        let (pcurve, _) = pcurve_on_with(self.curve, &inverse, (t0, t1), closed, start)?;
         let off_fit = self.distance_from(&pcurve, t0, t1);
         let deviation = larger_exact(
             off_fit,
@@ -1445,7 +1447,7 @@ impl<'g> Job<'g> {
     }
 
     /// The place on the surface where the fit of a section over [t0, t1] starts: the inverse of the surface at the point
-    /// at t0 ([`inverse_at`]), sought from its foot over `uv` ([`Job::projected`]), unrolled to the representative
+    /// at t0 ([`Inverse::at`]), sought from its foot over `uv` ([`Job::projected`]), unrolled to the representative
     /// nearest 0 in a periodic direction, where the point lies within the tolerance of that foot. Where the surface
     /// reaches the point from more than one place (a blend along a half circle mirrored at the plane of its ends,
     /// whose continuation reaches the end of its own range through the other half), this is the place in `uv`, on
@@ -1454,13 +1456,13 @@ impl<'g> Job<'g> {
     ///
     /// # Cost
     /// One projection over `uv` and one inverse.
-    fn fit_start(&self, t0: f64, t1: f64) -> Vec2 {
+    fn fit_start(&self, inverse: &Inverse<'_>, t0: f64, t1: f64) -> Vec2 {
         let (foot, distance) = self.projected(self.curve.eval(t0));
         let near = match classify(distance, self.tol) {
             Comparison::Less | Comparison::Within => Some(self.surface.unrolled(foot, Vec2::ZERO)),
             Comparison::Greater => None,
         };
-        inverse_at(self.curve, self.surface, t0, t0, t1, near)
+        inverse.at(self.curve, t0, (t0, t1), near)
     }
 
     /// The largest distance of the curve from the image of `pcurve` on the surface at the same parameter, at the
@@ -1519,7 +1521,7 @@ impl<'g> Job<'g> {
         if pu.is_none() && pv.is_none() {
             return pcurve;
         }
-        let start = self.fit_start(self.t0, self.t1);
+        let start = self.fit_start(&Inverse::new(self.surface), self.t0, self.t1);
         self.surface.unrolled_pcurve(&pcurve, self.t0, start)
     }
 
