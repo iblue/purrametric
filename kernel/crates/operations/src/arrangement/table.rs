@@ -11,12 +11,12 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, LaneIndex};
+use pm_face_algorithms::{Containment, EdgeFaceIntersection, LaneIndex};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveIntersection, CurveOverlap, Hints, IntersectionBranch, IntersectionPoint, Orientation,
-    PointKind,
+    BranchEnds, Contact, CurveIntersection, CurveOverlap, CurveSurfacePoint, Hints, IntersectionBranch,
+    IntersectionPoint, Orientation, PointKind,
 };
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
@@ -26,7 +26,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
-use pm_trace::{Counter, Module, Span, Trace};
+use pm_trace::{Counter, Module, Span, Trace, map_slots};
 
 use crate::arrangement::{
     ArrangementError, CandidatePair, Participant, ParticipantId, Participants, face_names, inconsistent,
@@ -226,6 +226,100 @@ pub(crate) struct Table {
     events_by_face: Option<Vec<BTreeMap<FaceId, Vec<usize>>>>,
 }
 
+/// What the geometry answers to a pair below faces against faces, asked before the table takes any answer. A question
+/// depends on the world and the participants only, never on what another pair found, so that all pairs ask at once
+/// ([`map_slots`]) and the table then takes the answers in the order of the pairs, as it would have asked them.
+enum Asked {
+    /// The pair asks no question of the geometry, or none that is needed: the same edge twice, or an edge along the
+    /// rim of the face.
+    Nothing,
+    /// The edges of a [`CandidatePair::EdgeEdge`] that are not the same edge.
+    Edges(Result<CurveIntersection, IntersectionError>),
+    /// The edge of a [`CandidatePair::EdgeFace`] against the face, and beyond the face where it is continued
+    /// ([`beyond_points`]).
+    EdgeFace(Result<(EdgeFaceIntersection, Vec<CurveSurfacePoint>), IntersectionError>),
+}
+
+/// Whether the pair asks a question of the geometry that [`ask`] answers ahead: of two edges, or of an edge and a face.
+/// The pairs with a vertex are answered by a projection, inside the table.
+fn asks_geometry(pair: CandidatePair) -> bool {
+    matches!(pair, CandidatePair::EdgeEdge(..) | CandidatePair::EdgeFace(..))
+}
+
+/// The questions of phase 2 for one pair that [`asks_geometry`]: the curves of two edges against each other, or the
+/// edge against the face and, where the face is continued, against its continuation.
+///
+/// # Cost
+/// One curve × curve, or one curve × surface over the face and one over its continuation.
+fn ask(world: &World, participants: &Participants, pair: CandidatePair) -> Asked {
+    match pair {
+        CandidatePair::EdgeEdge(a, b) => {
+            let (ea, eb) = (world.edge(a), world.edge(b));
+            // The same edge (a copy) lies on the other over its whole range, known without the question.
+            if ea.is_same_edge_as(eb) {
+                Asked::Nothing
+            } else {
+                Asked::Edges(ea.intersect_edge(eb))
+            }
+        }
+        CandidatePair::EdgeFace(e, f) => {
+            let (edge, face) = (world.edge(e), world.face(f));
+            // An edge that is the same edge as one of the face's own lies along its rim: its pair of edges answers.
+            if face.lanes().any(|l| l.edge().is_same_edge_as(edge)) {
+                return Asked::Nothing;
+            }
+            Asked::EdgeFace(edge.intersect_face(face).and_then(|x| {
+                let beyond = match participants.extent(f) {
+                    Some(range) => beyond_points(world, (e, f, range))?,
+                    None => Vec::new(),
+                };
+                Ok((x, beyond))
+            }))
+        }
+        _ => Asked::Nothing,
+    }
+}
+
+/// The tolerance of the events beyond a continued face: the sum of the tolerance of the edge and of the edges of the
+/// face.
+fn beyond_tolerance(edge: EdgeRef<'_>, face: FaceRef<'_>) -> f64 {
+    floored_tolerance(edge.tolerance() + face.largest_edge_tolerance())
+}
+
+/// Phase 2 beyond a continued face: the points where the edge `e` meets the continuation of the surface of `f` outside
+/// its loops, over its range `range`, which become events with the carrier [`Carrier::Beyond`]. Inside the face the
+/// edge × face question has them already; on its rim the pairs of the edge with the edges of the face. With the
+/// tolerance [`beyond_tolerance`].
+///
+/// # Errors
+/// The errors of the intersection; [`IntersectionError::Unsupported`] at the middle of a stretch of the edge that
+/// lies on the continuation (an edge lying on a continued face beyond its loops, not represented yet).
+///
+/// # Cost
+/// One curve × surface over the range, a classification per point.
+fn beyond_points(
+    world: &World,
+    (e, f, range): (EdgeId, FaceId, Box2),
+) -> Result<Vec<CurveSurfacePoint>, IntersectionError> {
+    let (edge, face) = (world.edge(e), world.face(f));
+    let x = edge.intersect_surface(
+        face.surface(),
+        edge.t0(),
+        edge.t1(),
+        range,
+        beyond_tolerance(edge, face),
+    )?;
+    for s in &x.sections {
+        if face.classify(s.pcurve.eval((s.t0 + s.t1) / 2.0)) == Containment::Outside {
+            return Err(IntersectionError::Unsupported(edge.curve().eval((s.t0 + s.t1) / 2.0)));
+        }
+    }
+    Ok(x.points
+        .into_iter()
+        .filter(|p| face.classify(p.uv) == Containment::Outside)
+        .collect())
+}
+
 impl Table {
     /// A table without answers, which the phases fill.
     fn empty() -> Table {
@@ -276,14 +370,25 @@ impl Table {
             Trace::count(Counter::CandidatePairs, pairs.len() as u64);
             let mut table = Table::empty();
             let mut faces = Vec::new();
+            let asking: Vec<CandidatePair> = pairs.iter().copied().filter(|&p| asks_geometry(p)).collect();
+            let mut asked = map_slots(Module::Operations, &asking, |&pair| {
+                Trace::span(Span::ArrangementEvents, Module::Operations, || {
+                    ask(world, participants, pair)
+                })
+            })
+            .into_iter();
             for &pair in &pairs {
                 let fail = |e| ArrangementError::IntersectionFailed(pair, e);
                 match pair {
                     CandidatePair::FaceFace(a, b) => faces.push((a, b)),
-                    _ => Trace::span(Span::ArrangementEvents, Module::Operations, || {
-                        table.answer(world, participants, pair)
-                    })
-                    .map_err(fail)?,
+                    _ => {
+                        let asked = if asks_geometry(pair) {
+                            asked.next().expect("every pair that asks has its answer")
+                        } else {
+                            Asked::Nothing
+                        };
+                        table.answer(world, participants, pair, asked).map_err(fail)?;
+                    }
                 }
             }
             table.parameterize_sections(world)?;
@@ -395,12 +500,13 @@ impl Table {
         self.events_by_face = Some(by_face);
     }
 
-    /// Phase 2 for one pair below faces against faces.
+    /// Phase 2 for one pair below faces against faces, with what the geometry answered ([`ask`]).
     fn answer(
         &mut self,
         world: &World,
         participants: &Participants,
         pair: CandidatePair,
+        asked: Asked,
     ) -> Result<(), IntersectionError> {
         match pair {
             CandidatePair::VertexVertex(a, b) => {
@@ -444,7 +550,10 @@ impl Table {
                         }],
                     }
                 } else {
-                    ea.intersect_edge(eb)?
+                    let Asked::Edges(x) = asked else {
+                        unreachable!("the question of two edges that are not the same was asked ahead")
+                    };
+                    x?
                 };
                 let tol = larger_tolerance(ea.tolerance(), eb.tolerance());
                 let common: Vec<VertexId> = ea.vertices().map(|v| v.id()).filter(|&v| bounds_edge(eb, v)).collect();
@@ -497,7 +606,10 @@ impl Table {
                     return Ok(());
                 }
                 let (pe, pf) = (side(participants.of_edge(e)), side(participants.of_face(f)));
-                let x = edge.intersect_face(face)?;
+                let Asked::EdgeFace(asked) = asked else {
+                    unreachable!("the question of an edge and a face it does not lie on the rim of was asked ahead")
+                };
+                let (x, beyond) = asked?;
                 let common: Vec<VertexId> = edge
                     .vertices()
                     .map(|v| v.id())
@@ -544,47 +656,14 @@ impl Table {
                         }
                     }
                 }
-                if let Some(range) = participants.extent(f) {
-                    self.beyond(world, (e, f, range), (pe, pf))?;
+                let tol = beyond_tolerance(edge, face);
+                for p in &beyond {
+                    let on = sided(pe, pf, Carrier::OnEdge(e, p.t), Carrier::Beyond(f, p.uv));
+                    self.event(world, p.position, tol, on);
                 }
             }
             CandidatePair::FaceFace(..) | CandidatePair::CutFace(..) => {
                 unreachable!("pairs of faces are cut in phase 3, cut pieces asked in phase 3b")
-            }
-        }
-        Ok(())
-    }
-
-    /// Phase 2 beyond a continued face: the points where the edge `e` meets the continuation of the surface of `f`
-    /// outside its loops, over its range `range`, events with the carrier [`Carrier::Beyond`] (`pe`, `pf` the
-    /// participants of edge and face). Inside the face the edge × face question has them already; on its rim the
-    /// pairs of the edge with the edges of the face. With the sum of the tolerances of the edge and of the edges of
-    /// the face.
-    ///
-    /// # Errors
-    /// The errors of the intersection; [`IntersectionError::Unsupported`] at the middle of a stretch of the edge that
-    /// lies on the continuation (an edge lying on a continued face beyond its loops, not represented yet).
-    ///
-    /// # Cost
-    /// One curve × surface over the range, a classification per point.
-    fn beyond(
-        &mut self,
-        world: &World,
-        (e, f, range): (EdgeId, FaceId, Box2),
-        (pe, pf): (ParticipantId, ParticipantId),
-    ) -> Result<(), IntersectionError> {
-        let (edge, face) = (world.edge(e), world.face(f));
-        let tol = floored_tolerance(edge.tolerance() + face.largest_edge_tolerance());
-        let x = edge.intersect_surface(face.surface(), edge.t0(), edge.t1(), range, tol)?;
-        for s in &x.sections {
-            if face.classify(s.pcurve.eval((s.t0 + s.t1) / 2.0)) == Containment::Outside {
-                return Err(IntersectionError::Unsupported(edge.curve().eval((s.t0 + s.t1) / 2.0)));
-            }
-        }
-        for p in &x.points {
-            if face.classify(p.uv) == Containment::Outside {
-                let on = sided(pe, pf, Carrier::OnEdge(e, p.t), Carrier::Beyond(f, p.uv));
-                self.event(world, p.position, tol, on);
             }
         }
         Ok(())
