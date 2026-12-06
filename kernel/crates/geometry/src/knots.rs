@@ -398,19 +398,23 @@ pub fn remove_knot(
 
 /// The knots of one direction of a NURBS with its degree.
 ///
-/// Invariants: 1 ≤ degree ≤ [`MAX_NURBS_DEGREE`]; the knots do not fall; open: both end knots have the multiplicity
+/// Invariants: `unrolled` holds knot(i) ([`KnotVector::knot`]) for i = −degree … N + degree of a periodic vector of N + 1
+/// knots, and nothing of an open one; 1 ≤ degree ≤ [`MAX_NURBS_DEGREE`]; the knots do not fall; open: both end knots have the multiplicity
 /// degree + 1, periodic: k_0 < k_N; the range is not empty; every inner knot (periodic: every knot, k_0 joined with
 /// k_N) has a multiplicity of at most degree − 2; different knots differ by more than the parameter resolution; there
 /// are at least degree + 1 control points; a knot interval is divided into at least one span. Established by
 /// [`KnotVector::new`] and [`KnotVector::with_parts_per_interval`].
 ///
 /// # Cost
-/// The knots on the heap, 8 bytes each, plus 40 bytes; shared between the curves of a fit.
+/// The knots on the heap, 8 bytes each, plus 64 bytes, and for a periodic vector the knots once more with `degree`
+/// further ones at each end; shared between the curves of a fit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnotVector {
     degree: usize,
     knots: Vec<f64>,
     periodic: bool,
+    /// Of a periodic vector the knots continued by `degree` beyond each end ([`KnotVector::around`]); empty if open.
+    unrolled: Vec<f64>,
     /// The spans per knot interval ([`KnotVector::parts_per_interval`]).
     parts: usize,
 }
@@ -519,12 +523,18 @@ impl KnotVector {
         if let Some(i) = (0..n - 1).find(|&i| !same(knots[i], knots[i + 1]) && same_parameter(knots[i], knots[i + 1])) {
             return Err(NurbsError::KnotsTooClose(i));
         }
-        Ok(KnotVector {
+        let mut vector = KnotVector {
             degree,
             knots,
             periodic,
+            unrolled: Vec::new(),
             parts: KnotVector::parts_for_degree(degree),
-        })
+        };
+        if periodic {
+            let (n, p) = (vector.knots.len() as isize - 1, degree as isize);
+            vector.unrolled = (-p..=n + p).map(|i| vector.knot(i)).collect();
+        }
+        Ok(vector)
     }
 
     /// The knots with `u` once more: a knot within the parameter resolution of `u` once more, else `u` as a new knot;
@@ -706,6 +716,25 @@ impl KnotVector {
             );
             self.knots[i as usize]
         }
+    }
+
+    /// The 2p knots around the knot interval `span`, knot(span − p + 1) to knot(span + p) of [`KnotVector::knot`] for
+    /// the degree p: those the basis functions of the interval are made of.
+    ///
+    /// # Preconditions
+    /// `span` is the index of a knot interval of one range ([`KnotVector::span`]).
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub(crate) fn around(&self, span: usize) -> &[f64] {
+        let p = self.degree;
+        // knot(i) of a periodic vector lies at i + p of the continued knots.
+        let (knots, first) = if self.periodic {
+            (&self.unrolled, span + 1)
+        } else {
+            (&self.knots, span + 1 - p)
+        };
+        &knots[first..first + 2 * p]
     }
 
     /// Periodic: the representative of t in [k_0, k_N) ([`representative_from`]). Open: t unchanged.
@@ -941,18 +970,11 @@ impl KnotVector {
         // vector continued by its period).
         let mut left = [0.0; W];
         let mut right = [0.0; W];
-        if self.periodic {
-            for j in 1..W {
-                left[j] = t - self.knot((span + 1) as isize - j as isize);
-                right[j] = self.knot((span + j) as isize) - t;
-            }
-        } else {
-            // The 2p knots u[span − p + 1] … u[span + p] around the span.
-            let around = &self.knots[span + 1 - p..span + 1 + p];
-            for j in 1..W {
-                left[j] = t - around[p - j];
-                right[j] = around[p - 1 + j] - t;
-            }
+        // The 2p knots u[span − p + 1] … u[span + p] around the span.
+        let around = self.around(span);
+        for j in 1..W {
+            left[j] = t - around[p - j];
+            right[j] = around[p - 1 + j] - t;
         }
         let first = span as isize - p as isize;
         match order {
@@ -1276,6 +1298,19 @@ mod tests {
             -3,
             "the functions of the indices −3 to 0 reach into the first interval"
         );
+    }
+
+    #[test]
+    fn the_knots_around_an_interval_are_those_of_the_index() {
+        // The general case is knot(i) for every i: of every interval of an open and a periodic vector the 2p knots
+        // around it, of the periodic one also beyond its period on both sides.
+        for k in [open(), periodic()] {
+            let p = k.degree() as isize;
+            for (span, ..) in k.intervals() {
+                let expected: Vec<f64> = (span as isize - p + 1..=span as isize + p).map(|i| k.knot(i)).collect();
+                assert_eq!(k.around(span), expected, "the interval {span} of {k:?}");
+            }
+        }
     }
 
     #[test]

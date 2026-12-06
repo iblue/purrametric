@@ -563,7 +563,9 @@ impl<P: VectorSpace> Segment<P> {
     ) -> Segment<P> {
         let p = knots.degree();
         let s = span as isize;
-        let (a, b) = (knots.knot(s), knots.knot(s + 1));
+        // The knots the levels read, knot(span − p + 1) to knot(span + p); the ends of the interval in their middle.
+        let near = knots.around(span);
+        let (a, b) = (near[p - 1], near[p]);
         let mut seg = Segment::empty(p, a, b, rational);
         // The control points and weights of the interval, after the levels with the argument a taken so far.
         let mut points = [P::ZERO; MAX_NURBS_DEGREE + 1];
@@ -574,11 +576,6 @@ impl<P: VectorSpace> Segment<P> {
             if rational {
                 weights[r] = weight(i);
             }
-        }
-        // The knots the levels read, knot(span − p + 1) to knot(span + p), each looked up once.
-        let mut near = [0.0; 2 * MAX_NURBS_DEGREE];
-        for (k, slot) in near.iter_mut().enumerate().take(2 * p) {
-            *slot = knots.knot(s - p as isize + 1 + k as isize);
         }
         // Level j of de Boor's scheme with the argument x, on the entries j to p.
         let level = |d: &mut [P; MAX_NURBS_DEGREE + 1], w: &mut [f64; MAX_NURBS_DEGREE + 1], j: usize, x: f64| {
