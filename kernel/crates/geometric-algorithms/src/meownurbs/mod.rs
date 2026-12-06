@@ -1052,21 +1052,23 @@ fn finish(
 fn hint_at(feet: &[Vec<(f64, Vec2)>], next: &[usize], pi: usize, t: f64, a: f64, b: f64) -> Vec2 {
     let f = &feet[pi];
     let next = feet[next[pi]].first().map(|x| (b, x.1));
-    let mut pts: Vec<(f64, Vec2)> = f.clone();
-    if let Some(nx) = next {
-        pts.push(nx);
-    }
     // (in the direction of the piece: x from a to b)
     let x = |t: f64| (t - a) / (b - a);
     let xt = x(t);
-    for w in pts.windows(2) {
-        let (x0, x1) = (x(w[0].0), x(w[1].0));
-        if xt >= x0 && xt <= x1 {
-            let f = if x1 > x0 { (xt - x0) / (x1 - x0) } else { 0.0 };
-            return w[0].1 + (w[1].1 - w[0].1) * f;
-        }
+    let between = |from: (f64, Vec2), to: (f64, Vec2)| {
+        let (x0, x1) = (x(from.0), x(to.0));
+        (xt >= x0 && xt <= x1).then(|| from.1 + (to.1 - from.1) * if x1 > x0 { (xt - x0) / (x1 - x0) } else { 0.0 })
+    };
+    // (the feet, and the next piece's first after the last)
+    if let Some(found) = f.windows(2).find_map(|w| between(w[0], w[1])) {
+        return found;
     }
-    pts.last().map(|p| p.1).unwrap_or(v2(0.0, 0.0))
+    if let (Some(&last), Some(nx)) = (f.last(), next)
+        && let Some(found) = between(last, nx)
+    {
+        return found;
+    }
+    next.or(f.last().copied()).map(|p| p.1).unwrap_or(v2(0.0, 0.0))
 }
 
 /// The fill's surface, refused where it runs far off its edges' box (continuity it cannot meet, e.g. tangent to
