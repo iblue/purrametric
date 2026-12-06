@@ -661,26 +661,31 @@ impl Range {
         UpperBound::new(below).larger(UpperBound::new(above))
     }
 
-    /// The hull of the four pairs of ends of `a` and `b` under `outward` (an operation rounded outward, as its lower
-    /// and its upper bound), a pair that gives NaN (two infinite ends of a quotient, which have no value) left out;
-    /// nothing where every pair does. Generic, so that the operation is inlined.
+    /// The hull of the pairs of ends of `a` and `b` under `outward` (an operation rounded outward, as its lower and
+    /// its upper bound), a pair that gives NaN (two infinite ends of a quotient, which have no value) left out;
+    /// nothing where every pair does. A range of one number has one end: two ranges give four pairs, a range and a
+    /// number two, two numbers one, the same hull as the four pairs of the ends. Generic, so that the operation is
+    /// inlined.
     ///
     /// Comparisons with operators: the ends of the corners, numbers after the NaN is left out, in the hull of
     /// [`Range::union`] without its checks.
     #[inline]
     fn corners(a: Range, b: Range, outward: impl Fn(f64, f64) -> (f64, f64)) -> Option<Range> {
-        let pairs = [(a.lo, b.lo), (a.lo, b.hi), (a.hi, b.lo), (a.hi, b.hi)];
+        let (a_ends, b_ends) = ([a.lo, a.hi], [b.lo, b.hi]);
+        let (a_count, b_count) = (if a.is_point() { 1 } else { 2 }, if b.is_point() { 1 } else { 2 });
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for (x, y) in pairs {
-            let (down, up) = outward(x, y);
-            if down.is_nan() {
-                continue;
-            }
-            if down < lo {
-                lo = down;
-            }
-            if up > hi {
-                hi = up;
+        for &x in &a_ends[..a_count] {
+            for &y in &b_ends[..b_count] {
+                let (down, up) = outward(x, y);
+                if down.is_nan() {
+                    continue;
+                }
+                if down < lo {
+                    lo = down;
+                }
+                if up > hi {
+                    hi = up;
+                }
             }
         }
         Range::checked(lo, hi)
@@ -1208,6 +1213,64 @@ mod tests {
     #[should_panic(expected = "exactly comparable quantities are numbers")]
     fn the_minkowski_sum_of_opposite_infinities_is_a_bug() {
         let _ = Range::point(f64::INFINITY).plus(Range::point(f64::NEG_INFINITY));
+    }
+
+    #[test]
+    fn a_product_or_quotient_with_a_range_of_one_number_is_the_hull_of_the_four_pairs_of_ends() {
+        // The special case of one operand without width (two pairs, or one for two) against the general case, the
+        // hull of all four pairs, number for number: ranges of both signs, zeros, powers of two, numbers that round,
+        // subnormal, huge and infinite ones.
+        let ends = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            3.0,
+            -6.0,
+            0.1,
+            -0.7,
+            1e-310,
+            1e300,
+            -1e300,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        let mut ranges = Vec::new();
+        for (k, &lo) in ends.iter().enumerate() {
+            for &hi in &ends[k..] {
+                if lo <= hi {
+                    ranges.push(Range::new(lo, hi));
+                }
+            }
+        }
+        let hull = |a: Range, b: Range, outward: fn(f64, f64) -> (f64, f64)| {
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for x in [a.lo(), a.hi()] {
+                for y in [b.lo(), b.hi()] {
+                    let (down, up) = outward(x, y);
+                    if !down.is_nan() {
+                        lo = lo.min(down);
+                        hi = hi.max(up);
+                    }
+                }
+            }
+            Range::checked(lo, hi).map(|r| (r.lo(), r.hi()))
+        };
+        for &a in &ranges {
+            for &b in &ranges {
+                if !(a.is_point() || b.is_point()) {
+                    continue;
+                }
+                let product = std::panic::catch_unwind(|| a.times(b).ends()).ok();
+                assert_eq!(product, hull(a, b, product_outward), "{a:?} times {b:?}");
+                let zero_inside = b.lo() <= 0.0 && 0.0 <= b.hi();
+                if !zero_inside {
+                    let quotient = a.over(b);
+                    let general = hull(a, b, quotient_outward).unwrap_or(Range::ALL.ends());
+                    assert_eq!(quotient.ends(), general, "{a:?} over {b:?}");
+                }
+            }
+        }
     }
 
     #[test]

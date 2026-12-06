@@ -347,40 +347,72 @@ impl Ribbon {
         );
         let widening = Range::around(0.0, self.deviation(i, j).value());
         let zero = Range::point(0.0);
-        // The derivative of the polynomial, of the degree n − 1 − i − j: per power a of s its a-th derivative along s
-        // at s = 0 as a polynomial along t over the range, Σ_b d[a + i][b + j] · tᵇ / b!.
-        let degree = self.order - 1;
-        let mut along = [[zero; 3]; RIBBON_POINTS];
-        if i + j <= degree {
-            let rest = degree - i - j;
-            for (a, slot) in along.iter_mut().enumerate().take(rest + 1) {
-                let mut power = Range::point(1.0);
-                for (b, factorial) in FACTORIALS.iter().enumerate().take(rest - a + 1) {
-                    if b > 0 {
-                        power = if b == 2 { square(across) } else { power.times(across) };
-                    }
+        // The sum of the terms of the cubic per point, of the coefficients of the powers of s times the weights of
+        // the powers at the point. A derivative of an order above the degree of the polynomial has none.
+        let mut sums = [[zero; 3]; RIBBON_POINTS];
+        if let Some(rest) = (self.order - 1).checked_sub(i + j) {
+            // tᵇ over the range across.
+            let mut powers = [Range::point(1.0); RIBBON_POINTS];
+            for b in 1..=rest {
+                powers[b] = if b == 2 {
+                    square(across)
+                } else {
+                    powers[b - 1].times(across)
+                };
+            }
+            for a in 0..=rest {
+                // The a-th derivative along s at s = 0 of the derivative of the polynomial, as a polynomial along t
+                // over the range: Σ_b d[a + i][b + j] · tᵇ / b!.
+                let mut along = [zero; 3];
+                for b in 0..=rest - a {
                     let term = self.derivatives[a + i][b + j];
-                    for (c, value) in slot.iter_mut().zip(term) {
-                        *c = c.plus(value.times(power).over(Range::point(*factorial)));
+                    for (c, value) in along.iter_mut().zip(term) {
+                        *c = c.plus(value.times(powers[b]).over(Range::point(FACTORIALS[b])));
+                    }
+                }
+                // The coefficient of sᵃ is the a-th derivative over a!.
+                for (c, coefficient) in along.into_iter().enumerate() {
+                    let terms = weighted(
+                        coefficient,
+                        std::array::from_fn(|k| THRICE_BERNSTEIN_OF_POWERS[a][k]),
+                        Range::point(FACTORIALS[a]),
+                    );
+                    for (sum, term) in sums.iter_mut().zip(terms) {
+                        sum[c] = sum[c].plus(term);
                     }
                 }
             }
         }
         let three = Range::point(3.0);
-        std::array::from_fn(|k| {
-            std::array::from_fn(|c| {
-                let sum = (0..RIBBON_POINTS).fold(zero, |sum, a| {
-                    // The coefficient of sᵃ is the a-th derivative over a!.
-                    sum.plus(
-                        along[a][c]
-                            .scaled(THRICE_BERNSTEIN_OF_POWERS[a][k])
-                            .over(Range::point(FACTORIALS[a])),
-                    )
-                });
-                sum.over(three).plus(widening)
-            })
-        })
+        sums.map(|sum| sum.map(|c| c.over(three).plus(widening)))
     }
+}
+
+/// The products of `coefficient` with each of `weights`, over `divisor`, rounded outward: the weights of a power at
+/// the points of a cubic repeat (they are ±1 and ±3), and the product with each is made once.
+///
+/// # Cost
+/// At most as many products and quotients of ranges as there are distinct weights; no allocation.
+fn weighted(coefficient: Range, weights: [f64; RIBBON_POINTS], divisor: Range) -> [Range; RIBBON_POINTS] {
+    let mut made = [(0.0, Range::point(0.0)); RIBBON_POINTS];
+    let mut count = 0;
+    std::array::from_fn(|k| {
+        let weight = weights[k];
+        let known = made[..count].iter().find(|(w, _)| {
+            compare_exact(
+                *w,
+                weight,
+                "weights of one table: the same entry gives the same product",
+            ) == Ordering::Equal
+        });
+        if let Some(&(_, term)) = known {
+            return term;
+        }
+        let term = coefficient.scaled(weight).over(divisor);
+        made[count] = (weight, term);
+        count += 1;
+        term
+    })
 }
 
 /// {t² : t ∈ r}: not negative, unlike the product of the range with itself where it holds 0.
@@ -506,6 +538,77 @@ mod tests {
                                         held[c]
                                     );
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The points of a ribbon as the formula states them, every term of every point made on its own: the general case
+    /// that [`Ribbon::points`] is checked against.
+    fn plain_points(ribbon: &Ribbon, i: usize, j: usize, across: Range) -> [[Range; 3]; RIBBON_POINTS] {
+        let widening = Range::around(0.0, ribbon.deviation(i, j).value());
+        let zero = Range::point(0.0);
+        let degree = ribbon.order - 1;
+        let mut along = [[zero; 3]; RIBBON_POINTS];
+        if i + j <= degree {
+            let rest = degree - i - j;
+            for (a, slot) in along.iter_mut().enumerate().take(rest + 1) {
+                let mut power = Range::point(1.0);
+                for (b, factorial) in FACTORIALS.iter().enumerate().take(rest - a + 1) {
+                    if b > 0 {
+                        power = if b == 2 { square(across) } else { power.times(across) };
+                    }
+                    let term = ribbon.derivatives[a + i][b + j];
+                    for (c, value) in slot.iter_mut().zip(term) {
+                        *c = c.plus(value.times(power).over(Range::point(*factorial)));
+                    }
+                }
+            }
+        }
+        let three = Range::point(3.0);
+        std::array::from_fn(|k| {
+            std::array::from_fn(|c| {
+                let sum = (0..RIBBON_POINTS).fold(zero, |sum, a| {
+                    sum.plus(
+                        along[a][c]
+                            .scaled(THRICE_BERNSTEIN_OF_POWERS[a][k])
+                            .over(Range::point(FACTORIALS[a])),
+                    )
+                });
+                sum.over(three).plus(widening)
+            })
+        })
+    }
+
+    #[test]
+    fn the_points_of_a_ribbon_are_those_of_the_formula_term_by_term() {
+        for (name, surface, centre, size) in surfaces() {
+            let along = Vec2::new(0.8 * size, 0.6 * size);
+            let across = Vec2::new(-0.06 * size, 0.08 * size);
+            let ribbon = Ribbon::of(&surface, centre, along, across).unwrap_or_else(|| panic!("{name}: a ribbon"));
+            let sides = [
+                Range::point(0.0),
+                Range::new(-1.0, 1.0),
+                Range::new(0.25, 0.5),
+                Range::new(-1.0, 0.0),
+            ];
+            for i in 0..=RIBBON_MAX_ORDER {
+                for j in 0..=RIBBON_MAX_ORDER - i {
+                    if i + j > ribbon.order() {
+                        continue;
+                    }
+                    for side in sides {
+                        let made = ribbon.points(i, j, side);
+                        let plain = plain_points(&ribbon, i, j, side);
+                        for (k, (m, p)) in made.iter().zip(plain).enumerate() {
+                            for (c, (mc, pc)) in m.iter().zip(p).enumerate() {
+                                assert!(
+                                    mc.lo() == pc.lo() && mc.hi() == pc.hi(),
+                                    "{name}: ∂s{i} ∂t{j} across {side:?}, point {k}, coordinate {c}: {mc:?} against {pc:?}"
+                                );
                             }
                         }
                     }
