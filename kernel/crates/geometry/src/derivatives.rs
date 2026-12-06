@@ -37,6 +37,22 @@ fn slot(i: usize, j: usize) -> usize {
     k * (k + 1) / 2 + j
 }
 
+/// The orders (i, j) of each slot, the inverse of [`slot`].
+const SLOT_ORDERS: [(usize, usize); DERIVATIVE_SLOTS] = {
+    let mut orders = [(0, 0); DERIVATIVE_SLOTS];
+    let (mut k, mut at) = (0, 0);
+    while k <= MAX_DERIVATIVE_ORDER {
+        let mut j = 0;
+        while j <= k {
+            orders[at] = (k - j, j);
+            j += 1;
+            at += 1;
+        }
+        k += 1;
+    }
+    orders
+};
+
 /// Asserts that an order of derivatives is supported.
 fn assert_order(order: usize) {
     assert!(
@@ -56,7 +72,7 @@ pub const RATE_RESOLUTION: f64 = 100.0 * ANGULAR_RESOLUTION;
 /// A point of a surface and all partial derivatives up to `order`.
 ///
 /// Invariant: `order` ≤ [`MAX_DERIVATIVE_ORDER`]; slots above `order` are zero. Established by
-/// [`SurfaceDerivatives::new`].
+/// [`SurfaceDerivatives::new`] and [`SurfaceDerivatives::from_fn`].
 ///
 /// # Cost
 /// 248 bytes, `Copy`, no heap.
@@ -76,6 +92,41 @@ impl SurfaceDerivatives {
         SurfaceDerivatives {
             order,
             values: [Vec3::ZERO; DERIVATIVE_SLOTS],
+        }
+    }
+
+    /// All derivatives up to `order`, the derivative i times by u and j times by v given by `value(i, j)`. Each is
+    /// written into the result as it is computed; filling [`SurfaceDerivatives::new`] and returning it copies the
+    /// whole once more.
+    ///
+    /// # Preconditions
+    /// `order` ≤ [`MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Cost
+    /// One call of `value` per derivative up to `order`, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SurfaceDerivatives;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The plane (u, v, 0) at (2, 3): its point and its two constant tangents.
+    /// let d = SurfaceDerivatives::from_fn(1, |i, j| match (i, j) {
+    ///     (0, 0) => Vec3::new(2.0, 3.0, 0.0),
+    ///     (1, 0) => Vec3::X,
+    ///     _ => Vec3::Y,
+    /// });
+    /// assert_eq!(d.normal(), Some(Vec3::Z));
+    /// ```
+    #[inline]
+    pub fn from_fn(order: usize, mut value: impl FnMut(usize, usize) -> Vec3) -> SurfaceDerivatives {
+        assert_order(order);
+        SurfaceDerivatives {
+            order,
+            values: std::array::from_fn(|k| {
+                let (i, j) = SLOT_ORDERS[k];
+                if i + j <= order { value(i, j) } else { Vec3::ZERO }
+            }),
         }
     }
 
@@ -1122,6 +1173,20 @@ mod tests {
         let along = crate::SurfaceEval::derivatives(&cylinder, 3.0 * t, t * t, 3).along_curve(&first);
         assert_eq!(along.order(), 1);
         assert!(along.at(1).dist(Vec3::new(-6.0 * sine, 6.0 * cosine, 2.0 * t)) < 1e-12);
+    }
+
+    #[test]
+    fn derivatives_built_by_a_function_are_those_set_one_by_one() {
+        let value = |i: usize, j: usize| Vec3::new(i as f64, j as f64, (i * 10 + j) as f64);
+        for order in 0..=MAX_DERIVATIVE_ORDER {
+            let mut set = SurfaceDerivatives::new(order);
+            for i in 0..=order {
+                for j in 0..=order - i {
+                    set.set(i, j, value(i, j));
+                }
+            }
+            assert_eq!(SurfaceDerivatives::from_fn(order, value), set, "order {order}");
+        }
     }
 
     #[test]

@@ -2964,29 +2964,26 @@ fn section_derivatives(
     point: impl Fn(Vec3) -> Vec3,
     vector: impl Fn(Vec3) -> Vec3,
 ) -> SurfaceDerivatives {
-    let mut d = SurfaceDerivatives::new(order);
     // The sine and the cosine once for all orders; a chord has none.
     let turn = (!chord).then(|| sin_cos(v));
-    for (i, pi) in fitted.iter().enumerate().take(order + 1) {
-        for j in 0..=order - i {
-            let mut value = match turn {
-                None => match j {
-                    0 => pi.x * v,
-                    1 => pi.x,
-                    _ => Vec3::ZERO,
-                },
-                Some(sc) => {
-                    let (c, s) = cos_sin_derivative_of(sc, j);
-                    pi.x * c + pi.y * s
-                }
-            };
-            if j == 0 {
-                value = value + pi.centre;
+    SurfaceDerivatives::from_fn(order, |i, j| {
+        let pi = &fitted[i];
+        let mut value = match turn {
+            None => match j {
+                0 => pi.x * v,
+                1 => pi.x,
+                _ => Vec3::ZERO,
+            },
+            Some(sc) => {
+                let (c, s) = cos_sin_derivative_of(sc, j);
+                pi.x * c + pi.y * s
             }
-            d.set(i, j, if i + j == 0 { point(value) } else { vector(value) });
+        };
+        if j == 0 {
+            value = value + pi.centre;
         }
-    }
-    d
+        if i + j == 0 { point(value) } else { vector(value) }
+    })
 }
 
 /// The pieces of v between neighbouring boundaries `vs` of [`angle_spans`]; for a range of one value (a line of
