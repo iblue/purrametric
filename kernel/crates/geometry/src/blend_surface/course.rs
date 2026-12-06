@@ -108,8 +108,7 @@ impl<'s> BlendCourse<'s> {
     /// parameter resolution at an end where they end with [`crate::DomainLimit::EndOfData`]; empty where the edge
     /// answers alone.
     fn continued(&self, t0: f64, t1: f64) -> Option<&'s ContinuedPieces<ChunkEnds>> {
-        self.beyond
-            .filter(|_| ContinuedPieces::<ChunkEnds>::needed(self.edge(), t0, t1))
+        self.beyond.filter(|pieces| pieces.needed(self.edge(), t0, t1))
     }
 
     /// The curve read at `t`: the spine where it is read in place of the edge, otherwise the curve of the edge that

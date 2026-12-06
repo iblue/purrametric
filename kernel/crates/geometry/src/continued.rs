@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use pm_cache::ChainCache;
+use pm_cache::{Cache, ChainCache};
 use pm_numerics::{Placement, Range, is_sliver};
 
 use crate::curve::{Continuation, Curve, CurveContinuation};
@@ -30,14 +30,17 @@ pub(crate) trait PieceEnds {
 /// why the curve does not go on. Pieces exist only beyond an end at which the data end for no reason of the curve
 /// ([`DomainLimit::EndOfData`]): beyond a pole, a singular point, a fold or a loop nothing continues. So every piece
 /// follows from the definition alone. Established by [`ContinuedPieces::piece`], which builds the pieces in order.
+/// `data`, once built, is the domain over all parameters of the curve these pieces continue, the one every method is
+/// given. Established by [`ContinuedPieces::data`], its only writer.
 ///
 /// # Cost
-/// A pointer to the continuation, the rule and two chains; per piece its three curves (about 0.3 KB per node of their
-/// data).
+/// A pointer to the continuation, the rule, two chains and the domain of the data (32 bytes); per piece its three
+/// curves (about 0.3 KB per node of their data).
 pub(crate) struct ContinuedPieces<E> {
     continuation: Arc<dyn Continuation>,
     ends: E,
     pieces: [ChainCache<Piece>; 2],
+    data: Cache<CurveDomain>,
 }
 
 /// What holds a parameter: the data of the curve, a piece of the continuation beyond them, or nothing, with the reason
@@ -87,7 +90,23 @@ impl<E: PieceEnds> ContinuedPieces<E> {
             continuation,
             ends,
             pieces: [ChainCache::new(), ChainCache::new()],
+            data: Cache::new(),
         }
+    }
+
+    /// The domain of `curve`, the curve these pieces continue, over all parameters, asked once: that of a curve on a
+    /// surface builds the spans and boxes of its curve in the parameter plane, and every evaluation beside the data
+    /// reads it.
+    ///
+    /// # Preconditions
+    /// `curve` is the curve these pieces continue.
+    ///
+    /// # Cost
+    /// The domain of the curve on the first call, one atomic load after it.
+    fn data(&self, curve: &Curve) -> CurveDomain {
+        *self
+            .data
+            .get_or_build(|| curve.domain(f64::NEG_INFINITY, f64::INFINITY))
     }
 
     /// The rule by which the pieces end.
@@ -140,7 +159,7 @@ impl<E: PieceEnds> ContinuedPieces<E> {
     /// `end` < 2; `curve` is the curve these pieces continue; `wanted` is not NaN.
     ///
     /// # Cost
-    /// The domain of the curve; beyond its data the pieces up to `wanted`, built once.
+    /// The domain of the curve, asked once; beyond its data the pieces up to `wanted`, built once.
     pub(crate) fn walk<'c>(
         &'c self,
         curve: &Curve,
@@ -149,7 +168,7 @@ impl<E: PieceEnds> ContinuedPieces<E> {
         mut visit: impl FnMut(&'c CurveContinuation),
     ) -> Walk {
         assert!(end < 2, "a curve has the ends 0 and 1, got {end}");
-        let data = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+        let data = self.data(curve);
         let range = data.range.expect("a curve with data has a domain");
         let limit = if end == 0 { data.start } else { data.end };
         let at = end_of(range, end);
@@ -209,12 +228,9 @@ impl<E: PieceEnds> ContinuedPieces<E> {
     /// `curve` is the curve these pieces continue; `t` is not NaN.
     ///
     /// # Cost
-    /// The domain of the curve; beyond its data the pieces up to t, built once.
+    /// The domain of the curve, asked once; beyond its data the pieces up to t, built once.
     pub(crate) fn holder(&self, curve: &Curve, t: f64) -> Holder<'_> {
-        let range = curve
-            .domain(f64::NEG_INFINITY, f64::INFINITY)
-            .range
-            .expect("a curve with data has a domain");
+        let range = self.data(curve).range.expect("a curve with data has a domain");
         let end = match range.holds(t) {
             Placement::Within => return Holder::Data,
             Placement::Before => 0,
@@ -238,12 +254,10 @@ impl<E: PieceEnds> ContinuedPieces<E> {
     /// t0 ≤ t1, both finite; `curve` is the curve these pieces continue.
     ///
     /// # Cost
-    /// The domain of the curve; beyond its data the pieces up to the ends of the request, built once. One allocation.
+    /// The domain of the curve, asked once; beyond its data the pieces up to the ends of the request, built once. One
+    /// allocation.
     pub(crate) fn parts<'c>(&'c self, curve: &'c Curve, t0: f64, t1: f64) -> Parts<'c> {
-        let range = curve
-            .domain(f64::NEG_INFINITY, f64::INFINITY)
-            .range
-            .expect("a curve with data has a domain");
+        let range = self.data(curve).range.expect("a curve with data has a domain");
         let request = Range::new(t0, t1);
         let mut parts: Parts<'c> = Vec::new();
         let mut before = Vec::new();
@@ -302,10 +316,13 @@ impl<E: PieceEnds> ContinuedPieces<E> {
     /// Whether [t0, t1] reaches past the data of `curve` by more than the parameter resolution at an end where they
     /// end with [`DomainLimit::EndOfData`]: only then is a piece asked; otherwise the data answer alone.
     ///
+    /// # Preconditions
+    /// `curve` is the curve these pieces continue.
+    ///
     /// # Cost
-    /// The domain of the curve.
-    pub(crate) fn needed(curve: &Curve, t0: f64, t1: f64) -> bool {
-        let data = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+    /// The domain of the curve, asked once.
+    pub(crate) fn needed(&self, curve: &Curve, t0: f64, t1: f64) -> bool {
+        let data = self.data(curve);
         let Some(range) = data.range else {
             return false;
         };
