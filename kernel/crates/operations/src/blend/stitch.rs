@@ -547,16 +547,22 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     // Per piece the faces of the body on the surface of one of its supports, ascending: neither they nor their edges
     // nor the curves of the sheet on them are asked against the piece, which touches their surface only along its
     // contact curve ([`is_on_a_support`]).
+    // The pieces of a chain share their supports: the question is asked once per pair of supports and face.
+    let mut on_a_support: BTreeMap<([FaceId; 2], FaceId), bool> = BTreeMap::new();
     let on_supports: Vec<Vec<FaceId>> = traced
         .pieces
         .iter()
         .map(|piece| {
+            let mut supports = piece.supports;
+            supports.sort_unstable();
             body_faces
                 .iter()
                 .copied()
                 .filter(|&f| {
                     world.faces().try_get(f).is_some()
-                        && (is_on_a_support(world, &piece.supports, f)
+                        && (*on_a_support
+                            .entry((supports, f))
+                            .or_insert_with(|| is_on_a_support(world, &supports, f))
                             || piece.passed.iter().any(|passed| passed.contains(&f)))
                 })
                 .collect()
@@ -2481,20 +2487,40 @@ pub(super) fn pieces_of(splits: &[EdgePieces], edge: EdgeId) -> Vec<EdgeId> {
 
 /// The vertices of the faces of the body whose boxes, grown by their tolerance, meet the boxes of the points.
 fn near_vertices(world: &World, faces: &[FaceId], points: &[SewPoint]) -> Vec<VertexId> {
+    // The points with their tolerances, and the box that holds them: a vertex farther from it than the largest of the
+    // tolerances and its own is near none of the points.
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let reaches: Vec<(Vec3, f64)> = points.iter().map(|p| (p.position, floored_tolerance(p.tol))).collect();
+    let widest = reaches.iter().fold(0.0, |most, &(_, tol)| {
+        larger_exact(
+            most,
+            tol,
+            "tolerances of points, the largest of which bounds the reach of all; a tie changes nothing",
+        )
+    });
+    let around = Box3::from_points(reaches.iter().map(|&(p, _)| p));
     let mut out = BTreeSet::new();
     for &f in faces {
         if !world.faces().try_get(f).is_some() {
             continue;
         }
         for l in world.face(f).lanes() {
-            if let Some(v) = l.start_vertex() {
-                let near = points.iter().any(|p| {
-                    let tol = floored_tolerance(p.tol);
-                    p.position.coincides(v.point(), tol + v.tolerance())
-                });
-                if near {
-                    out.insert(v.id());
-                }
+            let Some(v) = l.start_vertex() else {
+                continue;
+            };
+            if out.contains(&v.id()) {
+                continue;
+            }
+            let (at, tolerance) = (v.point(), v.tolerance());
+            let may_be_near =
+                match compare_with_tolerance(around.distance_to(at), widest + tolerance, LINEAR_RESOLUTION) {
+                    Comparison::Greater => false,
+                    Comparison::Less | Comparison::Within => true,
+                };
+            if may_be_near && reaches.iter().any(|&(p, tol)| p.coincides(at, tol + tolerance)) {
+                out.insert(v.id());
             }
         }
     }
@@ -7167,6 +7193,41 @@ mod tests {
         assert!(payload.detail.contains("away from its ends"), "{}", payload.detail);
         let ending = through(1.0, at_band);
         super::joined_pieces_cross_no_face_cut(&world, &traced, &[ending], &points, (0, 1), regions);
+    }
+
+    #[test]
+    fn a_vertex_is_near_the_points_within_the_sum_of_their_tolerances_once() {
+        // The cube [0, 10]³: a point beside a corner is near that vertex, listed once though three faces and three
+        // lanes meet there; a point far from every vertex is near none, unless its tolerance reaches one.
+        let mut world = World::new();
+        let body = crate::boolean_tests::cube(&mut world);
+        let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+        let point = |position: Vec3, tol: f64| super::SewPoint {
+            position,
+            tol,
+            vertex: None,
+            on_edge: None,
+            hint: false,
+        };
+        let corner = Vec3::new(10.0, 10.0, 10.0);
+        let near_to = |points: &[super::SewPoint]| -> Vec<Vec3> {
+            super::near_vertices(&world, &faces, points)
+                .into_iter()
+                .map(|v| world.vertex(v).point())
+                .collect()
+        };
+        let beside = near_to(&[point(corner + Vec3::new(1e-6, 0.0, 0.0), 0.0)]);
+        assert_eq!(beside.len(), 1);
+        assert!(beside[0].dist(corner) < 1e-9, "{beside:?}");
+        assert!(near_to(&[point(corner + Vec3::new(0.01, 0.0, 0.0), 0.0)]).is_empty());
+        assert!(near_to(&[point(Vec3::new(5.0, 5.0, 5.0), 0.0)]).is_empty());
+        assert!(near_to(&[]).is_empty());
+        // A tolerance of a unit reaches the corner from a tenth of a unit away, and no other vertex.
+        assert_eq!(near_to(&[point(corner + Vec3::new(0.1, 0.0, 0.0), 1.0)]).len(), 1);
+        // Two points near two corners: both found, in the order of the vertices.
+        let (a, b) = (Vec3::ZERO, corner);
+        let both = near_to(&[point(a, 1e-6), point(b, 1e-6)]);
+        assert_eq!(both.len(), 2);
     }
 
     #[test]
