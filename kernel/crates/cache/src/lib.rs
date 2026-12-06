@@ -1,5 +1,6 @@
 //! Values that are built on first access and kept afterwards, e.g. the fit of an intersection curve: a single value
-//! ([`Cache`]), a chain of links ([`ChainCache`]) and a value per key ([`KeyedCache`]).
+//! ([`Cache`]), a chain of links ([`ChainCache`]) and a value per key ([`KeyedCache`]); and what an operation keeps
+//! while it runs: a [`Scope`] with the [`Memo`] of the answers of its questions.
 //!
 //! A cache is allowed even on immutable objects, because it meets two conditions:
 //!
@@ -14,9 +15,11 @@
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{OnceLock, PoisonError, RwLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 /// A value built on first access and kept afterwards. Thread-safe: it is built at most once, concurrent first
 /// accesses wait for that build, and afterwards it is only read.
@@ -303,6 +306,174 @@ impl<K, V> fmt::Debug for KeyedCache<K, V> {
     }
 }
 
+/// The most answers a [`Memo`] keeps: 2,048. The answers of one operation that are asked twice are those of a few
+/// dozen pairs of the objects it works on, e.g. the faces of a tool against the faces of a body; an operation that asks
+/// thousands of different questions (a pattern of a thousand tools) repeats none of them, and keeping their answers
+/// would only cost memory. Beyond the limit a question is answered without being kept. A choice.
+pub const MEMO_CAPACITY: usize = 2048;
+
+/// The answers to the questions of a pure function, kept for the time an operation runs: a question asked again gets
+/// the answer it got before, as a clone, instead of a second computation.
+///
+/// A question is found by a hash of its identity, which only sorts it into a bucket, and by equality within the bucket,
+/// which decides: two questions with another hash are other questions, two with the same hash are the same only if
+/// their keys are equal. So a hash that is too coarse costs time and never a wrong answer.
+///
+/// Both conditions of a cache hold: the answer of a question depends only on the question, so it changes no result, and
+/// whoever answers first, on whichever thread, answers the same. Where two threads answer one question at once, both
+/// compute it and the first one inserted stays.
+///
+/// Deterministic: the buckets are only looked up, never walked. Which questions are kept depends on who asked before,
+/// what a lookup returns does not.
+///
+/// Invariants: an entry never changes once inserted; at most [`MEMO_CAPACITY`] entries. Established by
+/// [`Memo::get_or_build`].
+///
+/// # Cost
+/// Inline the lock and the empty map. Per answer kept its key, its value and about three words. A lookup takes the read
+/// lock, O(log n) for the bucket and one comparison of keys per entry of the bucket; a miss the computation, the
+/// write lock and a second look at the bucket.
+pub struct Memo<K, V> {
+    buckets: RwLock<BTreeMap<u64, Vec<(K, V)>>>,
+    kept: AtomicUsize,
+}
+
+impl<K, V: Clone> Memo<K, V> {
+    /// An empty memo.
+    pub const fn new() -> Memo<K, V> {
+        Memo {
+            buckets: RwLock::new(BTreeMap::new()),
+            kept: AtomicUsize::new(0),
+        }
+    }
+
+    /// The answer to the question with the identity `hash` whose key `is_key` recognizes: the one kept before, else
+    /// `build`, kept under the key `key` if the memo has room.
+    ///
+    /// The key is made (`key`) only where the answer is kept, so that a lookup copies nothing of the question.
+    ///
+    /// # Preconditions
+    /// `build` depends only on the question: the same for every question `is_key` recognizes. Questions that are equal
+    /// have the same `hash`.
+    ///
+    /// # Cost
+    /// A read lock and a bucket of comparisons when kept; otherwise what `build` costs, a write lock and the key.
+    pub fn get_or_build(
+        &self,
+        hash: u64,
+        is_key: impl Fn(&K) -> bool,
+        key: impl FnOnce() -> K,
+        build: impl FnOnce() -> V,
+    ) -> V {
+        let find = |buckets: &BTreeMap<u64, Vec<(K, V)>>| {
+            buckets
+                .get(&hash)
+                .and_then(|bucket| bucket.iter().find(|(k, _)| is_key(k)))
+                .map(|(_, v)| v.clone())
+        };
+        if let Some(value) = find(&self.buckets.read().unwrap_or_else(PoisonError::into_inner)) {
+            return value;
+        }
+        let value = build();
+        let mut buckets = self.buckets.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some(first) = find(&buckets) {
+            return first;
+        }
+        if self.kept.load(Ordering::Relaxed) < MEMO_CAPACITY {
+            self.kept.fetch_add(1, Ordering::Relaxed);
+            buckets.entry(hash).or_default().push((key(), value.clone()));
+        }
+        value
+    }
+
+    /// The number of answers kept.
+    ///
+    /// Only for the tests and for bounding memory, never to decide a result: which answers are kept depends on who
+    /// asked before.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn len(&self) -> usize {
+        self.kept.load(Ordering::Relaxed)
+    }
+
+    /// True if no answer is kept.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl<K, V: Clone> Default for Memo<K, V> {
+    fn default() -> Memo<K, V> {
+        Memo::new()
+    }
+}
+
+impl<K, V> fmt::Debug for Memo<K, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Memo").finish_non_exhaustive()
+    }
+}
+
+/// What an operation keeps while it runs and drops with it: one value of each type that asks for a place, e.g. the
+/// [`Memo`]s of the intersections it computes. The operation owns the scope; the layers it calls into find their value
+/// by its type, so that no signature between them names what only the layer above knows.
+///
+/// A value is what a cache is ([`Memo`]): it changes no result, only the speed, and it is the same whoever builds it
+/// first. The scope holds nothing else.
+///
+/// Invariant: at most one value per type; a value never changes its place once built. Established by
+/// [`Scope::slot`].
+///
+/// # Cost
+/// Inline the lock and an empty list. A lookup takes the read lock and compares as many type IDs as there are values
+/// (a handful).
+#[derive(Default)]
+pub struct Scope {
+    slots: RwLock<Vec<(TypeId, Arc<dyn Any + Send + Sync>)>>,
+}
+
+impl Scope {
+    /// An empty scope.
+    pub const fn new() -> Scope {
+        Scope {
+            slots: RwLock::new(Vec::new()),
+        }
+    }
+
+    /// The value of type `T` of this scope, made with `T::default()` on the first call for the type.
+    ///
+    /// # Cost
+    /// A read lock, a handful of comparisons and a reference count; the first call for a type also the write lock and
+    /// the value.
+    pub fn slot<T: Default + Any + Send + Sync>(&self) -> Arc<T> {
+        let id = TypeId::of::<T>();
+        let find = |slots: &Vec<(TypeId, Arc<dyn Any + Send + Sync>)>| {
+            slots.iter().find(|(t, _)| *t == id).map(|(_, v)| Arc::clone(v))
+        };
+        let found = find(&self.slots.read().unwrap_or_else(PoisonError::into_inner));
+        let any = found.unwrap_or_else(|| {
+            let mut slots = self.slots.write().unwrap_or_else(PoisonError::into_inner);
+            find(&slots).unwrap_or_else(|| {
+                let made: Arc<dyn Any + Send + Sync> = Arc::new(T::default());
+                slots.push((id, Arc::clone(&made)));
+                made
+            })
+        });
+        any.downcast::<T>()
+            .unwrap_or_else(|_| unreachable!("a slot of the type id of T holds a T"))
+    }
+}
+
+impl fmt::Debug for Scope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scope").finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -482,5 +653,81 @@ mod tests {
     #[should_panic(expected = "exceeds the capacity")]
     fn chain_beyond_capacity_is_a_bug() {
         ChainCache::<u32>::new().get(CHAIN_CAPACITY, |_| None);
+    }
+
+    #[test]
+    fn memo_answers_a_question_asked_again_with_the_answer_kept() {
+        let builds = AtomicUsize::new(0);
+        let memo: Memo<u32, u32> = Memo::new();
+        let ask = |n: u32| {
+            memo.get_or_build(
+                u64::from(n % 3),
+                |&k| k == n,
+                || n,
+                || {
+                    builds.fetch_add(1, Ordering::Relaxed);
+                    n * n
+                },
+            )
+        };
+        assert_eq!([ask(4), ask(7), ask(4), ask(10), ask(7)], [16, 49, 16, 100, 49]);
+        // 4, 7 and 10 share a bucket (hash 1): the key decides, not the hash.
+        assert_eq!(builds.load(Ordering::Relaxed), 3);
+        assert_eq!(memo.len(), 3);
+    }
+
+    #[test]
+    fn memo_keeps_no_more_than_its_capacity_and_still_answers() {
+        let memo: Memo<usize, usize> = Memo::new();
+        for n in 0..MEMO_CAPACITY + 10 {
+            assert_eq!(memo.get_or_build(n as u64, |&k| k == n, || n, || n + 1), n + 1);
+        }
+        assert_eq!(memo.len(), MEMO_CAPACITY);
+        // A question beyond the capacity is computed again; one kept is not.
+        let builds = AtomicUsize::new(0);
+        let again = |n: usize| {
+            memo.get_or_build(
+                n as u64,
+                |&k| k == n,
+                || n,
+                || {
+                    builds.fetch_add(1, Ordering::Relaxed);
+                    n + 1
+                },
+            )
+        };
+        assert_eq!((again(5), again(MEMO_CAPACITY + 5)), (6, MEMO_CAPACITY + 6));
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn memo_is_the_same_whoever_asks_first() {
+        let memo: Memo<usize, usize> = Memo::new();
+        thread::scope(|s| {
+            for t in 0..8 {
+                let memo = &memo;
+                s.spawn(move || {
+                    for n in 0..50 {
+                        let k = (n + t) % 50;
+                        assert_eq!(memo.get_or_build(k as u64, |&q| q == k, || k, || k * 2), k * 2);
+                    }
+                });
+            }
+        });
+        assert_eq!(memo.len(), 50);
+    }
+
+    #[test]
+    fn scope_holds_one_value_per_type() {
+        #[derive(Default)]
+        struct Counter(AtomicUsize);
+        #[derive(Default)]
+        struct Other(AtomicUsize);
+        let scope = Scope::new();
+        scope.slot::<Counter>().0.fetch_add(2, Ordering::Relaxed);
+        scope.slot::<Other>().0.fetch_add(5, Ordering::Relaxed);
+        scope.slot::<Counter>().0.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(scope.slot::<Counter>().0.load(Ordering::Relaxed), 3);
+        assert_eq!(scope.slot::<Other>().0.load(Ordering::Relaxed), 5);
     }
 }

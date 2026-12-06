@@ -146,6 +146,14 @@ fn extrude_again(
 }
 
 #[test]
+fn the_state_a_feature_leaves_holds_no_scope_of_its_operations() {
+    // The answers an operation keeps while it runs are dropped with the feature: the state of every feature is kept.
+    let mut part = new_part();
+    let at = block(&mut part, (0.0, 0.0, 10.0, 10.0), 5.0);
+    assert!(part.state_after(at).expect("computed").world().scope().is_none());
+}
+
+#[test]
 fn an_end_up_to_a_plane_parallel_to_the_sketch_is_the_length_to_it() {
     // The block 20 × 10 × 5 on Top, and a square beside it on Top.
     let mut part = new_part();

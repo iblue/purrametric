@@ -7,7 +7,8 @@
 //! The algorithms are extensions of the handles of the topology ([`FaceAlgorithmsFaceRef`],
 //! [`FaceAlgorithmsVertexRef`], [`FaceAlgorithmsEdgeRef`], [`FaceAlgorithmsBodyRef`], exported in the [`prelude`]),
 //! e.g. `world.face(f).classify(uv)`. Tolerances come from the objects (`tol` of edges and vertices) or as parameters;
-//! what the algorithms decide they do not remember.
+//! what the algorithms decide they do not remember. The intersections of surfaces are asked through the world
+//! ([`FaceAlgorithmsWorld`]), which gives them the answers the running operation kept.
 //!
 //! **Every place has one source.** The questions of low dimension (a vertex on an edge or a face, an edge against an
 //! edge or a face) deliver only what lies in the interior of both objects: a hit at the end of an edge or on the
@@ -47,8 +48,9 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveIntersection, CurveSurfaceIntersection, GeometricAlgorithmsCurve, Hints,
-    IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, SearchRegion, UncertainRegion,
+    BranchEnds, Contact, CurveIntersection, CurveSurfaceIntersection, GeometricAlgorithmsCurve,
+    GeometricAlgorithmsSurface, Hints, IntersectionAnswers, IntersectionBranch, IntersectionError, IntersectionPoint,
+    Orientation, SearchRegion, SurfaceIntersection, UncertainRegion,
 };
 use pm_geometry::{
     Continuation, Curve, CurveContinuation, DomainLimit, JointKind, Line, PCurve, PCurveEval, Plane, Surface,
@@ -56,7 +58,9 @@ use pm_geometry::{
 };
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
-use pm_topology::{BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
+use pm_topology::{
+    BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef, World,
+};
 
 use crate::source::Against;
 
@@ -1354,9 +1358,86 @@ impl FaceAlgorithmsBodyRef for BodyRef<'_> {
     }
 }
 
+/// The intersections of surfaces of the operation that runs on a world: the answers it keeps are those of its scope
+/// ([`World::begin_scope`]), so that the intersection the operation asked before is not computed a second time.
+pub trait FaceAlgorithmsWorld {
+    /// [`GeometricAlgorithmsSurface::intersect`] of `a` with `b`; where the world has a scope, the answer to the same
+    /// question kept in it ([`IntersectionAnswers::intersect`]).
+    ///
+    /// # Preconditions
+    /// As for [`GeometricAlgorithmsSurface::intersect`].
+    ///
+    /// # Errors
+    /// Those of the intersection.
+    ///
+    /// # Cost
+    /// That of the intersection, or a lookup and a clone of the answer where it was kept.
+    fn intersect_surfaces(
+        &self,
+        a: &Surface,
+        b: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<SurfaceIntersection, IntersectionError>;
+
+    /// [`GeometricAlgorithmsSurface::intersect_through`] of `a` with `b`; where the world has a scope, the answer to
+    /// the same question kept in it ([`IntersectionAnswers::intersect_through`]).
+    ///
+    /// # Preconditions
+    /// As for [`GeometricAlgorithmsSurface::intersect_through`].
+    ///
+    /// # Errors
+    /// Those of the intersection.
+    ///
+    /// # Cost
+    /// As [`FaceAlgorithmsWorld::intersect_surfaces`].
+    fn intersect_surfaces_through(
+        &self,
+        a: &Surface,
+        b: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<SurfaceIntersection, IntersectionError>;
+}
+
+impl FaceAlgorithmsWorld for World {
+    fn intersect_surfaces(
+        &self,
+        a: &Surface,
+        b: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<SurfaceIntersection, IntersectionError> {
+        match self.scope() {
+            Some(scope) => scope.slot::<IntersectionAnswers>().intersect(a, b, region, hints, tol),
+            None => a.intersect(b, region, hints, tol),
+        }
+    }
+
+    fn intersect_surfaces_through(
+        &self,
+        a: &Surface,
+        b: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<SurfaceIntersection, IntersectionError> {
+        match self.scope() {
+            Some(scope) => scope
+                .slot::<IntersectionAnswers>()
+                .intersect_through(a, b, region, hints, tol),
+            None => a.intersect_through(b, region, hints, tol),
+        }
+    }
+}
+
 /// The extensions of this layer, to import with `use pm_face_algorithms::prelude::*`.
 pub mod prelude {
     pub use crate::FaceAlgorithmsPlannedFace;
+    pub use crate::FaceAlgorithmsWorld;
     pub use crate::{
         FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef, FaceAlgorithmsShellRef,
         FaceAlgorithmsVertexRef,

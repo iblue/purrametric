@@ -20,7 +20,9 @@
 //! # Tolerances
 //!
 //! The algorithms get tolerances as parameters. They decide with them (crossing, touching or overlapping) but remember
-//! nothing; the callers record the decision in the topology and ask every question only once.
+//! nothing; the callers record the decision in the topology and ask every question only once. Where an operation asks
+//! the same question of surfaces twice, as the second boolean of a feature asks the pairs of faces the first one asked,
+//! it keeps the answers for its own time ([`IntersectionAnswers`]).
 //!
 //! # Preconditions
 //!
@@ -29,6 +31,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod align;
+mod answers;
 mod blend_build;
 #[cfg(test)]
 mod blend_fixtures;
@@ -75,6 +78,7 @@ mod traced;
 mod triangulation;
 
 pub use align::LoopPiece;
+pub use answers::IntersectionAnswers;
 pub use blend_build::{
     BLEND_MARCH_HALVINGS, ContactContinuation, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
 };

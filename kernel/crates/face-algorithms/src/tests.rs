@@ -7,8 +7,8 @@ use std::sync::Arc;
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Lying,
-    Orientation, PointKind, SurfaceIntersection, UncertainReason, UncertainRegion, Verify,
+    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionAnswers, IntersectionBranch, IntersectionError,
+    IntersectionPoint, Lying, Orientation, PointKind, SurfaceIntersection, UncertainReason, UncertainRegion, Verify,
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Law,
@@ -3282,6 +3282,32 @@ fn an_undecided_region_falls_away_beside_a_face_unless_a_branch_in_use_ends_at_i
         ..x
     };
     assert_eq!(settle_uncertain(&inside, [Some(face), None], tol, |_| false), failed);
+}
+
+#[test]
+fn faces_on_shared_surfaces_intersected_in_a_scope_answer_as_outside_it_and_keep_one_answer() {
+    // The round of a sheet is a blend surface, a shared definition; the top of the sheet is a plane.
+    let mut world = World::new();
+    let (contact, _) = top_and_round(&mut world);
+    let faces: Vec<FaceId> = world.edge(contact).faces().map(|f| f.id()).collect();
+    let [a, b] = faces.as_slice() else {
+        panic!("the contact curve of the round lies between two faces, got {faces:?}");
+    };
+    let hints = Hints::default();
+    let outside = world.face(*a).intersect(world.face(*b), &hints);
+    assert!(world.scope().is_none());
+    world.begin_scope();
+    let kept = || {
+        world
+            .scope()
+            .map_or(0, |scope| scope.slot::<IntersectionAnswers>().kept())
+    };
+    let first = world.face(*a).intersect(world.face(*b), &hints);
+    let again = world.face(*a).intersect(world.face(*b), &hints);
+    assert_eq!((&first, &again), (&outside, &outside));
+    assert_eq!(kept(), 1, "the surfaces were asked once");
+    world.end_scope();
+    assert!(world.scope().is_none());
 }
 
 #[test]

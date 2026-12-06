@@ -21,6 +21,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, Facing};
 use pm_trace::{Counter, Module, Span, Trace};
 
+use crate::FaceAlgorithmsWorld;
 use crate::classify::{Way, classify, classify_in, first_crossing};
 use crate::lanes::LaneIndex;
 use crate::{Containment, FaceAlgorithmsFaceRef, FaceExtent, FaceIntersection, FacePiece};
@@ -93,7 +94,9 @@ pub(crate) fn intersect_over(
         let Some(region) = search_region_over([a, b], ranges, hints, tol) else {
             return Ok(FaceIntersection::default());
         };
-        let x = a.surface().intersect(b.surface(), &region, hints, tol)?;
+        let x = a
+            .world()
+            .intersect_surfaces(a.surface(), b.surface(), &region, hints, tol)?;
         let mut pieces = Vec::new();
         // Per branch of the intersection of the surfaces, whether it is a piece of the faces.
         let mut kept = vec![false; x.branches.len()];

@@ -28,7 +28,9 @@ use crate::state::State;
 /// feature.
 ///
 /// Invariants: `state` starts as a clone of `input` (O(1)), so the input is never written; `resolutions` has one slot
-/// per reference of the feature. Established by the part, which creates the context for every feature.
+/// per reference of the feature; the world of `state` has the scope of the feature while it runs, which the context
+/// that began it ends ([`Regeneration::into_parts`]), and the contexts of a copy share it. Established by the part,
+/// which creates the context for every feature.
 pub struct Regeneration<'a> {
     feature: Name,
     creator: Creator,
@@ -38,6 +40,8 @@ pub struct Regeneration<'a> {
     references: Vec<&'a Reference>,
     resolutions: Vec<Option<Resolution>>,
     operation: &'a Cell<Option<OperationKind>>,
+    /// True for the context that began the scope of the feature in the world of its state.
+    owns_scope: bool,
 }
 
 impl<'a> Regeneration<'a> {
@@ -49,7 +53,13 @@ impl<'a> Regeneration<'a> {
         earlier: &'a [Feature],
         operation: &'a Cell<Option<OperationKind>>,
     ) -> Regeneration<'a> {
-        Regeneration::with_creator(feature, input, earlier, operation, Creator::of(feature.name().clone()))
+        let mut ctx =
+            Regeneration::with_creator(feature, input, earlier, operation, Creator::of(feature.name().clone()));
+        // What the operations of the feature keep while they run, as the answers of the intersections that the
+        // second boolean asks again; dropped with the feature.
+        ctx.state.world_mut().begin_scope();
+        ctx.owns_scope = true;
+        ctx
     }
 
     /// The context of `feature`, a seed feature of the feature of this context (a pattern or a mirror), on `input`,
@@ -80,6 +90,7 @@ impl<'a> Regeneration<'a> {
             resolutions: vec![None; references.len()],
             references,
             operation,
+            owns_scope: false,
         }
     }
 
@@ -288,8 +299,12 @@ impl<'a> Regeneration<'a> {
         Ok(())
     }
 
-    /// The state and the resolutions, when the feature is done.
-    pub(crate) fn into_parts(self) -> (State, Vec<Option<Resolution>>) {
+    /// The state and the resolutions, when the feature is done; the scope of the feature ends with it, if this context
+    /// began it.
+    pub(crate) fn into_parts(mut self) -> (State, Vec<Option<Resolution>>) {
+        if self.owns_scope {
+            self.state.world_mut().end_scope();
+        }
         (self.state, self.resolutions)
     }
 

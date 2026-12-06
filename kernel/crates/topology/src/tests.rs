@@ -1103,6 +1103,44 @@ fn tolerances_at_the_resolution_are_stored_empty() {
 }
 
 #[test]
+fn the_scope_of_an_operation_is_shared_by_the_clones_of_the_world_until_it_ends() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Kept(AtomicUsize);
+
+    let mut world = World::new();
+    assert!(world.scope().is_none(), "a world has no scope outside an operation");
+    world.begin_scope();
+    let clone = world.clone();
+    world
+        .scope()
+        .expect("begun")
+        .slot::<Kept>()
+        .0
+        .fetch_add(2, Ordering::Relaxed);
+    let seen = clone
+        .scope()
+        .expect("a clone shares the scope")
+        .slot::<Kept>()
+        .0
+        .load(Ordering::Relaxed);
+    assert_eq!(seen, 2);
+    world.end_scope();
+    assert!(world.scope().is_none());
+    assert!(
+        clone.scope().is_some(),
+        "ending the scope of one world leaves the clones' own"
+    );
+    // A new scope starts empty.
+    world.begin_scope();
+    assert_eq!(
+        world.scope().expect("begun").slot::<Kept>().0.load(Ordering::Relaxed),
+        0
+    );
+}
+
+#[test]
 fn a_world_holds_its_own_bound_of_the_tolerances() {
     assert_eq!(World::new().tolerance_bound(), MAX_LOCAL_TOL);
     let bound = 10.0 * MAX_LOCAL_TOL;

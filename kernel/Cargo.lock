@@ -511,6 +511,7 @@ name = "pm-topology"
 version = "0.1.0"
 dependencies = [
  "pm-arena",
+ "pm-cache",
  "pm-errors",
  "pm-geometry",
  "pm-naming",

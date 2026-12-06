@@ -2,8 +2,10 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use pm_arena::{Arena, ArenaChange};
+use pm_cache::Scope;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{Curve, Surface, SurfaceEval};
 use pm_naming::Name;
@@ -43,6 +45,9 @@ pub struct World {
     pub(crate) vertices: Arena<VertexId, Vertex>,
     /// The upper bound of the local tolerances; empty: [`MAX_LOCAL_TOL`]. See [`World::with_tolerance_bound`].
     pub(crate) tolerance_bound: Option<f64>,
+    /// What the running operation keeps for its own time ([`World::begin_scope`]); none outside one. Not part of the
+    /// model: no object reads it, and every clone of the world shares it.
+    pub(crate) scope: Option<Arc<Scope>>,
 }
 
 /// Raises [`BugKind::LocalInvariant`] from the topology, naming the objects concerned (an edge or a vertex may have
@@ -108,6 +113,36 @@ impl World {
             tolerance_bound: Some(bound),
             ..World::default()
         }
+    }
+
+    /// Starts the scope of an operation on this world: from now on the layers above find in [`World::scope`] what the
+    /// operation keeps while it runs, e.g. the answers of the intersections it asks, until [`World::end_scope`]. Every
+    /// clone of the world made meanwhile shares the scope, so that an operation that works on copies of the world
+    /// keeps one set of answers. A scope that is still running is replaced.
+    ///
+    /// The scope changes no result, only the speed ([`Scope`]); it is not part of the model.
+    ///
+    /// # Cost
+    /// One allocation.
+    pub fn begin_scope(&mut self) {
+        self.scope = Some(Arc::new(Scope::new()));
+    }
+
+    /// Ends the scope of the operation ([`World::begin_scope`]): what it kept is dropped with the last world that
+    /// shares it. Nothing happens outside a scope.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn end_scope(&mut self) {
+        self.scope = None;
+    }
+
+    /// What the running operation keeps for its own time, none outside one ([`World::begin_scope`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn scope(&self) -> Option<&Scope> {
+        self.scope.as_deref()
     }
 
     /// The upper bound of the local tolerances of this world: [`MAX_LOCAL_TOL`] unless it was made with another
