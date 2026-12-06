@@ -10622,3 +10622,70 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
     };
     assert_eq!(error.code, "Reference.WrongKind");
 }
+
+#[test]
+fn a_spline_end_held_on_a_converted_edge_seen_edge_on_follows_the_pointer_along_the_line() {
+    // Sketch 11 of the part converts two edges of the cut of a sweep by a wall whose plane contains the normal of the
+    // sketch: each runs out and back along one line in the image, and is that line.
+    let content =
+        include_str!("../../../parts/bugs/a-spline-end-held-on-converted-edges-that-are-seen-edge-on.part.json");
+    let mut ui = Ui::new();
+    let (opened, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let (view, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: opened.features[9].name,
+        quality: None,
+    }));
+    let position =
+        |view: &SketchView, name: NameId| view.points.iter().find(|p| p.name == name).expect("a point").position;
+    let converted: Vec<(NameId, [[f64; 3]; 2])> = view
+        .entities
+        .iter()
+        .filter(|e| e.derivation.is_some())
+        .filter_map(|e| match &e.geometry {
+            EntitySpec::Line { start, end } => Some((e.name, [position(&view, *start), position(&view, *end)])),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(converted.len(), 2, "both edges are lines: {:?}", view.entities);
+    // The start of the spline lies by an end of one of the lines: that line, from the end by the point to the other.
+    let start = view
+        .points
+        .iter()
+        .find(|p| (p.position[0] + 20.878948).abs() < 1e-3 && (p.position[1] - 49.341365).abs() < 1e-3)
+        .expect("the start of the spline")
+        .name;
+    let apart = |p: [f64; 3], q: [f64; 3]| pm_numerics::Vec3::from(p).dist(pm_numerics::Vec3::from(q));
+    let at = position(&view, start);
+    let (line, near, far) = converted
+        .iter()
+        .flat_map(|&(name, [a, b])| [(name, a, b), (name, b, a)])
+        .min_by(|(_, p, _), (_, q, _)| apart(at, *p).total_cmp(&apart(at, *q)))
+        .expect("a line");
+    let length = apart(near, far);
+    let (ux, uy) = ((far[0] - near[0]) / length, (far[1] - near[1]) / length);
+    let across = |view: &SketchView| {
+        let [x, y, _] = position(view, start);
+        ((x - near[0]) * uy - (y - near[1]) * ux).abs()
+    };
+    let (held, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::PointOnCurve {
+                point: SketchRef::Name { name: start },
+                curve: SketchRef::Name { name: line },
+            },
+        }],
+    }));
+    assert!(across(&held) < 1e-6, "held on the line: {}", across(&held));
+    // Dragged along the line through its far end and out beyond it by as much again, the point stays on it.
+    for k in 0..=20 {
+        let reach = 2.0 * length * f64::from(k) / 20.0;
+        let target = [near[0] + ux * reach, near[1] + uy * reach, 0.0];
+        let (dragged, _) = sketch(ui.send(RequestBody::DragSketch { point: start, target }));
+        assert!(across(&dragged) < 1e-6, "on the line at {reach}: {}", across(&dragged));
+    }
+    sketch(ui.send(RequestBody::EndDrag));
+}

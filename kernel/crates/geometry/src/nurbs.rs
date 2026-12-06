@@ -32,8 +32,9 @@ use pm_cache::{Cache, KeyedCache};
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range, SolveError,
-    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, equal_exact, is_sliver,
-    larger_exact, largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt, total_order_key,
+    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, compare_with_tolerance,
+    equal_exact, is_sliver, larger_exact, largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
+    total_order_key,
 };
 
 use crate::bernstein::{Coordinates, SEGMENT_CAPACITY, Segment, cone_of, derivative_coefficient_ranges, length_of};
@@ -97,6 +98,61 @@ pub(crate) fn fade(s: f64, ell: f64) -> [f64; 4] {
     } else {
         [ell * ell / 3.0 + (s - ell) * ell / 2.0, ell / 2.0, 0.0, 0.0]
     }
+}
+
+/// The largest value of d · (C(t) + shift) over `pieces`, the pieces of a curve each with its shift, at most `tol`
+/// short of the true one ([`Nurbs::extent_along_tightly`]).
+///
+/// # Preconditions
+/// `pieces` is not empty; `tol` > 0.
+///
+/// # Cost
+/// See [`Nurbs::extent_along_tightly`].
+fn largest_along<P: InnerProductSpace>(pieces: &[(Segment<P>, P)], d: P, tol: f64) -> f64 {
+    let ends_of = |piece: &Segment<P>, shift: P| {
+        let (a, b) = piece.range();
+        larger_exact(
+            d.dot(piece.value(a) + shift),
+            d.dot(piece.value(b) + shift),
+            "values of the curve at the ends of a piece, the larger of which the curve reaches; a tie changes nothing",
+        )
+    };
+    let mut reached = largest_exact(
+        pieces.iter().map(|(piece, shift)| ends_of(piece, *shift)),
+        f64::NEG_INFINITY,
+        "values of the curve at the ends of the pieces, the largest of which the curve reaches",
+    );
+    let mut open = pieces.to_vec();
+    while let Some((piece, shift)) = open.pop() {
+        let reach = largest_exact(
+            piece.hull().map(|p| d.dot(p + shift)),
+            f64::NEG_INFINITY,
+            "values of the hull of a piece, the largest of which bounds the piece",
+        );
+        match compare_with_tolerance(reach, reached, tol) {
+            Comparison::Less | Comparison::Within => continue,
+            Comparison::Greater => {}
+        }
+        let (a, b) = piece.range();
+        if same_parameter(a, b) {
+            reached = larger_exact(
+                reached,
+                reach,
+                "the hull of a piece as narrow as the parameter resolution, within which the curve reaches it",
+            );
+            continue;
+        }
+        let middle = a + (b - a) / 2.0;
+        for half in [piece.subdivided(a, middle), piece.subdivided(middle, b)] {
+            reached = larger_exact(
+                reached,
+                ends_of(&half, shift),
+                "values the curve reaches, of which the larger bounds the largest from below",
+            );
+            open.push((half, shift));
+        }
+    }
+    reached
 }
 
 /// The extension at one end of an open direction, with the data at the end and how far it is regular.
@@ -1123,6 +1179,106 @@ impl<P: InnerProductSpace> Nurbs<P> {
             extractions: Arc::default(),
             boxes: Arc::default(),
         }
+    }
+
+    /// The image of the curve under an affine map that need not be invertible, e.g. an oblique projection onto a plane:
+    /// points by `point`, the winding by the linear part `vector`. Rational B-splines are invariant under affine maps,
+    /// but the image of a regular curve is regular only where the map does not take its tangent to zero, so the image
+    /// is checked as a new curve is ([`Nurbs::wound`]) and its extensions come from its own derivatives at its ends
+    /// (the reach of the extensions of the curve is not that of its image). A bounded end stays bounded, for the same
+    /// reason.
+    ///
+    /// # Parameters
+    /// - `point`: the map of a point.
+    /// - `vector`: its linear part, the map of a vector.
+    ///
+    /// # Returns
+    /// The image over the same knots; none where its regularity cannot be proven ([`NurbsError::Singular`]): where
+    /// the map takes the tangent of the curve to zero or almost to zero, as a curve whose tangent lies along the
+    /// direction of a projection does.
+    ///
+    /// # Preconditions
+    /// `point` is `vector` plus a constant.
+    ///
+    /// # Cost
+    /// As [`Nurbs::wound`]: one extraction to Bernstein form per knot interval and the cone of the coefficients of its
+    /// derivative; the points, the weights and the knots (shared) are allocated.
+    pub(crate) fn projected(&self, point: impl Fn(P) -> P, vector: impl Fn(P) -> P) -> Option<Nurbs<P>> {
+        let points = self.points.iter().map(|&p| point(p)).collect();
+        let mut image = Nurbs::wound(
+            Arc::clone(&self.knots),
+            points,
+            self.weights.clone(),
+            vector(self.winding),
+        )
+        .ok()?;
+        let ends = std::array::from_fn(|end| match self.ends[end] {
+            Some(CurveEnd::Bounded(limit)) => Some(CurveEnd::Bounded(limit)),
+            Some(CurveEnd::Continued(_)) | None => image.ends[end],
+        });
+        image.set_ends(ends);
+        Some(image)
+    }
+
+    /// The control points of the pieces of the curve over [t0, t1] in Bernstein form, with the weights divided out:
+    /// the curve over the range lies in their convex hull.
+    ///
+    /// # Returns
+    /// The points, piece by piece; none where a ray of the extension reaches to infinity over the range. A range
+    /// without width holds one piece, all of whose points are the point of the curve there.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval of the range, one allocation.
+    pub fn hull(&self, t0: f64, t1: f64) -> Option<Vec<P>> {
+        let mut points = Vec::new();
+        match self.hull_points(t0, t1, |p| points.push(p)) {
+            Reach::Bounded => Some(points),
+            Reach::Unbounded => None,
+        }
+    }
+
+    /// The smallest and the largest value of d · C(t) over [t0, t1], each at most `tol` short of the true one. The
+    /// hulls of the pieces, which [`CurveEval::extent_along`] takes, bound the extent from outside by what they reach
+    /// beyond the curve.
+    ///
+    /// Branch and bound: a piece whose hull reaches no farther along `d` than a value the curve is known to reach
+    /// (the ends of the pieces examined) plus `tol` is dropped, every other piece is halved, down to a piece of the
+    /// width of the parameter resolution, whose hull is the value.
+    ///
+    /// # Parameters
+    /// - `d`: the direction; its length scales the result.
+    /// - `tol`: how far short of the true value a result may fall, in the unit of d · C.
+    ///
+    /// # Returns
+    /// (smallest, largest); none where a ray of the extension reaches to infinity over the range.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite; `tol` > 0.
+    ///
+    /// # Cost
+    /// O(degree²) per piece examined. A piece whose hull reaches beyond the value known by more than `tol` is halved;
+    /// near a maximum of a smooth curve its hull exceeds the curve by the square of its width, so about
+    /// log₂(width of an interval / √`tol`) halvings per extreme; the stack of pieces is allocated.
+    pub fn extent_along_tightly(&self, t0: f64, t1: f64, d: P, tol: f64) -> Option<(f64, f64)> {
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
+            "a tolerance is positive, got {tol}"
+        );
+        let mut pieces = Vec::new();
+        match self.pieces(t0, t1, |segment, shift| pieces.push((*segment, shift))) {
+            Reach::Bounded => {}
+            Reach::Unbounded => return None,
+        }
+        assert!(
+            !pieces.is_empty(),
+            "a range holds at least one piece: one too short to hold a piece of its own is visited as it is"
+        );
+        let largest = largest_along(&pieces, d, tol);
+        let smallest = -largest_along(&pieces, d * -1.0, tol);
+        Some((smallest, largest))
     }
 
     /// The same curve carried into another space by an affine map that keeps lengths: points by `point`, the winding
@@ -3259,6 +3415,120 @@ mod tests {
         let d = PCurveEval::derivative(&plane, 2.0);
         assert_eq!(point, Vec2::new(d.x.abs(), d.y.abs()));
     }
+    /// A quadratic in the plane y = 0 that runs out and back in x, (0, 0, 0) to (2, 0, 1) to (0, 0, 2): its tangent
+    /// (4 (1 − 2t), 0, 2) points along z at t = 1/2.
+    fn upright() -> NurbsCurve {
+        let k = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 2.0)];
+        NurbsCurve::new(k, points, Vec::new()).expect("a regular curve")
+    }
+
+    #[test]
+    fn the_projection_of_a_curve_is_the_checked_curve_of_the_projected_points() {
+        // The projection along z onto z = 0 of the rational arc, of the cubic with weights and of a wound curve, each
+        // with an image regular: the curve of the mapped points, the same points over the extension beyond the knots.
+        let point = |p: Vec3| Vec3::new(p.x, p.y, 0.0);
+        let vector = point;
+        for curve in [quarter(), curve(), closed()] {
+            let image = curve.projected(point, vector).expect("a regular image");
+            let (lo, hi) = curve.knots().range();
+            for k in 0..=8 {
+                let t = lo + (hi - lo) * f64::from(k) / 8.0;
+                assert!(image.eval(t).dist(point(curve.eval(t))) < 1e-14, "at {t}");
+            }
+            if !curve.knots().is_periodic() {
+                let beyond = hi + BEYOND_THE_KNOTS;
+                assert!(
+                    image.eval(beyond).dist(point(curve.eval(beyond))) < 1e-9,
+                    "beyond the end"
+                );
+            }
+        }
+        // A bounded end stays bounded.
+        let bounded = quarter().bounded([DomainLimit::EndOfData, DomainLimit::Folds]);
+        let image = bounded.projected(point, vector).expect("a regular image");
+        assert_eq!(image.held_range(), bounded.held_range());
+        // The image of the curve that runs out and back along the direction of the projection folds.
+        assert!(upright().projected(point, vector).is_none());
+    }
+
+    #[test]
+    fn the_hull_of_a_range_is_the_control_points_of_its_pieces() {
+        let arc = quarter();
+        // The whole of a single span: its control points with the weights divided out.
+        let whole = arc.hull(0.0, 1.0).expect("a bounded range");
+        assert_eq!(whole.len(), 3);
+        assert_eq!(whole[1], Vec3::new(1.0, 1.0, 0.0));
+        // A part of it: a piece from the point at the start of the part to the point at its end, holding the curve.
+        let part = arc.hull(0.25, 0.75).expect("a bounded range");
+        assert!(part[0].dist(arc.eval(0.25)) < 1e-15 && part[part.len() - 1].dist(arc.eval(0.75)) < 1e-15);
+        for k in 0..=10 {
+            let p = arc.eval(0.25 + 0.5 * f64::from(k) / 10.0);
+            let (lo, hi) = part.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
+                (lo.min(q.x + q.y), hi.max(q.x + q.y))
+            });
+            assert!(p.x + p.y >= lo - 1e-15 && p.x + p.y <= hi + 1e-15);
+        }
+        // A range without width holds one piece whose points are the point there; a range to infinity holds a ray.
+        let point = arc.eval(0.5);
+        assert!(
+            arc.hull(0.5, 0.5)
+                .expect("a bounded range")
+                .iter()
+                .all(|q| q.dist(point) < 1e-15)
+        );
+        assert_eq!(arc.hull(0.0, f64::INFINITY), None);
+    }
+
+    #[test]
+    fn the_extent_along_a_direction_is_that_of_the_curve_and_not_that_of_its_hull() {
+        let tol = 1e-9;
+        // The arc of the unit circle from 0° to 90° along the diagonal reaches 1 at 45°, where its hull reaches √2.
+        let arc = quarter();
+        let diagonal = Vec3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0);
+        let (lo, hi) = arc
+            .extent_along_tightly(0.0, 1.0, diagonal, tol)
+            .expect("a bounded range");
+        assert!(
+            (hi - 1.0).abs() <= tol && (lo - FRAC_1_SQRT_2).abs() <= tol,
+            "{lo} {hi}"
+        );
+        let (_, hull_hi) = CurveEval::extent_along(&arc, 0.0, 1.0, diagonal);
+        assert!(hull_hi > 1.1, "the hull reaches farther: {hull_hi}");
+        // The quadratic of y = 4 t (1 − t) over [0, 1] along y reaches 1 at t = 1/2, and along −y reaches 0 at both
+        // ends; scaled by the length of the direction.
+        let bump =
+            NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::new(1.0, 2.0, 0.0), Vec3::new(2.0, 0.0, 0.0)]).expect("regular");
+        let (lo, hi) = bump
+            .extent_along_tightly(0.0, 1.0, Vec3::Y * 2.0, tol)
+            .expect("a bounded range");
+        assert!((hi - 2.0).abs() <= 2.0 * tol && lo.abs() <= tol, "{lo} {hi}");
+        // A part that does not hold the maximum: its end.
+        let (lo, hi) = bump
+            .extent_along_tightly(0.0, 0.25, Vec3::Y, tol)
+            .expect("a bounded range");
+        assert!(lo.abs() <= tol && (hi - 0.75).abs() <= tol, "{lo} {hi}");
+        // Over several knot intervals and the extension beyond the end of a continued curve, against sampling.
+        let c = curve();
+        let d = Vec3::new(0.3, -0.8, 0.5);
+        let (lo, hi) = c
+            .extent_along_tightly(0.2, 4.0 + BEYOND_THE_KNOTS, d, tol)
+            .expect("a bounded range");
+        let samples = (0..=4000).map(|k| d.dot(c.eval(0.2 + (3.8 + BEYOND_THE_KNOTS) * f64::from(k) / 4000.0)));
+        let (sampled_lo, sampled_hi) =
+            samples.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        assert!(
+            hi >= sampled_hi - 1e-12 && hi <= sampled_hi + 1e-5,
+            "{hi} against {sampled_hi}"
+        );
+        assert!(
+            lo <= sampled_lo + 1e-12 && lo >= sampled_lo - 1e-5,
+            "{lo} against {sampled_lo}"
+        );
+        // A wound curve over more than one period: the periods shifted by the winding.
+        assert!(arc.extent_along_tightly(0.0, f64::INFINITY, diagonal, tol).is_none());
+    }
+
     /// How far beyond an end of the knots the tests of the held range evaluate a curve: far beyond the parameter
     /// resolution, within the transition of the extension.
     const BEYOND_THE_KNOTS: f64 = 1e-6;

@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Sketch 11 converts two edges of the cut of a sweep by a wall whose plane contains the normal of the sketch: each edge runs out and back along one line in the image and becomes that line, which a spline can be held on"
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 10
+edges = 12
+vertices = 4
+genus = 0
+volume = 7313.491522145671
+area = 3791.0161303347504
+centroid = [-34.83925736231609, 24.799310217920546, -0.0000000012613879480039678]

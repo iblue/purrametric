@@ -1018,14 +1018,18 @@ pub trait GeometricAlgorithmsCurve {
     /// What the curve over [t0, t1] becomes when it is projected along the normal into the plane z = 0 of `frame`, in
     /// the coordinates of the frame (see [`Flattened`]): a point, a segment, a circle or an ellipse. A direction (of a
     /// line, of the normal of a conic) counts as parallel to the plane or to its normal if the sine of the angle times
-    /// the diagonal of the box of the piece is at most `tol`, the rule for directions of the tolerance model. Empty for
-    /// an intersection curve, whose image is none of them.
+    /// the diagonal of the box of the piece is at most `tol`, the rule for directions of the tolerance model. A NURBS
+    /// curve is a point or a segment if the images of the points of its pieces in Bernstein form lie within `tol` of a
+    /// point or of a line. Empty for every other NURBS curve and for an intersection curve, whose image is none of
+    /// them.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `tol` > 0.
     ///
     /// # Cost
-    /// O(1): the box of the piece, a few evaluations, the eigenvalues of a 2 × 2 matrix for an ellipse.
+    /// O(1): the box of the piece, a few evaluations, the eigenvalues of a 2 × 2 matrix for an ellipse. For a NURBS
+    /// curve O(degree) per knot interval of the range for the points of its pieces and, where its image is a segment,
+    /// the cost of [`pm_geometry::Nurbs::extent_along_tightly`].
     fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Option<Flattened>;
 
     /// The parameters in [t0, t1] where the curve crosses or touches the plane z = 0 of `frame`, ascending: at most

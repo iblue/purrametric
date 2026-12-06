@@ -18,7 +18,9 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 | edge or curve on a line | line | like a line |
 | on a circle | circle, arc, ellipse or segment, depending on position | like a circle or arc |
 | on an ellipse | ellipse or segment | point on curve |
-| NURBS, intersection curve, text | none (`ProjectionUnsupported`) | none on the projection; their points count according to the first row |
+| B-spline (an edge) | a point or a line where its image lies within the tolerance of one (a curve seen edge-on, as a conic), else a fixed curve of its image; none (`ProjectionUnsupported`) where its image folds without being a line | like a point or a line, or point on curve and tangency at the ends of the fixed curve; their points count according to the first row |
+| intersection curve (a curve on a surface) | a fixed curve of its fit; none (`ProjectionUnsupported`) where the fit fails | point on curve and tangency at the ends; their points count according to the first row |
+| text | none (`ProjectionUnsupported`) | none on the projection; its points count according to the first row |
 | face | its edges | none, derivable only as a whole |
 
 The points of the shown earlier sketches can be selected, including those of construction geometry, just as in every feature that takes a point of a sketch; for this they appear as points in the view. A point of the sketch itself takes precedence, then come the points of the model, then the curves.

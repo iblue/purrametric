@@ -7,11 +7,16 @@
 //! segment, every other one an ellipse. The rule is that for directions in the tolerance model: a direction counts as
 //! parallel if the sine of its angle times the size of the piece is at most the tolerance, because that is how far the
 //! image can be off.
+//!
+//! A NURBS curve has no direction to decide by; its image is decided by the points of its pieces in Bernstein form,
+//! whose hull holds the curve and so its image: the image is a point if they lie within the tolerance of one point, a
+//! segment if they lie within the tolerance of one line, and neither otherwise. A segment reaches from the smallest to
+//! the largest place the piece reaches along the line, which the curve itself decides, not its hull.
 
 use std::cmp::Ordering;
 
-use pm_geometry::{Curve, CurveEval, Ellipse2, Frame, Frame2, Wave};
-use pm_numerics::{SymmetricEigen2, Vec2, Vec3, compare_exact};
+use pm_geometry::{Curve, CurveEval, Ellipse2, Frame, Frame2, NurbsCurve, Wave};
+use pm_numerics::{Comparison, SymmetricEigen2, Vec2, Vec3, classify, compare_exact, largest_exact};
 
 /// What a piece of a curve becomes in a plane, in the coordinates of the plane (the plane z = 0 of a frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,8 +89,80 @@ pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) 
             }
         }
         Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
-        Curve::Nurbs(_) | Curve::Surface(_) => return None,
+        Curve::Nurbs(nurbs) => return nurbs_image(nurbs, t0, t1, frame, tol),
+        Curve::Surface(_) => return None,
     })
+}
+
+/// What a NURBS curve over [t0, t1] becomes in the plane z = 0 of `frame` where its image is a point or a segment,
+/// decided by the images of the points of its pieces in Bernstein form (see the module); none where it is neither, and
+/// where a ray of its extension reaches to infinity over the range.
+///
+/// The line is the one through `first` and `last`, the image of the point farthest from the image of the first point
+/// and the image of the point farthest from `first`: found in two passes instead of by comparing every pair. Every
+/// image lies within the length of that chord of `first`, and where the images lie on a line it is that line.
+///
+/// # Preconditions
+/// Those of [`flatten`].
+fn nurbs_image(nurbs: &NurbsCurve, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Option<Flattened> {
+    let image = |p: Vec3| frame.local(p).xy();
+    let hull: Vec<Vec2> = nurbs.hull(t0, t1)?.into_iter().map(image).collect();
+    let farthest_from = |from: Vec2| {
+        hull.iter().copied().fold(from, |far, q| {
+            let nearer = compare_exact(
+                (q - from).length(),
+                (far - from).length(),
+                "distances of the images of the points of a hull from one of them, the farthest of which ends the \
+                 chord; on a tie either gives a chord of the same length",
+            ) != Ordering::Greater;
+            if nearer { far } else { q }
+        })
+    };
+    let start = image(nurbs.eval(t0));
+    let first = farthest_from(*hull.first()?);
+    let last = farthest_from(first);
+    let chord = last - first;
+    match classify(chord.length(), tol) {
+        Comparison::Less | Comparison::Within => return Some(Flattened::Point(start)),
+        Comparison::Greater => {}
+    }
+    let w = chord.normalized()?;
+    let width = largest_exact(
+        hull.iter().map(|&q| (q - first).cross(w).abs()),
+        0.0,
+        "distances of the images of the points of a hull from the line of the chord, the largest of which is the width",
+    );
+    match classify(width, tol) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return None,
+    }
+    // The place along the line of a point of the curve is w · (image − first), which is the product of the curve with
+    // the direction w of the plane in space, less what the origin and the first point put in.
+    let along = frame.x() * w.x + frame.y() * w.y;
+    let offset = along.dot(frame.origin()) + w.dot(first);
+    let (lo, hi) = nurbs.extent_along_tightly(t0, t1, along, tol)?;
+    Some(segment_from_nearer_end(
+        first,
+        w,
+        lo - offset,
+        hi - offset,
+        w.dot(start - first),
+    ))
+}
+
+/// The segment on the line through `origin` along the unit vector `w` from the place `lo` to the place `hi` along it,
+/// the end nearer to the place `start` of the image of the start of the piece first; where the start lies midway,
+/// either order is the same segment, and the lower end comes first.
+fn segment_from_nearer_end(origin: Vec2, w: Vec2, lo: f64, hi: f64, start: f64) -> Flattened {
+    let (first, second) = match compare_exact(
+        (start - lo).abs(),
+        (hi - start).abs(),
+        "distances of the start from the two ends of the segment, the nearer first; a tie gives the same segment",
+    ) {
+        Ordering::Less | Ordering::Equal => (lo, hi),
+        Ordering::Greater => (hi, lo),
+    };
+    Flattened::Segment(origin + w * first, origin + w * second)
 }
 
 /// The ellipse o + cos t·u + sin t·v given by the conjugate semi-diameters u and v: its semi-axes are the square
@@ -125,25 +202,15 @@ fn edge_on(center: Vec2, u: Vec2, v: Vec2, t0: f64, t1: f64) -> Flattened {
     };
     let wave = Wave::new(0.0, u.dot(w), v.dot(w));
     let (lo, hi) = wave.range(t0, t1).ends();
-    let start = wave.at(t0);
-    // The end nearer to the image of the start comes first; where the start lies midway, either order is the same
-    // segment, and the lower end comes first.
-    let (first, second) = match compare_exact(
-        (start - lo).abs(),
-        (hi - start).abs(),
-        "distances of the start from the two ends of the segment, the nearer first; a tie gives the same segment",
-    ) {
-        Ordering::Less | Ordering::Equal => (lo, hi),
-        Ordering::Greater => (hi, lo),
-    };
-    Flattened::Segment(center + w * first, center + w * second)
+    segment_from_nearer_end(center, w, lo, hi, wave.at(t0))
 }
 
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    use std::sync::Arc;
 
-    use pm_geometry::{Circle, Line, PCurveEval};
+    use pm_geometry::{Circle, KnotVector, Line, PCurveEval};
     use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
@@ -251,6 +318,104 @@ mod tests {
             ellipse.eval(0.0) - ellipse.frame().origin(),
             ellipse.frame().x() * 5.0
         ));
+    }
+
+    /// A NURBS curve of degree `points.len() − 1` over [0, 1] through nothing but its control points.
+    fn bezier(points: &[(f64, f64, f64)], weights: Vec<f64>) -> Curve {
+        let degree = points.len() - 1;
+        let knots = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
+        let knots = Arc::new(KnotVector::new(degree, knots, false).expect("valid knots"));
+        let points = points.iter().map(|&(x, y, z)| Vec3::new(x, y, z)).collect();
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(knots, points, weights).expect("a regular curve"),
+        ))
+    }
+
+    /// A quadratic in the plane y = 0 that runs out and back in x: x = 4 t (1 − t), z = 2 t. Seen along z it covers
+    /// [0, 1] of the x axis, and turns at t = 1/2.
+    fn upright() -> Curve {
+        bezier(&[(0.0, 0.0, 0.0), (2.0, 0.0, 1.0), (0.0, 0.0, 2.0)], Vec::new())
+    }
+
+    #[test]
+    fn a_nurbs_curve_in_a_plane_that_contains_the_normal_is_the_segment_it_covers() {
+        let curve = upright();
+        // The whole piece turns at its middle: the segment reaches the farthest place it turns at, from the start.
+        let Flattened::Segment(a, b) =
+            flatten(&curve, 0.0, 1.0, &ground(), LINEAR_RESOLUTION).expect("an image that is a segment")
+        else {
+            panic!("a segment");
+        };
+        assert!(
+            a.coincides(Vec2::new(0.0, 0.0), LINEAR_RESOLUTION) && b.coincides(Vec2::new(1.0, 0.0), LINEAR_RESOLUTION),
+            "{a:?} {b:?}"
+        );
+        // Against sampling the image: the ends are its smallest and largest place along the line.
+        let places: Vec<f64> = (0..=1000).map(|k| curve.eval(f64::from(k) / 1000.0).x).collect();
+        let (lo, hi) = places.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &x| {
+            (lo.min(x), hi.max(x))
+        });
+        assert!((lo - a.x.min(b.x)).abs() <= LINEAR_RESOLUTION && (hi - a.x.max(b.x)).abs() <= LINEAR_RESOLUTION);
+        // A part before the turn runs from its start to its end; a part from the turn on starts at the far end.
+        let Flattened::Segment(a, b) =
+            flatten(&curve, 0.0, 0.25, &ground(), LINEAR_RESOLUTION).expect("an image that is a segment")
+        else {
+            panic!("a segment");
+        };
+        assert!(
+            a.coincides(Vec2::new(0.0, 0.0), LINEAR_RESOLUTION) && b.coincides(Vec2::new(0.75, 0.0), LINEAR_RESOLUTION)
+        );
+        let Flattened::Segment(a, b) =
+            flatten(&curve, 0.5, 1.0, &ground(), LINEAR_RESOLUTION).expect("an image that is a segment")
+        else {
+            panic!("a segment");
+        };
+        assert!(
+            a.coincides(Vec2::new(1.0, 0.0), LINEAR_RESOLUTION) && b.coincides(Vec2::new(0.0, 0.0), LINEAR_RESOLUTION)
+        );
+    }
+
+    #[test]
+    fn a_rational_nurbs_curve_in_a_plane_that_contains_the_normal_is_a_segment_too() {
+        // A quarter of the unit circle in the plane y = 0, from (1, 0, 0) to (0, 0, 1): its image runs from x = 1 to 0.
+        let arc = bezier(
+            &[(1.0, 0.0, 0.0), (1.0, 0.0, 1.0), (0.0, 0.0, 1.0)],
+            vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0],
+        );
+        let Flattened::Segment(a, b) =
+            flatten(&arc, 0.0, 1.0, &ground(), LINEAR_RESOLUTION).expect("an image that is a segment")
+        else {
+            panic!("a segment");
+        };
+        assert!(
+            a.coincides(Vec2::new(1.0, 0.0), LINEAR_RESOLUTION) && b.coincides(Vec2::new(0.0, 0.0), LINEAR_RESOLUTION)
+        );
+    }
+
+    #[test]
+    fn a_nurbs_curve_along_the_normal_is_a_point() {
+        let line = bezier(&[(1.0, 2.0, 0.0), (1.0, 2.0, 1.0), (1.0, 2.0, 3.0)], Vec::new());
+        assert_eq!(
+            flatten(&line, 0.0, 1.0, &ground(), LINEAR_RESOLUTION).expect("an image that is a point"),
+            Flattened::Point(Vec2::new(1.0, 2.0))
+        );
+    }
+
+    #[test]
+    fn the_image_of_a_nurbs_curve_off_a_line_by_more_than_the_tolerance_is_none() {
+        // The images of the control points are (0, 0), (2, d) and (1, 0): the last lies about d / 2 off the line
+        // through the others.
+        let off = |d: f64| bezier(&[(0.0, 0.0, 0.0), (2.0, d, 1.0), (1.0, 0.0, 2.0)], Vec::new());
+        assert_eq!(flatten(&off(1.0), 0.0, 1.0, &ground(), LINEAR_RESOLUTION), None);
+        // Within the tolerance the image counts as the segment, as a tilt within it counts as parallel.
+        assert!(matches!(
+            flatten(&off(0.1 * LINEAR_RESOLUTION), 0.0, 1.0, &ground(), LINEAR_RESOLUTION),
+            Some(Flattened::Segment(..))
+        ));
+        assert_eq!(
+            flatten(&off(10.0 * LINEAR_RESOLUTION), 0.0, 1.0, &ground(), LINEAR_RESOLUTION),
+            None
+        );
     }
 
     #[test]

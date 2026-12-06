@@ -1,0 +1,177 @@
+{
+  "test": "bugs/a-spline-end-held-on-converted-edges-that-are-seen-edge-on",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 12,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 7313.491522145671,
+      "area": 3791.0161303347504,
+      "centroid": [
+        -34.83925736231609,
+        24.799310217920546,
+        -1.2613879480039678e-9
+      ],
+      "min": [
+        -55.03143481235706,
+        0.0,
+        -3.870599009539575
+      ],
+      "max": [
+        -12.888490617455528,
+        49.43419250147328,
+        3.870708114012814
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 4 / Line 1)",
+        "Sweep 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Circle 1)",
+        "Sweep 1 · Side(Sketch 2 / Line 1, Sketch 3 / Circle 1)",
+        "Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)",
+        "Sweep 2 · Side(Sketch 2 / Arc 2, Sketch 3 / Circle 2)",
+        "Sweep 2 · Side(Sketch 2 / Line 2, Sketch 3 / Circle 2)",
+        "Sweep 2 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 2 Left)›)",
+        "Sweep 3 · Side(Sketch 2 / Arc 3, Sketch 3 / Circle 3)",
+        "Sweep 3 · Side(Sketch 2 / Line 3, Sketch 3 / Circle 3)",
+        "Sweep 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 3 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 84,
+        "Projections": 39
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 12,
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 238,
+        "SurfaceEvaluations": 198
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CandidatePairs": 11,
+        "Classifications": 23,
+        "CurveEvaluations": 1929,
+        "CurveSurfaceIntersections": 25,
+        "FaceIntersections": 5,
+        "IsolationParts": 568,
+        "LeafCopies": 6,
+        "MarchingSteps": 195,
+        "NewtonSolves": 633,
+        "NewtonSteps": 761,
+        "Projections": 258,
+        "RootSteps": 137,
+        "SubdivisionPairs": 28,
+        "SurfaceEvaluations": 6068,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Sweep 3",
+      "counters": {
+        "BandParts": 94,
+        "CandidatePairs": 34,
+        "Classifications": 32,
+        "CurveEvaluations": 4300,
+        "CurveSurfaceIntersections": 55,
+        "FaceIntersections": 10,
+        "IsolationParts": 1516,
+        "LeafCopies": 8,
+        "MarchingSteps": 312,
+        "NewtonSolves": 1098,
+        "NewtonSteps": 1278,
+        "Projections": 625,
+        "RootSteps": 273,
+        "SubdivisionPairs": 54,
+        "SurfaceEvaluations": 10525,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 39,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "BandParts": 48,
+        "CandidatePairs": 12,
+        "Classifications": 26,
+        "CurveEvaluations": 3812,
+        "CurveSurfaceIntersections": 26,
+        "FaceIntersections": 5,
+        "IsolationParts": 152,
+        "LeafCopies": 21,
+        "MarchingSteps": 236,
+        "NewtonSolves": 459,
+        "NewtonSteps": 421,
+        "Projections": 155,
+        "RootSteps": 52,
+        "SubdivisionPairs": 41,
+        "SurfaceEvaluations": 5900,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 11",
+      "counters": {
+        "CurveEvaluations": 41,
+        "NewtonSolves": 4,
+        "NewtonSteps": 12,
+        "Projections": 5
+      }
+    },
+    {
+      "feature": "Sketch 12",
+      "counters": {
+        "CurveEvaluations": 36,
+        "LeafCopies": 1,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "SpatialSketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 13",
+      "counters": {
+        "CurveEvaluations": 16493,
+        "LeafCopies": 2,
+        "NewtonSolves": 2800,
+        "NewtonSteps": 147,
+        "Projections": 3914
+      }
+    }
+  ]
+}

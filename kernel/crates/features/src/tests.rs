@@ -1524,12 +1524,11 @@ fn a_circle_in_a_tilted_plane_is_taken_as_an_ellipse() {
     assert!(near(ellipse.major(), 2.0) && near(ellipse.minor(), 2.0 * std::f64::consts::FRAC_1_SQRT_2));
 }
 
-#[test]
-fn a_face_with_a_hyperbola_among_its_edges_converts_it_into_a_fixed_curve() {
-    // Convert of a face cut from a cone by a plane parallel to its axis. The cut runs along a hyperbola, a B-spline
-    // edge whose image is no line and no conic: it becomes a fixed curve of its image, between the points of the
-    // ends it shares with the line on the base.
-    let mut part = Part::new(Arc::new(Collect::default()));
+/// A cone cut by a plane parallel to its axis, built in `part`: returns the face of the cut. It lies in the plane
+/// x = 3, 3 from the axis (the y axis, the cone's apex at (0, 10, 0) over a disc of radius 10 in y = 0), and is bounded
+/// by a branch of a hyperbola, a B-spline edge whose image is no line and no conic seen along x, and the line on the
+/// base.
+fn a_cone_cut_by_a_plane_parallel_to_its_axis(part: &mut Part) -> Reference {
     // The triangle (0, 0), (10, 0), (0, 10) on Top turned about its side on the y axis: a cone with its apex at
     // (0, 10, 0) over a disc of radius 10 in y = 0.
     let mut triangle: Vec<SketchEdit> = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
@@ -1547,14 +1546,14 @@ fn a_face_with_a_hyperbola_among_its_edges_converts_it_into_a_fixed_curve() {
             construction: false,
         });
     }
-    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &triangle);
+    let profile = sketch_on(part, PlaneChoice::Base(BasePlane::Top), &triangle);
     let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 3);
     let state = part.state_after(profile).expect("computed");
     let axis = Reference::new(state, axis).expect("the side on the axis exists");
     let name = part.new_feature_name(Token::Revolve);
     let cone = part.insert(Feature::Revolve(RevolveFeature::new(
         name,
-        vec![region_reference(&part, profile, 0)],
+        vec![region_reference(part, profile, 0)],
         axis,
         RevolveExtent::OneSide(TAU),
         false,
@@ -1563,13 +1562,13 @@ fn a_face_with_a_hyperbola_among_its_edges_converts_it_into_a_fixed_curve() {
     part.regenerate(cone).expect("the cone regenerates");
     // Everything at x < 3 cut away: the cut face lies in x = 3, parallel to the axis, 3 from it.
     let tool = sketch_on(
-        &mut part,
+        part,
         PlaneChoice::Base(BasePlane::Top),
         &rectangle(-20.0, -5.0, 23.0, 20.0),
     );
-    let scope = vec![body_reference(&part, cone)];
+    let scope = vec![body_reference(part, cone)];
     let cut = extrude_into(
-        &mut part,
+        part,
         tool,
         &[0],
         ExtrudeExtent::Symmetric(40.0),
@@ -1604,7 +1603,16 @@ fn a_face_with_a_hyperbola_among_its_edges_converts_it_into_a_fixed_curve() {
         edges.len() > 1,
         "the cut face is bounded by the hyperbola and the line on the base"
     );
-    let source = Reference::new(state, world.face(face).name().clone()).expect("the cut face exists");
+    Reference::new(state, world.face(face).name().clone()).expect("the cut face exists")
+}
+
+#[test]
+fn a_face_with_a_hyperbola_among_its_edges_converts_it_into_a_fixed_curve() {
+    // Convert of a face cut from a cone by a plane parallel to its axis. The cut runs along a hyperbola, a B-spline
+    // edge whose image is no line and no conic: it becomes a fixed curve of its image, between the points of the
+    // ends it shares with the line on the base.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let source = a_cone_cut_by_a_plane_parallel_to_its_axis(&mut part);
     let name = part.new_feature_name(Token::Sketch);
     let (sketch, _) = Sketch::new(name.clone(), BasePlane::Right.frame(false))
         .edit(&[convert(vec![source], false)])
@@ -1637,6 +1645,41 @@ fn a_face_with_a_hyperbola_among_its_edges_converts_it_into_a_fixed_curve() {
         );
         assert_eq!(at.z, 0.0, "in the plane of the sketch");
     }
+}
+
+#[test]
+fn a_hyperbola_seen_edge_on_converts_into_the_line_it_covers() {
+    // The same cut face seen along z, which its plane x = 3 contains: the hyperbola runs from the base at y = 0 out to
+    // its vertex at y = 7 and back, so its image is the segment from (3, 0) to (3, 7), where a fixed curve would fold
+    // at the vertex.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let source = a_cone_cut_by_a_plane_parallel_to_its_axis(&mut part);
+    let at = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &[convert(vec![source], false)],
+    );
+    let sketch = solved_sketch(&part, at);
+    assert!(
+        sketch
+            .entities()
+            .all(|(_, e)| !matches!(e.geometry, EntityGeometry::FixedCurve(_))),
+        "no entity of the image folds"
+    );
+    let lines: Vec<[Vec3; 2]> = sketch
+        .entities()
+        .filter_map(|(_, e)| match &e.geometry {
+            EntityGeometry::Line(l) => Some([sketch.point(l.start).position, sketch.point(l.end).position]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines.len(), 1, "the image of the hyperbola is the only line");
+    let [a, b] = lines[0];
+    let (low, high) = if a.y < b.y { (a, b) } else { (b, a) };
+    assert!(
+        near(low.x, 3.0) && near(low.y, 0.0) && near(high.x, 3.0) && near(high.y, 7.0),
+        "{low:?} {high:?}"
+    );
 }
 
 #[test]

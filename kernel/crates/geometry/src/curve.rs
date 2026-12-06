@@ -603,7 +603,10 @@ impl Curve {
     /// # Returns
     /// The image and (scale, shift): scale the length of the image of the unit direction of a line and 1 for every
     /// other curve, shift the angle of the major axis of the image of a conic (whose parameter counts from it), 0 for
-    /// every other curve. None for a curve on a surface, whose image has no exact form.
+    /// every other curve. None for a curve on a surface, whose image has no exact form, and for a NURBS curve whose
+    /// image is not provably regular ([`crate::NurbsError::Singular`]): the map takes its tangent to zero or almost to
+    /// zero where the tangent lies along `direction`, and the image folds there, as the image of a planar curve whose
+    /// plane contains `direction` does.
     ///
     /// # Preconditions
     /// `direction` is a unit vector that leaves the plane (direction · m ≠ 0) and the plane of a conic, and is not
@@ -669,7 +672,7 @@ impl Curve {
                 );
                 Some((Curve::Ellipse(image), 1.0, shift))
             }
-            Curve::Nurbs(nurbs) => Some((Curve::Nurbs(Arc::new(nurbs.moved(point, vector))), 1.0, 0.0)),
+            Curve::Nurbs(nurbs) => Some((Curve::Nurbs(Arc::new(nurbs.projected(point, vector)?)), 1.0, 0.0)),
             Curve::Surface(_) => None,
         }
     }
@@ -1436,6 +1439,22 @@ mod tests {
             on.projected_along(oblique, &plane).is_none(),
             "a curve on a surface has no exact image"
         );
+    }
+
+    #[test]
+    fn a_nurbs_curve_whose_image_folds_has_no_exact_image() {
+        // A quadratic in the plane y = 0 that runs out and back in x: its tangent (4 (1 − 2t), 0, 2) lies along z at
+        // t = 1/2, so its image on the plane z = 0 has no tangent there.
+        let knots = crate::KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid");
+        let points = vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 2.0)];
+        let upright = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"));
+        assert!(upright.projected_along(Vec3::Z, &ground).is_none());
+        // Along a direction that leaves the plane of the curve, the same curve has an image.
+        let oblique = Vec3::new(0.0, 0.6, 0.8);
+        assert_projection(&upright, (0.0, 1.0), oblique, &ground);
     }
 
     /// Two traces of one branch, the line along x on the planes z = 0 and y = 0 as data over [0, 1] and [1, 3] that

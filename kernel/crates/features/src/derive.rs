@@ -4,12 +4,16 @@
 //! **Projection** (`Convert`): every curve, an edge of the model or an entity of another sketch, is projected along
 //! the normal of the sketch ([`GeometricAlgorithmsCurve::flatten`]) and becomes the entity of its image: a line, a
 //! circle or an arc of one, an ellipse or an arc of one (a circle in a tilted plane, an ellipse), or a line for a conic
-//! seen edge-on; a curve whose image is none of them (a B-spline, an intersection curve) becomes a fixed curve of its
-//! image, as Convert in space takes such a curve (below). A face stands for all its edges, loop by loop. Its points are the images of the points of the source:
+//! or a B-spline seen edge-on; a curve whose image is none of them (a B-spline, an intersection curve) becomes a fixed
+//! curve of its image, as Convert in space takes such a curve (below), or, where the image of a B-spline folds (its
+//! tangent lies along the normal) without being a line, none (`ProjectionUnsupported`). A curve laid into the flat of a
+//! Surface Sketch is not projected, and a B-spline among them stays a fixed curve (below). A face stands for all its
+//! edges, loop by loop. Its points are the images of the points of the source:
 //! the vertices at the ends of an edge, the points of an entity, so that two edges that meet at a vertex share the
 //! point there; a point without a source point (the centre and the middle of an arc of an edge, the ends of the
-//! semi-axes of an ellipse, the outermost points of a conic seen edge-on) is keyed by its role and the curve. A vertex
-//! or a point of another sketch becomes a point. A line along the normal becomes the points of its ends, nothing more.
+//! semi-axes of an ellipse, the outermost points of a conic or a B-spline seen edge-on) is keyed by its role and the
+//! curve. A vertex or a point of another sketch becomes a point. A line along the normal becomes the points of its
+//! ends, nothing more.
 //!
 //! A region of another sketch stands, as a face does, for its edges: the pieces of the entities on its loops, loop by
 //! loop, each projected as the piece it is (an arc of a circle, a line between the nodes of the regions). A piece is
@@ -141,6 +145,17 @@ impl CurveSource {
         }
     }
 
+    /// What the curve becomes in the plane of `frame` where that is a point, a segment, a circle or an ellipse
+    /// ([`GeometricAlgorithmsCurve::flatten`]). None for a NURBS curve laid into the flat of a Surface Sketch: it lies
+    /// in the plane already and is not projected, so no image is decided from it, and it stays the fixed curve that
+    /// stands for its Curve on the Faces however straight it lies.
+    fn image(&self, frame: &Frame) -> Option<Flattened> {
+        match (&self.curve, &self.on_faces) {
+            (Curve::Nurbs(_), Some(_)) => None,
+            _ => self.curve.flatten(self.t0, self.t1, frame, self.tol),
+        }
+    }
+
     /// The key of an object of the image in role `role` that has no source point: the sources and the rank of the
     /// image's key.
     fn keyed(&self, role: Token) -> DerivedKey {
@@ -192,9 +207,10 @@ impl Yield<'_> {
     /// entities built from points (see the module).
     ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface whose image cannot be fitted.
+    /// [`ParameterError::ProjectionUnsupported`] for a curve whose image is no entity built from points and has no
+    /// fixed curve either ([`Yield::local_curve`]).
     fn curve(&mut self, source: CurveSource) -> Result<(), ParameterError> {
-        let Some(image) = source.curve.flatten(source.t0, source.t1, self.frame, source.tol) else {
+        let Some(image) = source.image(self.frame) else {
             let open = source.ends.clone().filter(|[a, b]| a.0 != b.0);
             return self.fixed(&source, open.as_ref());
         };
@@ -326,7 +342,7 @@ impl Yield<'_> {
     /// with the Curve on the Faces of a Surface Sketch it was laid from, kept for it in its own parameter.
     ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
+    /// [`ParameterError::ProjectionUnsupported`] as for [`Yield::local_curve`].
     fn fixed(&mut self, source: &CurveSource, open: Option<&[(DerivedKey, Vec3); 2]>) -> Result<(), ParameterError> {
         let (curve, scale, shift) = self.local_curve(source, open.is_none())?;
         let ends = open.map(|[a, b]| [self.point(a.0.clone(), a.1), self.point(b.0.clone(), b.1)]);
@@ -355,12 +371,17 @@ impl Yield<'_> {
     /// `closed` (see the module).
     ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
+    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted, and for a NURBS curve
+    /// whose image is not regular (it folds where its tangent lies along the normal and its image is no point or
+    /// segment, which [`GeometricAlgorithmsCurve::flatten`] takes first).
     fn local_curve(&self, source: &CurveSource, closed: bool) -> Result<(Curve, f64, f64), ParameterError> {
         let planar = self.derived.space == SketchSpace::Planar;
         let flat = |p: Vec3| match planar {
             true => p.xy().with_z(0.0),
             false => p,
+        };
+        let unsupported = || ParameterError::ProjectionUnsupported {
+            edge: source.name.clone(),
         };
         if !matches!(source.curve, Curve::Surface(_)) {
             let local = source.curve.transformed(&self.frame.to_world().inverse());
@@ -368,13 +389,8 @@ impl Yield<'_> {
                 return Ok((local, 1.0, 0.0));
             }
             let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of a frame"));
-            return Ok(local
-                .projected_along(Vec3::Z, &plane)
-                .expect("only a curve on a surface has no exact image"));
+            return local.projected_along(Vec3::Z, &plane).ok_or_else(unsupported);
         }
-        let unsupported = |_| ParameterError::ProjectionUnsupported {
-            edge: source.name.clone(),
-        };
         let breaks = source.curve.spans(source.t0, source.t1);
         let exact = |t: f64| Ok(flat(self.frame.local(source.curve.eval(t))));
         let deviation = |_: f64, fitted: Vec3, exact: Vec3| fitted.dist(exact);
@@ -382,7 +398,7 @@ impl Yield<'_> {
             true => NurbsCurve::fit_closed(breaks, Vec3::ZERO, exact, deviation),
             false => NurbsCurve::fit(breaks, exact, deviation),
         }
-        .map_err(unsupported)?;
+        .map_err(|_| unsupported())?;
         Ok((Curve::Nurbs(std::sync::Arc::new(fitted)), 1.0, 0.0))
     }
 }
@@ -1616,4 +1632,78 @@ fn crossings(sources: &[Source], frame: &Frame) -> Result<Derived, ParameterErro
         }
     }
     Ok(derived)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_geometry::{Cylinder, KnotVector, Line, Line2};
+
+    use super::*;
+
+    /// A quadratic B-spline along the x axis from 0 to 2 in the plane z = 0, whose image in it is the segment it
+    /// covers.
+    fn straight_spline() -> Curve {
+        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![Vec3::ZERO, Vec3::X, Vec3::X * 2.0];
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(knots, points, Vec::new()).expect("a regular curve"),
+        ))
+    }
+
+    /// The Curve on the Faces a laid curve is kept for: a generator of a cylinder.
+    fn kept() -> CurveOnFaces {
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        CurveOnFaces {
+            face: Name::numbered(None, Token::Face, 1),
+            surface: Surface::Cylinder(Cylinder::new(axis, 1.0)),
+            curve: Curve::Line(Line::new(Vec3::X, Vec3::Z)),
+            curve_map: (1.0, 0.0),
+            pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y)),
+            pcurve_map: (1.0, 0.0),
+            range: (0.0, 1.0),
+            edge: None,
+            ends: [None, None],
+        }
+    }
+
+    /// The source of `curve` over [0, 1], laid into a flat if `laid`.
+    fn source(curve: Curve, laid: bool) -> CurveSource {
+        let name = Name::numbered(None, Token::SideEdge, 1);
+        let mut source = CurveSource::named(
+            name.clone(),
+            curve,
+            0.0,
+            1.0,
+            LINEAR_RESOLUTION,
+            None,
+            role(Token::Center, &name),
+            role(Token::Mid, &name),
+        );
+        source.on_faces = laid.then(kept);
+        source
+    }
+
+    #[test]
+    fn a_b_spline_laid_into_a_flat_is_no_image_to_decide_where_one_projected_that_lies_straight_is_a_segment() {
+        let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let projected = source(straight_spline(), false);
+        assert!(
+            matches!(projected.image(&ground), Some(Flattened::Segment(..))),
+            "{:?}",
+            projected.image(&ground)
+        );
+        assert_eq!(source(straight_spline(), true).image(&ground), None);
+        // A line laid into the flat keeps its kind, as it does where it is projected.
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        assert_eq!(
+            source(line.clone(), true).image(&ground),
+            source(line, false).image(&ground)
+        );
+        assert!(matches!(
+            source(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), true).image(&ground),
+            Some(Flattened::Segment(..))
+        ));
+    }
 }
