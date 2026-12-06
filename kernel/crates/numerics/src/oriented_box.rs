@@ -8,6 +8,7 @@
 
 use crate::accuracy::{ANGULAR_RESOLUTION, MODEL_SPACING};
 use crate::compare::{Comparison, compare_with_tolerance};
+use crate::math::sqrt;
 use crate::range::Range;
 use crate::vector::Vec3;
 
@@ -240,7 +241,7 @@ impl Centred {
                 let along = (ta[i2] * r[i1][j] - ta[i1] * r[i2][j]).abs();
                 // The gap along the cross product, whose length is its sine, against the tolerance along a unit
                 // direction.
-                if along - radii > tol * sine_squared.sqrt() + ROUNDING_MARGIN {
+                if along - radii > tol * sqrt(sine_squared) + ROUNDING_MARGIN {
                     return true;
                 }
             }

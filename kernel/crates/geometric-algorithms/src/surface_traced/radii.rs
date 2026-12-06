@@ -161,7 +161,8 @@ mod tests {
         let points = (0..n)
             .map(|k| {
                 let t = k as f64 * 0.37;
-                Vec3::new(t.cos() * (1.0 + t * 0.05), t.sin() * (1.0 + t * 0.05), t * 0.01)
+                let (sine, cosine) = pm_numerics::sin_cos(t);
+                Vec3::new(cosine * (1.0 + t * 0.05), sine * (1.0 + t * 0.05), t * 0.01)
             })
             .collect();
         let radii = (0..n).map(|k| 0.1 + ((k * 7919) % 101) as f64 * 0.01).collect();
@@ -207,8 +208,8 @@ mod tests {
         let mut covered = vec![0; points.len()];
         for node in tree.nodes.iter().filter(|n| n.right == 0) {
             assert!(node.to - node.from <= LEAF_SAMPLES);
-            for k in node.from..node.to {
-                covered[k] += 1;
+            for count in &mut covered[node.from..node.to] {
+                *count += 1;
             }
         }
         assert!(covered.iter().all(|&c| c == 1));
