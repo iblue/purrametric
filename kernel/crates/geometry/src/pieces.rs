@@ -444,8 +444,11 @@ impl<P: VectorSpace> Pieces<P> {
                 && compare_exact(t, hi, "a boundary of a span against the range, of the same parameter")
                     == Ordering::Less
         };
-        let mut out = vec![lo];
-        for i in self.pieces_over(lo, hi) {
+        let over = self.pieces_over(lo, hi);
+        // lo, hi and the part boundaries of each piece.
+        let mut out = Vec::with_capacity((over.end() - over.start() + 1) * (PIECE_PARTS + 1) + 2);
+        out.push(lo);
+        for i in over {
             out.extend(
                 (0..=PIECE_PARTS)
                     .map(|k| self.part_boundary(i, k))
