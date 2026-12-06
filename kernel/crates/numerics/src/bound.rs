@@ -121,6 +121,15 @@ pub(crate) fn quotient_outward(a: f64, b: f64) -> (f64, f64) {
     }
 }
 
+/// a / b rounded toward −∞ ([`quotient_outward`]).
+///
+/// # Preconditions
+/// b ≠ 0; not both infinite; neither is NaN.
+#[inline]
+pub(crate) fn quotient_down(a: f64, b: f64) -> f64 {
+    quotient_outward(a, b).0
+}
+
 /// a / b rounded toward +∞ ([`quotient_outward`]).
 ///
 /// # Preconditions

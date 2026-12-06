@@ -8,8 +8,8 @@ use std::cmp::Ordering;
 
 use crate::accuracy::{compare_parameters, same_parameter};
 use crate::bound::{
-    UpperBound, product_down, product_outward, product_up, quotient_outward, root_down, root_up, sum_down, sum_up,
-    within_ulps,
+    UpperBound, product_down, product_outward, product_up, quotient_down, quotient_outward, quotient_up, root_down,
+    root_up, sum_down, sum_up, within_ulps,
 };
 use crate::compare::{Comparison, compare_exact, larger_exact, smaller_exact};
 use crate::vector::Vec3;
@@ -579,7 +579,32 @@ impl Range {
         if other.lo <= 0.0 && 0.0 <= other.hi {
             return Range::ALL;
         }
-        Range::corners(self, other, quotient_outward).unwrap_or(Range::ALL)
+        Range::quotient_by_signs(self, other)
+            .unwrap_or_else(|| Range::corners(self, other, quotient_outward).unwrap_or(Range::ALL))
+    }
+
+    /// The hull of the four quotients of the ends ([`Range::over`]) by the signs of the dividend and of the divisor,
+    /// which holds no 0: the quotient is monotone in each, so the least and the greatest are two quotients of ends,
+    /// each rounded the way it goes. Empty where one of the two is no number (an infinite end over an infinite end),
+    /// which the hull of the four leaves out.
+    ///
+    /// Comparisons with operators: the signs of the ends of the factors, numbers, not NaN.
+    #[inline]
+    fn quotient_by_signs(a: Range, b: Range) -> Option<Range> {
+        let (lo, hi) = if b.lo > 0.0 {
+            // A positive divisor: the least quotient is over the largest divisor where the dividend is not negative.
+            (
+                quotient_down(a.lo, if a.lo >= 0.0 { b.hi } else { b.lo }),
+                quotient_up(a.hi, if a.hi >= 0.0 { b.lo } else { b.hi }),
+            )
+        } else {
+            // A negative divisor: the signs of the quotients are reversed.
+            (
+                quotient_down(a.hi, if a.hi >= 0.0 { b.hi } else { b.lo }),
+                quotient_up(a.lo, if a.lo >= 0.0 { b.lo } else { b.hi }),
+            )
+        };
+        (!lo.is_nan() && !hi.is_nan()).then_some(Range { lo, hi })
     }
 
     /// The square roots of the numbers of a range of a quantity that is not negative, rounded outward; the part below
@@ -1066,6 +1091,49 @@ mod tests {
             Range::new(1.5, 2.0).times(Range::new(0.0, f64::INFINITY)),
             Range::new(0.0, f64::INFINITY)
         );
+    }
+
+    #[test]
+    #[test]
+    fn the_quotient_by_the_signs_is_the_hull_of_the_four_quotients() {
+        // The pairings of ends as for the product, a divisor that holds 0 apart (it divides to every number): the
+        // quotient by signs is the hull of the four quotients of the ends rounded outward, where that has one.
+        let ends = [
+            f64::NEG_INFINITY,
+            -7.3,
+            -2.0,
+            -0.1,
+            -0.0,
+            0.0,
+            0.1,
+            0.5,
+            1.0,
+            3.3,
+            f64::INFINITY,
+        ];
+        let ranges: Vec<Range> = ends
+            .iter()
+            .flat_map(|&lo| {
+                ends.iter()
+                    .filter(move |&&hi| lo <= hi)
+                    .map(move |&hi| Range::new(lo, hi))
+            })
+            .collect();
+        for &a in &ranges {
+            for &b in ranges.iter().filter(|b| !(b.lo() <= 0.0 && 0.0 <= b.hi())) {
+                let hull = Range::corners(a, b, quotient_outward);
+                let q = a.over(b);
+                match hull {
+                    // The same ends; a zero end may differ in its sign, which the hull of the four takes from the first
+                    // of them.
+                    Some(h) => assert!(
+                        q.lo() == h.lo() && q.hi() == h.hi(),
+                        "{a:?} over {b:?}: {q:?} against {h:?}"
+                    ),
+                    None => assert_eq!(q, Range::ALL, "{a:?} over {b:?}"),
+                }
+            }
+        }
     }
 
     #[test]

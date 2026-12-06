@@ -796,12 +796,7 @@ pub fn solve_small_over<const N: usize>(a: [[f64; N]; N], b: [f64; N], free: [bo
 /// `m` ≤ N; the entries of `c` beyond the first `m` rows and columns are 0, as they are in the maximum the pivots are
 /// measured against.
 #[inline(always)]
-fn eliminate<const N: usize>(
-    mut c: [[f64; N]; N],
-    mut d: [f64; N],
-    m: usize,
-    index: [usize; N],
-) -> Option<[f64; N]> {
+fn eliminate<const N: usize>(mut c: [[f64; N]; N], mut d: [f64; N], m: usize, index: [usize; N]) -> Option<[f64; N]> {
     let largest = max_abs(c.as_flattened());
     for k in 0..m {
         let mut pivot = k;
