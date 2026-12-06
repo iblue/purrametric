@@ -693,31 +693,45 @@ impl Table {
     /// [`ArrangementError::IntersectionFailed`] if a section cannot be parameterized on a partner face.
     ///
     /// # Cost
-    /// One restricted curve × surface intersection per section and partner face not covered by the whole-edge answer.
+    /// One restricted curve × surface intersection per section and partner face not covered by the whole-edge answer,
+    /// all asked at once ([`map_slots`]) and taken in the order of the sections.
     fn parameterize_sections(&mut self, world: &World) -> Result<(), ArrangementError> {
-        for s in &mut self.sections {
-            if let SectionPartner::OnEdge { edge, pcurves, .. } = &mut s.partner {
-                for lane in world.edge(*edge).lanes() {
-                    let face = lane.face();
-                    if pcurves.iter().any(|(f, _)| *f == face.id()) {
-                        continue;
-                    }
-                    let source = world.edge(s.edge);
-                    let tol = source.tolerance() + lane.edge().tolerance();
-                    let fail = |e| ArrangementError::IntersectionFailed(CandidatePair::EdgeFace(s.edge, face.id()), e);
-                    let x = source
-                        .intersect_surface(face.surface(), s.t0, s.t1, face.uv_box(), tol)
-                        .map_err(fail)?;
-                    let section = x
-                        .sections
-                        .into_iter()
-                        .find(|p| same_parameter(p.t0, s.t0) && same_parameter(p.t1, s.t1))
-                        .ok_or_else(|| {
-                            fail(IntersectionError::Unsupported(source.curve().eval((s.t0 + s.t1) / 2.0)))
-                        })?;
-                    s.deviation = larger_tolerance(s.deviation, section.tolerance());
-                    pcurves.push((face.id(), section.pcurve));
+        // The questions: a section on an edge and a face of its partner that has no curve of it yet, once per face.
+        let mut asks: Vec<(usize, FaceId, f64)> = Vec::new();
+        for (i, s) in self.sections.iter().enumerate() {
+            let SectionPartner::OnEdge { edge, pcurves, .. } = &s.partner else {
+                continue;
+            };
+            let first = asks.len();
+            for lane in world.edge(*edge).lanes() {
+                let face = lane.face().id();
+                if pcurves.iter().any(|(f, _)| *f == face) || asks[first..].iter().any(|&(_, f, _)| f == face) {
+                    continue;
                 }
+                asks.push((i, face, world.edge(s.edge).tolerance() + lane.edge().tolerance()));
+            }
+        }
+        let sections = &self.sections;
+        let answers = map_slots(Module::Operations, &asks, |&(i, face, tol)| {
+            let s = &sections[i];
+            let (source, face) = (world.edge(s.edge), world.face(face));
+            let fail = |e| ArrangementError::IntersectionFailed(CandidatePair::EdgeFace(s.edge, face.id()), e);
+            let x = source
+                .intersect_surface(face.surface(), s.t0, s.t1, face.uv_box(), tol)
+                .map_err(fail)?;
+            let section = x
+                .sections
+                .into_iter()
+                .find(|p| same_parameter(p.t0, s.t0) && same_parameter(p.t1, s.t1))
+                .ok_or_else(|| fail(IntersectionError::Unsupported(source.curve().eval((s.t0 + s.t1) / 2.0))))?;
+            Ok((section.tolerance(), section.pcurve))
+        });
+        for (&(i, face, _), answer) in asks.iter().zip(answers) {
+            let (tolerance, pcurve): (f64, PCurve) = answer?;
+            let s = &mut self.sections[i];
+            s.deviation = larger_tolerance(s.deviation, tolerance);
+            if let SectionPartner::OnEdge { pcurves, .. } = &mut s.partner {
+                pcurves.push((face, pcurve));
             }
         }
         Ok(())
