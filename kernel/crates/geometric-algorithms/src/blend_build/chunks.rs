@@ -11,8 +11,8 @@ use pm_geometry::{
     SectionPoint, SectionSolution, SplineEnds,
 };
 use pm_numerics::{
-    Comparison, Placement, SolveError, TracedPolyline, VectorSpace, compare_exact, compare_parameters, larger_exact,
-    largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
+    Box2, Comparison, Placement, Range, SolveError, TracedPolyline, VectorSpace, compare_exact, compare_parameters,
+    larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
 };
 use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
@@ -32,6 +32,27 @@ struct Fitted {
     winding: SectionPoint,
     error: f64,
     contact_error: [f64; 2],
+}
+
+/// Why a march to a cross section that counts ended before it ([`Build::counted_march`]), and how far it came.
+///
+/// Invariant: `trail` holds every solution the march kept, in order, the last at its end; `settled` as for
+/// [`Stopped`](super::system::Stopped), false where the march reached its aim and the cross section there does not
+/// count.
+#[derive(Debug)]
+pub(super) struct Stop {
+    pub(super) limit: DomainLimit,
+    trail: Vec<SectionSolution>,
+    settled: bool,
+}
+
+/// What the end of the cross sections of a range is wanted for ([`Build::bisected_section`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EndFor {
+    /// Where it lies: the last place of the bisection of the range that has a cross section that counts.
+    Position,
+    /// A fit up to it: where the cross sections end for want of one, the place of the bisection before that one.
+    Fit,
 }
 
 /// The solution of `known` (keyed by [`total_order_key`] of their parameter) nearest to u; of several equally near the
@@ -69,10 +90,35 @@ pub(crate) fn nearest_solution(known: &BTreeMap<i64, SectionSolution>, u: f64) -
         .expect("the nearest solution lies next to u")
 }
 
+/// The place of the cell boundary `cell` of the 2ᴷ cells (K [`BLEND_MARCH_HALVINGS`]) from `from` to `to`, as the
+/// bisection of the range reaches it: the middle of the bracket, kept at the bit of `cell` that says on which side the
+/// place lies, K times. 0 is `from`, 2ᴷ is `to`.
+///
+/// # Preconditions
+/// `cell` ≤ 2ᴷ.
+///
+/// # Cost
+/// K middles.
+fn cell_place(from: f64, to: f64, cell: u32) -> f64 {
+    let (mut near, mut far) = (from, to);
+    if cell == 1 << BLEND_MARCH_HALVINGS {
+        return to;
+    }
+    for level in (0..BLEND_MARCH_HALVINGS).rev() {
+        let middle = (near + far) / 2.0;
+        if (cell >> level) & 1 == 1 {
+            near = middle;
+        } else {
+            far = middle;
+        }
+    }
+    near
+}
+
 impl Build<'_> {
     /// The solutions at `breaks` marched from `start` towards the other end, each from the one before over one span,
     /// up to the first break without a cross section that counts ([`Self::section_end`]), which is returned with them
-    /// with the reason; `start` comes first.
+    /// with the reason and how far the march to it came ([`Stop`]); `start` comes first.
     ///
     /// A march over one span keeps Newton on the sheet of the periodic parameters of the supports that the solution
     /// before lies on. A march over a whole chunk may find the same ball with a parameter a period off, or another
@@ -88,7 +134,7 @@ impl Build<'_> {
         &self,
         breaks: &[f64],
         start: SectionSolution,
-    ) -> (Vec<SectionSolution>, Option<(f64, DomainLimit)>) {
+    ) -> (Vec<SectionSolution>, Option<(f64, Stop)>) {
         let (first, last) = (breaks[0], breaks[breaks.len() - 1]);
         assert!(
             compare_exact(
@@ -118,7 +164,7 @@ impl Build<'_> {
             let before = marched[marched.len() - 1];
             match self.counted_march(&before, b) {
                 Ok(s) => marched.push(s),
-                Err(why) => return (marched, Some((b, why))),
+                Err(stop) => return (marched, Some((b, stop))),
             }
         }
         (marched, None)
@@ -127,14 +173,26 @@ impl Build<'_> {
     /// The cross section at u marched from `from` ([`Self::march`]) where it counts ([`Self::section_end`]).
     ///
     /// # Errors
-    /// Why there is none: the reason of [`Self::section_end`], or [`DomainLimit::NoSection`] where the march fails.
+    /// Why there is none, and how far the march came ([`Stop`]): the reason of [`Self::section_end`] where the march
+    /// reaches u, [`DomainLimit::NoSection`] where it fails.
     ///
     /// # Cost
     /// A march.
-    fn counted_march(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, DomainLimit> {
-        match self.march(from, u) {
-            Ok(s) => self.section_end(&s).map_or(Ok(s), Err),
-            Err(_) => Err(DomainLimit::NoSection),
+    fn counted_march(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, Stop> {
+        let mut trail = Vec::new();
+        match self.march_trailed(from, u, Some(&mut trail)) {
+            Ok(s) => self.section_end(&s).map_or(Ok(s), |limit| {
+                Err(Stop {
+                    limit,
+                    trail,
+                    settled: false,
+                })
+            }),
+            Err(stopped) => Err(Stop {
+                limit: DomainLimit::NoSection,
+                trail,
+                settled: stopped.settled,
+            }),
         }
     }
 
@@ -143,11 +201,7 @@ impl Build<'_> {
     ///
     /// # Cost
     /// A march and a cross section per break.
-    fn march_both_ways(
-        &self,
-        breaks: &[f64],
-        start: SectionSolution,
-    ) -> (Vec<SectionSolution>, Option<(f64, DomainLimit)>) {
+    fn march_both_ways(&self, breaks: &[f64], start: SectionSolution) -> (Vec<SectionSolution>, Option<(f64, Stop)>) {
         let beyond = |b: &f64, sign: Ordering| {
             compare_exact(*b, start.u, "a break of the edge against the place of the start") == sign
         };
@@ -533,7 +587,8 @@ impl Build<'_> {
     /// Per side the largest distance of the contact point that the fitted point `p` carries
     /// ([`BlendDefinition::carried_contact`](pm_geometry::BlendDefinition::carried_contact)) from the exact one of the
     /// solution `s`, on the support and on the blend; ∞ on a support by a curve where `p` carries a place outside the
-    /// window of a search from the exact one ([`pm_geometry::CurveSupport::window`]).
+    /// window of a search from the exact one ([`pm_geometry::CurveSupport::window`]), and on a support by a surface
+    /// where it carries a place beyond the ends of its data ([`pm_geometry::Surface::held_at_ends`]).
     ///
     /// A place outside the window. A fit not yet refined can carry a place on a support by a curve far off
     /// the exact one, beyond where the curve ends, where the curve has no point. The support is evaluated within the
@@ -548,11 +603,19 @@ impl Build<'_> {
     /// place, built by the search for it.
     pub(crate) fn contact_deviation(&self, p: &SectionPoint, s: &SectionSolution) -> [f64; 2] {
         std::array::from_fn(|side| {
-            if let BlendSupport::Curve(curve) = self.definition.support_at(side) {
-                let carried = if side == 0 { p.left } else { p.right };
-                if curve.window(s.x[2 * side]).holds(carried.x) != Placement::Within {
-                    return f64::INFINITY;
+            let place = if side == 0 { p.left } else { p.right };
+            let evaluated = match self.definition.support_at(side) {
+                BlendSupport::Curve(curve) => curve.window(s.x[2 * side]).holds(place.x) == Placement::Within,
+                // A support by a surface has no point beyond the ends of its data ([`Surface::held_at_ends`]).
+                BlendSupport::Surface(surface, _) => {
+                    let held = surface.held_at_ends(Box2::unbounded());
+                    !held.is_empty()
+                        && Range::new(held.min.x, held.max.x).holds(place.x) == Placement::Within
+                        && Range::new(held.min.y, held.max.y).holds(place.y) == Placement::Within
                 }
+            };
+            if !evaluated {
+                return f64::INFINITY;
             }
             let (carried, on_circle) = self.definition.carried_contact(p, side);
             let exact = s.contacts[side];
@@ -609,15 +672,17 @@ impl Build<'_> {
             }
             (
                 format!(
-                    "{} cross sections through the spans of the edge, stopped {stop:?}",
-                    marched.len()
+                    "{} cross sections through the spans of the edge, stopped {:?}",
+                    marched.len(),
+                    stop.as_ref().map(|(at, stop)| (at, stop.limit))
                 ),
                 values,
             )
         });
-        if let Some((bad, _)) = stop {
+        if let Some(bad) = stop {
             let good = marched[marched.len() - 1];
-            return Err(self.last_section(good.u, bad, good).0.map_or(good.u, |(t, _)| t));
+            let end = self.bisected_section((good.u, good), bad, EndFor::Position);
+            return Err(end.0.map_or(good.u, |(t, _)| t));
         }
         let closed = self.definition.is_closed();
         match self.fit_over(self.definition.t0(), self.definition.t1(), &marched, None, closed) {
@@ -671,37 +736,132 @@ impl Build<'_> {
     ) -> (Option<(f64, SectionSolution)>, DomainLimit) {
         match self.counted_march(&start, to) {
             Ok(s) => (Some((to, s)), DomainLimit::NoSection),
-            Err(why) => self.bisected_section((from, start), (to, why)),
+            Err(stop) => self.bisected_section((from, start), (to, stop), EndFor::Position),
         }
     }
 
-    /// The last parameter between `from` (with its solution) and `bad` at which there is a cross section that counts,
-    /// by bisection over [`BLEND_MARCH_HALVINGS`] levels, each a march from the last one found, with its solution,
-    /// empty if there is none beyond `from`; and why the range ends after it, the reason at the nearest place found
-    /// without.
+    /// The end of the cross sections that count between `from` (with its solution) and `to`: the last of the
+    /// 2ᴷ + 1 equidistant places from `from` to `to` (K [`BLEND_MARCH_HALVINGS`], the places the bisection of the range
+    /// reaches, [`cell_place`]) with a cross section that counts, empty if there is none beyond `from`; and why the
+    /// range ends after it, the reason at the nearest place found without. The end is known within a cell, 2⁻ᴷ of
+    /// the way.
+    ///
+    /// The march that stopped on its way to `to` has kept its solutions ([`Stop`]), the cross sections of which count
+    /// up to the first that does not: the end lies in the cells between that one and the one before it (or `from`).
+    /// The places in that bracket are bisected, each level a march from the last place found; where all count and the
+    /// march settled ([`Stop::settled`]) the end lies within the last step it tried, in the cell of the last solution
+    /// it kept; where it used up its attempts, the bracket reaches on to `to`. The end is the place of a cell, as
+    /// where the places are bisected from `from` alone, whatever the march found on its way.
+    ///
+    /// For a fit ([`EndFor::Fit`]) where the cross sections end for want of one ([`DomainLimit::NoSection`]) the range
+    /// ends one cell before that, at a cross section marched there from the last solution before it. A fit up to the
+    /// end runs into the fold or the closing of the band at which the cross sections end, where they change faster the
+    /// nearer it comes, and takes up to ten times the exact cross sections of a fit that stops short of it, or fails
+    /// and tries again. Where they end by leaving the model space the course is regular, and the range ends at the
+    /// last place found. Whoever asks where the end lies ([`EndFor::Position`]) gets that place: a position that
+    /// moves by a cell moves the places that are derived from it, the closing of a band among them.
     ///
     /// # Preconditions
-    /// The march from the solution of `from` finds no cross section that counts at the place of `bad`, for its reason
-    /// ([`Self::counted_march`]).
+    /// The march from the solution of `from` finds no cross section that counts at the place of `to`, for its reason
+    /// ([`Self::counted_march`]), and has come as far as the trail of its stop.
     ///
     /// # Cost
-    /// [`BLEND_MARCH_HALVINGS`] marches.
+    /// A cross section per solution of the trail; then a march per level of the bisection over the cells of the
+    /// bracket, at most [`BLEND_MARCH_HALVINGS`], none where the march settled; and one march to the place of the end
+    /// where the march did not reach it.
     fn bisected_section(
         &self,
         (from, start): (f64, SectionSolution),
-        mut bad: (f64, DomainLimit),
+        (to, stop): (f64, Stop),
+        wanted: EndFor,
     ) -> (Option<(f64, SectionSolution)>, DomainLimit) {
-        let mut good = (from, start);
-        for _ in 0..BLEND_MARCH_HALVINGS {
-            let middle = (good.0 + bad.0) / 2.0;
-            match self.counted_march(&good.1, middle) {
-                Ok(s) => good = (middle, s),
-                Err(why) => bad = (middle, why),
+        const CELLS: u32 = 1 << BLEND_MARCH_HALVINGS;
+        let ahead =
+            compare_exact(to, from, "the ends of a march as given, whose order is its direction") == Ordering::Greater;
+        // `at` is no farther along the way than `u`.
+        let reached = |at: f64, u: f64| {
+            let order = compare_exact(
+                at,
+                u,
+                "places of one way, a place of a cell against a solution of the march",
+            );
+            if ahead {
+                order != Ordering::Greater
+            } else {
+                order != Ordering::Less
+            }
+        };
+        // The cell a place lies in, rounded down to the places of the bisection.
+        let cell_of = |u: f64| -> u32 {
+            let cells = ((u - from) / (to - from) * f64::from(CELLS)).floor();
+            // A place is on the way from `from` to `to`, so its cell is one of the 2ᴷ.
+            (cells as u32).min(CELLS - 1)
+        };
+        // The solutions that count: `from`, then those of the trail up to the first that does not.
+        let mut counted = vec![start];
+        let mut bad = (to, stop.limit);
+        let mut all_count = true;
+        for s in &stop.trail {
+            match self.section_end(s) {
+                None => counted.push(*s),
+                Some(why) => {
+                    bad = (s.u, why);
+                    all_count = false;
+                    break;
+                }
             }
         }
-        let moved =
-            compare_exact(good.0, from, "the start as kept, or a middle the bisection moved it to") != Ordering::Equal;
-        (moved.then_some(good), bad.1)
+        let mut good = counted[counted.len() - 1];
+        let mut low = cell_of(good.u);
+        let mut high = if stop.settled && all_count {
+            low + 1
+        } else {
+            let above = ((bad.0 - from) / (to - from) * f64::from(CELLS)).ceil();
+            (above as u32).clamp(low + 1, CELLS)
+        };
+        let mut limit = bad.1;
+        while high - low > 1 {
+            let middle = (low + high) / 2;
+            let at = cell_place(from, to, middle);
+            match self.counted_march(&good, at) {
+                Ok(s) => {
+                    good = s;
+                    low = middle;
+                }
+                Err(stop) => {
+                    high = middle;
+                    limit = stop.limit;
+                }
+            }
+        }
+        // A fit stops one cell short of where the cross sections end for want of one.
+        let end = if wanted == EndFor::Fit && limit == DomainLimit::NoSection {
+            low.saturating_sub(1)
+        } else {
+            low
+        };
+        let at = cell_place(from, to, end);
+        let found = if end == 0 {
+            None
+        } else if compare_exact(
+            good.u,
+            at,
+            "the last solution found against the place of the end, both places",
+        ) == Ordering::Equal
+        {
+            Some((at, good))
+        } else {
+            // From the last solution before the place of the end; the march went on past it, so a failure leaves the
+            // last solution it kept.
+            counted
+                .iter()
+                .take_while(|s| reached(s.u, at))
+                .last()
+                .and_then(|base| self.counted_march(base, at).ok())
+                .map(|s| (at, s))
+                .or_else(|| (low > 0).then_some((good.u, good)))
+        };
+        (found, limit)
     }
 
     /// The chunk beyond the end of `previous` towards growing u (`ahead`) or before it, from that end, `inner`, up to
@@ -791,7 +951,7 @@ impl Build<'_> {
             // The cross sections end in the span before `bad`: the chunk ends at the last of them. The march through
             // the breaks has just failed from the last of its solutions to `bad`.
             let good = marched[marched.len() - 1];
-            let (last, why) = self.bisected_section((good.u, good), bad);
+            let (last, why) = self.bisected_section((good.u, good), bad, EndFor::Fit);
             if let Some((_, at_end)) = last {
                 marched.push(at_end);
             }

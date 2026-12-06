@@ -2148,8 +2148,9 @@ pub(super) fn folding() -> BlendSurface {
 #[test]
 fn a_chunk_across_a_fold_ends_at_the_last_cross_section_before_it() {
     // A chunk over [2.75, 4.75] reaches no cross section beyond the fold at u = 4, nor at the fold itself, where the
-    // ball turns without bound and no step of the march is short enough: the chunk ends at the last cross section the
-    // bisection finds, within 2⁻ᴷ of the chunk before the fold, where the cross sections end.
+    // ball turns without bound and no step of the march is short enough: the march ends within 2⁻ᴷ of the chunk before
+    // the fold, where the cross sections end, and the chunk ends one such precision before the last cross section it
+    // reached, clear of the fold.
     let (inner, outer, fold) = (2.75, 4.75, 4.0);
     let b = folding().extended(0.0, inner).extended(0.0, outer);
     let d = b.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0)));
@@ -2157,14 +2158,105 @@ fn a_chunk_across_a_fold_ends_at_the_last_cross_section_before_it() {
     let end = d.range.max.x;
     let reach = (outer - inner) / f64::from(1u32 << BLEND_MARCH_HALVINGS);
     assert!(
-        end < fold && fold - end <= reach,
-        "within the bisection before the fold, got {end}"
+        end < fold - reach / 2.0 && fold - end <= 3.0 * reach,
+        "one precision before the last cross section before the fold, got {end}"
     );
     assert!(b.section_at(end).is_ok() && b.section_at(fold + reach).is_err());
     for u in [inner, (inner + end) / 2.0, end] {
         let exact = b.exact(u, 0.4).expect("a cross section");
         assert!(b.eval(u, 0.4).dist(exact) <= FIT_MATCH, "at {u}");
     }
+}
+
+#[test]
+fn a_march_into_a_fold_ends_where_no_step_is_left_and_has_kept_every_solution_it_reached() {
+    // From u = 2.75 towards 4.75 across the fold at 4: the steps shorten towards the fold until none longer than 2⁻ᴷ
+    // of the way is left, so the march is settled, and its trail ascends from the start to a solution at the fold.
+    let (inner, outer, fold) = (2.75, 4.75, 4.0);
+    let b = folding().extended(0.0, inner);
+    let build = Build::of_surface(&b);
+    let from = solution_at(&b, inner);
+    let mut trail = Vec::new();
+    let Err(stopped) = build.march_trailed(&from, outer, Some(&mut trail)) else {
+        panic!("the march across the fold arrives");
+    };
+    assert!(stopped.settled);
+    assert!(trail[0].u > inner && trail.windows(2).all(|w| w[0].u < w[1].u));
+    let last = trail[trail.len() - 1];
+    let reach = (outer - inner) / f64::from(1u32 << BLEND_MARCH_HALVINGS);
+    assert!(
+        last.u < fold && fold - last.u <= reach,
+        "the last solution is at {}",
+        last.u
+    );
+    // The march that does not ask for its trail fails alike.
+    assert_eq!(build.march(&from, outer).err(), Some(stopped.error));
+}
+
+#[test]
+fn a_blend_across_a_fold_ends_within_the_precision_of_the_march_before_it() {
+    // The same round over [0, 4.75]: its first cross section is at 0, the march to the end of the range stops at the
+    // fold, and the blend reports where its cross sections end: the last one the march reached, within the precision
+    // (2⁻ᴷ of the range) before the fold. The position of the end is not cleared of the fold as the end of a fit is.
+    let (mantle, _, _) = rim_parts();
+    let floor = plane(Vec3::ZERO, Vec3::Z);
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 5.0, 0.0), Vec3::X));
+    let failed = BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(floor.clone(), NormalSide::Positive),
+        circular(Law::Constant(1.0)),
+        edge.clone(),
+        0.0,
+        4.75,
+        BlendStart::Edge(seeds(&mantle, &floor, &edge, 0.0)),
+    );
+    let Err(BlendSurfaceError::NoSection(end)) = failed else {
+        panic!("the cross sections end at the fold");
+    };
+    let reach = 4.75 / f64::from(1u32 << BLEND_MARCH_HALVINGS);
+    assert!(end < 4.0 && 4.0 - end <= reach, "the end is {end}");
+}
+
+#[test]
+fn a_fit_that_carries_a_place_beyond_the_data_of_a_support_blend_deviates_without_bound() {
+    // A blend whose left support is the round of a box, whose data end at u = 10. A fitted point that carries the
+    // place u = 5 on it deviates by a distance, one beyond the end (where the support has no point) without bound; one
+    // within the parameter resolution of the end is at it.
+    let round = Surface::Blend(Arc::new(box_round()));
+    let floor = plane(Vec3::ZERO, Vec3::Z);
+    let definition = BlendDefinition::new(
+        BlendSupport::Surface(round, NormalSide::Positive),
+        BlendSupport::Surface(floor, NormalSide::Positive),
+        circular(Law::Constant(1.0)),
+        Curve::Line(Line::new(Vec3::new(0.0, 0.0, -10.0), Vec3::X)),
+        (0.0, 10.0),
+        BlendStart::Edge([Vec2::ZERO; 2]),
+    )
+    .expect("a circle between two surfaces");
+    let build = BlendBuild::new(definition, None).expect("a hull");
+    let exact = SectionSolution {
+        u: 0.0,
+        x: [0.0; 4],
+        rate: [0.0; 4],
+        ball: Vec3::ZERO,
+        ball_rate: Vec3::ZERO,
+        radius: 1.0,
+        radius_rate: 0.0,
+        radius_accel: 0.0,
+        contacts: [Vec3::ZERO; 2],
+        contact_rates: [Vec3::ZERO; 2],
+    };
+    let carrying = |place: f64| SectionPoint {
+        left: Vec2::new(place, 0.3),
+        ..SectionPoint::ZERO
+    };
+    let at = Build::of(&build);
+    let beside = 10.0 + parameter_resolution_at(10.0) / 2.0;
+    assert!(at.contact_deviation(&carrying(5.0), &exact)[0].is_finite());
+    assert!(at.contact_deviation(&carrying(beside), &exact)[0].is_finite());
+    assert_eq!(at.contact_deviation(&carrying(10.5), &exact)[0], f64::INFINITY);
+    assert_eq!(at.contact_deviation(&carrying(-0.5), &exact)[0], f64::INFINITY);
+    assert!(at.contact_deviation(&carrying(10.5), &exact)[1].is_finite());
 }
 
 /// The meridian in which the plane y = 0 cuts the sphere of `radius` about the z axis of `frame`, an axis in that

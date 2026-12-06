@@ -49,6 +49,17 @@ enum Refused {
     Failed(SolveError),
 }
 
+/// A march that ended before its aim ([`Build::march_trailed`]).
+#[derive(Clone, Copy)]
+pub(super) struct Stopped {
+    /// Why it ended: what [`Build::march`] returns as its error.
+    pub(super) error: SolveError,
+    /// Whether the march ended because no step towards the aim is left to try: the step fell to a thousandth of the
+    /// way or to the parameter resolution, so that no cross section follows the last kept within that; not so where
+    /// it used up its [`BLEND_MARCH_STEPS`] attempts.
+    pub(super) settled: bool,
+}
+
 /// The centres of the balls on both supports at the unknowns of a cross section, and the derivatives of their
 /// difference by the unknowns ([`Build::offsets`]): the first three equations of every system of a cross section.
 ///
@@ -464,6 +475,23 @@ impl Build<'_> {
     /// A Newton solve per attempt; along a ball whose rate turns by φ in all, about φ / [`MARCH_TARGET_ANGLE`] steps
     /// and the first attempts over the whole way and its halves, at most [`BLEND_MARCH_STEPS`].
     pub(crate) fn march(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, SolveError> {
+        self.march_trailed(from, u, None).map_err(|stopped| stopped.error)
+    }
+
+    /// [`Self::march`] that appends every solution it keeps to `trail` (the one at `u` included), and tells where it
+    /// ends before `u` whether it has tried every step ([`Stopped`]).
+    ///
+    /// # Errors
+    /// As for [`Self::march`], with the solutions kept so far in `trail`.
+    ///
+    /// # Cost
+    /// As for [`Self::march`], and a copy of 240 bytes per step kept.
+    pub(super) fn march_trailed(
+        &self,
+        from: &SectionSolution,
+        u: f64,
+        mut trail: Option<&mut Vec<SectionSolution>>,
+    ) -> Result<SectionSolution, Stopped> {
         let mut at = *from;
         let mut h = u - from.u;
         let shortest = h.abs() / f64::from(1u32 << BLEND_MARCH_HALVINGS);
@@ -480,11 +508,16 @@ impl Build<'_> {
             // A step within the parameter resolution reaches no other place: the solve there gives the solution before
             // (beside a run-out its limit), and the march would stand still.
             if !last && same_parameter(at.u, next) {
-                return Err(error);
+                return Err(Stopped { error, settled: true });
             }
             match self.step(&at, next) {
-                Ok(s) if last => return Ok(s),
                 Ok(s) => {
+                    if let Some(kept) = trail.as_deref_mut() {
+                        kept.push(s);
+                    }
+                    if last {
+                        return Ok(s);
+                    }
                     h = match (Self::aim(&at, &s), refused) {
                         (Some(factor), false) => h * factor,
                         // No turn the resolution tells: nothing bounds the next step but the way.
@@ -517,12 +550,12 @@ impl Build<'_> {
                         "a step halved or aimed from the way against the way halved as often as allowed",
                     ) == Ordering::Less
                     {
-                        return Err(error);
+                        return Err(Stopped { error, settled: true });
                     }
                 }
             }
         }
-        Err(error)
+        Err(Stopped { error, settled: false })
     }
 
     /// The cross section at u solved from the predictor of `from` where it follows `from` ([`Self::follows`]), and on a
