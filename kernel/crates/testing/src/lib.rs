@@ -30,6 +30,7 @@
 
 mod audit;
 mod budget;
+mod build;
 mod calls;
 mod certify;
 mod featurescript;
@@ -50,6 +51,7 @@ use std::path::PathBuf;
 
 pub use audit::{AUDIT_DISTANCE, DirectedDistance, LibraryAudit, ShapeAudit, SurfaceKind, audit, audit_report};
 pub use budget::{Budget, PERF_MIN_TIME, PERF_RUNS, PERF_TOLERANCE, RELEASE, Timing, median, median_times};
+pub use build::{BuildReport, Built, build_parts, build_report};
 pub use calls::{CURVE_SURFACE_TARGET, CallKind, CallSummary, DEFAULT_WORST, IntersectionCall, SURFACE_SURFACE_TARGET};
 pub use certify::{CERTIFY_PLACES, Certification, CertificationVerdict, MEASUREMENT_ULPS};
 pub use featurescript::{Call, Expr, ProgramError, read_program};
