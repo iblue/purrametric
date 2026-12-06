@@ -2,10 +2,12 @@
 //! threads, parts side by side. The measure of the speed of the kernel on the parts of the repository, without the
 //! checks and the tessellation that other commands add to a build.
 //!
-//! The parts are taken largest file first, a cost known before building, so that the largest do not start last. The
-//! parts are the outer items of the pool of the kernel; the parallel phases inside a part (the questions of the
-//! arrangement table, the checks) are tasks of the same pool, so that threads that have no part left help the parts
-//! that are still running. `RAYON_NUM_THREADS=1` runs all of it on one thread, which keeps a count of instructions
+//! The parts are taken in the order of two estimates of their cost known before building, the number of their features
+//! and the size of their file ([`build_order`]), so that a part that takes long does not start when the others are
+//! nearly done: a part that starts last and runs alone is what ends the build late. The parts are the outer items of the
+//! pool of the kernel; the parallel phases inside a part (the questions of the arrangement table, the checks) are tasks
+//! of the same pool, so that threads that have no part left help the parts that are still running.
+//! `RAYON_NUM_THREADS=1` runs all of it on one thread, which keeps a count of instructions
 //! free of the threads of the pool looking for work.
 
 use std::fs;
@@ -66,10 +68,17 @@ pub fn build_parts(tests: &[&PartTest], jobs: usize) -> Result<BuildReport, Stri
         let content = fs::read_to_string(path).map_err(|e| format!("{}: cannot read the part: {e}", test.name))?;
         work.push((i, test.name.clone(), content));
     }
-    // Largest first; a stable order for equal sizes.
-    work.sort_by_key(|(i, _, content)| (std::cmp::Reverse(content.len()), *i));
     let start = Instant::now();
     let origin = monotonic_clock();
+    let estimates: Vec<(usize, usize)> = work
+        .iter()
+        .map(|(_, _, content)| (feature_count(content), content.len()))
+        .collect();
+    let mut taken: Vec<Option<(usize, String, String)>> = work.into_iter().map(Some).collect();
+    let work: Vec<(usize, String, String)> = build_order(&estimates)
+        .into_iter()
+        .map(|i| taken[i].take().expect("every part is taken once"))
+        .collect();
     let built = in_parallel(&work, jobs, |(_, name, content)| {
         let at = monotonic_clock();
         let thread = pm_trace::thread_index().unwrap_or(0);
@@ -98,6 +107,49 @@ pub fn build_parts(tests: &[&PartTest], jobs: usize) -> Result<BuildReport, Stri
         wall,
         parts: parts.into_iter().map(|(_, b)| b).collect(),
     })
+}
+
+/// The order in which the parts are built, given for each part its number of features and the size of its file in
+/// bytes: the indices of the parts, the part that is estimated to take longest first. A part counts as early as the
+/// earlier of its two ranks, by features (more first, then the larger file) and by size (larger first): a part with
+/// many features, or a large file, may take long, and a part that ranks last by both does not. The parts that rank
+/// the same by the earlier go by the sum of their ranks, then in the order given.
+///
+/// Why two: the number of features ranks the parts by the work every feature adds; the size of the file, which holds
+/// the names the features make and the sketches, ranks those with few features that make much (a chamfer of a part
+/// with many faces). Neither says what one feature costs in a given geometry, so the order is an estimate.
+///
+/// # Cost
+/// O(n log n) for n parts.
+fn build_order(estimates: &[(usize, usize)]) -> Vec<usize> {
+    let ranked = |key: &dyn Fn(usize) -> (std::cmp::Reverse<usize>, std::cmp::Reverse<usize>)| -> Vec<usize> {
+        let mut order: Vec<usize> = (0..estimates.len()).collect();
+        order.sort_by_key(|&i| (key(i), i));
+        let mut rank = vec![0; order.len()];
+        for (r, &i) in order.iter().enumerate() {
+            rank[i] = r;
+        }
+        rank
+    };
+    let by_features = ranked(&|i| (std::cmp::Reverse(estimates[i].0), std::cmp::Reverse(estimates[i].1)));
+    let by_size = ranked(&|i| (std::cmp::Reverse(estimates[i].1), std::cmp::Reverse(0)));
+    let mut order: Vec<usize> = (0..estimates.len()).collect();
+    order.sort_by_key(|&i| (by_features[i].min(by_size[i]), by_features[i] + by_size[i], i));
+    order
+}
+
+/// The number of features in the text of a part file, 0 where it has none or is no part file: the estimate of the
+/// cost of building the part, one of the two estimates the order of the builds goes by ([`build_order`]). Every feature is regenerated in turn, so a part with
+/// more of them takes longer; what one feature costs it does not say, so it ranks the parts only roughly.
+///
+/// # Cost
+/// One pass over the text, which skips every value but the list.
+fn feature_count(content: &str) -> usize {
+    #[derive(serde::Deserialize)]
+    struct Features {
+        features: Vec<serde::de::IgnoredAny>,
+    }
+    serde_json::from_str::<Features>(content).map_or(0, |file| file.features.len())
 }
 
 /// The report as text: the wall time, the sum of the times of the parts, and the slowest `worst` parts.
@@ -149,6 +201,65 @@ mod tests {
             assert!(report.parts.iter().all(|p| p.regenerated && p.time > 0));
             assert!(build_report(&report, 2).contains("3 parts built"));
         }
+    }
+
+    #[test]
+    fn the_features_of_a_part_file_are_counted_without_reading_the_part() {
+        assert_eq!(feature_count(r#"{"format":"x","features":[{},{"a":[1,2]},3]}"#), 3);
+        assert_eq!(feature_count(r#"{"features":[]}"#), 0);
+        assert_eq!(feature_count(r#"{"names":[]}"#), 0);
+        assert_eq!(feature_count("not a part file"), 0);
+        let all = PartTest::discover(&repository_parts()).expect("the tests of the repository read");
+        for test in all.iter().take(20) {
+            let PartSource::File(path) = &test.source;
+            let content = fs::read_to_string(path).expect("the part file reads");
+            let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
+            assert_eq!(feature_count(&content), opened.features.len(), "{}", test.name);
+        }
+    }
+
+    #[test]
+    fn a_part_with_many_features_or_a_large_file_is_built_before_one_with_neither() {
+        // (features, bytes): the second has most features, the third the largest file, the first and the fourth
+        // neither; of the last two the one with more features is the earlier.
+        let estimates = [(2, 1_000), (30, 2_000), (3, 90_000), (2, 900), (4, 1_000)];
+        let order = build_order(&estimates);
+        assert_eq!(order.len(), estimates.len());
+        let position = |part: usize| {
+            order
+                .iter()
+                .position(|&i| i == part)
+                .expect("every part is in the order")
+        };
+        assert!(position(1) < 2 && position(2) < 2, "{order:?}");
+        assert!(position(4) < position(0) && position(0) < position(3), "{order:?}");
+        // Every part once, whatever the estimates; no parts, no order.
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, [0, 1, 2, 3, 4]);
+        assert!(build_order(&[]).is_empty());
+        // Equal estimates keep the order given.
+        assert_eq!(build_order(&[(5, 100), (5, 100), (5, 100)]), [0, 1, 2]);
+    }
+
+    #[test]
+    fn the_parts_are_started_in_the_order_of_the_estimates() {
+        let all = PartTest::discover(&repository_parts()).expect("the tests of the repository read");
+        let tests: Vec<&PartTest> = all.iter().rev().take(12).collect();
+        let estimates: Vec<(usize, usize)> = tests
+            .iter()
+            .map(|t| {
+                let PartSource::File(path) = &t.source;
+                let content = fs::read_to_string(path).expect("the part file reads");
+                (feature_count(&content), content.len())
+            })
+            .collect();
+        // One thread takes the parts in the order of the estimates: the starts say it.
+        let report = build_parts(&tests, 1).expect("the parts build");
+        let mut started: Vec<(u64, usize)> = report.parts.iter().map(|p| p.start).zip(0..).collect();
+        started.sort_unstable();
+        let started: Vec<usize> = started.into_iter().map(|(_, i)| i).collect();
+        assert_eq!(started, build_order(&estimates));
     }
 
     #[test]
