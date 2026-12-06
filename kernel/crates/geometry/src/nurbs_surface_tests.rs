@@ -319,6 +319,47 @@ fn the_bounds_over_a_region_do_not_depend_on_what_was_asked_before() {
 }
 
 #[test]
+fn the_higher_bounds_over_a_region_come_from_those_of_each_piece_and_of_its_part_in_it() {
+    // The general case, piece by piece: of one piece the smaller of the bounds of the whole piece and of its part in
+    // the region (one and the same where the region holds the piece whole); over several pieces the largest of the
+    // third, the fourth ∞. For pieces of the range, of the transitions and of a corner, also of a rational surface.
+    let of = |s: &NurbsSurface, r: Box2| s.exact_patch(r).expect("one piece").higher_derivative_bounds(true);
+    let check = |s: &NurbsSurface, u: &[(f64, f64, f64, f64)], v: &[(f64, f64, f64, f64)]| {
+        // Per direction the pieces, each as its whole range and the part of it in the region of all of them.
+        let mut several: Option<crate::HigherDerivativeBounds> = None;
+        for &(u0, u1, a, b) in u {
+            for &(v0, v1, c, d) in v {
+                let part = region(a, b, c, d);
+                let alone = of(s, region(u0, u1, v0, v1)).smaller(of(s, part));
+                assert_eq!(s.higher_derivative_bounds(part), Some(alone), "{part:?}");
+                several = Some(several.map_or(alone, |all| all.larger(alone)));
+            }
+        }
+        let union = region(u[0].2, u[u.len() - 1].3, v[0].2, v[v.len() - 1].3);
+        let all = s.higher_derivative_bounds(union).expect("bounds");
+        let several = several.expect("a piece");
+        assert_eq!(all.third, several.third, "{union:?}");
+        assert!(all.fourth.iter().all(|b| !b.is_finite()), "{union:?}");
+    };
+    // The wave: knots 0, 0.5, 1 in u with transitions of 0.5, one interval in v with transitions of 1.
+    check(
+        &wave(),
+        &[(-0.5, 0.0, -0.2, 0.0), (0.0, 0.5, 0.0, 0.5), (0.5, 1.0, 0.5, 0.9)],
+        &[(0.0, 1.0, 0.0, 1.0), (1.0, 2.0, 1.0, 1.3)],
+    );
+    check(
+        &wave(),
+        &[(0.0, 0.5, 0.1, 0.5), (0.5, 1.0, 0.5, 1.0), (1.0, 1.5, 1.0, 1.5)],
+        &[(-1.0, 0.0, -0.4, 0.0), (0.0, 1.0, 0.0, 0.7)],
+    );
+    check(
+        &quarter_cylinder(),
+        &[(0.0, 1.0, 0.3, 1.0), (1.0, 2.0, 1.0, 1.2)],
+        &[(0.0, 1.0, 0.0, 1.0), (1.0, 2.0, 1.0, 1.5)],
+    );
+}
+
+#[test]
 fn a_plane_as_nurbs_has_a_cone_of_the_angular_resolution() {
     let (u, v) = (clamped(3, &[0.4]), clamped(2, &[]));
     let mut points = Vec::new();

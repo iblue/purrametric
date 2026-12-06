@@ -92,7 +92,7 @@ pub struct RegularRange {
 /// # Cost
 /// 24 bytes per control point, 8 per weight, both knot vectors, 64 bytes of transitions and the cache of the regular
 /// range: about 2.8 KB for a bicubic surface with 10 × 10 control points, 3.6 KB rational. Once a bound over a region
-/// is asked, 224 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`]), and per pair of
+/// is asked, 264 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`]), and per pair of
 /// knot intervals a bound has met its points in Bernstein form, 32 bytes per point (512 for bicubic); once a bound
 /// reaches into the extension, 16 bytes per knot along that side and per knot interval met the data of the side
 /// ([`KeptSide`], 320 bytes for bicubic): about 44 KB
@@ -128,7 +128,7 @@ pub struct NurbsSurface {
 /// Established by the bounds and the extraction, which build them on first use.
 ///
 /// # Cost
-/// 224 bytes: five values with a word of state each; once the piece is extracted, 32 bytes per point of it.
+/// 264 bytes: six values with a word of state each; once the piece is extracted, 32 bytes per point of it.
 #[derive(Clone, Debug, Default)]
 struct KeptSpan {
     /// The points and weights of the piece in Bernstein form, row by row as in a [`Patch`].
@@ -141,11 +141,44 @@ struct KeptSpan {
     rates: Cache<Vec2>,
     /// The bounds of its mixed derivatives of the third and of the fourth order
     /// ([`SurfaceEval::higher_derivative_bounds`]).
-    higher: Cache<HigherPieceBounds>,
+    higher: KeptHigher,
 }
 
-/// The bounds of the mixed derivatives of one piece: four of the third order, five of the fourth.
-type HigherPieceBounds = ([UpperBound; 4], [UpperBound; 5]);
+/// The bounds of the mixed derivatives of the third and the fourth order of one piece
+/// ([`Patch::higher_derivative_bounds`]), each kept from the first time it is asked. The fourth are asked only over a
+/// region within one piece, so the third have a cell of their own.
+///
+/// Invariant: a value present is the one the piece gives; `third` and `both` agree in the third order. Established by
+/// [`KeptHigher::get_or_build`].
+///
+/// # Cost
+/// 120 bytes: two values with a word of state each.
+#[derive(Clone, Debug, Default)]
+struct KeptHigher {
+    third: Cache<[UpperBound; 4]>,
+    both: Cache<HigherDerivativeBounds>,
+}
+
+impl KeptHigher {
+    /// The bounds of the third order, and of the fourth where `fourth` asks them (∞ where not): what is kept, else what
+    /// `of` gives, which computes them for the piece as [`Patch::higher_derivative_bounds`] does for its argument.
+    ///
+    /// # Cost
+    /// O(1) where kept; otherwise one call of `of`.
+    fn get_or_build(&self, fourth: bool, of: impl Fn(bool) -> HigherDerivativeBounds) -> HigherDerivativeBounds {
+        if fourth {
+            return *self.both.get_or_build(|| of(true));
+        }
+        let third = match self.both.get() {
+            Some(both) => both.third,
+            None => *self.third.get_or_build(|| of(false).third),
+        };
+        HigherDerivativeBounds {
+            third,
+            fourth: [UpperBound::INFINITY; FOURTH_DERIVATIVES],
+        }
+    }
+}
 
 /// The data of one side of the range of the knots along one knot interval of the other direction in Bernstein form, as
 /// [`NurbsSurface::side_data`] gives them: per coefficient the three polynomials B, D, E the extension across the side
@@ -845,7 +878,7 @@ impl NurbsSurface {
     /// are asked.
     ///
     /// # Cost
-    /// O(1); the first call allocates the table, 200 bytes per pair of knots.
+    /// O(1); the first call allocates the table, 264 bytes per pair of knots.
     fn kept(&self, pu: &Piece, pv: &Piece) -> Option<&KeptSpan> {
         let whole = |piece: &Piece, knots: &KnotVector| match piece.kind {
             Kind::Interval(s) => {
@@ -869,7 +902,7 @@ impl NurbsSurface {
     /// `su` and `sv` are knot intervals of the surface.
     ///
     /// # Cost
-    /// O(1); the first call allocates the table, 224 bytes per pair of knots.
+    /// O(1); the first call allocates the table, 264 bytes per pair of knots.
     fn kept_interval(&self, su: usize, sv: usize) -> &KeptSpan {
         let across = self.v_knots.knots().len();
         let table = self.spans.get_or_build(|| {
@@ -1584,32 +1617,48 @@ impl SurfaceEval for NurbsSurface {
         (unmoved(pu.shift) && unmoved(pv.shift)).then(|| (self.whole_patch(&pu, &pv), UpperBound::ZERO))
     }
 
-    /// The largest bounds of the mixed derivatives of the pieces over `region` ([`Patch::derivative_bounds_to_fourth`]:
+    /// The largest bounds of the mixed derivatives of the pieces over `region` ([`Patch::higher_derivative_bounds`]:
     /// the coefficients of their derivatives, by the rule of Leibniz on the weights of a rational one), of each piece the
     /// smaller of those of its part in `region`, which follow the surface there, and those of the whole piece: over a
     /// part that is a narrow strip beside a knot the differences of its coefficients are the rounding of the cut, over
-    /// the third power of its width, and those of the whole piece hold none of it; the fourth ∞
-    /// where `region` holds more than one piece in a direction, at whose joins a third derivative may jump. Empty where
-    /// a ray reaches to infinity.
+    /// the third power of its width, and those of the whole piece hold none of it. A region that holds the piece whole
+    /// has one part, the piece itself. The fourth are ∞ where `region` holds more than one piece in a direction, at
+    /// whose joins a third derivative may jump, and are computed only where it does not. Empty where a ray reaches to
+    /// infinity.
+    ///
+    /// # Cost
+    /// Per piece over `region` at most the bounds of the whole piece and of its part, both without the fourth order where
+    /// the region holds several pieces; for a pair of knot intervals held whole kept ([`KeptSpan`]).
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let [au, av] = self.axes();
-        let mut third = [UpperBound::ZERO; 4];
-        let mut fourth = [UpperBound::ZERO; 5];
-        let (mut unbounded, mut wide_u, mut wide_v) = (false, 0_usize, 0_usize);
         let wide = |p: &Piece| {
             let (a, b) = p.part();
             compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less
         };
-        av.pieces(region.min.y, region.max.y, |pv| {
-            if wide(&pv) {
-                wide_v += 1;
-            }
-        });
+        let wide_pieces = |axis: &Axis, from: f64, to: f64| {
+            let mut count = 0_usize;
+            axis.pieces(from, to, |p| {
+                if wide(&p) {
+                    count += 1;
+                }
+            });
+            count
+        };
+        let one_piece =
+            wide_pieces(&au, region.min.x, region.max.x) <= 1 && wide_pieces(&av, region.min.y, region.max.y) <= 1;
+        let mut largest = HigherDerivativeBounds {
+            third: [UpperBound::ZERO; 4],
+            fourth: [if one_piece {
+                UpperBound::ZERO
+            } else {
+                UpperBound::INFINITY
+            }; FOURTH_DERIVATIVES],
+        };
+        let mut unbounded = false;
         au.pieces(region.min.x, region.max.x, |pu| {
             if !wide(&pu) {
                 return;
             }
-            wide_u += 1;
             av.pieces(region.min.y, region.max.y, |pv| {
                 if !pu.is_bounded() || !pv.is_bounded() {
                     unbounded = true;
@@ -1618,36 +1667,27 @@ impl SurfaceEval for NurbsSurface {
                 if !wide(&pv) {
                     return;
                 }
-                let bounds = || -> HigherPieceBounds {
+                let bounds = |fourth: bool| {
                     let whole = self.whole_patch(&pu, &pv);
-                    let (of_whole, of_part) = (
-                        whole.derivative_bounds_to_fourth(),
-                        whole.subdivided(part_of(&pu, &pv)).derivative_bounds_to_fourth(),
-                    );
-                    (
-                        std::array::from_fn(|k| of_whole.0[k].smaller(of_part.0[k])),
-                        std::array::from_fn(|k| of_whole.1[k].smaller(of_part.1[k])),
-                    )
+                    let of_whole = whole.higher_derivative_bounds(fourth);
+                    let part = part_of(&pu, &pv);
+                    if equal_exact(
+                        &part,
+                        &whole.region,
+                        "the part of a piece against the region of its patch: only the same values are the whole piece",
+                    ) {
+                        of_whole
+                    } else {
+                        of_whole.smaller(whole.subdivided(part).higher_derivative_bounds(fourth))
+                    }
                 };
-                let (thirds, fourths) = match self.kept(&pu, &pv) {
-                    Some(kept) => *kept.higher.get_or_build(bounds),
-                    None => bounds(),
-                };
-                for (slot, bound) in third.iter_mut().zip(thirds) {
-                    *slot = slot.larger(bound);
-                }
-                for (slot, bound) in fourth.iter_mut().zip(fourths) {
-                    *slot = slot.larger(bound);
-                }
+                largest = largest.larger(match self.kept(&pu, &pv) {
+                    Some(kept) => kept.higher.get_or_build(one_piece, bounds),
+                    None => bounds(one_piece),
+                });
             });
         });
-        if unbounded {
-            return None;
-        }
-        if wide_u > 1 || wide_v > 1 {
-            fourth = [UpperBound::INFINITY; 5];
-        }
-        Some(HigherDerivativeBounds { third, fourth })
+        (!unbounded).then_some(largest)
     }
 
     /// Per direction the joins of its pieces as joints ([`Axis::joints`]: every knot with p − m + 1 for its

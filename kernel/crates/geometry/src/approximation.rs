@@ -663,6 +663,18 @@ impl HigherDerivativeBounds {
             fourth: std::array::from_fn(|i| self.fourth[i].larger(other.fourth[i])),
         }
     }
+
+    /// The smaller of the two bounds in every entry: for two bounds over the same region, which both hold, so the
+    /// smaller does.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn smaller(self, other: HigherDerivativeBounds) -> HigherDerivativeBounds {
+        HigherDerivativeBounds {
+            third: std::array::from_fn(|i| self.third[i].smaller(other.third[i])),
+            fourth: std::array::from_fn(|i| self.fourth[i].smaller(other.fourth[i])),
+        }
+    }
 }
 
 /// The bounds of the higher derivatives over `region` by `bounds`, over the halves of `region` in v where they come out
@@ -1005,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    fn larger_bounds_take_the_larger_entry() {
+    fn larger_bounds_take_the_larger_entry_and_smaller_ones_the_smaller() {
         let bounds = |third: [f64; 4], fourth: [f64; 5]| HigherDerivativeBounds {
             third: third.map(UpperBound::new),
             fourth: fourth.map(UpperBound::new),
@@ -1015,6 +1027,9 @@ mod tests {
         let c = a.larger(b);
         assert_eq!(c.third.map(UpperBound::value), [2.0, 5.0, 0.0, 2.0]);
         assert_eq!(c.fourth.map(UpperBound::value), [f64::INFINITY, 1.0, 2.0, 3.0, 5.0]);
+        let d = a.smaller(b);
+        assert_eq!(d.third.map(UpperBound::value), [1.0, 1.0, 0.0, 2.0]);
+        assert_eq!(d.fourth.map(UpperBound::value), [0.0, 0.0, 0.0, 0.0, 4.0]);
     }
 
     #[test]

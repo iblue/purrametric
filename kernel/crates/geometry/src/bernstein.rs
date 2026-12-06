@@ -19,7 +19,8 @@ use pm_numerics::{
     smallest_exact, sqrt,
 };
 
-use crate::derivatives::{FOURTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER};
+use crate::approximation::HigherDerivativeBounds;
+use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER};
 use crate::domain::SurfaceSide;
 use crate::knots::{KnotVector, MAX_NURBS_DEGREE};
 use crate::normal_cone::NormalCone;
@@ -1094,9 +1095,6 @@ impl<P: VectorSpace> Segment<P> {
     }
 }
 
-/// The orders of the derivatives [`Patch::derivative_bounds_to_fourth`] bounds, 0 to 4: five.
-const ORDERS: usize = 5;
-
 /// A piece of a surface in Bernstein form over a rectangle of (u, v).
 ///
 /// Invariant: (degree_u + 1)(degree_v + 1) ≤ [`PATCH_CAPACITY`] places are used, row by row as the control points of
@@ -1398,8 +1396,9 @@ impl Patch {
         bound
     }
 
-    /// Bounds of the partial derivatives of the third and the fourth order over the patch: `third[i]` bounds
-    /// |∂uⁱ ∂v³⁻ⁱ S|, `fourth[i]` bounds |∂uⁱ ∂v⁴⁻ⁱ S|. Not rational: [`Patch::mixed_derivative_bound`]. Rational, S =
+    /// Bounds of the partial derivatives of the third order over the patch, and of the fourth where `fourth` asks them
+    /// (∞, no statement, where not): `third[i]` bounds |∂uⁱ ∂v³⁻ⁱ S|, `fourth[i]` bounds |∂uⁱ ∂v⁴⁻ⁱ S|. The third are
+    /// the same either way. Not rational: [`Patch::mixed_derivative_bound`]. Rational, S =
     /// H / w with positive weights: by the rule of Leibniz in two variables about the centroid c of the projected
     /// points, the extension of that of a rational piece of a curve ([`Segment::derivative_bounds_over`]): w (S − c) = G
     /// with G = H − c w polynomial, so for every multi-index α ≠ 0
@@ -1416,18 +1415,31 @@ impl Patch {
     /// The region has a width in both directions.
     ///
     /// # Cost
-    /// Not rational: nine bounds of mixed differences. Rational: fourteen of G and fourteen of w (one for each of the
-    /// multi-indices up to the fourth order but 0, those of w of one coordinate), G computed once per coefficient and
-    /// kept on the stack, and the induction over those multi-indices; no allocation.
-    pub(crate) fn derivative_bounds_to_fourth(&self) -> ([UpperBound; 4], [UpperBound; 5]) {
+    /// Not rational: four bounds of mixed differences, five more for the fourth order. Rational: nine of G and nine of w
+    /// (one for each of the multi-indices up to the third order but 0), five and five more for the fourth order, those
+    /// of w of one coordinate, G computed once per coefficient and kept on the stack, and the induction over those
+    /// multi-indices; no allocation.
+    pub(crate) fn higher_derivative_bounds(&self, fourth: bool) -> HigherDerivativeBounds {
+        // The orders of the derivatives as places of the tables below: 0 to the fourth.
+        const ORDERS: usize = NEXT_DERIVATIVE_ORDER + 1;
+        let none = [UpperBound::INFINITY; FOURTH_DERIVATIVES];
         if !self.rational {
             let bound =
                 |i: usize, j: usize| self.coefficient_derivative_bound(i, j, |k| Range::coordinates_of(self.points[k]));
-            return (
-                std::array::from_fn(|i| bound(i, 3 - i)),
-                std::array::from_fn(|i| bound(i, 4 - i)),
-            );
+            return HigherDerivativeBounds {
+                third: std::array::from_fn(|i| bound(i, MAX_DERIVATIVE_ORDER - i)),
+                fourth: if fourth {
+                    std::array::from_fn(|i| bound(i, NEXT_DERIVATIVE_ORDER - i))
+                } else {
+                    none
+                },
+            };
         }
+        let highest = if fourth {
+            NEXT_DERIVATIVE_ORDER
+        } else {
+            MAX_DERIVATIVE_ORDER
+        };
         let count = (self.degree_u + 1) * (self.degree_v + 1);
         let projected = |k: usize| Range::coordinates_of(self.points[k]).map(|h| h.over(Range::point(self.weights[k])));
         let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
@@ -1441,7 +1453,7 @@ impl Patch {
         // The bounds of the derivatives of w, at place c · ORDERS + d for (c, d), each computed once: the induction
         // below reads every one of them for each multi-index above it.
         let mut weight_bounds = [UpperBound::ZERO; ORDERS * ORDERS];
-        for order in 1..ORDERS {
+        for order in 1..=highest {
             for c in 0..=order {
                 let d = order - c;
                 weight_bounds[c * ORDERS + d] =
@@ -1461,7 +1473,7 @@ impl Patch {
                 p[d].minus(centre[d])
             })))
         });
-        for order in 1..ORDERS {
+        for order in 1..=highest {
             for a in 0..=order {
                 let b = order - a;
                 let mut sum = self.coefficient_derivative_bound(a, b, |k| centred[k]);
@@ -1478,10 +1490,14 @@ impl Patch {
                 about[a * ORDERS + b] = sum.over(lightest);
             }
         }
-        (
-            std::array::from_fn(|i| about[i * ORDERS + 3 - i]),
-            std::array::from_fn(|i| about[i * ORDERS + 4 - i]),
-        )
+        HigherDerivativeBounds {
+            third: std::array::from_fn(|i| about[i * ORDERS + MAX_DERIVATIVE_ORDER - i]),
+            fourth: if fourth {
+                std::array::from_fn(|i| about[i * ORDERS + NEXT_DERIVATIVE_ORDER - i])
+            } else {
+                none
+            },
+        }
     }
 
     /// The column j (all i) as a segment in u.
@@ -2354,7 +2370,7 @@ mod tests {
     #[test]
     fn the_bounds_of_the_higher_derivatives_of_a_rational_patch_hold_its_fourth_derivatives() {
         let p = sample_rational_patch();
-        let (third, fourth) = p.derivative_bounds_to_fourth();
+        let HigherDerivativeBounds { third, fourth } = p.higher_derivative_bounds(true);
         assert!(third.iter().all(|b| b.is_finite()));
         for k in 0..=8 {
             for l in 0..=8 {
@@ -2368,6 +2384,17 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_third_derivative_bounds_of_a_patch_are_the_same_with_and_without_the_fourth() {
+        // Not asked, the fourth are no statement; the third do not depend on it, rational or not.
+        for p in [sample_patch(false), sample_patch(true), sample_rational_patch()] {
+            let (with, without) = (p.higher_derivative_bounds(true), p.higher_derivative_bounds(false));
+            assert_eq!(without.third, with.third);
+            assert_eq!(without.fourth, [UpperBound::INFINITY; FOURTH_DERIVATIVES]);
+            assert!(with.fourth.iter().all(|b| b.is_finite()));
         }
     }
 
