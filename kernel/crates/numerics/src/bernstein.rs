@@ -407,12 +407,41 @@ pub fn bernstein_product_over<S: JetScalar>(f: &[S], fv: usize, g: &[S], gv: usi
     }
 }
 
+/// The k-th derivative at `x` of the polynomial with the coefficients `power` in the power basis (`power[i]` belongs to
+/// xⁱ), the value for k = 0: Horner's scheme on the derivative. Each coefficient of the derivative is formed where
+/// Horner's scheme takes it, c_{j+k} · (j + k) · … · (j + 1) multiplied in the order of k differentiations of the
+/// coefficients, so that the result has the bits of differentiating a copy k times.
+///
+/// # Preconditions
+/// k < N: a derivative above the degree is zero, which the caller knows without asking.
+///
+/// # Cost
+/// O((N − k) · (k + 1)) operations on `P`, no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::power_derivative;
+///
+/// // 1 + 2x + 3x² and its first derivative 2 + 6x, at 2.
+/// assert_eq!(power_derivative(&[1.0, 2.0, 3.0], 2.0, 0), 17.0);
+/// assert_eq!(power_derivative(&[1.0, 2.0, 3.0], 2.0, 1), 14.0);
+/// ```
+#[inline]
+pub fn power_derivative<P: VectorSpace, const N: usize>(power: &[P; N], x: f64, k: usize) -> P {
+    assert!(k < N, "the derivative {k} of a polynomial with {N} coefficients");
+    // The k-th derivative has degree n = N − 1 − k and the coefficients c_{j+k} · (j + k) · … · (j + 1).
+    let n = N - 1 - k;
+    let coefficient = |j: usize| (j + 1..=j + k).rev().fold(power[j + k], |c, m| c * m as f64);
+    let mut value = coefficient(n);
+    for j in (0..n).rev() {
+        value = value * x + coefficient(j);
+    }
+    value
+}
+
 /// The value at `x` of the polynomial with the coefficients `power` in the power basis (`power[i]` belongs to xⁱ) and
 /// its derivatives in x up to `order`: place k of the result is the k-th derivative; those above `order`, or above the
-/// degree, are zero, and the result ends after M places. Horner's scheme on the polynomial and on each derivative, one
-/// pass per order. Each coefficient of the k-th derivative is formed where Horner's scheme takes it,
-/// c_{j+k} · (j + k) · … · (j + 1) multiplied in the order of k differentiations of the coefficients, so that the
-/// result has the bits of differentiating a copy k times.
+/// degree, are zero, and the result ends after M places. One pass of Horner's scheme per order ([`power_derivative`]).
 ///
 /// # Preconditions
 /// N > 0.
@@ -425,18 +454,13 @@ pub fn power_derivatives<P: VectorSpace, const N: usize, const M: usize>(
     order: usize,
 ) -> [P; M] {
     assert!(N > 0, "a polynomial has a coefficient");
-    let mut out = [P::ZERO; M];
-    for (k, slot) in out.iter_mut().enumerate().take(order.min(N - 1) + 1) {
-        // The k-th derivative has degree n = N − 1 − k and the coefficients c_{j+k} · (j + k) · … · (j + 1).
-        let n = N - 1 - k;
-        let coefficient = |j: usize| (j + 1..=j + k).rev().fold(power[j + k], |c, m| c * m as f64);
-        let mut value = coefficient(n);
-        for j in (0..n).rev() {
-            value = value * x + coefficient(j);
+    std::array::from_fn(|k| {
+        if k <= order.min(N - 1) {
+            power_derivative(power, x, k)
+        } else {
+            P::ZERO
         }
-        *slot = value;
-    }
-    out
+    })
 }
 
 /// The most coefficients of a polynomial that [`bernstein_within`] bounds: degree 7, above the quintic pieces of a
@@ -676,6 +700,21 @@ mod tests {
     #[test]
     fn the_derivatives_above_the_order_are_left_out() {
         assert_eq!(power_derivatives(&[1.0, 2.0, 3.0], 2.0, 1), [17.0, 14.0, 0.0]);
+    }
+
+    #[test]
+    fn one_derivative_is_the_place_of_all_derivatives() {
+        let power = [0.5, -1.25, 3.0, 0.75, -2.0, 0.125];
+        let all: [f64; 6] = power_derivatives(&power, 1.5, 5);
+        for (k, &value) in all.iter().enumerate() {
+            assert_eq!(power_derivative(&power, 1.5, k).to_bits(), value.to_bits(), "{k}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the derivative 3 of a polynomial with 3 coefficients")]
+    fn a_derivative_beyond_the_coefficients_is_a_bug() {
+        let _: f64 = power_derivative(&[1.0, 2.0, 3.0], 0.0, 3);
     }
 
     #[test]

@@ -89,7 +89,7 @@ pub use band::{BAND_MAX_PARTS, Band, BandBounds, BandError, BandPart, Verdict};
 pub use bernstein::{
     BERNSTEIN_BOUND_CAPACITY, BERNSTEIN_BOUND_HALVINGS, BERNSTEIN_CAPACITY, BernsteinBound, InnerProductSpace,
     VectorSpace, bernstein_product, bernstein_product_of, bernstein_product_over, bernstein_split_left,
-    bernstein_split_right, bernstein_to_power, bernstein_value_and_slope, bernstein_within, binomial,
+    bernstein_split_right, bernstein_to_power, bernstein_value_and_slope, bernstein_within, binomial, power_derivative,
     power_derivatives, power_to_bernstein,
 };
 pub use bound::{LowerBound, UpperBound};

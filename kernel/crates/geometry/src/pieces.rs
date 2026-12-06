@@ -16,7 +16,7 @@ use std::ops::RangeInclusive;
 
 use pm_numerics::{
     InnerProductSpace, Range, SolveError, SymmetricEnvelope, UpperBound, Vector, VectorSpace, bernstein_to_power,
-    compare_exact, largest_exact, power_derivatives, power_to_bernstein,
+    compare_exact, largest_exact, power_derivative, power_derivatives, power_to_bernstein,
 };
 
 use crate::approximation::UNDERFLOW;
@@ -298,16 +298,28 @@ impl<P: VectorSpace> Pieces<P> {
     /// `order` ≤ [`MAX_DERIVATIVE_ORDER`].
     ///
     /// # Cost
-    /// A binary search and O(degree · order) operations on P, no allocation.
+    /// A binary search and O(degree · order) operations on P, no allocation; the points are written into the result
+    /// as they are computed.
     pub fn derivatives_at(&self, t: f64, order: usize) -> [P; MAX_DERIVATIVE_ORDER + 1] {
         let (i, s, l) = self.local(t);
-        let mut d = polynomial(&self.pieces[i], s, order);
-        let mut scale = 1.0;
-        for value in d.iter_mut().take(order + 1).skip(1) {
-            scale /= l;
-            *value = *value * scale;
-        }
-        d
+        let piece = &self.pieces[i];
+        // The k-th derivative by t is that by s over l^k, l divided out k times.
+        let first = 1.0 / l;
+        let second = first / l;
+        let third = second / l;
+        let by_t = |k: usize, scale: f64| {
+            if k <= order {
+                power_derivative(piece, s, k) * scale
+            } else {
+                P::ZERO
+            }
+        };
+        [
+            power_derivative(piece, s, 0),
+            by_t(1, first),
+            by_t(2, second),
+            by_t(3, third),
+        ]
     }
 
     /// The piece that holds t ([`Pieces::piece`]), the local parameter s of t in it and its length in t.
@@ -759,6 +771,26 @@ mod tests {
         let quintic = Pieces::from_bezier(vec![-1.0, 2.0], &[hermite_points(3.0, q(-1.0).map(v), q(2.0).map(v))]);
         for t in [-0.7, 0.0, 0.3, 1.9] {
             assert!((quintic.eval(t) - v(q(t)[0])).length() < 1e-12, "at {t}");
+        }
+    }
+
+    #[test]
+    fn the_derivatives_up_to_an_order_are_those_in_s_over_the_length() {
+        // A piece of length 3 in t: the k-th derivative by t is that by s divided k times by 3, none above the order.
+        let points = [0.0, 0.1, 0.3, 0.6, 1.0, 1.5].map(|x| Vec2::new(x, x * x / 3.0));
+        let pieces = Pieces::from_bezier(vec![1.0, 4.0], &[points]);
+        let (s, t) = (0.25, 1.75);
+        let in_s = polynomial(&pieces.coefficients()[0], s, 3);
+        for order in 0..=3 {
+            let derived = pieces.derivatives_at(t, order);
+            for k in 0..=3 {
+                let want = if k <= order {
+                    (0..k).fold(in_s[k], |d, _| d * (1.0 / 3.0))
+                } else {
+                    Vec2::ZERO
+                };
+                assert!((derived[k] - want).length() < 1e-14, "derivative {k} up to {order}");
+            }
         }
     }
 
