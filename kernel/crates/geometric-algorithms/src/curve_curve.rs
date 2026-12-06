@@ -56,8 +56,9 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, nearest_approaches,
-    parameter_resolution_at, part_bound, same_parameter, smaller_exact, smallest_exact, sqrt, total_order_key,
+    compare_exact, compare_parameters, equal_exact, is_finite_range, is_tangent_within, larger_exact,
+    nearest_approaches, parameter_resolution_at, part_bound, same_parameter, smaller_exact, smallest_exact, sqrt,
+    total_order_key,
 };
 
 use crate::create;
@@ -98,6 +99,21 @@ const RUN_PLACES: usize = 4;
 /// where they do. Half of it leaves room between the two for the places that are not the middle of the run.
 const TOUCH_DEPTH_SHARE: f64 = 0.5;
 
+/// The share of the first order of the separation of two curves that the second order may be at the end of the probe
+/// for the curves to cross by their tangents alone ([`Pair::parts_by_first_order`]): a half, so that the second order
+/// bends a separation by at most 30° and the separations before and after the point keep their opposite directions.
+const SECOND_ORDER_SHARE: f64 = 0.5;
+
+/// The factor of the reach of the probe beyond which the angle between two curves decides their contact by the first
+/// order ([`Pair::parts_by_first_order`]). At the arc length h from the common point the separation is h · sin α, α the
+/// angle between the tangents, plus or minus Δκ · h² / 2, Δκ the difference of the curvature vectors. The probe ends at
+/// the separation P of [`CONTACT_PROBE_FACTOR`] tolerances by steps that grow by [`PROBE_GROWTH`], so at an arc length
+/// of at most [`PROBE_GROWTH`] · P / (sin α · (1 − γ)), where the second order is the share γ of the first. That is at
+/// most [`SECOND_ORDER_SHARE`] where sin² α ≥ Δκ · PROBE_GROWTH · P / (2 · γ · (1 − γ)), which is [`is_tangent_within`]
+/// (angle ≤ √(Δκ · T / 2)) beyond the reach T = PROBE_GROWTH · P / (γ · (1 − γ)): this factor, 4 for the share ½, times
+/// PROBE_GROWTH · P.
+const CROSSING_MARGIN: f64 = 1.0 / (SECOND_ORDER_SHARE * (1.0 - SECOND_ORDER_SHARE));
+
 /// What the probe of the contact at a common point finds ([`Pair::probe`]).
 ///
 /// Invariant: `side` is a unit vector and present exactly for a tangential contact. Established by [`Pair::probe`].
@@ -107,6 +123,16 @@ struct Probe {
     side: Option<Vec3>,
     /// Per side (before, after) the first step of the probe at which the curves lie beyond the tolerance.
     beyond: [Option<f64>; 2],
+}
+
+impl Probe {
+    /// A crossing: what the probe finds where the curves part to opposite sides, or one of them ends or never parts
+    /// within the model space.
+    const CROSSING: Probe = Probe {
+        contact: Contact::Transversal,
+        side: None,
+        beyond: [None, None],
+    };
 }
 
 /// What continues a curve beyond the ends of its data by its definition, as the caller of an intersection knows it
@@ -883,14 +909,52 @@ impl Pair<'_> {
         self.probe(t, s).contact
     }
 
-    /// The probe of [`Pair::classify`] at (t, s), with what a touch needs besides the contact: the side both
-    /// separations point to and, per side, the first step at which the curves lie beyond the tolerance.
-    fn probe(&self, t: f64, s: f64) -> Probe {
-        let crossing = Probe {
-            contact: Contact::Transversal,
-            side: None,
-            beyond: [None, None],
+    /// True if the curves cross at the common point (t, s) by their tangents alone: the angle between them lies beyond
+    /// what the difference of their curvature vectors leaves open at [`CROSSING_MARGIN`] · [`PROBE_GROWTH`] ·
+    /// [`CONTACT_PROBE_FACTOR`] tolerances ([`is_tangent_within`]), and the walk of [`Pair::probe`] would stay on the
+    /// definition of both curves: within the arc length it ends at ([`PROBE_GROWTH`] · P / (sin α · (1 − γ)), see
+    /// [`CROSSING_MARGIN`]) of the point on `a`, and the window of the foot on `b` ([`PROBE_WINDOW`] times that), neither
+    /// curve ends in the data or at half its repeat ([`local_range`]), where its continuation or its other side would
+    /// decide. Then the walk ends with separations to opposite sides, as the first order says. False where a tangent or
+    /// a curvature is not defined.
+    ///
+    /// # Cost
+    /// The derivatives of both curves to the second order at the point, and the domain of each over its window.
+    fn parts_by_first_order(&self, t: f64, s: f64) -> bool {
+        let (da, db) = (self.a.derivatives(t, 2), self.b.derivatives(s, 2));
+        let (Some(ta), Some(tb)) = (da.at(1).normalized(), db.at(1).normalized()) else {
+            return false;
         };
+        let (Some(ka), Some(kb)) = (da.curvature(), db.curvature()) else {
+            return false;
+        };
+        // The angle between the lines of the tangents, the same for the curves that run towards or against each other.
+        let sine = ta.cross(tb).length();
+        let angle = atan2(sine, ta.dot(tb).abs());
+        let probe = CONTACT_PROBE_FACTOR * self.tol;
+        if is_tangent_within(angle, (ka - kb).length(), CROSSING_MARGIN * PROBE_GROWTH * probe) {
+            return false;
+        }
+        let arc = PROBE_GROWTH * probe / (sine * (1.0 - SECOND_ORDER_SHARE));
+        let (speed_a, speed_b) = (da.at(1).length(), db.at(1).length());
+        let closed = |range: ProbeRange| !range.lo_open && !range.hi_open;
+        closed(local_range(self.a, t, arc / speed_a)) && closed(local_range(self.b, s, PROBE_WINDOW * arc / speed_b))
+    }
+
+    /// The probe of [`Pair::classify`] at (t, s), with what a touch needs besides the contact: the side both
+    /// separations point to and, per side, the first step at which the curves lie beyond the tolerance. Where the
+    /// curves part by their tangents alone ([`Pair::parts_by_first_order`]) it is a crossing, without the walk.
+    fn probe(&self, t: f64, s: f64) -> Probe {
+        if self.parts_by_first_order(t, s) {
+            Probe::CROSSING
+        } else {
+            self.walk(t, s)
+        }
+    }
+
+    /// The probe of [`Pair::probe`] by the walk itself, from the point (t, s) along both curves.
+    fn walk(&self, t: f64, s: f64) -> Probe {
+        let crossing = Probe::CROSSING;
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.a.derivative(t).length();
         let speed_b = self.b.derivative(s).length();
@@ -3868,7 +3932,14 @@ mod tests {
                 assert_eq!(x, general);
             }
         }
-        assert!(prepared.spans.get().is_some() && prepared.image.get().is_some());
+        assert!(
+            prepared.image.get().is_none(),
+            "clean crossings need no image of the curve in space"
+        );
+        let (segment, length) = (path(Vec2::new(10.3, -3.0), Vec2::new(10.3, 3.0)), 6.0);
+        let whole = intersect_prepared_general(&segment, (0.0, length), &prepared, TOL).expect("converges");
+        assert!(prepared.image.get().is_some(), "the general way builds it, once");
+        assert_eq!(whole.points.len(), 1, "{whole:?}");
         let line = PreparedPCurve::new(path(Vec2::ZERO, Vec2::new(1.0, 1.0)), 0.0, 2.0);
         let across = path(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0));
         let x = intersect_prepared(&across, (0.0, 2.0), &line, TOL).expect("converges");
@@ -4410,24 +4481,26 @@ mod tests {
 
     #[test]
     fn a_repeated_candidate_is_probed_once_and_one_beyond_the_resolution_again() {
-        // Two lines crossing at the origin at a tenth of a radian: the candidate (0, 0) twice gives one point and the
-        // cost of one probe; a second candidate three tolerances along, where the lines still meet within the
-        // tolerance but not at the first point, is probed as well, at the cost of its own probe.
+        // A line tangent to a circle at the origin, which they touch: the candidate (0, 0) twice gives one point and the
+        // cost of one probe; a second candidate three tolerances along, where they still meet within the tolerance but
+        // not at the first point, is probed as well, at the cost of its own probe. (Curves that cross at an angle are
+        // not probed: their tangents decide, see [`Pair::parts_by_first_order`].)
         let a = line(at(0.0, 0.0), dir(1.0, 0.0));
-        let b = line(at(0.0, 0.0), dir(cos(0.1), sin(0.1)));
+        let b = circle(0.0, 2.0, 2.0);
+        let touch = -FRAC_PI_2;
         let pair = Pair {
             a: &a,
             b: &b,
             t0: -1.0,
             t1: 1.0,
-            s0: -1.0,
-            s1: 1.0,
+            s0: touch - 1.0,
+            s1: touch + 1.0,
             tol: TOL,
             plane: None,
             beyond: [&nothing_beyond; 2],
         };
         let along = 3.0 * TOL;
-        let beside = (along, along * cos(0.1));
+        let beside = (along, touch + along / 2.0);
         let cost = |candidates: &[(f64, f64)]| {
             let (points, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
                 pair.candidate_points(candidates, &[])
@@ -4437,17 +4510,17 @@ mod tests {
                 record.expect("recorded").counters.get(Counter::Projections),
             )
         };
-        let (one, single) = cost(&[(0.0, 0.0)]);
+        let (one, single) = cost(&[(0.0, touch)]);
         let (other, alone) = cost(&[beside]);
         assert_eq!((one, other), (1, 1));
         assert!(single > 0, "a probe projects");
         assert_eq!(
-            cost(&[(0.0, 0.0), (0.0, 0.0)]),
+            cost(&[(0.0, touch), (0.0, touch)]),
             (1, single),
             "the repeated candidate is not probed again"
         );
         assert_eq!(
-            cost(&[(0.0, 0.0), beside]),
+            cost(&[(0.0, touch), beside]),
             (2, single + alone),
             "a candidate beyond the resolution is"
         );
@@ -4628,6 +4701,68 @@ mod tests {
         let cone = Surface::Cone(pm_geometry::Cone::new(frame, 1.0, std::f64::consts::FRAC_PI_6));
         let line = pm_geometry::PCurve::Line2(pm_geometry::Line2::new(Vec2::new(0.5, 3.0), Vec2::new(0.0, -1.0)));
         Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(cone, line)))
+    }
+
+    /// The pair of `a` and `b` over [0, 4] in the plane, with the tolerance of the tests.
+    fn pair<'c>(a: &'c Curve, b: &'c Curve) -> Pair<'c> {
+        Pair {
+            a,
+            b,
+            t0: 0.0,
+            t1: 4.0,
+            s0: 0.0,
+            s1: 4.0,
+            tol: TOL,
+            plane: None,
+            beyond: [&nothing_beyond; 2],
+        }
+    }
+
+    /// The control points of `bent_cubic` turned about the point of the curve at t by `angle` in the plane of `frame()`.
+    fn bent_cubic_turned(t: f64, angle: f64) -> (Curve, Curve) {
+        let a = bent_cubic(Vec3::ZERO);
+        let (centre, normal) = (a.eval(t), frame().z());
+        let turn = |p: Vec3| {
+            let d = p - centre;
+            centre + d * cos(angle) + normal.cross(d) * sin(angle) + normal * (normal.dot(d) * (1.0 - cos(angle)))
+        };
+        let turned = cubic_through(
+            [(0.0, 0.0), (1.0, 0.3), (2.0, 0.0), (3.0, -0.4), (4.0, 0.0)]
+                .iter()
+                .map(|&(x, y)| turn(at(x, y)))
+                .collect(),
+        );
+        (a, turned)
+    }
+
+    #[test]
+    fn where_the_tangents_part_beyond_the_curvatures_the_walk_of_the_probe_finds_a_crossing() {
+        let mut certified = 0;
+        for t in [0.7, 1.9, 2.5, 3.3] {
+            for angle in [3e-7, 1e-5, 1e-4, 1e-3, 1e-2, 0.1, 0.5, 1.5] {
+                let (a, b) = bent_cubic_turned(t, angle);
+                let pair = pair(&a, &b);
+                if pair.parts_by_first_order(t, t) {
+                    certified += 1;
+                    assert_eq!(pair.walk(t, t).contact, Contact::Transversal, "t {t}, angle {angle}");
+                }
+            }
+        }
+        // The angles from a thousandth on are far beyond what the curvatures of the curves leave open.
+        assert!(certified >= 4 * 5, "{certified} of 32 certified");
+    }
+
+    #[test]
+    fn curves_that_touch_or_part_within_their_curvatures_are_left_to_the_walk() {
+        // Two equal bends touching at their points: the angle zero.
+        let (a, b) = bent_cubic_turned(1.9, 0.0);
+        assert!(!pair(&a, &b).parts_by_first_order(1.9, 1.9));
+        // A circle and a line tangent to it: the curvature is that of the circle, the angle zero.
+        let (c, l) = (circle(0.0, 0.0, 2.0), line(at(2.0, 0.0), dir(0.0, 1.0)));
+        assert!(!pair(&c, &l).parts_by_first_order(0.0, 0.0));
+        // The same line across the circle at a right angle: certified.
+        let across = line(at(2.0, 0.0), dir(1.0, 0.0));
+        assert!(pair(&c, &across).parts_by_first_order(0.0, 0.0));
     }
 
     #[test]
