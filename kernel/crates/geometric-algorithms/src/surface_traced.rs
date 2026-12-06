@@ -242,11 +242,12 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
     Placement, Range, Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, atan2, clamp_exact, classify,
     compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_regular_within,
-    is_sliver, larger_exact, largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact,
-    solve_small, sqrt, total_order_key, touch_zone,
+    is_sliver, larger_exact, largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, solve_small,
+    sqrt, total_order_key, touch_zone,
 };
 
 pub(crate) mod implicit;
+mod radii;
 mod sections;
 mod tubes;
 
@@ -264,6 +265,7 @@ use crate::{
     IntersectionPoint, PointKind, SearchRegion, UncertainReason, UncertainRegion,
 };
 use implicit::merged;
+use radii::RadiusTree;
 
 /// The most pairs of pieces the search for start points lays out for a pair of surfaces: its budget of time. A pair
 /// costs about 8 µs (its two boxes, its cones and what decides it), so
@@ -497,17 +499,20 @@ const MODEL_GROWTH: f64 = 2.0;
 ///
 /// Invariant: `samples` holds at least two parameters of the curve, ascending, each with its radius ≥ 0; the range of
 /// the strip runs from the first to the last; `curve` is the curve prepared over that range; `points` holds the point
-/// of the curve at each sample, in their order; `reach` holds every point within the largest radius of the curve over
-/// the range. Established by [`Strip::new`], with the samples from [`Search::strip_along`].
+/// of the curve at each sample, in their order; `radii` the radius of each, in their order; `by_place` the radii by
+/// place; `reach` holds every point within the largest radius of the curve over the range. Established by
+/// [`Strip::new`], with the samples from [`Search::strip_along`].
 ///
 /// # Cost
-/// Per sample its parameter, its radius and its point: 40 bytes; a box; the prepared curve with what projections build
-/// of it.
+/// Per sample its parameter, its radius and its point: 48 bytes, and about 20 bytes of the tree of radii; a box; the
+/// prepared curve with what projections build of it.
 #[derive(Clone, Debug)]
 struct Strip {
     curve: Box<PreparedCurve>,
     samples: Vec<(f64, f64)>,
     points: Vec<Vec3>,
+    radii: Vec<f64>,
+    by_place: RadiusTree,
     reach: Box3,
 }
 
@@ -525,7 +530,8 @@ impl Strip {
             "a strip has at least two samples, got {}",
             samples.len()
         );
-        let points = samples.iter().map(|&(t, _)| curve.eval(t)).collect();
+        let points: Vec<Vec3> = samples.iter().map(|&(t, _)| curve.eval(t)).collect();
+        let radii: Vec<f64> = samples.iter().map(|&(_, r)| r).collect();
         let widest = largest_exact(
             samples.iter().map(|&(_, r)| r),
             0.0,
@@ -536,8 +542,10 @@ impl Strip {
         let reach = curve.bounding_box(t0, t1).expanded(widest + LINEAR_RESOLUTION);
         Strip {
             curve: Box::new(PreparedCurve::new(&curve, t0, t1)),
+            by_place: RadiusTree::new(&points, &radii),
             samples,
             points,
+            radii,
             reach,
         }
     }
@@ -574,31 +582,42 @@ impl Strip {
         let foot = self.curve.curve().eval(t);
         // The foot is a measured parameter: within the parameter resolution of a sample it lies at it, and the radii
         // on both sides of the sample bound it, the smaller of them the strip.
-        let radii = self
-            .samples
-            .windows(2)
-            .filter(|w| Range::new(w[0].0, w[1].0).holds(t) == Placement::Within)
-            .flat_map(|w| [w[0].1, w[1].1])
-            .chain(
-                self.samples
-                    .iter()
-                    .zip(&self.points)
-                    .filter(|&(_, point)| {
-                        compare_exact(
-                            point.dist(foot),
-                            half,
-                            "a distance against the reach of the box, which gathers the radii that bound the strip: \
-                             one at it is gathered, which can only narrow the strip",
-                        ) != Ordering::Greater
-                    })
-                    .map(|(&(_, r), _)| r),
-            );
-        let radius = smallest_exact(
-            radii,
-            f64::INFINITY,
-            "radii of a strip, the smallest of which bounds it; a tie changes nothing",
-        );
+        let at_foot = self.windows_at(t).fold(f64::INFINITY, |smallest, w| {
+            smaller_exact(
+                smaller_exact(
+                    smallest,
+                    self.radii[w],
+                    "radii of a strip, the smallest of which bounds it; a tie changes nothing",
+                ),
+                self.radii[w + 1],
+                "radii of a strip, the smallest of which bounds it; a tie changes nothing",
+            )
+        });
+        let radius = self
+            .by_place
+            .smallest_within((&self.points, &self.radii), foot, half, at_foot);
         within_bound(distance + half, radius)
+    }
+
+    /// The windows between two neighbouring samples, by the index of the first, that hold the parameter `t` within the
+    /// parameter resolution ([`Range::holds`]): one, or two where `t` lies at a sample.
+    ///
+    /// # Cost
+    /// A binary search over the samples.
+    fn windows_at(&self, t: f64) -> impl Iterator<Item = usize> + '_ {
+        let holds = move |w: usize| Range::new(self.samples[w].0, self.samples[w + 1].0).holds(t) == Placement::Within;
+        // The samples before t: the window that holds t, or the one whose end it is within the resolution of, is the
+        // last of them or one next to it.
+        let before = self.samples.partition_point(|&(s, _)| {
+            compare_exact(
+                s,
+                t,
+                "a sample of a strip against a foot, to find the windows about the foot",
+            ) != Ordering::Greater
+        });
+        let windows = self.samples.len() - 1;
+        let (first, last) = (before.saturating_sub(2), (before + 1).min(windows));
+        (first..last).filter(move |&w| holds(w))
     }
 }
 
