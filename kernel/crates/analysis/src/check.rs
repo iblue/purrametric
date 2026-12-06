@@ -13,8 +13,9 @@ use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, classify,
-    compare_exact, larger_exact, largest_exact, same_parameter, smaller_exact, total_order_key,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
+    classify, compare_exact, compare_with_tolerance, larger_exact, largest_exact, same_parameter, smaller_exact,
+    total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -659,12 +660,7 @@ fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
         errors.push(DeepCheckError::EdgeTooShort { edge: e, length });
     }
     let deviation = edge_deviation(edge);
-    let off = compare_exact(
-        deviation,
-        edge.tolerance(),
-        "a deviation against the stored tolerance, which is the rule checked: a deviation at it meets it",
-    ) == Ordering::Greater;
-    if off {
+    if exceeds_tolerance(deviation, edge.tolerance()) {
         errors.push(DeepCheckError::EdgeOffTolerance {
             edge: e,
             deviation,
@@ -673,16 +669,23 @@ fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
     }
 }
 
+/// True if a deviation measured now lies beyond the stored tolerance `tol` it is checked against: by more than
+/// [`MODEL_SPACING`], the spacing of `f64` numbers at the edge of the model space. A stored tolerance is itself a
+/// deviation, measured when the geometry was made, from points that no coordinate pins down more finely than that
+/// spacing; the same geometry measured again, from points computed by another route or at neighbouring places near
+/// the largest deviation, differs by that rounding and no more, and is no deviation beyond the tolerance.
+fn exceeds_tolerance(deviation: f64, tol: f64) -> bool {
+    match compare_with_tolerance(deviation, tol, MODEL_SPACING) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
 /// The distance of a vertex from the ends of the curves of its edges and lanes.
 fn check_vertex(world: &World, v: VertexId, errors: &mut Vec<DeepCheckError>) {
     let vertex = world.vertex(v);
     let deviation = vertex_deviation(vertex);
-    let off = compare_exact(
-        deviation,
-        vertex.tolerance(),
-        "a deviation against the stored tolerance, which is the rule checked: a deviation at it meets it",
-    ) == Ordering::Greater;
-    if off {
+    if exceeds_tolerance(deviation, vertex.tolerance()) {
         errors.push(DeepCheckError::VertexOffTolerance {
             vertex: v,
             deviation,
