@@ -406,7 +406,7 @@ pub fn remove_knot(
 /// [`KnotVector::new`] and [`KnotVector::with_parts_per_interval`].
 ///
 /// # Cost
-/// The knots on the heap, 8 bytes each, plus 64 bytes, and for a periodic vector the knots once more with `degree`
+/// The knots on the heap, 8 bytes each, plus 72 bytes, and for a periodic vector the knots once more with `degree`
 /// further ones at each end; shared between the curves of a fit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnotVector {

@@ -92,11 +92,11 @@ pub struct RegularRange {
 /// # Cost
 /// 24 bytes per control point, 8 per weight, both knot vectors, 64 bytes of transitions and the cache of the regular
 /// range: about 2.8 KB for a bicubic surface with 10 × 10 control points, 3.6 KB rational. Once a bound over a region
-/// is asked, 288 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`]), and per pair of
-/// knot intervals a bound has met its points in Bernstein form, 32 bytes per point (512 for bicubic); once a bound
-/// reaches into the extension, 16 bytes per knot along that side and per knot interval met the data of the side
-/// ([`KeptSide`], 440 bytes for bicubic): about 47 KB
-/// for that surface. Behind the `Arc` of [`Surface::Nurbs`].
+/// is asked, a table of 288 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`], 56 KB
+/// for that surface), and per pair of knot intervals a bound has met its points in Bernstein form, 32 bytes per point
+/// (512 for bicubic), and 56 bytes per span part where the spans divide it; once a bound reaches into the extension,
+/// per side a table of 168 bytes per knot along it, and per knot interval met the data of the side ([`KeptSide`], 320
+/// bytes for bicubic). Behind the `Arc` of [`Surface::Nurbs`].
 #[derive(Clone, Debug)]
 pub struct NurbsSurface {
     u_knots: Arc<KnotVector>,
@@ -194,7 +194,7 @@ impl KeptHigher {
 /// made of them. Established by [`NurbsSurface::kept_side`] and [`NurbsSurface::whole_higher_bounds`].
 ///
 /// # Cost
-/// 80 bytes per coefficient (q + 1 coefficients, 3q + 1 for a rational surface) and 120 bytes of the bounds.
+/// 160 bytes, and on the heap 80 bytes per coefficient: q + 1 coefficients, 3q + 1 for a rational surface.
 #[derive(Clone, Debug)]
 struct KeptSide {
     data: Box<[[Vec3; 3]]>,
