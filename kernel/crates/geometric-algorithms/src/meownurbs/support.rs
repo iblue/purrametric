@@ -15,7 +15,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Cholesky, SolveError, SymmetricEnvelope, Vec2, Vec3, Vector, acos, orient, sqrt};
+use pm_numerics::{Cholesky, SolveError, SymmetricEnvelope, Vec2, Vec3, acos, orient, sqrt};
 
 /// The highest degree of the fill plus one: the basis functions not zero at a point.
 pub(super) const MAX_ORDER: usize = 8;
@@ -273,8 +273,7 @@ impl Banded {
     /// Factored.
     pub(super) fn solve(&self, y: &mut [f64]) {
         let factor = self.factor.as_ref().expect("a factored system is solved");
-        let x = factor.solve(&Vector::from_values(y.to_vec()));
-        y.copy_from_slice(x.values());
+        factor.solve_in_place(y);
     }
 }
 

@@ -623,23 +623,38 @@ impl Cholesky {
     /// # Preconditions
     /// `b.len()` is the size of A.
     ///
+    /// # Cost
+    /// That of [`Cholesky::solve_in_place`]; one allocation.
+    pub fn solve(&self, b: &Vector) -> Vector {
+        let mut y = b.clone();
+        self.solve_in_place(y.values_mut());
+        y
+    }
+
+    /// Replaces the right side `y` of A·x = b by the solution x, by forward and back substitution, each within the
+    /// envelope.
+    ///
     /// The back substitution runs down column i of L only to its last row in the envelope (`last`), with the rows
     /// between that do not reach column i skipped: the same sums in the same order as over all rows below, because
     /// every term left out is a product with zero.
     ///
+    /// # Preconditions
+    /// `y.len()` is the size of A.
+    ///
     /// # Cost
     /// As many multiplications as the envelope has entries, and as many comparisons as the columns of L span rows;
-    /// for a banded matrix of half bandwidth b, O(n · b); one allocation.
-    pub fn solve(&self, b: &Vector) -> Vector {
+    /// for a banded matrix of half bandwidth b, O(n · b); no allocation.
+    pub fn solve_in_place(&self, y: &mut [f64]) {
         let n = self.first.len();
-        assert_eq!(b.len(), n, "the right-hand side has the size of the matrix");
-        let mut y = b.clone();
+        assert_eq!(y.len(), n, "the right-hand side has the size of the matrix");
         for i in 0..n {
+            let (first, start) = (self.first[i], self.start[i]);
+            let row = &self.values[start..start + i + 1 - first];
             let mut s = y[i];
-            for k in self.first[i]..i {
-                s -= self.at(i, k) * y[k];
+            for (&l, &known) in row[..i - first].iter().zip(&y[first..i]) {
+                s -= l * known;
             }
-            y[i] = s / self.at(i, i);
+            y[i] = s / row[i - first];
         }
         for i in (0..n).rev() {
             let mut s = y[i];
@@ -650,7 +665,6 @@ impl Cholesky {
             }
             y[i] = s / self.at(i, i);
         }
-        y
     }
 }
 
@@ -1263,6 +1277,27 @@ mod tests {
             for j in 0..=i {
                 assert_eq!(envelope.at(i, j), dense[(i, j)], "({i}, {j})");
             }
+        }
+    }
+
+    #[test]
+    fn the_solution_in_place_is_that_of_the_solution() {
+        let n = 12;
+        let (envelope, _) = wrapped_band(n);
+        let cholesky = envelope.cholesky().expect("positive definite");
+        let b = Vector::from_values((0..n).map(|i| 1.0 - (i * i) as f64 * 0.125).collect());
+        let mut y = b.values().to_vec();
+        cholesky.solve_in_place(&mut y);
+        assert_eq!(y.as_slice(), cholesky.solve(&b).values());
+        // A·x = b for the band that is the matrix: its product with the solution gives the right side back.
+        let (_, dense) = wrapped_band(n);
+        for i in 0..n {
+            let row: f64 = (0..n).map(|j| dense[(i, j)] * y[j]).sum();
+            assert!(
+                (row - b[i]).abs() <= SAME_ENTRY * b[i].abs().max(1.0),
+                "row {i}: {row} against {}",
+                b[i]
+            );
         }
     }
 
