@@ -1558,58 +1558,6 @@ impl Patch {
         out
     }
 
-    /// The two halves of the region of the patch, cut at the middle of the direction in which the control net reaches
-    /// farther ([`Patch::net_reach`]), u on a tie: the cut that shortens the patch most, whatever its shape. A patch
-    /// that is a ribbon (long in one direction and, as a sliver of the parameter plane, hardly wide in the other) is
-    /// cut across its length only, where a cut in both directions would make four pieces of which two lie on the
-    /// others.
-    ///
-    /// # Preconditions
-    /// The region of the patch is not empty.
-    ///
-    /// # Cost
-    /// O((degree_u + 1) · (degree_v + 1)), no allocation.
-    pub fn halves(&self) -> [Box2; 2] {
-        let along_u = compare_exact(
-            self.net_reach(true),
-            self.net_reach(false),
-            "the reaches of the net in both directions, the larger of which is halved; on a tie u",
-        ) != Ordering::Less;
-        let axis = if along_u { 0 } else { 1 };
-        let (low, high) = self.region.split(axis, self.region.center().component(axis));
-        [low, high]
-    }
-
-    /// How far the control net reaches along u (`along_u`) or v: the largest, over its lines in that direction, of the
-    /// length of the control polygon of the line, from the projected points. At least the extent of the patch along
-    /// the direction, and 0 for a net that is one point along it.
-    ///
-    /// # Cost
-    /// O((degree_u + 1) · (degree_v + 1)) lengths, no allocation.
-    fn net_reach(&self, along_u: bool) -> f64 {
-        let (lines, steps) = if along_u {
-            (self.degree_v + 1, self.degree_u)
-        } else {
-            (self.degree_u + 1, self.degree_v)
-        };
-        let at = |line: usize, step: usize| {
-            if along_u {
-                self.point(step, line)
-            } else {
-                self.point(line, step)
-            }
-        };
-        largest_exact(
-            (0..lines).map(|line| {
-                (0..steps)
-                    .map(|step| (at(line, step + 1) - at(line, step)).length())
-                    .sum()
-            }),
-            0.0,
-            "lengths of the control polygons of one net, the largest of which bounds its reach; a tie changes nothing",
-        )
-    }
-
     /// [`Patch::subdivided`] into `out`, whose places beyond those of this patch are left as they are: only the places
     /// in use are written, so that a search that cuts many patches reuses its buffers without copying their capacity.
     ///
