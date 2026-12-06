@@ -107,11 +107,10 @@ impl SpanBoxes {
 /// A curve over a range prepared for many projections onto it (the curve of an edge that many points are projected
 /// onto, the curve the separations of the general ways measure from): the bounds of its spans and their boxes, each
 /// computed when first needed and then kept, so that many projections onto it do not compute them again, and a
-/// projection that needs no box (in closed form, or continued from a foot where no span lies beside it,
-/// [`PreparedCurve::project_near`]) computes none.
+/// projection that needs no box (in closed form, or continued from a foot where no span lies beside it) computes none.
 ///
 /// Invariant: `bounds`, once built, holds the bounds of the spans over [t0, t1] ([`CurveEval::spans`]), and `spans`
-/// these spans with their boxes. Established by [`PreparedCurve::bounds`] and [`PreparedCurve::span_boxes`].
+/// these spans with their boxes. Established by `bounds` and `span_boxes`.
 ///
 /// # Cost
 /// The curve (cheap to clone) and nothing until a projection asks; then the bounds, the boxes of the spans (56 bytes
@@ -142,12 +141,32 @@ pub struct PreparedCurve {
 impl PreparedCurve {
     /// `curve` over [t0, t1], prepared.
     ///
+    /// # Parameters
+    /// - `curve`: the curve, cloned (cheap).
+    /// - `t0`: the start of the range onto which points are projected.
+    /// - `t1`: its end.
+    ///
+    /// # Returns
+    /// The prepared curve, with nothing computed yet.
+    ///
     /// # Preconditions
     /// t0 <= t1; the range is finite for a curve without a closed form, and lies in its domain
     /// ([`CurveEval::domain`]), which is checked when the boxes of the spans are computed.
     ///
     /// # Cost
     /// O(1), the curve cloned.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::PreparedCurve;
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let x_axis = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let prepared = PreparedCurve::new(&x_axis, 0.0, 2.0);
+    /// // Beyond the end of the range the end is the foot.
+    /// assert_eq!(prepared.project(Vec3::new(3.0, 4.0, 0.0)).0, 2.0);
+    /// ```
     pub fn new(curve: &Curve, t0: f64, t1: f64) -> PreparedCurve {
         assert!(
             compare_exact(t0, t1, "the ends of a range as given, a precondition") != Ordering::Greater,
@@ -198,11 +217,30 @@ impl PreparedCurve {
     }
 
     /// The projection of `point` onto the curve over its range, that of [`crate::GeometricAlgorithmsCurve::project`]:
-    /// (t, distance), in closed form where there is one.
+    /// in closed form where there is one.
+    ///
+    /// # Parameters
+    /// - `point`: the point to project, in model units.
+    ///
+    /// # Returns
+    /// The parameter of the nearest point of the curve over the range, and its distance from `point`.
     ///
     /// # Cost
     /// Closed form: O(1). Otherwise the boxes of the spans on the first ask, then Newton on the spans whose box comes
     /// within the best distance.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::PreparedCurve;
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let prepared = PreparedCurve::new(&Curve::Circle(Circle::new(frame, 2.0)), 0.0, std::f64::consts::TAU);
+    /// // A point at the distance 5 from the centre lies 3 from the circle of radius 2.
+    /// let (_, distance) = prepared.project(Vec3::new(0.0, 5.0, 0.0));
+    /// assert!((distance - 3.0).abs() < 1e-12);
+    /// ```
     pub fn project(&self, point: Vec3) -> (f64, f64) {
         Trace::count(Counter::Projections, 1);
         match &self.curve {
@@ -357,9 +395,9 @@ impl PreparedCurve {
     /// few spans near the point, not on all.
     ///
     /// # Cost
-    /// The boxes of the spans, on the first ask ([`PreparedCurve::span_boxes`]); [`DISTANCE_SAMPLES`] + 1 evaluations (with the
-    /// first derivative at the ends) and Newton from the local minima among them, usually one, on every span whose box
-    /// comes within the best distance; one allocation for the order of the spans.
+    /// The boxes of the spans, on the first ask ([`PreparedCurve::span_boxes`]); [`DISTANCE_SAMPLES`] + 1 evaluations
+    /// (with the first derivative at the ends) and Newton from the local minima among them, usually one, on every span
+    /// whose box comes within the best distance; one allocation for the order of the spans.
     fn project_general(&self, point: Vec3) -> (f64, f64) {
         let curve = &self.curve;
         let spans = self.span_boxes();
@@ -425,9 +463,9 @@ impl PreparedCurve {
 
     /// The projection of `point` continued from `near`, a parameter whose point lies near the foot (the foot of a
     /// nearby point, on a walk along another curve): (t, distance) as the general projection finds it
-    /// ([`PreparedCurve::project_general`]), with the foot of Newton from `near` in place of the start values of the span that
-    /// holds it. Empty where Newton does not converge to a minimum, and the caller takes [`PreparedCurve::project`]. A curve
-    /// with a closed form is projected in closed form.
+    /// ([`PreparedCurve::project_general`]), with the foot of Newton from `near` in place of the start values of the
+    /// span that holds it. Empty where Newton does not converge to a minimum, and the caller takes
+    /// [`PreparedCurve::project`]. A curve with a closed form is projected in closed form.
     ///
     /// Newton from `near` ends at a minimum of the distance δ (the second derivative of ½·d² is positive there), or the
     /// start is an end of the range from which the distance grows into it, at t* in span k. The nearest point of the
@@ -444,9 +482,10 @@ impl PreparedCurve {
     /// # Cost
     /// Newton from `near`, a few evaluations with two derivatives from a start near the foot; one evaluation with two
     /// derivatives at the foot and at most two at the ends of the range; the bounds of the spans on the first ask. Only
-    /// where a span lies beside those of the foot: their boxes on the first ask ([`PreparedCurve::span_boxes`]), a distance
-    /// test against each, and [`visit_span`] for every one whose box comes within the distance. No allocation once these
-    /// are kept, where the general projection sorts the spans by their boxes and visits the span of the foot as well.
+    /// where a span lies beside those of the foot: their boxes on the first ask ([`PreparedCurve::span_boxes`]), a
+    /// distance test against each, and [`visit_span`] for every one whose box comes within the distance. No allocation
+    /// once these are kept, where the general projection sorts the spans by their boxes and visits the span of the foot
+    /// as well.
     pub(crate) fn project_near(&self, point: Vec3, near: f64) -> Option<(f64, f64)> {
         assert!(
             near.is_finite(),
@@ -535,9 +574,9 @@ impl PreparedCurve {
 }
 
 /// The candidates of span `i` of `spans` on `curve` for the projection of `point`, each taken for `best` where it lies
-/// nearer, on equal distances where its parameter is smaller (see [`PreparedCurve::project_general`]): the distance at the start
-/// values of the span and its end; Newton from every one of them where that distance is a local minimum among them,
-/// from an end only where the distance falls into the span; the start values themselves.
+/// nearer, on equal distances where its parameter is smaller (see [`PreparedCurve::project_general`]): the distance at
+/// the start values of the span and its end; Newton from every one of them where that distance is a local minimum among
+/// them, from an end only where the distance falls into the span; the start values themselves.
 ///
 /// # Cost
 /// [`DISTANCE_SAMPLES`] + 1 evaluations (with the first derivative at the ends), Newton from each local minimum among
@@ -1309,9 +1348,9 @@ mod tests {
         ))
     }
 
-    /// The general projection as the documentation gives it, the general case of [`PreparedCurve::project_general`]: Newton
-    /// from every start value of every span, the ends of the spans included, and every start value a candidate; the
-    /// smallest distance wins, on equal distances the smallest parameter.
+    /// The general projection as the documentation gives it, the general case of [`PreparedCurve::project_general`]:
+    /// Newton from every start value of every span, the ends of the spans included, and every start value a candidate;
+    /// the smallest distance wins, on equal distances the smallest parameter.
     fn project_from_every_start(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
         let mut best = nearer_end(curve, point, t0, t1);
         let mut consider = |t: f64| {

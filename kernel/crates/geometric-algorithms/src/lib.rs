@@ -1836,6 +1836,15 @@ pub trait GeometricAlgorithmsPCurve {
     /// prepared for ([`PreparedPCurve`]), for the many intersections with one curve: the result is the same, and what
     /// `other` keeps (the boxes of its spans, its image in the plane z = 0) is built once for all of them.
     ///
+    /// # Parameters
+    /// - `other`: the second curve, prepared over its range.
+    /// - `t0`: the start of the range of this curve.
+    /// - `t1`: its end.
+    /// - `tol`: the distance within which the curves count as meeting, in the parameter plane.
+    ///
+    /// # Returns
+    /// What [`GeometricAlgorithmsPCurve::intersect_pcurve`] returns: the positions are (u, v, 0).
+    ///
     /// # Preconditions
     /// As for [`GeometricAlgorithmsPCurve::intersect_pcurve`].
     ///
@@ -1844,6 +1853,20 @@ pub trait GeometricAlgorithmsPCurve {
     ///
     /// # Cost
     /// That of [`GeometricAlgorithmsPCurve::intersect_pcurve`] without what `other` has kept.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{GeometricAlgorithmsPCurve, PreparedPCurve};
+    /// use pm_geometry::{Line2, PCurve};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec2};
+    ///
+    /// let across = PCurve::Line2(Line2::new(Vec2::new(1.0, -1.0), Vec2::new(0.0, 1.0)));
+    /// let u_axis = PreparedPCurve::new(PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))), 0.0, 2.0);
+    /// // The line u = 1 meets the u axis once, 1 along each of them.
+    /// let x = across.intersect_prepared(&u_axis, 0.0, 2.0, LINEAR_RESOLUTION).expect("converges");
+    /// assert_eq!(x.points.len(), 1);
+    /// assert!((x.points[0].t - 1.0).abs() < 1e-9 && (x.points[0].s - 1.0).abs() < 1e-9);
+    /// ```
     fn intersect_prepared(
         &self,
         other: &PreparedPCurve,

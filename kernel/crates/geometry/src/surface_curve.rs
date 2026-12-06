@@ -50,13 +50,13 @@ use crate::surface::Surface;
 ///
 /// Invariant: the curve in the parameter plane lies in the domain of the surface over one interval of its parameter,
 /// the domain of the curve ([`CurveEval::domain`]), and wherever it is evaluated (unrolled on a periodic surface).
-/// Established by the creator, who passes it to [`SurfaceCurve::new`]. `spans` holds per span of
-/// the curve in the parameter plane, keyed by its bounds, its division, the boxes of its parts and those of the pieces
-/// of a part as the definition gives them. Established by [`SurfaceCurve::natural`]. `bounds` holds per range, keyed by
-/// its ends as given, what [`SurfaceCurve::composed_bounds_to_fourth`] gives over it. Established by
+/// Established by the creator, who passes it to [`SurfaceCurve::new`]. `spans` holds per span of the curve in the
+/// parameter plane, keyed by its bounds, its division, the boxes of its parts and those of the pieces of a part as the
+/// definition gives them. Established by [`SurfaceCurve::natural`]. `bounds` holds per range, keyed by its ends as
+/// given, what [`SurfaceCurve::composed_bounds_to_fourth`] gives over it. Established by
 /// [`CurveEval::derivative_bounds_to_fourth`]. `boxes` holds per range, keyed alike, what [`SurfaceCurve::box_over`]
-/// gives over it. Established by [`CurveEval::bounding_box`]. `unbounded` holds, once asked, what [`SurfaceCurve::domain_over`] gives
-/// over the whole parameter line. Established by [`CurveEval::domain`].
+/// gives over it. Established by [`CurveEval::bounding_box`]. `unbounded` holds, once asked, what
+/// [`SurfaceCurve::domain_over`] gives over the whole parameter line. Established by [`CurveEval::domain`].
 ///
 /// # Cost
 /// The surface and the curve in the parameter plane, both cheap to clone. Per span asked for an entry of about 100

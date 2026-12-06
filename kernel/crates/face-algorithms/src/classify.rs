@@ -456,9 +456,9 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
     Some(())
 }
 
-/// The meetings of the line `segment` over [0, `length`] with the curve `other` over its range, ascending: no meeting if
-/// the box of the curve misses `reach` (the box of the segment grown by `tol`); empty if the segment runs along
-/// the curve within `tol` in the parameter plane or the intersection fails.
+/// The meetings of the line `segment` over [0, `length`] with the curve `other` over its range, ascending: no meeting
+/// if the box of the curve misses `reach` (the box of the segment grown by `tol`); empty if the segment runs along the
+/// curve within `tol` in the parameter plane or the intersection fails.
 fn segment_meets(
     segment: &PCurve,
     reach: Box2,

@@ -263,8 +263,7 @@ pub(crate) fn self_crossings(
 /// which it is intersected, each built when first needed and then kept.
 ///
 /// Invariant: `spans`, once built, holds what [`PCurveEval::span_boxes`] gives for `curve` over `range`, and `image`
-/// the curve carried onto the plane z = 0, where (u, v) are (x, y). Established by [`PreparedPCurve::spans`] and
-/// [`PreparedPCurve::image`].
+/// the curve carried onto the plane z = 0, where (u, v) are (x, y). Established by `spans` and `image`.
 ///
 /// # Cost
 /// The curve (cheap to clone) and nothing until it is intersected; then 40 bytes per span for the bounds and boxes and
@@ -280,11 +279,30 @@ pub struct PreparedPCurve {
 impl PreparedPCurve {
     /// `curve` over [t0, t1], prepared.
     ///
+    /// # Parameters
+    /// - `curve`: the curve in the parameter plane.
+    /// - `t0`: the start of the range over which it is intersected.
+    /// - `t1`: its end.
+    ///
+    /// # Returns
+    /// The prepared curve, with nothing computed yet.
+    ///
     /// # Preconditions
     /// Those of [`crate::GeometricAlgorithmsPCurve::intersect_pcurve`] for one of its curves and its range.
     ///
     /// # Cost
     /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::PreparedPCurve;
+    /// use pm_geometry::{Line2, PCurve};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let u_axis = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    /// let prepared = PreparedPCurve::new(u_axis.clone(), 0.0, 2.0);
+    /// assert_eq!((prepared.curve(), prepared.range()), (&u_axis, (0.0, 2.0)));
+    /// ```
     pub fn new(curve: PCurve, t0: f64, t1: f64) -> PreparedPCurve {
         PreparedPCurve {
             curve,
@@ -834,8 +852,8 @@ impl Pair<'_> {
     /// crossing; also crossing if one side never separates within the model space. Each probe of a is projected onto b
     /// within a window around s (see [`PROBE_WINDOW`]), continued from the foot of the probe before it moved on as the
     /// step grows ([`PROBE_GROWTH`]: to first order the foot moves from s as the probe from t), by
-    /// [`PreparedCurve::project_near`]; by the general projection where Newton from there does not converge. The foot is the
-    /// nearest point of b in the window, not only a local one.
+    /// [`PreparedCurve::project_near`]; by the general projection where Newton from there does not converge. The foot
+    /// is the nearest point of b in the window, not only a local one.
     ///
     /// The whole extension of a curve whose data end ([`DomainLimit::EndOfData`]) is that of the object the data
     /// describe: beyond that end either curve is followed along what its definition has there ([`Followed`]), where
