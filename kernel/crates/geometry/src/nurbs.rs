@@ -297,7 +297,8 @@ struct Extractions<P>(Cache<Box<[Cache<Kept<P>>]>>);
 /// The boxes of a curve over the ranges asked, kept: the box of an edge or of a lane is asked again and again for the
 /// same range (at every question about it, over every knot interval of it), and the hulls of the pieces it takes the
 /// union of cost the points of every interval. The store is kept with the curve, shared by its clones, and is no part
-/// of its value (== and the hash ignore it); a curve in space keeps its boxes in `space`, one in a plane in `plane`.
+/// of its value (== and the hash ignore it); a curve in space keeps its boxes in `space`, one in a plane in `plane`,
+/// and the spans of a range with the box of each in `space_spans` and `plane_spans`.
 ///
 /// Invariant: a box kept is the box of its curve over the range it is kept for, which depends on the knots, the points,
 /// the weights, the winding and the ends of the curve. Established by [`Nurbs::bounding_box`]; every construction that
@@ -310,6 +311,17 @@ struct Extractions<P>(Cache<Box<[Cache<Kept<P>>]>>);
 struct Boxes {
     space: KeyedCache<(i64, i64), Box3>,
     plane: KeyedCache<(i64, i64), Box2>,
+    space_spans: KeyedCache<(i64, i64), Arc<SpanList<Box3>>>,
+    plane_spans: KeyedCache<(i64, i64), Arc<SpanList<Box2>>>,
+}
+
+/// The spans of a range and the box of each, kept by [`Boxes`].
+///
+/// Invariant: `boxes` holds one box less than `bounds`, box i that of the span between bounds i and i + 1.
+/// Established by [`CurveEval::span_boxes`] and [`PCurveEval::span_boxes`] of the curve.
+struct SpanList<B> {
+    bounds: Vec<f64>,
+    boxes: Vec<B>,
 }
 
 /// An interval kept by [`Extractions`]: its Bernstein points, and its weights where the curve is rational.
@@ -1971,6 +1983,26 @@ impl CurveEval for NurbsCurve {
             })
     }
 
+    /// The spans of the range ([`Nurbs::spans`]) and the box of each, as the default gives them, kept per range
+    /// ([`Boxes`]).
+    ///
+    /// # Cost
+    /// For a range asked before a lookup and a copy; otherwise the spans and a box each.
+    fn span_boxes(&self, t0: f64, t1: f64) -> (Vec<f64>, Vec<Box3>) {
+        let kept = self
+            .boxes
+            .space_spans
+            .get_or_build((total_order_key(t0), total_order_key(t1)), || {
+                let spans = Nurbs::spans(self, t0, t1);
+                let boxes = spans
+                    .windows(2)
+                    .map(|w| CurveEval::bounding_box(self, w[0], w[1]))
+                    .collect();
+                Arc::new(SpanList { bounds: spans, boxes })
+            });
+        (kept.bounds.clone(), kept.boxes.clone())
+    }
+
     /// The hulls of the pieces along d, grown like the bounding box by the linear resolution times |d|; unbounded
     /// where a ray reaches to infinity.
     fn extent_along(&self, t0: f64, t1: f64, d: Vec3) -> (f64, f64) {
@@ -2112,6 +2144,26 @@ impl PCurveEval for NurbsCurve2 {
                     Reach::Unbounded => Box2::unbounded(),
                 }
             })
+    }
+
+    /// The spans of the range ([`Nurbs::spans`]) and the box of each, as the default gives them, kept per range
+    /// ([`Boxes`]).
+    ///
+    /// # Cost
+    /// For a range asked before a lookup and a copy; otherwise the spans and a box each.
+    fn span_boxes(&self, t0: f64, t1: f64) -> (Vec<f64>, Vec<Box2>) {
+        let kept = self
+            .boxes
+            .plane_spans
+            .get_or_build((total_order_key(t0), total_order_key(t1)), || {
+                let spans = Nurbs::spans(self, t0, t1);
+                let boxes = spans
+                    .windows(2)
+                    .map(|w| PCurveEval::bounding_box(self, w[0], w[1]))
+                    .collect();
+                Arc::new(SpanList { bounds: spans, boxes })
+            });
+        (kept.bounds.clone(), kept.boxes.clone())
     }
 
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
@@ -2298,6 +2350,13 @@ mod tests {
             (m.min.x - b.min.x - 10.0).abs() < 1e-12 && (m.max.x - b.max.x - 10.0).abs() < 1e-12,
             "{b:?} {m:?}"
         );
+        // The spans of a range and the box of each, kept as well: the box of a span is the box over it.
+        let (spans, boxes) = c.span_boxes(0.3, 3.7);
+        assert_eq!((spans.len(), boxes.len()), (boxes.len() + 1, spans.len() - 1));
+        for (w, b) in spans.windows(2).zip(&boxes) {
+            assert_eq!(*b, c.bounding_box(w[0], w[1]));
+        }
+        assert_eq!(c.span_boxes(0.3, 3.7), (spans, boxes));
         // The ends are part of what a box depends on: the curve bounded after it was asked is not served the box of its
         // continuation beyond the knots.
         let continued = c.bounding_box(3.0, 5.0);
@@ -2312,6 +2371,9 @@ mod tests {
             NurbsCurve2::bezier(vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0), Vec2::new(3.0, 0.0)]).expect("ok");
         let (once, again) = (flat.bounding_box(0.0, 0.5), flat.bounding_box(0.0, 0.5));
         assert_eq!(once, again);
+        let (spans, boxes) = PCurveEval::span_boxes(&flat, 0.0, 1.0);
+        assert_eq!(boxes, [PCurveEval::bounding_box(&flat, spans[0], spans[1])]);
+        assert_eq!(PCurveEval::span_boxes(&flat, 0.0, 1.0), (spans, boxes));
         assert_ne!(flat.bounding_box(0.0, 1.0), once);
     }
 

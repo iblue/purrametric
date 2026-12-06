@@ -55,7 +55,9 @@ use crate::surface::Surface;
 /// definition gives them. Established by [`SurfaceCurve::natural`]. `bounds` holds per range, keyed by its ends as
 /// given, what [`SurfaceCurve::composed_bounds_to_fourth`] gives over it. Established by
 /// [`CurveEval::derivative_bounds_to_fourth`]. `boxes` holds per range, keyed alike, what [`SurfaceCurve::box_over`]
-/// gives over it. Established by [`CurveEval::bounding_box`]. `unbounded` holds, once asked, what
+/// gives over it. Established by [`CurveEval::bounding_box`]. `span_lists` and `span_box_lists` hold per range, keyed alike, its spans and their boxes
+/// as [`SurfaceCurve::pieces`] and [`SurfaceCurve::boxes_of`] give them. Established by [`CurveEval::spans`] and
+/// [`CurveEval::span_boxes`]. `unbounded` holds, once asked, what
 /// [`SurfaceCurve::domain_over`] gives over the whole parameter line. Established by [`CurveEval::domain`].
 ///
 /// # Cost
@@ -75,6 +77,10 @@ pub struct SurfaceCurve {
     bounds: KeyedCache<(i64, i64), Option<[UpperBound; 4]>>,
     /// The boxes per range asked for.
     boxes: KeyedCache<(i64, i64), Box3>,
+    /// The spans per range asked for ([`CurveEval::spans`]).
+    span_lists: KeyedCache<(i64, i64), Arc<[f64]>>,
+    /// The boxes of the spans per range asked for ([`CurveEval::span_boxes`]).
+    span_box_lists: KeyedCache<(i64, i64), Arc<[Box3]>>,
     /// The range beyond which the curve is not evaluated ([`CurveEval::held_range`]), found on first use; empty where
     /// none is proven.
     held: Cache<Option<Range>>,
@@ -203,6 +209,8 @@ impl SurfaceCurve {
             spans: KeyedCache::new(),
             bounds: KeyedCache::new(),
             boxes: KeyedCache::new(),
+            span_lists: KeyedCache::new(),
+            span_box_lists: KeyedCache::new(),
             held: Cache::new(),
             unbounded: Cache::new(),
         }
@@ -1175,12 +1183,20 @@ impl CurveEval for SurfaceCurve {
     /// spans of the surface (the larger number of u and v), so that a curve that crosses many spans of a surface does
     /// not lie in one span: the natural spans (see [`SurfaceCurve`]), cut by the range at its ends. A span cut by the
     /// range is divided as the whole span is, as [`CurveEval::span_at`] divides it.
+    ///
+    /// # Cost
+    /// For a range asked before a lookup and a copy of its spans; otherwise [`SurfaceCurve::pieces`].
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
-        let pieces = self.pieces(t0, t1);
-        let mut spans = Vec::with_capacity(pieces.len() + 1);
-        spans.push(t0);
-        spans.extend(pieces.iter().map(|p| p.hi));
-        spans
+        let key = (total_order_key(t0), total_order_key(t1));
+        self.span_lists
+            .get_or_build(key, || {
+                let pieces = self.pieces(t0, t1);
+                let mut spans = Vec::with_capacity(pieces.len() + 1);
+                spans.push(t0);
+                spans.extend(pieces.iter().map(|p| p.hi));
+                spans.into()
+            })
+            .to_vec()
     }
 
     /// The part of the span of the curve in the parameter plane that holds t, as [`CurveEval::spans`] divides it; a
@@ -1202,11 +1218,12 @@ impl CurveEval for SurfaceCurve {
     /// first ask for a span of the curve in the parameter plane the boxes of its parts, and on the first cut of a part
     /// those of its pieces.
     fn span_boxes(&self, t0: f64, t1: f64) -> (Vec<f64>, Vec<Box3>) {
-        let pieces = self.pieces(t0, t1);
-        let mut spans = Vec::with_capacity(pieces.len() + 1);
-        spans.push(t0);
-        spans.extend(pieces.iter().map(|p| p.hi));
-        (spans, self.boxes_of(&pieces, CutEnds::Pieces))
+        let key = (total_order_key(t0), total_order_key(t1));
+        let boxes = self.span_box_lists.get_or_build(key, || {
+            let pieces = self.pieces(t0, t1);
+            self.boxes_of(&pieces, CutEnds::Pieces).into()
+        });
+        (self.spans(t0, t1), boxes.to_vec())
     }
 
     /// In closed form where the curve has one ([`SurfaceCurve::closed_length`]); otherwise by quadrature.
