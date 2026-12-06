@@ -10250,13 +10250,13 @@ mod tests {
     #[test]
     fn the_ball_about_a_crossing_reaches_beyond_its_zone_and_there_is_no_zone_about_a_touch_along_a_curve() {
         let (a, b, region) = rounds_at_a_kink(15f64.to_radians());
-        let search = Search::new(&a, &b, &region, &Hints::default(), TOL).expect("the ranges overlap");
         let hints = Hints {
             through: vec![Vec3::new(0.0, 0.0, 1e-3)],
             known: Vec::new(),
             touching: Vec::new(),
             ..Hints::default()
         };
+        let search = Search::new(&a, &b, &region, &hints, TOL).expect("the ranges overlap");
         let zones = search.point_zones(&hints);
         assert_eq!(zones.len(), 1);
         let (point, KnownTouch::Ball(ball)) = zones[0].clone() else {
@@ -10281,7 +10281,7 @@ mod tests {
             uv_b: region.uv_a,
             space: region.space,
         };
-        let search = Search::new(&plane, &a, &region, &Hints::default(), TOL).expect("the ranges overlap");
+        let search = Search::new(&plane, &a, &region, &hints, TOL).expect("the ranges overlap");
         assert!(search.point_zones(&hints).is_empty());
         // Nor a capsule where the caller gives the point as touching: the circle bends away from the null direction,
         // but the valley across it is the circle, along which the surfaces never part.
