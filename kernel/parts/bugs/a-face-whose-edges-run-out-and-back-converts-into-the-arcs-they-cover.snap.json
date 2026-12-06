@@ -175,13 +175,19 @@
     {
       "feature": "Sketch 14",
       "counters": {
-        "CurveEvaluations": 12911,
+        "BandParts": 42,
+        "Classifications": 4,
+        "CurveEvaluations": 12161,
+        "CurveSurfaceIntersections": 3,
         "Fits": 2,
-        "NewtonSolves": 2524,
-        "NewtonSteps": 148,
-        "Projections": 3061,
+        "IsolationParts": 598,
+        "NewtonSolves": 2312,
+        "NewtonSteps": 150,
+        "Projections": 2842,
         "QuadratureIntervals": 1574,
-        "RootSteps": 1519
+        "RootSteps": 1537,
+        "SurfaceEvaluations": 8,
+        "SurfaceIntersections": 1
       }
     }
   ]

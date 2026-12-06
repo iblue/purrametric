@@ -10691,9 +10691,11 @@ fn a_spline_end_held_on_a_converted_edge_seen_edge_on_follows_the_pointer_along_
 }
 
 #[test]
-fn a_face_whose_edges_run_out_and_back_converts_into_the_arcs_they_cover() {
+fn a_face_whose_edges_run_out_and_back_converts_into_the_arcs_they_cover_and_its_cut() {
     // Sketch 14 of the part converts the Face of a tube whose edges seen along z run out and back: two of them along a
-    // line, the one between two tubes that meet at a shallow angle along an arc.
+    // line, the one between two tubes that meet at a shallow angle along an arc; and the plane of the sketch cuts the
+    // tube in the circles of its middle, the outside and the inside of the ring, which the Face gives besides its
+    // edges.
     let content = include_str!(
         "../../../parts/bugs/a-face-whose-edges-run-out-and-back-converts-into-the-arcs-they-cover.part.json"
     );
@@ -10708,12 +10710,18 @@ fn a_face_whose_edges_run_out_and_back_converts_into_the_arcs_they_cover() {
     let position = |name: NameId| view.points.iter().find(|p| p.name == name).expect("a point").position;
     let mut lines = 0;
     let mut arcs = Vec::new();
+    let mut cut = Vec::new();
     for e in view.entities.iter().filter(|e| e.derivation.is_some()) {
         match &e.geometry {
             EntitySpec::Line { .. } => lines += 1,
             EntitySpec::FixedCurve {
                 ends: Some([start, end]),
             } => arcs.push((position(*start), position(*end))),
+            EntitySpec::Arc { center, start, .. } => {
+                assert!(ui.text(e.name).contains("Section("), "{}", ui.text(e.name));
+                let (c, s) = (position(*center), position(*start));
+                cut.push((pm_numerics::Vec3::from(c).dist(pm_numerics::Vec3::from(s)), c));
+            }
             other => panic!("not an entity of this image: {other:?}"),
         }
     }
@@ -10729,5 +10737,19 @@ fn a_face_whose_edges_run_out_and_back_converts_into_the_arcs_they_cover() {
     assert!(
         (fold[0] + 33.903_693).abs() < 1e-3 && (fold[1] - 37.692_939).abs() < 1e-3,
         "{fold:?}"
+    );
+    // The cut: the circles of the torus (major radius 31.6117, minor 3.8697) in its middle plane, about its centre.
+    let (major, minor) = (31.611_677_202_086_884, 3.869_676_971_673_516);
+    cut.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let [(inner, center), (outer, _)] = cut[..] else {
+        panic!("two circles: {cut:?}")
+    };
+    assert!(
+        (inner - (major - minor)).abs() < 1e-4 && (outer - (major + minor)).abs() < 1e-4,
+        "{inner} {outer}"
+    );
+    assert!(
+        (center[0] + 19.550_081).abs() < 1e-4 && (center[1] - 13.952_838).abs() < 1e-4,
+        "{center:?}"
     );
 }

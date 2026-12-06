@@ -62,29 +62,30 @@ An edge that is a curve on a surface (an intersection curve of two surfaces that
 
 ### The cut of a face with the plane
 
-**Status:** proposed, not signed off.
+**Status:** signed off (2026-12-06), built.
 
 #### Goal
 
-A face that the plane of the sketch passes through, e.g. the side of a tube cut by the middle plane of the tube, shows its outline in the sketch where it meets the plane. Convert of a face gives the projections of its edges only (above); for the tube they are its ends and its seams, not the outline the user sees in the plane.
+A face that the plane of the sketch passes through, e.g. the side of a tube cut by the middle plane of the tube, shows its outline in the sketch where it meets the plane. Convert of a face gave the projections of its edges only; for the tube they are its ends and its seams, not the outline the user sees in the plane.
 
 #### Principle
 
-**A face stands for its edges and for its cut with the plane of the sketch.** The cut of a face is the set of points of the face that lie in the plane. Convert takes both: the projection of every edge as above, and the curves of the cut, each as the entity of its curve, only within the face (the cut ends where the loops of the face end). The curves of the cut are what a derivation of the sketch yields, with keys of their own (`Cut`, ranked along the face), so that the sketch follows the model as it does for every derivation.
+**A face stands for its edges and for its cut with the plane of the sketch.** The cut of a face is the set of points of the face that lie in the plane. Convert (and Offset, which moves what Convert yields) takes both in a sketch in a plane: the projection of every edge as above, and the curves of the cut, each as the entity of its curve, only within the face (the cut ends where the loops of the face end). The curves of the cut are what the derivation yields, keyed `Section` by the face, ranked by their place where a face has several, their end points keyed `Start` and `End` the same way, so that the sketch follows the model as it does for every derivation. A 3D sketch (Convert is the identity there) and a Surface Sketch (a face stands for its edges laid flat) have no plane to cut.
 
 | Face | Plane | Cut |
 |---|---|---|
-| plane | parallel to it or lying in it | none (a face lying in the plane is its edges) |
+| plane | parallel to it, or lying in it | none (a face lying in the plane is its edges) |
 | plane | crossing | the segment of the line of the crossing that lies in the face |
-| cylinder, cone, sphere, torus | any position | the curves of the intersection of the surface and the plane within the face: lines, circles and ellipses where the section is one, else fixed curves of their fit, as for an edge |
+| cylinder, cone, sphere, torus | any position | the curves of the intersection of the surface and the plane within the face: lines, circles, arcs and ellipses where the section is one, else fixed curves of their fit, as for an edge |
 | other surface | any position | fixed curves of the fit of the branches of the intersection within the face |
-| the plane touches the face | – | the points or curves of the touching as the intersection of the surfaces gives them; where it cannot tell them from a crossing, `IntersectionFailed` |
+| any | the plane reaches the face only in an edge, or not at all | none: an edge in the plane is its own answer |
+| any | the intersection of the surfaces cannot be decided inside the face | none, and the derivation fails with `SectionFailed` |
 
-#### Open points
+**Always.** A face gives its cut whenever the plane cuts it through its interior, whether or not edges of the face lie in the plane; one rule with no case for the edges. Where the face is seen edge-on, the image of its edges and its cut lie on one another, as the top and the bottom edge of a prism do in a view along it.
 
-- **Always or only where the face has no edge in the plane?** The note of the report asks for the cut "if there is no edge". Taken always, a face whose edges lie in the plane gives both its edges and, where it crosses the plane inside, its cut; taken only where no edge of the face lies in the plane, a face gives either one.
-- **Which part of the existing machinery:** the intersection of the surface of the face with the plane exists for every kind of surface (`Surface::intersect`); cutting its branches at the loops of the face is the classification of the points of a branch in the face as the Boolean makes it. Neither is a function of the sketch yet.
-- **Cost:** one intersection of two surfaces per face, one classification per piece of a branch, a fit per branch that is no conic.
+#### Cost
+
+One intersection of the surface of the face with the plane over the range of the face, split at the places where an edge of the face pierces the plane (one intersection of an edge with the plane per edge of the face), a classification per branch, a fit per branch that is no conic. A face the plane does not reach costs a box.
 
 ### Pierce points
 

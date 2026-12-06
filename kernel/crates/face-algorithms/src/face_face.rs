@@ -1,9 +1,9 @@
 //! The intersection of two faces: the pieces of the intersection curves of their surfaces that lie in both faces,
 //! whether two faces lie on each other, and whether two faces lie on one surface.
 //!
-//! The pieces end at the points the caller passes (in the boolean the events of edges against faces), not at crossings
-//! with the loops searched here: two faces that share an edge then cut a third face in curves that end at the same
-//! point.
+//! The pieces end at the points the caller passes (in the boolean the events of edges against faces), not at
+//! crossings with the loops searched here: two faces that share an edge then cut a third face in curves that end at
+//! the same point.
 
 use std::cmp::Ordering;
 
@@ -127,7 +127,11 @@ pub(crate) fn intersect_over(
                 kept[i] = true;
                 continue;
             }
-            match piece_class(a, b, branch, [ranges[0].is_some(), ranges[1].is_some()]) {
+            let sides = [
+                (a, &branch.pcurve_a, ranges[0].is_some()),
+                (b, &branch.pcurve_b, ranges[1].is_some()),
+            ];
+            match piece_class(sides, (branch.t0, branch.t1)) {
                 Some(Some(beyond)) => {
                     pieces.push(piece(None, beyond));
                     kept[i] = true;
@@ -256,28 +260,32 @@ fn in_both(
 /// two of these points. Depends on nothing else.
 const PIECE_PROBES: [f64; 5] = [0.5, 0.25, 0.75, 0.125, 0.875];
 
-/// Whether the piece `branch` of the intersection of the surfaces of `a` and `b` lies in both faces: at the first of
-/// [`PIECE_PROBES`] that lies on the boundary of neither face (or outside one), kept if inside both, with per face
-/// whether it lies beyond it; dropped (`Some(None)`) if outside one. A face that is `continued` keeps a piece outside
+/// Whether a piece of the intersection curve of the surfaces of faces, which `sides` give by their curves on the
+/// faces and whether the face is continued, over the range `(t0, t1)`, lies in all of them: at the first of
+/// [`PIECE_PROBES`] that lies on the boundary of none of the faces (or outside one), kept if inside all, with per face
+/// whether it lies beyond it; dropped (`Some(None)`) if outside one. A face that is continued keeps a piece outside
 /// it too, beyond it. Empty if every probe lies on the boundary of a face: the piece runs along it.
+///
+/// # Parameters
+/// - `sides`: per face the face, the curve of the piece on its surface, and whether it is continued.
+/// - `(t0, t1)`: the range of the piece, in the parameter of the curves.
 ///
 /// # Cost
 /// Per probe tried a classification in each face; one for a piece clearly inside or outside.
-fn piece_class(
-    a: FaceRef<'_>,
-    b: FaceRef<'_>,
-    branch: &IntersectionBranch,
-    continued: [bool; 2],
-) -> Option<Option<[bool; 2]>> {
+pub(crate) fn piece_class<const N: usize>(
+    sides: [(FaceRef<'_>, &PCurve, bool); N],
+    (t0, t1): (f64, f64),
+) -> Option<Option<[bool; N]>> {
     PIECE_PROBES.iter().find_map(|&f| {
-        let t = branch.t0 + (branch.t1 - branch.t0) * f;
-        let classes = [
-            classify(a, branch.pcurve_a.eval(t)),
-            classify(b, branch.pcurve_b.eval(t)),
-        ];
+        let t = t0 + (t1 - t0) * f;
+        let classes = sides.map(|(face, pcurve, _)| classify(face, pcurve.eval(t)));
         let outside = classes.map(|c| c == Containment::Outside);
         // Outside a face that is not continued drops the piece, whatever the other probe says.
-        if (outside[0] && !continued[0]) || (outside[1] && !continued[1]) {
+        if sides
+            .iter()
+            .zip(outside)
+            .any(|((_, _, continued), outside)| outside && !continued)
+        {
             return Some(None);
         }
         if classes.iter().any(|c| matches!(c, Containment::Boundary(..))) {

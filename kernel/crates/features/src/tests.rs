@@ -1651,7 +1651,7 @@ fn a_face_with_a_hyperbola_among_its_edges_converts_it_into_a_fixed_curve() {
 fn a_hyperbola_seen_edge_on_converts_into_the_line_it_covers() {
     // The same cut face seen along z, which its plane x = 3 contains: the hyperbola runs from the base at y = 0 out to
     // its vertex at y = 7 and back, so its image is the segment from (3, 0) to (3, 7), where a fixed curve would fold
-    // at the vertex.
+    // at the vertex. The plane of the sketch cuts the face in the same segment, which the face gives besides its edges.
     let mut part = Part::new(Arc::new(Collect::default()));
     let source = a_cone_cut_by_a_plane_parallel_to_its_axis(&mut part);
     let at = sketch_on(
@@ -1666,20 +1666,108 @@ fn a_hyperbola_seen_edge_on_converts_into_the_line_it_covers() {
             .all(|(_, e)| !matches!(e.geometry, EntityGeometry::FixedCurve(_))),
         "no entity of the image folds"
     );
-    let lines: Vec<[Vec3; 2]> = sketch
+    let lines: Vec<(bool, [Vec3; 2])> = sketch
         .entities()
         .filter_map(|(_, e)| match &e.geometry {
-            EntityGeometry::Line(l) => Some([sketch.point(l.start).position, sketch.point(l.end).position]),
+            EntityGeometry::Line(l) => Some((
+                matches!(
+                    e.name.body(),
+                    NameBody::Created {
+                        role: Token::Section,
+                        ..
+                    }
+                ),
+                [sketch.point(l.start).position, sketch.point(l.end).position],
+            )),
             _ => None,
         })
         .collect();
-    assert_eq!(lines.len(), 1, "the image of the hyperbola is the only line");
-    let [a, b] = lines[0];
-    let (low, high) = if a.y < b.y { (a, b) } else { (b, a) };
-    assert!(
-        near(low.x, 3.0) && near(low.y, 0.0) && near(high.x, 3.0) && near(high.y, 7.0),
-        "{low:?} {high:?}"
+    assert_eq!(lines.len(), 2, "the image of the hyperbola and the cut of the face");
+    assert_eq!(
+        lines.iter().filter(|(cut, _)| *cut).count(),
+        1,
+        "one of them is the cut"
     );
+    for (_, [a, b]) in lines {
+        let (low, high) = if a.y < b.y { (a, b) } else { (b, a) };
+        assert!(
+            near(low.x, 3.0) && near(low.y, 0.0) && near(high.x, 3.0) && near(high.y, 7.0),
+            "{low:?} {high:?}"
+        );
+    }
+}
+
+/// The entities of the sketch at `at` whose name has the role `role`, with their geometry.
+fn entities_with_role(sketch: &Sketch, role: Token) -> Vec<&EntityGeometry<pm_sketch::SketchPointId>> {
+    sketch
+        .entities()
+        .filter(|(_, e)| matches!(e.name.body(), NameBody::Created { role: r, .. } if *r == role))
+        .map(|(_, e)| &e.geometry)
+        .collect()
+}
+
+#[test]
+fn a_face_the_plane_cuts_gives_its_cut_besides_its_edges() {
+    // A column of radius 3 from z = −5 to 5, its side converted onto the plane z = 0 through its middle: the circles of
+    // its two ends, which are edges, and the circle in which the plane cuts it, which is no edge.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let column = extrude_with(&mut part, profile, ExtrudeExtent::Symmetric(10.0), false).expect("the column");
+    let side = face_reference(&part, column, Token::Side);
+    let at = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &[convert(vec![side], false)],
+    );
+    let sketch = solved_sketch(&part, at);
+    let cut = entities_with_role(&sketch, Token::Section);
+    let [EntityGeometry::Circle(circle)] = cut[..] else {
+        panic!("the cut is one circle: {cut:?}")
+    };
+    assert!(near(circle.radius, 3.0));
+    assert!(sketch.point(circle.center).position.dist(Vec3::ZERO) < 1e-9);
+    let edges = entities_with_role(&sketch, Token::Projected);
+    assert_eq!(edges.len(), 2, "the circles of the ends: {edges:?}");
+}
+
+#[test]
+fn a_face_the_plane_meets_only_in_an_edge_or_lies_in_has_no_cut() {
+    // The same column from z = 0 to 10: the plane z = 0 meets its side in the circle of its bottom end, an edge the
+    // edges give already, and its bottom cap lies in the plane.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let column = extrude_with(
+        &mut part,
+        profile,
+        ExtrudeExtent::OneSide(EndCondition::Blind(10.0)),
+        false,
+    )
+    .expect("the column");
+    let faces: Vec<Reference> = {
+        let state = part.state_after(column).expect("computed");
+        let world = state.world();
+        world
+            .faces()
+            .iter()
+            .filter(|(_, f)| match f.surface() {
+                pm_geometry::Surface::Cylinder(_) => true,
+                pm_geometry::Surface::Plane(plane) => plane.frame().origin().z.abs() < 1e-9,
+                _ => false,
+            })
+            .map(|(_, f)| Reference::new(state, f.name().clone()).expect("the face exists"))
+            .collect()
+    };
+    assert_eq!(faces.len(), 2, "the side and the bottom cap");
+    for source in faces {
+        let at = sketch_on(
+            &mut part,
+            PlaneChoice::Base(BasePlane::Top),
+            &[convert(vec![source], false)],
+        );
+        let sketch = solved_sketch(&part, at);
+        assert!(entities_with_role(&sketch, Token::Section).is_empty());
+        assert!(sketch.entities().count() > 0, "its edges");
+    }
 }
 
 #[test]
@@ -2406,11 +2494,8 @@ fn a_ring_whose_image_runs_out_and_back_converts_into_the_arc_it_covers() {
         })
         .collect();
     assert_eq!(fixed.len(), 1, "the ring is one arc");
-    assert_eq!(
-        sketch.entities().count(),
-        2,
-        "the arc and the line of the circle at the end"
-    );
+    // The arc, the line of the circle at the end, and the two generators of the pipe where the plane cuts it.
+    assert_eq!(sketch.entities().count(), 4);
     let arc = fixed[0];
     let [start, end] = arc.ends.expect("the folds are its ends");
     let (start, end) = (sketch.point(start).position, sketch.point(end).position);

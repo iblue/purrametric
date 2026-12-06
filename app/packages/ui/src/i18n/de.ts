@@ -1199,6 +1199,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.SurfaceSketch': 'Flächenskizze',
   'token.Boundary': 'Rand',
   'token.SplitLine': 'Trennlinie',
+  'token.Section': 'Schnittkurve',
   'token.Extrude': 'Extrusion',
   'token.Cut': 'Schnitt',
   'token.Revolve': 'Rotation',
@@ -1429,6 +1430,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'der beiden schieben.',
   'error.Parameter.PierceFailed':
     'Die Punkte, an denen {o0} die Ebene der Skizze durchstößt, ließen sich nicht finden.',
+  'error.Parameter.SectionFailed':
+    'Die Kurven, in denen {o0} die Ebene der Skizze schneidet, ließen sich nicht finden.',
   'error.Parameter.SketchOnFaces':
     '{o0} liegt auf ihren Flächen und bewegt sich mit keiner Kopie mit. Features einer Skizze in einer Ebene mustern.',
   'error.Parameter.NotTangent':

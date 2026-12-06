@@ -1154,6 +1154,7 @@ export const en = {
   'token.SurfaceSketch': 'Surface Sketch',
   'token.Boundary': 'Boundary',
   'token.SplitLine': 'Split Line',
+  'token.Section': 'Section curve',
   'token.Extrude': 'Extrude',
   'token.Cut': 'Cut',
   'token.Revolve': 'Revolve',
@@ -1370,6 +1371,7 @@ export const en = {
   'error.Parameter.PierceTied':
     '{o0} pierces the plane of the sketch at two places equally near to the point. Move the point closer to one of them.',
   'error.Parameter.PierceFailed': 'The points where {o0} pierces the plane of the sketch could not be found.',
+  'error.Parameter.SectionFailed': 'The curves in which {o0} meets the plane of the sketch could not be found.',
   'error.Parameter.SketchOnFaces':
     '{o0} lies on its faces and does not move with a copy. Pattern the features of a sketch in a plane.',
   'error.Parameter.NotTangent': '{o0} is not joined to the other faces tangentially. Choose faces that are.',

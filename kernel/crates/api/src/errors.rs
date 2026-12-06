@@ -316,6 +316,10 @@ impl Coded for ParameterError {
                 data.segment("PierceFailed").objects([edge]);
                 data.position = Some(*near);
             }
+            ParameterError::SectionFailed { face, near } => {
+                data.segment("SectionFailed").objects([face]);
+                data.position = Some(*near);
+            }
             ParameterError::SketchOnFaces { sketch } => {
                 data.segment("SketchOnFaces").objects([sketch]);
             }
@@ -1584,6 +1588,16 @@ mod tests {
         assert_eq!(view.code, "Parameter.PierceFailed");
         assert_eq!(view.objects, vec![names.id(&edge)]);
         assert_eq!(view.position, Some([4.0, 5.0, 6.0]));
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::SectionFailed {
+                face: edge.clone(),
+                near: Vec3::new(1.0, 2.0, 3.0),
+            }),
+            &mut names,
+        );
+        assert_eq!(view.code, "Parameter.SectionFailed");
+        assert_eq!(view.objects, vec![names.id(&edge)]);
+        assert_eq!(view.position, Some([1.0, 2.0, 3.0]));
         let view = error_view(
             &FeatureError::Parameter(ParameterError::ProjectionUnsupported { edge: edge.clone() }),
             &mut names,

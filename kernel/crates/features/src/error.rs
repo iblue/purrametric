@@ -473,6 +473,13 @@ pub enum ParameterError {
         /// Where the search failed.
         near: Vec3,
     },
+    /// Sketch: the curves in which a face meets the plane of the sketch cannot be found.
+    SectionFailed {
+        /// The face.
+        face: Name,
+        /// Where the search failed.
+        near: Vec3,
+    },
     /// Fillet, chamfer: an edge lies in two sets with different measures, chosen or through a face.
     EdgeInTwoSets {
         /// The edge.

@@ -30,6 +30,7 @@ mod enclosed_face;
 mod face_face;
 mod lanes;
 mod lower;
+mod section;
 mod source;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -356,6 +357,36 @@ pub struct FaceIntersection {
     /// The regions the intersection of the surfaces left undecided, each beside one of the faces (see
     /// [`settle_uncertain`]): they fell away, and are kept to tell how often that happens.
     pub uncertain: Vec<UncertainRegion>,
+}
+
+/// A curve in which the surface of a face meets a plane, within the face ([`FaceAlgorithmsFaceRef::section`]).
+///
+/// Invariant: `pcurve` describes `curve` on the surface of the face within `deviation`; t0 < t1; a closed curve runs
+/// over one period. Established by [`FaceAlgorithmsFaceRef::section`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceSection {
+    /// The curve, in the plane.
+    pub curve: Curve,
+    /// On the surface of the face, in the parameter of `curve`.
+    pub pcurve: PCurve,
+    /// The start.
+    pub t0: f64,
+    /// The end.
+    pub t1: f64,
+    /// Whether the curve closes on itself: it has no ends.
+    pub closed: bool,
+    /// The largest deviation of the two curves.
+    pub deviation: f64,
+}
+
+impl FaceSection {
+    /// The tolerance of the curve: its deviation, at least the linear resolution, as for the pieces of two faces.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn tolerance(&self) -> f64 {
+        floored_tolerance(self.deviation)
+    }
 }
 
 /// What [`FaceAlgorithmsFaceRef::shares_surface`] reads of a face besides its surface and facing, each a pass over
@@ -798,6 +829,21 @@ pub trait FaceAlgorithmsFaceRef {
     /// assert_eq!(world.face(disc).lies_in_plane(&at(4.0, Vec3::Z)), None);
     /// ```
     fn lies_in_plane(self, plane: &Plane) -> Option<Orientation>;
+
+    /// The curves in which the surface of the face meets `plane`, within the face, in no particular order: the
+    /// intersection of the surfaces over the range of the face, with the tolerance of the largest edge of the face,
+    /// split at the places where an edge of the face pierces the plane or lies in it, each branch kept where it lies
+    /// inside the face. A branch that lies along the boundary of the face (an edge in the plane) is no cut: the edge is
+    /// the answer there. Empty for a face the plane does not reach, and for a face that lies in the plane.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] where an intersection fails, or a region the intersection of the surfaces
+    /// leaves undecided lies in the face ([`settle_uncertain`]).
+    ///
+    /// # Cost
+    /// The intersection of the surface of the face with the plane, one intersection of an edge with the plane per
+    /// edge, a classification per branch.
+    fn section(self, plane: &Plane) -> Result<Vec<FaceSection>, IntersectionError>;
 }
 
 /// The extension of [`VertexRef`].
@@ -1246,6 +1292,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn lies_in_plane(self, plane: &Plane) -> Option<Orientation> {
         face_face::lies_in_plane(self, plane)
+    }
+
+    fn section(self, plane: &Plane) -> Result<Vec<FaceSection>, IntersectionError> {
+        section::section(self, plane)
     }
 }
 

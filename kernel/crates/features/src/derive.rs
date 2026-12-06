@@ -8,12 +8,13 @@
 //! curve of its image, as Convert in space takes such a curve (below), or, where the image of a B-spline folds (its
 //! tangent lies along the normal) without being a line, a fixed curve per arc of the image between the folds, the arcs
 //! that cover one another once ([`Yield::arcs`]). A curve laid into the flat of a Surface Sketch is not projected, and
-//! a B-spline among them stays a fixed curve (below). A face stands for all its edges, loop by loop. Its points are
-//! the images of the points of the source: the vertices at the ends of an edge, the points of an entity, so that two
-//! edges that meet at a vertex share the point there; a point without a source point (the centre and the middle of an
-//! arc of an edge, the ends of the semi-axes of an ellipse, the outermost points of a conic or a B-spline seen
-//! edge-on) is keyed by its role and the curve. A vertex or a point of another sketch becomes a point. A line along
-//! the normal becomes the points of its ends, nothing more.
+//! a B-spline among them stays a fixed curve (below). A face stands for all its edges, loop by loop, and for the
+//! curves in which its surface meets the plane of a sketch in a plane within the face ([`State::cut_sources`]). Its
+//! points are the images of the points of the source: the vertices at the ends of an edge, the points of an entity,
+//! so that two edges that meet at a vertex share the point there; a point without a source point (the centre and the
+//! middle of an arc of an edge, the ends of the semi-axes of an ellipse, the outermost points of a conic or a
+//! B-spline seen edge-on) is keyed by its role and the curve. A vertex or a point of another sketch becomes a point.
+//! A line along the normal becomes the points of its ends, nothing more.
 //!
 //! A region of another sketch stands, as a face does, for its edges: the pieces of the entities on its loops, loop by
 //! loop, each projected as the piece it is (an arc of a circle, a line between the nodes of the regions). A piece is
@@ -64,6 +65,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CUT_TOLERANCE, FlatImage, FlatPiece, Flattened, Flattening, Turns};
 use pm_geometry::{
@@ -886,13 +888,18 @@ impl State {
         faces: Option<&SurfacePlacement>,
     ) -> Result<Derived, FeatureError> {
         let target = faces.map_or(Target::Space, Target::Flat);
-        let sources = || -> Result<Vec<Source>, FeatureError> {
+        // What the objects offer; with `cuts`, a face also the curves in which it meets the plane of the sketch.
+        let sources_with = |cuts: bool| -> Result<Vec<Source>, FeatureError> {
             let mut sources = Vec::new();
             for &hit in hits {
                 sources.extend(self.sources_of(hit, target)?);
+                if let (true, Located::Face(face)) = (cuts, hit) {
+                    sources.extend(self.cut_sources(face, frame).map_err(FeatureError::Parameter)?);
+                }
             }
             Ok(sources)
         };
+        let sources = || sources_with(false);
         if faces.is_some() {
             let laid = || -> Result<Derived, FeatureError> {
                 let mut sources = sources()?;
@@ -920,8 +927,8 @@ impl State {
             };
         }
         match kind {
-            DerivationKind::Convert => projection(sources()?, frame).map_err(FeatureError::Parameter),
-            DerivationKind::Offset { distance } => projection(sources()?, frame)
+            DerivationKind::Convert => projection(sources_with(true)?, frame).map_err(FeatureError::Parameter),
+            DerivationKind::Offset { distance } => projection(sources_with(true)?, frame)
                 .map_err(FeatureError::Parameter)?
                 .offset(distance)
                 .map_err(FeatureError::Sketch),
@@ -1120,6 +1127,60 @@ impl State {
             }
         }
         Ok(derived)
+    }
+
+    /// The curves in which the surface of the face meets the plane z = 0 of `frame`, within the face, as sources
+    /// keyed `Section` by the face, ranked by their place where there are several; the points at the ends of one that
+    /// is not closed keyed `Start` and `End` the same way. None for a face that lies in the plane or that the plane
+    /// does not reach ([`FaceAlgorithmsFaceRef::section`]).
+    ///
+    /// # Errors
+    /// [`ParameterError::SectionFailed`] where the intersection of the face with the plane fails.
+    ///
+    /// # Cost
+    /// One intersection of the surface of the face with the plane and an intersection of every edge with it.
+    fn cut_sources(&self, face: FaceId, frame: &Frame) -> Result<Vec<Source>, ParameterError> {
+        let face = self.world().face(face);
+        let name = face.name().clone();
+        let mut pieces = face
+            .section(&Plane::new(*frame))
+            .map_err(|e| ParameterError::SectionFailed {
+                face: name.clone(),
+                near: e.near(),
+            })?;
+        // In the order of their places, so that a cut keeps its rank while the model changes elsewhere.
+        pieces.sort_by_key(|piece| node_key(piece.curve.eval((piece.t0 + piece.t1) / 2.0)));
+        let single = pieces.len() == 1;
+        Ok(pieces
+            .into_iter()
+            .enumerate()
+            .map(|(i, piece)| {
+                let rank = FIRST_NUMBER + u32::try_from(i).expect("a face has fewer cuts than u32 counts");
+                let in_role = |role: Token| match single {
+                    true => DerivedKey::new(role, vec![name.clone()]),
+                    false => DerivedKey::ranked(role, vec![name.clone()], rank),
+                };
+                let ends = (!piece.closed).then(|| {
+                    [
+                        (in_role(Token::Start), piece.curve.eval(piece.t0)),
+                        (in_role(Token::End), piece.curve.eval(piece.t1)),
+                    ]
+                });
+                Source::Curve(Box::new(CurveSource {
+                    name: name.clone(),
+                    key: in_role(Token::Section),
+                    curve: piece.curve.clone(),
+                    t0: piece.t0,
+                    t1: piece.t1,
+                    tol: piece.tolerance(),
+                    ends,
+                    center: in_role(Token::Center),
+                    mid: in_role(Token::Mid),
+                    on_faces: None,
+                    faces: Vec::new(),
+                }))
+            })
+            .collect())
     }
 
     /// What an object offers a derivation laid into `target`: in space the objects of a sketch where it puts them

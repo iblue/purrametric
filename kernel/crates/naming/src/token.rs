@@ -194,10 +194,13 @@ pub enum Token {
     /// Feature: the Faces of a Surface Sketch split along its curves; role: an Edge of the split, named after the
     /// entities lying on it.
     SplitLine = 89,
+    /// Role: a curve in which the surface of a face cuts the plane of a sketch, within the face, ranked among the cuts
+    /// of the face.
+    Section = 90,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::SplitLine as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Section as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -291,6 +294,7 @@ impl Token {
         Token::SurfaceSketch,
         Token::Boundary,
         Token::SplitLine,
+        Token::Section,
     ];
 
     /// The stored value.
@@ -405,6 +409,7 @@ impl Token {
             Token::SurfaceSketch => "SurfaceSketch",
             Token::Boundary => "Boundary",
             Token::SplitLine => "SplitLine",
+            Token::Section => "Section",
         }
     }
 }
@@ -480,7 +485,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 89] = [
+    const STORED: [(Token, u16); 90] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -570,6 +575,7 @@ mod tests {
         (Token::SurfaceSketch, 87),
         (Token::Boundary, 88),
         (Token::SplitLine, 89),
+        (Token::Section, 90),
     ];
 
     #[test]

@@ -3426,3 +3426,123 @@ fn the_contact_of_an_edge_at_the_end_of_its_data_is_that_of_its_continuation() {
     assert_eq!(y.points.len(), 1, "{:?}", y.points);
     assert_eq!(y.points[0].contact, Contact::Tangential);
 }
+
+/// The curves in which the face `face` of `world` meets the plane through `origin` with the normal `normal`.
+fn section_with(world: &World, face: FaceId, origin: Vec3, normal: Vec3) -> Vec<crate::FaceSection> {
+    let frame = Frame::new(origin, normal, Vec3::X).or_else(|| Frame::new(origin, normal, Vec3::Y));
+    world
+        .face(face)
+        .section(&Plane::new(frame.expect("not parallel")))
+        .expect("the intersection converges")
+}
+
+/// The face of `body` on a surface for which `of` holds, the first of them by ID.
+fn face_on(world: &World, body: BodyId, of: impl Fn(&Surface) -> bool) -> FaceId {
+    let mut faces: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .filter(|f| of(f.surface()))
+        .map(|f| f.id())
+        .collect();
+    faces.sort_unstable();
+    faces[0]
+}
+
+#[test]
+fn a_plane_across_a_planar_face_cuts_it_in_the_segment_it_covers() {
+    let mut world = World::new();
+    let cube = unit(&mut world);
+    let top = box_face(&world, cube, 1);
+    // x = 1/2 across the top (z = 1): the segment from (1/2, 0, 1) to (1/2, 1, 1), once.
+    let pieces = section_with(&world, top, Vec3::new(0.5, 0.0, 0.0), Vec3::X);
+    let [piece] = &pieces[..] else {
+        panic!("one segment: {pieces:?}")
+    };
+    assert!(!piece.closed);
+    let (a, b) = (piece.curve.eval(piece.t0), piece.curve.eval(piece.t1));
+    let (low, high) = if a.y < b.y { (a, b) } else { (b, a) };
+    assert!(low.coincides(Vec3::new(0.5, 0.0, 1.0), 1e-9) && high.coincides(Vec3::new(0.5, 1.0, 1.0), 1e-9));
+    // A plane that misses the face, one parallel to it above it, and the plane it lies in cut nothing of it.
+    assert!(section_with(&world, top, Vec3::new(5.0, 0.0, 0.0), Vec3::X).is_empty());
+    assert!(section_with(&world, top, Vec3::new(0.0, 0.0, 0.5), Vec3::Z).is_empty());
+    assert!(section_with(&world, top, Vec3::new(0.0, 0.0, 1.0), Vec3::Z).is_empty());
+}
+
+#[test]
+fn a_plane_across_the_mantle_of_a_cylinder_cuts_it_in_a_circle_two_lines_or_an_ellipse() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = face_on(&world, body, |s| matches!(s, Surface::Cylinder(_)));
+    // Across the axis at the height 1: the circle of radius 1, closed.
+    let pieces = section_with(&world, mantle, Vec3::new(0.0, 0.0, 1.0), Vec3::Z);
+    let [circle] = &pieces[..] else {
+        panic!("one circle: {pieces:?}")
+    };
+    assert!(circle.closed);
+    for k in 0..8 {
+        let p = circle
+            .curve
+            .eval(circle.t0 + (circle.t1 - circle.t0) * f64::from(k) / 8.0);
+        assert!(
+            (p.x * p.x + p.y * p.y - 1.0).abs() < 1e-9 && (p.z - 1.0).abs() < 1e-9,
+            "{p:?}"
+        );
+    }
+    // Through the axis: the two generators, from the bottom to the top, one on each side.
+    let pieces = section_with(&world, mantle, Vec3::ZERO, Vec3::X);
+    assert_eq!(pieces.len(), 2, "{pieces:?}");
+    let mut sides: Vec<f64> = pieces
+        .iter()
+        .map(|piece| {
+            let (a, b) = (piece.curve.eval(piece.t0), piece.curve.eval(piece.t1));
+            assert!(
+                !piece.closed
+                    && (a.z - b.z).abs() > 2.0 - 1e-9
+                    && a.x.abs() < 1e-9
+                    && a.coincides(Vec3::new(0.0, a.y, a.z), 1e-9)
+            );
+            a.y
+        })
+        .collect();
+    sides.sort_by(f64::total_cmp);
+    assert!(
+        (sides[0] + 1.0).abs() < 1e-9 && (sides[1] - 1.0).abs() < 1e-9,
+        "{sides:?}"
+    );
+    // Tilted, through (0, 0, 1): an ellipse on the cylinder, in the plane, closed.
+    let tilted = Vec3::new(-0.5, 0.0, 1.0).normalized().expect("not zero");
+    let pieces = section_with(&world, mantle, Vec3::new(0.0, 0.0, 1.0), tilted);
+    let [ellipse] = &pieces[..] else {
+        panic!("one ellipse: {pieces:?}")
+    };
+    assert!(ellipse.closed);
+    for k in 0..8 {
+        let p = ellipse
+            .curve
+            .eval(ellipse.t0 + (ellipse.t1 - ellipse.t0) * f64::from(k) / 8.0);
+        assert!((p.x * p.x + p.y * p.y - 1.0).abs() < 1e-9, "on the cylinder: {p:?}");
+        assert!(
+            (p - Vec3::new(0.0, 0.0, 1.0)).dot(tilted).abs() < 1e-9,
+            "in the plane: {p:?}"
+        );
+    }
+    // Above the cylinder: nothing.
+    assert!(section_with(&world, mantle, Vec3::new(0.0, 0.0, 2.5), Vec3::Z).is_empty());
+}
+
+#[test]
+fn a_plane_across_a_cap_cuts_it_in_its_chord_and_one_along_its_rim_cuts_nothing_of_the_mantle() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let cap = face_on(&world, body, |s| matches!(s, Surface::Plane(_)));
+    // Through the axis: the diameter of the disc.
+    let pieces = section_with(&world, cap, Vec3::ZERO, Vec3::Y);
+    let [diameter] = &pieces[..] else {
+        panic!("one chord: {pieces:?}")
+    };
+    let (a, b) = (diameter.curve.eval(diameter.t0), diameter.curve.eval(diameter.t1));
+    assert!((a.dist(b) - 2.0).abs() < 1e-9 && a.y.abs() < 1e-9 && b.y.abs() < 1e-9);
+    // The plane of the bottom cap, where the mantle ends: the ring is an edge, the mantle is cut in nothing.
+    let mantle = face_on(&world, body, |s| matches!(s, Surface::Cylinder(_)));
+    assert!(section_with(&world, mantle, Vec3::ZERO, Vec3::Z).is_empty());
+}
