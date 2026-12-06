@@ -764,6 +764,12 @@ pub fn solve_small<const N: usize>(a: [[f64; N]; N], b: [f64; N]) -> Option<[f64
 /// assert_eq!(solve_small_over(a, [4.0, 5.0], [true, false]), Some([2.0, 0.0]));
 /// ```
 pub fn solve_small_over<const N: usize>(a: [[f64; N]; N], b: [f64; N], free: [bool; N]) -> Option<[f64; N]> {
+    // Every unknown free, the usual case: the system itself, with its loops over the constant N, which the compiler
+    // unrolls.
+    if free.iter().all(|&f| f) {
+        let identity: [usize; N] = std::array::from_fn(|i| i);
+        return eliminate(a, b, N, identity);
+    }
     // The free unknowns first, in their order: the system of the first m rows and columns.
     let mut index = [0; N];
     let mut m = 0;
@@ -779,6 +785,23 @@ pub fn solve_small_over<const N: usize>(a: [[f64; N]; N], b: [f64; N], free: [bo
             c[r][k] = a[index[r]][index[k]];
         }
     }
+    eliminate(c, d, m, index)
+}
+
+/// Gaussian elimination with partial pivoting of the system of the first `m` rows and columns of `c`, with the right
+/// side `d`, and the back substitution into x at the places `index` names; the entries of the others are 0. The
+/// one algorithm of [`solve_small_over`]; inlined, so that it is compiled for `m` = N where every unknown is free.
+///
+/// # Preconditions
+/// `m` ≤ N; the entries of `c` beyond the first `m` rows and columns are 0, as they are in the maximum the pivots are
+/// measured against.
+#[inline(always)]
+fn eliminate<const N: usize>(
+    mut c: [[f64; N]; N],
+    mut d: [f64; N],
+    m: usize,
+    index: [usize; N],
+) -> Option<[f64; N]> {
     let largest = max_abs(c.as_flattened());
     for k in 0..m {
         let mut pivot = k;
