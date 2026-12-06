@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     Contact, ContactContinuation, CurveIntersection, CurveSurfaceIntersection, CurveSurfacePoint,
-    IntersectionContinuation, IntersectionError,
+    IntersectionContinuation, IntersectionError, Zone,
 };
 use pm_geometry::{
     Carrier, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit, PCurve, PCurveEval, Surface,
@@ -60,6 +60,17 @@ pub(crate) fn on_face(vertex: VertexRef<'_>, face: FaceRef<'_>) -> Option<Vec2> 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_edge`].
 pub(crate) fn intersect_edge(edge: EdgeRef<'_>, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError> {
     let tol = edge.tolerance() + other.tolerance();
+    // A meeting at an end vertex of either edge belongs to the question of the vertex ([`at_end`]): the curves are not
+    // asked for it, and need not follow each other beyond the end to classify it.
+    let ends = |of: EdgeRef<'_>, within: f64| {
+        of.vertices()
+            .map(|v| Zone::new(v.point(), within + v.tolerance()))
+            .collect::<Vec<_>>()
+    };
+    let zones: Vec<Zone> = ends(edge, other.tolerance())
+        .into_iter()
+        .chain(ends(other, edge.tolerance()))
+        .collect();
     // Each edge is followed beyond the ends of its data along its continuation.
     let mut x = edge.curve().intersect_curve_knowing(
         other.curve(),
@@ -67,6 +78,7 @@ pub(crate) fn intersect_edge(edge: EdgeRef<'_>, other: EdgeRef<'_>) -> Result<Cu
         (other.t0(), other.t1()),
         tol,
         [&|| continuation(edge), &|| continuation(other)],
+        &zones,
     )?;
     x.points.retain(|p| {
         !at_end(edge, p.position, other.tolerance())

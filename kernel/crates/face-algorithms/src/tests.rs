@@ -3394,6 +3394,7 @@ fn the_contact_of_an_edge_at_the_end_of_its_data_is_that_of_its_continuation() {
             (-1.0, 1.0),
             tol,
             [&|| e.continuation(), &|| None],
+            &[],
         )
         .expect("converges");
     assert_eq!(y.points.len(), 1, "{:?}", y.points);

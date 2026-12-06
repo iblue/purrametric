@@ -139,6 +139,40 @@ impl Probe {
 /// ([`Continuation`]): asked on first use, where a contact is followed across such an end.
 pub(crate) type Beyond<'c> = &'c dyn Fn() -> Option<Arc<dyn Continuation>>;
 
+/// A ball of space in which a caller wants no meeting of two curves: a meeting whose point lies within `radius` of
+/// `center` is neither classified nor reported. E.g. the neighbourhood of an end vertex of an edge, where the question
+/// of two edges leaves the meeting to the question of the vertex.
+///
+/// # Invariants
+/// `radius` is not negative. Established by [`Zone::new`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zone {
+    center: Vec3,
+    radius: f64,
+}
+
+impl Zone {
+    /// The ball of `radius` about `center`.
+    ///
+    /// # Preconditions
+    /// `radius` is finite and not negative.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn new(center: Vec3, radius: f64) -> Zone {
+        assert!(
+            radius.is_finite() && compare_exact(radius, 0.0, "a radius as given, a precondition") != Ordering::Less,
+            "the radius of a zone is finite and not negative, got {radius}"
+        );
+        Zone { center, radius }
+    }
+
+    /// True if `p` lies within the radius of the centre, within the linear resolution ([`Vec3::coincides`]).
+    fn holds(&self, p: Vec3) -> bool {
+        self.center.coincides(p, self.radius)
+    }
+}
+
 /// No continuation: for a curve whose caller knows no definition of it beyond its data.
 pub(crate) fn nothing_beyond() -> Option<Arc<dyn Continuation>> {
     None
@@ -154,7 +188,7 @@ pub(crate) fn intersect_curve(
     s1: f64,
     tol: f64,
 ) -> Result<CurveIntersection, IntersectionError> {
-    intersect(a, b, (t0, t1), (s0, s1), tol, None, [&nothing_beyond; 2])
+    intersect(a, b, (t0, t1), (s0, s1), tol, Asked::default())
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::intersect_curve_knowing`]: [`intersect_curve`] with what continues each
@@ -166,8 +200,20 @@ pub(crate) fn intersect_curve_knowing(
     (s0, s1): (f64, f64),
     tol: f64,
     beyond: [Beyond<'_>; 2],
+    zones: &[Zone],
 ) -> Result<CurveIntersection, IntersectionError> {
-    intersect(a, b, (t0, t1), (s0, s1), tol, None, beyond)
+    intersect(
+        a,
+        b,
+        (t0, t1),
+        (s0, s1),
+        tol,
+        Asked {
+            beyond,
+            zones,
+            ..Asked::default()
+        },
+    )
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::intersect_curve_in_plane`]: [`intersect_curve`] of two curves known to lie
@@ -181,7 +227,17 @@ pub(crate) fn intersect_curve_in_plane(
     tol: f64,
     normal: Vec3,
 ) -> Result<CurveIntersection, IntersectionError> {
-    intersect(a, b, (t0, t1), (s0, s1), tol, Some(normal), [&nothing_beyond; 2])
+    intersect(
+        a,
+        b,
+        (t0, t1),
+        (s0, s1),
+        tol,
+        Asked {
+            plane: Some(normal),
+            ..Asked::default()
+        },
+    )
 }
 
 /// The most halvings of a piece of a curve while it is cut into pieces that do not cross themselves
@@ -252,7 +308,7 @@ pub(crate) fn self_crossings(
             let (range_k, range_l) = ((pieces[k], pieces[k + 1]), (pieces[l], pieces[l + 1]));
             let x = match normal {
                 Some(n) => intersect_curve_in_plane(curve, curve, range_k, range_l, tol, n)?,
-                None => intersect(curve, curve, range_k, range_l, tol, None, [&nothing_beyond; 2])?,
+                None => intersect(curve, curve, range_k, range_l, tol, Asked::default())?,
             };
             // The joints of neighbours: the end of piece k at the start of piece l, and on a closed curve the end of the
             // last at the start of the first.
@@ -459,7 +515,17 @@ pub(crate) fn intersect_prepared_general(
         };
         (ta, sb)
     };
-    intersect(a.image(), b.image(), ta, sb, tol, Some(Vec3::Z), [&nothing_beyond; 2])
+    intersect(
+        a.image(),
+        b.image(),
+        ta,
+        sb,
+        tol,
+        Asked {
+            plane: Some(Vec3::Z),
+            ..Asked::default()
+        },
+    )
 }
 
 /// Whether a box of the parameter plane comes within `tol` of `curve` over [t0, t1], conservatively: for a line,
@@ -617,16 +683,35 @@ pub(crate) fn meeting_near(
     Ok(closest(found.into_iter().filter(one)))
 }
 
-/// The intersection of two curves, in a common plane with the unit normal `plane` if given. Every unordered pair once,
-/// the earlier variant first.
+/// What the caller of an intersection of two curves knows and asks besides the curves, their ranges and the tolerance:
+/// the unit normal of a plane both lie in, what continues each beyond the ends of its data, and the zones of space in
+/// which it wants no meeting. The default knows and asks nothing.
+#[derive(Clone, Copy)]
+struct Asked<'c> {
+    plane: Option<Vec3>,
+    beyond: [Beyond<'c>; 2],
+    zones: &'c [Zone],
+}
+
+impl Default for Asked<'_> {
+    fn default() -> Self {
+        Asked {
+            plane: None,
+            beyond: [&nothing_beyond; 2],
+            zones: &[],
+        }
+    }
+}
+
+/// The intersection of two curves, in a common plane with the unit normal `asked.plane` if given. Every unordered pair
+/// once, the earlier variant first.
 fn intersect(
     a: &Curve,
     b: &Curve,
     (t0, t1): (f64, f64),
     (s0, s1): (f64, f64),
     tol: f64,
-    plane: Option<Vec3>,
-    beyond: [Beyond<'_>; 2],
+    asked: Asked<'_>,
 ) -> Result<CurveIntersection, IntersectionError> {
     assert!(
         is_finite_range(t0, t1) && is_finite_range(s0, s1),
@@ -644,12 +729,17 @@ fn intersect(
         s0,
         s1,
         tol,
-        plane,
-        beyond,
+        plane: asked.plane,
+        beyond: asked.beyond,
+        zones: asked.zones,
     };
     let swapped = || {
-        let [of_a, of_b] = beyond;
-        Ok(pair.restated(intersect(b, a, (s0, s1), (t0, t1), tol, plane, [of_b, of_a])?))
+        let [of_a, of_b] = asked.beyond;
+        let asked = Asked {
+            beyond: [of_b, of_a],
+            ..asked
+        };
+        Ok(pair.restated(intersect(b, a, (s0, s1), (t0, t1), tol, asked)?))
     };
     match (a, b) {
         (Curve::Line(x), Curve::Line(y)) => Ok(pair.line_line(x, y)),
@@ -683,6 +773,7 @@ struct Pair<'c> {
     tol: f64,
     plane: Option<Vec3>,
     beyond: [Beyond<'c>; 2],
+    zones: &'c [Zone],
 }
 
 /// The range of the data of a piece that continues a curve ([`Continuation::beyond`]).
@@ -1791,8 +1882,17 @@ impl Pair<'_> {
         }
         meeting.sort_by(|x, y| closer(x.0, y.0));
         let mut points: Vec<CurvePoint> = Vec::with_capacity(meeting.len());
+        // The places of the meetings in the zones: they take the candidates within the tolerance of them as a reported
+        // point would, but are not probed.
+        let mut left_out: Vec<Vec3> = Vec::new();
         for (_, i, position) in meeting {
-            if points.iter().any(|p| p.position.coincides(position, self.tol)) {
+            if points.iter().any(|p| p.position.coincides(position, self.tol))
+                || left_out.iter().any(|p| p.coincides(position, self.tol))
+            {
+                continue;
+            }
+            if self.zones.iter().any(|zone| zone.holds(position)) {
+                left_out.push(position);
                 continue;
             }
             let (t, s) = candidates[i];
@@ -3132,6 +3232,7 @@ mod tests {
             tol: TOL,
             plane,
             beyond: [&nothing_beyond; 2],
+            zones: &[],
         }
         .general()
         .expect("converges")
@@ -3692,6 +3793,54 @@ mod tests {
     }
 
     #[test]
+    fn a_meeting_in_a_zone_is_neither_classified_nor_reported() {
+        let e = ellipse(1.0, 2.0, 3.0, 1.0);
+        let l = line(at(-50.0, 2.5), dir(1.0, 0.0));
+        let ask = |zones: &[Zone]| {
+            let (x, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+                intersect_curve_knowing(&l, &e, (0.0, 100.0), (0.0, TAU), TOL, [&nothing_beyond; 2], zones)
+                    .expect("converges")
+            });
+            (x, record.expect("recorded").counters.get(Counter::Projections))
+        };
+        let (all, projected) = ask(&[]);
+        assert_eq!(all.points.len(), 2, "{all:?}");
+        let [first, second] = [all.points[0], all.points[1]];
+        // The zone of one meeting leaves the other as it is, and the work of its probe out.
+        let (rest, projected_rest) = ask(&[Zone::new(first.position, 3.0 * TOL)]);
+        assert_eq!(rest.points, vec![second]);
+        assert!(
+            projected_rest < projected,
+            "{projected_rest} projections of {projected}"
+        );
+        let (rest, _) = ask(&[Zone::new(second.position, 3.0 * TOL)]);
+        assert_eq!(rest.points, vec![first]);
+        // A zone far from both meetings and one of radius 0 beside them hold neither.
+        let beside = first.position + Vec3::new(10.0 * TOL, 0.0, 0.0);
+        let (kept, projected_kept) = ask(&[Zone::new(at(1.0, 10.0), 1.0), Zone::new(beside, 0.0)]);
+        assert_eq!(kept.points.len(), 2, "{kept:?}");
+        assert_eq!(projected_kept, projected);
+        let (none, _) = ask(&[Zone::new(first.position, TOL), Zone::new(second.position, TOL)]);
+        assert!(none.points.is_empty() && none.overlaps.is_empty(), "{none:?}");
+    }
+
+    #[test]
+    fn a_zone_takes_the_candidates_within_the_tolerance_of_its_meeting_with_it() {
+        // Two ellipses touching at one point from outside: every candidate near the touch lies within the tolerance of
+        // it, and a zone about the touch leaves none of them as a point.
+        let a = ellipse(0.0, 0.0, 3.0, 1.0);
+        let b = ellipse(0.0, 2.0, 3.0, 1.0);
+        let ask = |zones: &[Zone]| {
+            intersect_curve_knowing(&a, &b, (0.0, TAU), (0.0, TAU), TOL, [&nothing_beyond; 2], zones)
+                .expect("converges")
+        };
+        let all = ask(&[]);
+        assert_eq!(all.points.len(), 1, "{all:?}");
+        let none = ask(&[Zone::new(all.points[0].position, 2.0 * TOL)]);
+        assert!(none.points.is_empty(), "{none:?}");
+    }
+
+    #[test]
     fn a_circle_and_an_ellipse_cross_or_touch() {
         let e = ellipse(0.0, 0.0, 3.0, 1.0);
         let c = circle(0.0, 0.0, 2.0);
@@ -3875,7 +4024,18 @@ mod tests {
     fn uncut(a: &PCurve, b: &PCurve, ta: (f64, f64), sb: (f64, f64)) -> (Curve, CurveIntersection) {
         let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
         let (ca, cb) = (create::on(a, &plane), create::on(b, &plane));
-        let x = super::intersect(&ca, &cb, ta, sb, TOL, Some(Vec3::Z), [&nothing_beyond; 2]).expect("converges");
+        let x = super::intersect(
+            &ca,
+            &cb,
+            ta,
+            sb,
+            TOL,
+            Asked {
+                plane: Some(Vec3::Z),
+                ..Asked::default()
+            },
+        )
+        .expect("converges");
         (ca, x)
     }
 
@@ -4056,6 +4216,7 @@ mod tests {
             tol: TOL,
             plane,
             beyond: [&nothing_beyond; 2],
+            zones: &[],
         };
         let (onto_a, onto_b) = (PreparedCurve::new(a, t0, t1), PreparedCurve::new(b, s0, s1));
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
@@ -4133,6 +4294,7 @@ mod tests {
             tol: TOL,
             plane,
             beyond: [&nothing_beyond; 2],
+            zones: &[],
         };
         let (x, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
             let (onto_a, onto_b) = (PreparedCurve::new(a, t0, t1), PreparedCurve::new(b, s0, s1));
@@ -4500,6 +4662,7 @@ mod tests {
             tol: TOL,
             plane: None,
             beyond: [&nothing_beyond; 2],
+            zones: &[],
         };
         let points = vec![
             pair.point((APART, APART), Contact::Transversal),
@@ -4530,6 +4693,7 @@ mod tests {
             tol: TOL,
             plane: None,
             beyond: [&nothing_beyond; 2],
+            zones: &[],
         };
         let along = 3.0 * TOL;
         let beside = (along, touch + along / 2.0);
@@ -4747,6 +4911,7 @@ mod tests {
             tol: TOL,
             plane: None,
             beyond: [&nothing_beyond; 2],
+            zones: &[],
         }
     }
 
@@ -4974,6 +5139,7 @@ mod tests {
                 (0.0, length),
                 TOL,
                 [&nothing_beyond, beyond],
+                &[],
             )
             .expect("converges");
             assert_eq!(x.points.len(), 1, "the end of the data on the line");
@@ -4984,6 +5150,7 @@ mod tests {
                 (-1.0, 1.0),
                 TOL,
                 [beyond, &nothing_beyond],
+                &[],
             )
             .expect("converges");
             assert_eq!(reverse.points.len(), 1, "the end of the data on the line");
@@ -5029,6 +5196,7 @@ mod tests {
             tol: TOL,
             plane: None,
             beyond: [&nothing_beyond; 2],
+            zones: &[],
         };
         let found = vec![
             pair.point((0.3 * period, 0.0), Contact::Transversal),

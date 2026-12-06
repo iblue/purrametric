@@ -79,7 +79,7 @@ pub use blend_build::{
     BLEND_MARCH_HALVINGS, ContactContinuation, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
 };
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
-pub use curve_curve::PreparedPCurve;
+pub use curve_curve::{PreparedPCurve, Zone};
 pub use curve_distance::{CurveFoot, PreparedCurve};
 pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
@@ -698,6 +698,10 @@ pub trait GeometricAlgorithmsCurve {
     /// continuation; without one (its entry of `beyond` gives none) the curve ends there. Each entry is asked once at
     /// most, and only where a contact is followed across an end of the data of its curve.
     ///
+    /// A meeting whose point lies in one of `zones` is left out of the points and not classified: the caller asks for
+    /// the meetings away from them (an end vertex of an edge, where the question of the vertex has the meeting). The
+    /// candidates within the tolerance of such a meeting are left out with it, as they would be of a reported one.
+    ///
     /// # Preconditions
     /// Those of [`GeometricAlgorithmsCurve::intersect_curve`], for the ranges `range` of this curve and `other_range`
     /// of `other`; each entry of `beyond` gives the continuation of its curve.
@@ -715,6 +719,7 @@ pub trait GeometricAlgorithmsCurve {
         other_range: (f64, f64),
         tol: f64,
         beyond: [&dyn Fn() -> Option<Arc<dyn Continuation>>; 2],
+        zones: &[Zone],
     ) -> Result<CurveIntersection, IntersectionError>;
 
     /// Where the curve over `range` comes closest to `other` over `other_range`, if it comes within `within` of it:
@@ -2265,8 +2270,9 @@ impl GeometricAlgorithmsCurve for Curve {
         other_range: (f64, f64),
         tol: f64,
         beyond: [&dyn Fn() -> Option<Arc<dyn Continuation>>; 2],
+        zones: &[Zone],
     ) -> Result<CurveIntersection, IntersectionError> {
-        curve_curve::intersect_curve_knowing(self, other, range, other_range, tol, beyond)
+        curve_curve::intersect_curve_knowing(self, other, range, other_range, tol, beyond, zones)
     }
 
     fn closest_approach(

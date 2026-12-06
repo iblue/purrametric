@@ -172,6 +172,7 @@ fn hits<'w, S: FaceSource<'w>>(
             (e0, e1),
             sum,
             [&|| None, &|| crate::lower::continuation(edge)],
+            &[],
         )?;
         for p in &x.points {
             hits.push(Hit {
