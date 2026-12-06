@@ -13,32 +13,16 @@ Do less work for the same result. A change that only makes the kernel faster lea
 The goal is not met and cannot be met by this principle.
 
 - Meshing the result for display is about a quarter of all instructions, about 180 G. That alone is 16 times the whole budget.
-- The times of the requests sum to about 50 s. Spread perfectly over 16 threads they would still be 3 s, and the machine has 8 cores.
+- The times of the requests sum to about 46 s. Spread perfectly over 16 threads they would still be 3 s, and the machine has 8 cores.
 - The profile is flat: no single function is more than a small share, so there is no one thing whose removal changes the order of magnitude.
 
 All decisions below together are estimated to give a factor of two to three, far from 100.
 
 ## Open points
 
-### Work counters to approve
-
-The branch `perf/kernel-speed-counters` holds further changes with identical replies. 530 part tests fail on it, each only because a work counter fell more than 60 % below its snapshot: the work the changes save. Merging it needs the approval of these snapshots. It branches off before the second round (below) and has to be rebased; conflicts are expected in `classify.rs`, `surface_distance.rs` and `blend_build/system.rs`.
-
-| Change | Counters that fall |
-|---|---|
-| Face coincidence classifies a sample only where it can change the answer | Classifications, Projections |
-| Each face is laid out once for the search region and the extent; shared surfaces compare definitions first | QuadratureIntervals |
-| Point in face computes no box twice | QuadratureIntervals |
-| The sign of a loop area is integrated exactly for polynomial curves | QuadratureIntervals |
-| The feature check proves most edges long enough by a chord | QuadratureIntervals, SurfaceEvaluations |
-| Blend sewing takes each face and edge box once | QuadratureIntervals, RootSteps |
-| A blend cross section takes the derivatives of its courses once per solve | CurveEvaluations |
-
-Measured on top of the first round, they save 57 G (801.3 G to 744.0 G).
-
 ### Design decisions
 
-The savings are estimates from the profiles, as instructions of the whole run at the time of the estimate. Several overlap.
+The savings are estimates from the profiles, as instructions of the whole run at the time of the estimate, partly before the changes that are in now. Several overlap, with each other and with those changes.
 
 | Idea | What it changes | Estimated saving |
 |---|---|---|
@@ -71,6 +55,13 @@ Profile-guided optimization is not measured; it needs the `llvm-tools` component
 | `Patch::normal_coefficients` writes into a buffer of the caller instead of returning 26 KB | 4 to 5 G |
 | Cut a Bernstein segment in place after its extraction | 3 to 4 G |
 
+### Checks that run less often
+
+The principle says no check is removed. Two now run on fewer inputs, because the work that held them is only done where it can change the result; whether they should run as before is open.
+
+- A sample of a face coincidence that cannot change the answer is not classified, so an inconsistent face is not reported at such a sample.
+- A prepared projection asserts that its span boxes are not empty only where it computes them.
+
 ### Found on the way
 
 - Tessellating `bugs/apple-under-a-cone-united-with-a-slab-beside-its-axis` at a chord of 0.5 mm raises a bug (`strip_ends` in `pm-analysis`); chords of 0.25 mm and finer work. The UI asks for coarse chords while dragging. Not fixed.
@@ -94,8 +85,9 @@ target/release/pm-testing open --runs 1 --json <names> > open.json   # the check
 |---|---|
 | First measurement (`main` at `88188535f`) | 1132.7 G |
 | `main` at `055f5bd27` | 1087.5 G |
-| First round on it: tessellation, bounds, NURBS evaluation, blend | 801.3 G |
-| Second round: curve boxes, copies and allocations, surface bounds | 684.9 G |
+| Tessellation, bounds, NURBS evaluation, blend | 801.3 G |
+| Curve boxes, copies and allocations, surface bounds | 684.9 G |
+| Face coincidence, face layout, point in face, loop areas, feature check, blend sewing and cross sections | 643.1 G |
 | Goal | 11.3 G |
 
-All replies are identical between `055f5bd27` and the second round. The time of the requests, on a loaded machine and so only indicative, went from 68 s to 52 s.
+All replies are identical between `055f5bd27` and the last state, and so are the results of all part tests and tests of intersections. The last step does less work than the snapshots of 530 tests allowed; they are approved. The time of the requests, on a loaded machine and so only indicative, went from 68 s to 46 s.
