@@ -401,29 +401,46 @@ impl PreparedCurve {
         let curve = &self.curve;
         let spans = self.span_boxes();
         let mut best = nearer_end(curve, point, self.t0, self.t1);
-        let mut order: Vec<(f64, usize)> = spans
-            .boxes
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.distance_to(point), i))
-            .collect();
-        order.sort_by(|x, y| {
+        let reaches: Vec<f64> = spans.boxes.iter().map(|b| b.distance_to(point)).collect();
+        let nearer = |x: (f64, usize), y: (f64, usize)| {
             compare_exact(
                 x.0,
                 y.0,
-                "distances of the boxes of the spans, sorted exactly for the order of the visit; a tie by the index",
+                "distances of the boxes of the spans, ordered exactly for the order of the visit; a tie by the index",
             )
             .then(x.1.cmp(&y.1))
-        });
-        for (reach, i) in order {
-            // Every candidate of a span lies in its box: one farther than the best so far holds no nearer candidate,
-            // one at its distance may hold one at the same distance with a smaller parameter.
-            if compare_exact(
+        };
+        // The nearest span first: its candidates bound the others, of which usually none comes within the best distance.
+        let Some(first) = reaches
+            .iter()
+            .enumerate()
+            .map(|(i, &reach)| (reach, i))
+            .min_by(|&x, &y| nearer(x, y))
+        else {
+            return best;
+        };
+        // Every candidate of a span lies in its box: one farther than the best so far holds no nearer candidate,
+        // one at its distance may hold one at the same distance with a smaller parameter.
+        let within = |reach: f64, best: (f64, f64)| {
+            compare_exact(
                 reach,
                 best.1,
                 "the distance of a box against the best distance, a bound of the candidates in it",
-            ) == Ordering::Greater
-            {
+            ) != Ordering::Greater
+        };
+        if !within(first.0, best) {
+            return best;
+        }
+        visit_span(curve, spans, first.1, point, &mut best);
+        let mut order: Vec<(f64, usize)> = reaches
+            .iter()
+            .enumerate()
+            .filter(|&(i, &reach)| i != first.1 && within(reach, best))
+            .map(|(i, &reach)| (reach, i))
+            .collect();
+        order.sort_by(|&x, &y| nearer(x, y));
+        for (reach, i) in order {
+            if !within(reach, best) {
                 break;
             }
             visit_span(curve, spans, i, point, &mut best);
