@@ -150,6 +150,11 @@ use pm_testing::{Phases, feature_kind};
 
 mod library_run;
 
+/// The allocator of the command line: the kernel allocates many small blocks, on every thread of the pool, and one
+/// heap per thread without locks serves that faster than the allocator of the system.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// The exit status of a command that could not run: a wrong command line, or tests, a part or archives that cannot be
 /// read. Two, as tools such as `grep` and `diff` use it for trouble, so that a script tells it from the status 1 of a
 /// run in which a test or a part failed.

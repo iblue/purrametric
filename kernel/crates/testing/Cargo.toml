@@ -35,6 +35,7 @@ pm-protocol = { path = "../protocol" }
 pm-sketch = { path = "../sketch" }
 pm-topology = { path = "../topology" }
 pm-trace = { path = "../trace" }
+mimalloc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
