@@ -2215,23 +2215,20 @@ impl<'s> Search<'s> {
         Ok(geometry)
     }
 
-    /// What runs through the points of the hints and `starts`, see [`traced_through`]: the zones of the touches known
-    /// from the hints as for [`Search::traced`]; the starts are the points of the hints that lie on both surfaces within
-    /// the tolerance and those of `starts`; per start at which the surfaces may touch, and about which no ball is verified, the crest of the gap
-    /// through it ([`Search::seek_crest_through`]); what the crests give, then tracing from the starts. A pair on the
-    /// way of the tubes takes that way: it finds its start points in closed form.
+    /// What runs through the points of the hints and `starts`, see [`traced_through`]: the zones about the points of the
+    /// hints ([`Search::point_zones`]); the starts are the points of the hints that lie on both surfaces within the
+    /// tolerance and those of `starts`; per start at which the surfaces may touch, and about which no ball is verified,
+    /// the crest of the gap through it ([`Search::seek_crest_through`]); what the crests give, then tracing from the
+    /// starts. A pair on the way of the tubes takes that way: it finds its start points in closed form.
     ///
     /// # Errors
     /// As for [`traced`].
     fn traced_through(&self, hints: &Hints, starts: &[GuidePoint]) -> Result<Geometry, IntersectionError> {
         self.step_region();
         let about_points = self.point_zones(hints);
-        let zones: Vec<KnownTouch> = self
-            .strips(hints)
-            .into_iter()
-            .map(KnownTouch::Strip)
-            .chain(about_points.iter().map(|(_, zone)| zone.clone()))
-            .collect();
+        // The strips about the tangential branches of the hints serve the subdivision, which this search does not run;
+        // tracing reads only the capsules among the zones.
+        let zones: Vec<KnownTouch> = about_points.iter().map(|(_, zone)| zone.clone()).collect();
         if let Some(tubes) = self.tubes_way() {
             return self.traced_as_tubes(&tubes, hints, &zones);
         }
@@ -2240,15 +2237,20 @@ impl<'s> Search<'s> {
         let on = |surface: &Surface, p: Vec3, uv: Vec2| {
             classify(p.dist(surface.eval(uv.x, uv.y)), self.tol) == Comparison::Within
         };
-        let mut from: Vec<GuidePoint> = self
+        let hinted: Vec<GuidePoint> = self
             .through
             .iter()
             .copied()
             .filter(|p| on(self.a, p.position, p.uv_a) && on(self.b, p.position, p.uv_b))
-            .chain(starts.iter().copied())
             .collect();
-        for p in &from {
-            let c = self.critical_near(p.position);
+        let mut from: Vec<GuidePoint> = hinted.iter().copied().chain(starts.iter().copied()).collect();
+        for (k, p) in from.iter().enumerate() {
+            // A point of the hints has its feet already; a given start is projected anew.
+            let c = if k < hinted.len() {
+                self.critical_from(*p)
+            } else {
+                self.critical_near(p.position)
+            };
             let in_zone = about_points
                 .iter()
                 .any(|(q, _)| q.position.coincides(c.position, self.tol));
@@ -5292,17 +5294,19 @@ impl<'s> Search<'s> {
     /// already at its first circle, λ₁ is zero for the search whatever its value. A point `touching` is not asked
     /// whether the normals are parallel or it lies in a zone of touch: the caller knows the touch.
     ///
+    /// # Preconditions
+    /// `hints` are those the search was made with: `self.through` holds the feet of their points.
+    ///
     /// # Cost
     /// Per point of the hints a critical point, and for a point of touch [`Search::verified_ball`], for a point
     /// `touching` without a ball [`Search::verified_capsule`].
     fn point_zones(&self, hints: &Hints) -> Vec<(GuidePoint, KnownTouch)> {
         let half = self.region.space.diagonal() / 2.0;
-        hints
-            .through
+        self.through
             .iter()
             .enumerate()
-            .filter_map(|(i, &p)| {
-                let c = self.critical_near(p);
+            .filter_map(|(i, &start)| {
+                let c = self.critical_from(start);
                 if !self.meets(&c) {
                     return None;
                 }
@@ -6080,11 +6084,12 @@ impl<'s> Search<'s> {
 
     /// The critical point of the distance near the last node of a branch, or that node if Newton does not find it.
     fn critical_near(&self, at: Vec3) -> GuidePoint {
-        let start = GuidePoint {
-            position: at,
-            uv_a: surface_distance::project(self.a, at, self.region.uv_a).0,
-            uv_b: surface_distance::project(self.b, at, self.region.uv_b).0,
-        };
+        self.critical_from(self.through(at))
+    }
+
+    /// The critical point of the distance from `start`, a point with its feet on both surfaces, or `start` if Newton
+    /// does not find it: [`Search::critical_near`] for a point whose feet are known.
+    fn critical_from(&self, start: GuidePoint) -> GuidePoint {
         self.pair
             .critical_point(start, [self.region.uv_a, self.region.uv_b])
             .unwrap_or(start)
