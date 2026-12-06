@@ -1665,7 +1665,8 @@ impl SurfaceEval for NurbsSurface {
     ///
     /// # Cost
     /// Per piece over `region` the bounds of the whole piece, mostly kept ([`NurbsSurface::whole_higher_bounds`]), and
-    /// of its part where `region` cuts it, both without the fourth order where the region holds several pieces.
+    /// of its part where `region` cuts it and the bounds of the whole piece would raise those found, both without the
+    /// fourth order where the region holds several pieces.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let [au, av] = self.axes();
         let wide = |p: &Piece| {
@@ -1705,6 +1706,11 @@ impl SurfaceEval for NurbsSurface {
                     return;
                 }
                 let of_whole = self.whole_higher_bounds(&pu, &pv, one_piece);
+                // The bounds of the piece are at most those of its whole: where these do not raise the largest found,
+                // the piece does not either, whatever its part gives.
+                if largest.larger(of_whole) == largest {
+                    return;
+                }
                 let bounds = if equal_exact(
                     &part_of(&pu, &pv),
                     &self.whole_region(&pu, &pv),
