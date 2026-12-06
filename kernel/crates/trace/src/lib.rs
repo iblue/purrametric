@@ -44,7 +44,7 @@ pub use event::{
     ARROW_LEN, DrawnShape, FRAME_LEN, ObjectName, Tagged, TraceCanvas, TraceEvent, TraceObject, TraceShape, TraceValue,
 };
 pub use module::{Module, TopologyKind};
-pub use parallel::{map_parallel, map_slots};
+pub use parallel::{map_parallel, map_parallel_until, map_slots, map_slots_until};
 pub use pool::{on_pool, threads};
 pub use record::{
     RenderedEntry, RenderedEvent, RenderedItem, RenderedTrace, RenderedValue, TraceEntry, TraceItem, TraceLevel,
