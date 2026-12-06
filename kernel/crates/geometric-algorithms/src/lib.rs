@@ -98,7 +98,7 @@ pub use result::{
     BranchEnds, BranchGuess, BranchNear, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint,
     CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch,
     IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
-    UncertainReason, UncertainRegion,
+    UncertainReason, UncertainRegion, Verify,
 };
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
@@ -1310,8 +1310,13 @@ pub trait GeometricAlgorithmsSurface {
     /// first answer that settles [`Lying::Apart`] ends the search.
     ///
     /// # Parameters
+    /// - `other`: the surface and the range of its parameters the projections search.
     /// - `points`: the points of the surface, in the order that decides which counted point is first.
-    /// - `inside`, `inside_other`: pure questions; a search may ask them for any of the points or none.
+    /// - `predicates`: `inside` and `inside_other`, pure questions; a search may ask them for any of the points or
+    ///   none.
+    /// - `verify`: [`Verify::FirstCounted`] ends the search at the first counted point, for two surfaces that are
+    ///   known to be one set of points (equal definitions): no counted point lies farther than `tol` then, and the
+    ///   projection of the points after the first would only confirm it.
     ///
     /// # Preconditions
     /// The points lie where the surface can be evaluated; `other_uv` as for [`GeometricAlgorithmsSurface::project`];
@@ -1323,7 +1328,7 @@ pub trait GeometricAlgorithmsSurface {
     ///
     /// # Examples
     /// ```
-    /// use pm_geometric_algorithms::{GeometricAlgorithmsSurface, Lying};
+    /// use pm_geometric_algorithms::{GeometricAlgorithmsSurface, Lying, Verify};
     /// use pm_geometry::{Frame, Plane, Surface};
     /// use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
     ///
@@ -1331,18 +1336,17 @@ pub trait GeometricAlgorithmsSurface {
     /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
     /// let uv = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
     /// let points = plane.sample_points(uv);
-    /// let on = plane.lying_at(&plane, uv, points, |_| true, |q| q.x > 0.5, LINEAR_RESOLUTION);
+    /// let on = plane.lying_at((&plane, uv), points, (|_| true, |q| q.x > 0.5), LINEAR_RESOLUTION, Verify::EveryPoint);
     /// let Lying::On(p, q) = on else { panic!("{on:?}") };
     /// assert!(p.x > 0.5 && (p - q).length() < 1e-9);
     /// ```
     fn lying_at(
         &self,
-        other: &Surface,
-        other_uv: Box2,
+        other: (&Surface, Box2),
         points: impl IntoIterator<Item = Vec2>,
-        inside: impl Fn(Vec2) -> bool,
-        inside_other: impl Fn(Vec2) -> bool,
+        predicates: (impl Fn(Vec2) -> bool, impl Fn(Vec2) -> bool),
         tol: f64,
+        verify: Verify,
     ) -> Lying;
 
     /// The curves of the pieces of a loop (or of a path) in the parameter plane, moved so that they form a chain:
@@ -2395,14 +2399,13 @@ impl GeometricAlgorithmsSurface for Surface {
 
     fn lying_at(
         &self,
-        other: &Surface,
-        other_uv: Box2,
+        other: (&Surface, Box2),
         points: impl IntoIterator<Item = Vec2>,
-        inside: impl Fn(Vec2) -> bool,
-        inside_other: impl Fn(Vec2) -> bool,
+        predicates: (impl Fn(Vec2) -> bool, impl Fn(Vec2) -> bool),
         tol: f64,
+        verify: Verify,
     ) -> Lying {
-        surface_distance::lying_at(self, (other, other_uv), points, (inside, inside_other), tol)
+        surface_distance::lying_at(self, other, points, predicates, tol, verify)
     }
 
     fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>, left: bool, tol: f64) -> Vec<PCurve> {

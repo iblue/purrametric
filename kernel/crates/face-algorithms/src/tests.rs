@@ -8,7 +8,7 @@ use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Lying,
-    Orientation, PointKind, SurfaceIntersection, UncertainReason, UncertainRegion,
+    Orientation, PointKind, SurfaceIntersection, UncertainReason, UncertainRegion, Verify,
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Law,
@@ -1546,7 +1546,7 @@ fn a_ring_enclosing_nothing_on_one_face_bounds_no_common_region_as_the_samples_f
     assert_eq!(a.coincidence(b, &around, [None, None]), None);
     for (from, samples, onto) in [(a, circle, b), (b, line, a)] {
         assert!(matches!(
-            lying_on((from, None, samples), (onto, None), tol),
+            lying_on((from, None, samples), (onto, None), tol, Verify::EveryPoint),
             Lying::NoCommonPoint
         ));
     }
@@ -1699,8 +1699,8 @@ fn the_halves_of_a_tube_meet_only_along_their_rings_and_the_ring_decides_it_with
 #[test]
 fn the_ring_and_the_samples_come_to_the_same_answer_in_either_order() {
     // The special case of the ring before the samples, tested against the samples before the ring, on faces of every
-    // kind of ring: stacked boxes, a small face on a large one, a thin lens, the cap of a hemisphere, a thin ring, a
-    // disk cut out of its face, the halves of a tube.
+    // kind of ring: stacked boxes, a small face on a large one, a thin lens, the cap of a hemisphere, a disk cut out of
+    // its face, the halves of a tube, faces on one surface value.
     let mut world = World::new();
     let mut cases: Vec<(FaceId, FaceId, Option<Orientation>)> = Vec::new();
     let a = unit(&mut world);
@@ -1729,6 +1729,11 @@ fn the_ring_and_the_samples_come_to_the_same_answer_in_either_order() {
     cases.push((up, down, None));
     let (outer, inner) = (tube_half(&mut world, true), tube_half(&mut world, false));
     cases.push((outer, inner, None));
+    // Two faces on one plane value, which then needs no measure of every point.
+    let flush = cuboid(&mut world, 7, Vec3::new(0.0, 0.0, 0.5), Vec3::new(1.0, 1.0, 1.0));
+    let (flush_top, flush_bottom) = (box_face(&world, flush, 1), box_face(&world, a, 1));
+    assert_eq!(world.face(flush_top).surface(), world.face(flush_bottom).surface());
+    cases.push((flush_top, flush_bottom, Some(Orientation::Same)));
     let (left, right) = (
         cylinder_from(&mut world, Vec3::new(0.0, 50.0, 0.0), 10.0),
         cylinder_from(&mut world, Vec3::new(19.5, 50.0, 0.0), 10.0),
@@ -1756,6 +1761,20 @@ fn the_ring_and_the_samples_come_to_the_same_answer_in_either_order() {
                 expected,
                 "{a:?} on {b:?}, {first:?} first"
             );
+        }
+        // Faces on one surface value lie on each other at every common point: the first one found is the answer
+        // that measuring every common point gives.
+        let (fa, fb) = (world.face(a), world.face(b));
+        if fa.surface() == fb.surface() && expected.is_some() {
+            let tol = tolerance(fa, fb);
+            let on_a: RingCurve = |branch| &branch.pcurve_a;
+            let ring_box = around.iter().fold(Box2::empty(), |all, branch| {
+                all.union(&branch.pcurve_a.bounding_box(branch.t0, branch.t1))
+            });
+            let samples = Side::new(fa, None, (on_a, ring_box), tol).region;
+            let found = |verify| lying_on((fa, None, samples), (fb, None), tol, verify);
+            assert!(matches!(found(Verify::EveryPoint), Lying::On(..)), "{a:?} on {b:?}");
+            assert_eq!(found(Verify::FirstCounted), found(Verify::EveryPoint), "{a:?} on {b:?}");
         }
     }
 }
@@ -1836,7 +1855,7 @@ fn a_thin_ring_between_the_samples_is_found_next_to_the_ring() {
             all.union(&branch.pcurve_a.bounding_box(branch.t0, branch.t1))
         });
         assert!(matches!(
-            lying_on((f, None, samples), (o, None), tol),
+            lying_on((f, None, samples), (o, None), tol, Verify::EveryPoint),
             Lying::NoCommonPoint
         ));
         assert_eq!(f.coincidence(o, &around, [None, None]), Some(Orientation::Opposite));

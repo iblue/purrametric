@@ -24,7 +24,7 @@ use pm_numerics::{
 use pm_trace::{Counter, Trace};
 
 use crate::curve_distance::{PreparedCurve, distance_samples};
-use crate::{DISTANCE_SAMPLES, Lying, PROJECTION_TARGET};
+use crate::{DISTANCE_SAMPLES, Lying, PROJECTION_TARGET, Verify};
 
 /// The projection of a point onto a surface over `uv`: ((u, v), distance).
 ///
@@ -95,6 +95,7 @@ pub(crate) fn lying_at(
     points: impl IntoIterator<Item = Vec2>,
     (inside, inside_other): (impl Fn(Vec2) -> bool, impl Fn(Vec2) -> bool),
     tol: f64,
+    verify: Verify,
 ) -> Lying {
     assert!(
         compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
@@ -121,6 +122,9 @@ pub(crate) fn lying_at(
                 return Lying::Apart;
             }
             first = Some((at, foot));
+            if verify == Verify::FirstCounted {
+                break;
+            }
         } else {
             // With the first found, a point changes the answer only where it lies farther than the tolerance.
             let (foot, distance) = foot_of(at);
@@ -1053,6 +1057,17 @@ mod tests {
             .map_or(Lying::NoCommonPoint, |&(p, q, _)| Lying::On(p, q))
     }
 
+    /// [`lying_at`] measuring every counted point.
+    fn lying_over(
+        surface: &Surface,
+        other: (&Surface, Box2),
+        points: impl IntoIterator<Item = Vec2>,
+        predicates: (impl Fn(Vec2) -> bool, impl Fn(Vec2) -> bool),
+        tol: f64,
+    ) -> Lying {
+        lying_at(surface, other, points, predicates, tol, Verify::EveryPoint)
+    }
+
     /// The plane through `origin` with the normal `normal`.
     fn flat(origin: Vec3, normal: Vec3) -> Surface {
         Surface::Plane(Plane::new(Frame::new(origin, normal, Vec3::X).expect("not parallel")))
@@ -1085,25 +1100,25 @@ mod tests {
         // Within the tolerance: the first point counted.
         let near = flat(Vec3::new(0.0, 0.0, 0.5 * tol), Vec3::Z);
         assert_eq!(
-            lying_at(&plane, (&near, uv), points.iter().copied(), (all, all), tol),
+            lying_over(&plane, (&near, uv), points.iter().copied(), (all, all), tol),
             Lying::On(points[0], points[0])
         );
         // A tilted plane is apart at the first point already, and, counting only the middle, within.
         let tilted = flat(Vec3::ZERO, Vec3::new(0.0, 0.1, 1.0));
         assert_eq!(
-            lying_at(&plane, (&tilted, uv), points.iter().copied(), (all, all), tol),
+            lying_over(&plane, (&tilted, uv), points.iter().copied(), (all, all), tol),
             Lying::Apart
         );
         let middle = |p: Vec2| p.length() <= 1e-3;
         assert_eq!(
-            lying_at(&plane, (&tilted, uv), points.iter().copied(), (middle, all), tol),
+            lying_over(&plane, (&tilted, uv), points.iter().copied(), (middle, all), tol),
             Lying::On(Vec2::ZERO, Vec2::ZERO)
         );
         // Counting nothing, on either side.
         let nothing = |_: Vec2| false;
         for lying in [
-            lying_at(&plane, (&near, uv), points.iter().copied(), (nothing, all), tol),
-            lying_at(&plane, (&near, uv), points.iter().copied(), (all, nothing), tol),
+            lying_over(&plane, (&near, uv), points.iter().copied(), (nothing, all), tol),
+            lying_over(&plane, (&near, uv), points.iter().copied(), (all, nothing), tol),
         ] {
             assert_eq!(lying, Lying::NoCommonPoint);
         }
@@ -1111,11 +1126,11 @@ mod tests {
         let crossing = flat(Vec3::ZERO, Vec3::new(0.0, 1e-3, 1.0));
         let line_first = [Vec2::new(0.0, 0.0), Vec2::new(0.5, 0.0), Vec2::new(0.0, 0.5)];
         assert_eq!(
-            lying_at(&plane, (&crossing, uv), line_first, (all, all), tol),
+            lying_over(&plane, (&crossing, uv), line_first, (all, all), tol),
             Lying::Apart
         );
         assert_eq!(
-            lying_at(
+            lying_over(
                 &plane,
                 (&crossing, uv),
                 line_first[..2].iter().copied(),
@@ -1123,6 +1138,60 @@ mod tests {
                 tol
             ),
             Lying::On(line_first[0], line_first[0])
+        );
+    }
+
+    #[test]
+    fn the_first_counted_point_ends_the_search_for_surfaces_known_to_be_one() {
+        // Equal definitions: the first counted point ends the search, and it is the one every point counted gives.
+        let plane = flat(Vec3::ZERO, Vec3::Z);
+        let uv = b(-1.0, 1.0, -1.0, 1.0);
+        let points = sample_points(&plane, uv);
+        let all = |_: Vec2| true;
+        let first = lying_at(
+            &plane,
+            (&plane, uv),
+            points.iter().copied(),
+            (all, all),
+            1e-6,
+            Verify::FirstCounted,
+        );
+        assert_eq!(
+            first,
+            lying_over(&plane, (&plane, uv), points.iter().copied(), (all, all), 1e-6)
+        );
+        // It asks nothing of the points after the first.
+        let asked = std::cell::Cell::new(0_usize);
+        let counted = |_: Vec2| {
+            asked.set(asked.get() + 1);
+            true
+        };
+        let lying = lying_at(
+            &plane,
+            (&plane, uv),
+            points.iter().copied(),
+            (counted, counted),
+            1e-6,
+            Verify::FirstCounted,
+        );
+        assert_eq!(lying, Lying::On(points[0], points[0]));
+        assert_eq!(asked.get(), 2, "the first point and its foot, nothing after");
+        // Counted points farther away make no difference to it, as they would to the measure of every point: the
+        // planes cross in the line of the first point.
+        let tilted = flat(Vec3::ZERO, Vec3::new(0.0, 0.1, 1.0));
+        let along_then_away = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0)];
+        let first_only = lying_at(
+            &plane,
+            (&tilted, uv),
+            along_then_away,
+            (all, all),
+            1e-6,
+            Verify::FirstCounted,
+        );
+        assert_eq!(first_only, Lying::On(along_then_away[0], along_then_away[0]));
+        assert_eq!(
+            lying_over(&plane, (&tilted, uv), along_then_away, (all, all), 1e-6),
+            Lying::Apart
         );
     }
 
@@ -1158,7 +1227,7 @@ mod tests {
             let points = sample_points(s, *range);
             for inside in predicates {
                 for inside_other in predicates {
-                    let found = lying_at(
+                    let found = lying_over(
                         s,
                         (other, *other_range),
                         points.iter().copied(),
@@ -1186,7 +1255,7 @@ mod tests {
             asked.set((asked.get().0, asked.get().1 + 1));
             true
         };
-        let lying = lying_at(&plane, (&plane, uv), points, (inside, inside_other), 1e-6);
+        let lying = lying_over(&plane, (&plane, uv), points, (inside, inside_other), 1e-6);
         assert_eq!(lying, Lying::On(Vec2::new(-1.0, -1.0), Vec2::new(-1.0, -1.0)));
         assert_eq!(asked.get(), (1, 1), "every further point lies on the other plane");
     }

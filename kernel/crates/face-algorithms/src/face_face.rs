@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Lying, Orientation, PointKind,
-    SearchRegion, SurfaceIntersection,
+    SearchRegion, SurfaceIntersection, Verify,
 };
 use pm_geometry::{Coincidence, CurveEval, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_numerics::{
@@ -362,6 +362,13 @@ pub(crate) fn coincidence_by(
             Ordering::Greater => Orientation::Same,
             Ordering::Less | Ordering::Equal => Orientation::Opposite,
         };
+        // Equal definitions are one set of points: every common point lies on the other surface, so the first one
+        // found is the answer and no other need be measured.
+        let verify = if a.surface() == b.surface() {
+            Verify::FirstCounted
+        } else {
+            Verify::EveryPoint
+        };
         // At the ring: branch by branch, the points next to it, from the smaller face, then from the other.
         let by_ring = || {
             for (from, onto) in [(&small, &large), (&large, &small)] {
@@ -369,7 +376,12 @@ pub(crate) fn coincidence_by(
                 for branch in ring {
                     let beside = beside_branch(from, ring, branch);
                     decisive &= beside.decisive;
-                    match lying_on_at((from.face, from.index, &beside.points), (onto.face, onto.index), tol) {
+                    match lying_on_at(
+                        (from.face, from.index, &beside.points),
+                        (onto.face, onto.index),
+                        tol,
+                        verify,
+                    ) {
                         Lying::Apart => return Stage::Apart,
                         Lying::On(p, q) => return Stage::On(orientation(from, onto, p, q)),
                         Lying::NoCommonPoint => {}
@@ -384,7 +396,12 @@ pub(crate) fn coincidence_by(
         // Over the samples: from the smaller face, then from the other.
         let by_samples = || {
             for (from, onto) in [(&small, &large), (&large, &small)] {
-                match lying_on((from.face, from.index, from.region), (onto.face, onto.index), tol) {
+                match lying_on(
+                    (from.face, from.index, from.region),
+                    (onto.face, onto.index),
+                    tol,
+                    verify,
+                ) {
                     Lying::Apart => return Stage::Apart,
                     Lying::On(p, q) => return Stage::On(orientation(from, onto, p, q)),
                     Lying::NoCommonPoint => {}
@@ -404,6 +421,7 @@ pub(crate) fn coincidence_by(
         } else {
             match by_ring() {
                 Stage::Apart | Stage::Nothing { decisive: true } => None,
+                Stage::On(at_ring) if verify == Verify::FirstCounted => Some(at_ring),
                 Stage::On(at_ring) => match by_samples() {
                     Stage::Apart => None,
                     Stage::On(orientation) => Some(orientation),
@@ -439,7 +457,7 @@ pub(crate) struct Side<'a> {
     /// The index over the lanes of `face`, if one was built.
     index: Option<&'a LaneIndex>,
     /// The box in the parameter plane of `face` that holds the common region.
-    region: Box2,
+    pub(crate) region: Box2,
     /// Whether `region` reaches a pole of the surface beyond the ring ([`region_box`]).
     to_pole: bool,
     /// The curves of the branches of the ring on `face`.
@@ -710,9 +728,10 @@ pub(crate) fn lying_on(
     (from, from_index, samples): (FaceRef<'_>, Option<&LaneIndex>, Box2),
     onto: (FaceRef<'_>, Option<&LaneIndex>),
     tol: f64,
+    verify: Verify,
 ) -> Lying {
     let points = from.surface().sample_points(samples);
-    lying_on_at((from, from_index, &points), onto, tol)
+    lying_on_at((from, from_index, &points), onto, tol, verify)
 }
 
 /// How the surface of `from` lies on that of `onto` at the points `points` of the parameter plane of `from`, by
@@ -722,25 +741,26 @@ pub(crate) fn lying_on(
 ///
 /// A point is classified in the faces only where it can change the answer
 /// ([`pm_geometric_algorithms::GeometricAlgorithmsSurface::lying_at`]): until the first common one is found, then
-/// only where it lies farther than the tolerance from the surface of `onto`.
+/// only where it lies farther than the tolerance from the surface of `onto`. With [`Verify::FirstCounted`], for
+/// surfaces known to be one set of points, the first common one ends the search.
 ///
 /// # Cost
 /// Per point a projection onto `onto` (before the first common one only for a point inside `from`). A classification
 /// in `from` and, inside it, in `onto` per point until the first common one, and after it for a point farther than the
-/// tolerance only.
+/// tolerance only; nothing after it with [`Verify::FirstCounted`].
 pub(crate) fn lying_on_at(
     (from, from_index, points): (FaceRef<'_>, Option<&LaneIndex>, &[Vec2]),
     (onto, onto_index): (FaceRef<'_>, Option<&LaneIndex>),
     tol: f64,
+    verify: Verify,
 ) -> Lying {
     let inside = |uv: Vec2| classify_in(from, uv, from_index) == Containment::Inside;
     let inside_other = |on: Vec2| classify_in(onto, on, onto_index) == Containment::Inside;
     from.surface().lying_at(
-        onto.surface(),
-        uv_box(onto, onto_index),
+        (onto.surface(), uv_box(onto, onto_index)),
         points.iter().copied(),
-        inside,
-        inside_other,
+        (inside, inside_other),
         tol,
+        verify,
     )
 }

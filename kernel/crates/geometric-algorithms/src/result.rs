@@ -72,6 +72,21 @@ pub enum Lying {
     NoCommonPoint,
 }
 
+/// How far a search for the first counted point goes on once it has one
+/// ([`crate::GeometricAlgorithmsSurface::lying_at`]).
+///
+/// # Cost
+/// 1 byte, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verify {
+    /// Every further counted point is measured too, and one lying farther than the tolerance makes the surfaces
+    /// apart.
+    EveryPoint,
+    /// The first counted point ends the search: the surfaces are known to be one set of points (equal definitions),
+    /// so that every counted point lies on the other surface.
+    FirstCounted,
+}
+
 /// A point where two curves cross or touch.
 ///
 /// # Cost
