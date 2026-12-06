@@ -7,7 +7,10 @@
 use std::cmp::Ordering;
 
 use crate::accuracy::{compare_parameters, same_parameter};
-use crate::bound::{UpperBound, product_outward, quotient_outward, root_down, root_up, sum_down, sum_up, within_ulps};
+use crate::bound::{
+    UpperBound, product_down, product_outward, product_up, quotient_outward, root_down, root_up, sum_down, sum_up,
+    within_ulps,
+};
 use crate::compare::{Comparison, compare_exact, larger_exact, smaller_exact};
 use crate::vector::Vec3;
 
@@ -90,6 +93,17 @@ pub fn consecutive_stops<T: Copy>(stops: &[(f64, T)], period: Option<f64>) -> Ve
 pub struct Range {
     lo: f64,
     hi: f64,
+}
+
+/// The signs of the numbers of a range, for the choice of the corners of a product ([`Range::times`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Signs {
+    /// Every number is 0 or above.
+    NotNegative,
+    /// Every number is 0 or below, and some below.
+    NotPositive,
+    /// The range holds numbers of both signs.
+    Both,
 }
 
 impl Range {
@@ -481,6 +495,11 @@ impl Range {
     /// interval arithmetic, for bounds assembled from bounded factors, e.g. a coordinate of a rotating frame times a
     /// coordinate of a point in it.
     ///
+    /// Where the signs of the ends say which corners hold the least and the greatest product (a range not below 0 or
+    /// not above 0 says it), only those two products are made; two ranges that hold both signs make the four. The
+    /// hull is that of the four products, bit for bit, unless a product underflows to a subnormal number or to 0, where
+    /// the four may reach one step further outward.
+    ///
     /// # Parameters
     /// - `other`: the range of the second factor.
     ///
@@ -489,7 +508,7 @@ impl Range {
     /// end.
     ///
     /// # Cost
-    /// O(1), four products.
+    /// O(1), two products where a sign decides the corners, else four.
     ///
     /// # Examples
     /// ```
@@ -503,7 +522,35 @@ impl Range {
     /// ```
     #[inline]
     pub fn times(self, other: Range) -> Range {
-        Range::corners(self, other, product_outward).expect("a product of two ends is a number, 0 where an end is 0")
+        let (a, b) = (self, other);
+        // The corners, as (end of a, end of b), of the least and of the greatest product.
+        let (least, greatest) = match (a.signs(), b.signs()) {
+            (Signs::NotNegative, Signs::NotNegative) => ((a.lo, b.lo), (a.hi, b.hi)),
+            (Signs::NotNegative, Signs::NotPositive) => ((a.hi, b.lo), (a.lo, b.hi)),
+            (Signs::NotNegative, Signs::Both) => ((a.hi, b.lo), (a.hi, b.hi)),
+            (Signs::NotPositive, Signs::NotNegative) => ((a.lo, b.hi), (a.hi, b.lo)),
+            (Signs::NotPositive, Signs::NotPositive) => ((a.hi, b.hi), (a.lo, b.lo)),
+            (Signs::NotPositive, Signs::Both) => ((a.lo, b.hi), (a.lo, b.lo)),
+            (Signs::Both, Signs::NotNegative) => ((a.lo, b.hi), (a.hi, b.hi)),
+            (Signs::Both, Signs::NotPositive) => ((a.hi, b.lo), (a.lo, b.lo)),
+            (Signs::Both, Signs::Both) => {
+                return Range::corners(a, b, product_outward)
+                    .expect("a product of two ends is a number, 0 where an end is 0");
+            }
+        };
+        Range::new(product_down(least.0, least.1), product_up(greatest.0, greatest.1))
+    }
+
+    /// The signs the range holds: not below 0, else not above 0, else both.
+    #[inline]
+    fn signs(self) -> Signs {
+        if self.lo >= 0.0 {
+            Signs::NotNegative
+        } else if self.hi <= 0.0 {
+            Signs::NotPositive
+        } else {
+            Signs::Both
+        }
     }
 
     /// True where both ends are the same number, bit for bit (a range [−0, 0] is not one).
@@ -1261,14 +1308,62 @@ mod tests {
                 if !(a.is_point() || b.is_point()) {
                     continue;
                 }
-                let product = std::panic::catch_unwind(|| a.times(b).ends()).ok();
-                assert_eq!(product, hull(a, b, product_outward), "{a:?} times {b:?}");
+                assert_same_hull(a.times(b), a, b);
                 let zero_inside = b.lo() <= 0.0 && 0.0 <= b.hi();
                 if !zero_inside {
                     let quotient = a.over(b);
                     let general = hull(a, b, quotient_outward).unwrap_or(Range::ALL.ends());
                     assert_eq!(quotient.ends(), general, "{a:?} over {b:?}");
                 }
+            }
+        }
+    }
+
+    /// Asserts that `product`, the product of `a` and `b`, is the hull of the four products of their ends, bit for
+    /// bit; where an end of that is subnormal (a product underflowed), `product` lies within it.
+    fn assert_same_hull(product: Range, a: Range, b: Range) {
+        let general = Range::corners(a, b, product_outward).expect("a product of two ends is a number");
+        let reaches = |x: f64| x == 0.0 || x.is_normal() || x.is_infinite();
+        if reaches(general.lo()) && reaches(general.hi()) {
+            assert_eq!(
+                (product.lo(), product.hi()),
+                (general.lo(), general.hi()),
+                "{a:?} times {b:?}"
+            );
+        } else {
+            assert!(
+                general.lo() <= product.lo() && product.hi() <= general.hi(),
+                "{a:?} times {b:?}: {product:?} not within {general:?}"
+            );
+        }
+    }
+
+    /// The numbers the tests of the product take their ends from: the neighbours of the numbers that make a product
+    /// exact or rounded alike, zeros of both signs, subnormal, huge and infinite ones.
+    fn ends_of_products() -> Vec<f64> {
+        let mut ends = vec![0.0, -0.0, 1e-310, 1e300, f64::INFINITY, f64::MIN_POSITIVE];
+        for base in [1.0_f64, 2.0, 0.5, 3.0, 0.1, 1.5, 1e10] {
+            ends.extend([base, base.next_up(), base.next_down(), base.next_up().next_up()]);
+        }
+        let negated: Vec<f64> = ends.iter().map(|x| -x).collect();
+        ends.extend(negated);
+        ends
+    }
+
+    #[test]
+    fn the_product_of_two_ranges_is_the_hull_of_the_four_products_of_their_ends() {
+        let ends = ends_of_products();
+        let ranges: Vec<Range> = ends
+            .iter()
+            .flat_map(|&lo| {
+                ends.iter()
+                    .filter(move |&&hi| lo <= hi)
+                    .map(move |&hi| Range::new(lo, hi))
+            })
+            .collect();
+        for &a in &ranges {
+            for &b in &ranges {
+                assert_same_hull(a.times(b), a, b);
             }
         }
     }
