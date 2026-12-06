@@ -1,6 +1,7 @@
 //! The supports of a blend evaluated for its system: point, unit normal and their derivatives up to the second order,
 //! on a surface or on a curve.
 
+use std::cell::Cell;
 use std::f64::consts::TAU;
 
 use pm_geometry::{BlendSupport, CurveEval, CurveSupport, Surface, SurfaceDerivatives, SurfaceEval};
@@ -31,26 +32,56 @@ pub(crate) struct SupportBend {
     pub(crate) nvv: Vec3,
 }
 
+/// The sign that orients N = S_u × S_v of each support like its normal, as the first evaluation of a solve found it:
+/// the places of one solve lie within a Newton of each other, on one piece of the surface where N does not vanish, and
+/// a continuous normal keeps its sign along N there. One evaluation of the normal of the surface serves every
+/// evaluation of the solve, each of which would ask the surface for it again.
+///
+/// Invariant: an entry present is the sign at a place of its support that a solve evaluated. Established by
+/// [`SupportPoint::at`].
+///
+/// # Cost
+/// Two optional numbers.
+#[derive(Default)]
+pub(crate) struct Orientation {
+    signs: [Cell<Option<f64>>; 2],
+}
+
 impl SupportPoint {
     /// The support at (u, v): n = N / |N| with N = S_u × S_v oriented like the normal of the surface, and its
-    /// derivatives (N_u − n (n · N_u)) / |N| by Weingarten's rule; empty where N vanishes (a pole).
+    /// derivatives (N_u − n (n · N_u)) / |N| by Weingarten's rule; empty where N vanishes (a pole). The orientation
+    /// is that of the normal of the surface at this place, the first the support is evaluated at, and then the
+    /// one kept ([`Orientation`]).
     ///
     /// # Cost
-    /// The derivatives of the surface up to the second order.
-    pub(crate) fn at(surface: &Surface, u: f64, v: f64) -> Option<SupportPoint> {
-        SupportPoint::of(surface, u, v, &surface.derivatives(u, v, 2)).map(|(p, _, _)| p)
+    /// The derivatives of the surface up to the second order, and its normal where `orientation` has none.
+    pub(crate) fn at(surface: &Surface, u: f64, v: f64, orientation: &Cell<Option<f64>>) -> Option<SupportPoint> {
+        let d = surface.derivatives(u, v, 2);
+        let (point, sign, _) = SupportPoint::of(surface, u, v, &d, orientation.get())?;
+        orientation.set(Some(sign));
+        Some(point)
     }
 
     /// The support at (u, v) from its derivatives `d` (at least of the second order), with the sign that orients
-    /// N = S_u × S_v like the normal of the surface and |N|; empty where N vanishes.
+    /// N = S_u × S_v like the normal of the surface (`orientation` if known, otherwise the normal of the surface
+    /// there) and |N|; empty where N vanishes.
     ///
     /// The surface is asked for its normal only where N does not vanish. Where it vanishes there is nothing
     /// to orient, and not every surface has a normal there: a loft has none where its derivatives are parallel, and a
     /// Newton of the cross section on a loft whose section map folds, started from the predictor of a step, reached
     /// such a place exactly and failed on the precondition of the normal of the loft.
-    fn of(surface: &Surface, u: f64, v: f64, d: &SurfaceDerivatives) -> Option<(SupportPoint, f64, f64)> {
+    fn of(
+        surface: &Surface,
+        u: f64,
+        v: f64,
+        d: &SurfaceDerivatives,
+        orientation: Option<f64>,
+    ) -> Option<(SupportPoint, f64, f64)> {
         d.normal()?;
-        let oriented = d.oriented_normal(surface.normal(u, v))?;
+        let oriented = match orientation {
+            Some(sign) => d.oriented_normal_by(sign)?,
+            None => d.oriented_normal(surface.normal(u, v))?,
+        };
         let point = SupportPoint {
             point: d.at(0, 0),
             normal: oriented.n,
@@ -97,7 +128,7 @@ impl SupportPoint {
     /// The derivatives of the surface up to the third order.
     pub(crate) fn bent(surface: &Surface, u: f64, v: f64) -> Option<(SupportPoint, SupportBend)> {
         let d = surface.derivatives(u, v, 3);
-        let (p, sign, length) = SupportPoint::of(surface, u, v, &d)?;
+        let (p, sign, length) = SupportPoint::of(surface, u, v, &d, None)?;
         let (su, sv, suu, suv, svv) = (p.su, p.sv, d.at(2, 0), d.at(1, 1), d.at(0, 2));
         let n = p.normal;
         let big_u = (suu.cross(sv) + su.cross(suv)) * sign;
@@ -136,8 +167,19 @@ impl SupportBend {
 impl Build<'_> {
     /// The support `side` at its parameters.
     pub(super) fn support_point(&self, side: usize, u: f64, v: f64) -> Option<SupportPoint> {
+        self.support_point_in(side, u, v, &Orientation::default())
+    }
+
+    /// The support `side` at its parameters, oriented as the other places of one solve ([`Orientation`]).
+    pub(super) fn support_point_in(
+        &self,
+        side: usize,
+        u: f64,
+        v: f64,
+        orientation: &Orientation,
+    ) -> Option<SupportPoint> {
         match self.definition.support_at(side) {
-            BlendSupport::Surface(s, _) => SupportPoint::at(s, u, v),
+            BlendSupport::Surface(s, _) => SupportPoint::at(s, u, v, &orientation.signs[side]),
             BlendSupport::Curve(c) => Some(SupportPoint::on_curve(c, u, v).0),
         }
     }

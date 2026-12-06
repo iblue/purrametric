@@ -1,6 +1,7 @@
 //! The tests of the build of a blend surface: its cross sections, its march and run-outs, its fit in chunks and their
 //! extension, and the evaluation of the surfaces it builds.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
@@ -814,12 +815,39 @@ fn a_support_whose_derivatives_are_parallel_has_no_point_for_the_system() {
         )))
     };
     let flat = loft(section(Vec3::X, Vec3::X));
-    assert!(SupportPoint::at(&flat, 0.5, 0.5).is_none());
+    assert!(SupportPoint::at(&flat, 0.5, 0.5, &Cell::new(None)).is_none());
     let skew = loft(section(Vec3::Z, Vec3::Y));
-    let p = SupportPoint::at(&skew, 0.5, 0.5).expect("a regular point");
+    let p = SupportPoint::at(&skew, 0.5, 0.5, &Cell::new(None)).expect("a regular point");
     assert!((p.normal.length() - 1.0).abs() < 1e-15);
     assert!(p.normal.dot(p.su).abs() < 1e-15 && p.normal.dot(p.sv).abs() < 1e-15);
     assert!(p.normal.dot(skew.normal(0.5, 0.5)) > 0.0);
+}
+
+#[test]
+fn a_support_keeps_the_orientation_it_was_first_evaluated_with_within_a_solve() {
+    // A cylinder with its normal outwards and a plane with its normal down: the first evaluation takes the sign from
+    // the normal of the surface, and the places after it, near the first, the one kept; the same support as the
+    // support evaluated alone with the normal of the surface at each of them.
+    let cylinder = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let down = plane(Vec3::ZERO, -Vec3::Z);
+    for surface in [&cylinder, &down] {
+        let kept = Cell::new(None);
+        for (u, v) in [(0.7, 0.2), (0.71, 0.21), (0.69, 0.19)] {
+            let again = SupportPoint::at(surface, u, v, &kept).expect("no pole");
+            let alone = SupportPoint::at(surface, u, v, &Cell::new(None)).expect("no pole");
+            assert_eq!((again.normal, again.nu, again.nv), (alone.normal, alone.nu, alone.nv));
+            assert!(kept.get().is_some());
+            assert!(again.normal.dot(surface.normal(u, v)) > 0.0);
+        }
+    }
+    // The sign kept is the one used: a support kept with the opposite sign has the opposite normal.
+    let flipped = SupportPoint::at(&cylinder, 0.7, 0.2, &Cell::new(None)).expect("no pole");
+    let kept = Cell::new(Some(-flipped.normal.dot(cylinder.normal(0.7, 0.2)).signum()));
+    let against = SupportPoint::at(&cylinder, 0.7, 0.2, &kept).expect("no pole");
+    assert_eq!(against.normal, -flipped.normal);
 }
 
 #[test]
@@ -2508,7 +2536,7 @@ fn the_second_derivatives_of_a_support_are_the_differences_of_its_first() {
     let h = DIFFERENCE_STEP;
     for (surface, (u, v)) in [(&torus, (0.7, -1.2)), (&torus, (2.9, 0.4)), (&cylinder, (1.1, 3.0))] {
         let (p, bend) = SupportPoint::bent(surface, u, v).expect("no pole");
-        let at = |u: f64, v: f64| SupportPoint::at(surface, u, v).expect("no pole");
+        let at = |u: f64, v: f64| SupportPoint::at(surface, u, v, &Cell::new(None)).expect("no pole");
         let (pu0, pu1, pv0, pv1) = (at(u - h, v), at(u + h, v), at(u, v - h), at(u, v + h));
         let near = |a: Vec3, b: Vec3| (a - b).length() <= DIFFERENCE_MATCH * (1.0 + b.length());
         let d = |a: Vec3, b: Vec3| (b - a) * (1.0 / (2.0 * h));

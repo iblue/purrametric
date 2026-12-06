@@ -20,7 +20,7 @@ use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
 use super::Build;
 use super::run_out::RUN_OUT_CORRECTOR_TARGET;
-use super::support::SupportPoint;
+use super::support::{Orientation, SupportPoint};
 use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 
 /// How often a range is halved at most to find a place: the bisection for the place where the cross sections end, which
@@ -167,8 +167,16 @@ impl Build<'_> {
     /// # Cost
     /// The derivatives of both supports up to the second order.
     pub(super) fn offsets(&self, x: &[f64; 4], r: f64) -> Option<Offsets> {
-        let a = self.support_point(0, x[0], x[1])?;
-        let b = self.support_point(1, x[2], x[3])?;
+        self.offsets_in(x, r, &Orientation::default())
+    }
+
+    /// [`Self::offsets`] with the supports oriented as the other places of one solve ([`Orientation`]).
+    ///
+    /// # Cost
+    /// As for [`Self::offsets`], without the normals of the supports where `orientation` has them.
+    pub(super) fn offsets_in(&self, x: &[f64; 4], r: f64, orientation: &Orientation) -> Option<Offsets> {
+        let a = self.support_point_in(0, x[0], x[1], orientation)?;
+        let b = self.support_point_in(1, x[2], x[3], orientation)?;
         let (sa, sb) = (self.sigma(0) * r, self.sigma(1) * r);
         let centres = [a.point + a.normal * sa, b.point + b.normal * sb];
         let columns = [
@@ -202,8 +210,14 @@ impl Build<'_> {
     ///
     /// # Cost
     /// The derivatives of both supports up to the second order.
-    pub(super) fn system_in(&self, plane: &SectionPlane, x: &[f64; 4], r: [f64; 3]) -> Option<Evaluation> {
-        let o = self.offsets(x, r[0])?;
+    pub(super) fn system_in(
+        &self,
+        plane: &SectionPlane,
+        x: &[f64; 4],
+        r: [f64; 3],
+        orientation: &Orientation,
+    ) -> Option<Evaluation> {
+        let o = self.offsets_in(x, r[0], orientation)?;
         let (value, jacobian) = o.equations(plane.point, plane.tangent);
         let ball_by_u = o.a.normal * (self.sigma(0) * r[1]);
         let du = ball_by_u - o.b.normal * (self.sigma(1) * r[1]);
@@ -238,7 +252,7 @@ impl Build<'_> {
         x: &[f64; 4],
         r: [f64; 3],
     ) -> Option<([f64; 4], [[f64; 4]; 4], [f64; 4], Vec3)> {
-        let e = self.system_in(&self.section_plane(u), x, r)?;
+        let e = self.system_in(&self.section_plane(u), x, r, &Orientation::default())?;
         Some((e.value, e.jacobian, e.partial, e.offsets.centres[0]))
     }
 
@@ -334,6 +348,7 @@ impl Build<'_> {
         Trace::count(Counter::BlendSections, 1);
         let r = self.radius(u)?;
         let plane = self.section_plane(u);
+        let orientation = Orientation::default();
         // The system at u with its last evaluation kept: a Newton ends at the unknowns it evaluated last, where what
         // follows reads the system again.
         // It is lent, not handed out: the iterations of Newton read only its values and Jacobian.
@@ -341,7 +356,7 @@ impl Build<'_> {
         let evaluate = |x: &[f64; 4]| -> Ref<'_, Option<Evaluation>> {
             let bits = x.map(f64::to_bits);
             if !matches!(&*last.borrow(), Some((at, _)) if *at == bits) {
-                *last.borrow_mut() = Some((bits, self.system_in(&plane, x, r)));
+                *last.borrow_mut() = Some((bits, self.system_in(&plane, x, r, &orientation)));
             }
             Ref::map(last.borrow(), |kept| &kept.as_ref().expect("kept just above").1)
         };
@@ -764,6 +779,7 @@ impl Build<'_> {
         let mut x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
         let (lower, upper) = self.bounds(&x);
         let plane = self.section_plane(at);
+        let orientation = Orientation::default();
         for k in (0..=BLEND_MARCH_HALVINGS).rev() {
             let scale = 1.0 / (1u64 << k) as f64;
             let rk = r.map(|v| v * scale);
@@ -776,7 +792,7 @@ impl Build<'_> {
                 )
             });
             x = Newton::solve(
-                |x: &[f64; 4]| match self.system_in(&plane, x, rk) {
+                |x: &[f64; 4]| match self.system_in(&plane, x, rk, &orientation) {
                     Some(e) => (e.value, e.jacobian),
                     None => ([f64::NAN; 4], [[0.0; 4]; 4]),
                 },
@@ -786,7 +802,7 @@ impl Build<'_> {
                 CORRECTOR_TARGET,
             )?;
             if Trace::records_steps()
-                && let Some(e) = self.system_in(&plane, &x, rk)
+                && let Some(e) = self.system_in(&plane, &x, rk, &orientation)
             {
                 grown.push(e.offsets.centres[0]);
             }

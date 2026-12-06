@@ -180,6 +180,28 @@ impl SurfaceDerivatives {
     /// # Cost
     /// Five cross products and two normalizations, no allocation.
     pub fn oriented_normal(&self, normal: Vec3) -> Option<OrientedNormal> {
+        let big = self.at(1, 0).cross(self.at(0, 1));
+        let sign = match compare_exact(
+            normal.dot(big),
+            0.0,
+            "the normal of the surface is parallel to N, so the product is ± its length, not zero",
+        ) {
+            Ordering::Less => -1.0,
+            Ordering::Equal | Ordering::Greater => 1.0,
+        };
+        self.oriented_normal_by(sign)
+    }
+
+    /// [`SurfaceDerivatives::oriented_normal`] with the sign that orients N given: +1 where the normal of the surface
+    /// lies along N = S_u × S_v, −1 against it, as it was found at this or at a place near it (the sign is that of a
+    /// whole piece of the surface where N does not vanish: a continuous normal cannot change it elsewhere).
+    ///
+    /// # Preconditions
+    /// `order` ≥ 2; `sign` is 1 or −1.
+    ///
+    /// # Cost
+    /// As for [`SurfaceDerivatives::oriented_normal`].
+    pub fn oriented_normal_by(&self, sign: f64) -> Option<OrientedNormal> {
         assert!(
             self.order >= 2,
             "the derivatives of the normal need the order 2, got {}",
@@ -192,14 +214,6 @@ impl SurfaceDerivatives {
         if compare_exact(length, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal {
             return None;
         }
-        let sign = match compare_exact(
-            normal.dot(big),
-            0.0,
-            "the normal of the surface is parallel to N, so the product is ± its length, not zero",
-        ) {
-            Ordering::Less => -1.0,
-            Ordering::Equal | Ordering::Greater => 1.0,
-        };
         let n = big * (sign / length);
         let derive = |dn: Vec3| {
             let dn = dn * sign;
@@ -1232,6 +1246,22 @@ mod tests {
         let mut pole = d;
         pole.set(1, 0, Vec3::ZERO);
         assert_eq!(pole.oriented_normal(Vec3::X), None);
+        assert_eq!(pole.oriented_normal_by(1.0), None);
+    }
+
+    #[test]
+    fn the_normal_oriented_by_a_sign_is_the_normal_oriented_like_the_surface_that_has_it() {
+        // The same sphere point: the sign the surface's normal gives (1 outwards, −1 inwards) oriented by itself is
+        // what the normal of the surface orients, whatever the place it was found at.
+        let mut d = SurfaceDerivatives::new(2);
+        d.set(0, 0, Vec3::new(2.0, 0.0, 0.0));
+        d.set(1, 0, Vec3::new(0.0, 2.0, 0.0));
+        d.set(0, 1, Vec3::new(0.0, 0.0, 2.0));
+        d.set(2, 0, Vec3::new(-2.0, 0.0, 0.0));
+        d.set(0, 2, Vec3::new(-2.0, 0.0, 0.0));
+        for (normal, sign) in [(Vec3::X, 1.0), (-Vec3::X, -1.0)] {
+            assert_eq!(d.oriented_normal_by(sign), d.oriented_normal(normal));
+        }
     }
 
     #[test]
