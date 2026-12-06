@@ -10,6 +10,7 @@
 //! `RAYON_NUM_THREADS=1` runs all of it on one thread, which keeps a count of instructions
 //! free of the threads of the pool looking for work.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::sync::Arc;
 use std::time::Instant;
@@ -150,18 +151,41 @@ fn feature_count(content: &str) -> usize {
     serde_json::from_str::<Features>(content).map_or(0, |file| file.features.len())
 }
 
-/// The report as text: the wall time, the sum of the times of the parts, and the slowest `worst` parts.
+impl BuildReport {
+    /// How long after the mean of the ends of the threads the last thread ended, in ns: the time in which the other
+    /// threads had no part to build, the tail of the run. Where every thread ends with the run it is 0; a part that
+    /// starts last and runs alone makes it as long as that part runs on.
+    ///
+    /// # Cost
+    /// O(parts).
+    pub fn tail(&self) -> u64 {
+        let mut ends: BTreeMap<usize, u64> = BTreeMap::new();
+        for part in &self.parts {
+            let end = ends.entry(part.thread).or_default();
+            *end = (*end).max(part.start + part.time);
+        }
+        let Some(last) = ends.values().copied().max() else {
+            return 0;
+        };
+        let mean = ends.values().sum::<u64>() / ends.len() as u64;
+        last - mean
+    }
+}
+
+/// The report as text: the wall time, the sum of the times of the parts, the tail of the run ([`BuildReport::tail`]),
+/// and the slowest `worst` parts.
 pub fn build_report(report: &BuildReport, worst: usize) -> String {
     let ms = |ns: u64| ns as f64 / 1e6;
     let sum: u64 = report.parts.iter().map(|p| p.time).sum();
     let mut slowest: Vec<&Built> = report.parts.iter().collect();
     slowest.sort_by_key(|p| std::cmp::Reverse(p.time));
     let mut out = format!(
-        "{} parts built on {} threads: wall {:.0} ms, sum of the parts {:.0} ms\n",
+        "{} parts built on {} threads: wall {:.0} ms, sum of the parts {:.0} ms, tail {:.0} ms\n",
         report.parts.len(),
         report.jobs,
         ms(report.wall),
-        ms(sum)
+        ms(sum),
+        ms(report.tail())
     );
     for p in slowest.iter().take(worst) {
         out.push_str(&format!("  {:9.1} ms {}\n", ms(p.time), p.test));
@@ -258,6 +282,30 @@ mod tests {
         started.sort_unstable();
         let started: Vec<usize> = started.into_iter().map(|(_, i)| i).collect();
         assert_eq!(started, build_order(&estimates));
+    }
+
+    #[test]
+    fn the_tail_is_the_time_the_last_thread_ends_after_the_mean_of_the_ends() {
+        let built = |thread, start, time| Built {
+            test: String::new(),
+            start,
+            time,
+            thread,
+            regenerated: true,
+        };
+        let report = |parts| BuildReport {
+            jobs: 2,
+            wall: 0,
+            parts,
+        };
+        // Both threads end together: no tail. Two parts on the first thread count by their last end.
+        assert_eq!(
+            report(vec![built(0, 0, 40), built(0, 40, 60), built(1, 0, 100)]).tail(),
+            0
+        );
+        // One thread ends 60 after the other: 30 after the mean.
+        assert_eq!(report(vec![built(0, 0, 40), built(1, 0, 100)]).tail(), 30);
+        assert_eq!(report(Vec::new()).tail(), 0);
     }
 
     #[test]
