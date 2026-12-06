@@ -26,7 +26,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
-use pm_trace::{Counter, Module, Span, Trace, map_slots};
+use pm_trace::{Counter, Module, Span, Trace, map_slots_until};
 
 use crate::arrangement::{
     ArrangementError, CandidatePair, Participant, ParticipantId, Participants, face_names, inconsistent,
@@ -228,7 +228,7 @@ pub(crate) struct Table {
 
 /// What the geometry answers to a pair below faces against faces, asked before the table takes any answer. A question
 /// depends on the world and the participants only, never on what another pair found, so that all pairs ask at once
-/// ([`map_slots`]) and the table then takes the answers in the order of the pairs, as it would have asked them.
+/// ([`map_slots_until`]) and the table then takes the answers in the order of the pairs, as it would have asked them.
 enum Asked {
     /// The pair asks no question of the geometry, or none that is needed: the same edge twice, or an edge along the
     /// rim of the face.
@@ -238,6 +238,14 @@ enum Asked {
     /// The edge of a [`CandidatePair::EdgeFace`] against the face, and beyond the face where it is continued
     /// ([`beyond_points`]).
     EdgeFace(Result<(EdgeFaceIntersection, Vec<CurveSurfacePoint>), IntersectionError>),
+}
+
+impl Asked {
+    /// Whether the question failed: the table fails with the first pair that does, so the pairs behind it need no
+    /// answer.
+    fn fails(&self) -> bool {
+        matches!(self, Asked::Edges(Err(_)) | Asked::EdgeFace(Err(_)))
+    }
 }
 
 /// Whether the pair asks a question of the geometry that [`ask`] answers ahead: of two edges, or of an edge and a face.
@@ -371,11 +379,16 @@ impl Table {
             let mut table = Table::empty();
             let mut faces = Vec::new();
             let asking: Vec<CandidatePair> = pairs.iter().copied().filter(|&p| asks_geometry(p)).collect();
-            let mut asked = map_slots(Module::Operations, &asking, |&pair| {
-                Trace::span(Span::ArrangementEvents, Module::Operations, || {
-                    ask(world, participants, pair)
-                })
-            })
+            let mut asked = map_slots_until(
+                Module::Operations,
+                &asking,
+                |&pair| {
+                    Trace::span(Span::ArrangementEvents, Module::Operations, || {
+                        ask(world, participants, pair)
+                    })
+                },
+                Asked::fails,
+            )
             .into_iter();
             for &pair in &pairs {
                 let fail = |e| ArrangementError::IntersectionFailed(pair, e);
@@ -694,7 +707,7 @@ impl Table {
     ///
     /// # Cost
     /// One restricted curve × surface intersection per section and partner face not covered by the whole-edge answer,
-    /// all asked at once ([`map_slots`]) and taken in the order of the sections.
+    /// all asked at once ([`map_slots_until`], none behind the first that fails) and taken in the order of the sections.
     fn parameterize_sections(&mut self, world: &World) -> Result<(), ArrangementError> {
         // The questions: a section on an edge and a face of its partner that has no curve of it yet, once per face.
         let mut asks: Vec<(usize, FaceId, f64)> = Vec::new();
@@ -712,20 +725,25 @@ impl Table {
             }
         }
         let sections = &self.sections;
-        let answers = map_slots(Module::Operations, &asks, |&(i, face, tol)| {
-            let s = &sections[i];
-            let (source, face) = (world.edge(s.edge), world.face(face));
-            let fail = |e| ArrangementError::IntersectionFailed(CandidatePair::EdgeFace(s.edge, face.id()), e);
-            let x = source
-                .intersect_surface(face.surface(), s.t0, s.t1, face.uv_box(), tol)
-                .map_err(fail)?;
-            let section = x
-                .sections
-                .into_iter()
-                .find(|p| same_parameter(p.t0, s.t0) && same_parameter(p.t1, s.t1))
-                .ok_or_else(|| fail(IntersectionError::Unsupported(source.curve().eval((s.t0 + s.t1) / 2.0))))?;
-            Ok((section.tolerance(), section.pcurve))
-        });
+        let answers = map_slots_until(
+            Module::Operations,
+            &asks,
+            |&(i, face, tol)| {
+                let s = &sections[i];
+                let (source, face) = (world.edge(s.edge), world.face(face));
+                let fail = |e| ArrangementError::IntersectionFailed(CandidatePair::EdgeFace(s.edge, face.id()), e);
+                let x = source
+                    .intersect_surface(face.surface(), s.t0, s.t1, face.uv_box(), tol)
+                    .map_err(fail)?;
+                let section = x
+                    .sections
+                    .into_iter()
+                    .find(|p| same_parameter(p.t0, s.t0) && same_parameter(p.t1, s.t1))
+                    .ok_or_else(|| fail(IntersectionError::Unsupported(source.curve().eval((s.t0 + s.t1) / 2.0))))?;
+                Ok((section.tolerance(), section.pcurve))
+            },
+            |answer: &Result<(f64, PCurve), ArrangementError>| answer.is_err(),
+        );
         for (&(i, face, _), answer) in asks.iter().zip(answers) {
             let (tolerance, pcurve): (f64, PCurve) = answer?;
             let s = &mut self.sections[i];
