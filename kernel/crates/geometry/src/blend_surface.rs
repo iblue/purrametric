@@ -2677,7 +2677,7 @@ impl BlendSurface {
         let noise = net.rate_rounding * (across_size + net.point_rounding)
             + along_size * net.point_rounding
             + up(NET_ROUNDINGS * f64::EPSILON / 2.0) * (along_size * across_size);
-        cross_product_cone::<QUARTER_NORMAL_POINTS>(
+        cross_product_cone(
             (PIECE_DEGREE - 1, ARC_DEGREE),
             (PIECE_DEGREE, ARC_DEGREE),
             |i1, j1, i2, j2| along[i1][j1].cross(across[i2][j2]),
@@ -2691,10 +2691,6 @@ const ARC_DEGREE: usize = 2;
 
 /// The number of coefficients of [`ARC_DEGREE`].
 const ARC_POINTS: usize = ARC_DEGREE + 1;
-
-/// The number of Bernstein coefficients of the numerator of the normal over a span and a quarter
-/// ([`BlendSurface::quarter_cone`]): of the degree (2 · [`PIECE_DEGREE`] − 1, 2 · [`ARC_DEGREE`]).
-const QUARTER_NORMAL_POINTS: usize = 2 * PIECE_DEGREE * (2 * ARC_DEGREE + 1);
 
 /// The roundings of a coefficient of the numerator of the normal over a span and a quarter
 /// ([`BlendSurface::quarter_cone`]) beyond those of the net, in units u = 2⁻⁵³ of A · B, with A the largest sum

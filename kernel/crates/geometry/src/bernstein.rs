@@ -41,20 +41,6 @@ pub const PATCH_CAPACITY: usize = {
     if interval > transition { interval } else { transition }
 };
 
-/// The places of a [`NormalBuffer`]: the numerator of the normal of a rational knot interval has the degree (3p − 1,
-/// 3q − 1), so (3p)(3q) coefficients; that of a rational transition of degree (3, 3q) has 9 · 9q. The larger of both
-/// for p = q = [`MAX_NURBS_DEGREE`].
-pub const NORMAL_CAPACITY: usize = {
-    let interval = (3 * MAX_NURBS_DEGREE) * (3 * MAX_NURBS_DEGREE);
-    let transition = 9 * 9 * MAX_NURBS_DEGREE;
-    if interval > transition { interval } else { transition }
-};
-
-/// The places of the product of two factors of a rational normal (H_u × H_v and its kin) before the third factor:
-/// degree at most (2p, 2q). Follows from [`MAX_NURBS_DEGREE`]; covers the transition, whose factors have lower degrees
-/// along the side.
-const PAIR_CAPACITY: usize = (2 * MAX_NURBS_DEGREE + 1) * (2 * MAX_NURBS_DEGREE + 1);
-
 /// A bound of the rounding of the cosine of the angle between a unit axis and a coefficient, (axis · c) / |c|, in units
 /// of the spacing ε = 2u of `f64` at 1, for the choice of the coefficients whose angle [`coefficient_cone_within`]
 /// computes: the scalar product of three products and two sums errs by at most γ₃ |axis| |c| ≈ 3u |c|, the length
@@ -219,19 +205,18 @@ fn cone_within(coefficients: impl Iterator<Item = Vec3> + Clone, noise: f64) -> 
 /// The cone; no statement where the coefficients do not lie within π/2 of their axis.
 ///
 /// # Preconditions
-/// (f.0 + g.0 + 1)(f.1 + g.1 + 1) ≤ N, the places of the product; f.1 and g.1 at most [`MAX_NURBS_DEGREE`]; `noise` ≥
-/// 0.
+/// f.1 and g.1 at most [`MAX_NURBS_DEGREE`]; `noise` ≥ 0.
 ///
 /// # Cost
 /// A cross product per pair of coefficients, O((f.0 + 1)(f.1 + 1)(g.0 + 1)(g.1 + 1)); the cone over the coefficients of
-/// the product. No allocation, the grid of N vectors on the stack.
-pub fn cross_product_cone<const N: usize>(
+/// the product. One allocation of the grid of the product.
+pub fn cross_product_cone(
     f: (usize, usize),
     g: (usize, usize),
     pair: impl Fn(usize, usize, usize, usize) -> Vec3,
     noise: f64,
 ) -> NormalCone {
-    cone_within(Grid::<N>::product(f, g, pair).coefficients(), noise)
+    cone_within(Grid::product(f, g, pair).coefficients(), noise)
 }
 
 /// A bound of the speed of a rational Bernstein piece of `degree` over [t0, t1] (a polynomial one has all weights 1),
@@ -1801,14 +1786,13 @@ impl Patch {
             let wu = |i: usize, j: usize| w(i + 1, j) - w(i, j);
             let wv = |i: usize, j: usize| w(i, j + 1) - w(i, j);
             // H_u × H_v: degree (2a − 1, 2b − 1), then times w.
-            let pair =
-                Grid::<PAIR_CAPACITY>::product((a - 1, b), (a, b - 1), |i1, j1, i2, j2| du(i1, j1).cross(dv(i2, j2)));
+            let pair = Grid::product((a - 1, b), (a, b - 1), |i1, j1, i2, j2| du(i1, j1).cross(dv(i2, j2)));
             out.accumulate(&pair, (a, b), w, 1.0);
             // H_u × H: degree (2a − 1, 2b), times w_v of degree (a, b − 1).
-            let pair = Grid::<PAIR_CAPACITY>::product((a - 1, b), (a, b), |i1, j1, i2, j2| du(i1, j1).cross(h(i2, j2)));
+            let pair = Grid::product((a - 1, b), (a, b), |i1, j1, i2, j2| du(i1, j1).cross(h(i2, j2)));
             out.accumulate(&pair, (a, b - 1), wv, -1.0);
             // H × H_v: degree (2a, 2b − 1), times w_u of degree (a − 1, b).
-            let pair = Grid::<PAIR_CAPACITY>::product((a, b), (a, b - 1), |i1, j1, i2, j2| h(i1, j1).cross(dv(i2, j2)));
+            let pair = Grid::product((a, b), (a, b - 1), |i1, j1, i2, j2| h(i1, j1).cross(dv(i2, j2)));
             out.accumulate(&pair, (a - 1, b), wu, -1.0);
         }
         for side in SurfaceSide::ALL {
@@ -1866,27 +1850,28 @@ fn add_product(
 }
 
 /// A grid of Bernstein coefficients in two directions, the product of two factors: of a rational normal, or of the
-/// normal of a quarter of a blend surface; N places, of which (degree_u + 1)(degree_v + 1) are used.
-struct Grid<const N: usize> {
+/// normal of a quarter of a blend surface; (degree_u + 1)(degree_v + 1) places.
+struct Grid {
     degree_u: usize,
     degree_v: usize,
-    values: [Vec3; N],
+    values: Vec<Vec3>,
 }
 
-impl<const N: usize> Grid<N> {
+impl Grid {
     /// The product of two Bernstein polynomials of the degrees `f` and `g` whose coefficients combine by `pair`
     /// ([`add_product`]): degree f + g.
     ///
     /// # Preconditions
-    /// (f.0 + g.0 + 1)(f.1 + g.1 + 1) ≤ N; f.1 and g.1 below [`FACTOR_POINTS`].
+    /// f.1 and g.1 below [`FACTOR_POINTS`].
     ///
     /// # Cost
-    /// That of [`add_product`]; the grid on the stack.
-    fn product(f: (usize, usize), g: (usize, usize), pair: impl Fn(usize, usize, usize, usize) -> Vec3) -> Grid<N> {
+    /// That of [`add_product`]; one allocation of the places of the product.
+    fn product(f: (usize, usize), g: (usize, usize), pair: impl Fn(usize, usize, usize, usize) -> Vec3) -> Grid {
+        let (degree_u, degree_v) = (f.0 + g.0, f.1 + g.1);
         let mut grid = Grid {
-            degree_u: f.0 + g.0,
-            degree_v: f.1 + g.1,
-            values: [Vec3::ZERO; N],
+            degree_u,
+            degree_v,
+            values: vec![Vec3::ZERO; (degree_u + 1) * (degree_v + 1)],
         };
         add_product(&mut grid.values, f, g, pair);
         grid
@@ -1894,35 +1879,31 @@ impl<const N: usize> Grid<N> {
 
     /// The coefficients in their order.
     fn coefficients(&self) -> impl Iterator<Item = Vec3> + Clone + '_ {
-        self.values[..(self.degree_u + 1) * (self.degree_v + 1)].iter().copied()
+        self.values.iter().copied()
     }
 }
 
 /// The Bernstein coefficients of a numerator of the normal of a patch.
 ///
-/// Invariant: (degree_u + 1)(degree_v + 1) ≤ [`NORMAL_CAPACITY`] places are used, row by row. Established by
+/// Invariant: `coefficients` holds (degree_u + 1)(degree_v + 1) places, row by row. Established by
 /// [`Patch::normal_coefficients`].
 ///
 /// # Cost
-/// 1,089 vectors on the stack, about 26 KB.
-#[derive(Clone, Copy, Debug)]
+/// One allocation of 24 bytes per coefficient: 864 bytes for a non-rational bicubic patch.
+#[derive(Clone, Debug)]
 pub struct NormalBuffer {
     degree_u: usize,
     degree_v: usize,
-    coefficients: [Vec3; NORMAL_CAPACITY],
+    coefficients: Vec<Vec3>,
 }
 
 impl NormalBuffer {
     /// Zero coefficients of the given degrees.
     fn new(degree_u: usize, degree_v: usize) -> NormalBuffer {
-        assert!(
-            (degree_u + 1) * (degree_v + 1) <= NORMAL_CAPACITY,
-            "a numerator of the normal of degree ({degree_u}, {degree_v}) does not fit {NORMAL_CAPACITY} places"
-        );
         NormalBuffer {
             degree_u,
             degree_v,
-            coefficients: [Vec3::ZERO; NORMAL_CAPACITY],
+            coefficients: vec![Vec3::ZERO; (degree_u + 1) * (degree_v + 1)],
         }
     }
 
@@ -1934,13 +1915,7 @@ impl NormalBuffer {
     ///
     /// # Preconditions
     /// The degrees of the grid plus `s` are those of the buffer.
-    fn accumulate<const N: usize>(
-        &mut self,
-        grid: &Grid<N>,
-        s: (usize, usize),
-        scalar: impl Fn(usize, usize) -> f64,
-        sign: f64,
-    ) {
+    fn accumulate(&mut self, grid: &Grid, s: (usize, usize), scalar: impl Fn(usize, usize) -> f64, sign: f64) {
         assert!(
             grid.degree_u + s.0 == self.degree_u && grid.degree_v + s.1 == self.degree_v,
             "a product of degree ({}, {}) accumulates into a buffer of the same degree",
@@ -1967,13 +1942,13 @@ impl NormalBuffer {
     /// because b_l^n(t) = n / (n − l) · (1 − t) · b_l^{n−1}(t); in u likewise.
     fn divide_pole(&mut self, side: SurfaceSide) {
         let (nu, nv) = (self.degree_u, self.degree_v);
-        let old = *self;
-        let at = |i: usize, j: usize| old.coefficients[i * (nv + 1) + j];
         match side {
             SurfaceSide::VMin | SurfaceSide::VMax => {
                 if nv == 0 {
                     return;
                 }
+                let old = std::mem::take(&mut self.coefficients);
+                let at = |i: usize, j: usize| old[i * (nv + 1) + j];
                 *self = NormalBuffer::new(nu, nv - 1);
                 for i in 0..=nu {
                     for l in 0..nv {
@@ -1991,6 +1966,8 @@ impl NormalBuffer {
                 if nu == 0 {
                     return;
                 }
+                let old = std::mem::take(&mut self.coefficients);
+                let at = |i: usize, j: usize| old[i * (nv + 1) + j];
                 *self = NormalBuffer::new(nu - 1, nv);
                 for l in 0..nu {
                     for j in 0..=nv {
@@ -2028,9 +2005,7 @@ impl NormalBuffer {
 
     /// The coefficients in their order.
     pub fn coefficients(&self) -> impl Iterator<Item = Vec3> + Clone + '_ {
-        self.coefficients[..(self.degree_u + 1) * (self.degree_v + 1)]
-            .iter()
-            .copied()
+        self.coefficients.iter().copied()
     }
 
     /// The cone around all coefficients (see [`coefficient_cone`]); no statement where they do not lie within π/2 of
@@ -2254,7 +2229,7 @@ mod tests {
         let (a, b) = (p.degree_u, p.degree_v);
         let du = |i: usize, j: usize| p.points[p.index(i + 1, j)] - p.points[p.index(i, j)];
         let dv = |i: usize, j: usize| p.points[p.index(i, j + 1)] - p.points[p.index(i, j)];
-        let cone = cross_product_cone::<PAIR_CAPACITY>(
+        let cone = cross_product_cone(
             (a - 1, b),
             (a, b - 1),
             |i1, j1, i2, j2| du(i1, j1).cross(dv(i2, j2)),
