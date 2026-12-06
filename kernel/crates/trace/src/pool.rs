@@ -56,6 +56,10 @@ mod platform {
             None => op(),
         }
     }
+
+    pub(super) fn thread_index() -> Option<usize> {
+        pool().and_then(ThreadPool::current_thread_index)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -70,6 +74,10 @@ mod platform {
 
     pub(super) fn on_pool<R: Send>(op: impl FnOnce() -> R + Send) -> R {
         op()
+    }
+
+    pub(super) fn thread_index() -> Option<usize> {
+        None
     }
 }
 
@@ -97,4 +105,9 @@ pub(crate) fn together(participants: usize, work: impl Fn() + Sync) {
 /// calling thread waits for it. For work that needs the larger stack of the pool.
 pub fn on_pool<R: Send>(op: impl FnOnce() -> R + Send) -> R {
     platform::on_pool(op)
+}
+
+/// The number of the calling thread among the threads of the pool, `None` on any other thread.
+pub fn thread_index() -> Option<usize> {
+    platform::thread_index()
 }

@@ -26,8 +26,12 @@ use crate::test::{PartSource, PartTest};
 pub struct Built {
     /// The name of the test whose part was built.
     pub test: String,
+    /// When reading the file began, in ns after the start of the run.
+    pub start: u64,
     /// The time from reading the file to the last feature, in ns.
     pub time: u64,
+    /// The number of the thread of the pool that built the part.
+    pub thread: usize,
     /// Whether every feature regenerated; a part that fails on purpose does not.
     pub regenerated: bool,
 }
@@ -64,8 +68,10 @@ pub fn build_parts(tests: &[&PartTest], jobs: usize) -> Result<BuildReport, Stri
     // Largest first; a stable order for equal sizes.
     work.sort_by_key(|(i, _, content)| (std::cmp::Reverse(content.len()), *i));
     let start = Instant::now();
+    let origin = monotonic_clock();
     let built = in_parallel(&work, jobs, |(_, name, content)| {
         let at = monotonic_clock();
+        let thread = pm_trace::thread_index().unwrap_or(0);
         let sink = Arc::new(BugFiles::new(std::env::temp_dir().join("pm-build"), name.clone()));
         let regenerated = match read_part(content, &pm_font::NoFonts) {
             Ok(opened) => {
@@ -76,7 +82,9 @@ pub fn build_parts(tests: &[&PartTest], jobs: usize) -> Result<BuildReport, Stri
         };
         Built {
             test: name.clone(),
+            start: at.saturating_sub(origin),
             time: monotonic_clock().saturating_sub(at),
+            thread,
             regenerated,
         }
     });
