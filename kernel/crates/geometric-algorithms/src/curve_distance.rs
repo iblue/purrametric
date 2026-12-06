@@ -149,7 +149,8 @@ impl SpanBoxes {
 /// projection that needs no box (in closed form, or continued from a foot where no span lies beside it) computes none.
 ///
 /// Invariant: `bounds`, once built, holds the bounds of the spans over [t0, t1] ([`CurveEval::spans`]), and `spans`
-/// these spans with their boxes. Established by `bounds` and `span_boxes`.
+/// these spans with their boxes; `ends` the points of the curve at t0 and t1. Established by `bounds`, `span_boxes`
+/// and `ends`.
 ///
 /// # Cost
 /// The curve (cheap to clone) and nothing until a projection asks; then the bounds, the boxes of the spans (56 bytes
@@ -175,6 +176,7 @@ pub struct PreparedCurve {
     t1: f64,
     bounds: Cache<Vec<f64>>,
     spans: Cache<Box<SpanBoxes>>,
+    ends: Cache<[Vec3; 2]>,
 }
 
 impl PreparedCurve {
@@ -224,6 +226,7 @@ impl PreparedCurve {
             t1,
             bounds: Cache::new(),
             spans: Cache::new(),
+            ends: Cache::new(),
         }
     }
 
@@ -255,6 +258,16 @@ impl PreparedCurve {
         &self.curve
     }
 
+    /// The points of the curve at the ends of its range, evaluated once: every projection takes the nearer of them as
+    /// its first candidate.
+    ///
+    /// # Cost
+    /// On the first ask two evaluations of the curve; then a read.
+    fn ends(&self) -> &[Vec3; 2] {
+        self.ends
+            .get_or_build(|| [self.t0, self.t1].map(|t| self.curve.eval(t)))
+    }
+
     /// The projection of `point` onto the curve over its range, that of [`crate::GeometricAlgorithmsCurve::project`]:
     /// in closed form where there is one.
     ///
@@ -281,10 +294,26 @@ impl PreparedCurve {
     /// assert!((distance - 3.0).abs() < 1e-12);
     /// ```
     pub fn project(&self, point: Vec3) -> (f64, f64) {
+        let (t, distance, _) = self.project_at_foot(point);
+        (t, distance)
+    }
+
+    /// [`PreparedCurve::project`] with the derivatives of the curve at the foot up to the second order where the
+    /// projection has them from its Newton search (a foot at an end of the range or at a start value has none).
+    ///
+    /// # Cost
+    /// That of [`PreparedCurve::project`]; the derivatives are the ones Newton ended on, no evaluation more.
+    pub(crate) fn project_at_foot(&self, point: Vec3) -> (f64, f64, Option<CurveDerivatives>) {
         Trace::count(Counter::Projections, 1);
         match &self.curve {
-            Curve::Line(line) => project_line(line, point, self.t0, self.t1),
-            Curve::Circle(circle) => project_circle(circle, point, self.t0, self.t1),
+            Curve::Line(line) => {
+                let (t, d) = project_line(line, point, self.t0, self.t1);
+                (t, d, None)
+            }
+            Curve::Circle(circle) => {
+                let (t, d) = project_circle(circle, point, self.t0, self.t1);
+                (t, d, None)
+            }
             Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self.project_general(point),
         }
     }
@@ -338,7 +367,12 @@ fn project_circle(circle: &Circle, point: Vec3, t0: f64, t1: f64) -> (f64, f64) 
 
 /// The nearer of the two ends; on equal distances t0.
 fn nearer_end(curve: &impl CurveEval, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
-    let (d0, d1) = (point.dist(curve.eval(t0)), point.dist(curve.eval(t1)));
+    nearer_of_ends(point, [curve.eval(t0), curve.eval(t1)], (t0, t1))
+}
+
+/// The nearer of the two ends `ends`, the points of the curve at t0 and t1; on equal distances t0.
+fn nearer_of_ends(point: Vec3, ends: [Vec3; 2], (t0, t1): (f64, f64)) -> (f64, f64) {
+    let (d0, d1) = (point.dist(ends[0]), point.dist(ends[1]));
     if is_nearer((t1, d1), (t0, d0)) {
         (t1, d1)
     } else {
@@ -436,10 +470,10 @@ impl PreparedCurve {
     /// The boxes of the spans, on the first ask ([`PreparedCurve::span_boxes`]); [`DISTANCE_SAMPLES`] + 1 evaluations
     /// (with the first derivative at the ends) and Newton from the local minima among them, usually one, on every span
     /// whose box comes within the best distance; one allocation for the order of the spans.
-    fn project_general(&self, point: Vec3) -> (f64, f64) {
+    fn project_general(&self, point: Vec3) -> (f64, f64, Option<CurveDerivatives>) {
         let curve = &self.curve;
         let spans = self.span_boxes();
-        let mut best = nearer_end(curve, point, self.t0, self.t1);
+        let mut best = Foot::at(nearer_of_ends(point, *self.ends(), (self.t0, self.t1)));
         let reaches: Vec<f64> = spans.boxes.iter().map(|b| b.distance_to(point)).collect();
         let nearer = |x: (f64, usize), y: (f64, usize)| {
             compare_exact(
@@ -456,35 +490,35 @@ impl PreparedCurve {
             .map(|(i, &reach)| (reach, i))
             .min_by(|&x, &y| nearer(x, y))
         else {
-            return best;
+            return best.found();
         };
         // Every candidate of a span lies in its box: one farther than the best so far holds no nearer candidate,
         // one at its distance may hold one at the same distance with a smaller parameter.
-        let within = |reach: f64, best: (f64, f64)| {
+        let within = |reach: f64, best: &Foot| {
             compare_exact(
                 reach,
-                best.1,
+                best.d,
                 "the distance of a box against the best distance, a bound of the candidates in it",
             ) != Ordering::Greater
         };
-        if !within(first.0, best) {
-            return best;
+        if !within(first.0, &best) {
+            return best.found();
         }
-        visit_span(curve, spans, first.1, point, &mut best);
+        visit_foot(curve, spans, first.1, point, &mut best);
         let mut order: Vec<(f64, usize)> = reaches
             .iter()
             .enumerate()
-            .filter(|&(i, &reach)| i != first.1 && within(reach, best))
+            .filter(|&(i, &reach)| i != first.1 && within(reach, &best))
             .map(|(i, &reach)| (reach, i))
             .collect();
         order.sort_by(|&x, &y| nearer(x, y));
         for (reach, i) in order {
-            if !within(reach, best) {
+            if !within(reach, &best) {
                 break;
             }
-            visit_span(curve, spans, i, point, &mut best);
+            visit_foot(curve, spans, i, point, &mut best);
         }
-        best
+        best.found()
     }
 
     /// Every foot of `point` on the curve over its range: the parameters where the distance has a local minimum, with
@@ -506,7 +540,7 @@ impl PreparedCurve {
                 let spans = self.span_boxes();
                 for i in 0..spans.boxes.len() {
                     span_candidates(&self.curve, spans, i, point, &mut |t, d, foot| {
-                        if foot {
+                        if foot.is_some() {
                             out.push((t, d));
                         }
                     });
@@ -594,7 +628,7 @@ impl PreparedCurve {
         let lowest = bounds[1..].partition_point(|&b| below(b, false)).min(last);
         let highest = bounds[..=last].partition_point(|&b| below(b, true)).saturating_sub(1);
         let foot = best.0;
-        for (t, i) in [(t0, 0), (t1, last)] {
+        for (end, (t, i)) in [(t0, 0), (t1, last)].into_iter().enumerate() {
             if (lowest..=highest).contains(&i)
                 && compare_exact(
                     t,
@@ -602,7 +636,7 @@ impl PreparedCurve {
                     "an end of the range against the foot, no other candidate where it is the foot",
                 ) != Ordering::Equal
             {
-                let d = point.dist(curve.eval(t));
+                let d = point.dist(self.ends()[end]);
                 if is_nearer((t, d), best) {
                     best = (t, d);
                 }
@@ -636,20 +670,62 @@ impl PreparedCurve {
 /// [`DISTANCE_SAMPLES`] + 1 evaluations (with the first derivative at the ends), Newton from each local minimum among
 /// them and an evaluation per foot.
 fn visit_span(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, best: &mut (f64, f64)) {
-    span_candidates(curve, spans, i, point, &mut |t, d, _| {
-        if is_nearer((t, d), *best) {
-            *best = (t, d);
+    let mut foot = Foot::at(*best);
+    visit_foot(curve, spans, i, point, &mut foot);
+    *best = (foot.t, foot.d);
+}
+
+/// [`visit_span`] for a candidate that keeps the derivatives at the foot Newton found ([`Foot`]).
+///
+/// # Cost
+/// As [`visit_span`].
+fn visit_foot(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, best: &mut Foot) {
+    span_candidates(curve, spans, i, point, &mut |t, d, at| {
+        if is_nearer((t, d), (best.t, best.d)) {
+            *best = Foot { t, d, at: at.copied() };
         }
     });
 }
 
+/// The best candidate of a projection: its parameter, its distance and, where Newton found it, the derivatives of the
+/// curve there up to the second order, which Newton ended on.
+///
+/// Invariant: `at` holds the derivatives of the curve at `t`, or none. Established by [`visit_foot`] and [`Foot::at`].
+///
+/// # Cost
+/// 128 bytes, `Copy`.
+#[derive(Clone, Copy, Debug)]
+struct Foot {
+    t: f64,
+    d: f64,
+    at: Option<CurveDerivatives>,
+}
+
+impl Foot {
+    /// The candidate `(t, d)` without derivatives.
+    fn at((t, d): (f64, f64)) -> Foot {
+        Foot { t, d, at: None }
+    }
+
+    /// The parts of the candidate as a projection returns them.
+    fn found(self) -> (f64, f64, Option<CurveDerivatives>) {
+        (self.t, self.d, self.at)
+    }
+}
+
 /// The candidates of span `i` for the projection of `point`, each given to `consider` with its distance and whether
 /// Newton found it (a foot, a local minimum of the distance inside the span) or it is a start value: as
-/// [`visit_span`] takes them.
+/// [`visit_span`] takes them, a foot with the derivatives at it that Newton ended on.
 ///
 /// # Cost
 /// As [`visit_span`].
-fn span_candidates(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, consider: &mut impl FnMut(f64, f64, bool)) {
+fn span_candidates(
+    curve: &Curve,
+    spans: &SpanBoxes,
+    i: usize,
+    point: Vec3,
+    consider: &mut impl FnMut(f64, f64, Option<&CurveDerivatives>),
+) {
     let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
     let at = |j: usize| part_bound(w0, w1, DISTANCE_SAMPLES, j);
     let starts = spans.starts[i].get_or_build(|| Box::new(Starts::of(curve, w0, w1)));
@@ -661,7 +737,7 @@ fn span_candidates(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, cons
     ];
     for j in 0..=DISTANCE_SAMPLES {
         let start = at(j);
-        consider(start, distances[j], false);
+        consider(start, distances[j], None);
         // The ends of the span count as minima towards the inside: a minimum beyond an end is that of the
         // neighbouring span.
         let falling = j == 0
@@ -684,9 +760,9 @@ fn span_candidates(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, cons
         if falling
             && into
             && rising
-            && let Some((t, d)) = newton_foot(curve, point, start, w0, w1)
+            && let Some((t, d, at)) = newton_foot_at(curve, point, start, w0, w1)
         {
-            consider(t, d, true);
+            consider(t, d, Some(&at));
         }
     }
 }
@@ -714,8 +790,13 @@ fn falls_into(at: &CurveDerivatives, point: Vec3, start: bool) -> bool {
 /// bounded by [w0, w1], and its distance from `point`; empty where the curve stands still at `start` or Newton does
 /// not converge.
 fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<(f64, f64)> {
+    newton_foot_at(curve, point, start, w0, w1).map(|(t, d, _)| (t, d))
+}
+
+/// [`newton_foot`] with the derivatives of the curve at the foot, up to the second order.
+fn newton_foot_at(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<(f64, f64, CurveDerivatives)> {
     newton_foot_from(curve, point, (start, curve.derivatives(start, 2)), (w0, w1))
-        .map(|(t, at_foot)| (t, point.dist(at_foot.at(0))))
+        .map(|(t, at_foot)| (t, point.dist(at_foot.at(0)), at_foot))
 }
 
 /// [`newton_foot`] for a caller that holds the derivatives of the curve at `start` up to the second order, and the
@@ -861,8 +942,9 @@ impl Separation {
 pub(crate) fn separation(a: &Curve, b: &PreparedCurve, t: f64) -> Separation {
     let (s0, s1) = (b.t0, b.t1);
     let da = a.derivatives(t, 2);
-    let (s, distance) = b.project(da.at(0));
-    let db = b.curve.derivatives(s, 2);
+    let (s, distance, at_foot) = b.project_at_foot(da.at(0));
+    // The derivatives at the foot are those Newton ended on where it found the foot.
+    let db = at_foot.unwrap_or_else(|| b.curve.derivatives(s, 2));
     let offset = da.at(0) - db.at(0);
     let (slope, mut curvature) = da.squared_distance_derivatives(db.at(0));
     // The projection returns an end of the range itself where the foot lies there.
@@ -1331,6 +1413,30 @@ mod tests {
     }
 
     #[test]
+    fn the_derivatives_at_a_foot_found_by_newton_are_those_of_the_curve_there() {
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let onto = PreparedCurve::new(&ellipse, 0.3, 4.0);
+        let mut found = 0;
+        for p in points() {
+            let (t, d, at) = onto.project_at_foot(p);
+            assert_eq!((t, d), onto.project(p), "{p:?}");
+            if let Some(at) = at {
+                found += 1;
+                assert_eq!(at, ellipse.derivatives(t, 2), "{p:?}");
+            }
+        }
+        assert!(found > 0, "Newton finds the foot of some of the points");
+        // A closed form has none: the foot is not found by a search.
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        assert_eq!(
+            PreparedCurve::new(&line, 0.0, 2.0)
+                .project_at_foot(Vec3::new(1.0, 1.0, 0.0))
+                .2,
+            None
+        );
+    }
+
+    #[test]
     fn a_continued_projection_computes_boxes_only_where_a_span_lies_beside_the_foot() {
         let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
         // The range [0.3, 1.0] lies in one span of the ellipse, [0.3, 4.0] crosses two of its bounds.
@@ -1355,7 +1461,7 @@ mod tests {
         ));
         for p in points() {
             let (t, d) = project(&line, p, -2.0, 3.0);
-            let (tg, dg) = PreparedCurve::new(&line, -2.0, 3.0).project_general(p);
+            let (tg, dg, _) = PreparedCurve::new(&line, -2.0, 3.0).project_general(p);
             assert!((d - dg).abs() < 1e-9, "{p:?}: {d} against {dg}");
             assert!((t - tg).abs() < 1e-6);
         }
@@ -1367,7 +1473,7 @@ mod tests {
         for (t0, t1) in [(0.0, TAU), (0.3, 1.9), (-2.0, 0.5), (1.0, 1.0 + 3.0 * PI)] {
             for p in points() {
                 let (t, d) = project(&circle, p, t0, t1);
-                let (tg, dg) = PreparedCurve::new(&circle, t0, t1).project_general(p);
+                let (tg, dg, _) = PreparedCurve::new(&circle, t0, t1).project_general(p);
                 assert!((d - dg).abs() < 1e-9, "{p:?} over [{t0}, {t1}]: {d} against {dg}");
                 assert!(circle.eval(t).dist(circle.eval(tg)) < 1e-5);
             }
