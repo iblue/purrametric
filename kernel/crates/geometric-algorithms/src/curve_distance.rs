@@ -5,6 +5,7 @@
 //! the projection continued from the foot of a nearby point, Newton from there in place of the start values of the
 //! span of its foot ([`PreparedCurve::project_near`]).
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
@@ -519,7 +520,7 @@ impl PreparedCurve {
             t1,
             "a start clamped into the range, an end where it lies beyond: Newton is bounded by the range",
         );
-        let at_start = curve.derivatives(start, 1);
+        let at_start = curve.derivatives(start, 2);
         let at_end = |end: f64| {
             compare_exact(
                 start,
@@ -530,8 +531,7 @@ impl PreparedCurve {
         let mut best = if (at_end(t0) || at_end(t1)) && !falls_into(&at_start, point, at_end(t0)) {
             (start, point.dist(at_start.at(0)))
         } else {
-            let t = newton_foot_at_speed(curve, point, start, at_start.at(1).length(), t0, t1)?;
-            let at_foot = curve.derivatives(t, 2);
+            let (t, at_foot) = newton_foot_from(curve, point, (start, at_start), (t0, t1))?;
             let (_, curvature) = at_foot.squared_distance_derivatives(point);
             match convexity(curvature, at_foot.at(2)) {
                 Comparison::Greater => {}
@@ -680,11 +680,25 @@ fn falls_into(at: &CurveDerivatives, point: Vec3, start: bool) -> bool {
 /// The foot of `point` on `curve` by Newton from `start` on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″,
 /// bounded by [w0, w1]; empty where the curve stands still at `start` or Newton does not converge.
 fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<f64> {
-    newton_foot_at_speed(curve, point, start, curve.derivative(start).length(), w0, w1)
+    newton_foot_from(curve, point, (start, curve.derivatives(start, 2)), (w0, w1)).map(|(t, _)| t)
 }
 
-/// [`newton_foot`] with the speed |C′| at `start` known.
-fn newton_foot_at_speed(curve: &Curve, point: Vec3, start: f64, speed: f64, w0: f64, w1: f64) -> Option<f64> {
+/// [`newton_foot`] for a caller that holds the derivatives of the curve at `start` up to the second order, and the
+/// derivatives at the foot it finds: the evaluation Newton ended on where that is the foot, else a new one.
+///
+/// # Preconditions
+/// `at_start` holds the derivatives of `curve` at `start` up to the second order.
+///
+/// # Cost
+/// Newton: one evaluation of the curve with two derivatives per iterate after `start`; one more where its last
+/// evaluation was not at the foot.
+fn newton_foot_from(
+    curve: &Curve,
+    point: Vec3,
+    (start, at_start): (f64, CurveDerivatives),
+    (w0, w1): (f64, f64),
+) -> Option<(f64, CurveDerivatives)> {
+    let speed = at_start.at(1).length();
     if compare_exact(
         speed,
         0.0,
@@ -693,13 +707,33 @@ fn newton_foot_at_speed(curve: &Curve, point: Vec3, start: f64, speed: f64, w0: 
     {
         return None;
     }
+    let last = Cell::new((start, at_start));
     let gradient = |x: &[f64; 1]| {
-        let (slope, curvature) = curve.derivatives(x[0], 2).squared_distance_derivatives(point);
+        let at = curve.derivatives(x[0], 2);
+        last.set((x[0], at));
+        let (slope, curvature) = at.squared_distance_derivatives(point);
         ([slope], [[curvature]])
     };
-    Newton::minimize(gradient, [start], [w0], [w1], PROJECTION_TARGET * speed)
-        .ok()
-        .map(|[t]| t)
+    let (slope, curvature) = at_start.squared_distance_derivatives(point);
+    let [t] = Newton::minimize_from(
+        gradient,
+        ([slope], [[curvature]]),
+        [start],
+        [w0],
+        [w1],
+        PROJECTION_TARGET * speed,
+    )
+    .ok()?;
+    let (evaluated, at) = last.get();
+    let at_foot = match compare_exact(
+        evaluated,
+        t,
+        "the parameter of the last evaluation of Newton against its result: the same iterate or not",
+    ) {
+        Ordering::Equal => at,
+        Ordering::Less | Ordering::Greater => curve.derivatives(t, 2),
+    };
+    Some((t, at_foot))
 }
 
 /// The foot of `point` on `curve` over [t0, t1] and its distance, by Newton from `start` alone with the ends as
@@ -1450,6 +1484,39 @@ mod tests {
                 solves < solves_every && failed <= failed_every,
                 "{solves} {failed} {solves_every} {failed_every}"
             );
+        }
+    }
+
+    #[test]
+    fn newton_from_known_derivatives_finds_the_foot_with_the_derivatives_there() {
+        // The foot of points around a wave and an ellipse, from start values near and far: that of `newton_foot`, with
+        // the derivatives of the curve at it as an evaluation there gives them, also where Newton starts at the foot.
+        let wave = planar_nurbs(
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 4.0, 4.0],
+            &[
+                (-3.0, 0.0),
+                (-2.0, 1.0),
+                (-1.0, -1.0),
+                (0.0, 1.0),
+                (1.0, -1.0),
+                (2.0, 1.0),
+                (3.0, 0.0),
+            ],
+        );
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        for (curve, (t0, t1)) in [(&wave, (0.0, 4.0)), (&ellipse, (0.0, TAU))] {
+            for k in 0..=16 {
+                let t = t0 + (t1 - t0) * f64::from(k) / 16.0;
+                let point = curve.eval(t) + frame().z() * 0.05 + frame().y() * 0.03;
+                for start in [t, t + 0.05 * (t1 - t0), t - 0.1 * (t1 - t0)].map(|s| s.clamp(t0, t1)) {
+                    let found = newton_foot(curve, point, start, t0, t1);
+                    let from = newton_foot_from(curve, point, (start, curve.derivatives(start, 2)), (t0, t1));
+                    assert_eq!(from.map(|(t, _)| t), found, "from {start} for {point:?}");
+                    if let Some((foot, at)) = from {
+                        assert_eq!(at, curve.derivatives(foot, 2), "at the foot {foot}");
+                    }
+                }
+            }
         }
     }
 
