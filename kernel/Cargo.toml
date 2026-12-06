@@ -72,8 +72,13 @@ inherits = "dev"
 opt-level = 0
 debug = true
 
+# The native kernel for the tests and the benchmarks: all of it as one unit, so that the small functions of the
+# numerics and the geometry that every layer calls inline across crates, and optimized for the machine it is built on
+# (kernel/.cargo/config.toml).
 [profile.release]
 debug = 1
+lto = "fat"
+codegen-units = 1
 
 # The kernel for the browser (pm-wasm): no debug info, one codegen unit, and a panic ends the instance (WebAssembly has
 # no unwinding; the client restarts the instance and rebuilds its state).

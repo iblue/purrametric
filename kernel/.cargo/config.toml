@@ -1,0 +1,5 @@
+# The native kernel is built for the processor of the machine that builds it: the instructions of its vector units
+# and of the bit operations in place of those of the oldest processor of the architecture. Only for this target, so
+# that the build for the browser (pm-wasm) is not affected. A binary built here runs only on the same kind of processor.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=native"]
