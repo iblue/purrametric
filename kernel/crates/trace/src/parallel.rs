@@ -6,6 +6,10 @@
 //! it has one thread (WebAssembly without threads reports no parallelism), the slots run one after the other on the
 //! calling thread, with the same result. An abort in a slot (a bug) is passed on to the caller unchanged when the
 //! slots are joined, so the boundary at the feature sees it; when several slots abort, the one with the lowest index.
+//!
+//! An item records into a recording of its own or into none, never into the recording of the thread that happens to
+//! run it: a thread that waits for the items of its phase takes the items of other phases meanwhile, and whatever such
+//! an item counts is no work of the phase the thread waits for.
 
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
@@ -21,7 +25,9 @@ type Outcome<R> = Result<R, Box<dyn Any + Send>>;
 /// `f(index, item)` of every item, in the order of `items`: each item computed once, on one of `participants` threads
 /// of the pool at a time (fewer where there are fewer items), which take the items in index order as they get free.
 /// The calling thread works too and waits for the others. Every item runs, also after an abort of another; the
-/// abort of the lowest index is then passed on to the caller unchanged.
+/// abort of the lowest index is then passed on to the caller unchanged. An item runs unrecorded ([`Trace::unrecorded`]):
+/// what it counts and records goes into no recording of the thread that runs it, only into those it starts itself
+/// (the slots of [`map_slots`] do).
 ///
 /// # Preconditions
 /// `participants` ≥ 1. `f` must not wait for an item of its own phase (the participants may be one thread), nor hold a
@@ -29,8 +35,8 @@ type Outcome<R> = Result<R, Box<dyn Any + Send>>;
 /// meanwhile, which may want that lock.
 ///
 /// # Cost
-/// The work of the items divided over the threads; per item one claim of an index and one lock of its own slot, per
-/// participant one task of the pool; one allocation for the slots.
+/// The work of the items divided over the threads; per item one claim of an index, one lock of its own slot and two
+/// swaps of the recording of the thread, per participant one task of the pool; one allocation for the slots.
 pub fn map_parallel<T: Sync, R: Send>(items: &[T], participants: usize, f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
     map_parallel_until(items, participants, f, |_| false)
 }
@@ -68,7 +74,7 @@ pub fn map_parallel_until<T: Sync, R: Send>(
             if i > first_end.load(Ordering::Relaxed) {
                 break;
             }
-            let outcome = panic::catch_unwind(AssertUnwindSafe(|| f(i, item)));
+            let outcome = panic::catch_unwind(AssertUnwindSafe(|| Trace::unrecorded(|| f(i, item))));
             if outcome.as_ref().is_ok_and(&ends) {
                 first_end.fetch_min(i, Ordering::Relaxed);
             }
@@ -140,6 +146,7 @@ pub fn map_slots_until<T: Sync, R: Send>(
 #[cfg(test)]
 mod tests {
     use std::thread::{self, ThreadId};
+    use std::time::Duration;
 
     use super::*;
     use crate::{Counter, Span, TraceItem, TraceLevel, monotonic_clock};
@@ -256,6 +263,42 @@ mod tests {
         );
         assert_eq!(kept.len(), 10);
         assert_eq!(started.load(Ordering::Relaxed), 10);
+    }
+
+    #[test]
+    fn an_item_counts_into_no_recording_of_the_thread_that_runs_it() {
+        // The items run on the calling thread among others (one participant: all of them), inside its recording.
+        let items: Vec<u32> = (0..64).collect();
+        let (_, record) = Trace::record(TraceLevel::Spans, "Test 2".to_string(), monotonic_clock, || {
+            Trace::span(Span::SketchSolve, Module::Sketch, || {
+                map_parallel(&items, 4, |_, _| Trace::count(Counter::NewtonSteps, 1));
+                map_parallel(&items, 1, |_, _| Trace::count(Counter::NewtonSteps, 1));
+                Trace::count(Counter::NewtonSteps, 5);
+            })
+        });
+        let record = record.expect("a recording at Spans");
+        assert_eq!(record.counters.get(Counter::NewtonSteps), 5);
+    }
+
+    #[test]
+    fn a_thread_that_waits_for_its_phase_counts_the_items_of_other_phases_nowhere() {
+        // Every item records its own phase, and counts some work of its own outside of that recording, as a job that
+        // sets up and checks around the recorded work does. More items than threads, each waiting a little in its
+        // phase, so that threads that wait take the items that are left, inside their recording.
+        const OUTSIDE: u64 = 1_000_000;
+        let items: Vec<u32> = (0..4 * pool::threads().max(2) as u32).collect();
+        let slots: Vec<u64> = (1..=8).collect();
+        let counted = map_parallel(&items, items.len(), |_, _| {
+            Trace::count(Counter::NewtonSteps, OUTSIDE);
+            let (_, record) = Trace::record(TraceLevel::Spans, "Test 3".to_string(), monotonic_clock, || {
+                map_slots(Module::Analysis, &slots, |&x| {
+                    thread::sleep(Duration::from_micros(200));
+                    Trace::count(Counter::NewtonSteps, x);
+                })
+            });
+            record.expect("a recording at Spans").counters.get(Counter::NewtonSteps)
+        });
+        assert!(counted.iter().all(|&n| n == slots.iter().sum::<u64>()), "{counted:?}");
     }
 
     #[test]
