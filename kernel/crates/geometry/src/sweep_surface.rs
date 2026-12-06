@@ -54,6 +54,7 @@ use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::periodic::periods_from;
+use crate::piece_memo::PieceMemo;
 use crate::singularity::{Singularity, SingularityKind, across, canonical, lines_in, seams_in};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -117,6 +118,8 @@ pub struct SweepSurface {
     motion: SweepMotion,
     /// The profile in the frame of the spine at `at`: x along N, y along B, z along T.
     local: Curve,
+    /// The enclosures and the approximations of the pieces of the range the searches asked for ([`PieceMemo`]).
+    pub(crate) memo: PieceMemo,
 }
 
 /// The motion of a sweep: the frame of the spine by a fixed direction (see the module), turned by the twist, from the
@@ -563,7 +566,12 @@ impl SweepSurface {
             "the profile of a sweep is no curve on a surface"
         );
         let local = profile.transformed(&motion.start().to_world().inverse());
-        SweepSurface { profile, motion, local }
+        SweepSurface {
+            profile,
+            motion,
+            local,
+            memo: PieceMemo::default(),
+        }
     }
 
     /// The profile, where it lies at v = `at`.
@@ -2388,7 +2396,12 @@ impl SurfaceEval for SweepSurface {
         let motion = self.motion.similar(t)?;
         let profile = self.profile.similar(t)?;
         let local = profile.transformed(&motion.start().to_world().inverse());
-        Some(Surface::Sweep(Arc::new(SweepSurface { profile, motion, local })))
+        Some(Surface::Sweep(Arc::new(SweepSurface {
+            profile,
+            motion,
+            local,
+            memo: PieceMemo::default(),
+        })))
     }
 }
 

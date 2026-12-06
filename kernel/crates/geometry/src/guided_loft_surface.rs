@@ -67,6 +67,7 @@ use crate::loft_surface::{LoftBlend, LoftSurface, SectionRanges};
 use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
+use crate::piece_memo::PieceMemo;
 use crate::singularity::{C1_JOINT_ORDER, Singularity, SingularityKind, across, canonical, lines_in};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -1122,6 +1123,8 @@ pub struct GuidedLoftSurface {
     rows: Rows,
     /// What the enclosures over a region take from its range of u alone, kept per range ([`Columns`]).
     columns: Columns,
+    /// The enclosures and the approximations of the pieces of the range the searches asked for ([`PieceMemo`]).
+    pub(crate) memo: PieceMemo,
 }
 
 /// What the enclosures and the bounds of the higher derivatives of a guided loft over a region take from its range of v
@@ -1328,6 +1331,7 @@ impl GuidedLoftSurface {
             moves,
             rows: Rows::default(),
             columns: Columns::default(),
+            memo: PieceMemo::default(),
         }
     }
 

@@ -96,6 +96,7 @@ mod nurbs_surface_tests;
 mod offset_surface;
 mod pcurve;
 mod periodic;
+mod piece_memo;
 mod piece_on_surface;
 #[cfg(test)]
 mod piece_on_surface_tests;

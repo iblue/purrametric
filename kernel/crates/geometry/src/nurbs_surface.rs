@@ -52,6 +52,7 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, fade};
 use crate::nurbs_axis::{Axis, End, Kind, Piece, Place};
 use crate::pcurve::PCurve;
+use crate::piece_memo::PieceMemo;
 use crate::singularity::{Singularity, SingularityKind, across, canonical, lines_in, poles_in, seams_in};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -115,6 +116,8 @@ pub struct NurbsSurface {
     /// side the extension across it is made of ([`NurbsSurface::side_data`]): the table of a side on first use, an
     /// entry when it is first asked for. Index the knot the interval starts at.
     sides: [Cache<Box<[Cache<KeptSide>]>>; 4],
+    /// The enclosures and the approximations of the pieces of the range the searches asked for ([`PieceMemo`]).
+    pub(crate) memo: PieceMemo,
 }
 
 /// What the bounds of a NURBS surface over a region take from one pair of knot intervals: the piece in Bernstein form,
@@ -302,6 +305,7 @@ impl NurbsSurface {
             regular: Cache::new(),
             spans: Cache::new(),
             sides: Default::default(),
+            memo: PieceMemo::default(),
         };
         surface.check_regular()?;
         Ok(surface)
@@ -1928,6 +1932,7 @@ impl SurfaceEval for NurbsSurface {
             },
             spans: Cache::new(),
             sides: Default::default(),
+            memo: PieceMemo::default(),
         })))
     }
 }

@@ -1089,6 +1089,7 @@ fn the_formulas_of_a_spine_across_its_direction_are_the_general_ones() {
             profile: s.profile().clone(),
             motion: general,
             local,
+            memo: PieceMemo::default(),
         };
         for (u, v) in [(0.3, at), (2.0, at + 0.15), (5.0, at - 0.2)] {
             let a = s.derivatives(u, v, MAX_DERIVATIVE_ORDER);

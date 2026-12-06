@@ -1,0 +1,221 @@
+//! What a surface keeps of the pieces of its parameter range for the searches by subdivision.
+//!
+//! The intersections of curves and of surfaces with a surface split its parameter range into pieces (the nodes of a
+//! bounding volume hierarchy) and enclose each piece once, by the enclosures of the exact surface
+//! ([`SurfaceEval::first_order_enclosures`]) and by an approximation of it ([`Surface::approximate`]). Every search of
+//! a surface over the same range splits it in the same pieces, so the many questions about one face (each edge of its
+//! neighbours against it) met the same pieces and enclosed each anew, from the root of the whole face down, at a
+//! cost of up to milliseconds per piece for a NURBS surface of a fill. A surface keeps the enclosures of the pieces
+//! that were asked of it, per piece, until it is dropped.
+
+use pm_cache::KeyedCache;
+use pm_numerics::Box2;
+
+use crate::approximation::Approximation;
+use crate::eval::FirstOrderEnclosures;
+
+/// The most enclosures a surface keeps: 4,096, about 0.9 MB. A search of one surface visits a few hundred pieces
+/// (the nodes of its tree, [`PIECE_MEMO_PATCHES`] of them with a patch); a surface that is searched over more distinct
+/// pieces than this is searched by questions that differ from each other, which keeping more would not serve.
+pub(crate) const PIECE_MEMO_ENCLOSURES: usize = 4096;
+
+/// The most approximations a surface keeps: 1,024, about 4.7 MB (4.6 KB each). A quarter of the enclosures, as the
+/// nodes of a tree take a patch of their own only where it is worth one.
+pub(crate) const PIECE_MEMO_PATCHES: usize = 1024;
+
+/// The enclosures and the approximations of the pieces of one surface that were asked for, by the parameter range of
+/// the piece.
+///
+/// Invariant: an entry is what the surface computes for its piece, so a lookup gives the value a computation would;
+/// the memo is no part of the definition of the surface (equal surfaces are equal with different memos). Established
+/// by [`PieceMemo::enclosures`] and [`PieceMemo::approximation`], which keep only what their `build` gives, and by
+/// the owner, which makes its memo with its definition and keeps none beyond it.
+///
+/// # Cost
+/// A pair of locks and maps, empty; per piece asked for 220 bytes for the enclosures and 4.6 KB for the approximation,
+/// the first [`PIECE_MEMO_ENCLOSURES`] and [`PIECE_MEMO_PATCHES`] pieces only. A lookup is a read lock and O(log n).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PieceMemo {
+    enclosures: KeyedCache<[i64; 4], FirstOrderEnclosures>,
+    patches: KeyedCache<[i64; 4], Option<Approximation>>,
+}
+
+impl PieceMemo {
+    /// The enclosures of the piece `region`, from the memo or as `build` gives them, which are then kept while the
+    /// memo has room.
+    ///
+    /// # Preconditions
+    /// `build` depends only on the surface that owns the memo and on `region`.
+    ///
+    /// # Cost
+    /// A lookup; on a miss `build` and a write lock.
+    pub(crate) fn enclosures(
+        &self,
+        region: Box2,
+        build: impl FnOnce() -> FirstOrderEnclosures,
+    ) -> FirstOrderEnclosures {
+        let key = region.total_order_key();
+        if let Some(kept) = self.enclosures.get(key) {
+            return kept;
+        }
+        let built = build();
+        if self.enclosures.len() < PIECE_MEMO_ENCLOSURES {
+            self.enclosures.get_or_build(key, || built);
+        }
+        built
+    }
+
+    /// The approximation over the piece `region` (empty where the surface has none), from the memo or as `build` gives
+    /// it, which is then kept while the memo has room.
+    ///
+    /// # Preconditions
+    /// `build` depends only on the surface that owns the memo and on `region`.
+    ///
+    /// # Cost
+    /// A lookup; on a miss `build` and a write lock.
+    pub(crate) fn approximation(
+        &self,
+        region: Box2,
+        build: impl FnOnce() -> Option<Approximation>,
+    ) -> Option<Approximation> {
+        let key = region.total_order_key();
+        if let Some(kept) = self.patches.get(key) {
+            return kept;
+        }
+        let built = build();
+        if self.patches.len() < PIECE_MEMO_PATCHES {
+            self.patches.get_or_build(key, || built);
+        }
+        built
+    }
+}
+
+/// A memo is no part of the definition of its surface: any two are equal.
+impl PartialEq for PieceMemo {
+    fn eq(&self, _: &PieceMemo) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    use pm_numerics::{Vec2, Vec3};
+
+    use super::*;
+    use crate::eval::{SurfaceEval, each_enclosure};
+    use crate::knots::KnotVector;
+    use crate::nurbs_surface::NurbsSurface;
+    use crate::offset_surface::OffsetSurface;
+    use crate::surface::Surface;
+    use crate::test_support::same_first_order_enclosures;
+
+    fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
+        Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
+    }
+
+    /// A bicubic wave over [0, 1]² with a knot in the middle of u.
+    fn wave() -> Surface {
+        let clamped = |inner: &[f64]| {
+            let mut k = vec![0.0; 4];
+            k.extend_from_slice(inner);
+            k.extend([1.0; 4]);
+            Arc::new(KnotVector::new(3, k, false).expect("valid knots"))
+        };
+        let mut points = Vec::new();
+        for i in 0..5 {
+            for j in 0..4 {
+                points.push(Vec3::new(
+                    i as f64 * 0.75,
+                    j as f64 * 0.6,
+                    0.3 * ((i * 7 + j * 3) % 5) as f64 - 0.4,
+                ));
+            }
+        }
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::new(clamped(&[0.5]), clamped(&[]), points, Vec::new()).expect("a regular wave"),
+        ))
+    }
+
+    /// The patch of an approximation as its points and bounds, to compare two of them.
+    fn shape(a: Option<Approximation>) -> Option<(Vec<Vec3>, f64, f64)> {
+        a.map(|a| (a.patch.hull().collect(), a.deviation.position.value(), a.least_normal))
+    }
+
+    #[test]
+    fn a_piece_is_built_once_and_every_asking_gets_what_a_surface_without_a_memo_gives() {
+        let builds = Cell::new(0);
+        let memo = PieceMemo::default();
+        let wave = wave();
+        let piece = region(0.0, 0.5, 0.0, 1.0);
+        let asked = |memo: &PieceMemo, piece: Box2| {
+            memo.enclosures(piece, || {
+                builds.set(builds.get() + 1);
+                each_enclosure(&wave, piece)
+            })
+        };
+        let first = asked(&memo, piece);
+        assert_eq!(asked(&memo, piece), first);
+        assert_eq!(builds.get(), 1, "the second asking is a lookup");
+        asked(&memo, region(0.5, 1.0, 0.0, 1.0));
+        assert_eq!(builds.get(), 2, "another piece is built");
+        assert!(same_first_order_enclosures(&first, &each_enclosure(&wave, piece)));
+        // The surface answers the same through its memo as the types answer, asked again and after other pieces.
+        for p in [piece, region(0.0, 0.25, 0.0, 0.5), piece] {
+            assert!(same_first_order_enclosures(
+                &wave.first_order_enclosures(p),
+                &each_enclosure(&wave, p)
+            ));
+            let (once, again) = (wave.approximate(p), wave.approximate(p));
+            assert_eq!(shape(once), shape(again));
+        }
+    }
+
+    #[test]
+    fn an_offset_surface_and_its_clones_share_what_was_asked() {
+        let offset = Surface::Offset(Arc::new(
+            OffsetSurface::on(wave(), 0.1).expect("a NURBS surface carries an offset"),
+        ));
+        let piece = region(0.1, 0.2, 0.1, 0.2);
+        let first = shape(offset.approximate(piece));
+        assert!(first.is_some());
+        assert_eq!(shape(offset.clone().approximate(piece)), first);
+        // The memo is no part of the definition: the surface equals one that never was asked.
+        let fresh = Surface::Offset(Arc::new(
+            OffsetSurface::on(wave(), 0.1).expect("a NURBS surface carries an offset"),
+        ));
+        assert_eq!(offset, fresh);
+        assert_eq!(shape(fresh.approximate(piece)), first);
+    }
+
+    #[test]
+    fn a_memo_keeps_no_more_than_its_bounds() {
+        let memo = PieceMemo::default();
+        let wave = wave();
+        let builds = Cell::new(0);
+        for k in 0..PIECE_MEMO_ENCLOSURES + 10 {
+            let lo = k as f64 * 1e-6;
+            memo.enclosures(region(lo, lo + 0.1, 0.0, 0.1), || {
+                builds.set(builds.get() + 1);
+                each_enclosure(&wave, region(0.0, 0.1, 0.0, 0.1))
+            });
+        }
+        assert_eq!(memo.enclosures.len(), PIECE_MEMO_ENCLOSURES);
+        // A piece that found no room is built each time it is asked; one that has its room is not.
+        let late = region(1.0, 1.1, 0.0, 0.1);
+        memo.enclosures(late, || {
+            builds.set(builds.get() + 1);
+            each_enclosure(&wave, region(0.0, 0.1, 0.0, 0.1))
+        });
+        let before = builds.get();
+        memo.enclosures(late, || {
+            builds.set(builds.get() + 1);
+            each_enclosure(&wave, region(0.0, 0.1, 0.0, 0.1))
+        });
+        assert_eq!(builds.get(), before + 1);
+        let early = region(0.0, 0.1, 0.0, 0.1);
+        memo.enclosures(early, || unreachable!("the first pieces are kept"));
+    }
+}

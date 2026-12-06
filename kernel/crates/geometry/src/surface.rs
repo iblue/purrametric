@@ -33,6 +33,7 @@ use crate::nurbs_surface::NurbsSurface;
 use crate::offset_surface::OffsetSurface;
 use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between, representative_from};
+use crate::piece_memo::PieceMemo;
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
 use crate::plane::Plane;
 use crate::singularity::{Singularity, SingularityKind};
@@ -191,8 +192,10 @@ impl SurfaceEval for Surface {
     /// The guided loft shares the work of its four enclosures; every other type takes the four methods through the
     /// enum ([`each_enclosure`]), as a caller asking for them one by one does, so that the evaluations of its oriented
     /// box are counted alike.
+    ///
+    /// The surfaces the searches enclose piece by piece keep the enclosures of the pieces asked for ([`PieceMemo`]).
     fn first_order_enclosures(&self, region: Box2) -> FirstOrderEnclosures {
-        match self {
+        let enclosed = || match self {
             Surface::GuidedLoft(s) => {
                 // The four corners of the oriented box, evaluated within the type.
                 Trace::count(Counter::SurfaceEvaluations, 4);
@@ -210,6 +213,10 @@ impl SurfaceEval for Surface {
             | Surface::Loft(_)
             | Surface::Offset(_)
             | Surface::Straight(_) => each_enclosure(self, region),
+        };
+        match self.piece_memo() {
+            Some(memo) => memo.enclosures(region, enclosed),
+            None => enclosed(),
         }
     }
 
@@ -634,6 +641,37 @@ impl Surface {
     /// [`SurfaceEval::higher_derivative_bounds`] (one pass over the parts of `region`); a patch of about 4.6 KB on the
     /// stack, no allocation beyond the parts.
     pub fn approximate(&self, region: Box2) -> Option<Approximation> {
+        match self.piece_memo() {
+            Some(memo) => memo.approximation(region, || self.approximate_over(region)),
+            None => self.approximate_over(region),
+        }
+    }
+
+    /// The memo of the pieces the searches asked of this surface, for the types the searches take by subdivision and
+    /// that have enclosures costly enough to keep: a NURBS, a sweep, a loft, a guided loft and an offset surface.
+    ///
+    /// # Cost
+    /// O(1).
+    fn piece_memo(&self) -> Option<&PieceMemo> {
+        match self {
+            Surface::Nurbs(s) => Some(&s.memo),
+            Surface::Sweep(s) => Some(&s.memo),
+            Surface::Loft(s) => Some(&s.memo),
+            Surface::GuidedLoft(s) => Some(&s.memo),
+            Surface::Offset(s) => Some(s.memo.as_ref()),
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Straight(_) => None,
+        }
+    }
+
+    /// [`Surface::approximate`] without the memo.
+    fn approximate_over(&self, region: Box2) -> Option<Approximation> {
         let wide = |lo: f64, hi: f64| {
             lo.is_finite()
                 && hi.is_finite()

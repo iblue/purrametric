@@ -43,6 +43,7 @@ use crate::eval::SurfaceEval;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
+use crate::piece_memo::PieceMemo;
 use crate::singularity::{Singularity, SingularityKind};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -97,6 +98,8 @@ pub struct OffsetSurface {
     base: Surface,
     distance: f64,
     bounds: Arc<KeyedCache<[i64; 4], Option<RegionalBounds>>>,
+    /// The enclosures and the approximations of the pieces of the range the searches asked for ([`PieceMemo`]).
+    pub(crate) memo: Arc<PieceMemo>,
 }
 
 impl PartialEq for OffsetSurface {
@@ -281,6 +284,7 @@ impl OffsetSurface {
             base,
             distance,
             bounds: Arc::default(),
+            memo: Arc::default(),
         })
     }
 

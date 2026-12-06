@@ -261,6 +261,25 @@ impl<K: Ord + Copy, V: Clone> KeyedCache<K, V> {
             .get(&key)
             .cloned()
     }
+
+    /// The number of keys built.
+    ///
+    /// Only to bound the memory of a cache whose keys have no end, never to decide a result: which keys are built
+    /// depends on who evaluated before.
+    ///
+    /// # Cost
+    /// A read lock and O(1).
+    pub fn len(&self) -> usize {
+        self.map.read().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    /// True if no key is built.
+    ///
+    /// # Cost
+    /// A read lock and O(1).
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 impl<K: Ord + Copy, V: Clone> Default for KeyedCache<K, V> {

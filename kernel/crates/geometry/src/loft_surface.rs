@@ -45,6 +45,7 @@ use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{Extension, Nurbs, NurbsCurve};
 use crate::pcurve::PCurve;
+use crate::piece_memo::PieceMemo;
 use crate::singularity::{
     C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind, across, canonical, lines_in, poles_in, seams_in,
 };
@@ -2028,6 +2029,8 @@ impl LoftBlend {
 pub struct LoftSurface {
     sections: Vec<LoftSection>,
     blend: LoftBlend,
+    /// The enclosures and the approximations of the pieces of the range the searches asked for ([`PieceMemo`]).
+    pub(crate) memo: PieceMemo,
 }
 
 /// The middle of coordinate ranges, where all are finite; otherwise the origin. The reference about which the ranges of
@@ -2147,7 +2150,11 @@ impl LoftSurface {
                 && sections.iter().any(|s| s.as_point().is_none()),
             "a point is the first or the last section of a loft, and a loft has a piece of a curve"
         );
-        LoftSurface { sections, blend }
+        LoftSurface {
+            sections,
+            blend,
+            memo: PieceMemo::default(),
+        }
     }
 
     /// The nodes of the sections that are points, where the surface has its poles: of the first section, then of the
@@ -2275,6 +2282,7 @@ impl LoftSurface {
         LoftSurface {
             sections,
             blend: self.blend.clone(),
+            memo: PieceMemo::default(),
         }
     }
 
@@ -2574,6 +2582,7 @@ impl LoftSurface {
         Some(LoftSurface {
             sections: self.sections.iter().map(|s| s.similar(t)).collect::<Option<_>>()?,
             blend: self.blend.clone(),
+            memo: PieceMemo::default(),
         })
     }
 
