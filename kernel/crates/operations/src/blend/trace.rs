@@ -66,7 +66,7 @@ use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition,
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BLEND_MARCH_HALVINGS, BranchEnds, CurveOverlap, CurvePoint, Hints, IntersectionBranch, IntersectionError,
-    SearchRegion, SurfaceIntersection,
+    PreparedCurve, SearchRegion, SurfaceIntersection,
 };
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
@@ -9237,7 +9237,8 @@ impl<'w> Builder<'w> {
             )
         });
         // The place on the edge of the contact point at u.
-        let on_edge = |u: f64| e.curve().project(contact.curve.eval(u), e.t0(), e.t1()).0;
+        let projection = PreparedCurve::new(e.curve(), e.t0(), e.t1());
+        let on_edge = |u: f64| projection.project(contact.curve.eval(u)).0;
         for (k, (u, corner)) in [(a, ends[0]), (b, ends[1])].into_iter().enumerate() {
             if capped[k].is_some() {
                 continue;
@@ -11738,7 +11739,7 @@ impl<'w> Builder<'w> {
     /// than the parameter resolution, or across each other).
     ///
     /// # Cost
-    /// A fit, with a projection onto the blend per place.
+    /// A fit, with a bisection of projections onto the edge per place.
     fn cliff_use(
         &mut self,
         piece: &TracedPiece,
@@ -11748,7 +11749,9 @@ impl<'w> Builder<'w> {
     ) -> Result<SheetUse, BlendError> {
         let contact = piece.contact(side);
         let e = self.world.edge(edge);
-        let on_edge = |u: f64| e.curve().project(contact.curve.eval(u), e.t0(), e.t1()).0;
+        // Every step of the bisections below projects onto the edge, so it is prepared once.
+        let projection = PreparedCurve::new(e.curve(), e.t0(), e.t1());
+        let on_edge = |u: f64| projection.project(contact.curve.eval(u)).0;
         // The ends of the curve are the parameters of its corners on the edge, where C1 splits it, not the feet of the
         // ends of the segment: a corner between two pieces is placed by the first of them, and the foot of the end of
         // the other lies beside it (1.1·10⁻⁷ on a rim at a joint of two rounds), so that its curve on the blend, fitted
