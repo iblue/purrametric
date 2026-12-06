@@ -70,10 +70,8 @@ pub fn build_parts(tests: &[&PartTest], jobs: usize) -> Result<BuildReport, Stri
     }
     let start = Instant::now();
     let origin = monotonic_clock();
-    let estimates: Vec<(usize, usize)> = work
-        .iter()
-        .map(|(_, _, content)| (feature_count(content), content.len()))
-        .collect();
+    let estimates: Vec<(usize, usize)> =
+        in_parallel(&work, jobs, |(_, _, content)| (feature_count(content), content.len()));
     let mut taken: Vec<Option<(usize, String, String)>> = work.into_iter().map(Some).collect();
     let work: Vec<(usize, String, String)> = build_order(&estimates)
         .into_iter()
