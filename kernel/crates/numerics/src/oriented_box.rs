@@ -6,7 +6,7 @@
 //! whether two of them meet: two convex sets are apart exactly if their extents part along some direction, and for
 //! two boxes it suffices to try the axes of both and the cross products of an axis of each, fifteen directions.
 
-use crate::accuracy::ANGULAR_RESOLUTION;
+use crate::accuracy::{ANGULAR_RESOLUTION, MODEL_SPACING};
 use crate::compare::{Comparison, compare_with_tolerance};
 use crate::range::Range;
 use crate::vector::Vec3;
@@ -113,17 +113,55 @@ impl OrientedBox {
     }
 
     /// True if the boxes part by more than `tol` along a separating axis: one of the axes of either box, or the cross
-    /// product of an axis of each (the separating axis theorem; a cross product of parallel axes vanishes, and their
-    /// direction is among the axes already). Then no point of the one lies within `tol` of the other. Where the
-    /// extents along every axis meet or part by at most `tol`, the boxes may hold points within `tol` of each other,
-    /// and they are not apart.
+    /// product of an axis of each (the separating axis theorem). Then no point of the one lies within `tol` of the
+    /// other. Where the extents along every axis meet or part by at most `tol`, the boxes may hold points within
+    /// `tol` of each other, and they are not apart.
+    ///
+    /// The extents are taken in the form of a centre and a half extent per axis, and along a cross product of axes
+    /// without forming it: its extent follows from the products of the axes of both boxes, with the rounding of a
+    /// few dozen operations absorbed by a margin far below the tolerances (see `Centred::parts_from`). A box with a
+    /// range that is the whole line has no centre and takes the extents of ranges rounded outward, the general case
+    /// the other is tested against.
     ///
     /// # Preconditions
     /// `tol` ≥ 0 and finite.
     ///
     /// # Cost
-    /// Up to fifteen directions, each the extents of both boxes along it; no allocation.
+    /// Fifteen directions of a few multiplications each; no allocation.
     pub fn parts_from(&self, other: &OrientedBox, tol: f64) -> bool {
+        match (self.centred(), other.centred()) {
+            (Some(a), Some(b)) => a.parts_from(&b, tol),
+            _ => self.parts_from_by_extents(other, tol),
+        }
+    }
+
+    /// The box as a centre and a half extent per axis, empty where a range is the whole line.
+    fn centred(&self) -> Option<Centred> {
+        let mut centre = Vec3::ZERO;
+        let mut half = [0.0; 3];
+        for ((axis, range), half) in self.axes.iter().zip(&self.ranges).zip(&mut half) {
+            if !(range.lo().is_finite() && range.hi().is_finite()) {
+                return None;
+            }
+            centre = centre + *axis * range.middle();
+            *half = (range.hi() - range.lo()) / 2.0;
+        }
+        Some(Centred {
+            axes: self.axes,
+            centre,
+            half,
+        })
+    }
+
+    /// [`OrientedBox::parts_from`] by the extents of both boxes along each of the fifteen directions
+    /// ([`OrientedBox::extent_along`], rounded outward): along the axes of both and along the normalized cross
+    /// product of an axis of each, a cross product of zero length skipped. Any direction is a valid test, as both
+    /// extents are taken along the same one: a cross product of nearly parallel axes, whose direction rounding decides,
+    /// needs no threshold.
+    ///
+    /// # Cost
+    /// Fifteen directions, each the extents of both boxes along it, which are products rounded outward.
+    fn parts_from_by_extents(&self, other: &OrientedBox, tol: f64) -> bool {
         let apart = |d: Vec3| {
             let (a, b) = (self.extent_along(d), other.extent_along(d));
             let beyond = |lo: f64, hi: f64| match compare_with_tolerance(hi, lo, tol) {
@@ -135,11 +173,79 @@ impl OrientedBox {
         if self.axes.iter().chain(&other.axes).any(|&d| apart(d)) {
             return true;
         }
-        // Any direction is a valid test, as both extents are taken along the same one: a cross product of nearly
-        // parallel axes, whose direction rounding decides, needs no threshold, and one of zero length is skipped.
         self.axes
             .iter()
             .any(|&x| other.axes.iter().any(|&y| x.cross(y).normalized().is_some_and(apart)))
+    }
+}
+
+/// The sine of the angle between two axes below which the direction of their cross product is not tested
+/// ([`Centred::parts_from`]): a thousandth, 0.06°. The cross product of two axes the angle of which is θ has the
+/// length sin θ, and the gap along its direction is computed from sums of terms the size of the boxes with the
+/// rounding of those, divided by sin θ: about 10⁻¹⁵ times the size of the boxes over sin θ, which at the edge of the
+/// model ([`crate::MODEL_EXTENT`]) is 5 · 10⁻¹⁰ mm over a thousandth, 5 · 10⁻⁷ mm, below the linear resolution by a
+/// factor of twenty. For axes that close to parallel the cross product adds nothing to the axes themselves except in
+/// slivers of angles; a test left out leaves boxes not apart, never apart wrongly.
+const NEAR_PARALLEL_SINE: f64 = 1e-3;
+
+/// The margin by which a gap along a direction must exceed the tolerance for boxes to part ([`Centred::parts_from`]),
+/// which absorbs the rounding of the centres and the products: thirty-two times the spacing of numbers at the edge of
+/// the model ([`MODEL_SPACING`], about 10⁻¹⁰ mm) is 3.5 · 10⁻⁹ mm, a few dozen operations at that spacing and three
+/// orders below the linear resolution.
+const ROUNDING_MARGIN: f64 = 32.0 * MODEL_SPACING;
+
+/// An oriented box as a centre and a half extent per axis, for the test of two of them ([`OrientedBox::parts_from`]).
+struct Centred {
+    axes: [Vec3; 3],
+    centre: Vec3,
+    half: [f64; 3],
+}
+
+impl Centred {
+    /// The separating axis test of two boxes by their centres and half extents (Gottschalk et al.): along an axis of
+    /// either box the distance of the centres less both radii, along the cross product of the axes i of this box and
+    /// j of the other the same with the radii of the boxes along it, from the products r = a_i · b_j of the axes.
+    /// Boxes part where that gap, along a unit direction, exceeds `tol` by [`ROUNDING_MARGIN`]; a cross product of
+    /// axes closer to parallel than [`NEAR_PARALLEL_SINE`] is not tried.
+    fn parts_from(&self, other: &Centred, tol: f64) -> bool {
+        let reach = tol + ROUNDING_MARGIN;
+        let t = other.centre - self.centre;
+        let r: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| self.axes[i].dot(other.axes[j])));
+        let abs_r = r.map(|row| row.map(f64::abs));
+        let ta: [f64; 3] = std::array::from_fn(|i| t.dot(self.axes[i]));
+        for i in 0..3 {
+            let radii = self.half[i] + (0..3).map(|j| other.half[j] * abs_r[i][j]).sum::<f64>();
+            if ta[i].abs() - radii > reach {
+                return true;
+            }
+        }
+        for j in 0..3 {
+            let radii = other.half[j] + (0..3).map(|i| self.half[i] * abs_r[i][j]).sum::<f64>();
+            if t.dot(other.axes[j]).abs() - radii > reach {
+                return true;
+            }
+        }
+        for i in 0..3 {
+            let (i1, i2) = ((i + 1) % 3, (i + 2) % 3);
+            for j in 0..3 {
+                let (j1, j2) = ((j + 1) % 3, (j + 2) % 3);
+                let sine_squared = 1.0 - r[i][j] * r[i][j];
+                if sine_squared <= NEAR_PARALLEL_SINE * NEAR_PARALLEL_SINE {
+                    continue;
+                }
+                let radii = self.half[i1] * abs_r[i2][j]
+                    + self.half[i2] * abs_r[i1][j]
+                    + other.half[j1] * abs_r[i][j2]
+                    + other.half[j2] * abs_r[i][j1];
+                let along = (ta[i2] * r[i1][j] - ta[i1] * r[i2][j]).abs();
+                // The gap along the cross product, whose length is its sine, against the tolerance along a unit
+                // direction.
+                if along - radii > tol * sine_squared.sqrt() + ROUNDING_MARGIN {
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 
@@ -222,6 +328,125 @@ mod tests {
             hi = hi.max(p.dot(d));
         }
         assert!((range.lo() - lo).abs() < 1e-14 && (range.hi() - hi).abs() < 1e-14);
+    }
+
+    /// A pseudo-random sequence in [0, 1): a linear congruence, the same on every run.
+    struct Sequence(u64);
+
+    impl Sequence {
+        fn next(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+
+        fn between(&mut self, lo: f64, hi: f64) -> f64 {
+            lo + (hi - lo) * self.next()
+        }
+
+        /// A box of random orientation, centre and half extents.
+        fn oriented_box(&mut self, spread: f64) -> OrientedBox {
+            let first = Vec3::new(
+                self.between(-1.0, 1.0),
+                self.between(-1.0, 1.0),
+                self.between(-1.0, 1.0),
+            )
+            .normalized()
+            .expect("not zero");
+            let second = Vec3::new(
+                self.between(-1.0, 1.0),
+                self.between(-1.0, 1.0),
+                self.between(-1.0, 1.0),
+            );
+            let e2 = second.perpendicular_to(first).normalized().expect("not parallel");
+            let axes = [first, e2, first.cross(e2)];
+            let centre = Vec3::new(
+                self.between(-spread, spread),
+                self.between(-spread, spread),
+                self.between(-spread, spread),
+            );
+            let halves = [
+                self.between(0.01, 3.0),
+                self.between(0.01, 3.0),
+                self.between(0.01, 3.0),
+            ];
+            boxed(centre, axes, halves)
+        }
+    }
+
+    #[test]
+    fn the_test_by_centres_agrees_with_the_test_by_extents_and_never_parts_what_they_do_not() {
+        let mut random = Sequence(7);
+        let (mut by_extents, mut by_centres, mut both) = (0, 0, 0);
+        for k in 0..20000 {
+            let (a, b) = (random.oriented_box(6.0), random.oriented_box(6.0));
+            let tol = if k % 3 == 0 { 0.0 } else { 1e-3 };
+            let (general, special) = (a.parts_from_by_extents(&b, tol), a.parts_from(&b, tol));
+            by_extents += usize::from(general);
+            by_centres += usize::from(special);
+            both += usize::from(general && special);
+            assert!(
+                !special || general,
+                "the test by centres parts boxes the general case does not: {a:?} {b:?}"
+            );
+            assert_eq!(special, b.parts_from(&a, tol), "the order of the boxes changes nothing");
+        }
+        assert!(
+            by_extents > 5000,
+            "the boxes part often enough to compare: {by_extents}"
+        );
+        assert_eq!(by_centres, both);
+        assert!(
+            by_extents - both <= by_extents / 100,
+            "the test by centres leaves apart at most a hundredth of what the general case parts: {by_extents} against {both}"
+        );
+    }
+
+    #[test]
+    fn boxes_of_nearly_parallel_axes_are_parted_by_their_faces_and_never_wrongly() {
+        let mut random = Sequence(11);
+        for _ in 0..4000 {
+            let a = random.oriented_box(4.0);
+            // The same axes turned by a few millionths about a random one: every cross product is short.
+            let tiny = random.between(-1e-6, 1e-6);
+            let (s, c) = crate::sin_cos(tiny);
+            let axes = a.axes();
+            let turned = [axes[0] * c + axes[1] * s, axes[1] * c - axes[0] * s, axes[2]];
+            let b = boxed(
+                Vec3::new(
+                    random.between(-4.0, 4.0),
+                    random.between(-4.0, 4.0),
+                    random.between(-4.0, 4.0),
+                ),
+                turned,
+                [
+                    random.between(0.01, 3.0),
+                    random.between(0.01, 3.0),
+                    random.between(0.01, 3.0),
+                ],
+            );
+            for tol in [0.0, 1e-3] {
+                assert!(!a.parts_from(&b, tol) || a.parts_from_by_extents(&b, tol));
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_with_a_range_of_the_whole_line_takes_the_general_test() {
+        let whole = OrientedBox::new(
+            [Vec3::X, Vec3::Y, Vec3::Z],
+            [
+                Range::new(0.0, 1.0),
+                Range::new(f64::NEG_INFINITY, f64::INFINITY),
+                Range::new(0.0, 1.0),
+            ],
+        );
+        let beside = unit_box(Vec3::new(5.0, 0.0, 0.5), turned(0.0), 0.5);
+        assert!(whole.parts_from(&beside, 1e-3), "apart along x");
+        let across = unit_box(Vec3::new(0.5, 50.0, 0.5), turned(0.0), 0.5);
+        assert!(!whole.parts_from(&across, 1e-3), "the whole line along y holds it");
     }
 
     #[test]
