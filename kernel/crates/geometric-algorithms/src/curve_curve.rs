@@ -49,6 +49,7 @@ use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
+use pm_cache::Cache;
 use pm_geometry::{
     Circle, Continuation, Curve, CurveContinuation, CurveDerivatives, CurveEval, DomainLimit, Frame, Line, PCurve,
     PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, covers_period, periods_meeting, representative_in,
@@ -257,38 +258,115 @@ pub(crate) fn self_crossings(
     Ok(found)
 }
 
-/// See [`crate::GeometricAlgorithmsPCurve::intersect_pcurve`]: both curves carried onto the plane z = 0 and
-/// intersected there as curves in a common plane (a line against a curve without a closed form by the signed
-/// distance, see the module); a pair without a closed form over the hulls of the spans of each curve that come within
-/// the tolerance of the other ([`near_hull`], [`reach_of`]), first the range of `b` against `a`, then that of `a`
-/// against what remains of `b`. The ranges are cut to what comes near the other curve before the curves are carried
-/// onto the plane; over the cut ranges the general way finds the same within the tolerance.
+/// A curve in the parameter plane over a range, prepared for many intersections with other curves of that plane (a lane
+/// of a face against the paths of many classifications): the boxes of its spans and its image in the plane z = 0, on
+/// which it is intersected, each built when first needed and then kept.
+///
+/// Invariant: `spans`, once built, holds what [`PCurveEval::span_boxes`] gives for `curve` over `range`, and `image`
+/// the curve carried onto the plane z = 0, where (u, v) are (x, y). Established by [`PreparedPCurve::spans`] and
+/// [`PreparedPCurve::image`].
 ///
 /// # Cost
-/// Per curve without a closed form against the other its spans and the box of each in the parameter plane; then the
-/// intersection over the hulls.
+/// The curve (cheap to clone) and nothing until it is intersected; then 40 bytes per span for the bounds and boxes and
+/// the image (for a NURBS its points and what it keeps of them).
+#[derive(Clone, Debug)]
+pub struct PreparedPCurve {
+    curve: PCurve,
+    range: (f64, f64),
+    spans: Cache<(Vec<f64>, Vec<Box2>)>,
+    image: Cache<Curve>,
+}
+
+impl PreparedPCurve {
+    /// `curve` over [t0, t1], prepared.
+    ///
+    /// # Preconditions
+    /// Those of [`crate::GeometricAlgorithmsPCurve::intersect_pcurve`] for one of its curves and its range.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn new(curve: PCurve, t0: f64, t1: f64) -> PreparedPCurve {
+        PreparedPCurve {
+            curve,
+            range: (t0, t1),
+            spans: Cache::new(),
+            image: Cache::new(),
+        }
+    }
+
+    /// The curve.
+    pub fn curve(&self) -> &PCurve {
+        &self.curve
+    }
+
+    /// The range (t0, t1) over which it is prepared.
+    pub fn range(&self) -> (f64, f64) {
+        self.range
+    }
+
+    /// The spans of the curve over the range with their boxes ([`PCurveEval::span_boxes`]).
+    ///
+    /// # Cost
+    /// On the first ask those of [`PCurveEval::span_boxes`]; then a read.
+    fn spans(&self) -> &(Vec<f64>, Vec<Box2>) {
+        self.spans
+            .get_or_build(|| self.curve.span_boxes(self.range.0, self.range.1))
+    }
+
+    /// The curve carried onto the plane z = 0 with the same parameter.
+    ///
+    /// # Cost
+    /// On the first ask the map of the curve onto the plane (for a NURBS its points); then a read.
+    fn image(&self) -> &Curve {
+        self.image.get_or_build(|| {
+            let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
+            create::on(&self.curve, &plane)
+        })
+    }
+}
+
+/// See [`crate::GeometricAlgorithmsPCurve::intersect_pcurve`]: [`intersect_prepared`] with `b` prepared for this one
+/// intersection.
 pub(crate) fn intersect_pcurve(
     a: &PCurve,
     b: &PCurve,
-    (t0, t1): (f64, f64),
+    range: (f64, f64),
     (s0, s1): (f64, f64),
     tol: f64,
 ) -> Result<CurveIntersection, IntersectionError> {
+    intersect_prepared(a, range, &PreparedPCurve::new(b.clone(), s0, s1), tol)
+}
+
+/// See [`crate::GeometricAlgorithmsPCurve::intersect_prepared`]: both curves carried onto the plane z = 0 and
+/// intersected there as curves in a common plane (a line against a curve without a closed form by the signed
+/// distance, see the module); a pair without a closed form over the hulls of the spans of each curve that come within
+/// the tolerance of the other ([`near_hull`], [`reach_of`]), first the range of `b` against `a`, then that of `a`
+/// against what remains of `b`. The ranges are cut to what comes near the other curve before the intersection; over
+/// the cut ranges the general way finds the same within the tolerance.
+///
+/// # Cost
+/// Per curve without a closed form against the other its spans and the box of each in the parameter plane (those of `b`
+/// once for all its intersections); then the intersection over the hulls.
+pub(crate) fn intersect_prepared(
+    a: &PCurve,
+    (t0, t1): (f64, f64),
+    b: &PreparedPCurve,
+    tol: f64,
+) -> Result<CurveIntersection, IntersectionError> {
     let closed_form = |c: &PCurve| matches!(c, PCurve::Line2(_) | PCurve::Circle2(_));
-    let (ta, sb) = if closed_form(a) && closed_form(b) {
-        ((t0, t1), (s0, s1))
+    let a = PreparedPCurve::new(a.clone(), t0, t1);
+    let (ta, sb) = if closed_form(&a.curve) && closed_form(&b.curve) {
+        (a.range, b.range)
     } else {
-        let Some(sb) = near_hull(b, (s0, s1), reach_of(a, (t0, t1), tol)) else {
+        let Some(sb) = near_hull(b, reach_of(&a.curve, a.range, tol)) else {
             return Ok(CurveIntersection::default());
         };
-        let Some(ta) = near_hull(a, (t0, t1), reach_of(b, sb, tol)) else {
+        let Some(ta) = near_hull(&a, reach_of(&b.curve, sb, tol)) else {
             return Ok(CurveIntersection::default());
         };
         (ta, sb)
     };
-    let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
-    let (a, b) = (create::on(a, &plane), create::on(b, &plane));
-    intersect(&a, &b, ta, sb, tol, Some(Vec3::Z), [&nothing_beyond; 2])
+    intersect(a.image(), b.image(), ta, sb, tol, Some(Vec3::Z), [&nothing_beyond; 2])
 }
 
 /// Whether a box of the parameter plane comes within `tol` of `curve` over [t0, t1], conservatively: for a line,
@@ -314,7 +392,7 @@ fn reach_of(curve: &PCurve, (t0, t1): (f64, f64), tol: f64) -> impl Fn(Box2) -> 
     }
 }
 
-/// The hull of the spans of `curve` over `range` whose boxes in the parameter plane the other curve may reach
+/// The hull of the spans of `piece` over its range whose boxes in the parameter plane the other curve may reach
 /// (`reaches`, see [`reach_of`]), grown by one span at each end where the range goes on; empty where it reaches none.
 /// With a single span the whole range where it reaches its box.
 ///
@@ -327,12 +405,13 @@ fn reach_of(curve: &PCurve, (t0, t1): (f64, f64), tol: f64) -> impl Fn(Box2) -> 
 /// The probe of the contact at a point follows the curves beyond their ranges anyway.
 ///
 /// # Cost
-/// The spans of the curve over the range and a box per span; one allocation for the spans.
-fn near_hull(curve: &PCurve, (lo, hi): (f64, f64), reaches: impl Fn(Box2) -> bool) -> Option<(f64, f64)> {
-    let (spans, boxes) = curve.span_boxes(lo, hi);
+/// The spans of the curve over the range and a box per span, kept by `piece`; for a single span a box of the curve.
+fn near_hull(piece: &PreparedPCurve, reaches: impl Fn(Box2) -> bool) -> Option<(f64, f64)> {
+    let (lo, hi) = piece.range;
+    let (spans, boxes) = piece.spans();
     let count = boxes.len();
     if count <= 1 {
-        return reaches(curve.bounding_box(lo, hi)).then_some((lo, hi));
+        return reaches(piece.curve.bounding_box(lo, hi)).then_some((lo, hi));
     }
     let meets = |k: &usize| reaches(boxes[*k]);
     let first = (0..count).find(meets)?;
@@ -3709,18 +3788,50 @@ mod tests {
     fn the_hull_holds_the_spans_a_path_reaches_and_one_beyond_at_each_end() {
         let wave = wave2();
         let path = PCurve::Line2(Line2::new(Vec2::new(10.3, -3.0), Vec2::Y));
-        let (lo, hi) = near_hull(&wave, (0.0, 37.0), reach_of(&path, (0.0, 6.0), TOL)).expect("the path crosses");
+        let whole = |c: &PCurve, t1: f64| PreparedPCurve::new(c.clone(), 0.0, t1);
+        let (lo, hi) = near_hull(&whole(&wave, 37.0), reach_of(&path, (0.0, 6.0), TOL)).expect("the path crosses");
         assert!(lo < 10.3 && 10.3 < hi && hi - lo < 37.0, "[{lo}, {hi}]");
         assert_eq!((lo.fract(), hi.fract()), (0.0, 0.0), "bounds of spans");
         let reaches = reach_of(&path, (0.0, 6.0), TOL);
         assert!(!reaches(wave.bounding_box(lo, lo + 1.0)) && !reaches(wave.bounding_box(hi - 1.0, hi)));
         let beside = PCurve::Line2(Line2::new(Vec2::new(3.0, 5.0), Vec2::X));
-        assert_eq!(near_hull(&wave, (0.0, 37.0), reach_of(&beside, (0.0, 20.0), TOL)), None);
+        assert_eq!(
+            near_hull(&whole(&wave, 37.0), reach_of(&beside, (0.0, 20.0), TOL)),
+            None
+        );
         // A single span: the whole range where it is reached.
         assert_eq!(
-            near_hull(&path, (0.0, 6.0), reach_of(&wave, (0.0, 37.0), TOL)),
+            near_hull(&whole(&path, 6.0), reach_of(&wave, (0.0, 37.0), TOL)),
             Some((0.0, 6.0))
         );
+    }
+
+    #[test]
+    fn a_prepared_curve_is_intersected_as_the_curve_itself_and_keeps_what_it_builds() {
+        let wave = wave2();
+        let prepared = PreparedPCurve::new(wave.clone(), 0.0, 37.0);
+        assert_eq!((prepared.curve(), prepared.range()), (&wave, (0.0, 37.0)));
+        assert!(prepared.spans.get().is_none() && prepared.image.get().is_none());
+        // Paths across the wave, one beside it and one of two closed forms, each twice: the same results.
+        let path = |from: Vec2, to: Vec2| PCurve::Line2(Line2::new(from, (to - from) * (1.0 / (to - from).length())));
+        for (from, to) in [
+            (Vec2::new(10.3, -3.0), Vec2::new(10.3, 3.0)),
+            (Vec2::new(2.2, -0.2), Vec2::new(30.7, 0.3)),
+            (Vec2::new(3.0, 2.0), Vec2::new(20.0, 2.5)),
+        ] {
+            let (segment, length) = (path(from, to), (to - from).length());
+            let general = intersect_pcurve(&segment, &wave, (0.0, length), (0.0, 37.0), TOL).expect("converges");
+            for _ in 0..2 {
+                let x = intersect_prepared(&segment, (0.0, length), &prepared, TOL).expect("converges");
+                assert_eq!(x, general);
+            }
+        }
+        assert!(prepared.spans.get().is_some() && prepared.image.get().is_some());
+        let line = PreparedPCurve::new(path(Vec2::ZERO, Vec2::new(1.0, 1.0)), 0.0, 2.0);
+        let across = path(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0));
+        let x = intersect_prepared(&across, (0.0, 2.0), &line, TOL).expect("converges");
+        assert_eq!(x.points.len(), 1, "{x:?}");
+        assert!(line.spans.get().is_none(), "two closed forms need no boxes");
     }
 
     #[test]

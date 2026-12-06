@@ -8,7 +8,7 @@
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{Contact, CurvePoint};
+use pm_geometric_algorithms::{Contact, CurvePoint, PreparedPCurve};
 use pm_geometry::{Line2, PCurve, PCurveEval, Surface, SurfaceEval, periods_meeting};
 use std::cmp::Ordering;
 
@@ -398,8 +398,18 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
             &Vec2::ZERO,
             "a shift by whole periods, exactly 0 where there is none",
         );
-        let pcurve = if unshifted { base.clone() } else { base.shifted(shift) };
-        let points = segment_meets(&segment, reach, length, &pcurve, t0, t1, tol)?;
+        // An index keeps the curves of the lanes prepared; a shifted curve is another curve, prepared for this path.
+        let fresh;
+        let prepared = match index {
+            Some(ix) if unshifted => ix.curve(lane),
+            _ => {
+                let pcurve = if unshifted { base.clone() } else { base.shifted(shift) };
+                fresh = PreparedPCurve::new(pcurve, t0, t1);
+                &fresh
+            }
+        };
+        let pcurve = prepared.curve();
+        let points = segment_meets(&segment, reach, length, prepared, tol)?;
         // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
         // start of the next copy, which reports the same hit.
         let wound = edge.is_ring() && !pcurve.eval(t1).coincides(pcurve.eval(t0), tol);
@@ -442,22 +452,21 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
     Some(())
 }
 
-/// The meetings of the line `segment` over [0, `length`] with `pcurve` over [t0, t1], ascending: no meeting if the box
-/// of the curve misses `reach` (the box of the segment grown by `tol`); empty if the segment runs along
+/// The meetings of the line `segment` over [0, `length`] with the curve `other` over its range, ascending: no meeting if
+/// the box of the curve misses `reach` (the box of the segment grown by `tol`); empty if the segment runs along
 /// the curve within `tol` in the parameter plane or the intersection fails.
 fn segment_meets(
     segment: &PCurve,
     reach: Box2,
     length: f64,
-    pcurve: &PCurve,
-    t0: f64,
-    t1: f64,
+    other: &PreparedPCurve,
     tol: f64,
 ) -> Option<Vec<CurvePoint>> {
-    if !pcurve.bounding_box(t0, t1).intersects(&reach) {
+    let (t0, t1) = other.range();
+    if !other.curve().bounding_box(t0, t1).intersects(&reach) {
         return Some(Vec::new());
     }
-    let x = segment.intersect_pcurve(pcurve, 0.0, length, t0, t1, tol).ok()?;
+    let x = segment.intersect_prepared(other, 0.0, length, tol).ok()?;
     x.overlaps.is_empty().then_some(x.points)
 }
 
@@ -481,8 +490,8 @@ pub(crate) fn first_crossing<'c>(
     let mut first: Option<f64> = None;
     for (curve, t0, t1) in curves {
         for shift in shifts(curve.bounding_box(t0, t1), reach, surface.periods()) {
-            let shifted = curve.shifted(shift);
-            for p in segment_meets(&segment, reach, length, &shifted, t0, t1, UV_CROSSING_TOL)? {
+            let shifted = PreparedPCurve::new(curve.shifted(shift), t0, t1);
+            for p in segment_meets(&segment, reach, length, &shifted, UV_CROSSING_TOL)? {
                 if at_path_start(p.t, UV_CROSSING_TOL) {
                     continue;
                 }

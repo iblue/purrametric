@@ -1,7 +1,9 @@
 //! An index of the lanes of a face: their boxes in the parameter plane and the boxes of their edges in space, so that
 //! classifying many points in a face with many loops (a plate with thousands of holes) meets only the lanes near each
-//! point and path instead of computing the box of every lane each time.
+//! point and path instead of computing the box of every lane each time, and their curves prepared for the paths, so
+//! that the paths of all points share what an intersection with a lane builds.
 
+use pm_geometric_algorithms::PreparedPCurve;
 use pm_geometry::PCurveEval;
 use pm_numerics::{Box2, Box3, BoxTree, Vec2, Vec3};
 use pm_topology::{FaceRef, LanePos};
@@ -10,12 +12,14 @@ use crate::source::FaceSource;
 
 /// The lanes of a face with their boxes.
 ///
-/// Invariant: `lanes`, the boxes of `plane` and those of `space` correspond by index; `range` holds every box of
-/// `plane`; `face_range` is the range of the face ([`FaceSource::uv_box`]). Established by [`LaneIndex::new`]; the
-/// face does not change while the index is used.
+/// Invariant: `lanes`, which ascend as the face gives them, the boxes of `plane`, those of `space` and `curves`
+/// correspond by index; curve i is the curve of lane i in the parameter plane over the range of its edge; `range` holds
+/// every box of `plane`; `face_range` is the range of the face ([`FaceSource::uv_box`]). Established by
+/// [`LaneIndex::new`]; the face does not change while the index is used.
 ///
 /// # Cost
-/// Two boxes (48 bytes each) and a place per lane, plus the trees.
+/// Two boxes (48 bytes each), a place and a prepared curve (what an intersection builds of it is kept) per lane, plus
+/// the trees.
 #[derive(Clone, Debug)]
 pub struct LaneIndex {
     lanes: Vec<LanePos>,
@@ -23,6 +27,8 @@ pub struct LaneIndex {
     plane: BoxTree,
     /// The boxes of the edges in space, grown by their tolerances.
     space: BoxTree,
+    /// The curves of the lanes in the parameter plane, prepared for the paths of the classifications.
+    curves: Vec<PreparedPCurve>,
     /// The union of the boxes in the parameter plane.
     range: Box2,
     /// The range of the face in the parameter plane, which reaches beyond its lanes where the face does (over a
@@ -46,9 +52,11 @@ impl LaneIndex {
         let mut range = Box2::empty();
         let mut plane = Vec::with_capacity(lanes.len());
         let mut space = Vec::with_capacity(lanes.len());
+        let mut curves = Vec::with_capacity(lanes.len());
         for &lane in &lanes {
             let edge = source.lane_edge(lane);
             let (t0, t1) = (edge.t0(), edge.t1());
+            curves.push(PreparedPCurve::new(source.lane_pcurve(lane).clone(), t0, t1));
             let b = source.lane_pcurve(lane).bounding_box(t0, t1);
             range = range.union(&b);
             plane.push(Box3::new(
@@ -61,6 +69,7 @@ impl LaneIndex {
             lanes,
             plane: BoxTree::new(plane),
             space: BoxTree::new(space),
+            curves,
             range,
             face_range: source.uv_box(),
         }
@@ -92,6 +101,21 @@ impl LaneIndex {
         self.plane
             .nearest_first(Vec3::new(uv.x, uv.y, 0.0))
             .map(|i| self.lanes[i])
+    }
+
+    /// The curve of `lane` in the parameter plane over the range of its edge, prepared for intersections.
+    ///
+    /// # Preconditions
+    /// `lane` is a lane of the face the index is built over.
+    ///
+    /// # Cost
+    /// O(log lanes).
+    pub(crate) fn curve(&self, lane: LanePos) -> &PreparedPCurve {
+        let i = self
+            .lanes
+            .binary_search(&lane)
+            .expect("a lane of the face of the index");
+        &self.curves[i]
     }
 
     /// The union of the boxes of the lanes in the parameter plane.

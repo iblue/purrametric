@@ -78,6 +78,7 @@ pub use blend_build::{
     BLEND_MARCH_HALVINGS, ContactContinuation, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
 };
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
+pub use curve_curve::PreparedPCurve;
 pub use curve_distance::CurveFoot;
 pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
@@ -1831,6 +1832,26 @@ pub trait GeometricAlgorithmsPCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError>;
 
+    /// [`GeometricAlgorithmsPCurve::intersect_pcurve`] of the curve over [t0, t1] with `other` over the range it is
+    /// prepared for ([`PreparedPCurve`]), for the many intersections with one curve: the result is the same, and what
+    /// `other` keeps (the boxes of its spans, its image in the plane z = 0) is built once for all of them.
+    ///
+    /// # Preconditions
+    /// As for [`GeometricAlgorithmsPCurve::intersect_pcurve`].
+    ///
+    /// # Errors
+    /// As for [`GeometricAlgorithmsPCurve::intersect_pcurve`].
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsPCurve::intersect_pcurve`] without what `other` has kept.
+    fn intersect_prepared(
+        &self,
+        other: &PreparedPCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+    ) -> Result<CurveIntersection, IntersectionError>;
+
     /// The curve on `surface` at the distance `distance` from this curve over [t0, t1], measured across the surface:
     /// its point at t is the end of the geodesic that leaves the point of this curve at t perpendicular to it and runs
     /// for |`distance`|, to the left of the curve for a positive distance and to its right for a negative one, seen
@@ -2456,6 +2477,16 @@ impl GeometricAlgorithmsPCurve for PCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError> {
         curve_curve::intersect_pcurve(self, other, (t0, t1), (s0, s1), tol)
+    }
+
+    fn intersect_prepared(
+        &self,
+        other: &PreparedPCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+    ) -> Result<CurveIntersection, IntersectionError> {
+        curve_curve::intersect_prepared(self, (t0, t1), other, tol)
     }
 
     fn offset_on(&self, surface: &Surface, t0: f64, t1: f64, distance: f64) -> Result<(PCurve, f64), OffsetError> {

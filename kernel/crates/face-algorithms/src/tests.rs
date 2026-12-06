@@ -18,7 +18,9 @@ use pm_geometry::{
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, cos, part_bound, sin};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LaneSpec, LoopSpec, VertexId, World};
+use pm_topology::{
+    BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, VertexId, World,
+};
 
 use crate::classify::{classify, first_crossing};
 use crate::face_face::{Lying, encloses_nothing, lying_on, tolerance};
@@ -2346,6 +2348,28 @@ fn an_index_over_given_faces_classifies_as_the_index_of_their_body() {
         Vec3::new(0.5, 0.5, 1.0),
     ] {
         assert_eq!(b.classify(p, Some(&given)), b.classify(p, Some(&of_body)));
+    }
+}
+
+#[test]
+fn the_index_of_the_lanes_keeps_the_curve_of_every_lane_over_the_range_of_its_edge() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let (top, disk) = holed(&mut world, body);
+    for face in [top, disk] {
+        let f = world.face(face);
+        let index = LaneIndex::new(f);
+        for (r#loop, lanes) in f.loops().enumerate() {
+            for index_in_loop in 0..lanes.lanes().count() {
+                let place = LanePos {
+                    r#loop,
+                    index: index_in_loop,
+                };
+                let (curve, lane) = (index.curve(place), f.lane_at(place));
+                let edge = lane.edge();
+                assert_eq!((curve.curve(), curve.range()), (lane.pcurve(), (edge.t0(), edge.t1())));
+            }
+        }
     }
 }
 
