@@ -364,18 +364,18 @@ fn approaches(
     );
     let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
     let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
-    let near_b = Reach::near(&spans_b, &spans_a, within);
+    let near_b = Reach::near(spans_b, spans_a, within);
     let mut candidates: Vec<(f64, f64)> = Vec::new();
     let windows = scan(
-        &spans_a,
+        spans_a,
         (&onto_b, &near_b, None),
         (within, Scan::Covered),
         |t, s| candidates.push((t, s)),
         |_, _| {},
     )?;
     scan(
-        &spans_b,
-        (&onto_a, &Reach::within(&spans_a, &windows), None),
+        spans_b,
+        (&onto_a, &Reach::within(spans_a, &windows), None),
         (within, Scan::Covered),
         |s, t| candidates.push((t, s)),
         |_, _| {},
@@ -1431,10 +1431,10 @@ impl Pair<'_> {
         let (onto_a, onto_b) = (Onto::new(self.a, self.t0, self.t1), Onto::new(self.b, self.s0, self.s1));
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
         let near = [
-            Reach::near(&spans_a, &spans_b, self.tol),
-            Reach::near(&spans_b, &spans_a, self.tol),
+            Reach::near(spans_a, spans_b, self.tol),
+            Reach::near(spans_b, spans_a, self.tol),
         ];
-        self.general_near((&onto_a, &spans_a), (&onto_b, &spans_b), &near, Scan::Covered)
+        self.general_near((&onto_a, spans_a), (&onto_b, spans_b), &near, Scan::Covered)
     }
 
     /// [`Pair::general`] with each curve prepared and where each lies near the other (`near`, a then b): the scans
@@ -3804,10 +3804,10 @@ mod tests {
         let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
         let near = [
-            reach_of_the_whole(&spans_a, &spans_b),
-            reach_of_the_whole(&spans_b, &spans_a),
+            reach_of_the_whole(spans_a, spans_b),
+            reach_of_the_whole(spans_b, spans_a),
         ];
-        pair.general_near((&onto_a, &spans_a), (&onto_b, &spans_b), &near, Scan::Covered)
+        pair.general_near((&onto_a, spans_a), (&onto_b, spans_b), &near, Scan::Covered)
             .expect("converges")
     }
 
@@ -3881,11 +3881,8 @@ mod tests {
         let (x, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
             let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
             let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
-            let near = [
-                Reach::near(&spans_a, &spans_b, TOL),
-                Reach::near(&spans_b, &spans_a, TOL),
-            ];
-            pair.general_near((&onto_a, &spans_a), (&onto_b, &spans_b), &near, way)
+            let near = [Reach::near(spans_a, spans_b, TOL), Reach::near(spans_b, spans_a, TOL)];
+            pair.general_near((&onto_a, spans_a), (&onto_b, spans_b), &near, way)
                 .expect("converges")
         });
         let counters = record.expect("recorded").counters;
@@ -3952,14 +3949,14 @@ mod tests {
     fn scanned(a: &Curve, ta: (f64, f64), b: &Curve, sb: (f64, f64), way: Scan) -> (Scanned, u64) {
         let (onto_a, onto_b) = (Onto::new(a, ta.0, ta.1), Onto::new(b, sb.0, sb.1));
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
-        let near = Reach::near(&spans_b, &spans_a, TOL);
+        let near = Reach::near(spans_b, spans_a, TOL);
         let mut found = Scanned {
             candidates: Vec::new(),
             runs: Vec::new(),
         };
         let (_, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
             scan(
-                &spans_a,
+                spans_a,
                 (&onto_b, &near, None),
                 (TOL, way),
                 |t, s| found.candidates.push((t, s)),
@@ -4013,20 +4010,17 @@ mod tests {
     fn second_scans_alike(a: &Curve, ta: (f64, f64), b: &Curve, sb: (f64, f64), plane: Option<Vec3>) -> [u64; 2] {
         let (onto_a, onto_b) = (Onto::new(a, ta.0, ta.1), Onto::new(b, sb.0, sb.1));
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
-        let (near_a, near_b) = (
-            Reach::near(&spans_a, &spans_b, TOL),
-            Reach::near(&spans_b, &spans_a, TOL),
-        );
+        let (near_a, near_b) = (Reach::near(spans_a, spans_b, TOL), Reach::near(spans_b, spans_a, TOL));
         let first = match (a, plane) {
             (Curve::Line(line), Some(normal)) => signed_scan(
                 (Signed::Line(line), ta, &near_a),
                 normal,
-                &spans_b,
+                spans_b,
                 (TOL, Scan::Covered),
                 |_, _| (),
             ),
             _ => scan(
-                &spans_a,
+                spans_a,
                 (&onto_b, &near_b, None),
                 (TOL, Scan::Covered),
                 |_, _| (),
@@ -4034,7 +4028,7 @@ mod tests {
             ),
         }
         .expect("converges");
-        let within_a = Reach::within(&spans_a, &first);
+        let within_a = Reach::within(spans_a, &first);
         let restricted = match plane {
             Some(_) => (&near_a, Some(&first[..])),
             None => (&within_a, None),
@@ -4046,7 +4040,7 @@ mod tests {
             };
             let (_, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
                 scan(
-                    &spans_b,
+                    spans_b,
                     (&onto_a, near, within),
                     (TOL, Scan::Covered),
                     |s, t| found.candidates.push((s, t)),
