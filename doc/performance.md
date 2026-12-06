@@ -38,7 +38,7 @@ The savings are estimates from the profiles, as instructions of the whole run at
 
 ### Build settings
 
-Measured before the changes below, with identical replies; both take about 20 minutes to build on a loaded machine, so neither is set.
+Measured before the changes below, with identical replies; both take about 20 minutes to build on a loaded machine. Both are set now for the native kernel on `x86_64-unknown-linux-gnu` (see the second part of this document).
 
 | Setting | Instructions saved |
 |---|---|
@@ -91,3 +91,73 @@ target/release/pm-testing open --runs 1 --json <names> > open.json   # the check
 | Goal | 11.3 G |
 
 All replies are identical between `055f5bd27` and the last state, and so are the results of all part tests and tests of intersections. The last step does less work than the snapshots of 530 tests allowed; they are approved. The time of the requests, on a loaded machine and so only indicative, went from 68 s to 46 s.
+
+# Speed of building all parts
+
+## Goal
+
+Building the 741 part tests side by side (read the file, regenerate every feature; no checks, no meshing) with `pm-testing build --jobs 16` takes 1160 ms on the development machine (native release build). Every part is built to the accuracy of the kernel; results need not be bit identical, but they must agree within the tolerances of the part tests.
+
+## Principle
+
+Do less work for the same result, and let the cores that are free do the rest. A result may change in the last digits (a different start for Newton's method, a product of ranges by the signs of its factors instead of all four corners), never in its outcome, its counts (faces, edges, vertices) or its volume, area, centre and box beyond 1e-6 (relative, the centre and box relative to the diagonal). No cache added here outlives the operation, the feature or the surface it belongs to; the one older cache that crosses parts (the recent flattenings) is one per part in `build`, so that a measurement of all parts is the sum of their own work. A speculative phase takes its answers in the order of the questions and asks again where a question changed, so that its result is the one of asking one after the other.
+
+## Where it stands
+
+The goal is not met: 1160 ms is 3.5 times less than the baseline of 4.1 s, and the kernel now builds the parts in 2.0 s.
+
+| Measure (741 parts) | Before | After |
+|---|---|---|
+| Wall time, `build --jobs 16`, quiet machine | 4.06 to 4.2 s | 1.99 to 2.09 s |
+| Instructions, `build --jobs 1` | 420.4 G | 203.8 G |
+| Cycles, `build --jobs 1` | 184.4 G | 85.9 G |
+| Sum of the part times, at 16 threads / on one thread | | 31.5 s / 18.7 s |
+
+The wall time is bound by the total work: all 16 threads are busy for the whole run (the last thread ends 20 to 90 ms after the mean of the threads), and a thread that shares its core with another runs about 1.7 times slower than alone (the sum of the part times at 16 threads against one thread). A further halving needs half the work again.
+
+The 741 part tests give the same outcomes, counts and sizes (worst relative differences: volume 1.9e-9, area 3.4e-8, centre 6.0e-8 and box 8.5e-8 of the diagonal). The work counters of 220 snapshots fell by more than the corridor allows and are approved (33 M curve and 17 M surface evaluations fewer in all); a few counters rose by a few thousand, within the corridor. The recorded steps of five blend walkthrough stops differ in the last digits and in the residuals of Newton's iterations and are approved.
+
+Of the first 10,000 parts of the CADFS library (every k-th of the sorted list; 9,998 without the two that run out of time before and after), the outcomes of all but two are the same; of those two, one raised a bug before (`Internal.Check`, now `ReferenceFailed`) and one (`Internal.Inconsistent`, now `Operation.Boolean.Unresolved`). The sum of the part times, four parts side by side on the same quiet machine, fell from 985 s to 786 s (median 14 to 10 ms, 99th percentile 1.53 to 1.12 s). One part is slower: 00259640 fails with an unresolved Boolean in 0.5 s before and 1.9 s now, because the pairs of faces behind the failing one are asked at the same time as it, and some of them are expensive; asking them one after the other would also make the parts that do not fail slower. The two parts that run out of time (00142557, 00206384) grow to about 6 GiB before they are stopped, now as before, so that a run over the library with 4 parts side by side under a limit of 6 GiB is stopped now and then by the limit.
+
+## What was built
+
+- **One pool.** The parts of a run, and the phases inside each (the pairs of faces of the arrangement table, the faces of a check, the stations of the fill), share one work-stealing pool of the process; a thread that waits takes tasks of other phases, so no thread idles while another part has work. Every phase asks all its questions at once and takes the answers in order. An item of a phase records into no recording of the thread that runs it. The parts start in the order of two estimates known before building (number of features, size of the file), which brings the tail down from 450 ms to 20 to 90 ms. `mimalloc` is the allocator of `pm-testing`.
+- **Questions asked once.** A surface keeps the enclosures and approximations of the pieces it was asked for, a NURBS curve the boxes over the ranges it was asked for, a feature the answers of the intersections of surfaces it asked (at most 2,048), a face its lane index; blend sewing asks once per pair of supports and takes the largest edge tolerance of a face once; the check after a feature repeats an edge only where what its check reads has changed.
+- **Questions not asked.** An edge against an edge does not classify the meetings at their end vertices; the probes for a face coincidence at its ring, the curve walk of events at a rim, and the search for places on a sliver of a patch ask less; the blend finds the end of its cross sections from the solutions the march made, and starts a section between two known ones from their cubic interpolant.
+- **Arithmetic.** The product and the quotient of two ranges take two corners named by the signs; small systems of Newton are eliminated unrolled; the Cholesky solution replaces its right side in place; the banded system of the fill is a band of its own; the normals of the supports are oriented once per solve.
+- **Build settings.** `lto = "fat"`, one codegen unit and `target-cpu=native` for the native kernel: 16 % fewer instructions, 11 % fewer cycles. A release build takes about ten minutes.
+- **Correctness found on the way.** The zero margin of the check of an edge's deviation against its tolerance allowed no rounding; it now does.
+
+Tried and not kept: splitting a patch across the direction in which its net reaches farther (fewer places for slivers, but the library part 00184895 went from 2.7 s to 116 s; reverted), a power-form evaluation of NURBS curves (0.75 %, but three parts at a knife edge changed their outcome), a profile-guided build (trained on the library it was slower than none; one trained on half of the parts was not finished), the standard library's `sin_cos` (slower), solving all right sides of a Cholesky at once (slower).
+
+## Open points
+
+- The profile is flat. The largest blocks are the blend (about 12 % inclusive: the march, the fit, sewing), curve against surface (about 11 %), surface against surface (about 10 %), `local_basis` of the B-spline (4.5 % self) and copies of large values by memmove (4 %: `SurfaceDerivatives`, `Evaluation`, `Patch` and `Segment` are copied by value).
+- A phase that asks ahead wastes the questions behind a failure that were started before it. A bound on the questions ahead, or a way for a running question to see that its list has ended, would cap that.
+- The arrangement of the surface Booleans of `pm-operations` could give the inside and the outside pieces from one table; the memo of the answers of a feature already removes most of what the second Boolean of an Extrude asked again.
+
+## How to measure
+
+In `kernel/`, with `<names>` the 741 tests:
+
+```sh
+cargo build --release -p pm-testing
+RAYON_NUM_THREADS=1 perf stat -e instructions:u,cycles:u -- target/release/pm-testing build --jobs 1 <names>
+target/release/pm-testing build --jobs 16 <names>          # the wall time, on a quiet machine
+target/release/pm-testing build --json <names> > build.json  # every part with its time, start and thread
+```
+
+Compare two builds with the results of `pm-testing run --json` (outcome, counts, volume, area, centre and box within the tolerances above), never by time alone.
+
+## Measurements and history
+
+2026-12-06, Ryzen 7 5800X, WSL2. Instructions of `build --jobs 1` over the 741 parts.
+
+| State | Instructions | Cycles |
+|---|---|---|
+| Baseline (`main` with the command `build`) | 420.4 G | 184.4 G |
+| Events, ring, inface, span, pool, wall | 336.6 G | 126.4 G |
+| Release profile with link-time optimization and the native processor | 226.1 G | 95.8 G |
+| Primitives, fill, repeated work, blend | 203.8 G | 85.9 G |
+
+Wall time at 16 threads: 4.06 to 4.2 s, 3.33 to 3.68 s after the first integration, 2.16 s with the profile, 1.99 to 2.09 s at the end.
