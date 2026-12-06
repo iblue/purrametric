@@ -66,26 +66,27 @@
         "NewtonSolves": 8,
         "NewtonSteps": 2,
         "Projections": 59,
-        "SurfaceEvaluations": 85
+        "RootSteps": 6,
+        "SurfaceEvaluations": 91
       }
     },
     {
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 38,
-        "Classifications": 143,
-        "CurveEvaluations": 26561,
+        "Classifications": 35,
+        "CurveEvaluations": 18388,
         "CurveSurfaceIntersections": 22,
         "FaceIntersections": 7,
         "Fits": 4,
         "IsolationParts": 352,
         "LeafCopies": 19,
-        "NewtonSolves": 1598,
-        "NewtonSteps": 384,
-        "Projections": 2282,
+        "NewtonSolves": 752,
+        "NewtonSteps": 221,
+        "Projections": 1031,
         "RootSteps": 32,
         "SubdivisionPairs": 4,
-        "SurfaceEvaluations": 31474,
+        "SurfaceEvaluations": 25072,
         "SurfaceIntersections": 7
       }
     }

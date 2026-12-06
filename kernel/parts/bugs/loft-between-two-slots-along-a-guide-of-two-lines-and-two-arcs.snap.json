@@ -75,7 +75,7 @@
     {
       "feature": "Sketch 5",
       "counters": {
-        "CurveEvaluations": 23,
+        "CurveEvaluations": 29,
         "GaussNewtonSteps": 1,
         "LeafCopies": 5,
         "Projections": 8
@@ -84,12 +84,12 @@
     {
       "feature": "Loft 8",
       "counters": {
-        "CurveEvaluations": 44643,
+        "CurveEvaluations": 41529,
         "Fits": 25,
         "Projections": 54,
-        "QuadratureIntervals": 82,
-        "RootSteps": 37096,
-        "SurfaceEvaluations": 27388
+        "QuadratureIntervals": 12,
+        "RootSteps": 37195,
+        "SurfaceEvaluations": 26320
       }
     }
   ]

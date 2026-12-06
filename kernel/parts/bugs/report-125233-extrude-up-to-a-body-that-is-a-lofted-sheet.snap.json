@@ -81,7 +81,7 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 235,
+        "CurveEvaluations": 243,
         "Projections": 2,
         "QuadratureIntervals": 3,
         "SurfaceEvaluations": 52
@@ -106,7 +106,6 @@
         "NewtonSolves": 508,
         "NewtonSteps": 562,
         "Projections": 360,
-        "QuadratureIntervals": 63,
         "RootSteps": 446,
         "SubdivisionPairs": 88,
         "SurfaceEvaluations": 6030,

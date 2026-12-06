@@ -58,27 +58,25 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 496,
+        "CurveEvaluations": 505,
         "Projections": 8,
-        "QuadratureIntervals": 20,
         "SurfaceEvaluations": 428
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 24,
-        "CurveEvaluations": 2384,
+        "Classifications": 25,
+        "CurveEvaluations": 2422,
         "CurveSurfaceIntersections": 4,
         "IsolationParts": 90,
         "LeafCopies": 14,
         "MarchingSteps": 64,
         "NewtonSolves": 139,
         "NewtonSteps": 197,
-        "Projections": 171,
-        "QuadratureIntervals": 49,
+        "Projections": 163,
         "RootSteps": 30,
-        "SurfaceEvaluations": 2879,
+        "SurfaceEvaluations": 3076,
         "SurfaceIntersections": 1
       }
     }

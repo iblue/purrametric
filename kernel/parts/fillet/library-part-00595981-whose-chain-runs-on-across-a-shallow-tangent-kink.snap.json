@@ -12,10 +12,10 @@
       "edges": 57,
       "vertices": 28,
       "genus": 4,
-      "volume": 6424.700983799755,
+      "volume": 6424.700983799754,
       "area": 5113.475417244155,
       "centroid": [
-        0.016483522282545682,
+        0.01648352228254013,
         34.21278822644433,
         3.175
       ],
@@ -67,7 +67,7 @@
       "edges": 5,
       "vertices": 0,
       "genus": 0,
-      "volume": 1022.5755554832904,
+      "volume": 1022.5755554832905,
       "area": 955.0243040507356,
       "centroid": [
         46.299491077661514,
@@ -114,19 +114,18 @@
       "feature": "Fillet 1",
       "counters": {
         "BandParts": 60,
-        "Classifications": 308,
-        "CurveEvaluations": 97649,
+        "Classifications": 436,
+        "CurveEvaluations": 99658,
         "CurveSurfaceIntersections": 114,
         "IsolationParts": 8184,
         "LeafCopies": 37,
-        "MarchingSteps": 3773,
-        "NewtonSolves": 16021,
-        "NewtonSteps": 18219,
+        "MarchingSteps": 3774,
+        "NewtonSolves": 16020,
+        "NewtonSteps": 18220,
         "NotConverged": 142,
-        "Projections": 9730,
-        "QuadratureIntervals": 2366,
+        "Projections": 10198,
         "RootSteps": 6119,
-        "SurfaceEvaluations": 124856,
+        "SurfaceEvaluations": 125091,
         "SurfaceIntersections": 66
       }
     },
@@ -155,14 +154,14 @@
       "feature": "Extrude 3",
       "counters": {
         "CandidatePairs": 9,
-        "Classifications": 136,
-        "CurveEvaluations": 1580,
+        "Classifications": 23,
+        "CurveEvaluations": 603,
         "CurveSurfaceIntersections": 4,
         "FaceIntersections": 3,
         "IsolationParts": 18,
         "LeafCopies": 3,
-        "Projections": 647,
-        "SurfaceEvaluations": 512,
+        "Projections": 172,
+        "SurfaceEvaluations": 379,
         "SurfaceIntersections": 3
       }
     },
@@ -170,7 +169,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 8,
-        "CurveEvaluations": 361,
+        "CurveEvaluations": 376,
         "CurveSurfaceIntersections": 2,
         "LeafCopies": 7,
         "Projections": 14,

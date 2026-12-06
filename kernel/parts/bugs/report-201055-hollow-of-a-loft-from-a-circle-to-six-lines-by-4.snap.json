@@ -64,7 +64,7 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 699,
+        "CurveEvaluations": 723,
         "Projections": 1,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 330
@@ -74,22 +74,22 @@
       "feature": "Hollow 1",
       "counters": {
         "CandidatePairs": 102,
-        "Classifications": 307,
-        "CurveEvaluations": 241566,
+        "Classifications": 66,
+        "CurveEvaluations": 185754,
         "CurveSurfaceIntersections": 48,
         "FaceIntersections": 22,
         "Fits": 4,
         "IsolationParts": 6624,
         "LeafCopies": 4,
         "MarchingSteps": 384,
-        "NewtonSolves": 14094,
-        "NewtonSteps": 14863,
+        "NewtonSolves": 9811,
+        "NewtonSteps": 13744,
         "NotConverged": 8,
-        "Projections": 10622,
-        "QuadratureIntervals": 398,
-        "RootSteps": 4054,
+        "Projections": 2924,
+        "QuadratureIntervals": 199,
+        "RootSteps": 1214,
         "SubdivisionPairs": 1178,
-        "SurfaceEvaluations": 181632,
+        "SurfaceEvaluations": 162241,
         "SurfaceIntersections": 34
       }
     }

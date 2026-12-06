@@ -50,25 +50,25 @@
       "feature": "Sweep 1",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 2321,
+        "CurveEvaluations": 1794,
         "CurveSurfaceIntersections": 1,
         "Projections": 1,
-        "QuadratureIntervals": 37,
+        "QuadratureIntervals": 21,
         "RootSteps": 2,
-        "SurfaceEvaluations": 562
+        "SurfaceEvaluations": 294
       }
     },
     {
       "feature": "ExtendSurface 1",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 10641,
+        "CurveEvaluations": 9585,
         "LeafCopies": 4,
         "NewtonSolves": 4,
         "NewtonSteps": 6,
         "Projections": 2,
-        "QuadratureIntervals": 43,
-        "SurfaceEvaluations": 4482
+        "QuadratureIntervals": 7,
+        "SurfaceEvaluations": 3946
       }
     }
   ]

@@ -73,8 +73,8 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 2753,
-        "QuadratureIntervals": 43,
+        "CurveEvaluations": 2809,
+        "QuadratureIntervals": 23,
         "SurfaceEvaluations": 540
       }
     },
@@ -120,7 +120,7 @@
     {
       "feature": "MeowNurbs 1",
       "counters": {
-        "CurveEvaluations": 24150,
+        "CurveEvaluations": 24158,
         "Fits": 4,
         "NewtonSolves": 4652,
         "NewtonSteps": 6196,
@@ -132,10 +132,10 @@
     {
       "feature": "Thicken 1",
       "counters": {
-        "CurveEvaluations": 22818,
+        "CurveEvaluations": 22842,
         "LeafCopies": 7,
-        "QuadratureIntervals": 1952,
-        "SurfaceEvaluations": 123465
+        "QuadratureIntervals": 646,
+        "SurfaceEvaluations": 101637
       }
     },
     {
@@ -143,7 +143,7 @@
       "counters": {
         "CandidatePairs": 154,
         "Classifications": 20,
-        "CurveEvaluations": 704212,
+        "CurveEvaluations": 704259,
         "CurveSurfaceIntersections": 68,
         "FaceIntersections": 37,
         "LeafCopies": 18,
@@ -152,7 +152,6 @@
         "NewtonSteps": 65329,
         "NotConverged": 95,
         "Projections": 15840,
-        "QuadratureIntervals": 22073,
         "RootSteps": 186,
         "SubdivisionPairs": 7441,
         "SurfaceEvaluations": 282821,

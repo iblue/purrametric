@@ -53,7 +53,7 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 312,
+        "CurveEvaluations": 336,
         "SurfaceEvaluations": 264
       }
     },
@@ -61,15 +61,15 @@
       "feature": "Hollow 1",
       "counters": {
         "CandidatePairs": 45,
-        "Classifications": 304,
-        "CurveEvaluations": 2767,
+        "Classifications": 68,
+        "CurveEvaluations": 2109,
         "CurveSurfaceIntersections": 20,
         "FaceIntersections": 8,
         "LeafCopies": 7,
         "NewtonSolves": 90,
         "NewtonSteps": 75,
-        "Projections": 1053,
-        "SurfaceEvaluations": 1853,
+        "Projections": 951,
+        "SurfaceEvaluations": 1487,
         "SurfaceIntersections": 19
       }
     }

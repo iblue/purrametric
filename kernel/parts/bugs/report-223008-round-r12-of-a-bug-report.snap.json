@@ -57,8 +57,7 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 596,
-        "QuadratureIntervals": 24,
+        "CurveEvaluations": 608,
         "SurfaceEvaluations": 520
       }
     },
@@ -67,17 +66,16 @@
       "counters": {
         "BlendSections": 2312,
         "Classifications": 54,
-        "CurveEvaluations": 30874,
+        "CurveEvaluations": 21902,
         "CurveSurfaceIntersections": 36,
         "Fits": 20,
         "LeafCopies": 20,
         "NewtonSolves": 5172,
         "NewtonSteps": 4548,
         "NotConverged": 8,
-        "Projections": 993,
-        "QuadratureIntervals": 1084,
+        "Projections": 997,
         "RootSteps": 1042,
-        "SurfaceEvaluations": 65444
+        "SurfaceEvaluations": 42036
       }
     },
     {

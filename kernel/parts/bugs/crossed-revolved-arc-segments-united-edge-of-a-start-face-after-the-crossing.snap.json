@@ -61,9 +61,8 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 277,
+        "CurveEvaluations": 281,
         "Projections": 4,
-        "QuadratureIntervals": 12,
         "SurfaceEvaluations": 228
       }
     },
@@ -71,8 +70,8 @@
       "feature": "Revolve 2",
       "counters": {
         "CandidatePairs": 56,
-        "Classifications": 213,
-        "CurveEvaluations": 6455,
+        "Classifications": 101,
+        "CurveEvaluations": 5240,
         "CurveSurfaceIntersections": 48,
         "FaceIntersections": 9,
         "IsolationParts": 2970,
@@ -80,11 +79,10 @@
         "MarchingSteps": 112,
         "NewtonSolves": 257,
         "NewtonSteps": 334,
-        "Projections": 1573,
-        "QuadratureIntervals": 723,
+        "Projections": 1029,
         "RootSteps": 693,
         "SubdivisionPairs": 89,
-        "SurfaceEvaluations": 3756,
+        "SurfaceEvaluations": 3638,
         "SurfaceIntersections": 9
       }
     },
@@ -93,19 +91,18 @@
       "counters": {
         "BlendSections": 213,
         "Classifications": 14,
-        "CurveEvaluations": 20199,
+        "CurveEvaluations": 19565,
         "CurveSurfaceIntersections": 4,
         "Fits": 3,
         "IsolationParts": 172,
         "LeafCopies": 32,
         "MarchingSteps": 168,
         "NewtonSolves": 1727,
-        "NewtonSteps": 1549,
-        "NotConverged": 5,
+        "NewtonSteps": 1512,
+        "NotConverged": 3,
         "Projections": 1453,
-        "QuadratureIntervals": 423,
         "RootSteps": 789,
-        "SurfaceEvaluations": 16690,
+        "SurfaceEvaluations": 13071,
         "SurfaceIntersections": 2
       }
     },
@@ -114,20 +111,19 @@
       "counters": {
         "BandParts": 2,
         "BlendSections": 113,
-        "Classifications": 18,
-        "CurveEvaluations": 14561,
+        "Classifications": 19,
+        "CurveEvaluations": 14265,
         "CurveSurfaceIntersections": 4,
         "Fits": 5,
         "IsolationParts": 168,
         "LeafCopies": 29,
         "MarchingSteps": 572,
         "NewtonSolves": 1897,
-        "NewtonSteps": 2128,
+        "NewtonSteps": 2124,
         "NotConverged": 1,
         "Projections": 1086,
-        "QuadratureIntervals": 952,
         "RootSteps": 631,
-        "SurfaceEvaluations": 18947,
+        "SurfaceEvaluations": 16387,
         "SurfaceIntersections": 2
       }
     }

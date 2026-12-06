@@ -63,6 +63,7 @@
     {
       "feature": "Sketch 3",
       "counters": {
+        "CurveEvaluations": 6,
         "GaussNewtonSteps": 1,
         "LeafCopies": 5
       }
@@ -70,7 +71,7 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 1236,
+        "CurveEvaluations": 1272,
         "Projections": 44,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 430
@@ -80,19 +81,18 @@
       "feature": "Fillet 1",
       "counters": {
         "BlendSections": 216,
-        "Classifications": 39,
-        "CurveEvaluations": 65261,
+        "Classifications": 47,
+        "CurveEvaluations": 63495,
         "CurveSurfaceIntersections": 16,
         "Fits": 10,
-        "IsolationParts": 804,
+        "IsolationParts": 806,
         "LeafCopies": 19,
         "MarchingSteps": 434,
-        "NewtonSolves": 3640,
-        "NewtonSteps": 3577,
-        "Projections": 2256,
-        "QuadratureIntervals": 140,
-        "RootSteps": 1137,
-        "SurfaceEvaluations": 35731,
+        "NewtonSolves": 3849,
+        "NewtonSteps": 3651,
+        "Projections": 2630,
+        "RootSteps": 1227,
+        "SurfaceEvaluations": 35157,
         "SurfaceIntersections": 7
       }
     }

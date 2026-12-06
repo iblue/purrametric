@@ -16,7 +16,7 @@
       "area": 76853.00644742994,
       "centroid": [
         15.871569696372148,
-        -1.4339934652123353e-12,
+        -1.4353363288781322e-12,
         4.156651494267109
       ],
       "min": [
@@ -58,7 +58,7 @@
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 40,
+        "CurveEvaluations": 48,
         "Projections": 4
       }
     },
@@ -67,7 +67,7 @@
       "counters": {
         "CandidatePairs": 5,
         "Classifications": 27,
-        "CurveEvaluations": 1515,
+        "CurveEvaluations": 1557,
         "CurveSurfaceIntersections": 12,
         "FaceIntersections": 3,
         "IsolationParts": 1276,
@@ -75,8 +75,7 @@
         "MarchingSteps": 64,
         "NewtonSolves": 145,
         "NewtonSteps": 177,
-        "Projections": 219,
-        "QuadratureIntervals": 159,
+        "Projections": 223,
         "RootSteps": 82,
         "SubdivisionPairs": 43,
         "SurfaceEvaluations": 1837,

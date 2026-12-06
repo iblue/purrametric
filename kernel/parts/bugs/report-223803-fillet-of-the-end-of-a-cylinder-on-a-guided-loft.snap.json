@@ -16,7 +16,7 @@
       "area": 40133.64994909571,
       "centroid": [
         -9.53721661452445,
-        -0.9905838437360245,
+        -0.9905838437360248,
         56.937466998358296
       ],
       "min": [
@@ -69,7 +69,7 @@
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 24,
+        "CurveEvaluations": 28,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
         "Projections": 4
@@ -78,10 +78,10 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 9598,
+        "CurveEvaluations": 7658,
         "Projections": 30,
-        "QuadratureIntervals": 56,
-        "SurfaceEvaluations": 2146
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 1650
       }
     },
     {
@@ -95,19 +95,18 @@
       "counters": {
         "CandidatePairs": 39,
         "Classifications": 30,
-        "CurveEvaluations": 68957,
+        "CurveEvaluations": 67454,
         "CurveSurfaceIntersections": 17,
         "FaceIntersections": 18,
         "IsolationParts": 3001,
         "LeafCopies": 15,
         "MarchingSteps": 160,
         "NewtonSolves": 854,
-        "NewtonSteps": 1307,
-        "Projections": 1235,
-        "QuadratureIntervals": 93,
-        "RootSteps": 383,
+        "NewtonSteps": 1305,
+        "Projections": 1240,
+        "RootSteps": 389,
         "SubdivisionPairs": 362,
-        "SurfaceEvaluations": 15341,
+        "SurfaceEvaluations": 15002,
         "SurfaceIntersections": 18
       }
     },
@@ -115,15 +114,14 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 4394,
+        "CurveEvaluations": 6540,
         "CurveSurfaceIntersections": 1,
-        "LeafCopies": 9,
+        "LeafCopies": 11,
         "NewtonSolves": 32,
         "NewtonSteps": 8,
         "Projections": 69,
-        "QuadratureIntervals": 66,
         "RootSteps": 20,
-        "SurfaceEvaluations": 1355
+        "SurfaceEvaluations": 1629
       }
     }
   ]

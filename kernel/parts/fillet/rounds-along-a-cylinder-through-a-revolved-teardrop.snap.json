@@ -67,9 +67,8 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 405,
+        "CurveEvaluations": 414,
         "Projections": 2,
-        "QuadratureIntervals": 12,
         "SurfaceEvaluations": 342
       }
     },
@@ -84,7 +83,7 @@
       "counters": {
         "CandidatePairs": 18,
         "Classifications": 27,
-        "CurveEvaluations": 8596,
+        "CurveEvaluations": 8602,
         "CurveSurfaceIntersections": 19,
         "FaceIntersections": 6,
         "IsolationParts": 3499,
@@ -93,10 +92,9 @@
         "NewtonSolves": 633,
         "NewtonSteps": 857,
         "Projections": 529,
-        "QuadratureIntervals": 597,
         "RootSteps": 636,
         "SubdivisionPairs": 123,
-        "SurfaceEvaluations": 6532,
+        "SurfaceEvaluations": 6520,
         "SurfaceIntersections": 6
       }
     },
@@ -104,7 +102,7 @@
       "feature": "Fillet 7",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 13283,
+        "CurveEvaluations": 13301,
         "CurveSurfaceIntersections": 2,
         "IsolationParts": 192,
         "LeafCopies": 25,
@@ -112,9 +110,8 @@
         "NewtonSolves": 1101,
         "NewtonSteps": 1140,
         "Projections": 1364,
-        "QuadratureIntervals": 413,
         "RootSteps": 492,
-        "SurfaceEvaluations": 5070,
+        "SurfaceEvaluations": 5022,
         "SurfaceIntersections": 2
       }
     },
@@ -123,7 +120,7 @@
       "counters": {
         "BlendSections": 990,
         "Classifications": 112,
-        "CurveEvaluations": 164635,
+        "CurveEvaluations": 161377,
         "CurveSurfaceIntersections": 14,
         "Fits": 78,
         "LeafCopies": 52,
@@ -131,10 +128,10 @@
         "NewtonSolves": 10221,
         "NewtonSteps": 11611,
         "NotConverged": 37,
-        "Projections": 10029,
-        "QuadratureIntervals": 3540,
-        "RootSteps": 1288,
-        "SurfaceEvaluations": 110424
+        "Projections": 10037,
+        "QuadratureIntervals": 81,
+        "RootSteps": 1298,
+        "SurfaceEvaluations": 94050
       }
     }
   ]

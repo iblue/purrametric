@@ -56,9 +56,8 @@
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 1210,
+        "CurveEvaluations": 1234,
         "Projections": 38,
-        "QuadratureIntervals": 12,
         "SurfaceEvaluations": 944
       }
     },
@@ -66,14 +65,13 @@
       "feature": "Fillet 6",
       "counters": {
         "Classifications": 30,
-        "CurveEvaluations": 2289,
+        "CurveEvaluations": 2419,
         "CurveSurfaceIntersections": 56,
         "IsolationParts": 796,
         "LeafCopies": 20,
         "Projections": 219,
-        "QuadratureIntervals": 52,
         "RootSteps": 24,
-        "SurfaceEvaluations": 1830,
+        "SurfaceEvaluations": 1846,
         "SurfaceIntersections": 4
       }
     }

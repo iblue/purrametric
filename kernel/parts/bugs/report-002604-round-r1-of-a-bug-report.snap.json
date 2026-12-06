@@ -17,7 +17,7 @@
       "centroid": [
         8.943307165809058,
         32.27599989921056,
-        3.437768451455783
+        3.4377684514557836
       ],
       "min": [
         0.0,
@@ -73,33 +73,32 @@
       "feature": "Extrude 3",
       "counters": {
         "CandidatePairs": 15,
-        "Classifications": 197,
-        "CurveEvaluations": 1938,
+        "Classifications": 72,
+        "CurveEvaluations": 1382,
         "CurveSurfaceIntersections": 9,
         "FaceIntersections": 5,
         "IsolationParts": 350,
         "LeafCopies": 7,
-        "Projections": 565,
+        "Projections": 343,
         "RootSteps": 5,
-        "SurfaceEvaluations": 887,
+        "SurfaceEvaluations": 728,
         "SurfaceIntersections": 5
       }
     },
     {
       "feature": "Fillet 3",
       "counters": {
-        "Classifications": 19,
-        "CurveEvaluations": 3259,
+        "Classifications": 21,
+        "CurveEvaluations": 3309,
         "CurveSurfaceIntersections": 18,
         "IsolationParts": 154,
         "LeafCopies": 22,
         "MarchingSteps": 64,
         "NewtonSolves": 173,
         "NewtonSteps": 100,
-        "Projections": 299,
-        "QuadratureIntervals": 134,
+        "Projections": 307,
         "RootSteps": 96,
-        "SurfaceEvaluations": 3291,
+        "SurfaceEvaluations": 3293,
         "SurfaceIntersections": 3
       }
     }

@@ -64,7 +64,7 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 716,
+        "CurveEvaluations": 740,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 330
       }
@@ -72,7 +72,7 @@
     {
       "feature": "Loft 2",
       "counters": {
-        "CurveEvaluations": 720,
+        "CurveEvaluations": 744,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 330
       }
@@ -82,22 +82,21 @@
       "counters": {
         "BandParts": 73,
         "CandidatePairs": 224,
-        "Classifications": 150,
-        "CurveEvaluations": 255818,
+        "Classifications": 32,
+        "CurveEvaluations": 255554,
         "CurveSurfaceIntersections": 80,
         "FaceIntersections": 26,
         "Fits": 13,
         "IsolationParts": 3758,
         "LeafCopies": 20,
         "MarchingSteps": 166,
-        "NewtonSolves": 7069,
+        "NewtonSolves": 7070,
         "NewtonSteps": 10133,
         "NotConverged": 38,
-        "Projections": 2265,
-        "QuadratureIntervals": 52,
+        "Projections": 2215,
         "RootSteps": 148,
         "SubdivisionPairs": 1532,
-        "SurfaceEvaluations": 127806,
+        "SurfaceEvaluations": 127666,
         "SurfaceIntersections": 26
       }
     }

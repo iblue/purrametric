@@ -13,21 +13,21 @@
       "vertices": 8,
       "genus": 0,
       "volume": 0.0,
-      "area": 25328.26314260529,
+      "area": 25328.26314172932,
       "centroid": [
         0.0,
-        1.412348736548303,
-        53.00000000308885
+        1.4123487339858052,
+        53.000000004267456
       ],
       "min": [
         -49.59990148811081,
-        -46.775204015014204,
+        -46.7752040201392,
         0.0
       ],
       "max": [
         49.59990148811081,
         49.59990148811081,
-        106.0000000061777
+        106.00000000853491
       ],
       "faceNames": [
         "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
@@ -56,7 +56,7 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 699,
+        "CurveEvaluations": 723,
         "Projections": 1,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 330
@@ -66,60 +66,55 @@
       "feature": "Fillet 3",
       "counters": {
         "BandParts": 1,
-        "BlendSections": 82,
+        "BlendSections": 131,
         "Classifications": 14,
-        "CurveEvaluations": 16589,
+        "CurveEvaluations": 16353,
         "CurveSurfaceIntersections": 3,
         "Fits": 3,
         "IsolationParts": 90,
         "LeafCopies": 11,
         "MarchingSteps": 96,
-        "NewtonSolves": 956,
-        "NewtonSteps": 817,
-        "Projections": 875,
-        "QuadratureIntervals": 60,
-        "RootSteps": 350,
-        "SurfaceEvaluations": 7639,
+        "NewtonSolves": 1015,
+        "NewtonSteps": 870,
+        "Projections": 868,
+        "RootSteps": 382,
+        "SurfaceEvaluations": 7058,
         "SurfaceIntersections": 2
       }
     },
     {
       "feature": "DeleteFace 2",
       "counters": {
-        "CurveEvaluations": 399,
+        "CurveEvaluations": 417,
         "LeafCopies": 8,
-        "QuadratureIntervals": 16,
         "SurfaceEvaluations": 275
       }
     },
     {
       "feature": "DeleteFace 3",
       "counters": {
-        "CurveEvaluations": 1139,
+        "CurveEvaluations": 1313,
         "LeafCopies": 11,
-        "QuadratureIntervals": 60,
-        "SurfaceEvaluations": 2004
+        "SurfaceEvaluations": 1452
       }
     },
     {
       "feature": "DeleteFace 4",
       "counters": {
-        "CurveEvaluations": 591,
+        "CurveEvaluations": 693,
         "LeafCopies": 7,
-        "QuadratureIntervals": 22,
-        "SurfaceEvaluations": 760
+        "SurfaceEvaluations": 452
       }
     },
     {
       "feature": "ExtendSurface 3",
       "counters": {
-        "CurveEvaluations": 24607,
+        "CurveEvaluations": 22771,
         "Fits": 1,
         "LeafCopies": 7,
         "NewtonSolves": 2,
         "NewtonSteps": 4,
-        "QuadratureIntervals": 64,
-        "SurfaceEvaluations": 12152
+        "SurfaceEvaluations": 11220
       }
     }
   ]

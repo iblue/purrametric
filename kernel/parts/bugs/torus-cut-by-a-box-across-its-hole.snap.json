@@ -57,7 +57,7 @@
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
@@ -65,7 +65,7 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 18,
-        "CurveEvaluations": 2097,
+        "CurveEvaluations": 2119,
         "CurveSurfaceIntersections": 12,
         "FaceIntersections": 2,
         "IsolationParts": 566,
@@ -74,7 +74,6 @@
         "NewtonSolves": 249,
         "NewtonSteps": 281,
         "Projections": 182,
-        "QuadratureIntervals": 262,
         "RootSteps": 228,
         "SubdivisionPairs": 19,
         "SurfaceEvaluations": 2817,
