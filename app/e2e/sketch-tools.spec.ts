@@ -417,6 +417,56 @@ test('a polygon is drawn around the start of a spline of an earlier sketch', asy
   expect((await snapshot(page)).notices).toEqual([]);
 });
 
+/** The requests of the page that the kernel refused or that failed otherwise, by kind. */
+function failedRequests(page: Page): Promise<readonly string[]> {
+  return page.evaluate(
+    () =>
+      window.purrametric?.store
+        .getState()
+        .requestLog.filter(({ status }) => status === 'failed')
+        .map(({ type }) => type) ?? [],
+  );
+}
+
+test('a spline goes through the start of a spline of an earlier sketch, previewed there without a refusal', async ({
+  page,
+  kernel,
+}) => {
+  const { start, at } = await sketchAcrossSplineStart(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await choose(page, 'tool.spline');
+  await clickAt(page, toPage, [at[0] + 20, at[1] + 12]);
+  // The pointer comes to rest on the point outside the sketch, moves on it and clicks. The kernel previews the spline
+  // that ends there with the reference geometry of that point, which is no target of its own: the pointer stays on
+  // the point outside, and the click takes that.
+  await clickAt(page, toPage, at, [2, 2]);
+  // The spline goes on from there: every preview of it names the point outside again.
+  await clickAt(page, toPage, [at[0] - 15, at[1] + 9]);
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await openSketchView(page)).entities.map(({ geometry }) => geometry.type))
+    .toEqual(['interpolatingSpline']);
+  const { points, entities } = await openSketchView(page);
+  const [spline] = entities;
+  const through = spline?.geometry.type === 'interpolatingSpline' ? spline.geometry.points : [];
+  expect(through).toHaveLength(3);
+  // Its middle point is the one the sketch takes from the start of the earlier spline, where that lies.
+  const taken = await page.evaluate(() => {
+    const sketch = window.purrametric?.store.getState().sketch;
+    return {
+      sources: sketch?.derivations.flatMap((derivation) => derivation.sources) ?? [],
+      points: sketch?.points.filter((point) => point.derivation !== null).map((point) => point.name) ?? [],
+      previewed: sketch?.previewed ?? [],
+    };
+  });
+  expect(taken.sources).toEqual([start]);
+  expect(taken.points).toEqual([through[1]]);
+  expect(taken.previewed).toEqual([]);
+  expectAt(points.find(({ name }) => name === through[1])?.position, at);
+  expect(await failedRequests(page)).toEqual([]);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
 /** The strings and the fonts of the texts of the open sketch. */
 async function texts(page: Page): Promise<readonly (readonly [string, string])[]> {
   const { entities } = await openSketchView(page);

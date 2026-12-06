@@ -1001,7 +1001,7 @@ impl SessionState {
         let parts = SketchViewParts {
             feature,
             created,
-            previewed: open.previewed.is_some(),
+            previewed_over: open.previewed.as_ref().map(|_| open.history.current()),
             regions,
             can_undo: open.history.has_previous(),
             can_redo: open.history.has_next(),

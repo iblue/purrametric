@@ -261,9 +261,10 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       hovered.has(origin) ? SKETCH_COLORS.hover : emphasized ? SKETCH_COLORS.selected : ORIGIN_COLOR,
     );
   }
-  // A preview of the kernel is drawn in the preview's colours and stays out of the index, or the pointer would snap to
-  // what it is about to create.
-  const previewed = new Set(paint.sketch.previewed ? paint.sketch.created.flat() : []);
+  // What a preview of the kernel adds to the sketch is drawn in the preview's colours and stays out of the index, or
+  // the pointer would snap to what it is about to create: what the operations of the preview make, and the reference
+  // geometry the kernel takes for them from an object outside the sketch, e.g. the point of a vertex under the pointer.
+  const previewed = new Set(paint.sketch.previewed);
   const curves: ScreenCurve[] = [];
   const midpoints: ScreenMidpoint[] = [];
   const points: ScreenSketchPoint[] = [];

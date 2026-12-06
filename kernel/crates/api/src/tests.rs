@@ -3200,6 +3200,86 @@ fn a_preview_of_the_sketch_is_shown_until_it_ends_and_takes_no_step() {
     ));
 }
 
+#[test]
+fn a_preview_names_everything_it_adds_also_the_reference_geometry_of_what_its_operations_name() {
+    use pm_protocol::sketch::SplineEndsSpec;
+    let mut ui = Ui::new();
+    let (before, end) = sketch_beside_a_block(&mut ui);
+    assert!(before.previewed.is_empty());
+    let vertex = end.vertices[0].vertex;
+    // A spline that would start on a vertex of the model, as its tool previews it under the pointer.
+    let ops = |from: SketchRef| {
+        vec![
+            SketchOp::AddPoint {
+                position: [40.0, 25.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::InterpolatingSpline {
+                    points: vec![from, created(0)],
+                    ends: SplineEndsSpec::Open { start: None, end: None },
+                    nodes: None,
+                },
+                construction: false,
+            },
+        ]
+    };
+    let (preview, _) = sketch(ui.send(RequestBody::PreviewSketch {
+        ops: ops(SketchRef::Name { name: vertex }),
+    }));
+    // The request reports what its operations created: the point and the spline.
+    let created: Vec<NameId> = preview.created.iter().flatten().copied().collect();
+    assert_eq!(created.len(), 2);
+    // The preview also holds the reference geometry of the vertex, which the history of the sketch does not: the
+    // derivation and its point. All of them are named as what the preview adds.
+    let [derivation] = &preview.derivations[..] else {
+        panic!("the reference geometry of the vertex, got {:?}", preview.derivations)
+    };
+    let taken = preview
+        .points
+        .iter()
+        .find(|p| p.derivation == Some(derivation.name))
+        .expect("the point of the vertex")
+        .name;
+    assert!(!created.contains(&taken) && !created.contains(&derivation.name));
+    let mut expected = created.clone();
+    expected.extend([taken, derivation.name]);
+    let sorted = |names: &[NameId]| {
+        let mut names = names.to_vec();
+        names.sort();
+        names
+    };
+    assert_eq!(sorted(&preview.previewed), sorted(&expected));
+    // Nothing of the sketch before is among them.
+    assert!(before.points.iter().all(|p| !preview.previewed.contains(&p.name)));
+    // The point of the preview is no object of the sketch: an operation that names it is refused.
+    let refused = ui.refused(RequestBody::PreviewSketch {
+        ops: ops(SketchRef::Name { name: taken }),
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+    // Without the preview, and after the edit that applies it, the view holds nothing its history lacks.
+    let (ended, _) = sketch(ui.send(RequestBody::EndSketchPreview));
+    assert!(ended.previewed.is_empty() && ended.derivations.is_empty());
+    let _ = ui.send(RequestBody::PreviewSketch {
+        ops: ops(SketchRef::Name { name: vertex }),
+    });
+    let (edited, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: ops(SketchRef::Name { name: vertex }),
+    }));
+    assert!(edited.previewed.is_empty());
+    assert_eq!(edited.derivations.len(), 1);
+    // Applied, the point of the vertex is a point of the sketch, which an operation names.
+    let applied = edited
+        .points
+        .iter()
+        .find(|p| p.derivation.is_some())
+        .expect("the point of the vertex")
+        .name;
+    let (again, _) = sketch(ui.send(RequestBody::PreviewSketch {
+        ops: ops(SketchRef::Name { name: applied }),
+    }));
+    assert_eq!(again.previewed.len(), 2, "the new point and the new spline");
+}
+
 /// A batch of two new points and the arc between them through a position.
 fn arc_through(through: [f64; 3]) -> Vec<SketchOp> {
     vec![
@@ -3226,13 +3306,18 @@ fn a_shape_is_previewed_as_it_is_applied_and_reports_what_it_created() {
     let (before, _) = sketch_beside_a_block(&mut ui);
     let ops = arc_through([30.0, 10.0, 0.0]);
     let (preview, _) = sketch(ui.send(RequestBody::PreviewSketch { ops: ops.clone() }));
-    assert!(preview.previewed);
     assert_eq!(preview.created[2].len(), 3, "the arc, its centre and its middle");
+    // What the preview adds is what its operations created: it takes nothing from outside the sketch.
+    let mut added = preview.previewed.clone();
+    let mut created: Vec<NameId> = preview.created.iter().flatten().copied().collect();
+    added.sort();
+    created.sort();
+    assert_eq!(added, created);
     let (ended, _) = sketch(ui.send(RequestBody::EndSketchPreview));
-    assert!(!ended.previewed);
+    assert!(ended.previewed.is_empty());
     assert_eq!(ended.entities.len(), before.entities.len());
     let (edited, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
-    assert!(!edited.previewed);
+    assert!(edited.previewed.is_empty());
     assert_eq!(edited.created, preview.created);
     assert_eq!(edited.entities.len(), before.entities.len() + 1);
 }
@@ -8782,7 +8867,7 @@ fn snap_points_answer_for_the_state_of_the_history_not_for_a_preview() {
             construction: false,
         }],
     }));
-    assert!(previewed.previewed);
+    assert!(!previewed.previewed.is_empty());
     assert_eq!(snap_points_of(&mut ui, None), before);
 }
 

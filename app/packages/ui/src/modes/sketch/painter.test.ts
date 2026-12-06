@@ -23,8 +23,11 @@ const OVERLAY: OverlayContext = {
 
 const LABELS: SketchLabels = { dimension: () => 'D', workPlane: (plane) => plane, turn: (turn) => String(turn) };
 
-/** The screen index of the test sketch with these flags of the view. */
-function indexOf(previewed: boolean) {
+/**
+ * The screen index of the test sketch whose last request created the points 3 and 5, the line 4 and the constraint 13,
+ * with these objects as what a preview adds.
+ */
+function indexOf(previewed: readonly number[]) {
   const sketch = { ...TEST_SKETCH, previewed, created: [[3, 5], [4], [13]] };
   return paintSketch(OVERLAY, {
     sketch,
@@ -137,16 +140,30 @@ describe('paintSketch', () => {
     }
   });
 
-  it('keeps what a preview creates out of the screen index', () => {
-    const index = indexOf(true);
+  it('keeps what a preview adds out of the screen index', () => {
+    const index = indexOf([3, 5, 4, 13]);
     expect(index.points.map((point) => point.name)).not.toContain(3);
     expect(index.curves.map((curve) => curve.name)).not.toContain(4);
     expect(index.midpoints.map((middle) => middle.line)).toEqual([1000]);
     expect(index.labels.map((label) => label.constraint)).toEqual([14]);
   });
 
+  it('keeps out what a preview adds without an operation creating it, as the point of a vertex it starts on', () => {
+    // The points 9 to 12 and the arc 8 on them stand for reference geometry the kernel took for the preview: no
+    // operation of the request created them.
+    const index = indexOf([3, 5, 4, 13, 8, 9, 10, 11, 12]);
+    const points = index.points.map((point) => point.name);
+    for (const taken of [9, 10, 11, 12]) {
+      expect(points).not.toContain(taken);
+    }
+    expect(index.curves.map((curve) => curve.name)).not.toContain(8);
+    // What the sketch held before stays a target.
+    expect(points).toEqual(expect.arrayContaining([1, 2, 7]));
+    expect(index.curves.map((curve) => curve.name)).toEqual(expect.arrayContaining([1000, 6]));
+  });
+
   it('indexes what an edit created like everything else', () => {
-    const index = indexOf(false);
+    const index = indexOf([]);
     expect(index.points.map((point) => point.name)).toContain(3);
     expect(index.curves.map((curve) => curve.name)).toContain(4);
     expect(index.labels.map((label) => label.constraint)).toEqual([13, 14]);
@@ -573,7 +590,7 @@ describe('a Surface Sketch', () => {
   });
 
   it('draws a sketch in a plane on its main turn alone', () => {
-    const points = indexOf(false).points;
+    const points = indexOf([]).points;
     expect(points.every(({ turn }) => turn === 0)).toBe(true);
     expect(points.map(({ name }) => name)).toEqual(TEST_SKETCH.points.map(({ name }) => name));
   });

@@ -952,9 +952,12 @@ pub struct SketchView {
     /// The names the last request created, per operation of its batch and in the order of creation within each
     /// (e.g. a new point, or the pieces of a split). [`SketchRef::Created`] counts in the same way.
     pub created: Vec<Vec<NameId>>,
-    /// Whether this is a preview: the sketch with a batch applied that its history does not hold, whose objects are
-    /// those in `created`.
-    pub previewed: bool,
+    /// The objects of this view that the history of the sketch does not hold: the points, entities, constraints and
+    /// derivations a preview adds to it, those its operations create (`created`) and those the kernel makes for them,
+    /// e.g. the reference geometry of an object outside the sketch that an operation names. Empty unless this is a
+    /// preview. They are no objects of the sketch: the UI offers none of them to the pointer, and an operation that
+    /// names one is refused.
+    pub previewed: Vec<NameId>,
     /// The derivations: geometry taken from outside the sketch.
     pub derivations: Vec<SketchDerivationView>,
     /// Whether the open sketch has a state to go back to.

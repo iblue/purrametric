@@ -36,6 +36,52 @@ fn a_dimensioned_rectangle_is_fully_determined() {
 }
 
 #[test]
+fn what_a_batch_adds_is_what_the_sketch_before_it_lacks() {
+    let (before, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
+    assert!(before.added_since(&before).is_empty());
+    // A spline through a new point with a handle: the point, the handle, the spline and the leg the sketch gives the
+    // handle, which the edit of the spline makes with it. A dimension changed in the same batch is nothing new.
+    let corner = named(&c[0][0]);
+    let (after, made) = before
+        .edit(&[
+            SketchEdit::AddPoint {
+                position: Vec3::new(4.0, 8.0, 0.0),
+            },
+            SketchEdit::AddPoint {
+                position: Vec3::new(1.0, 7.0, 0.0),
+            },
+            SketchEdit::AddEntity {
+                geometry: EntityGeometry::InterpolatingSpline(crate::InterpolatingSplineEntity {
+                    points: vec![corner, created(0, 0)],
+                    ends: pm_geometry::CubicEnds::Open([None, Some(created(1, 0))]),
+                    nodes: None,
+                }),
+                construction: false,
+            },
+            condition(G::Fix { point: created(0, 0) }),
+        ])
+        .expect("the batch applies");
+    let (point, handle, spline, leg, fixed) = (&made[0][0], &made[1][0], &made[2][0], &made[2][1], &made[3][0]);
+    // Points first, then entities, then constraints, each in the order they were made.
+    assert_eq!(
+        after.added_since(&before),
+        vec![
+            point.clone(),
+            handle.clone(),
+            spline.clone(),
+            leg.clone(),
+            fixed.clone()
+        ]
+    );
+    // Seen the other way round, nothing of the rectangle is missing in the larger sketch; what a batch removes is
+    // what the sketch after it lacks.
+    assert!(before.added_since(&after).is_empty());
+    let without = after.remove_entity(spline).expect("the spline goes");
+    assert!(without.added_since(&after).is_empty());
+    assert!(after.added_since(&without).contains(spline));
+}
+
+#[test]
 fn only_an_entity_of_construction_geometry_is_construction() {
     // The rectangle and a diagonal of construction geometry from (0, 0) to (10, 5) (edits 12–14).
     let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);

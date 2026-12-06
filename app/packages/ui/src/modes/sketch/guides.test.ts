@@ -25,6 +25,24 @@ describe('directionsAt', () => {
     ]);
   });
 
+  it('offers nothing of a line or of a point on a curve that a preview adds', () => {
+    // The line 1000 at point 1 as what a preview adds: a relation to it would name what the sketch does not hold.
+    expect(directionsAt(main(1), lookupSketch({ ...TEST_SKETCH, previewed: [LINE_1] }))).toEqual([]);
+    // Point 3 held on the circle 6 by a constraint 15: its tangent there, unless the preview adds the constraint. The
+    // line 4, which ends at the point, offers its own directions either way.
+    const held = {
+      ...TEST_SKETCH,
+      constraints: [
+        ...TEST_SKETCH.constraints,
+        { name: 15, constraint: { type: 'pointOnCurve', point: 3, curve: 6 } as const, dimension: null },
+      ],
+    };
+    const kinds = (previewed: readonly number[]) =>
+      directionsAt(main(3), lookupSketch({ ...held, previewed })).map(({ inference }) => inference.kind);
+    expect(kinds([])).toEqual(['parallel', 'perpendicular', 'tangent']);
+    expect(kinds([15])).toEqual(['parallel', 'perpendicular']);
+  });
+
   it('offers the tangent of an arc that ends at the point, and nothing at its middle', () => {
     const sketch = {
       ...TEST_SKETCH,
@@ -233,7 +251,7 @@ describe('pathsOf', () => {
 
   it('offers none of a circle, and none of what a preview shows', () => {
     expect(pathsOf(ARC_AND_LINE).some(({ curve }) => curve === 32)).toBe(false);
-    const previewed = lookupSketch({ ...ARC_AND_LINE.sketch, previewed: true, created: [[31]] });
+    const previewed = lookupSketch({ ...ARC_AND_LINE.sketch, previewed: [31] });
     expect(pathsOf(previewed).some(({ curve }) => curve === 31)).toBe(false);
   });
 });

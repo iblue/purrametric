@@ -1627,8 +1627,9 @@ pub struct SketchViewParts<'a> {
     pub feature: NameId,
     /// The names the request created, per operation.
     pub created: &'a [Vec<Name>],
-    /// Whether the sketch is a preview.
-    pub previewed: bool,
+    /// The state of the sketch's history that a preview is shown over, which tells what the preview adds
+    /// ([`Sketch::added_since`]); none unless the sketch is a preview.
+    pub previewed_over: Option<&'a Sketch>,
     /// Whether to send the regions: not while dragging or previewing, where the shape changes with every step of the
     /// pointer (in a Surface Sketch they are an imprint into its Faces, which costs about a tenth of a second).
     pub regions: bool,
@@ -1757,7 +1758,9 @@ pub fn sketch_view(
         constraints,
         regions,
         created: parts.created.iter().map(|c| names.ids(c)).collect(),
-        previewed: parts.previewed,
+        previewed: parts
+            .previewed_over
+            .map_or_else(Vec::new, |history| names.ids(&sketch.added_since(history))),
         derivations: sketch
             .derivations()
             .map(|(_, d)| SketchDerivationView {

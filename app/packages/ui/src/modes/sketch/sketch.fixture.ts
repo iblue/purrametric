@@ -84,7 +84,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
   ],
   regions: [],
   created: [],
-  previewed: false,
+  previewed: [],
   derivations: [],
   canUndo: false,
   canRedo: false,

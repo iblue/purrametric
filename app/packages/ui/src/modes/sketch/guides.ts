@@ -115,7 +115,8 @@ function directionsOnMain(
 /**
  * The directions a line can leave an existing point in, as found on its turn: along and across the lines at the point
  * (the previous segment of a chain among them), along the tangent of the arcs that end there, and those of the curves a
- * `PointOnCurve` keeps the point on. None on a turn that is not shown.
+ * `PointOnCurve` keeps the point on. None on a turn that is not shown, and none of what a preview adds to the sketch:
+ * a relation to it would name what the sketch does not hold.
  *
  * # Preconditions
  * `point` names a point of the sketch `lookup` holds.
@@ -134,16 +135,17 @@ export function directionsAt(
     return [];
   }
   const directions: Direction[] = [];
+  const previewed = new Set(lookup.sketch.previewed);
   for (const { name, geometry } of lookup.sketch.entities) {
     const ends =
       (geometry.type === 'line' || geometry.type === 'arc') &&
       (geometry.start === point.name || geometry.end === point.name);
-    if (ends) {
+    if (ends && !previewed.has(name)) {
       directions.push(...directionsOnMain(name, at, lookup, outside));
     }
   }
-  for (const { constraint } of lookup.sketch.constraints) {
-    if (constraint.type === 'pointOnCurve' && constraint.point === point.name) {
+  for (const { name, constraint } of lookup.sketch.constraints) {
+    if (constraint.type === 'pointOnCurve' && constraint.point === point.name && !previewed.has(name)) {
       directions.push(...directionsOnMain(constraint.curve, at, lookup, outside));
     }
   }
@@ -175,7 +177,7 @@ export function pathsOf(lookup: SketchLookup): readonly PathRay[] {
 /** `pathsOf` on the main turn. */
 function pathsOfMain(lookup: SketchLookup): readonly PathRay[] {
   const { sketch } = lookup;
-  const previewed = new Set(sketch.previewed ? sketch.created.flat() : []);
+  const previewed = new Set(sketch.previewed);
   const paths: PathRay[] = [];
   for (const { name, geometry, copy } of sketch.entities) {
     if (previewed.has(name) || copy !== null) {

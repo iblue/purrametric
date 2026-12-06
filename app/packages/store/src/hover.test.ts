@@ -170,7 +170,7 @@ function openSketch(line: number): Revived<SketchView> {
     constraints: [],
     regions: [],
     created: [],
-    previewed: false,
+    previewed: [],
     derivations: [],
     canUndo: false,
     canRedo: false,

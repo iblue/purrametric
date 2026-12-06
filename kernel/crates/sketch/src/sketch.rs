@@ -397,6 +397,53 @@ impl Sketch {
             .ok_or_else(|| SketchError::Unknown(name.clone()))
     }
 
+    /// The names of the objects of this sketch that `before` has none of: its points, then its entities, its
+    /// constraints and its derivations, each in the order of their IDs. What a batch of edits added to `before`,
+    /// whichever edit made it and whether it reports it: what an edit creates, the legs and the copies on other turns
+    /// made with it, and the geometry a derivation yields. An object the batch only changed keeps its name and is none
+    /// of them.
+    ///
+    /// # Parameters
+    /// - `before`: the sketch to compare with, e.g. the one the batch was applied to.
+    ///
+    /// # Returns
+    /// The names, each once.
+    ///
+    /// # Cost
+    /// One lookup in the index of `before` per object of this sketch, and one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{EntityGeometry, LineEntity, Sketch};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("x is not parallel to z");
+    /// let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), frame);
+    /// let (before, start) = sketch.add_point(Vec3::ZERO)?;
+    /// let (with_end, end) = before.add_point(Vec3::new(10.0, 0.0, 0.0))?;
+    /// let line = EntityGeometry::Line(LineEntity { start, end: end.clone() });
+    /// let (after, line) = with_end.add_entity(line, false)?;
+    /// // The second point and the line are new; the first point and the origin were there before.
+    /// assert_eq!(after.added_since(&before), vec![end, line]);
+    /// assert!(before.added_since(&after).is_empty());
+    /// # Ok::<(), pm_sketch::SketchError>(())
+    /// ```
+    pub fn added_since(&self, before: &Sketch) -> Vec<Name> {
+        let points = self.points().map(|(_, p)| &p.name);
+        let entities = self.entities().map(|(_, e)| &e.name);
+        let constraints = self.constraints().map(|(_, c)| &c.name);
+        let derivations = self.derivations().map(|(_, d)| &d.name);
+        points
+            .chain(entities)
+            .chain(constraints)
+            .chain(derivations)
+            .filter(|name| before.object(name).is_err())
+            .cloned()
+            .collect()
+    }
+
     /// True if the name denotes an entity of this sketch that is construction geometry, which bounds no region; false
     /// for any other object and for a name that denotes none.
     ///

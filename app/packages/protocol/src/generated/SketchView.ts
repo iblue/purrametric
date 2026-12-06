@@ -52,10 +52,13 @@ regions: Array<RegionView>,
  */
 created: Array<Array<NameId>>, 
 /**
- * Whether this is a preview: the sketch with a batch applied that its history does not hold, whose objects are
- * those in `created`.
+ * The objects of this view that the history of the sketch does not hold: the points, entities, constraints and
+ * derivations a preview adds to it, those its operations create (`created`) and those the kernel makes for them,
+ * e.g. the reference geometry of an object outside the sketch that an operation names. Empty unless this is a
+ * preview. They are no objects of the sketch: the UI offers none of them to the pointer, and an operation that
+ * names one is refused.
  */
-previewed: boolean, 
+previewed: Array<NameId>, 
 /**
  * The derivations: geometry taken from outside the sketch.
  */

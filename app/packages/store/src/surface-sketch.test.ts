@@ -36,7 +36,7 @@ function sketchWith(surface: Revived<SurfaceSketchView> | null): Revived<SketchV
     constraints: [],
     regions: [],
     created: [],
-    previewed: false,
+    previewed: [],
     derivations: [],
     canUndo: false,
     canRedo: false,

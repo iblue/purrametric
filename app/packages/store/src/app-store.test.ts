@@ -248,7 +248,7 @@ class FakeKernel {
           constraints: [],
           regions: [],
           created: [],
-          previewed: false,
+          previewed: [],
           revision: 0,
           derivations: [],
           canUndo: false,
