@@ -343,6 +343,9 @@ fn a_face_lies_on_a_support_where_it_is_one_or_shares_the_surface_of_one() {
     let back = face_at(Vec3::new(2.0, 10.0, 5.0));
     assert_ne!(left, right, "the slot cuts the top in two");
     let supports = [left, front];
+    // The tolerances of the faces kept between the questions (as the sewing asks them) change no answer, and are those
+    // of the faces.
+    let mut kept = std::collections::BTreeMap::new();
     for (face, on) in [
         (left, true),
         (front, true),
@@ -356,6 +359,15 @@ fn a_face_lies_on_a_support_where_it_is_one_or_shares_the_surface_of_one() {
             on,
             "{face:?} on the surface of a support"
         );
+        assert_eq!(
+            crate::blend::is_on_a_support_by(&world, &supports, face, &mut kept),
+            on,
+            "{face:?} on the surface of a support, tolerances kept"
+        );
+    }
+    assert!(!kept.is_empty());
+    for (face, tolerance) in kept {
+        assert_eq!(tolerance, world.face(face).largest_edge_tolerance());
     }
 }
 

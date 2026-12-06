@@ -108,7 +108,7 @@ use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::FaceAlgorithmsEdgeRef;
-use pm_face_algorithms::FaceAlgorithmsFaceRef;
+use pm_face_algorithms::pair_tolerance;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
@@ -1364,17 +1364,40 @@ fn single_convexity(world: &World, tracing: Tracing) -> Result<Traced, BlendErro
 /// face on a blend surface of constant radius, per face of its tube joined to it per smooth edge one comparison of the
 /// definitions of two blend surfaces; a face of any other surface, or with no such neighbour, ends there.
 pub(super) fn is_on_a_support(world: &World, supports: &[FaceId], face: FaceId) -> bool {
-    let on_support = |f: FaceId| {
+    is_on_a_support_by(world, supports, face, &mut BTreeMap::new())
+}
+
+/// [`is_on_a_support`] with the largest tolerance of the edges of each face asked about kept in `tolerances`, for a
+/// caller that asks it of many pairs of supports and faces (the tolerance of a pair, [`pair_tolerance`], is the larger
+/// of two of them): each walks the lanes of its face once and not once per pair.
+///
+/// # Preconditions
+/// `tolerances` holds only the largest tolerances of the edges of faces of `world`, as it is.
+///
+/// # Cost
+/// As for [`is_on_a_support`], with the tolerance of a pair from the two kept, O(1), instead of the walk of the lanes of
+/// both faces.
+pub(super) fn is_on_a_support_by(
+    world: &World,
+    supports: &[FaceId],
+    face: FaceId,
+    tolerances: &mut BTreeMap<FaceId, f64>,
+) -> bool {
+    let mut on_support = |f: FaceId| {
         let face = world.face(f);
         supports.iter().any(|&s| {
             let support = world.face(s);
             let size = || support.space_box().union(&face.space_box()).diagonal();
             s == f
                 || support.surface() == face.surface()
-                || support
-                    .surface()
-                    .coincidence(face.surface(), support.intersection_tolerance(face), size)
-                    == Coincidence::Same
+                || support.surface().coincidence(
+                    face.surface(),
+                    pair_tolerance(
+                        *tolerances.entry(s).or_insert_with(|| support.largest_edge_tolerance()),
+                        *tolerances.entry(f).or_insert_with(|| face.largest_edge_tolerance()),
+                    ),
+                    size,
+                ) == Coincidence::Same
         })
     };
     if on_support(face) {

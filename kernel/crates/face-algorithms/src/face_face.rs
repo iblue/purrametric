@@ -33,8 +33,16 @@ pub(crate) fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
     pair_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance())
 }
 
-/// The tolerance of [`tolerance`] from the largest tolerances of the edges of both faces.
-fn pair_tolerance(a: f64, b: f64) -> f64 {
+/// The tolerance of [`tolerance`] from the largest tolerances of the edges of both faces
+/// ([`pm_topology::FaceRef::largest_edge_tolerance`]), for a caller that asks it of many pairs and takes the largest
+/// tolerance of each face once.
+///
+/// # Preconditions
+/// `a` and `b` are not NaN.
+///
+/// # Cost
+/// O(1).
+pub fn pair_tolerance(a: f64, b: f64) -> f64 {
     larger_tolerance(a, b) + LINEAR_RESOLUTION
 }
 

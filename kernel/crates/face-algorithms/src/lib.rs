@@ -41,7 +41,7 @@ mod tests;
 
 pub use body::FaceIndex;
 pub use enclosed_face::EnclosedFace;
-pub use face_face::settle_uncertain;
+pub use face_face::{pair_tolerance, settle_uncertain};
 pub use lanes::LaneIndex;
 
 use std::cell::OnceCell;

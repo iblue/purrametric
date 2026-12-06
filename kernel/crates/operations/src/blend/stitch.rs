@@ -94,7 +94,7 @@ use pm_trace::Module;
 use super::sheet::{AcrossTheData, CornerOn, Sheet, SheetCurve, SheetCurveKind, inside};
 use super::sheet_body::{Collapses, SheetBody};
 use super::trace::{PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, in_strip, mitre_ends, of_opposite_convexity};
-use super::{BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
+use super::{BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support, is_on_a_support_by};
 use crate::OperationsWorld;
 use crate::arrangement::join::join;
 use crate::arrangement::{inconsistent, names_at};
@@ -549,6 +549,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     // contact curve ([`is_on_a_support`]).
     // The pieces of a chain share their supports: the question is asked once per pair of supports and face.
     let mut on_a_support: BTreeMap<([FaceId; 2], FaceId), bool> = BTreeMap::new();
+    let mut tolerances: BTreeMap<FaceId, f64> = BTreeMap::new();
     let on_supports: Vec<Vec<FaceId>> = traced
         .pieces
         .iter()
@@ -562,7 +563,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     world.faces().try_get(f).is_some()
                         && (*on_a_support
                             .entry((supports, f))
-                            .or_insert_with(|| is_on_a_support(world, &supports, f))
+                            .or_insert_with(|| is_on_a_support_by(world, &supports, f, &mut tolerances))
                             || piece.passed.iter().any(|passed| passed.contains(&f)))
                 })
                 .collect()
