@@ -170,6 +170,11 @@ pub(crate) fn check_faces(world: &World, faces: &[FaceId]) -> Vec<DeepCheckError
 /// | loop | the loop, its face, its lanes, their edges, the vertices of those |
 /// | face | the face, its loops, their lanes, their edges |
 ///
+/// Of those objects the check of an edge uses only some of what they hold ([`same_edge_check`]): the curve, the range
+/// and the tolerance of the edge, the tolerances of its vertices, and of each lane its curve in the parameter plane
+/// and the surface of its face. An edge whose objects changed in other things (a face renamed or given another loop)
+/// reads the same as before.
+///
 /// Invariants: the sets hold objects living in the world they were made for. Established by the constructors.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct CheckedObjects {
@@ -203,8 +208,9 @@ impl CheckedObjects {
 
     /// The objects of `bodies` whose check must be repeated in `world` after `previous`: a check of an object is
     /// repeated exactly if the object or a stored object that the check reads (see [`CheckedObjects`]) differs from
-    /// `previous`, added or changed as the arenas tell ([`pm_arena::Arena::diff`]); every other check reads what it
-    /// read in `previous` and finds what it found there. So this is the closure of the changed faces, loops, lanes,
+    /// `previous`, added or changed as the arenas tell ([`pm_arena::Arena::diff`]), and for an edge in what its check
+    /// uses of them ([`same_edge_check`]); every other check reads what it read in `previous` and finds what it found
+    /// there. So this is the closure of the changed faces, loops, lanes,
     /// edges and vertices under "is read by the check of", inverted along the relations that the world stores both
     /// ways, limited to the objects of `bodies` that [`CheckedObjects::of_faces`] gives for their faces. Shells and
     /// bodies are read by no check. A removed object is read by none either: whatever referred to it changed.
@@ -268,6 +274,7 @@ impl CheckedObjects {
             }
         }
         objects.retain_of(world, bodies);
+        objects.edges.retain(|&e| !same_edge_check(world, previous, e));
         objects
     }
 
@@ -651,6 +658,45 @@ fn too_short(edge: EdgeRef<'_>, minimum: f64) -> Option<f64> {
         "a length against the minimum size, which is the rule checked: an edge of the minimum size meets it",
     ) == Ordering::Less;
     below.then_some(length)
+}
+
+/// True if the check of the edge `e` ([`check_edge`]) reads the same in `world` as in `previous`, so that it finds what
+/// it found there: the edge lives in both with the same curve, range and tolerance and the same largest tolerance of
+/// itself and its vertices, and its lanes, as many and in the same order, have the same curve in the parameter plane
+/// on the same surface.
+///
+/// This is the one place that says what the check of an edge uses of the objects it reads; [`check_edge`] and
+/// [`edge_deviation`] use exactly this.
+///
+/// # Preconditions
+/// `previous` belongs to the family of `world`, and the check of `e` found nothing there (every version a feature
+/// leaves has passed its check).
+///
+/// # Cost
+/// O(1) for a handful of values; a comparison of the curves and surfaces is that of two handles of one definition,
+/// the value only where they are two.
+fn same_edge_check(world: &World, previous: &World, e: EdgeId) -> bool {
+    if previous.edges().try_get(e).is_none() {
+        return false;
+    }
+    let (now, then) = (world.edge(e), previous.edge(e));
+    let same = |a: f64, b: f64| {
+        compare_exact(
+            a,
+            b,
+            "a stored value against the same value of the earlier version: equal means unchanged",
+        ) == Ordering::Equal
+    };
+    same(now.t0(), then.t0())
+        && same(now.t1(), then.t1())
+        && same(now.tolerance(), then.tolerance())
+        && same(now.largest_tolerance(), then.largest_tolerance())
+        && now.curve() == then.curve()
+        && now.lanes().count() == then.lanes().count()
+        && now
+            .lanes()
+            .zip(then.lanes())
+            .all(|(a, b)| a.pcurve() == b.pcurve() && a.face().surface() == b.face().surface())
 }
 
 /// The minimum size and the deviation of the lanes of an edge.

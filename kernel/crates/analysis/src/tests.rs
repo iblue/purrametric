@@ -1220,6 +1220,23 @@ fn the_check_after_a_changed_face_repeats_every_check_of_its_objects() {
 }
 
 #[test]
+fn the_check_after_a_renamed_face_repeats_no_check_of_an_edge_whose_curves_and_surface_are_the_same() {
+    // The name of the face changed: its loop, its vertices and the face read what changed, but the check of an edge
+    // uses of its lanes and faces only the curve in the parameter plane and the surface, which are as before.
+    let mut world = World::new();
+    square(&mut world, 1.0, Facing::Outward);
+    name_all(&mut world);
+    let previous = world.clone();
+    let (body, _, v, l, f) = square_objects(&world);
+    world.face_mut(f).set_name(Name::numbered(None, Token::Face, 7));
+    assert_eq!(
+        CheckedObjects::changed_since(&world, &previous, &[body]),
+        checked(&[], &v, &[l], &[f])
+    );
+    assert_eq!(world.deep_check_since(&previous, Some(body)), vec![]);
+}
+
+#[test]
 fn a_body_new_to_the_world_is_checked_whole_and_another_body_not_at_all() {
     let mut world = World::new();
     square(&mut world, 1.0, Facing::Outward);
