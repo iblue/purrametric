@@ -1159,7 +1159,9 @@ pub(crate) fn traced(
     let Some(search) = Search::new(a, b, region, hints, tol) else {
         return Ok(Geometry::default());
     };
-    search.on_its_way(|| search.traced(hints))
+    search
+        .on_its_way(|| search.traced(hints))
+        .map(|g| search.with_feet(g, region))
 }
 
 /// What of the intersection of two surfaces without a closed form runs through the points of the hints `through`
@@ -1188,7 +1190,9 @@ pub(crate) fn traced_through(
     let Some(search) = Search::new(a, b, region, hints, tol) else {
         return Ok(Geometry::default());
     };
-    search.on_its_way(|| search.traced_through(hints, starts))
+    search
+        .on_its_way(|| search.traced_through(hints, starts))
+        .map(|g| search.with_feet(g, region))
 }
 
 /// The same from the given start points and those on the rims of the parameter ranges instead of the search for
@@ -2008,6 +2012,18 @@ impl<'s> Search<'s> {
         };
         search.through = through.iter().map(|&p| search.through(p)).collect();
         Some(search)
+    }
+
+    /// `geometry` with the feet of the points of the hints that the search projected at its start, where its ranges are
+    /// those of `region` (they differ where the search cut a range to one period or to the domain of a surface, and
+    /// the feet over the cut range may lie elsewhere than over the whole): the same projections the intersection
+    /// makes, spared there ([`Geometry::feet`]).
+    fn with_feet(&self, mut geometry: Geometry, region: &SearchRegion) -> Geometry {
+        let same = |own: Box2, asked: Box2| own.total_order_key() == asked.total_order_key();
+        if same(self.region.uv_a, region.uv_a) && same(self.region.uv_b, region.uv_b) {
+            geometry.feet = self.through.iter().map(|p| [p.uv_a, p.uv_b]).collect();
+        }
+        geometry
     }
 
     /// The way of the search for start points, chosen from the pair with the touches the hints report
@@ -3745,6 +3761,7 @@ impl<'s> Search<'s> {
             regions: Vec::new(),
             points,
             uncertain: self.uncertain.borrow().clone(),
+            feet: Vec::new(),
         })
     }
 
@@ -9287,6 +9304,38 @@ mod tests {
         let x = 2.0 + sqrt(4.0 - y * y);
         let off = sqrt(x * x + y * y) - 3.0;
         Vec3::new(x, y, sqrt(1.0 - off * off))
+    }
+
+    #[test]
+    fn the_points_of_the_hints_have_the_feet_of_a_projection_over_the_ranges_asked_whether_or_not_the_search_cut_them()
+    {
+        // The feet the search finds at its start are the projections the intersection would make: over the ranges
+        // asked, the same where the search keeps them, and projected anew where it cut a range to one period.
+        let (cylinder, torus, region) = figure_eight();
+        let wider = SearchRegion {
+            uv_b: Box2::new(Vec2::new(0.0, -PI), Vec2::new(1.5 * TAU, PI)),
+            ..region
+        };
+        let hints = Hints {
+            through: vec![
+                on_the_figure_eight(1.0),
+                on_the_figure_eight(-1.5),
+                Vec3::new(4.0, 0.0, 0.0),
+            ],
+            ..Hints::default()
+        };
+        for region in [region, wider] {
+            let x = cylinder.intersect(&torus, &region, &hints, TOL).expect("decided");
+            for (i, &p) in hints.through.iter().enumerate() {
+                let point = x
+                    .points
+                    .iter()
+                    .find(|q| q.hint == Some(i))
+                    .expect("a point of the hints");
+                assert_eq!(point.uv_a, surface_distance::project(&cylinder, p, region.uv_a).0);
+                assert_eq!(point.uv_b, surface_distance::project(&torus, p, region.uv_b).0);
+            }
+        }
     }
 
     /// The point `Junction` of `x` at which four ends of branches meet, if there is one.

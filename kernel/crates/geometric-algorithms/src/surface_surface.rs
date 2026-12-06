@@ -474,6 +474,10 @@ pub(crate) struct Geometry {
     pub(crate) regions: Vec<CoincidentRegion>,
     pub(crate) points: Vec<IntersectionPoint>,
     pub(crate) uncertain: Vec<UncertainRegion>,
+    /// The feet (on a, on b) of the points of the hints `through` over the ranges of the region, where the search
+    /// that made this geometry projected them already; empty where it did not, and the feet are projected anew
+    /// ([`assemble`]).
+    pub(crate) feet: Vec<[Vec2; 2]>,
 }
 
 impl Geometry {
@@ -501,6 +505,7 @@ impl Geometry {
                 })
                 .collect(),
             uncertain: self.uncertain.iter().map(UncertainRegion::swapped).collect(),
+            feet: self.feet.into_iter().map(|[a, b]| [b, a]).collect(),
         }
     }
 }
@@ -653,18 +658,30 @@ fn assemble(
     region: &SearchRegion,
     hints: &Hints,
     tol: f64,
-    geometry: Geometry,
+    mut geometry: Geometry,
 ) -> SurfaceIntersection {
+    // The feet of the points of the hints: those the search found over the same ranges, otherwise projected here.
+    let known = std::mem::take(&mut geometry.feet);
+    let feet = |i: usize, position: Vec3| match known.get(i) {
+        Some(&[uv_a, uv_b]) if known.len() == hints.through.len() => [uv_a, uv_b],
+        _ => [
+            surface_distance::project(a, position, region.uv_a).0,
+            surface_distance::project(b, position, region.uv_b).0,
+        ],
+    };
     let mut points: Vec<IntersectionPoint> = hints
         .through
         .iter()
         .enumerate()
-        .map(|(i, &position)| IntersectionPoint {
-            position,
-            uv_a: surface_distance::project(a, position, region.uv_a).0,
-            uv_b: surface_distance::project(b, position, region.uv_b).0,
-            kind: PointKind::Touching,
-            hint: Some(i),
+        .map(|(i, &position)| {
+            let [uv_a, uv_b] = feet(i, position);
+            IntersectionPoint {
+                position,
+                uv_a,
+                uv_b,
+                kind: PointKind::Touching,
+                hint: Some(i),
+            }
         })
         .collect();
     let mut branches: Vec<IntersectionBranch> = Vec::new();
