@@ -18,7 +18,7 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 | edge or curve on a line | line | like a line |
 | on a circle | circle, arc, ellipse or segment, depending on position | like a circle or arc |
 | on an ellipse | ellipse or segment | point on curve |
-| B-spline (an edge) | a point or a line where its image lies within the tolerance of one (a curve seen edge-on, as a conic), else a fixed curve of its image; none (`ProjectionUnsupported`) where its image folds without being a line | like a point or a line, or point on curve and tangency at the ends of the fixed curve; their points count according to the first row |
+| B-spline (an edge) | a point or a line where its image lies within the tolerance of one (a curve seen edge-on, as a conic), else a fixed curve of its image, or one per arc where its image folds (below) | like a point or a line, or point on curve and tangency at the ends of the fixed curve; their points count according to the first row |
 | intersection curve (a curve on a surface) | a fixed curve of its fit; none (`ProjectionUnsupported`) where the fit fails | point on curve and tangency at the ends; their points count according to the first row |
 | text | none (`ProjectionUnsupported`) | none on the projection; its points count according to the first row |
 | face | its edges | none, derivable only as a whole |
@@ -26,6 +26,65 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 The points of the shown earlier sketches can be selected, including those of construction geometry, just as in every feature that takes a point of a sketch; for this they appear as points in the view. A point of the sketch itself takes precedence, then come the points of the model, then the curves.
 
 If an end lies in the plane of the sketch (the plane is perpendicular to the curve at the end), its image is the place where the curve pierces the plane; a test checks this against the derivation `Intersection`. If it lies beside it, it is the projection.
+
+### Images that fold
+
+**Status:** signed off (2026-12-06), built.
+
+#### Goal
+
+A face or an edge whose curves turn back in the image converts into the curves the sketch sees, each once, and the conversion does not fail because of how the edge is parametrized. Where two tubes of a sweep meet, the edge between them is symmetric about the plane through their middle and crosses it along the normal of a sketch in that plane: its image runs out to one point and comes back along the same arc. So does the ring where a pipe leaves a column, which runs out and back over the part of the column the pipe covers.
+
+#### Principle
+
+**The image of an edge is the set of points it covers, and Convert gives every part of that set once, as a regular curve.** The image folds where its regularity cannot be proven, where the tangent of the edge lies along the normal of the sketch (`Nurbs::image_folds`, the proof of the regularity of a curve with its rounding taken into account). The edge is cut at its folds; between two folds the image is a regular arc. An arc that another arc of the same edge covers is not taken again. Every remaining arc is a fixed curve of its own, fitted in its own parameter, the arc length of the image, so that the parametrization of the edge, which stands still at a fold, plays no part. A point, a segment and a curve without a fold are the cases of this rule with no fold, a straight arc and one arc, and give what they give above.
+
+| Image of the edge | Convert gives |
+|---|---|
+| within the tolerance of a point | the point |
+| within the tolerance of a line | one segment, from the smallest to the largest place the edge reaches along the line |
+| without a fold | one fixed curve of the exact image |
+| folds, the arcs between them cover one another | one fixed curve of the arc |
+| folds, an arc covers no other (a cusp) | one fixed curve per arc, the arcs meeting at the point of the fold, ranked along the edge |
+| the fit of an arc fails | none (`ProjectionUnsupported`) |
+
+**Which arcs stay.** An arc A covers an arc B if B lies on A: at places along B the distance of B from A times the sine of the angle at which the two faces of the edge cross there is at most the sum of the tolerances of the two parts, which are one edge. The sine is there because the faces fix an edge only across each of them, within the tolerance of the edge: where two faces meet at a shallow angle, the place of their edge along them is known to the tolerance over that sine, and the two halves of such an edge can lie further apart than its tolerance (the tubes of the report meet at about 0.6°, and their halves lie 9 · 10⁻⁵ apart, nine times the tolerance, within 10⁻⁶ of each face). An edge that is not an edge between two faces has the sine 1. An arc goes where another covers it and it does not cover that one in turn (a part of an arc: the stretch cut off by the start of a ring), or where both cover one another and the other comes first along the edge, so that the choice between the halves of a symmetric edge does not depend on rounding.
+
+**Points.** The ends of the arcs that stay are the points of the vertices at the ends of the edge, which exist whether their arc stays or not, for the edges that end there; the folds are points keyed `Corner` by the edge and ranked along it; an edge without vertices (a ring) has `Start` and `End` only where an arc that stays begins or ends at its start. The entities carry the key of the edge, ranked along it where several stay.
+
+#### Cost
+
+The folds are found with the proof of the regularity of the pieces of the range, halving down to `REGULARITY_MAX_DEPTH` halvings where it stays unproven; a fit per arc by the arc length (accuracy a tenth of the linear resolution), with a quadrature of the length per span and a root of it per place of the fit; per pair of arcs a projection at `COVER_PLACES` places. A face pays one fit more per arc.
+
+#### Not included
+
+An edge that is a curve on a surface (an intersection curve of two surfaces that has no B-spline) is fitted whole and fails with `ProjectionUnsupported` where its image folds; the rule asks for the arcs of such a curve from a bound of its pieces that it has not got.
+
+### The cut of a face with the plane
+
+**Status:** proposed, not signed off.
+
+#### Goal
+
+A face that the plane of the sketch passes through, e.g. the side of a tube cut by the middle plane of the tube, shows its outline in the sketch where it meets the plane. Convert of a face gives the projections of its edges only (above); for the tube they are its ends and its seams, not the outline the user sees in the plane.
+
+#### Principle
+
+**A face stands for its edges and for its cut with the plane of the sketch.** The cut of a face is the set of points of the face that lie in the plane. Convert takes both: the projection of every edge as above, and the curves of the cut, each as the entity of its curve, only within the face (the cut ends where the loops of the face end). The curves of the cut are what a derivation of the sketch yields, with keys of their own (`Cut`, ranked along the face), so that the sketch follows the model as it does for every derivation.
+
+| Face | Plane | Cut |
+|---|---|---|
+| plane | parallel to it or lying in it | none (a face lying in the plane is its edges) |
+| plane | crossing | the segment of the line of the crossing that lies in the face |
+| cylinder, cone, sphere, torus | any position | the curves of the intersection of the surface and the plane within the face: lines, circles and ellipses where the section is one, else fixed curves of their fit, as for an edge |
+| other surface | any position | fixed curves of the fit of the branches of the intersection within the face |
+| the plane touches the face | – | the points or curves of the touching as the intersection of the surfaces gives them; where it cannot tell them from a crossing, `IntersectionFailed` |
+
+#### Open points
+
+- **Always or only where the face has no edge in the plane?** The note of the report asks for the cut "if there is no edge". Taken always, a face whose edges lie in the plane gives both its edges and, where it crosses the plane inside, its cut; taken only where no edge of the face lies in the plane, a face gives either one.
+- **Which part of the existing machinery:** the intersection of the surface of the face with the plane exists for every kind of surface (`Surface::intersect`); cutting its branches at the loops of the face is the classification of the points of a branch in the face as the Boolean makes it. Neither is a function of the sketch yet.
+- **Cost:** one intersection of two surfaces per face, one classification per piece of a branch, a fit per branch that is no conic.
 
 ### Pierce points
 

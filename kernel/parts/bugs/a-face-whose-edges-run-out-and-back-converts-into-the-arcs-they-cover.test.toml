@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Sketch 14 converts a Face of a tube cut by a wedge onto the Top plane: an edge that runs out and back along a line is that line, the edge between two tubes that meet at a shallow angle runs out and back along an arc and is that arc once, and the circle at the end of the tube seen edge-on is a line"
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 10
+edges = 12
+vertices = 4
+genus = 0
+volume = 7313.491522145671
+area = 3791.0161303347504
+centroid = [-34.83925736231609, 24.799310217920546, -0.0000000012613879480039678]

@@ -2345,3 +2345,82 @@ fn a_sketch_beside_a_model_offers_its_curves_after_the_edges() {
     // Seen from the front, the lines along y of the rectangle on Top stand along the normal: points, no curves.
     assert_eq!(lines, [&block.lines[0], &block.lines[2]]);
 }
+
+/// A pipe of radius 1.5 along y through a column of radius 5 along z, both through the origin plane, the axis of the
+/// pipe at x = 2, built in `part`; returns the face of the pipe on the side of positive y. The pipe leaves the column
+/// in a ring, a B-spline edge that runs over the column at x between 0.5 and 3.5 and turns at both ends of that range,
+/// and ends in a circle at y = 15.
+fn a_pipe_through_a_column(part: &mut Part) -> Reference {
+    let column = sketch_on(part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 5.0));
+    let column = extrude_with(part, column, ExtrudeExtent::Symmetric(20.0), false).expect("the column");
+    let pipe = sketch_on(part, PlaneChoice::Base(BasePlane::Front), &circle(2.0, 0.0, 1.5));
+    let scope = vec![body_reference(part, column)];
+    let pipe = extrude_into(
+        part,
+        pipe,
+        &[0],
+        ExtrudeExtent::Symmetric(30.0),
+        false,
+        ToolOperation::Add(scope),
+    )
+    .expect("the pipe");
+    let state = part.state_after(pipe).expect("computed");
+    let world = state.world();
+    let face = world
+        .faces()
+        .iter()
+        .find(|(face, f)| {
+            let edges = world.edges_and_vertices(&[*face]).0;
+            matches!(f.surface(), pm_geometry::Surface::Cylinder(_))
+                && edges.len() == 2
+                && edges
+                    .iter()
+                    .any(|&e| matches!(world.edge(e).curve(), pm_geometry::Curve::Nurbs(_)))
+                && edges
+                    .iter()
+                    .any(|&e| pm_geometry::CurveEval::eval(world.edge(e).curve(), 0.0).y > 0.0)
+        })
+        .map(|(id, _)| id)
+        .expect("the face of the pipe");
+    Reference::new(state, world.face(face).name().clone()).expect("the face exists")
+}
+
+#[test]
+fn a_ring_whose_image_runs_out_and_back_converts_into_the_arc_it_covers() {
+    // Seen along z the ring of the pipe on the column runs along the circle x² + y² = 25 from x = 0.5 to x = 3.5 and
+    // back, above and below the plane of the axis of the pipe: two arcs that lie on one another, which the sketch
+    // holds once, from the one fold to the other. The circle at the end of the pipe is edge-on, a line.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let source = a_pipe_through_a_column(&mut part);
+    let at = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &[convert(vec![source], false)],
+    );
+    let sketch = solved_sketch(&part, at);
+    let fixed: Vec<_> = sketch
+        .entities()
+        .filter_map(|(_, e)| match &e.geometry {
+            EntityGeometry::FixedCurve(f) => Some(f),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fixed.len(), 1, "the ring is one arc");
+    assert_eq!(
+        sketch.entities().count(),
+        2,
+        "the arc and the line of the circle at the end"
+    );
+    let arc = fixed[0];
+    let [start, end] = arc.ends.expect("the folds are its ends");
+    let (start, end) = (sketch.point(start).position, sketch.point(end).position);
+    let (near, far) = if start.x < end.x { (start, end) } else { (end, start) };
+    assert!(near.dist(Vec3::new(0.5, 4.974_937_187_587_153, 0.0)) < 1e-4, "{near:?}");
+    assert!(far.dist(Vec3::new(3.5, 3.570_714_214_271_426, 0.0)) < 1e-4, "{far:?}");
+    // Every place of the arc lies on the circle of the column between its ends, within the accuracy of the edge.
+    for k in 0..=40 {
+        let p = pm_geometry::CurveEval::eval(&*arc.curve, arc.t0 + (arc.t1 - arc.t0) * f64::from(k) / 40.0);
+        assert!((p.length() - 5.0).abs() < 1e-4, "{p:?} is off the circle of the column");
+        assert!(p.x > 0.5 - 1e-4 && p.x < 3.5 + 1e-4, "{p:?} lies beyond the folds");
+    }
+}

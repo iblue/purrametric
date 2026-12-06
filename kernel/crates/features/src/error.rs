@@ -449,7 +449,7 @@ pub enum ParameterError {
     },
     /// Sketch: an edge whose image a derivation cannot take: a curve on a surface whose image cannot be fitted by a
     /// NURBS curve within the accuracy of the fits, or a NURBS curve whose image folds (its tangent lies along the
-    /// normal of the sketch) and is neither a point nor a segment.
+    /// normal of the sketch) and whose arcs cannot be fitted.
     ProjectionUnsupported {
         /// The edge.
         edge: Name,

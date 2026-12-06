@@ -6,14 +6,14 @@
 //! circle or an arc of one, an ellipse or an arc of one (a circle in a tilted plane, an ellipse), or a line for a conic
 //! or a B-spline seen edge-on; a curve whose image is none of them (a B-spline, an intersection curve) becomes a fixed
 //! curve of its image, as Convert in space takes such a curve (below), or, where the image of a B-spline folds (its
-//! tangent lies along the normal) without being a line, none (`ProjectionUnsupported`). A curve laid into the flat of a
-//! Surface Sketch is not projected, and a B-spline among them stays a fixed curve (below). A face stands for all its
-//! edges, loop by loop. Its points are the images of the points of the source:
-//! the vertices at the ends of an edge, the points of an entity, so that two edges that meet at a vertex share the
-//! point there; a point without a source point (the centre and the middle of an arc of an edge, the ends of the
-//! semi-axes of an ellipse, the outermost points of a conic or a B-spline seen edge-on) is keyed by its role and the
-//! curve. A vertex or a point of another sketch becomes a point. A line along the normal becomes the points of its
-//! ends, nothing more.
+//! tangent lies along the normal) without being a line, a fixed curve per arc of the image between the folds, the arcs
+//! that cover one another once ([`Yield::arcs`]). A curve laid into the flat of a Surface Sketch is not projected, and
+//! a B-spline among them stays a fixed curve (below). A face stands for all its edges, loop by loop. Its points are
+//! the images of the points of the source: the vertices at the ends of an edge, the points of an entity, so that two
+//! edges that meet at a vertex share the point there; a point without a source point (the centre and the middle of an
+//! arc of an edge, the ends of the semi-axes of an ellipse, the outermost points of a conic or a B-spline seen
+//! edge-on) is keyed by its role and the curve. A vertex or a point of another sketch becomes a point. A line along
+//! the normal becomes the points of its ends, nothing more.
 //!
 //! A region of another sketch stands, as a face does, for its edges: the pieces of the entities on its loops, loop by
 //! loop, each projected as the piece it is (an arc of a circle, a line between the nodes of the regions). A piece is
@@ -67,12 +67,13 @@ use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CUT_TOLERANCE, FlatImage, FlatPiece, Flattened, Flattening, Turns};
 use pm_geometry::{
-    Curve, CurveEval, Frame, Nurbs, NurbsCurve, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
+    Curve, CurveEval, FIT_SAMPLES_PER_SPAN, Frame, Nurbs, NurbsCurve, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
+    representative_from,
 };
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, compare_exact,
-    compare_with_tolerance, total_order_key,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, classify,
+    compare_exact, compare_with_tolerance, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
@@ -112,6 +113,10 @@ struct CurveSource {
     /// In the flat of a Surface Sketch, the Curve on its Faces the curve was laid from, kept for the curve over its
     /// range; none for every other curve.
     on_faces: Option<CurveOnFaces>,
+    /// Where the curve is an edge between two faces, the Surface of each and its curve in the parameter plane, in the
+    /// parameter of the curve: how steeply the faces cross along it decides how far across them its place is known
+    /// ([`CurveSource::crossing_sine`]). Empty for every other curve.
+    faces: Vec<(Surface, PCurve)>,
 }
 
 impl CurveSource {
@@ -142,6 +147,7 @@ impl CurveSource {
             center,
             mid,
             on_faces: None,
+            faces: Vec::new(),
         }
     }
 
@@ -153,6 +159,51 @@ impl CurveSource {
         match (&self.curve, &self.on_faces) {
             (Curve::Nurbs(_), Some(_)) => None,
             _ => self.curve.flatten(self.t0, self.t1, frame, self.tol),
+        }
+    }
+
+    /// Whether the image of the part [a, b] of the curve lies on `arc`, an arc of the image of another part, within the
+    /// tolerance of the curve: at [`COVER_PLACES`] places between the ends of the part, the distance of its image from
+    /// `arc` times the sine at which the faces cross there ([`CurveSource::crossing_sine`]) is at most twice the
+    /// tolerance (the sum of the tolerances of the two parts, which are one edge).
+    ///
+    /// # Parameters
+    /// - `local`: the curve in the coordinates of the frame.
+    /// - `arc`: an arc of the image over its own arc length from 0.
+    /// - `part`: the part of the range of the curve whose image is compared.
+    fn is_covered_by(&self, local: &NurbsCurve, arc: &std::sync::Arc<NurbsCurve>, (a, b): (f64, f64)) -> bool {
+        let (_, length) = arc.knots().range();
+        let arc = Curve::Nurbs(std::sync::Arc::clone(arc));
+        (1..=COVER_PLACES).all(|k| {
+            let t = a + (b - a) * (k as f64) / ((COVER_PLACES + 1) as f64);
+            let image = local.eval(t).xy().with_z(0.0);
+            let (_, apart) = arc.project(image, 0.0, length);
+            match classify(apart * self.crossing_sine(t), 2.0 * self.tol) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+        })
+    }
+
+    /// The sine of the angle at which the faces of the edge cross at its parameter `t`, |n₁ × n₂| of their unit
+    /// normals there; 1 for a curve that is no edge between two faces. Where it is small the faces nearly touch along
+    /// the edge, and a place of the edge is known across them only to a tolerance over it: the faces fix the edge
+    /// within the tolerance across each of them.
+    ///
+    /// # Preconditions
+    /// `t` lies in the range of the curve.
+    fn crossing_sine(&self, t: f64) -> f64 {
+        match self.faces.as_slice() {
+            [(first, first_pcurve), (second, second_pcurve)] => {
+                let normal = |surface: &Surface, pcurve: &PCurve| {
+                    let uv = pcurve.eval(t);
+                    surface.normal(uv.x, uv.y)
+                };
+                normal(first, first_pcurve)
+                    .cross(normal(second, second_pcurve))
+                    .length()
+            }
+            _ => 1.0,
         }
     }
 
@@ -339,12 +390,16 @@ impl Yield<'_> {
     }
 
     /// Adds the fixed curve of a source with the points of its ends where it is `open` (none where it is closed), and
-    /// with the Curve on the Faces of a Surface Sketch it was laid from, kept for it in its own parameter.
+    /// with the Curve on the Faces of a Surface Sketch it was laid from, kept for it in its own parameter; the fixed
+    /// curves of its arcs where its image folds ([`Yield::arcs`]).
     ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] as for [`Yield::local_curve`].
+    /// [`ParameterError::ProjectionUnsupported`] as for [`Yield::local_curve`] and [`Yield::arcs`].
     fn fixed(&mut self, source: &CurveSource, open: Option<&[(DerivedKey, Vec3); 2]>) -> Result<(), ParameterError> {
-        let (curve, scale, shift) = self.local_curve(source, open.is_none())?;
+        let (curve, scale, shift) = match self.local_curve(source, open.is_none())? {
+            LocalCurve::Whole(curve, scale, shift) => (curve, scale, shift),
+            LocalCurve::Folded(curve) => return self.arcs(source, &curve, open),
+        };
         let ends = open.map(|[a, b]| [self.point(a.0.clone(), a.1), self.point(b.0.clone(), b.1)]);
         // The parameter of the source at the parameter t of the fixed curve: (t − shift) / scale.
         let on_faces = source
@@ -370,11 +425,14 @@ impl Yield<'_> {
     /// [`Curve::projected_along`]) exactly; a curve on a surface is fitted with the same parameter, periodic if it is
     /// `closed` (see the module).
     ///
+    /// # Returns
+    /// The curve with its map, or the NURBS curve in the coordinates of the frame where its image is not provably
+    /// regular over its whole range of knots (it folds where its tangent lies along the normal, possibly outside the
+    /// range of the source), whose arcs the caller takes ([`Yield::arcs`]).
+    ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted, and for a NURBS curve
-    /// whose image is not regular (it folds where its tangent lies along the normal and its image is no point or
-    /// segment, which [`GeometricAlgorithmsCurve::flatten`] takes first).
-    fn local_curve(&self, source: &CurveSource, closed: bool) -> Result<(Curve, f64, f64), ParameterError> {
+    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
+    fn local_curve(&self, source: &CurveSource, closed: bool) -> Result<LocalCurve, ParameterError> {
         let planar = self.derived.space == SketchSpace::Planar;
         let flat = |p: Vec3| match planar {
             true => p.xy().with_z(0.0),
@@ -386,10 +444,14 @@ impl Yield<'_> {
         if !matches!(source.curve, Curve::Surface(_)) {
             let local = source.curve.transformed(&self.frame.to_world().inverse());
             if !planar {
-                return Ok((local, 1.0, 0.0));
+                return Ok(LocalCurve::Whole(local, 1.0, 0.0));
             }
             let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of a frame"));
-            return local.projected_along(Vec3::Z, &plane).ok_or_else(unsupported);
+            return match (local.projected_along(Vec3::Z, &plane), local) {
+                (Some((image, scale, shift)), _) => Ok(LocalCurve::Whole(image, scale, shift)),
+                (None, Curve::Nurbs(nurbs)) => Ok(LocalCurve::Folded(nurbs)),
+                (None, _) => Err(unsupported()),
+            };
         }
         let breaks = source.curve.spans(source.t0, source.t1);
         let exact = |t: f64| Ok(flat(self.frame.local(source.curve.eval(t))));
@@ -399,9 +461,123 @@ impl Yield<'_> {
             false => NurbsCurve::fit(breaks, exact, deviation),
         }
         .map_err(|_| unsupported())?;
-        Ok((Curve::Nurbs(std::sync::Arc::new(fitted)), 1.0, 0.0))
+        Ok(LocalCurve::Whole(Curve::Nurbs(std::sync::Arc::new(fitted)), 1.0, 0.0))
+    }
+
+    /// The fixed curves of a B-spline whose image folds, one per arc of the image the sketch has not got yet: the
+    /// curve is cut at the folds of its image over the range of the source ([`Nurbs::image_folds`]), each part is an
+    /// arc, fitted by its arc length ([`Nurbs::image_arc`]), and an arc that another covers within the tolerance
+    /// ([`CurveSource::is_covered_by`]) is that arc again and gives nothing: the part of an arc that the start of the
+    /// curve cut off, and the second of two arcs that cover one another. The arcs that stay are the entities of the key
+    /// of the source, ranked along the curve where there are several; the folds are points keyed `Corner` by the
+    /// curve and ranked along it, the ends of a curve without points at its ends (a ring) `Start` and `End` where an
+    /// arc that stays begins or ends there. The points at the ends of a source that has them are made whether their
+    /// arc stays or not, for the edges that end there.
+    ///
+    /// # Parameters
+    /// - `local`: the curve of the source in the coordinates of the frame.
+    /// - `open`: the points at the ends of the source; none for a closed curve.
+    ///
+    /// # Errors
+    /// [`ParameterError::ProjectionUnsupported`] for a ranked source with several arcs staying, and where an arc
+    /// cannot be fitted.
+    ///
+    /// # Cost
+    /// The folds of the pieces of the range, a fit per arc, and per pair of arcs a projection of one onto the other at
+    /// [`COVER_PLACES`] places.
+    fn arcs(
+        &mut self,
+        source: &CurveSource,
+        local: &NurbsCurve,
+        open: Option<&[(DerivedKey, Vec3); 2]>,
+    ) -> Result<(), ParameterError> {
+        let unsupported = || ParameterError::ProjectionUnsupported {
+            edge: source.name.clone(),
+        };
+        let flat = |p: Vec3| p.xy().with_z(0.0);
+        let mut cuts = vec![source.t0];
+        cuts.extend(local.image_folds(source.t0, source.t1, flat, flat));
+        cuts.push(source.t1);
+        let arcs = cuts
+            .windows(2)
+            .map(|w| local.image_arc(w[0], w[1], flat, flat).map(std::sync::Arc::new))
+            .collect::<Result<Vec<std::sync::Arc<NurbsCurve>>, _>>()
+            .map_err(|_| unsupported())?;
+        // `covers[i][j]`: the arc j lies on the arc i. An arc goes where another covers it and it does not cover that
+        // one in turn (it is a part of it: the stretch of an arc cut off by the start of the curve), or where both
+        // cover one another (the halves of a curve symmetric about a fold) and the other comes first along the curve.
+        let parts: Vec<(f64, f64)> = cuts.windows(2).map(|w| (w[0], w[1])).collect();
+        let covers: Vec<Vec<bool>> = (0..arcs.len())
+            .map(|i| {
+                (0..arcs.len())
+                    .map(|j| i != j && source.is_covered_by(local, &arcs[i], parts[j]))
+                    .collect()
+            })
+            .collect();
+        let mut kept: Vec<usize> = (0..arcs.len())
+            .filter(|&j| !(0..arcs.len()).any(|i| covers[i][j] && (!covers[j][i] || i < j)))
+            .collect();
+        kept.sort_unstable();
+        if kept.len() > 1 && source.key.rank != NO_RANK {
+            return Err(unsupported());
+        }
+        let last = cuts.len() - 1;
+        let mut ids: Vec<Option<usize>> = vec![None; cuts.len()];
+        if let Some([a, b]) = open {
+            ids[0] = Some(self.point(a.0.clone(), a.1));
+            ids[last] = Some(self.point(b.0.clone(), b.1));
+        }
+        for &j in &kept {
+            for k in [j, j + 1] {
+                if ids[k].is_none() {
+                    let key = match k {
+                        0 => role(Token::Start, &source.name),
+                        _ if k == last => role(Token::End, &source.name),
+                        _ => {
+                            let rank =
+                                FIRST_NUMBER + u32::try_from(k - 1).expect("a curve has fewer folds than u32 counts");
+                            DerivedKey::ranked(Token::Corner, source.key.sources.clone(), rank)
+                        }
+                    };
+                    ids[k] = Some(self.point_at(key, flat(local.eval(cuts[k])).xy()));
+                }
+            }
+        }
+        for (n, &j) in kept.iter().enumerate() {
+            let key = match kept.len() {
+                1 => source.key.clone(),
+                _ => {
+                    let rank = FIRST_NUMBER + u32::try_from(n).expect("a curve has fewer arcs than u32 counts");
+                    DerivedKey::ranked(source.key.role, source.key.sources.clone(), rank)
+                }
+            };
+            let (t0, t1) = arcs[j].knots().range();
+            self.entity(
+                key,
+                EntityGeometry::FixedCurve(FixedCurveEntity {
+                    curve: std::sync::Arc::new(Curve::Nurbs(std::sync::Arc::clone(&arcs[j]))),
+                    t0,
+                    t1,
+                    ends: ids[j].zip(ids[j + 1]).map(|(first, second)| [first, second]),
+                    on_faces: None,
+                }),
+            );
+        }
+        Ok(())
     }
 }
+
+/// What the curve of a source becomes in the coordinates of the frame of the sketch ([`Yield::local_curve`]).
+enum LocalCurve {
+    /// The curve over its whole range with the map (scale, shift) of its parameter.
+    Whole(Curve, f64, f64),
+    /// A B-spline whose image is not provably regular, as it is in the coordinates of the frame.
+    Folded(std::sync::Arc<NurbsCurve>),
+}
+
+/// How many places of an arc [`CurveSource::is_covered_by`] compares with another: those of a measurement of a fit per
+/// span, 2 · [`FIT_SAMPLES_PER_SPAN`], spread over the arc between its ends.
+const COVER_PLACES: usize = 2 * FIT_SAMPLES_PER_SPAN;
 
 /// The key of what is projected from the object named `source`.
 fn projected(source: &Name) -> DerivedKey {
@@ -1144,6 +1320,7 @@ impl State {
                     center,
                     mid,
                     on_faces: None,
+                    faces: Vec::new(),
                 }))
             })
             .collect()
@@ -1171,6 +1348,7 @@ impl State {
             mid: role(Token::Mid, &name),
             name,
             on_faces: None,
+            faces: Vec::new(),
         }
     }
 
@@ -1183,7 +1361,7 @@ impl State {
             (Some(a), Some(b)) => Some([vertex(a), vertex(b)]),
             _ => None,
         };
-        CurveSource::named(
+        let mut source = CurveSource::named(
             name.clone(),
             e.curve().clone(),
             e.t0(),
@@ -1192,7 +1370,12 @@ impl State {
             ends,
             role(Token::Center, &name),
             role(Token::Mid, &name),
-        )
+        );
+        source.faces = e
+            .lanes()
+            .map(|lane| (lane.face().surface().clone(), lane.pcurve().clone()))
+            .collect();
+        source
     }
 
     /// An entity of a sketch laid into `target`: its curve with its points by their names, the point of a point
@@ -1394,6 +1577,7 @@ fn chain_sources(
             center,
             mid,
             on_faces,
+            faces: Vec::new(),
         }))];
     }
     let rank = |i: usize| FIRST_NUMBER + u32::try_from(i).expect("a curve has fewer pieces than u32 counts");
@@ -1423,6 +1607,7 @@ fn chain_sources(
                 tol: LINEAR_RESOLUTION,
                 ends: Some([(start, starts[i]), (end, finishes[i])]),
                 on_faces,
+                faces: Vec::new(),
             }))
         })
         .collect()
@@ -1639,6 +1824,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{Cylinder, KnotVector, Line, Line2};
+    use pm_numerics::binomial;
 
     use super::*;
 
@@ -1705,5 +1891,95 @@ mod tests {
             source(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), true).image(&ground),
             Some(Flattened::Segment(..))
         ));
+    }
+
+    /// The Bézier curve of degree 5 over [−1, 1] of the polynomial (x(t), y(t), t) with `x` and `y` given by their
+    /// coefficients in u = (t + 1) / 2 on [0, 1]: its image on the plane z = 0 is (x, y), and the curve itself is
+    /// regular, its z running from −1 to 1.
+    fn bezier_over_z(x: [f64; 6], y: [f64; 6]) -> Curve {
+        let z = [-1.0, 2.0, 0.0, 0.0, 0.0, 0.0];
+        // The Bernstein coefficient i of degree 5: the sum over j ≤ i of C(i, j) / C(5, j) times the power
+        // coefficient j.
+        let bernstein = |a: &[f64; 6], i: usize| (0..=i).map(|j| binomial(i, j) / binomial(5, j) * a[j]).sum::<f64>();
+        let points = (0..6)
+            .map(|i| Vec3::new(bernstein(&x, i), bernstein(&y, i), bernstein(&z, i)))
+            .collect();
+        let knots = Arc::new(KnotVector::new(5, [[-1.0; 6], [1.0; 6]].concat(), false).expect("valid knots"));
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(knots, points, Vec::new()).expect("a regular curve"),
+        ))
+    }
+
+    /// What `curve` over [−1, 1] yields on the plane z = 0 as a source with the points at its ends keyed by vertices.
+    fn yield_of(curve: Curve) -> Derived {
+        let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let name = Name::numbered(None, Token::SideEdge, 1);
+        let end = |n: u32| projected(&Name::numbered(None, Token::SideEdge, n));
+        let ends = [(end(2), curve.eval(-1.0)), (end(3), curve.eval(1.0))];
+        let mut source = CurveSource::named(
+            name.clone(),
+            curve,
+            -1.0,
+            1.0,
+            LINEAR_RESOLUTION,
+            None,
+            role(Token::Center, &name),
+            role(Token::Mid, &name),
+        );
+        source.ends = Some(ends);
+        let mut yielded = Yield {
+            frame: &ground,
+            derived: Derived::in_space(SketchSpace::Planar),
+        };
+        yielded.curve(source).expect("the image has arcs");
+        yielded.derived
+    }
+
+    #[test]
+    fn the_arcs_of_an_image_that_cover_one_another_are_one_fixed_curve() {
+        // (t², t⁴ / 10): out along the parabola y = x² / 10 to (1, 0.1) and back along it.
+        let derived = yield_of(bezier_over_z(
+            [1.0, -4.0, 4.0, 0.0, 0.0, 0.0],
+            [0.1, -0.8, 2.4, -3.2, 1.6, 0.0],
+        ));
+        let [entity] = &derived.entities[..] else {
+            panic!("one arc: {:?}", derived.entities)
+        };
+        assert_eq!(entity.key.rank, NO_RANK);
+        let EntityGeometry::FixedCurve(arc) = &entity.geometry else {
+            panic!("a fixed curve");
+        };
+        let [start, end] = arc.ends.expect("its points");
+        // From the vertex at the start, (1, 0.1), to the fold, the origin.
+        assert!(derived.points[start].position.dist(Vec3::new(1.0, 0.1, 0.0)) < 1e-9);
+        assert!(derived.points[end].position.dist(Vec3::ZERO) < 1e-4);
+        assert_eq!(derived.points.len(), 3, "the two vertices and the fold");
+    }
+
+    #[test]
+    fn the_arcs_of_an_image_that_cover_nothing_of_one_another_stay_both() {
+        // (t², t³): a cusp at the origin, the arcs y = ∓x^1.5 leaving it to the two vertices.
+        let derived = yield_of(bezier_over_z(
+            [1.0, -4.0, 4.0, 0.0, 0.0, 0.0],
+            [-1.0, 6.0, -12.0, 8.0, 0.0, 0.0],
+        ));
+        let ranks: Vec<u32> = derived.entities.iter().map(|e| e.key.rank).collect();
+        assert_eq!(
+            ranks,
+            [FIRST_NUMBER, FIRST_NUMBER + 1],
+            "two arcs ranked along the curve"
+        );
+        let ends: Vec<[Vec3; 2]> = derived
+            .entities
+            .iter()
+            .map(|e| match &e.geometry {
+                EntityGeometry::FixedCurve(f) => f.ends.expect("its points").map(|p| derived.points[p].position),
+                other => panic!("a fixed curve, got {other:?}"),
+            })
+            .collect();
+        // The first arc from the vertex at t = −1, (1, −1), to the cusp, the second from the cusp to (1, 1).
+        assert!(ends[0][0].dist(Vec3::new(1.0, -1.0, 0.0)) < 1e-9 && ends[0][1].dist(Vec3::ZERO) < 1e-4);
+        assert!(ends[1][0].dist(Vec3::ZERO) < 1e-4 && ends[1][1].dist(Vec3::new(1.0, 1.0, 0.0)) < 1e-9);
+        assert_eq!(ends[0][1], ends[1][0], "the arcs meet at one point");
     }
 }

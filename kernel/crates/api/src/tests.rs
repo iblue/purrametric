@@ -10689,3 +10689,45 @@ fn a_spline_end_held_on_a_converted_edge_seen_edge_on_follows_the_pointer_along_
     }
     sketch(ui.send(RequestBody::EndDrag));
 }
+
+#[test]
+fn a_face_whose_edges_run_out_and_back_converts_into_the_arcs_they_cover() {
+    // Sketch 14 of the part converts the Face of a tube whose edges seen along z run out and back: two of them along a
+    // line, the one between two tubes that meet at a shallow angle along an arc.
+    let content = include_str!(
+        "../../../parts/bugs/a-face-whose-edges-run-out-and-back-converts-into-the-arcs-they-cover.part.json"
+    );
+    let mut ui = Ui::new();
+    let (opened, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let feature = opened.features.last().expect("Sketch 14").name;
+    let (view, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let position = |name: NameId| view.points.iter().find(|p| p.name == name).expect("a point").position;
+    let mut lines = 0;
+    let mut arcs = Vec::new();
+    for e in view.entities.iter().filter(|e| e.derivation.is_some()) {
+        match &e.geometry {
+            EntitySpec::Line { .. } => lines += 1,
+            EntitySpec::FixedCurve {
+                ends: Some([start, end]),
+            } => arcs.push((position(*start), position(*end))),
+            other => panic!("not an entity of this image: {other:?}"),
+        }
+    }
+    assert_eq!(lines, 2, "the edge along a line and the circle at the end of the tube");
+    // The edge between the tubes: once, from the vertex where the tubes part to the fold, where it turns back.
+    let [(vertex, fold)] = arcs[..] else {
+        panic!("the edge between the tubes is one arc: {arcs:?}")
+    };
+    assert!(
+        (vertex[0] + 16.238_146).abs() < 1e-4 && (vertex[1] - 45.270_941).abs() < 1e-4,
+        "{vertex:?}"
+    );
+    assert!(
+        (fold[0] + 33.903_693).abs() < 1e-3 && (fold[1] - 37.692_939).abs() < 1e-3,
+        "{fold:?}"
+    );
+}

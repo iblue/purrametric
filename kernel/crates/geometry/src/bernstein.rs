@@ -15,8 +15,8 @@ use std::f64::consts::FRAC_PI_2;
 use pm_numerics::{
     ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Box3, Comparison, InnerProductSpace, LowerBound, OrientedBox, Range,
     UpperBound, Vec2, Vec3, VectorSpace, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope,
-    binomial, compare_exact, compare_with_tolerance, cos, larger_exact, largest_exact, same_parameter, smaller_exact,
-    smallest_exact, sqrt,
+    binomial, compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact, largest_exact, same_parameter,
+    smaller_exact, smallest_exact, sqrt,
 };
 
 use crate::approximation::HigherDerivativeBounds;
@@ -51,18 +51,20 @@ pub const PATCH_CAPACITY: usize = {
 /// does not replace it.
 pub const COSINE_ROUNDING: f64 = 16.0;
 
-/// The cone of directions around coefficients: the axis is the normalized sum of the normalized coefficients in their
-/// order, the half angle the largest angle between the axis and a coefficient, grown by the angular resolution;
-/// coefficients of length 0 fall away. Empty if all are 0 or the half angle reaches π/2 within the angular resolution:
-/// then the sum of the coefficients with non-negative weights may vanish, and nothing can be said.
+/// The cone of directions around coefficients that are exact: [`coefficient_cone_within`] without noise.
+#[cfg(test)]
 pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item = P> + Clone) -> Option<(P, f64)> {
     coefficient_cone_within(coefficients, 0.0)
 }
 
-/// [`coefficient_cone`] of coefficients that are known only within `noise`, their rounding: a sum of them with
-/// non-negative weights summing to 1 moves by at most `noise`, and its length is at least cos(half) times the shortest
-/// coefficient, so its direction turns by at most noise / (cos(half) · shortest) to first order, which grows the half
-/// angle. Empty as well if the half angle so grown reaches π/2.
+/// The cone of directions around coefficients that are known only within `noise`, their rounding: the axis is the
+/// normalized sum of the normalized coefficients in their order, the half angle the largest angle between the axis and
+/// a coefficient, grown by the angular resolution; coefficients of length 0 fall away. Empty if all are 0 or the half
+/// angle reaches π/2 within the angular resolution: then the sum of the coefficients with non-negative weights may
+/// vanish, and nothing can be said. A sum of the coefficients with non-negative weights summing to 1 moves by at most
+/// `noise`, and its length is at least cos(half) times the shortest coefficient, so its direction turns by at most
+/// noise / (cos(half) · shortest) to first order, which grows the half angle. Empty as well if the half angle so grown
+/// reaches π/2.
 ///
 /// The half angle is the largest angle among the coefficients whose cosine to the axis lies within
 /// [`COSINE_ROUNDING`] of the least cosine. The noise is a bound of its own beside the angular resolution: a sum of
@@ -162,7 +164,7 @@ pub fn coefficient_cone_within<P: InnerProductSpace>(
     (!opens(half)).then_some((axis, half))
 }
 
-/// [`coefficient_cone`] as a cone of directions in space: no statement where it is empty.
+/// [`coefficient_cone_within`] as a cone of directions in space: no statement where it is empty.
 pub fn cone_of(coefficients: impl Iterator<Item = Vec3> + Clone) -> NormalCone {
     cone_within(coefficients, 0.0)
 }
@@ -885,8 +887,11 @@ impl<P: InnerProductSpace> Segment<P> {
         self.unproven_below(0)
     }
 
-    /// [`Segment::unproven_regularity`] of a piece `depth` halvings deep.
-    fn unproven_below(&self, depth: usize) -> Option<f64> {
+    /// Whether the piece as it is, without halving, is proven regular: the coefficients of the numerator of its
+    /// derivative are all non-zero and lie in a cone below π/2, known only within `noise`, their rounding
+    /// ([`Segment::coefficient_noise`], or 0 where they count as exact): a coefficient as short as the noise has no
+    /// direction, as one of length 0 has none.
+    fn regular_as_it_is(&self, noise: f64) -> bool {
         let (coefficients, n) = self.derivative_coefficients();
         let all_present = coefficients[..n].iter().all(|c| {
             compare_exact(
@@ -895,7 +900,40 @@ impl<P: InnerProductSpace> Segment<P> {
                 "a squared length as computed: only a coefficient of length 0 is missing",
             ) == Ordering::Greater
         });
-        if all_present && coefficient_cone(coefficients[..n].iter().copied()).is_some() {
+        all_present && coefficient_cone_within(coefficients[..n].iter().copied(), noise).is_some()
+    }
+
+    /// A bound of the rounding of a coefficient of the numerator of the derivative of a piece that was halved
+    /// [`crate::REGULARITY_MAX_DEPTH`] times, in the unit of the coefficients. A halving is a cut ([`CUT_ROUNDINGS`]):
+    /// it errs a control point by at most 2 (n − 1) · `CUT_ROUNDINGS` · ε / 2 times the largest magnitude of a control
+    /// point on the way, which the convex combinations keep within that of the piece; a coefficient is the difference
+    /// of two such points, in a rational piece of products of them with weights, so the scale is the largest control
+    /// point (homogeneous) times the largest weight.
+    ///
+    /// # Cost
+    /// O(degree), no allocation.
+    fn coefficient_noise(&self) -> f64 {
+        let n = self.degree + 1;
+        let points = largest_exact(
+            self.points[..n].iter().map(|p| sqrt(p.dot(*p))),
+            0.0,
+            "magnitudes of the control points of a piece, the largest of which scales its rounding",
+        );
+        let weights = match self.rational {
+            true => largest_exact(
+                self.weights[..n].iter().copied(),
+                0.0,
+                "weights of a piece, the largest of which scales its rounding",
+            ),
+            false => 1.0,
+        };
+        let per_halving = (self.degree.saturating_sub(1)) as f64 * CUT_ROUNDINGS * f64::EPSILON;
+        2.0 * crate::nurbs::REGULARITY_MAX_DEPTH as f64 * per_halving * points * weights
+    }
+
+    /// [`Segment::unproven_regularity`] of a piece `depth` halvings deep, its coefficients exact.
+    fn unproven_below(&self, depth: usize) -> Option<f64> {
+        if self.regular_as_it_is(0.0) {
             return None;
         }
         let middle = (self.t0 + self.t1) / 2.0;
@@ -905,6 +943,60 @@ impl<P: InnerProductSpace> Segment<P> {
         self.subdivided(self.t0, middle)
             .unproven_below(depth + 1)
             .or_else(|| self.subdivided(middle, self.t1).unproven_below(depth + 1))
+    }
+
+    /// Every part of the piece whose regularity stays unproven ([`Segment::unproven_regularity`] finds the first),
+    /// each the run of the parts [`crate::REGULARITY_MAX_DEPTH`] halvings deep that touch one another, as (start,
+    /// end) in the parameter of the piece, ascending: the places where the derivative vanishes or turns by about π
+    /// within a part of the width of the last halving, e.g. the turn of a curve that runs out and back. The
+    /// coefficients are taken as they are known, within their rounding ([`Segment::coefficient_noise`]): a derivative
+    /// that vanishes at a place the halving meets exactly is found, where a rounded zero would count as a direction.
+    ///
+    /// # Cost
+    /// As [`Segment::unproven_regularity`], every branch that stays unproven instead of the first.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A quadratic that runs out and back turns at its middle, within one part of the last halving.
+    /// let back = Segment::polynomial(0.0, 2.0, &[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 0.0)]);
+    /// let [(from, to)] = back.unproven_parts()[..] else { panic!("one turn") };
+    /// assert!(from <= 1.0 && 1.0 <= to && to - from < 1e-2);
+    /// ```
+    pub fn unproven_parts(&self) -> Vec<(f64, f64)> {
+        let mut parts: Vec<(f64, f64)> = Vec::new();
+        self.collect_unproven(0, self.coefficient_noise(), &mut parts);
+        parts
+    }
+
+    /// Adds the unproven parts of a piece `depth` halvings deep to `parts`, a part that starts where the last one
+    /// ends joined to it; the coefficients are known within `noise`.
+    fn collect_unproven(&self, depth: usize, noise: f64, parts: &mut Vec<(f64, f64)>) {
+        if self.regular_as_it_is(noise) {
+            return;
+        }
+        if depth == crate::nurbs::REGULARITY_MAX_DEPTH {
+            match parts.last_mut() {
+                Some(last)
+                    if equal_exact(
+                        &last.1,
+                        &self.t0,
+                        "the end of a part and the start of the next, both the middle of one halving",
+                    ) =>
+                {
+                    last.1 = self.t1;
+                }
+                _ => parts.push((self.t0, self.t1)),
+            }
+            return;
+        }
+        let middle = (self.t0 + self.t1) / 2.0;
+        self.subdivided(self.t0, middle)
+            .collect_unproven(depth + 1, noise, parts);
+        self.subdivided(middle, self.t1)
+            .collect_unproven(depth + 1, noise, parts);
     }
 }
 
@@ -1956,8 +2048,8 @@ impl NormalBuffer {
         self.coefficients.iter().copied()
     }
 
-    /// The cone around all coefficients (see [`coefficient_cone`]); no statement where they do not lie within π/2 of
-    /// the axis.
+    /// The cone around all coefficients (see [`coefficient_cone_within`]); no statement where they do not lie within
+    /// π/2 of the axis.
     pub fn cone(&self) -> NormalCone {
         cone_of(self.coefficients())
     }

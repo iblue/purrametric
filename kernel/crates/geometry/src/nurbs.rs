@@ -31,10 +31,10 @@ use std::sync::Arc;
 use pm_cache::{Cache, KeyedCache};
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range, SolveError,
-    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    equal_exact, is_sliver, larger_exact, largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
-    total_order_key,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, FIT_ACCURACY, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range,
+    Roots, SolveError, TENTH, Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters,
+    compare_with_tolerance, equal_exact, is_sliver, larger_exact, largest_exact, parameter_resolution_at,
+    same_parameter, smaller_exact, sqrt, total_order_key,
 };
 
 use crate::bernstein::{Coordinates, SEGMENT_CAPACITY, Segment, cone_of, derivative_coefficient_ranges, length_of};
@@ -1184,9 +1184,10 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// The image of the curve under an affine map that need not be invertible, e.g. an oblique projection onto a plane:
     /// points by `point`, the winding by the linear part `vector`. Rational B-splines are invariant under affine maps,
     /// but the image of a regular curve is regular only where the map does not take its tangent to zero, so the image
-    /// is checked as a new curve is ([`Nurbs::wound`]) and its extensions come from its own derivatives at its ends
-    /// (the reach of the extensions of the curve is not that of its image). A bounded end stays bounded, for the same
-    /// reason.
+    /// is checked as a new curve is ([`Nurbs::wound`]) and for a fold with the rounding of the coefficients of its
+    /// derivative taken into account ([`Segment::unproven_parts`]), and its extensions come from its own derivatives
+    /// at its ends (the reach of the extensions of the curve is not that of its image). A bounded end stays bounded,
+    /// for the same reason.
     ///
     /// # Parameters
     /// - `point`: the map of a point.
@@ -1212,6 +1213,16 @@ impl<P: InnerProductSpace> Nurbs<P> {
             vector(self.winding),
         )
         .ok()?;
+        // The proof of a new curve takes the coefficients of the derivative as they are, so that a derivative that
+        // vanishes where a halving meets it exactly may pass it as a rounded direction: an image that folds is refused
+        // with the rounding of the coefficients taken into account as well.
+        let folds = image
+            .knots
+            .intervals()
+            .any(|(span, _, _)| !image.extracted(span).unproven_parts().is_empty());
+        if folds {
+            return None;
+        }
         let ends = std::array::from_fn(|end| match self.ends[end] {
             Some(CurveEnd::Bounded(limit)) => Some(CurveEnd::Bounded(limit)),
             Some(CurveEnd::Continued(_)) | None => image.ends[end],
@@ -1279,6 +1290,47 @@ impl<P: InnerProductSpace> Nurbs<P> {
         let largest = largest_along(&pieces, d, tol);
         let smallest = -largest_along(&pieces, d * -1.0, tol);
         Some((smallest, largest))
+    }
+
+    /// The folds of the image of the curve over [t0, t1] under an affine map that need not be invertible, e.g. an
+    /// oblique projection onto a plane: the parameters inside the range where the regularity of the image stays
+    /// unproven ([`Segment::unproven_parts`]), where its derivative vanishes or turns by about π within a part of the
+    /// width of the last halving. The image runs out along an arc and back there, as the image of a curve whose
+    /// tangent lies along the direction of the projection does. A fold is the middle of the parts that touch.
+    ///
+    /// # Parameters
+    /// - `point`: the map of a point.
+    /// - `vector`: its linear part, the map of a vector.
+    ///
+    /// # Returns
+    /// The folds ascending; none where the image is regular over the range. A fold whose unproven part reaches an end
+    /// of the range is one of the end, not inside: the arc up to it has no fold to cut at.
+    ///
+    /// # Preconditions
+    /// `point` is `vector` plus a constant; t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// As [`Nurbs::wound`] for the regularity of the pieces of the range, and the unproven branches halved down to
+    /// [`REGULARITY_MAX_DEPTH`] halvings.
+    pub fn image_folds(&self, t0: f64, t1: f64, point: impl Fn(P) -> P, vector: impl Fn(P) -> P) -> Vec<f64> {
+        let image = self.moved(point, vector);
+        let mut parts: Vec<(f64, f64)> = Vec::new();
+        image.moved_pieces(t0, t1, |segment, (a, b), _, shift| {
+            for (from, to) in segment.subdivided(a, b).unproven_parts() {
+                let (from, to) = (from + shift, to + shift);
+                match parts.last_mut() {
+                    Some(last) if same_parameter(last.1, from) => last.1 = to,
+                    _ => parts.push((from, to)),
+                }
+            }
+        });
+        parts
+            .into_iter()
+            .filter(|&(from, to)| {
+                compare_parameters(from, t0) == Comparison::Greater && compare_parameters(to, t1) == Comparison::Less
+            })
+            .map(|(from, to)| from + (to - from) / 2.0)
+            .collect()
     }
 
     /// The same curve carried into another space by an affine map that keeps lengths: points by `point`, the winding
@@ -2337,6 +2389,104 @@ impl PCurveEval for NurbsCurve2 {
 
     fn held_range(&self) -> Range {
         Nurbs::held_range(self)
+    }
+}
+
+/// How far the arc length of a point of an arc of an image may be off, in mm: a tenth of [`FIT_ACCURACY`], so that the
+/// position of the point stays within the accuracy of the fit it is measured by.
+const ARC_LENGTH_ACCURACY: f64 = FIT_ACCURACY / TENTH;
+
+impl Nurbs<Vec3> {
+    /// The image of the curve over [a, b] under an affine map that need not be invertible, as a regular curve of its
+    /// own: its parameter is the arc length of the image from `a`, so that a stretch where the image stands still (a
+    /// fold at an end of [a, b], where the derivative of the curve vanishes) has no say. A cubic B-spline fitted to the
+    /// image within [`FIT_ACCURACY`], with the parameter 0 at the image of `a` and the length of the arc at the image
+    /// of `b`.
+    ///
+    /// # Parameters
+    /// - `a`, `b`: the ends of the part of the curve, a < b, inside its range of knots or its extension.
+    /// - `point`: the map of a point.
+    /// - `vector`: its linear part, the map of a vector.
+    ///
+    /// # Returns
+    /// The fitted curve.
+    ///
+    /// # Preconditions
+    /// `point` is `vector` plus a constant; a < b, both finite; the image of [a, b] has no fold inside (see
+    /// [`Nurbs::image_folds`]): its arc length is monotone in the parameter, so that the arc length determines the
+    /// parameter.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] for an image no longer than the parameter resolution, or if a quadrature or a fit
+    /// does not converge ([`Nurbs::fit`]).
+    ///
+    /// # Cost
+    /// The arc length per span of [a, b] by quadrature, and per place the fit asks for (about 2 ·
+    /// [`FIT_SAMPLES_PER_SPAN`] per span and round) a root of the arc length within one span.
+    pub fn image_arc(
+        &self,
+        a: f64,
+        b: f64,
+        point: impl Fn(Vec3) -> Vec3,
+        vector: impl Fn(Vec3) -> Vec3,
+    ) -> Result<NurbsCurve, SolveError> {
+        let image = self.moved(point, vector);
+        let spans = CurveEval::spans(&image, a, b);
+        let lengths = spans
+            .windows(2)
+            .map(|w| CurveEval::length(&image, w[0], w[1]))
+            .collect::<Result<Vec<f64>, _>>()?;
+        let mut at = vec![0.0];
+        for length in &lengths {
+            at.push(at[at.len() - 1] + length);
+        }
+        let length = at[at.len() - 1];
+        let mut breaks: Vec<f64> = vec![0.0];
+        for &s in &at[1..] {
+            if !same_parameter(breaks[breaks.len() - 1], s) {
+                breaks.push(s);
+            }
+        }
+        if breaks.len() < 2 {
+            return Err(SolveError::NotConverged);
+        }
+        let exact = |s: f64| -> Result<Vec3, SolveError> {
+            let s = smaller_exact(
+                larger_exact(s, 0.0, "an arc length and its start, below which only rounding puts it"),
+                length,
+                "an arc length and the length of the arc, above which only rounding puts it",
+            );
+            let span = at
+                .partition_point(|&x| {
+                    compare_exact(x, s, "arc lengths of the ends of the spans against one place, in order")
+                        == Ordering::Less
+                })
+                .clamp(1, spans.len() - 1)
+                - 1;
+            let (lo, hi) = (spans[span], spans[span + 1]);
+            let along = s - at[span];
+            // Within the accuracy of an end of the span the place is that end; between them the length from the start
+            // of the span has a root, which its sign change at the ends brackets.
+            let t = match (
+                compare_with_tolerance(along, 0.0, ARC_LENGTH_ACCURACY),
+                compare_with_tolerance(along, lengths[span], ARC_LENGTH_ACCURACY),
+            ) {
+                (Comparison::Less | Comparison::Within, _) => lo,
+                (Comparison::Greater, Comparison::Greater | Comparison::Within) => hi,
+                (Comparison::Greater, Comparison::Less) => Roots::find_in(
+                    |t| {
+                        let ahead = CurveEval::length(&image, lo, t).unwrap_or(f64::NAN);
+                        (ahead - along, CurveEval::derivative(&image, t).length())
+                    },
+                    lo,
+                    hi,
+                    ARC_LENGTH_ACCURACY,
+                )?,
+            };
+            Ok(image.eval(t))
+        };
+        let (curve, _) = Nurbs::fit(breaks, exact, |_, fitted: Vec3, exact: Vec3| fitted.dist(exact))?;
+        Ok(curve)
     }
 }
 
@@ -3527,6 +3677,93 @@ mod tests {
         );
         // A wound curve over more than one period: the periods shifted by the winding.
         assert!(arc.extent_along_tightly(0.0, f64::INFINITY, diagonal, tol).is_none());
+    }
+
+    /// The map of the projection along z onto the plane z = 0, as the point and as the vector.
+    fn flat(p: Vec3) -> Vec3 {
+        Vec3::new(p.x, p.y, 0.0)
+    }
+
+    /// The Bézier curve of degree 5 over [−1, 1] of the polynomial (t², t⁴ / 10, t): seen along z it runs out along
+    /// the parabola y = x² / 10 from the origin to (1, 0.1) and back, and stands still at t = 0, where the curve
+    /// itself is regular.
+    fn parabola_that_turns() -> NurbsCurve {
+        // The coefficients in u = (t + 1) / 2 on [0, 1]: x = (2u − 1)², y = (2u − 1)⁴ / 10, z = 2u − 1.
+        let power: [[f64; 6]; 3] = [
+            [1.0, -4.0, 4.0, 0.0, 0.0, 0.0],
+            [0.1, -0.8, 2.4, -3.2, 1.6, 0.0],
+            [-1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+        ];
+        // The Bernstein coefficient i of degree 5: the sum over j ≤ i of C(i, j) / C(5, j) times the power
+        // coefficient j.
+        let bernstein = |a: &[f64; 6], i: usize| (0..=i).map(|j| binomial(i, j) / binomial(5, j) * a[j]).sum::<f64>();
+        let points = (0..6)
+            .map(|i| {
+                Vec3::new(
+                    bernstein(&power[0], i),
+                    bernstein(&power[1], i),
+                    bernstein(&power[2], i),
+                )
+            })
+            .collect();
+        let knots = Arc::new(KnotVector::new(5, [[-1.0; 6], [1.0; 6]].concat(), false).expect("valid knots"));
+        NurbsCurve::new(knots, points, Vec::new()).expect("a regular curve")
+    }
+
+    #[test]
+    fn the_folds_of_an_image_are_where_it_turns_back_whatever_the_knots() {
+        // At t = 1/2 of a quadratic, inside its one span.
+        let folds = upright().image_folds(0.0, 1.0, flat, flat);
+        assert_eq!(folds.len(), 1, "{folds:?}");
+        assert!((folds[0] - 0.5).abs() < 1e-3, "{folds:?}");
+        // At the knot t = 1 of a cubic whose points are symmetric about it: the parts on both sides join into one fold.
+        let knots = Arc::new(
+            KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).expect("valid knots"),
+        );
+        let points = [(0.0, 0.0), (1.0, 1.0), (1.5, 2.0), (1.0, 3.0), (0.0, 4.0)].map(|(x, z)| Vec3::new(x, 0.0, z));
+        let at_a_knot = NurbsCurve::new(knots, points.to_vec(), Vec::new()).expect("a regular curve");
+        let folds = at_a_knot.image_folds(0.0, 2.0, flat, flat);
+        assert_eq!(folds.len(), 1, "{folds:?}");
+        assert!((folds[0] - 1.0).abs() < 1e-3, "{folds:?}");
+        // A part of the range that does not hold it, and one that ends at it, have none.
+        assert!(upright().image_folds(0.0, 0.25, flat, flat).is_empty());
+        assert!(upright().image_folds(0.5, 1.0, flat, flat).is_empty());
+        // A curve whose image is regular, also where it is curved, has none.
+        assert!(curve().image_folds(0.0, 4.0, flat, flat).is_empty());
+        assert!(closed().image_folds(0.0, 5.0, flat, flat).is_empty());
+        // The same on the pieces of a rational curve, projected along a direction that leaves its plane.
+        assert!(quarter().image_folds(0.0, 1.0, flat, flat).is_empty());
+    }
+
+    #[test]
+    fn an_arc_of_an_image_is_fitted_by_its_arc_length_up_to_the_fold() {
+        let curve = parabola_that_turns();
+        let folds = curve.image_folds(-1.0, 1.0, flat, flat);
+        assert_eq!(folds.len(), 1, "{folds:?}");
+        assert!(folds[0].abs() < 1e-3, "{folds:?}");
+        // The half from the turn on, y = x² / 10 from the origin to (1, 0.1): its length is the integral of
+        // √(4 t² + 0.16 t⁶) over [0, 1], 1.0 + 0.0050… by the series of the root.
+        let arc = curve.image_arc(0.0, 1.0, flat, flat).expect("a fit");
+        let (start, end) = (arc.knots().range().0, arc.knots().range().1);
+        assert_eq!(start, 0.0);
+        assert!(arc.eval(start).dist(Vec3::ZERO) < 2.0 * FIT_ACCURACY);
+        assert!(arc.eval(end).dist(Vec3::new(1.0, 0.1, 0.0)) < 2.0 * FIT_ACCURACY);
+        for k in 0..=20 {
+            let p = arc.eval(start + (end - start) * f64::from(k) / 20.0);
+            assert!((p.y - 0.1 * p.x * p.x).abs() < 2.0 * FIT_ACCURACY, "{p:?}");
+            assert!(p.z.abs() < 2.0 * FIT_ACCURACY);
+        }
+        // The parameter is the arc length: the speed is one, within the accuracy of a fit.
+        for k in 1..20 {
+            let speed = CurveEval::derivative(&arc, start + (end - start) * f64::from(k) / 20.0).length();
+            assert!((speed - 1.0).abs() < 1e-3, "{speed}");
+        }
+        // The length of the arc against the quadrature of the speed of the image, the general case.
+        let image = curve.moved(flat, flat);
+        let exact = CurveEval::length(&image, 0.0, 1.0).expect("converges");
+        assert!((end - exact).abs() < 1e-6, "{end} against {exact}");
+        // A part that is no longer than the parameter resolution is no arc.
+        assert!(curve.image_arc(0.5, 0.5 + 1e-15, flat, flat).is_err());
     }
 
     /// How far beyond an end of the knots the tests of the held range evaluate a curve: far beyond the parameter
