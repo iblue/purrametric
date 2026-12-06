@@ -79,7 +79,7 @@ pub use blend_build::{
 };
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
 pub use curve_curve::PreparedPCurve;
-pub use curve_distance::CurveFoot;
+pub use curve_distance::{CurveFoot, PreparedCurve};
 pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
 pub use flattening::{

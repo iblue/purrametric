@@ -3,7 +3,7 @@
 //! The general way samples [`DISTANCE_SAMPLES`] start values per span and refines from each; the closed forms of line
 //! and circle are optimizations that give the same result within the tolerance and are tested against it, and so is
 //! the projection continued from the foot of a nearby point, Newton from there in place of the start values of the
-//! span of its foot ([`Onto::project_near`]).
+//! span of its foot ([`PreparedCurve::project_near`]).
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
@@ -20,7 +20,7 @@ use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
 
 /// The projection of a point onto a curve over [t0, t1]: (t, distance).
 pub(crate) fn project(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
-    Onto::new(curve, t0, t1).project(point)
+    PreparedCurve::new(curve, t0, t1).project(point)
 }
 
 /// The spans of a curve over a range, each with the box of the curve over it, and the union of these boxes: where the
@@ -34,16 +34,16 @@ pub(crate) fn project(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64
 /// of the boxes. Established by [`SpanBoxes::new`].
 ///
 /// # Cost
-/// Per span a box and its bound: 56 bytes; two allocations.
+/// The curve (cheap to clone) and per span a box and its bound: 56 bytes; two allocations.
 #[derive(Clone, Debug)]
-pub(crate) struct SpanBoxes<'c> {
-    curve: &'c Curve,
+pub(crate) struct SpanBoxes {
+    curve: Curve,
     bounds: Vec<f64>,
     boxes: Vec<Box3>,
     whole: Box3,
 }
 
-impl<'c> SpanBoxes<'c> {
+impl SpanBoxes {
     /// The spans of `curve` over [t0, t1] with their boxes.
     ///
     /// # Preconditions
@@ -52,7 +52,7 @@ impl<'c> SpanBoxes<'c> {
     ///
     /// # Cost
     /// The spans and their boxes ([`CurveEval::span_boxes`], kept by a curve that keeps them), two allocations.
-    pub(crate) fn new(curve: &'c Curve, t0: f64, t1: f64) -> SpanBoxes<'c> {
+    pub(crate) fn new(curve: &Curve, t0: f64, t1: f64) -> SpanBoxes {
         assert!(
             is_finite_range(t0, t1),
             "the boxes of the spans of a curve need a finite range t0 <= t1, got [{t0}, {t1}]"
@@ -70,7 +70,7 @@ impl<'c> SpanBoxes<'c> {
         );
         let whole = boxes.iter().fold(Box3::empty(), |w, b| w.union(b));
         SpanBoxes {
-            curve,
+            curve: curve.clone(),
             bounds,
             boxes,
             whole,
@@ -78,8 +78,8 @@ impl<'c> SpanBoxes<'c> {
     }
 
     /// The curve.
-    pub(crate) fn curve(&self) -> &'c Curve {
-        self.curve
+    pub(crate) fn curve(&self) -> &Curve {
+        &self.curve
     }
 
     /// The range (t0, t1): the first and the last bound.
@@ -104,34 +104,51 @@ impl<'c> SpanBoxes<'c> {
     }
 }
 
-/// A curve over [t0, t1] prepared for projections onto it: the bounds of its spans and their boxes, each computed when
-/// first needed and then kept, so that many projections onto the same curve (the separations of the general ways) do
-/// not compute them again, and a projection that needs no box (in closed form, or continued from a foot where no span
-/// lies beside it, [`Onto::project_near`]) computes none.
+/// A curve over a range prepared for many projections onto it (the curve of an edge that many points are projected
+/// onto, the curve the separations of the general ways measure from): the bounds of its spans and their boxes, each
+/// computed when first needed and then kept, so that many projections onto it do not compute them again, and a
+/// projection that needs no box (in closed form, or continued from a foot where no span lies beside it,
+/// [`PreparedCurve::project_near`]) computes none.
 ///
 /// Invariant: `bounds`, once built, holds the bounds of the spans over [t0, t1] ([`CurveEval::spans`]), and `spans`
-/// these spans with their boxes. Established by [`Onto::bounds`] and [`Onto::span_boxes`].
+/// these spans with their boxes. Established by [`PreparedCurve::bounds`] and [`PreparedCurve::span_boxes`].
 ///
 /// # Cost
-/// Nothing until a projection asks; then the bounds, the [`SpanBoxes`], or both.
-pub(crate) struct Onto<'c> {
-    curve: &'c Curve,
+/// The curve (cheap to clone) and nothing until a projection asks; then the bounds, the boxes of the spans (56 bytes
+/// per span, a further clone of the curve), or both.
+///
+/// # Examples
+/// ```
+/// use pm_geometric_algorithms::{GeometricAlgorithmsCurve, PreparedCurve};
+/// use pm_geometry::{Curve, Ellipse, Frame};
+/// use pm_numerics::Vec3;
+///
+/// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+/// let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0));
+/// let prepared = PreparedCurve::new(&ellipse, 0.0, std::f64::consts::TAU);
+/// for point in [Vec3::new(0.0, 4.0, 0.0), Vec3::new(5.0, 0.5, 1.0)] {
+///     assert_eq!(prepared.project(point), ellipse.project(point, 0.0, std::f64::consts::TAU));
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct PreparedCurve {
+    curve: Curve,
     t0: f64,
     t1: f64,
     bounds: Cache<Vec<f64>>,
-    spans: Cache<SpanBoxes<'c>>,
+    spans: Cache<Box<SpanBoxes>>,
 }
 
-impl<'c> Onto<'c> {
+impl PreparedCurve {
     /// `curve` over [t0, t1], prepared.
     ///
     /// # Preconditions
     /// t0 <= t1; the range is finite for a curve without a closed form, and lies in its domain
-    /// ([`SpanBoxes::new`], checked when the boxes are computed).
+    /// ([`CurveEval::domain`]), which is checked when the boxes of the spans are computed.
     ///
     /// # Cost
-    /// O(1).
-    pub(crate) fn new(curve: &'c Curve, t0: f64, t1: f64) -> Onto<'c> {
+    /// O(1), the curve cloned.
+    pub fn new(curve: &Curve, t0: f64, t1: f64) -> PreparedCurve {
         assert!(
             compare_exact(t0, t1, "the ends of a range as given, a precondition") != Ordering::Greater,
             "a projection needs t0 <= t1, got [{t0}, {t1}]"
@@ -143,8 +160,8 @@ impl<'c> Onto<'c> {
                 "the general projection needs a finite range t0 <= t1, got [{t0}, {t1}]"
             ),
         }
-        Onto {
-            curve,
+        PreparedCurve {
+            curve: curve.clone(),
             t0,
             t1,
             bounds: Cache::new(),
@@ -170,14 +187,25 @@ impl<'c> Onto<'c> {
     ///
     /// # Cost
     /// On the first ask [`SpanBoxes::new`]; then a read.
-    pub(crate) fn span_boxes(&self) -> &SpanBoxes<'c> {
-        self.spans.get_or_build(|| SpanBoxes::new(self.curve, self.t0, self.t1))
+    pub(crate) fn span_boxes(&self) -> &SpanBoxes {
+        self.spans
+            .get_or_build(|| Box::new(SpanBoxes::new(&self.curve, self.t0, self.t1)))
     }
 
-    /// The projection of `point`: (t, distance), in closed form where there is one.
-    pub(crate) fn project(&self, point: Vec3) -> (f64, f64) {
+    /// The curve.
+    pub(crate) fn curve(&self) -> &Curve {
+        &self.curve
+    }
+
+    /// The projection of `point` onto the curve over its range, that of [`crate::GeometricAlgorithmsCurve::project`]:
+    /// (t, distance), in closed form where there is one.
+    ///
+    /// # Cost
+    /// Closed form: O(1). Otherwise the boxes of the spans on the first ask, then Newton on the spans whose box comes
+    /// within the best distance.
+    pub fn project(&self, point: Vec3) -> (f64, f64) {
         Trace::count(Counter::Projections, 1);
-        match self.curve {
+        match &self.curve {
             Curve::Line(line) => project_line(line, point, self.t0, self.t1),
             Curve::Circle(circle) => project_circle(circle, point, self.t0, self.t1),
             Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self.project_general(point),
@@ -315,7 +343,7 @@ pub(crate) fn samples(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
     distance_samples(&curve.spans(t0, t1))
 }
 
-impl Onto<'_> {
+impl PreparedCurve {
     /// The general projection: per span the distance at its start values and its end; from every one of them where
     /// that distance is a local minimum among them (not larger than the one before, smaller than the one after, the
     /// ends of the span towards its inside) Newton on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″, bounded
@@ -329,11 +357,11 @@ impl Onto<'_> {
     /// few spans near the point, not on all.
     ///
     /// # Cost
-    /// The boxes of the spans, on the first ask ([`Onto::span_boxes`]); [`DISTANCE_SAMPLES`] + 1 evaluations (with the
+    /// The boxes of the spans, on the first ask ([`PreparedCurve::span_boxes`]); [`DISTANCE_SAMPLES`] + 1 evaluations (with the
     /// first derivative at the ends) and Newton from the local minima among them, usually one, on every span whose box
     /// comes within the best distance; one allocation for the order of the spans.
     fn project_general(&self, point: Vec3) -> (f64, f64) {
-        let curve = self.curve;
+        let curve = &self.curve;
         let spans = self.span_boxes();
         let mut best = nearer_end(curve, point, self.t0, self.t1);
         let mut order: Vec<(f64, usize)> = spans
@@ -370,7 +398,7 @@ impl Onto<'_> {
     /// the distance, and the nearest point (the projection) among them, which may be an end of the range. On a line or
     /// a circle the projection alone, the only local minimum of the distance there (on a circle the azimuth of the
     /// point; the opposite one is the maximum). Otherwise every span is visited as the general projection visits it
-    /// ([`Onto::project_general`]), without leaving out the far ones, and every foot Newton reaches is kept.
+    /// ([`PreparedCurve::project_general`]), without leaving out the far ones, and every foot Newton reaches is kept.
     ///
     /// For the cross sections of a sweep, whose plane holds a point at a foot of the point on the spine, which need
     /// not be the nearest one where the spine comes back near itself.
@@ -379,12 +407,12 @@ impl Onto<'_> {
     /// The visit of every span ([`visit_span`]); one allocation.
     pub(crate) fn feet(&self, point: Vec3) -> Vec<(f64, f64)> {
         let mut out = vec![self.project(point)];
-        match self.curve {
+        match &self.curve {
             Curve::Line(_) | Curve::Circle(_) => {}
             Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {
                 let spans = self.span_boxes();
                 for i in 0..spans.boxes.len() {
-                    span_candidates(self.curve, spans, i, point, &mut |t, d, foot| {
+                    span_candidates(&self.curve, spans, i, point, &mut |t, d, foot| {
                         if foot {
                             out.push((t, d));
                         }
@@ -397,8 +425,8 @@ impl Onto<'_> {
 
     /// The projection of `point` continued from `near`, a parameter whose point lies near the foot (the foot of a
     /// nearby point, on a walk along another curve): (t, distance) as the general projection finds it
-    /// ([`Onto::project_general`]), with the foot of Newton from `near` in place of the start values of the span that
-    /// holds it. Empty where Newton does not converge to a minimum, and the caller takes [`Onto::project`]. A curve
+    /// ([`PreparedCurve::project_general`]), with the foot of Newton from `near` in place of the start values of the span that
+    /// holds it. Empty where Newton does not converge to a minimum, and the caller takes [`PreparedCurve::project`]. A curve
     /// with a closed form is projected in closed form.
     ///
     /// Newton from `near` ends at a minimum of the distance δ (the second derivative of ½·d² is positive there), or the
@@ -416,7 +444,7 @@ impl Onto<'_> {
     /// # Cost
     /// Newton from `near`, a few evaluations with two derivatives from a start near the foot; one evaluation with two
     /// derivatives at the foot and at most two at the ends of the range; the bounds of the spans on the first ask. Only
-    /// where a span lies beside those of the foot: their boxes on the first ask ([`Onto::span_boxes`]), a distance
+    /// where a span lies beside those of the foot: their boxes on the first ask ([`PreparedCurve::span_boxes`]), a distance
     /// test against each, and [`visit_span`] for every one whose box comes within the distance. No allocation once these
     /// are kept, where the general projection sorts the spans by their boxes and visits the span of the foot as well.
     pub(crate) fn project_near(&self, point: Vec3, near: f64) -> Option<(f64, f64)> {
@@ -424,12 +452,12 @@ impl Onto<'_> {
             near.is_finite(),
             "a projection continues from a finite parameter, got {near}"
         );
-        match self.curve {
+        match &self.curve {
             Curve::Line(_) | Curve::Circle(_) => return Some(self.project(point)),
             Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {}
         }
         Trace::count(Counter::Projections, 1);
-        let (curve, t0, t1) = (self.curve, self.t0, self.t1);
+        let (curve, t0, t1) = (&self.curve, self.t0, self.t1);
         let start = clamp_exact(
             near,
             t0,
@@ -507,14 +535,14 @@ impl Onto<'_> {
 }
 
 /// The candidates of span `i` of `spans` on `curve` for the projection of `point`, each taken for `best` where it lies
-/// nearer, on equal distances where its parameter is smaller (see [`Onto::project_general`]): the distance at the start
+/// nearer, on equal distances where its parameter is smaller (see [`PreparedCurve::project_general`]): the distance at the start
 /// values of the span and its end; Newton from every one of them where that distance is a local minimum among them,
 /// from an end only where the distance falls into the span; the start values themselves.
 ///
 /// # Cost
 /// [`DISTANCE_SAMPLES`] + 1 evaluations (with the first derivative at the ends), Newton from each local minimum among
 /// them and an evaluation per foot.
-fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best: &mut (f64, f64)) {
+fn visit_span(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, best: &mut (f64, f64)) {
     span_candidates(curve, spans, i, point, &mut |t, d, _| {
         if is_nearer((t, d), *best) {
             *best = (t, d);
@@ -528,13 +556,7 @@ fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best:
 ///
 /// # Cost
 /// As [`visit_span`].
-fn span_candidates(
-    curve: &Curve,
-    spans: &SpanBoxes<'_>,
-    i: usize,
-    point: Vec3,
-    consider: &mut impl FnMut(f64, f64, bool),
-) {
+fn span_candidates(curve: &Curve, spans: &SpanBoxes, i: usize, point: Vec3, consider: &mut impl FnMut(f64, f64, bool)) {
     let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
     let at = |j: usize| part_bound(w0, w1, DISTANCE_SAMPLES, j);
     let mut distances = [0.0; DISTANCE_SAMPLES + 1];
@@ -713,7 +735,7 @@ impl Separation {
     }
 }
 
-pub(crate) fn separation(a: &Curve, b: &Onto<'_>, t: f64) -> Separation {
+pub(crate) fn separation(a: &Curve, b: &PreparedCurve, t: f64) -> Separation {
     let (s0, s1) = (b.t0, b.t1);
     let da = a.derivatives(t, 2);
     let (s, distance) = b.project(da.at(0));
@@ -859,7 +881,7 @@ pub(crate) fn foot_near(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: f64
 
 /// D′ and D″ of the separation of `a` at `x` from `b` (see [`Separation`]): the function whose roots the searches for
 /// the extremes of the distance refine.
-pub(crate) fn separation_slope(a: &Curve, b: &Onto<'_>, x: f64) -> (f64, f64) {
+pub(crate) fn separation_slope(a: &Curve, b: &PreparedCurve, x: f64) -> (f64, f64) {
     let s = separation(a, b, x);
     (s.slope, s.curvature)
 }
@@ -878,7 +900,7 @@ pub(crate) fn separation_slope(a: &Curve, b: &Onto<'_>, x: f64) -> (f64, f64) {
 /// # Cost
 /// O(spans · [`DISTANCE_SAMPLES`]) projections onto `b`, plus a root search per local maximum; beside a start value
 /// where the curves meet, up to log₂ of the gap over the parameter resolution projections more to bracket it.
-pub(crate) fn max_distance_between(a: &Curve, b: &Onto<'_>, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
+pub(crate) fn max_distance_between(a: &Curve, b: &PreparedCurve, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
     assert!(
         compare_exact(tol, 0.0, "a tolerance as given, a precondition") == Ordering::Greater,
         "a tolerance is positive, got {tol}"
@@ -956,7 +978,7 @@ pub(crate) fn max_distance_between(a: &Curve, b: &Onto<'_>, t0: f64, t1: f64, to
 ///
 /// # Cost
 /// Up to log₂(|falls − meet| / resolution) projections onto `b`, mostly a few, and a root search.
-fn maximum_from_meeting(a: &Curve, b: &Onto<'_>, meet: f64, falls: f64) -> Option<f64> {
+fn maximum_from_meeting(a: &Curve, b: &PreparedCurve, meet: f64, falls: f64) -> Option<f64> {
     // Whether `falls` lies after `meet`: a slope of the distance away from `meet` rises with that sign.
     let forward = compare_exact(falls, meet, "two start values, distinct and ordered as given") == Ordering::Greater;
     let away = if forward { 1.0 } else { -1.0 };
@@ -1000,7 +1022,7 @@ pub(crate) fn max_distance_to_piece(
         is_finite_range(t0, t1) && is_finite_range(s0, s1),
         "the largest distance needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
     );
-    max_distance_between(a, &Onto::new(b, s0, s1), t0, t1, tol)
+    max_distance_between(a, &PreparedCurve::new(b, s0, s1), t0, t1, tol)
 }
 
 /// The largest distance of `a` over [t0, t1] from the whole of `b`.
@@ -1013,7 +1035,7 @@ pub(crate) fn max_distance_to_curve(a: &Curve, b: &Curve, t0: f64, t1: f64, tol:
         .principal_range(f64::NEG_INFINITY, f64::INFINITY)
         .expect("the whole line holds the curve")
         .ends();
-    max_distance_between(a, &Onto::new(b, s0, s1), t0, t1, tol)
+    max_distance_between(a, &PreparedCurve::new(b, s0, s1), t0, t1, tol)
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::parameter_map`].
@@ -1085,7 +1107,7 @@ mod tests {
 
     /// The spans of `spans` hold their curve: every start value of a span lies in its box (within the linear
     /// resolution, as the exact box of a conic is rounded), and every box in the union.
-    fn holds_its_curve(spans: &SpanBoxes<'_>) {
+    fn holds_its_curve(spans: &SpanBoxes) {
         assert_eq!(spans.bounds().len(), spans.boxes().len() + 1);
         for (w, b) in spans.bounds().windows(2).zip(spans.boxes()) {
             assert!(w[0] < w[1], "{:?}", spans.bounds());
@@ -1132,7 +1154,7 @@ mod tests {
         let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
         let circle = Curve::Circle(Circle::new(frame(), 2.0));
         for curve in [&ellipse, &circle] {
-            let onto = Onto::new(curve, 0.3, 4.0);
+            let onto = PreparedCurve::new(curve, 0.3, 4.0);
             assert!(onto.spans.get().is_none(), "nothing is computed before it is asked");
             let spans = onto.span_boxes();
             assert!(std::ptr::eq(spans, onto.span_boxes()), "built once");
@@ -1144,15 +1166,32 @@ mod tests {
     }
 
     #[test]
+    fn a_prepared_curve_projects_as_the_curve_itself_however_often_it_is_asked() {
+        // Closed forms and the general way, each point projected onto one prepared curve and onto the curve itself.
+        let curves = [
+            Curve::Line(Line::new(Vec3::new(1.0, 0.0, 2.0), Vec3::Y)),
+            Curve::Circle(Circle::new(frame(), 2.0)),
+            Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0)),
+        ];
+        for curve in &curves {
+            let prepared = PreparedCurve::new(curve, 0.3, 4.0);
+            for p in points() {
+                assert_eq!(prepared.project(p), project(curve, p, 0.3, 4.0), "{p:?}");
+                assert_eq!(prepared.project(p), project(curve, p, 0.3, 4.0), "again {p:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_continued_projection_computes_boxes_only_where_a_span_lies_beside_the_foot() {
         let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
         // The range [0.3, 1.0] lies in one span of the ellipse, [0.3, 4.0] crosses two of its bounds.
         for (t1, spans_beside) in [(1.0, false), (4.0, true)] {
-            let onto = Onto::new(&ellipse, 0.3, t1);
+            let onto = PreparedCurve::new(&ellipse, 0.3, t1);
             let point = ellipse.eval(0.6) * 1.1;
             let found = onto.project_near(point, 0.6).expect("a minimum near the start");
             assert_eq!(onto.spans.get().is_some(), spans_beside, "over [0.3, {t1}]");
-            let general = Onto::new(&ellipse, 0.3, t1).project(point);
+            let general = PreparedCurve::new(&ellipse, 0.3, t1).project(point);
             assert!(
                 (found.0 - general.0).abs() < 1e-6 && (found.1 - general.1).abs() < 1e-9,
                 "{found:?} against {general:?}"
@@ -1168,7 +1207,7 @@ mod tests {
         ));
         for p in points() {
             let (t, d) = project(&line, p, -2.0, 3.0);
-            let (tg, dg) = Onto::new(&line, -2.0, 3.0).project_general(p);
+            let (tg, dg) = PreparedCurve::new(&line, -2.0, 3.0).project_general(p);
             assert!((d - dg).abs() < 1e-9, "{p:?}: {d} against {dg}");
             assert!((t - tg).abs() < 1e-6);
         }
@@ -1180,7 +1219,7 @@ mod tests {
         for (t0, t1) in [(0.0, TAU), (0.3, 1.9), (-2.0, 0.5), (1.0, 1.0 + 3.0 * PI)] {
             for p in points() {
                 let (t, d) = project(&circle, p, t0, t1);
-                let (tg, dg) = Onto::new(&circle, t0, t1).project_general(p);
+                let (tg, dg) = PreparedCurve::new(&circle, t0, t1).project_general(p);
                 assert!((d - dg).abs() < 1e-9, "{p:?} over [{t0}, {t1}]: {d} against {dg}");
                 assert!(circle.eval(t).dist(circle.eval(tg)) < 1e-5);
             }
@@ -1270,7 +1309,7 @@ mod tests {
         ))
     }
 
-    /// The general projection as the documentation gives it, the general case of [`Onto::project_general`]: Newton
+    /// The general projection as the documentation gives it, the general case of [`PreparedCurve::project_general`]: Newton
     /// from every start value of every span, the ends of the spans included, and every start value a candidate; the
     /// smallest distance wins, on equal distances the smallest parameter.
     fn project_from_every_start(curve: &Curve, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
@@ -1424,7 +1463,7 @@ mod tests {
         // The line (0, t − 1, 0) against the x axis: d(t) = |t − 1|, with the slope ±1 off the axis.
         let a = Curve::Line(Line::new(Vec3::new(0.0, -1.0, 0.0), Vec3::Y));
         let axis = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-        let onto = Onto::new(&axis, -5.0, 5.0);
+        let onto = PreparedCurve::new(&axis, -5.0, 5.0);
         for (t, distance, slope) in [(3.0, 2.0, 1.0), (-0.5, 1.5, -1.0), (1.0, 0.0, 0.0)] {
             let s = separation(&a, &onto, t);
             assert!((s.distance - distance).abs() < 1e-15, "{s:?}");
@@ -1601,7 +1640,7 @@ mod tests {
                 .collect::<Vec<_>>(),
         );
         for (curve, (t0, t1)) in [(&ellipse, (0.0, TAU)), (&wave, (0.0, 12.0))] {
-            let onto = Onto::new(curve, t0, t1);
+            let onto = PreparedCurve::new(curve, t0, t1);
             for k in 1..40 {
                 let t = t0 + (t1 - t0) * f64::from(k) / 40.0;
                 let lift = frame().z() * 0.05 + frame().y() * 0.03;
@@ -1622,7 +1661,7 @@ mod tests {
                 .map(|i| (f64::from(i), 0.2 * sin(f64::from(i))))
                 .collect::<Vec<_>>(),
         );
-        let onto = Onto::new(&wave, 1.0, 4.0);
+        let onto = PreparedCurve::new(&wave, 1.0, 4.0);
         // Beyond the end of the range the distance grows into it: from the end the end is the foot.
         let beyond = wave.eval(4.0) + wave.derivative(4.0) * 0.5 + frame().z() * 0.1;
         let near = onto.project_near(beyond, 4.0).expect("the end");
@@ -1632,7 +1671,7 @@ mod tests {
         let line = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 2.0), Vec3::Y));
         let circle = Curve::Circle(Circle::new(frame(), 2.0));
         for (curve, (t0, t1)) in [(&line, (-3.0, 3.0)), (&circle, (0.0, TAU))] {
-            let onto = Onto::new(curve, t0, t1);
+            let onto = PreparedCurve::new(curve, t0, t1);
             for p in points() {
                 assert_eq!(onto.project_near(p, 0.5), Some(onto.project(p)));
             }
@@ -1645,7 +1684,7 @@ mod tests {
         // ends at the foot there, a local minimum, but the boxes of the arm back lie nearer, and their spans give the
         // nearest point, as the general projection does. Continued from a foot on the arm back, the same.
         let hairpin = hairpin();
-        let onto = Onto::new(&hairpin, 0.0, 13.0);
+        let onto = PreparedCurve::new(&hairpin, 0.0, 13.0);
         let point = frame().global(Vec3::new(3.0, 0.25, 0.0));
         let general = onto.project(point);
         assert!(
@@ -1678,7 +1717,7 @@ mod tests {
         while step < 4.0 {
             let q = start + direction * step;
             let (lo, hi) = ((s - 4.0 * step).max(0.0), (s + 4.0 * step).min(13.0));
-            let onto = Onto::new(&hairpin, lo, hi);
+            let onto = PreparedCurve::new(&hairpin, lo, hi);
             let near = onto.project_near(q, foot).unwrap_or_else(|| onto.project(q));
             let general = onto.project(q);
             same_foot(&hairpin, near, general);
@@ -1695,7 +1734,7 @@ mod tests {
         // ellipse on two sides: from a foot on the far side, Newton ends there, and the quarter beside it holds the
         // nearer basin.
         let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
-        let onto = Onto::new(&ellipse, 0.0, TAU);
+        let onto = PreparedCurve::new(&ellipse, 0.0, TAU);
         for k in 0..24 {
             let angle = TAU * f64::from(k) / 24.0;
             let point = frame().global(Vec3::new(2.0 * cos(angle), 2.0 * sin(angle), 0.0));

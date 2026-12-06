@@ -23,7 +23,7 @@ use pm_numerics::{
 };
 use pm_trace::{Counter, Trace};
 
-use crate::curve_distance::{Onto, distance_samples};
+use crate::curve_distance::{PreparedCurve, distance_samples};
 use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
 
 /// The projection of a point onto a surface over `uv`: ((u, v), distance).
@@ -276,7 +276,7 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
 /// The projection onto a sweep surface over `uv`, a special case of the general way tested against it: a start from the
 /// cross sections, polished by Newton ([`Surface::foot`]). A point of the surface lies in the plane across the spine at
 /// its v, so v is a foot of the point on the spine ((p − P(v)) · T(v) = 0); at every foot over the range in v
-/// ([`Onto::feet`], all of them: a spine that comes back near itself has several) the point is moved back by the
+/// ([`PreparedCurve::feet`], all of them: a spine that comes back near itself has several) the point is moved back by the
 /// motion to where the profile lies at `at` and projected onto the profile over the range in u. The nearest of these
 /// candidates starts Newton on the surface, bounded by `uv`; the nearer of start and foot wins. Without a start (a
 /// range the cross sections cannot be searched over) or a foot, the general projection, where `uv` is finite.
@@ -289,7 +289,7 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
 /// `uv` is not empty; finite where the general projection is the answer (see [`project`]).
 ///
 /// # Cost
-/// The feet on the spine ([`Onto::feet`]), per foot a projection onto the profile and an evaluation; Newton on the
+/// The feet on the spine ([`PreparedCurve::feet`]), per foot a projection onto the profile and an evaluation; Newton on the
 /// surface from the best.
 pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> (Vec2, f64) {
     let start = sweep_start(surface, s, p, uv);
@@ -321,10 +321,10 @@ pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Bo
 fn sweep_start(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> Option<(Vec2, f64)> {
     let (v0, v1) = searched_range(s.spine(), uv.min.y, uv.max.y, s.at())?;
     let (u0, u1) = searched_range(s.profile(), uv.min.x, uv.max.x, s.profile().period_start())?;
-    let profile = Onto::new(s.profile(), u0, u1);
+    let profile = PreparedCurve::new(s.profile(), u0, u1);
     let mut best: Option<(Vec2, f64)> = None;
     let range = Range::new(v0, v1);
-    let feet = Onto::new(s.spine(), v0, v1).feet(p);
+    let feet = PreparedCurve::new(s.spine(), v0, v1).feet(p);
     for v in feet
         .into_iter()
         .flat_map(|(foot, _)| s.parameters_at_spine_point(foot, range))
@@ -701,7 +701,7 @@ impl NearestAreas {
     }
 }
 
-/// A surface over a range prepared for many projections, as [`crate::curve_distance::Onto`] prepares a curve: for the
+/// A surface over a range prepared for many projections, as [`crate::curve_distance::PreparedCurve`] prepares a curve: for the
 /// general projection its start values and the boxes of its span areas, computed once, so that the many projections
 /// onto the same range (the probes of the intersection of a curve with the surface) do not compute them again; the
 /// other types need nothing (a blend surface keeps the bounds of its spans with its fit,

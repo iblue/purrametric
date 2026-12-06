@@ -250,7 +250,7 @@ pub(crate) mod implicit;
 mod sections;
 mod tubes;
 
-use crate::curve_distance::{is_longer_than, project, project_from, samples};
+use crate::curve_distance::{PreparedCurve, is_longer_than, project, project_from, samples};
 use crate::march::{
     Condition, Direction, GuideNode, GuidePoint, Side, SurfacePair, TouchZone, TracedBranch, implicit_side,
 };
@@ -492,18 +492,20 @@ const MODEL_GROWTH: f64 = 2.0;
 /// of a curve against a surface finds its start values, not with the guarantee of the normal cones.
 ///
 /// The points of the curve at the samples are kept with them, so that a box asks no evaluation of the curve; a box
-/// whose centre lies outside `reach` is outside the strip without the projection of its centre onto the curve.
+/// whose centre lies outside `reach` is outside the strip without the projection of its centre onto the curve, and the
+/// projections of all boxes share the curve prepared over the range of the strip.
 ///
 /// Invariant: `samples` holds at least two parameters of the curve, ascending, each with its radius ≥ 0; the range of
-/// the strip runs from the first to the last; `points` holds the point of the curve at each sample, in their order;
-/// `reach` holds every point within the largest radius of the curve over the range. Established by [`Strip::new`],
-/// with the samples from [`Search::strip_along`].
+/// the strip runs from the first to the last; `curve` is the curve prepared over that range; `points` holds the point
+/// of the curve at each sample, in their order; `reach` holds every point within the largest radius of the curve over
+/// the range. Established by [`Strip::new`], with the samples from [`Search::strip_along`].
 ///
 /// # Cost
-/// Per sample its parameter, its radius and its point: 40 bytes; a box.
+/// Per sample its parameter, its radius and its point: 40 bytes; a box; the prepared curve with what projections build
+/// of it.
 #[derive(Clone, Debug)]
 struct Strip {
-    curve: Curve,
+    curve: Box<PreparedCurve>,
     samples: Vec<(f64, f64)>,
     points: Vec<Vec3>,
     reach: Box3,
@@ -530,11 +532,10 @@ impl Strip {
             "radii of a strip, the largest of which bounds them; a tie changes nothing",
         );
         // Grown by the linear resolution as well, so that the rounding of the box never cuts off a box at the bound.
-        let reach = curve
-            .bounding_box(samples[0].0, samples[samples.len() - 1].0)
-            .expanded(widest + LINEAR_RESOLUTION);
+        let (t0, t1) = (samples[0].0, samples[samples.len() - 1].0);
+        let reach = curve.bounding_box(t0, t1).expanded(widest + LINEAR_RESOLUTION);
         Strip {
-            curve,
+            curve: Box::new(PreparedCurve::new(&curve, t0, t1)),
             samples,
             points,
             reach,
@@ -550,10 +551,10 @@ impl Strip {
         }
         let half = b.diagonal() / 2.0;
         let (t0, t1) = (self.samples[0].0, self.samples[self.samples.len() - 1].0);
-        let (t, distance) = project(&self.curve, b.center(), t0, t1);
+        let (t, distance) = self.curve.project(b.center());
         let margin = |from: f64| {
             is_longer_than(
-                &self.curve,
+                self.curve.curve(),
                 smaller_exact(
                     from,
                     t,
@@ -570,7 +571,7 @@ impl Strip {
         if !margin(t0) || !margin(t1) {
             return false;
         }
-        let foot = self.curve.eval(t);
+        let foot = self.curve.curve().eval(t);
         // The foot is a measured parameter: within the parameter resolution of a sample it lies at it, and the radii
         // on both sides of the sample bound it, the smaller of them the strip.
         let radii = self

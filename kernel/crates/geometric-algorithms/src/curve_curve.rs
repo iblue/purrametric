@@ -62,7 +62,7 @@ use pm_numerics::{
 
 use crate::create;
 use crate::curve_distance::{
-    Onto, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
+    PreparedCurve, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
 };
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DISTANCE_SAMPLES, DistanceCheck,
@@ -441,7 +441,7 @@ fn approaches(
         compare_exact(within, 0.0, "a reach as given, a precondition") == Ordering::Greater,
         "the reach of a closest approach is positive, got {within}"
     );
-    let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
+    let (onto_a, onto_b) = (PreparedCurve::new(a, t0, t1), PreparedCurve::new(b, s0, s1));
     let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
     let near_b = Reach::near(spans_b, spans_a, within);
     let mut candidates: Vec<(f64, f64)> = Vec::new();
@@ -685,7 +685,7 @@ impl<'c> Followed<'c> {
     /// A projection onto the curve within the window; one more per end of the data in the window.
     fn foot(&self, q: Vec3, s: f64, reach: f64, guess: f64) -> (f64, f64, Option<CurveContinuation>) {
         let window = local_range(self.curve, s, reach);
-        let onto = Onto::new(self.curve, window.lo, window.hi);
+        let onto = PreparedCurve::new(self.curve, window.lo, window.hi);
         let (y, d) = onto.project_near(q, guess).unwrap_or_else(|| onto.project(q));
         let mut nearest = (y, d, None);
         for (open, target) in [(window.lo_open, s - reach), (window.hi_open, s + reach)] {
@@ -696,7 +696,7 @@ impl<'c> Followed<'c> {
                 continue;
             };
             let (lo, hi) = data_range(&piece.curve);
-            let (y, d) = Onto::new(&piece.curve, lo, hi).project(q);
+            let (y, d) = PreparedCurve::new(&piece.curve, lo, hi).project(q);
             if compare_exact(
                 d,
                 nearest.1,
@@ -834,7 +834,7 @@ impl Pair<'_> {
     /// crossing; also crossing if one side never separates within the model space. Each probe of a is projected onto b
     /// within a window around s (see [`PROBE_WINDOW`]), continued from the foot of the probe before it moved on as the
     /// step grows ([`PROBE_GROWTH`]: to first order the foot moves from s as the probe from t), by
-    /// [`Onto::project_near`]; by the general projection where Newton from there does not converge. The foot is the
+    /// [`PreparedCurve::project_near`]; by the general projection where Newton from there does not converge. The foot is the
     /// nearest point of b in the window, not only a local one.
     ///
     /// The whole extension of a curve whose data end ([`DomainLimit::EndOfData`]) is that of the object the data
@@ -961,7 +961,7 @@ impl Pair<'_> {
         // probe before, as the probe of the contact projects.
         let reach = PROBE_WINDOW * (hi - lo) * self.a.derivative(t).length() / self.b.derivative(s).length();
         let window = local_range(self.b, s, reach);
-        let onto = Onto::new(self.b, window.lo, window.hi);
+        let onto = PreparedCurve::new(self.b, window.lo, window.hi);
         let mut foot = s;
         let mut depth = |x: f64| {
             let p = self.a.eval(x);
@@ -1080,11 +1080,11 @@ impl Pair<'_> {
         }
         // The ends of a run lie where the distance reaches the tolerance, known to the target of the root search.
         let limit = self.tol + PROJECTION_TARGET;
-        let onto_b = Onto::new(self.b, self.s0, self.s1);
+        let onto_b = PreparedCurve::new(self.b, self.s0, self.s1);
         let DistanceCheck::Within(there) = max_distance_between(self.a, &onto_b, ta, tb, limit) else {
             return None;
         };
-        let onto_a = Onto::new(self.a, self.t0, self.t1);
+        let onto_a = PreparedCurve::new(self.a, self.t0, self.t1);
         let DistanceCheck::Within(back) = max_distance_between(self.b, &onto_a, lo, hi, limit) else {
             return None;
         };
@@ -1397,8 +1397,8 @@ impl Pair<'_> {
                 return self.finish(points, overlaps);
             }
             overlaps = self.endpoint_overlaps(
-                &Onto::new(self.a, self.t0, self.t1),
-                &Onto::new(self.b, self.s0, self.s1),
+                &PreparedCurve::new(self.a, self.t0, self.t1),
+                &PreparedCurve::new(self.b, self.s0, self.s1),
             );
             let phi = centre.azimuth();
             let candidates: Vec<(f64, Contact)> = if within(outer) {
@@ -1507,7 +1507,10 @@ impl Pair<'_> {
     /// Both curves are prepared once for the projections onto them and with the boxes of their spans, which the scans
     /// in both directions share.
     fn general(&self) -> Result<CurveIntersection, IntersectionError> {
-        let (onto_a, onto_b) = (Onto::new(self.a, self.t0, self.t1), Onto::new(self.b, self.s0, self.s1));
+        let (onto_a, onto_b) = (
+            PreparedCurve::new(self.a, self.t0, self.t1),
+            PreparedCurve::new(self.b, self.s0, self.s1),
+        );
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
         let near = [
             Reach::near(spans_a, spans_b, self.tol),
@@ -1525,8 +1528,8 @@ impl Pair<'_> {
     /// partner on `a` in a window of the scan of `a`.
     fn general_near(
         &self,
-        (onto_a, spans_a): (&Onto<'_>, &SpanBoxes<'_>),
-        (onto_b, spans_b): (&Onto<'_>, &SpanBoxes<'_>),
+        (onto_a, spans_a): (&PreparedCurve, &SpanBoxes),
+        (onto_b, spans_b): (&PreparedCurve, &SpanBoxes),
         [near_a, near_b]: &[Reach; 2],
         way: Scan,
     ) -> Result<CurveIntersection, IntersectionError> {
@@ -1714,7 +1717,7 @@ impl Pair<'_> {
     ///
     /// # Cost
     /// At most five projections and three overlap checks; one allocation of at most four parameters and the result.
-    fn endpoint_overlaps(&self, onto_a: &Onto<'_>, onto_b: &Onto<'_>) -> Vec<CurveOverlap> {
+    fn endpoint_overlaps(&self, onto_a: &PreparedCurve, onto_b: &PreparedCurve) -> Vec<CurveOverlap> {
         let (whole_a, whole_b) = self.whole_ranges();
         // A whole turn has a seam, not a geometric end that can bound a partial overlap. When only `a` is whole,
         // a section bounded by the ends of `b` can cross that seam: the same mapping as for a sampled run splits it.
@@ -1770,7 +1773,7 @@ impl Pair<'_> {
     ///
     /// # Cost
     /// Two projections onto `a`, a third on a closed `a`.
-    fn carry_run(&self, onto_a: &Onto<'_>, (lo, hi): (f64, f64), runs: &mut Vec<(f64, f64)>) {
+    fn carry_run(&self, onto_a: &PreparedCurve, (lo, hi): (f64, f64), runs: &mut Vec<(f64, f64)>) {
         let (ta, _) = onto_a.project(self.b.eval(lo));
         let (tb, _) = onto_a.project(self.b.eval(hi));
         let (first, last) = (
@@ -1949,7 +1952,7 @@ impl Pair<'_> {
         if points.len() < 2 {
             return points;
         }
-        let onto = Onto::new(self.b, self.s0, self.s1);
+        let onto = PreparedCurve::new(self.b, self.s0, self.s1);
         let within = |from: f64, to: f64| {
             matches!(
                 max_distance_between(self.a, &onto, from, to, self.tol),
@@ -2048,8 +2051,8 @@ enum Scan {
 /// A span that comes no nearer to `b` than about the length of a leaf in space falls away after one projection, where
 /// the sampled scan took [`DISTANCE_SAMPLES`].
 fn scan(
-    a: &SpanBoxes<'_>,
-    (b, near, within): (&Onto<'_>, &Reach, Option<&[(f64, f64)]>),
+    a: &SpanBoxes,
+    (b, near, within): (&PreparedCurve, &Reach, Option<&[(f64, f64)]>),
     (tol, way): (f64, Scan),
     mut candidate: impl FnMut(f64, f64),
     mut run: impl FnMut(f64, f64),
@@ -2093,7 +2096,7 @@ fn scan(
 ///
 /// # Cost
 /// A binary search in the bounds of the spans.
-fn group_boxes<'s>(spans: &'s SpanBoxes<'_>, group: &[f64]) -> &'s [Box3] {
+fn group_boxes<'s>(spans: &'s SpanBoxes, group: &[f64]) -> &'s [Box3] {
     let first = spans.bounds().partition_point(|&b| {
         compare_exact(
             b,
@@ -2558,7 +2561,7 @@ impl Reach {
     ///
     /// # Cost
     /// For a curve that is no line a test of the box of every span against the box of `other` and one allocation.
-    fn near(spans: &SpanBoxes<'_>, other: &SpanBoxes<'_>, tol: f64) -> Reach {
+    fn near(spans: &SpanBoxes, other: &SpanBoxes, tol: f64) -> Reach {
         match spans.curve() {
             Curve::Line(line) => {
                 let (t0, t1) = spans.range();
@@ -2586,7 +2589,7 @@ impl Reach {
     /// # Cost
     /// For a curve that is no line a test of every span against the windows, which ascend as the spans do, and one
     /// allocation.
-    fn within(spans: &SpanBoxes<'_>, windows: &[(f64, f64)]) -> Reach {
+    fn within(spans: &SpanBoxes, windows: &[(f64, f64)]) -> Reach {
         let (Some(first), Some(last)) = (windows.first(), windows.last()) else {
             return Reach::Boxes(Vec::new());
         };
@@ -2662,7 +2665,7 @@ fn before_span(end: f64, start: f64) -> bool {
 /// # Cost
 /// A test of the box of every span against `near` and against the intervals, which ascend as the spans do; an
 /// allocation per group.
-fn near_groups(spans: &SpanBoxes<'_>, near: &Reach, tol: f64, within: Option<&[(f64, f64)]>) -> Vec<Vec<f64>> {
+fn near_groups(spans: &SpanBoxes, near: &Reach, tol: f64, within: Option<&[(f64, f64)]>) -> Vec<Vec<f64>> {
     let mut groups = Vec::new();
     let mut group: Vec<f64> = Vec::new();
     let mut next = 0;
@@ -2779,7 +2782,7 @@ impl Signed<'_> {
 fn signed_scan(
     (from, (t0, t1), near): (Signed<'_>, (f64, f64), &Reach),
     normal: Vec3,
-    b: &SpanBoxes<'_>,
+    b: &SpanBoxes,
     (tol, way): (f64, Scan),
     mut candidate: impl FnMut(f64, f64),
 ) -> Result<Vec<(f64, f64)>, IntersectionError> {
@@ -3870,7 +3873,7 @@ mod tests {
 
     /// Where the curve of `spans` lies near `other` by the box of its whole range instead of the boxes of its spans:
     /// the choice before the boxes of the spans, for comparing with it.
-    fn reach_of_the_whole(spans: &SpanBoxes<'_>, other: &SpanBoxes<'_>) -> Reach {
+    fn reach_of_the_whole(spans: &SpanBoxes, other: &SpanBoxes) -> Reach {
         match Reach::near(spans, other, TOL) {
             Reach::Boxes(_) => Reach::Boxes(vec![*spans.whole()]),
             segment @ Reach::Segment(..) => segment,
@@ -3912,7 +3915,7 @@ mod tests {
             plane,
             beyond: [&nothing_beyond; 2],
         };
-        let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
+        let (onto_a, onto_b) = (PreparedCurve::new(a, t0, t1), PreparedCurve::new(b, s0, s1));
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
         let near = [
             reach_of_the_whole(spans_a, spans_b),
@@ -3990,7 +3993,7 @@ mod tests {
             beyond: [&nothing_beyond; 2],
         };
         let (x, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
-            let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
+            let (onto_a, onto_b) = (PreparedCurve::new(a, t0, t1), PreparedCurve::new(b, s0, s1));
             let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
             let near = [Reach::near(spans_a, spans_b, TOL), Reach::near(spans_b, spans_a, TOL)];
             pair.general_near((&onto_a, spans_a), (&onto_b, spans_b), &near, way)
@@ -4058,7 +4061,7 @@ mod tests {
 
     /// The scan of `a` over `ta` against `b` over `sb` the way `way`, and the projections it counted.
     fn scanned(a: &Curve, ta: (f64, f64), b: &Curve, sb: (f64, f64), way: Scan) -> (Scanned, u64) {
-        let (onto_a, onto_b) = (Onto::new(a, ta.0, ta.1), Onto::new(b, sb.0, sb.1));
+        let (onto_a, onto_b) = (PreparedCurve::new(a, ta.0, ta.1), PreparedCurve::new(b, sb.0, sb.1));
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
         let near = Reach::near(spans_b, spans_a, TOL);
         let mut found = Scanned {
@@ -4119,7 +4122,7 @@ mod tests {
     /// alone: the same candidates within the tolerance and the same runs, with no more projections. Returns the
     /// projections of the restricted scan and of the general one.
     fn second_scans_alike(a: &Curve, ta: (f64, f64), b: &Curve, sb: (f64, f64), plane: Option<Vec3>) -> [u64; 2] {
-        let (onto_a, onto_b) = (Onto::new(a, ta.0, ta.1), Onto::new(b, sb.0, sb.1));
+        let (onto_a, onto_b) = (PreparedCurve::new(a, ta.0, ta.1), PreparedCurve::new(b, sb.0, sb.1));
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
         let (near_a, near_b) = (Reach::near(spans_a, spans_b, TOL), Reach::near(spans_b, spans_a, TOL));
         let first = match (a, plane) {
@@ -4476,7 +4479,7 @@ mod tests {
         let a = bent_cubic(Vec3::ZERO);
         for k in -ULP_SHIFTS..=ULP_SHIFTS {
             let b = bent_cubic(frame().y() * (k as f64 * 3.0 * f64::EPSILON));
-            let onto = Onto::new(&b, 0.0, 2.0);
+            let onto = PreparedCurve::new(&b, 0.0, 2.0);
             let (check, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
                 max_distance_between(&a, &onto, 0.0, 2.0, TOL)
             });
