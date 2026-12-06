@@ -36,7 +36,7 @@ use crate::wave::Wave;
 ///
 /// # Cost
 /// 128 bytes (the largest analytic variant plus the tag).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Curve {
     /// A line.
     Line(Line),
@@ -48,6 +48,20 @@ pub enum Curve {
     Nurbs(Arc<NurbsCurve>),
     /// A curve on a surface, given by a curve in its parameter plane, shared.
     Surface(Arc<SurfaceCurve>),
+}
+
+/// Equal values. Two handles of one shared definition are equal without a comparison of its data.
+impl PartialEq for Curve {
+    fn eq(&self, other: &Curve) -> bool {
+        match (self, other) {
+            (Curve::Line(a), Curve::Line(b)) => a == b,
+            (Curve::Circle(a), Curve::Circle(b)) => a == b,
+            (Curve::Ellipse(a), Curve::Ellipse(b)) => a == b,
+            (Curve::Nurbs(a), Curve::Nurbs(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Curve::Surface(a), Curve::Surface(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => false,
+        }
+    }
 }
 
 /// A surface that a curve lies on, with the curve in its parameter plane at the same parameter: surface(pcurve(t))

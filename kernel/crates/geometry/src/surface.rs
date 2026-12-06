@@ -58,7 +58,7 @@ const RIM_WINDOW: f64 = 8.0;
 ///
 /// # Cost
 /// 128 bytes (the largest analytic variant plus the tag).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Surface {
     /// A plane.
     Plane(Plane),
@@ -86,6 +86,30 @@ pub enum Surface {
     Offset(Arc<OffsetSurface>),
     /// A base surface inside a box of its parameters, running straight on beside it, shared.
     Straight(Arc<StraightSurface>),
+}
+
+/// Equal values. Two handles of one shared definition are equal without a comparison of its data: the surface of a
+/// face and the surface a curve of its edge lies on are one definition, and so are the surfaces of the faces of a
+/// body that were made from each other.
+impl PartialEq for Surface {
+    fn eq(&self, other: &Surface) -> bool {
+        match (self, other) {
+            (Surface::Plane(a), Surface::Plane(b)) => a == b,
+            (Surface::Cylinder(a), Surface::Cylinder(b)) => a == b,
+            (Surface::Cone(a), Surface::Cone(b)) => a == b,
+            (Surface::Sphere(a), Surface::Sphere(b)) => a == b,
+            (Surface::Torus(a), Surface::Torus(b)) => a == b,
+            (Surface::Nurbs(a), Surface::Nurbs(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Surface::Extrusion(a), Surface::Extrusion(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Surface::Blend(a), Surface::Blend(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Surface::Sweep(a), Surface::Sweep(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Surface::Loft(a), Surface::Loft(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Surface::GuidedLoft(a), Surface::GuidedLoft(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Surface::Offset(a), Surface::Offset(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Surface::Straight(a), Surface::Straight(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => false,
+        }
+    }
 }
 
 /// Forwards a method to the variant.
@@ -2359,6 +2383,28 @@ mod tests {
                 "{a} onto {b} by {d:?} at ({u}, {v}): {p:?} against {q:?}"
             );
         }
+    }
+
+    #[test]
+    fn surfaces_are_equal_as_values_and_handles_of_one_definition_without_a_comparison() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        assert_eq!(cylinder, Surface::Cylinder(Cylinder::new(frame, 2.0)));
+        assert_ne!(cylinder, Surface::Cylinder(Cylinder::new(frame, 2.5)));
+        assert_ne!(cylinder, Surface::Sphere(Sphere::new(frame, 2.0)));
+        let profile = Curve::Circle(crate::Circle::new(frame, 2.0));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile.clone(), Vec3::Z)));
+        // A handle cloned from it shares the definition; one built from the same values is equal; another is not.
+        assert_eq!(extrusion, extrusion.clone());
+        assert_eq!(
+            extrusion,
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile.clone(), Vec3::Z)))
+        );
+        assert_ne!(
+            extrusion,
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::X)))
+        );
+        assert_ne!(extrusion, cylinder);
     }
 
     #[test]

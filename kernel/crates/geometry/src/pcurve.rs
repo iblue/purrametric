@@ -35,7 +35,7 @@ use crate::surface_curve::SurfaceCurve;
 ///
 /// # Cost
 /// 72 bytes (the largest variant plus the tag).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum PCurve {
     /// A line.
     Line2(Line2),
@@ -47,6 +47,20 @@ pub enum PCurve {
     Sinusoid2(Sinusoid2),
     /// A NURBS curve, shared.
     Nurbs2(std::sync::Arc<NurbsCurve2>),
+}
+
+/// Equal values. Two handles of one shared definition are equal without a comparison of its data.
+impl PartialEq for PCurve {
+    fn eq(&self, other: &PCurve) -> bool {
+        match (self, other) {
+            (PCurve::Line2(a), PCurve::Line2(b)) => a == b,
+            (PCurve::Circle2(a), PCurve::Circle2(b)) => a == b,
+            (PCurve::Ellipse2(a), PCurve::Ellipse2(b)) => a == b,
+            (PCurve::Sinusoid2(a), PCurve::Sinusoid2(b)) => a == b,
+            (PCurve::Nurbs2(a), PCurve::Nurbs2(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => false,
+        }
+    }
 }
 
 /// Forwards a method to the variant.

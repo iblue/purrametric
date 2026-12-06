@@ -981,19 +981,22 @@ pub trait GeometricAlgorithmsCurve {
     /// The largest distance between curve(t) and surface(pcurve(t)) at the same parameter over [t0, t1], the check
     /// of the geometry of a lane against the tolerance of its edge: measured at [`DISTANCE_SAMPLES`] places per span of
     /// both curves and at t0. Not a proof (a deviation narrower than the spacing stays undetected), but
-    /// deterministic.
+    /// deterministic. Zero without a sample for a curve defined as `pcurve` on `surface` (a curve on a surface with
+    /// that surface and that curve in the parameter plane): it is then evaluated by the same functions on the same
+    /// values.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite.
     ///
     /// # Cost
-    /// O(spans · [`DISTANCE_SAMPLES`]) evaluations; one allocation for the spans.
+    /// O(spans · [`DISTANCE_SAMPLES`]) evaluations; one allocation for the spans. A comparison of the definitions,
+    /// O(1) where they are shared, for a curve on a surface.
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64;
 
     /// The measure of [`GeometricAlgorithmsCurve::deviation_on_surface`] at the parameters `at` only, with its place:
     /// (the largest distance between curve(t) and surface(pcurve(t)), the t where it is measured, the first of equal
     /// ones), for a check that samples fewer places than the spans ask for and reports where a curve leaves a surface
-    /// it should lie on.
+    /// it should lie on. Zero at the first parameter for a curve defined as `pcurve` on `surface`, as there.
     ///
     /// # Preconditions
     /// `at` is not empty; every parameter is finite.

@@ -14,6 +14,15 @@ pub(crate) fn deviation_on_surface(curve: &Curve, surface: &Surface, pcurve: &PC
         is_finite_range(t0, t1),
         "a deviation is measured over a finite range t0 <= t1, got [{t0}, {t1}]"
     );
+    if is_defined_by(curve, surface, pcurve) {
+        return 0.0;
+    }
+    sampled_deviation(curve, surface, pcurve, t0, t1)
+}
+
+/// The deviation at the samples of the spans of both curves, the measure the proof of [`is_defined_by`] replaces
+/// where it applies.
+fn sampled_deviation(curve: &Curve, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
     let mut bounds = CurveEval::spans(curve, t0, t1);
     bounds.extend(PCurveEval::spans(pcurve, t0, t1));
     bounds.sort_by(|a, b| {
@@ -24,12 +33,32 @@ pub(crate) fn deviation_on_surface(curve: &Curve, surface: &Surface, pcurve: &PC
         )
     });
     bounds.dedup();
-    worst_on_surface(curve, surface, pcurve, &distance_samples(&bounds)).0
+    sampled_worst(curve, surface, pcurve, &distance_samples(&bounds)).0
+}
+
+/// True if `curve` is defined as `pcurve` on `surface`: a curve on a surface whose surface and curve in the parameter
+/// plane are equal to these. Its point at every parameter is then the surface at the point of the curve in the
+/// parameter plane, both evaluated by the same functions on the same values: the deviation is exactly zero at every
+/// parameter, so no sample is needed to know it.
+///
+/// # Cost
+/// A comparison of two surfaces and two curves in the parameter plane, O(1) for shared definitions and for analytic
+/// values, O(data) for equal values that are not shared.
+fn is_defined_by(curve: &Curve, surface: &Surface, pcurve: &PCurve) -> bool {
+    matches!(curve, Curve::Surface(on) if on.surface() == surface && on.pcurve() == pcurve)
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::worst_on_surface`].
 pub(crate) fn worst_on_surface(curve: &Curve, surface: &Surface, pcurve: &PCurve, at: &[f64]) -> (f64, f64) {
     assert!(!at.is_empty(), "a deviation is measured at one place at least");
+    if is_defined_by(curve, surface, pcurve) {
+        return (0.0, at[0]);
+    }
+    sampled_worst(curve, surface, pcurve, at)
+}
+
+/// The largest distance at the places `at` and the first place where it is measured, by evaluation.
+fn sampled_worst(curve: &Curve, surface: &Surface, pcurve: &PCurve, at: &[f64]) -> (f64, f64) {
     at.iter().fold((0.0, at[0]), |worst, &t| {
         let d = pcurve.eval_on(surface, t).dist(curve.eval(t));
         let farther = compare_exact(
@@ -76,5 +105,29 @@ mod tests {
         // On the surface the worst place is the first, of equal ones.
         let rim = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)));
         assert_eq!(worst_on_surface(&circle, &cylinder, &rim, &[0.5, 3.0]).1, 0.5);
+    }
+
+    #[test]
+    fn a_curve_defined_as_the_curve_of_a_lane_on_its_surface_has_no_deviation_as_the_samples_measure() {
+        // The proof against the general case: the samples of the same curve on the same surface measure exactly zero
+        // too, over the rim of a cylinder as a curve on it, and a curve on a surface with another curve in the
+        // parameter plane is measured.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let rim = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.5), Vec2::new(1.0, 0.0)));
+        let curve = Curve::Surface(std::sync::Arc::new(pm_geometry::SurfaceCurve::new(
+            cylinder.clone(),
+            rim.clone(),
+        )));
+        assert!(is_defined_by(&curve, &cylinder, &rim));
+        assert_eq!(deviation_on_surface(&curve, &cylinder, &rim, 0.0, TAU), 0.0);
+        assert_eq!(sampled_deviation(&curve, &cylinder, &rim, 0.0, TAU), 0.0);
+        assert_eq!(worst_on_surface(&curve, &cylinder, &rim, &[0.5, 3.0]), (0.0, 0.5));
+        let higher = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.6), Vec2::new(1.0, 0.0)));
+        assert!(!is_defined_by(&curve, &cylinder, &higher));
+        assert!((deviation_on_surface(&curve, &cylinder, &higher, 0.0, TAU) - 0.1).abs() < 1e-14);
+        let wider = Surface::Cylinder(Cylinder::new(frame, 2.5));
+        assert!(!is_defined_by(&curve, &wider, &rim));
+        assert!(!is_defined_by(&Curve::Circle(Circle::new(frame, 2.0)), &cylinder, &rim));
     }
 }
