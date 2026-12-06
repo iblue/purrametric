@@ -393,7 +393,6 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
     tol: f64,
     mut visit: impl FnMut(UvHit) -> Option<()>,
 ) -> Option<()> {
-    let segment = PCurve::Line2(Line2::new(start, direction));
     let reach = Box2::from_points([start, start + direction * length]).expanded(tol);
     let periods = source.surface().periods();
     let mut lane_hits = |lane: LanePos, shift: Vec2| -> Option<()> {
@@ -405,31 +404,33 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
             &Vec2::ZERO,
             "a shift by whole periods, exactly 0 where there is none",
         );
-        // An index keeps the curves of the lanes prepared; a shifted curve is another curve, prepared for this path.
+        // An index keeps the curves of the lanes prepared. The lane shifted by whole periods is met by the path moved
+        // back by them, so that the one curve serves every shift.
         let fresh;
         let prepared = match index {
-            Some(ix) if unshifted => ix.curve(lane),
-            _ => {
-                let pcurve = if unshifted { base.clone() } else { base.shifted(shift) };
-                fresh = PreparedPCurve::new(pcurve, t0, t1);
+            Some(ix) => ix.curve(lane),
+            None => {
+                fresh = PreparedPCurve::new(base.clone(), t0, t1);
                 &fresh
             }
         };
         let pcurve = prepared.curve();
         // An index gives only the lanes whose box meets the segment.
-        if index.is_none() && !pcurve.bounding_box(t0, t1).intersects(&reach) {
+        if index.is_none() && !LaneIndex::moved(pcurve.bounding_box(t0, t1), shift).intersects(&reach) {
             return Some(());
         }
-        let points = segment_meets(&segment, length, prepared, tol)?;
+        let path = PCurve::Line2(Line2::new(start - shift, direction));
+        let points = segment_meets(&path, length, prepared, tol)?;
         if points.is_empty() {
             return Some(());
         }
+        let on_lane = |t: f64| pcurve.eval(t) + shift;
         // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
         // start of the next copy, which reports the same hit.
-        let wound = edge.is_ring() && !pcurve.eval(t1).coincides(pcurve.eval(t0), tol);
+        let wound = edge.is_ring() && !on_lane(t1).coincides(on_lane(t0), tol);
         for p in &points {
-            let at = p.position.xy();
-            let near = |t: f64| pcurve.eval(t).coincides(at, tol);
+            let at = p.position.xy() + shift;
+            let near = |t: f64| on_lane(t).coincides(at, tol);
             if wound && near(t1) {
                 continue;
             }
@@ -440,7 +441,7 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
                 contact: p.contact,
                 at_vertex: (wound || !edge.is_ring()) && (near(t0) || near(t1)),
                 shifted: !unshifted,
-                on_lane: pcurve.eval(p.s),
+                on_lane: on_lane(p.s),
             })?;
         }
         Some(())

@@ -51,8 +51,8 @@ use std::sync::Arc;
 
 use pm_cache::Cache;
 use pm_geometry::{
-    Circle, Continuation, Curve, CurveContinuation, CurveDerivatives, CurveEval, DomainLimit, Frame, Line, PCurve,
-    PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, covers_period, periods_meeting, representative_in,
+    Circle, Continuation, Curve, CurveContinuation, CurveDerivatives, CurveEval, DomainLimit, Frame, Line, Line2,
+    PCurve, PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, covers_period, periods_meeting, representative_in,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
@@ -383,11 +383,12 @@ pub(crate) fn intersect_pcurve(
 }
 
 /// See [`crate::GeometricAlgorithmsPCurve::intersect_prepared`]: a line against a curve all of whose parts are far
-/// from it or cross it cleanly is answered by those crossings alone ([`clean_crossings`]); every other pair by the
-/// general way ([`intersect_prepared_general`]), which the clean way is an optimization of.
+/// from it or cross it cleanly is answered by those crossings alone ([`clean_crossings`], over the spans the line may
+/// reach); every other pair by the general way ([`intersect_prepared_general`]), which the clean way is an
+/// optimization of.
 ///
 /// # Cost
-/// That of [`clean_crossings`] where it answers, otherwise that of [`intersect_prepared_general`] on top.
+/// That of [`clean_in_reach`] where it answers, otherwise that of [`intersect_prepared_general`] on top.
 pub(crate) fn intersect_prepared(
     a: &PCurve,
     (t0, t1): (f64, f64),
@@ -395,11 +396,38 @@ pub(crate) fn intersect_prepared(
     tol: f64,
 ) -> Result<CurveIntersection, IntersectionError> {
     if let PCurve::Line2(line) = a
-        && let Some(found) = clean_crossings(line, (t0, t1), b.curve(), b.range(), tol)
+        && let Some(found) = clean_in_reach(a, line, (t0, t1), b, tol)
     {
         return Ok(found);
     }
     intersect_prepared_general(a, (t0, t1), b, tol)
+}
+
+/// [`clean_crossings`] of the line `a`, which is `line`, over [t0, t1] with `b`, over the hull of the spans of a NURBS curve that the
+/// segment may reach ([`near_hull`], [`reach_of`]) instead of all of them; where it reaches none, the curves meet
+/// nowhere and the answer is that.
+///
+/// # Cost
+/// The boxes of the spans of `b`, once for all its intersections, and a test of each; then that of [`clean_crossings`]
+/// over the spans of the hull.
+fn clean_in_reach(
+    a: &PCurve,
+    line: &Line2,
+    (t0, t1): (f64, f64),
+    b: &PreparedPCurve,
+    tol: f64,
+) -> Option<CurveIntersection> {
+    let range = match b.curve() {
+        PCurve::Nurbs2(_) => {
+            let reach = reach_of(a, (t0, t1), tol);
+            match near_hull(b, reach) {
+                Some(hull) => hull,
+                None => return Some(CurveIntersection::default()),
+            }
+        }
+        PCurve::Line2(_) | PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) => b.range(),
+    };
+    clean_crossings(line, (t0, t1), b.curve(), range, tol)
 }
 
 /// [`intersect_prepared`] by the general way alone: both curves carried onto the plane z = 0 and intersected there as
@@ -3932,6 +3960,10 @@ mod tests {
                 assert_eq!(x, general);
             }
         }
+        assert!(
+            prepared.spans.get().is_some(),
+            "the spans near a path are those of the prepared curve"
+        );
         assert!(
             prepared.image.get().is_none(),
             "clean crossings need no image of the curve in space"
