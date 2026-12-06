@@ -2813,6 +2813,179 @@ fn a_line_drawn_from_a_vertex_of_the_model_starts_at_its_projection() {
 }
 
 #[test]
+fn a_spline_from_a_vertex_of_the_model_is_made_tangent_and_perpendicular_to_the_edges_through_it() {
+    use pm_numerics::Vec3;
+    use pm_protocol::sketch::SplineEndsSpec;
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    let vertex = end.vertices[0].vertex;
+    // A spline that leaves the vertex through two points beside the block.
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [40.0, 25.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [55.0, 20.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::InterpolatingSpline {
+                    points: vec![SketchRef::Name { name: vertex }, created(0), created(1)],
+                    ends: SplineEndsSpec::Open { start: None, end: None },
+                    nodes: None,
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let spline = drawn.created[2][0];
+    let relation = |tangent: bool, edge: NameId| {
+        let (spline, edge) = (SketchRef::Name { name: spline }, SketchRef::Name { name: edge });
+        vec![SketchOp::AddConstraint {
+            constraint: if tangent {
+                ConstraintSpec::Tangent {
+                    curve_a: spline,
+                    curve_b: edge,
+                }
+            } else {
+                ConstraintSpec::Perpendicular {
+                    line_a: edge,
+                    line_b: spline,
+                }
+            },
+        }]
+    };
+    // Of the four edges of the face, the two through the vertex take the relation; the start of the spline lies on
+    // neither of the others.
+    let mut through = Vec::new();
+    for edge in end.edges.iter().map(|e| e.edge) {
+        match ui
+            .send_raw(RequestBody::PreviewSketch {
+                ops: relation(true, edge),
+            })
+            .0
+            .result
+        {
+            ReplyResult::Ok { .. } => through.push(edge),
+            ReplyResult::Failed { error } => {
+                let RequestError::Sketch { error } = error else {
+                    panic!("a sketch error, got {error:?}")
+                };
+                assert_eq!(error.code, "Sketch.NotOnEntity");
+            }
+        }
+    }
+    sketch(ui.send(RequestBody::EndSketchPreview));
+    let [along, across] = through[..] else {
+        panic!("two edges through the vertex, got {through:?}")
+    };
+    let (related, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: relation(true, along),
+    }));
+    // The relation, the start held on the edge, the handle of the start and its leg; the edge and the vertex are two
+    // pieces of reference geometry, so the start is no point of the edge in the sketch.
+    let [relation_name, held, handle, leg] = related.created[0][..] else {
+        panic!("four objects, got {:?}", related.created[0])
+    };
+    assert_eq!(related.derivations.len(), 2);
+    assert!(related.derivations.iter().all(|d| d.construction));
+    let entity = |view: &SketchView, name: NameId| {
+        view.entities
+            .iter()
+            .find(|e| e.name == name)
+            .expect("the entity")
+            .geometry
+            .clone()
+    };
+    let position = |view: &SketchView, name: NameId| {
+        let p = view.points.iter().find(|p| p.name == name).expect("the point").position;
+        Vec3::from(p)
+    };
+    let constraint = |view: &SketchView, name: NameId| {
+        view.constraints
+            .iter()
+            .find(|c| c.name == name)
+            .expect("the constraint")
+            .constraint
+            .clone()
+    };
+    let derivation_of = |view: &SketchView, source: NameId| {
+        view.derivations
+            .iter()
+            .find(|d| d.sources == vec![source])
+            .expect("the reference geometry")
+            .name
+    };
+    let taken = |view: &SketchView, source: NameId| {
+        let derivation = derivation_of(view, source);
+        view.entities
+            .iter()
+            .find(|e| e.derivation == Some(derivation))
+            .expect("the edge in the sketch")
+            .name
+    };
+    let EntitySpec::InterpolatingSpline { points, ends, .. } = entity(&related, spline) else {
+        panic!("a spline through points")
+    };
+    assert_eq!(
+        ends,
+        SplineEndsSpec::Open {
+            start: Some(handle),
+            end: None
+        }
+    );
+    let start = points[0];
+    let edge_line = taken(&related, along);
+    assert_eq!(
+        constraint(&related, held),
+        ConstraintSpec::PointOnCurve {
+            point: start,
+            curve: edge_line
+        }
+    );
+    assert_eq!(
+        constraint(&related, relation_name),
+        ConstraintSpec::Tangent {
+            curve_a: leg,
+            curve_b: edge_line
+        }
+    );
+    assert_eq!(entity(&related, leg), EntitySpec::Line { start, end: handle });
+    let direction = |view: &SketchView, line: NameId| {
+        let EntitySpec::Line { start, end } = entity(view, line) else {
+            panic!("a line")
+        };
+        let d = position(view, end) - position(view, start);
+        d * (1.0 / d.length())
+    };
+    let (leaving, edge_direction) = (direction(&related, leg), direction(&related, edge_line));
+    assert!(
+        leaving.cross(edge_direction).length() < 1e-7,
+        "{leaving:?} along {edge_direction:?}"
+    );
+    // Perpendicular to the other edge through the vertex, the leg lies as it does: the edges of the block meet at a
+    // right angle. The relation alone is new, as the end has its handle; the other edge is held as the first was.
+    let (both, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: relation(false, across),
+    }));
+    assert_eq!(both.created[0].len(), 2, "a relation and a point on the curve");
+    assert_eq!(both.derivations.len(), 3);
+    let other_line = taken(&both, across);
+    assert_eq!(
+        constraint(&both, both.created[0][0]),
+        ConstraintSpec::Perpendicular {
+            line_a: other_line,
+            line_b: leg
+        }
+    );
+    let (leaving, other_direction) = (direction(&both, leg), direction(&both, other_line));
+    assert!(
+        leaving.dot(other_direction).abs() < 1e-7,
+        "{leaving:?} across {other_direction:?}"
+    );
+}
+
+#[test]
 fn the_dimensions_of_picks_outside_the_sketch_name_the_picks() {
     let mut ui = Ui::new();
     let (_, end) = sketch_beside_a_block(&mut ui);

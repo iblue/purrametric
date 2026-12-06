@@ -364,7 +364,7 @@ impl Sketch {
     /// Keeps a point of an edit on a curve with `PointOnCurve` if the curve takes that constraint
     /// ([`Sketch::check_constraint`]); on a spline or a text, which take none, the point is free. Returns the name of
     /// the new constraint, if there is one.
-    fn hold_on(&mut self, point: SketchPointId, curve: EntityId) -> Option<Name> {
+    pub(crate) fn hold_on(&mut self, point: SketchPointId, curve: EntityId) -> Option<Name> {
         let on = Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve });
         self.check_constraint(&on).ok()?;
         Some(self.insert_constraint(on).1)

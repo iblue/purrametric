@@ -104,7 +104,9 @@ pub enum GeometricConstraint<P, E> {
         /// The second line.
         line_b: E,
     },
-    /// Two perpendicular lines.
+    /// Two perpendicular lines. An edit may name a spline through points for a line: it stands for the leg of its end
+    /// that lies on the other curve ([`crate::Sketch::relate_spline_ends`]), which the constraint in the sketch then
+    /// holds.
     Perpendicular {
         /// The first line.
         line_a: E,
@@ -119,7 +121,9 @@ pub enum GeometricConstraint<P, E> {
         line_b: E,
     },
     /// Two curves tangent (G1): at their common end point if they share one, otherwise anywhere; a fixed curve and a
-    /// spline by control points only at an end they share.
+    /// spline by control points only at an end they share. An edit may name a spline through points for a curve: it
+    /// stands for the leg of its end that lies on the other curve ([`crate::Sketch::relate_spline_ends`]), which the
+    /// constraint in the sketch then holds.
     Tangent {
         /// The first curve.
         curve_a: E,
@@ -505,6 +509,37 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
         entities
     }
 
+    /// The point the constraint holds on the curve of an entity, with the entity: of `PointOnCurve`, of `Midpoint` (the
+    /// middle of a line lies on it) and of `CurveFraction`; none of any other constraint. Two curves have such a point
+    /// in common where they meet by a constraint and not by a point both are built on.
+    ///
+    /// # Returns
+    /// The point and the entity.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{Constraint, GeometricConstraint};
+    ///
+    /// use GeometricConstraint as G;
+    /// let on: Constraint<u32, char> = Constraint::Geometric(G::PointOnCurve { point: 1, curve: 'C' });
+    /// assert_eq!(on.held_on_curve(), Some((1, 'C')));
+    /// // A fixed point lies where it is, on no curve.
+    /// let fix: Constraint<u32, char> = Constraint::Geometric(G::Fix { point: 1 });
+    /// assert_eq!(fix.held_on_curve(), None);
+    /// ```
+    pub fn held_on_curve(&self) -> Option<(P, E)> {
+        match self {
+            Constraint::Geometric(
+                GeometricConstraint::PointOnCurve { point, curve: entity }
+                | GeometricConstraint::Midpoint { point, line: entity },
+            )
+            | Constraint::Value(ValueConstraint::CurveFraction {
+                point, curve: entity, ..
+            }) => Some((point.clone(), entity.clone())),
+            Constraint::Geometric(_) | Constraint::Value(_) => None,
+        }
+    }
+
     /// Whether the constraint is a dimension of an angle (between two lines, or of an arc); else a length or none.
     pub fn is_angle(&self) -> bool {
         matches!(
@@ -650,6 +685,35 @@ mod tests {
                 line: 'l'
             })
         );
+    }
+
+    #[test]
+    fn the_constraints_that_put_a_point_on_a_curve_tell_the_point_and_the_curve() {
+        use GeometricConstraint as G;
+        let on: Constraint<u32, char> = Constraint::Geometric(G::PointOnCurve { point: 1, curve: 'C' });
+        assert_eq!(on.held_on_curve(), Some((1, 'C')));
+        let middle: Constraint<u32, char> = Constraint::Geometric(G::Midpoint { point: 2, line: 'L' });
+        assert_eq!(middle.held_on_curve(), Some((2, 'L')));
+        let fraction: Constraint<u32, char> = Constraint::Value(ValueConstraint::CurveFraction {
+            point: 3,
+            curve: 'S',
+            value: 0.25,
+        });
+        assert_eq!(fraction.held_on_curve(), Some((3, 'S')));
+        // A point related to a line without lying on it, and a relation of two curves, hold no point on a curve.
+        let mirrored: Constraint<u32, char> = Constraint::Geometric(G::Symmetric { a: 1, b: 2, line: 'L' });
+        assert_eq!(mirrored.held_on_curve(), None);
+        let tangent: Constraint<u32, char> = Constraint::Geometric(G::Tangent {
+            curve_a: 'A',
+            curve_b: 'B',
+        });
+        assert_eq!(tangent.held_on_curve(), None);
+        let distance: Constraint<u32, char> = Constraint::Value(ValueConstraint::PointLineDistance {
+            point: 1,
+            line: 'L',
+            value: 2.0,
+        });
+        assert_eq!(distance.held_on_curve(), None);
     }
 
     #[test]

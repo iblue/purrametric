@@ -23,10 +23,16 @@ const SMOOTH = {
   fixedB: 407,
   /** A closed spline by control points through the end of `LINE_1` (point 2), which has no ends. */
   loop: 408,
+  /** A spline through points from point 309, where `through` ends. */
+  throughB: 409,
+  /** A closed spline through points through point 305, which has no ends. */
+  ring: 410,
 } as const;
 
 /** The points the curves of `SMOOTH` add to the test sketch. */
-const SMOOTH_POINTS: readonly NameId[] = [301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313];
+const SMOOTH_POINTS: readonly NameId[] = [
+  301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317,
+];
 
 /** A spline by control points of degree 3. */
 function polygon(points: readonly NameId[], closed: boolean): ViewGeometry {
@@ -51,6 +57,16 @@ const SMOOTH_GEOMETRY: readonly (readonly [NameId, ViewGeometry])[] = [
   [SMOOTH.fixedA, { type: 'fixedCurve', ends: [305, 10] }],
   [SMOOTH.fixedB, { type: 'fixedCurve', ends: [10, 311] }],
   [SMOOTH.loop, polygon([2, 312, 313, 311], true)],
+  [
+    SMOOTH.throughB,
+    {
+      type: 'interpolatingSpline',
+      points: [309, 314, 315],
+      ends: { type: 'open', start: null, end: null },
+      nodes: null,
+    },
+  ],
+  [SMOOTH.ring, { type: 'interpolatingSpline', points: [305, 316, 317], ends: { type: 'closed' }, nodes: null }],
 ];
 
 /** The test sketch with the curves of `SMOOTH`. */
@@ -123,8 +139,9 @@ describe('constraintOps of G2 and G3', () => {
         [SMOOTH.line, 8],
         [SMOOTH.line, SMOOTH.fixedA],
         [SMOOTH.fixedA, SMOOTH.fixedB],
-        // A spline through points has its derivatives at an end from all its points.
+        // A spline through points has its second and third derivatives at an end from all its points.
         [SMOOTH.splineA, SMOOTH.through],
+        [SMOOTH.through, SMOOTH.throughB],
         // No common end: apart, a circle, a closed spline, a curve outside the sketch.
         [LINE_1, 4],
         [SMOOTH.splineA, 4],
@@ -157,10 +174,9 @@ describe('constraintOps of tangency at a common end', () => {
     }
   });
 
-  it('relates no two fixed curves, and no spline at no common end or with a spline through points', () => {
+  it('relates no two fixed curves, and no spline at no common end', () => {
     for (const selection of [
       [SMOOTH.fixedA, SMOOTH.fixedB],
-      [SMOOTH.splineA, SMOOTH.through],
       [SMOOTH.splineA, 4],
       [SMOOTH.splineA, 6],
       [SMOOTH.splineA, SMOOTH.loop],
@@ -175,5 +191,75 @@ describe('constraintOps of tangency at a common end', () => {
   it('keeps the tangency of round curves anywhere, at a common end or not', () => {
     expect(smooth('tangent', [LINE_1, 6])).toEqual([{ type: 'tangent', curveA: ref(LINE_1), curveB: ref(6) }]);
     expect(smooth('tangent', [SMOOTH.arc, 8])).toEqual([{ type: 'tangent', curveA: ref(SMOOTH.arc), curveB: ref(8) }]);
+  });
+});
+
+describe('constraintOps at an end of a spline through points', () => {
+  it('makes it tangent to the curve it ends on, a line, a round curve or a spline, as selected', () => {
+    for (const [a, b] of [
+      // A line and round curves, wherever they lie: the kernel finds the end that lies on them.
+      [SMOOTH.through, LINE_1],
+      [SMOOTH.through, 6],
+      [SMOOTH.through, 8],
+      // Another spline through points.
+      [SMOOTH.through, SMOOTH.throughB],
+      // A spline by control points and a fixed curve at an end they share with it (point 305).
+      [SMOOTH.through, SMOOTH.splineA],
+      [SMOOTH.through, SMOOTH.fixedA],
+      // A straight and a circular edge of the model.
+      [SMOOTH.through, MODEL.line],
+      [SMOOTH.through, MODEL.circle],
+    ] as const) {
+      expect(smooth('tangent', [a, b])).toEqual([{ type: 'tangent', curveA: ref(a), curveB: ref(b) }]);
+      expect(smooth('tangent', [b, a])).toEqual([{ type: 'tangent', curveA: ref(b), curveB: ref(a) }]);
+    }
+  });
+
+  it('makes it perpendicular to a line or a spline through points alone, as selected', () => {
+    for (const [a, b] of [
+      [SMOOTH.through, LINE_1],
+      [SMOOTH.through, SMOOTH.throughB],
+      [SMOOTH.through, MODEL.line],
+    ] as const) {
+      expect(smooth('perpendicular', [a, b])).toEqual([{ type: 'perpendicular', lineA: ref(a), lineB: ref(b) }]);
+      expect(smooth('perpendicular', [b, a])).toEqual([{ type: 'perpendicular', lineA: ref(b), lineB: ref(a) }]);
+    }
+    for (const selection of [
+      // Perpendicular relates straight directions.
+      [SMOOTH.through, 6],
+      [SMOOTH.through, 8],
+      [SMOOTH.through, SMOOTH.splineA],
+      [SMOOTH.through, SMOOTH.fixedA],
+      [SMOOTH.through, MODEL.circle],
+    ]) {
+      expect([selection, smooth('perpendicular', selection)]).toEqual([selection, []]);
+    }
+  });
+
+  it('relates it to no curve that has no direction for it, and nothing but a pair', () => {
+    for (const kind of ['tangent', 'perpendicular'] as const) {
+      for (const selection of [
+        // A closed spline has no ends, as the spline or as the curve it would end on.
+        [SMOOTH.ring, LINE_1],
+        [SMOOTH.through, SMOOTH.ring],
+        // A spline by control points and a fixed curve have their tangent only at their ends, which these do not share
+        // with it.
+        [SMOOTH.throughB, SMOOTH.splineA],
+        [SMOOTH.through, SMOOTH.fixedB],
+        [SMOOTH.through, SMOOTH.loop],
+        // No ellipse, no curve of the model the sketch has no line or circle for, no face, no point.
+        [SMOOTH.through, MODEL.ellipse],
+        [SMOOTH.through, MODEL.spline],
+        [SMOOTH.through, MODEL.helix],
+        [SMOOTH.through, MODEL.face],
+        [SMOOTH.through, MODEL.vertex],
+        [SMOOTH.through, 305],
+        // Not a pair.
+        [SMOOTH.through],
+        [SMOOTH.through, LINE_1, 4],
+      ]) {
+        expect([kind, selection, smooth(kind, selection)]).toEqual([kind, selection, []]);
+      }
+    }
   });
 });

@@ -130,10 +130,12 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - horizontal, vertical: one or more lines of the sketch (each), or two or more points, all level with one of them
  *   (e.g. a point and the origin: the point on an axis);
  * - parallel, collinear, equal length: two or more lines, each related to one of them;
- * - perpendicular: two lines;
+ * - perpendicular: two lines; or an open spline through points with the line or the spline through points it ends on
+ *   (see `atSplineEnd`);
  * - tangent: two curves, at least one of them round; or, at an end they share, two curves of the sketch that have
  *   their tangent only at their ends (a spline by control points or a fixed curve) with one of the curves that continue
- *   there (see `continuesAtEnd`), never two fixed curves, which both come from the model;
+ *   there (see `continuesAtEnd`), never two fixed curves, which both come from the model; or an open spline through
+ *   points with the curve it ends on (see `atSplineEnd`);
  * - curvature continuous (G2), G3: two curves of the sketch at an end they share, two lines, two arcs, or a spline by
  *   control points with any curve that continues there (see `continuesAtEnd`); G3 includes G2,
  *   and G2 includes tangency, so the user picks one level;
@@ -169,9 +171,11 @@ export function constraintOps(kind: ConstraintKind, selection: readonly NameId[]
     return added(smoothAtEnd(kind, selection, lookup));
   }
   const general = conditions(kind, selection, lookup);
-  // Tangency of round curves is general, tangency at an end applies to the curves that have their tangent only there:
-  // the two never both hold for one selection.
-  return added(kind === 'tangent' ? [...general, ...smoothAtEnd(kind, selection, lookup)] : general);
+  // Tangency of round curves is general, tangency at an end applies to the curves that have their tangent only there,
+  // and a spline through points takes a relation of direction at its end: no two of them hold for one selection.
+  const atCommonEnd = kind === 'tangent' ? smoothAtEnd(kind, selection, lookup) : [];
+  const atEndOfSpline = kind === 'tangent' || kind === 'perpendicular' ? atSplineEnd(kind, selection, lookup) : [];
+  return added([...general, ...atCommonEnd, ...atEndOfSpline]);
 }
 
 /** The operations that add constraints. */
@@ -231,6 +235,70 @@ function smoothAtEnd(kind: Smoothness, selection: readonly NameId[], lookup: Ske
       : (a.type === b.type && (a.type === 'line' || a.type === 'arc')) ||
         (continuing && pair.some((curve) => curve.type === 'controlPointSpline'));
   return takes ? [{ type: kind, curveA: named(curveA), curveB: named(curveB) }] : [];
+}
+
+/** The relations of direction a spline through points takes at an end: along the other curve there, or across it. */
+type Direction = Extract<ConstraintKind, 'tangent' | 'perpendicular'>;
+
+/** Whether an entity is an open spline through points, which has a direction to relate at its ends. */
+function endsThroughPoints(geometry: ViewGeometry | undefined): boolean {
+  return geometry?.type === 'interpolatingSpline' && geometry.ends.type === 'open';
+}
+
+/**
+ * Whether a curve is one that an open spline through points `spline` of the sketch relates its end to by `kind`: the
+ * kernel relates the leg of that end, a line, so the curve is one a line takes the relation with. Tangent: a line, a
+ * circle or an arc, of the sketch or outside it; another open spline through points; a spline by control points or a
+ * fixed curve of the sketch at an end it shares with the spline, where alone they have a tangent to relate.
+ * Perpendicular: a line of the sketch or outside it, or another open spline through points.
+ */
+function takesSplineEnd(kind: Direction, curve: NameId, spline: ViewGeometry, lookup: SketchLookup): boolean {
+  const object = lookup.outside(curve);
+  if (object !== null) {
+    const outside = outsideKind(object);
+    return outside === 'line' || (kind === 'tangent' && outside === 'round');
+  }
+  const geometry = lookup.entity(curve)?.geometry;
+  if (geometry === undefined) {
+    return false;
+  }
+  if (geometry.type === 'line' || endsThroughPoints(geometry)) {
+    return true;
+  }
+  return (
+    kind === 'tangent' &&
+    (isRound(geometry) ||
+      ((geometry.type === 'fixedCurve' || (geometry.type === 'controlPointSpline' && !geometry.closed)) &&
+        sharedEnd(spline, geometry) !== null))
+  );
+}
+
+/**
+ * The relation of direction of an open spline through points of the sketch with the curve it ends on, in the order of
+ * the selection, or none if the selection is not one such spline and one curve that takes the relation with it (see
+ * `takesSplineEnd`). Which end of the spline it is the kernel decides, as the UI computes no geometry: the end that
+ * lies on the other curve, whose handle it shows and whose leg it relates; it refuses a spline none of whose ends lies
+ * on the curve.
+ *
+ * # Cost
+ * O(1).
+ */
+function atSplineEnd(kind: Direction, selection: readonly NameId[], lookup: SketchLookup): readonly OpConstraint[] {
+  const [a, b] = selection;
+  if (selection.length !== 2 || a === undefined || b === undefined) {
+    return [];
+  }
+  const geometryA = lookup.entity(a)?.geometry;
+  const geometryB = lookup.entity(b)?.geometry;
+  const takes =
+    (geometryA !== undefined && endsThroughPoints(geometryA) && takesSplineEnd(kind, b, geometryA, lookup)) ||
+    (geometryB !== undefined && endsThroughPoints(geometryB) && takesSplineEnd(kind, a, geometryB, lookup));
+  if (!takes) {
+    return [];
+  }
+  return kind === 'tangent'
+    ? [{ type: 'tangent', curveA: named(a), curveB: named(b) }]
+    : [{ type: 'perpendicular', lineA: named(a), lineB: named(b) }];
 }
 
 /**

@@ -285,9 +285,10 @@ export const en = {
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
   'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
   'tip.constraint.parallel': 'Make lines parallel.',
-  'tip.constraint.perpendicular': 'Make two lines perpendicular.',
+  'tip.constraint.perpendicular':
+    'Make two lines perpendicular, or the end of a spline perpendicular to the line it ends on.',
   'tip.constraint.collinear': 'Put lines on one straight line.',
-  'tip.constraint.tangent': 'Make two curves tangent.',
+  'tip.constraint.tangent': 'Make two curves tangent, a spline at the end where it meets the other curve.',
   'tip.constraint.curvatureContinuous':
     'Make two curves curvature continuous where they meet, which includes tangency.',
   'tip.constraint.g3': 'Make the curvature of two curves change continuously where they meet, which includes G2.',

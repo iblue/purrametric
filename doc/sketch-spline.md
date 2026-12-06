@@ -30,7 +30,8 @@ The sketch has splines through fit points (`InterpolatingSpline`) as an entity l
 | a point twice, open below two, closed below three points | – | `Degenerate` on insertion |
 | curve not regular (cusp) | – | `Degenerate` |
 | spline intersects itself | node at the intersection, the loop an edge from the node back to it | – |
-| `PointOnCurve`, tangent etc. with the spline | – | `WrongEntityKind` |
+| `Tangent`, `Perpendicular` with an open spline | by the leg of its end that lies on the other curve ([space-curves.md](space-curves.md), principle 11) | `NotOnEntity` if no end lies on it |
+| `PointOnCurve`, G2, G3 and every other constraint with the spline | – | `WrongEntityKind` |
 | split, trim | pieces with the parameters of the original (see Pieces) | – |
 | extend, offset | – | `WrongEntityKind`, `NotOffsettable` |
 | own parameters that are not valid (not one per point, not ascending from 0 to 1) or on a closed spline | – | `Degenerate` on insertion |
@@ -63,8 +64,8 @@ In the translator: `points` are the fit points, the first and the last as ends (
 - **Point at the cut:** if it lies within the linear resolution on a fit point, on an end of the cutting entity or on the point of the other cut of the same operation (self-crossing), that point is taken, otherwise a new one, which the cutting entity holds if it takes `PointOnCurve`. The two ends of a single loop stay two points at the same location. Two pieces of a spline share it as a common end.
 - **Dragging afterwards:** the parameters and the given derivatives stay as they are, as a given derivative at an end does today. Two pieces stay tangent at their common point, because both have the same derivative.
 - **Deleting a fit point of a piece:** its parameter goes with it; after an end the remaining ones run from 0 to 1 again, and the derivative at the other end is scaled with them.
-- **Constraints:** a spline has none of its own; those on its points stay with the points.
-- **Not included:** extend of a spline or ellipse, constraints and dimensions on the spline.
+- **Constraints:** a spline has none of its own; those on its points stay with the points, and those on the legs of its handles with the legs (tangent and perpendicular at an end are relations of its leg: [space-curves.md](space-curves.md), principle 11).
+- **Not included:** extend of a spline or ellipse, a point on the spline, and dimensions on the spline.
 
 **Cost:** one number per fit point, only for pieces; `nodes` (optional) on the entity, in the protocol (version 35) and in the file (without a new version, an older kernel rejects it). `cut.rs` loses its case distinctions per kind in split and trim.
 
@@ -106,7 +107,7 @@ The new first reasons of the parts that are not correct (last column): Unsupport
 - Two splines that lie almost on each other and only diverge toward one end (a spline and the same one without its last point): the general path without a sign does not decide the section (`Sketch.IntersectionFailed`). A signed distance from a spline would need the projection; open.
 - Projection of B-spline edges of the model into a sketch (`Convert`) as a spline.
 - A spline outside the sketch gives it its points and its pierce points, but no projection: [sketch-outside.md](sketch-outside.md).
-- Constraints on the spline (point on curve, tangent at the ends via the derivative) and derivatives as handles in the sketcher; the tool in the sketcher sets only fit points (natural ends). Planned in [space-curves.md](space-curves.md): handle points, splines by control points, G2 and G3, the bridge.
+- Constraints on the spline (point on curve, tangent at the ends via the derivative) and derivatives as handles in the sketcher; the tool in the sketcher sets only fit points (natural ends). Built in [space-curves.md](space-curves.md): handle points, splines by control points, G2 and G3, the bridge, and tangent and perpendicular at an end of a spline through points (principle 11). Open: a point on the spline, and tangency away from its ends.
 - Bugs among the 542: projection onto a sweep surface with unbounded range (2, `Sweep Internal.Unspecified`), loft (1), classification in the mirror (1).
 
 ## Measurement of the pieces

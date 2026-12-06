@@ -133,6 +133,9 @@ pub enum SketchEdit {
     /// A new constraint (e.g. Sketch 1 / Constraint 12), after checking that its entities have the kinds it needs. A
     /// continuity with a spline by control points starts the spline first ([`Sketch::start_continuity`]), raising its
     /// degree where its points are too few: the names of the points and legs that makes follow that of the constraint.
+    /// A `Tangent` or a `Perpendicular` that names a spline through points is added as the relation of the leg of each
+    /// end of the spline that lies on the other curve ([`Sketch::relate_spline_ends`]): the names of these relations
+    /// come first, then those of what the edit made to hold them (a `PointOnCurve` of the end, its handle, its leg).
     AddConstraint {
         /// The condition.
         constraint: Constraint<SketchRef, SketchRef>,
@@ -357,7 +360,8 @@ impl Sketch {
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if an entity has not the
     /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` two lines or two
     /// arcs with a common end point; for `Tangent` with a fixed curve a line or an arc that shares an end with it);
-    /// [`SketchError::OutOfRange`] for a value outside the range of the dimension
+    /// [`SketchError::NotOnEntity`] for a `Tangent` or a `Perpendicular` with a spline through points none of whose
+    /// ends lies on the other curve; [`SketchError::OutOfRange`] for a value outside the range of the dimension
     /// (see [`Constraint::check_value`]); those of the solve, e.g. [`SketchError::Overconstrained`].
     pub fn add_constraint(&self, constraint: Constraint<Name, Name>) -> Result<(Sketch, Name), SketchError> {
         self.single(SketchEdit::AddConstraint {
@@ -625,6 +629,9 @@ impl Sketch {
                     |r| Ok::<_, SketchError>(found(&points, r)),
                     |r| Ok::<_, SketchError>(found(&entities, r)),
                 )?;
+                if let Some(made) = self.relate_spline_ends(&constraint)? {
+                    return Ok(made);
+                }
                 self.check_constraint(&constraint)?;
                 let raised = self.start_continuity(&constraint);
                 let mut made = vec![self.insert_constraint(constraint).1];
@@ -933,7 +940,7 @@ impl Sketch {
     /// [`SketchError::WrongEntityKind`] for an entity that is no open spline; [`SketchError::NotOnEntity`] for a point
     /// that is none of its ends; [`SketchError::Degenerate`] for a spline whose derivative at the end does not reach
     /// beyond the linear resolution in a third.
-    fn show_handle(&mut self, entity: EntityId, end: SketchPointId) -> Result<Vec<Name>, SketchError> {
+    pub(crate) fn show_handle(&mut self, entity: EntityId, end: SketchPointId) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(entity).clone();
         let (EntityGeometry::InterpolatingSpline(spline), Some((first, last))) = (&e.geometry, e.geometry.ends())
         else {

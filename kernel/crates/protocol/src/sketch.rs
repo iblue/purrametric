@@ -49,7 +49,9 @@ pub enum SketchOp {
         /// Construction geometry: solved, but part of no region. The diagonals of a centred rectangle always are.
         construction: bool,
     },
-    /// A new constraint.
+    /// A new constraint. Creates the constraint; a tangency or a perpendicularity that names a spline through points
+    /// creates one per end of the spline that lies on the other curve, then what the kernel made to hold them (the
+    /// point of the end on the curve, its handle, its leg).
     AddConstraint {
         /// Which.
         constraint: ConstraintSpec<SketchRef>,
@@ -707,7 +709,9 @@ pub enum ConstraintSpec<R> {
         /// The second line.
         line_b: R,
     },
-    /// Two perpendicular lines.
+    /// Two perpendicular lines. An operation may name an open spline through points for a line: it stands for the leg
+    /// of its end that lies on the other curve (the line from the end to its handle, which the kernel shows), and the
+    /// sketch then holds the constraint on that leg.
     Perpendicular {
         /// The first line.
         line_a: R,
@@ -722,7 +726,9 @@ pub enum ConstraintSpec<R> {
         line_b: R,
     },
     /// Two curves tangent at their common point or anywhere; a spline by control points and a curve of the model only
-    /// at an end they share.
+    /// at an end they share. An operation may name an open spline through points for a curve: it stands for the leg of
+    /// its end that lies on the other curve (the line from the end to its handle, which the kernel shows), and the
+    /// sketch then holds the constraint on that leg.
     Tangent {
         /// The first curve.
         curve_a: R,

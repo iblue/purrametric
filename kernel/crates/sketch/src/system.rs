@@ -1035,14 +1035,7 @@ impl System {
         }
         let mut on_curve: BTreeMap<EntityId, Vec<SketchPointId>> = BTreeMap::new();
         for (_, c) in sketch.constraints() {
-            if let Constraint::Geometric(
-                GeometricConstraint::PointOnCurve { point, curve: entity }
-                | GeometricConstraint::Midpoint { point, line: entity },
-            )
-            | Constraint::Value(ValueConstraint::CurveFraction {
-                point, curve: entity, ..
-            }) = c.constraint
-            {
+            if let Some((point, entity)) = c.constraint.held_on_curve() {
                 on_curve.entry(entity).or_default().push(point);
             }
         }

@@ -299,9 +299,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',
   'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
   'tip.constraint.parallel': 'Linien parallel machen.',
-  'tip.constraint.perpendicular': 'Zwei Linien rechtwinklig zueinander machen.',
+  'tip.constraint.perpendicular':
+    'Zwei Linien rechtwinklig zueinander machen, oder das Ende eines Splines rechtwinklig zu der Linie, auf der es liegt.',
   'tip.constraint.collinear': 'Linien auf eine gemeinsame Gerade legen.',
-  'tip.constraint.tangent': 'Zwei Kurven tangential machen.',
+  'tip.constraint.tangent':
+    'Zwei Kurven tangential machen, einen Spline an dem Ende, an dem er die andere Kurve trifft.',
   'tip.constraint.curvatureContinuous':
     'Zwei Kurven dort krümmungsstetig machen, wo sie sich treffen; schließt Tangentialität ein.',
   'tip.constraint.g3': 'Die Krümmung zweier Kurven dort stetig ändern lassen, wo sie sich treffen; schließt G2 ein.',

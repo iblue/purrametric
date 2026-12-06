@@ -25,9 +25,10 @@
 //! refuses with [`SketchError::PlanarOnly`] or, for regions, has none. The constraints are
 //! the same in both; a condition at a point has a row per coordinate, a condition across a direction one row per
 //! component across it (one in the plane, two in space), and distances from lines and angles have no side or sense in
-//! space. Splines by control points do not exist yet; their entities, constraints and errors are absent, not half
-//! present. Ellipses, splines through fit points and texts exist, but take fewer constraints and edits than lines
-//! and arcs: they are not split, trimmed, extended or offset, and a spline and a text take no constraint of their own.
+//! space. Ellipses, splines and texts take fewer constraints and edits than lines and arcs: only a line and an arc are
+//! extended, a text is not split or trimmed and takes no constraint of its own, an ellipse takes a point on it, a
+//! spline by control points continuity at its ends, and a spline through points tangency and perpendicularity at its
+//! ends, by the legs of its handles ([`Sketch::relate_spline_ends`]).
 //! A text is one entity with many curves, the strokes of its outline, which the sketch names after the text.
 //!
 //! # Interface
@@ -56,6 +57,7 @@ mod cut;
 mod derivation;
 mod dimension;
 mod edit;
+mod end_relation;
 mod entity;
 mod error;
 mod fillet;
@@ -101,6 +103,8 @@ mod control_point_tests;
 mod copies_tests;
 #[cfg(test)]
 mod curve_on_faces_tests;
+#[cfg(test)]
+mod end_relation_tests;
 #[cfg(test)]
 mod fixed_curve_tests;
 #[cfg(test)]
