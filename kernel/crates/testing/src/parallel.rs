@@ -3,30 +3,24 @@
 //! not depend on which thread runs it when: the kernel keeps what it records and counts per thread, and every test
 //! builds its part in a world of its own.
 
-use std::panic;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::thread;
-
-/// The stack of a thread of [`in_parallel`]: 16 MiB, twice the stack of the main thread of the platforms, on which the
-/// kernel runs everywhere else.
-const WORKER_STACK: usize = 16 << 20;
 
 /// How many threads the machine offers: one per processor it reports, one where it reports none.
 pub fn processors() -> usize {
     thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-/// `f` of every item, in the order of `items`: each item computed once, on one of `jobs` threads (fewer where there
-/// are fewer items), which take the items in their order as they get free. The calling thread waits for them. An
-/// abort of `f` is passed on to the caller unchanged once every thread has ended; the other threads go on with the
-/// remaining items before that.
+/// `f` of every item, in the order of `items`: each item computed once, on one of `jobs` threads of the pool of the
+/// kernel at a time (fewer where there are fewer items), which take the items in their order as they get free. The
+/// calling thread waits for them. The kernel's own parallel phases inside `f` share the pool, so that threads that
+/// run out of items help the items still running. An abort of `f` is passed on to the caller unchanged once every
+/// item has run; of several, the one of the first item.
 ///
 /// # Preconditions
 /// `jobs` ≥ 1.
 ///
 /// # Cost
-/// The work of the items divided over the threads, a thread start per thread, and the results moved once.
+/// The work of the items divided over the threads, a task of the pool per job, and the results moved once.
 ///
 /// # Examples
 /// ```
@@ -35,44 +29,14 @@ pub fn processors() -> usize {
 /// ```
 pub fn in_parallel<T: Sync, R: Send>(items: &[T], jobs: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     assert!(jobs >= 1, "work runs on at least one thread");
-    let next = AtomicUsize::new(0);
-    let done: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::with_capacity(items.len()));
-    let work = || {
-        loop {
-            // Relaxed: the counter only hands out indices; the results travel through the mutex.
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(item) = items.get(index) else {
-                break;
-            };
-            let result = f(item);
-            done.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push((index, result));
-        }
-    };
-    thread::scope(|scope| {
-        let threads: Vec<_> = (0..jobs.min(items.len()))
-            .map(|_| {
-                thread::Builder::new()
-                    .stack_size(WORKER_STACK)
-                    .spawn_scoped(scope, work)
-                    .expect("a thread of the run starts")
-            })
-            .collect();
-        for thread in threads {
-            if let Err(abort) = thread.join() {
-                panic::resume_unwind(abort);
-            }
-        }
-    });
-    let mut done = done.into_inner().unwrap_or_else(PoisonError::into_inner);
-    done.sort_by_key(|&(index, _)| index);
-    done.into_iter().map(|(_, result)| result).collect()
+    pm_trace::on_pool(|| pm_trace::map_parallel(items, jobs, |_, item| f(item)))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::panic;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
 
     use super::*;
@@ -92,6 +56,9 @@ mod tests {
     #[test]
     fn every_item_is_computed_once_and_several_threads_share_the_work() {
         // Every item waits until a second thread has taken an item, so one thread alone would never end.
+        if pm_trace::threads() < 2 {
+            return;
+        }
         let items: Vec<usize> = (0..64).collect();
         let seen = Mutex::new(Vec::new());
         let threads = Mutex::new(Vec::new());

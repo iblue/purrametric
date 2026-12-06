@@ -2,85 +2,93 @@
 //! slot, the results and the trace of the slots joined in the order of the list. The result is therefore a function
 //! of the input, whichever thread computes which slot when.
 //!
-//! The threads are those the platform offers; where it offers none (WebAssembly without threads reports no
-//! parallelism), the slots run one after the other on the calling thread, with the same result. An abort in a slot
-//! (a bug) is passed on to the caller unchanged when the threads are joined, so the boundary at the feature sees it.
+//! The threads are those of the pool of the process ([`crate::pool`]), which every phase at every level shares; where
+//! it has one thread (WebAssembly without threads reports no parallelism), the slots run one after the other on the
+//! calling thread, with the same result. An abort in a slot (a bug) is passed on to the caller unchanged when the
+//! slots are joined, so the boundary at the feature sees it; when several slots abort, the one with the lowest index.
 
-use std::panic;
-use std::sync::Mutex;
+use std::any::Any;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
+use std::sync::{Mutex, PoisonError};
 
-use crate::{Module, Trace, TraceBuffer};
+use crate::pool;
+use crate::{Module, Trace};
 
-/// The fewest items per thread for which a parallel phase starts a thread. Starting a thread costs about 35 µs
-/// (measured with 2,000 mappings in the process, Release build, WSL2: 16 threads in a scope 0.57 ms, started one
-/// after the other by the calling thread), about as much as integrating a simple face or sampling a few edges, the
-/// cheapest items of the phases. With fewer items per thread the starts cost more than they save: a body of six
-/// faces waited for sixteen starts per integral. Four items keep such a body on two threads and one of hundreds on
-/// all. Depends on the cost of starting a thread on the platform and on the cheapest item of a phase.
-const MIN_ITEMS_PER_THREAD: usize = 4;
+/// The outcome of one item: its result, or the payload of the abort it ended with.
+type Outcome<R> = Result<R, Box<dyn Any + Send>>;
 
-/// `f` of every item, in the order of `items`, computed in parallel slots recorded under `module`: on at most one
-/// thread per [`MIN_ITEMS_PER_THREAD`] items, the calling thread among them.
+/// `f(index, item)` of every item, in the order of `items`: each item computed once, on one of `participants` threads
+/// of the pool at a time (fewer where there are fewer items), which take the items in index order as they get free.
+/// The calling thread works too and waits for the others. Every item runs, also after an abort of another; the
+/// abort of the lowest index is then passed on to the caller unchanged.
+///
+/// # Preconditions
+/// `participants` ≥ 1. `f` must not wait for an item of its own phase (the participants may be one thread), nor hold a
+/// lock or a `OnceLock` build while it starts a phase of its own: a thread that waits takes tasks of other phases
+/// meanwhile, which may want that lock.
 ///
 /// # Cost
-/// The work of the items spread over the threads, plus one thread start per thread besides the calling one and the
-/// results moved once; allocations for the results and the trace buffers.
+/// The work of the items divided over the threads; per item one claim of an index and one lock of its own slot, per
+/// participant one task of the pool; one allocation for the slots.
+pub fn map_parallel<T: Sync, R: Send>(items: &[T], participants: usize, f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+    assert!(participants >= 1, "work runs on at least one thread");
+    let slots: Vec<Mutex<Option<Outcome<R>>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        loop {
+            // Relaxed: the counter only hands out indices; every slot has its own lock.
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(i) else {
+                break;
+            };
+            let outcome = panic::catch_unwind(AssertUnwindSafe(|| f(i, item)));
+            *slots[i].lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+        }
+    };
+    pool::together(participants.min(items.len()).max(1), work);
+    let mut results = Vec::with_capacity(items.len());
+    let mut abort = None;
+    for slot in slots {
+        match slot
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+            .expect("every item is computed")
+        {
+            Ok(result) => results.push(result),
+            Err(payload) => {
+                abort.get_or_insert(payload);
+            }
+        }
+    }
+    if let Some(payload) = abort {
+        panic::resume_unwind(payload);
+    }
+    results
+}
+
+/// `f` of every item, in the order of `items`, computed in parallel slots recorded under `module`: on the threads of
+/// the pool, the calling thread among them.
+///
+/// # Preconditions
+/// As for [`map_parallel`].
+///
+/// # Cost
+/// As for [`map_parallel`], plus the trace buffers of the slots.
 pub fn map_slots<T: Sync, R: Send>(module: Module, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let fork = Trace::fork(module, items.len());
-    let threads = thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(items.len().div_ceil(MIN_ITEMS_PER_THREAD));
-    let mut slots: Vec<Option<(R, TraceBuffer)>> = (0..items.len()).map(|_| None).collect();
-    if threads <= 1 {
-        for (i, item) in items.iter().enumerate() {
-            slots[i] = Some(fork.run_slot(i, || f(item)));
-        }
-    } else {
-        let next = AtomicUsize::new(0);
-        let done = Mutex::new(Vec::with_capacity(items.len()));
-        let work = || {
-            loop {
-                // Relaxed: the counter only hands out indices; the results travel through the mutex.
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= items.len() {
-                    break;
-                }
-                let result = fork.run_slot(i, || f(&items[i]));
-                done.lock()
-                    .expect("no thread panics while holding the lock")
-                    .push((i, result));
-            }
-        };
-        thread::scope(|scope| {
-            let handles: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
-            // The calling thread works too; an abort here unwinds through the scope, which joins the others first.
-            work();
-            for handle in handles {
-                if let Err(abort) = handle.join() {
-                    panic::resume_unwind(abort);
-                }
-            }
-        });
-        for (i, result) in done.into_inner().expect("no thread panics while holding the lock") {
-            slots[i] = Some(result);
-        }
-    }
-    let mut results = Vec::with_capacity(items.len());
-    let mut buffers = Vec::with_capacity(items.len());
-    for slot in slots {
-        let (r, b) = slot.expect("every slot is computed");
-        results.push(r);
-        buffers.push(b);
-    }
+    let slots = map_parallel(items, pool::threads(), |i, item| fork.run_slot(i, || f(item)));
+    let (results, buffers) = slots.into_iter().unzip();
     fork.join(buffers);
     results
 }
 
 #[cfg(test)]
 mod tests {
+    use std::thread::{self, ThreadId};
+
     use super::*;
+    use crate::{Counter, Span, TraceItem, TraceLevel, monotonic_clock};
 
     #[test]
     fn results_come_in_the_order_of_the_items() {
@@ -91,21 +99,96 @@ mod tests {
     }
 
     #[test]
-    fn few_items_run_on_the_calling_thread_and_give_the_same_results() {
-        // The special case (below the items of a second thread, no thread started) against the general one.
+    fn one_participant_runs_on_the_calling_thread_and_gives_the_same_results() {
+        // The special case (no other thread) against the general one.
         let caller = thread::current().id();
-        let items: Vec<u64> = (0..MIN_ITEMS_PER_THREAD as u64).collect();
-        let threads = map_slots(Module::Analysis, &items, |_| thread::current().id());
-        assert!(threads.iter().all(|&t| t == caller));
-        let many: Vec<u64> = (0..1000).collect();
-        let few = map_slots(Module::Analysis, &items, |&x| x * 3);
-        assert_eq!(few, map_slots(Module::Analysis, &many, |&x| x * 3)[..items.len()]);
+        let items: Vec<u64> = (0..100).collect();
+        let alone = map_parallel(&items, 1, |i, _| (i, thread::current().id()));
+        assert!(alone.iter().all(|&(_, t)| t == caller));
+        let shared = map_parallel(&items, 7, |i, &x| (i, x * 3));
+        assert_eq!(
+            alone.iter().map(|&(i, _)| (i, items[i] * 3)).collect::<Vec<_>>(),
+            shared
+        );
+        // One item has nobody to share with, however many participants are asked for.
+        let one = map_parallel(&items[..1], 16, |_, _| thread::current().id());
+        assert_eq!(one, [caller]);
     }
 
     #[test]
-    fn an_abort_in_a_slot_reaches_the_caller() {
+    fn participants_share_the_items() {
+        // Every item waits until a second thread has taken an item, so one thread alone would never end.
+        let participants = pool::threads().min(4);
+        if participants < 2 {
+            return;
+        }
+        let items: Vec<usize> = (0..64).collect();
+        let threads = Mutex::new(Vec::<ThreadId>::new());
+        let seen = map_parallel(&items, participants, |_, &item| {
+            {
+                let mut threads = threads.lock().expect("no abort");
+                if !threads.contains(&thread::current().id()) {
+                    threads.push(thread::current().id());
+                }
+            }
+            while threads.lock().expect("no abort").len() < 2 {
+                thread::yield_now();
+            }
+            item
+        });
+        assert_eq!(seen, items);
+    }
+
+    #[test]
+    fn phases_inside_phases_give_the_same_results_as_alone() {
+        // More outer items than threads, each with an inner phase: the nesting starts no thread of its own and ends.
+        let outer: Vec<u64> = (0..64).collect();
+        let nested = map_slots(Module::Analysis, &outer, |&x| {
+            let inner: Vec<u64> = (0..50).collect();
+            map_slots(Module::Analysis, &inner, |&y| x * 1000 + y)
+        });
+        for (x, row) in nested.iter().enumerate() {
+            let expected: Vec<u64> = (0..50).map(|y| x as u64 * 1000 + y).collect();
+            assert_eq!(*row, expected);
+        }
+    }
+
+    #[test]
+    fn an_abort_in_a_slot_reaches_the_caller_after_the_other_items_ran() {
         let items: Vec<u32> = (0..64).collect();
-        let abort = panic::catch_unwind(|| map_slots(Module::Analysis, &items, |&x| assert!(x != 40, "slot 40")));
-        assert!(abort.is_err());
+        let ran = AtomicUsize::new(0);
+        let abort = panic::catch_unwind(AssertUnwindSafe(|| {
+            map_slots(Module::Analysis, &items, |&x| {
+                assert!(x != 40 && x != 50, "slot {x}");
+                ran.fetch_add(1, Ordering::Relaxed);
+            })
+        }));
+        let payload = abort.expect_err("the abort is passed on");
+        let text = payload.downcast_ref::<String>().expect("the message of the assertion");
+        assert!(text.contains("slot 40"), "the abort of the lowest index: {text}");
+        assert_eq!(ran.load(Ordering::Relaxed), 62);
+    }
+
+    #[test]
+    fn the_trace_of_the_slots_is_in_the_order_of_the_items_on_any_thread() {
+        let items: Vec<u32> = (0..40).collect();
+        let (_, record) = Trace::record(TraceLevel::Spans, "Test 1".to_string(), monotonic_clock, || {
+            Trace::span(Span::SketchSolve, Module::Sketch, || {
+                map_slots(Module::Analysis, &items, |&x| {
+                    Trace::count(Counter::NewtonSteps, u64::from(x))
+                })
+            })
+        });
+        let record = record.expect("a recording at Spans");
+        let slots: Vec<u32> = record
+            .entries
+            .iter()
+            .filter_map(|e| match e.item {
+                TraceItem::Begin(Span::Slot(i)) => Some(i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(slots, items);
+        assert_eq!(record.counters.get(Counter::NewtonSteps), (0..40).sum::<u64>());
     }
 }

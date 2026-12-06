@@ -481,7 +481,7 @@ pub struct TraceFork {
 
 impl TraceFork {
     /// On the thread that processes slot `index`: records `body` into a buffer of its own, bracketed by the span
-    /// `Slot(index)`, without a lock. At `Off` only `body` runs and the buffer is empty.
+    /// `Slot(index)`, without a lock. At `Off` only `body` runs, unrecorded, and the buffer is empty.
     ///
     /// # Preconditions
     /// `index` < the number of slots.
@@ -491,7 +491,9 @@ impl TraceFork {
     pub fn run_slot<T>(&self, index: usize, body: impl FnOnce() -> T) -> (T, TraceBuffer) {
         assert!(index < self.slots, "slot {index} of a phase with {} slots", self.slots);
         let Some((clock, origin)) = self.timing else {
-            return (body(), TraceBuffer::default());
+            // Nothing is recorded, also not into the recording of the thread that runs the slot: a thread that waits
+            // for its own slots takes the slots of other phases meanwhile.
+            return (Trace::unrecorded(body), TraceBuffer::default());
         };
         let thread = if thread::current().id() == self.owner {
             0
@@ -903,6 +905,23 @@ mod tests {
         assert_eq!(v, 5);
         assert!(buffer.entries.is_empty());
         fork.join(vec![TraceBuffer::default(), buffer]);
+    }
+
+    #[test]
+    fn a_slot_of_a_phase_without_recording_counts_into_no_recording_of_the_thread_that_runs_it() {
+        // A thread that waits for its own slots takes those of other phases meanwhile: here the phase is forked
+        // where nothing is recorded, and its slot runs on a thread with a recording of its own.
+        let fork = Trace::fork(Module::Analysis, 1);
+        let (_, record) = record(TraceLevel::Spans, || {
+            Trace::count(Counter::NewtonSteps, 1);
+            let (_, buffer) = fork.run_slot(0, || {
+                assert_eq!(Trace::level(), TraceLevel::Off);
+                Trace::count(Counter::NewtonSteps, 100);
+            });
+            assert!(buffer.entries.is_empty());
+        });
+        let record = record.expect("a recording at Spans");
+        assert_eq!(record.counters.get(Counter::NewtonSteps), 1);
     }
 
     #[test]
