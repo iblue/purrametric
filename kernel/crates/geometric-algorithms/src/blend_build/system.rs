@@ -475,11 +475,13 @@ impl Build<'_> {
     /// A Newton solve per attempt; along a ball whose rate turns by φ in all, about φ / [`MARCH_TARGET_ANGLE`] steps
     /// and the first attempts over the whole way and its halves, at most [`BLEND_MARCH_STEPS`].
     pub(crate) fn march(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, SolveError> {
-        self.march_trailed(from, u, None).map_err(|stopped| stopped.error)
+        self.march_trailed(from, u, None, None).map_err(|stopped| stopped.error)
     }
 
     /// [`Self::march`] that appends every solution it keeps to `trail` (the one at `u` included), and tells where it
-    /// ends before `u` whether it has tried every step ([`Stopped`]).
+    /// ends before `u` whether it has tried every step ([`Stopped`]); with `predicted`, the first attempt, over the
+    /// whole way, starts Newton there and not at the predictor of `from` (the later ones, over shorter steps, do not:
+    /// they are made where it failed).
     ///
     /// # Errors
     /// As for [`Self::march`], with the solutions kept so far in `trail`.
@@ -491,6 +493,7 @@ impl Build<'_> {
         from: &SectionSolution,
         u: f64,
         mut trail: Option<&mut Vec<SectionSolution>>,
+        mut predicted: Option<[f64; 4]>,
     ) -> Result<SectionSolution, Stopped> {
         let mut at = *from;
         let mut h = u - from.u;
@@ -510,7 +513,7 @@ impl Build<'_> {
             if !last && same_parameter(at.u, next) {
                 return Err(Stopped { error, settled: true });
             }
-            match self.step(&at, next) {
+            match self.step(&at, next, predicted.take()) {
                 Ok(s) => {
                     if let Some(kept) = trail.as_deref_mut() {
                         kept.push(s);
@@ -558,17 +561,18 @@ impl Build<'_> {
         Err(Stopped { error, settled: false })
     }
 
-    /// The cross section at u solved from the predictor of `from` where it follows `from` ([`Self::follows`]), and on a
-    /// blend that runs out or rolls along a curve where it has a cross section.
+    /// The cross section at u solved from the predictor of `from` (or from `predicted`, where the caller knows a
+    /// better one) where it follows `from` ([`Self::follows`]), and on a blend that runs out or rolls along a curve
+    /// where it has a cross section.
     ///
     /// # Errors
     /// [`Refused::TooLong`] with the factor of the step at the aim ([`Self::aim`]) where the solution is no
     /// continuation of `from` only because the ball turned, or Newton moved it, further than the step allows;
     /// [`Refused::Failed`] with the error of Newton, or [`SolveError::NotConverged`] where the solution does not follow
     /// otherwise or has no cross section where it needs one.
-    fn step(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, Refused> {
+    fn step(&self, from: &SectionSolution, u: f64, predicted: Option<[f64; 4]>) -> Result<SectionSolution, Refused> {
         let du = u - from.u;
-        let predicted = std::array::from_fn(|i| from.x[i] + from.rate[i] * du);
+        let predicted = predicted.unwrap_or_else(|| std::array::from_fn(|i| from.x[i] + from.rate[i] * du));
         // Towards a run-out the two balls that touch both supports come together: the other one has no cross section,
         // since the contact points lie on the wrong sides of its shoulder, and a step that lands on it is too long.
         let runs_out = matches!(self.definition.start(), BlendStart::RunOuts(_));

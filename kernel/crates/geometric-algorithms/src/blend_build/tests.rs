@@ -2177,7 +2177,7 @@ fn a_march_into_a_fold_ends_where_no_step_is_left_and_has_kept_every_solution_it
     let build = Build::of_surface(&b);
     let from = solution_at(&b, inner);
     let mut trail = Vec::new();
-    let Err(stopped) = build.march_trailed(&from, outer, Some(&mut trail)) else {
+    let Err(stopped) = build.march_trailed(&from, outer, Some(&mut trail), None) else {
         panic!("the march across the fold arrives");
     };
     assert!(stopped.settled);
@@ -2456,6 +2456,42 @@ const DIFFERENCE_STEP: f64 = 1e-4;
 /// How far a derivative in closed form may lie from the central difference, relative to its size and 1: the error
 /// of the difference, h² · f‴ / 6, and the rounding of the solutions over 2h.
 const DIFFERENCE_MATCH: f64 = 1e-5;
+
+#[test]
+fn a_cross_section_between_two_known_ones_starts_from_their_cubic_interpolant() {
+    // The round of the rim, whose contact points turn about the axis: between the solutions at 0.2 and 0.6 the
+    // interpolant of their unknowns and rates is far nearer to the solution at 0.4 than the linear predictor from
+    // either, whichever is the nearer one, by at least a factor of twenty; beside them, where there is a neighbour on one side only, there is none.
+    let b = rim_round();
+    let build = Build::of_surface(&b);
+    let (low, high) = (solution_at(&b, 0.2), solution_at(&b, 0.6));
+    let known: BTreeMap<i64, SectionSolution> = [low, high].into_iter().map(|s| (total_order_key(s.u), s)).collect();
+    let error = |x: [f64; 4], exact: &SectionSolution| {
+        x.iter()
+            .zip(exact.x)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, |most, e| {
+                larger_exact(most, e, "errors of one place, the largest")
+            })
+    };
+    for u in [0.3, 0.4, 0.5] {
+        let exact = solution_at(&b, u);
+        let nearest = nearest_solution(&known, u);
+        let hermite = build
+            .interpolated(&known, &nearest, u)
+            .expect("a neighbour on both sides");
+        let du = u - nearest.u;
+        let linear = std::array::from_fn(|i| nearest.x[i] + nearest.rate[i] * du);
+        let (hermite, linear) = (error(hermite, &exact), error(linear, &exact));
+        assert!(
+            hermite < linear / 20.0,
+            "at {u}: {hermite} against {linear} of the linear predictor"
+        );
+    }
+    let outside = solution_at(&b, 0.8);
+    assert!(build.interpolated(&known, &outside, 0.8).is_none());
+    assert!(build.interpolated(&known, &low, 0.1).is_none());
+}
 
 #[test]
 fn the_second_derivatives_of_a_support_are_the_differences_of_its_first() {

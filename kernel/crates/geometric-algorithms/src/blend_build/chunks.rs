@@ -116,6 +116,48 @@ fn cell_place(from: f64, to: f64, cell: u32) -> f64 {
 }
 
 impl Build<'_> {
+    /// The unknowns of the cross section at u between the solutions of `known` on both sides of it, where there is one on
+    /// each: the cubic Hermite interpolant of their unknowns and rates, on the sheet of `nearest`, the one of them
+    /// nearer to u. A cross section between two known ones is far nearer to it than to the linear predictor from one:
+    /// its error is that of the fourth derivative over the width of the gap, not of the second. Empty where u has a
+    /// neighbour on one side only.
+    ///
+    /// # Preconditions
+    /// `nearest` is the solution of `known` nearest to u ([`nearest_solution`]).
+    ///
+    /// # Cost
+    /// Two lookups in the map and O(1).
+    pub(super) fn interpolated(
+        &self,
+        known: &BTreeMap<i64, SectionSolution>,
+        nearest: &SectionSolution,
+        u: f64,
+    ) -> Option<[f64; 4]> {
+        let key = total_order_key(u);
+        let below = known.range(..key).next_back().map(|(_, s)| s)?;
+        let above = known.range(key..).next().map(|(_, s)| s)?;
+        let nearer_below = below.u.to_bits() == nearest.u.to_bits();
+        let other = if nearer_below { above } else { below };
+        // The unknowns at both ends, those of the farther one on the sheet of the nearer.
+        let (first, last) = if nearer_below {
+            (nearest.x, self.on_sheet(other.x, nearest.x))
+        } else {
+            (self.on_sheet(other.x, nearest.x), nearest.x)
+        };
+        let width = above.u - below.u;
+        let s = (u - below.u) / width;
+        let (s2, s3) = (s * s, s * s * s);
+        let (h00, h10, h01, h11) = (
+            2.0 * s3 - 3.0 * s2 + 1.0,
+            s3 - 2.0 * s2 + s,
+            -2.0 * s3 + 3.0 * s2,
+            s3 - s2,
+        );
+        Some(std::array::from_fn(|i| {
+            h00 * first[i] + h10 * width * below.rate[i] + h01 * last[i] + h11 * width * above.rate[i]
+        }))
+    }
+
     /// The solutions at `breaks` marched from `start` towards the other end, each from the one before over one span,
     /// up to the first break without a cross section that counts ([`Self::section_end`]), which is returned with them
     /// with the reason and how far the march to it came ([`Stop`]); `start` comes first.
@@ -180,7 +222,7 @@ impl Build<'_> {
     /// A march.
     fn counted_march(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, Stop> {
         let mut trail = Vec::new();
-        match self.march_trailed(from, u, Some(&mut trail)) {
+        match self.march_trailed(from, u, Some(&mut trail), None) {
             Ok(s) => self.section_end(&s).map_or(Ok(s), |limit| {
                 Err(Stop {
                     limit,
@@ -290,8 +332,14 @@ impl Build<'_> {
             match cached {
                 Some(s) => Ok(s),
                 None => {
-                    let nearest = nearest_solution(&known.borrow(), u);
-                    let s = self.march(&nearest, u)?;
+                    let (nearest, predicted) = {
+                        let known = known.borrow();
+                        let nearest = nearest_solution(&known, u);
+                        (nearest, self.interpolated(&known, &nearest, u))
+                    };
+                    let s = self
+                        .march_trailed(&nearest, u, None, predicted)
+                        .map_err(|stopped| stopped.error)?;
                     known.borrow_mut().insert(total_order_key(u), s);
                     Ok(s)
                 }
