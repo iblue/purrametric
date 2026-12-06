@@ -228,7 +228,7 @@
 //!   - A seam is no rim: a range of a periodic surface is cut to one period only where it covers one, and a branch runs
 //!     on across the seam in the parameter plane.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -1252,8 +1252,11 @@ type Slab = (f64, f64, Option<(ParameterAxis, f64)>);
 /// the tolerance.
 struct Search<'s> {
     pair: SurfacePair,
-    /// The way of the search for start points.
-    way: Way<'s>,
+    /// The way of the search for start points, chosen from the pair on first use ([`Search::way`]): a search that
+    /// only traces from points it is given never asks.
+    way: OnceCell<Way<'s>>,
+    /// Whether the caller reports touches ([`Search::new`]), which the way depends on.
+    reported: bool,
     a: &'s Surface,
     b: &'s Surface,
     region: SearchRegion,
@@ -1470,7 +1473,7 @@ const ZONE_SHARE: f64 = 0.2;
 impl Search<'_> {
     /// The side whose parameter plane a walkthrough shows: the subdivided one.
     fn shown(&self) -> Side {
-        match self.way {
+        match self.way() {
             Way::Sections(side, _) => side,
             Way::Implicit(side) => side.other(),
             Way::General | Way::Tubes(_) => Side::A,
@@ -1481,7 +1484,7 @@ impl Search<'_> {
         use pm_trace::{Module, Tagged, Trace};
         Trace::step(Module::GeometricAlgorithms, "ssi.region", || {
             let side = self.shown();
-            let way = match self.way {
+            let way = match self.way() {
                 Way::Sections(Side::A, _) => {
                     "along the cross sections of the blend surface a, b enters by its signed distance"
                 }
@@ -1515,7 +1518,7 @@ impl Search<'_> {
         TracedSideField {
             surface: self.pair.surface(side).clone(),
             range: self.uv(side),
-            against: match self.way {
+            against: match self.way() {
                 Way::Sections(blend, _) if self.pair.surface(blend.other()).implicit().is_some() => {
                     SideMeasure::Distance(self.pair.surface(blend.other()).clone())
                 }
@@ -1901,17 +1904,22 @@ impl<'s> Search<'s> {
     /// # Cost
     /// That of `body`; below [`pm_trace::TraceLevel::Calls`] one comparison more.
     fn on_its_way<T>(&self, body: impl FnOnce() -> T) -> T {
+        // The way is the name of the span: chosen for it only where the span is recorded.
+        if pm_trace::Trace::level() < pm_trace::TraceLevel::Calls {
+            return body();
+        }
         pm_trace::Trace::span(
-            pm_trace::Span::IntersectionWay(self.way.name()),
+            pm_trace::Span::IntersectionWay(self.way().name()),
             pm_trace::Module::GeometricAlgorithms,
             body,
         )
     }
 
-    /// The search over `region` cut to the domains, with the points of the hints `through`, its way chosen with the
-    /// touches the hints report ([`sections_side`]); empty if a range is empty there, or if the space of the region is
-    /// below the minimum size (its diagonal at most [`MIN_FEATURE_FACTOR`] times the tolerance): every curve in it is
-    /// shorter than an edge may be, and its only content is the points of the hints, which the caller has.
+    /// The search over `region` cut to the domains, with the points of the hints `through`, its way to be chosen on
+    /// first use with the touches the hints report ([`Search::way`]); empty if a range is empty there, or if the space
+    /// of the region is below the minimum size (its diagonal at most [`MIN_FEATURE_FACTOR`] times the tolerance): every
+    /// curve in it is shorter than an edge may be, and its only content is the points of the hints, which the caller
+    /// has.
     fn new(a: &'s Surface, b: &'s Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Option<Search<'s>> {
         let through = &hints.through;
         assert!(
@@ -1962,17 +1970,10 @@ impl<'s> Search<'s> {
         // The caller reports touches: points of `through` at which it knows the surfaces touch, or tangential known
         // branches.
         let reported = !hints.touching.is_empty() || hints.known.iter().any(|k| k.contact == Contact::Tangential);
-        let way = match (sections_side(a, b, &cut, reported, tol), implicit) {
-            (Some((blend, distance)), _) => Way::Sections(blend, distance),
-            (None, side) => match (tubes::Tubes::of(a, b, region.space.diagonal(), tol), side) {
-                (Some(tubes), _) => Way::Tubes(tubes),
-                (None, Some(side)) => Way::Implicit(side),
-                (None, None) => Way::General,
-            },
-        };
         let mut search = Search {
             pair: SurfacePair::new(a.clone(), b.clone(), implicit),
-            way,
+            way: OnceCell::new(),
+            reported,
             a,
             b,
             region: cut,
@@ -1988,6 +1989,54 @@ impl<'s> Search<'s> {
         };
         search.through = through.iter().map(|&p| search.through(p)).collect();
         Some(search)
+    }
+
+    /// The way of the search for start points, chosen from the pair with the touches the hints report
+    /// ([`sections_side`]) on the first call.
+    ///
+    /// # Cost
+    /// The first call: the proof of the tube of a blend surface ([`sections::Distance::of`]) where one side is one;
+    /// otherwise O(1). Then a copy.
+    fn way(&self) -> Way<'s> {
+        *self.way.get_or_init(|| {
+            match (
+                sections_side(self.a, self.b, &self.region, self.reported, self.tol),
+                implicit_side(self.a, self.b),
+            ) {
+                (Some((blend, distance)), _) => Way::Sections(blend, distance),
+                (None, side) => match (self.tubes(), side) {
+                    (Some(tubes), _) => Way::Tubes(tubes),
+                    (None, Some(side)) => Way::Implicit(side),
+                    (None, None) => Way::General,
+                },
+            }
+        })
+    }
+
+    /// The tubes of the pair, where it has them ([`tubes::Tubes::of`]), whether or not the pair takes their way.
+    fn tubes(&self) -> Option<tubes::Tubes> {
+        tubes::Tubes::of(self.a, self.b, self.region.space.diagonal(), self.tol)
+    }
+
+    /// The tubes of the pair where it takes the way of the tubes, which the way along the cross sections precedes. The
+    /// choice of the way is made only for a pair that has tubes: any other is not on that way, whichever it takes.
+    ///
+    /// # Cost
+    /// O(1) for a pair without tubes; otherwise that of [`Search::way`].
+    fn tubes_way(&self) -> Option<tubes::Tubes> {
+        if self.way.get().is_none() {
+            self.tubes()?;
+        }
+        match self.way() {
+            Way::Tubes(tubes) => Some(tubes),
+            Way::Sections(..) | Way::Implicit(_) | Way::General => None,
+        }
+    }
+
+    /// Sets the way, for the tests of a way against the general case.
+    #[cfg(test)]
+    fn set_way(&mut self, way: Way<'s>) {
+        self.way = OnceCell::from(way);
     }
 
     /// The intersection, see [`traced`]: the zones of the touches known from the hints (see [`KnownTouch`]), the start
@@ -2014,8 +2063,8 @@ impl<'s> Search<'s> {
             .map(KnownTouch::Strip)
             .chain(about_points.iter().map(|(_, zone)| zone.clone()))
             .collect();
-        if let Way::Tubes(tubes) = &self.way {
-            return self.traced_as_tubes(tubes, hints, &zones);
+        if let Some(tubes) = self.tubes_way() {
+            return self.traced_as_tubes(&tubes, hints, &zones);
         }
         let mut touches = Vec::new();
         let mut found = FoundTouches::default();
@@ -2164,8 +2213,8 @@ impl<'s> Search<'s> {
             .map(KnownTouch::Strip)
             .chain(about_points.iter().map(|(_, zone)| zone.clone()))
             .collect();
-        if let Way::Tubes(tubes) = &self.way {
-            return self.traced_as_tubes(tubes, hints, &zones);
+        if let Some(tubes) = self.tubes_way() {
+            return self.traced_as_tubes(&tubes, hints, &zones);
         }
         // The points of the hints that lie on both surfaces: the starts. One that lies off a surface starts nothing;
         // pulled onto the surfaces it would start whatever branch lies nearest, which nobody asked for.
@@ -2666,7 +2715,7 @@ impl<'s> Search<'s> {
     /// A jet of the gap where it is not convex there or `p` lies at a pole; otherwise the following of the crest and
     /// its band.
     fn seek_crest_through(&self, p: &GuidePoint) -> bool {
-        let side = match self.way {
+        let side = match self.way() {
             Way::Sections(side, _) => side,
             Way::Implicit(implicit) => implicit.other(),
             Way::General | Way::Tubes(_) => self.crest_side(),
@@ -3887,7 +3936,7 @@ impl<'s> Search<'s> {
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         // What the way along the cross sections left undecided goes with it where it declines or fails.
         let before = self.uncertain.borrow().len();
-        match self.way {
+        match self.way() {
             Way::Sections(side, distance) => match self.section_start_points(side, distance, zones, hints, found)? {
                 Ok(Some((starts, candidates, found))) => {
                     touches.extend(found);
@@ -8830,7 +8879,7 @@ mod tests {
         let Some(mut search) = Search::new(a, b, region, hints, tol) else {
             return Ok(Geometry::default());
         };
-        search.way = Way::General;
+        search.set_way(Way::General);
         search.traced(hints)
     }
 
@@ -11182,7 +11231,7 @@ mod tests {
         let mut search = Search::new(a, b, region, hints, tol).expect("the ranges overlap");
         let side = implicit_side(a, b).unwrap_or_else(|| panic!("a pair with an implicit side: {a} and {b}"));
         // A blend surface against an implicit one takes the way along the cross sections; here the implicit way.
-        search.way = Way::Implicit(side);
+        search.set_way(Way::Implicit(side));
         let implicit = search.traced(hints).expect("the implicit way");
         let general = traced_generally(a, b, region, hints, tol).expect("the general way");
         same_results(&implicit, &general, tol, &format!("{a} and {b}"));
@@ -11202,7 +11251,7 @@ mod tests {
         let none = Hints::default();
         let search = Search::new(a, b, region, &none, tol).expect("the ranges overlap");
         assert!(
-            matches!(search.way, Way::Tubes(_)),
+            matches!(search.way(), Way::Tubes(_)),
             "the way of the tubes for {a} and {b}"
         );
         let tubes = search.traced(&none).expect("the way of the tubes");
@@ -11298,7 +11347,7 @@ mod tests {
         for way in [None, Some(Side::A)] {
             let mut search = Search::new(&a, &b, &cut, &hints, TOL).expect("the ranges overlap");
             if let Some(side) = way {
-                search.way = Way::Implicit(side);
+                search.set_way(Way::Implicit(side));
             }
             let found = search.traced(&hints).expect("no failure");
             for (i, r) in found.branches.iter().enumerate() {
@@ -11337,7 +11386,7 @@ mod tests {
         let mut cut = region(&a, &b);
         cut.space = Box3::new(Vec3::new(-30.0, -5.0, -5.0), Vec3::new(10.0, 40.0, 5.0));
         let mut search = Search::new(&a, &b, &cut, &hints, TOL).expect("the ranges overlap");
-        assert!(matches!(search.way, Way::Tubes(_)));
+        assert!(matches!(search.way(), Way::Tubes(_)));
         let found = search.traced(&hints).expect("the way of the tubes");
         assert_eq!(junctions(&found), 4);
         for r in &found.branches {
@@ -11357,7 +11406,7 @@ mod tests {
         // along the top, where the tubes stay close. A part of it traced anew from its seed is the arc around the tube
         // through the next crossing instead, which does not end where the part ended; such a crossing is not resolved,
         // and is an undecided region of its own (before, the arc took the junction of the part it did not end at).
-        search.way = Way::Implicit(Side::A);
+        search.set_way(Way::Implicit(Side::A));
         let gave_up = search.traced(&hints).expect("undecided regions, no failure");
         assert!(!gave_up.uncertain.is_empty());
         assert!(
@@ -11411,7 +11460,7 @@ mod tests {
         let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::new(5.0, 0.0, 0.0), Vec3::Y), 1.0));
         for (a, b) in [(&cylinder, &torus), (&torus, &cylinder)] {
             let search = Search::new(a, b, &region(a, b), &Hints::default(), TOL).expect("the ranges overlap");
-            assert!(matches!(search.way, Way::Tubes(_)));
+            assert!(matches!(search.way(), Way::Tubes(_)));
             let x = search.traced(&Hints::default()).expect("the way of the tubes");
             holds_the_touch_circle(&x, Vec3::new(5.0, 0.0, 0.0), 1.0);
         }
@@ -11419,7 +11468,7 @@ mod tests {
         for (c, major) in [(10.0, 5.0), (3.0, 2.0)] {
             let (a, b) = (torus_about_z(0.0, 0.0, 5.0, 1.0), torus_about_z(c, 0.0, major, 1.0));
             let search = Search::new(&a, &b, &region(&a, &b), &Hints::default(), TOL).expect("the ranges overlap");
-            assert!(matches!(search.way, Way::Tubes(_)));
+            assert!(matches!(search.way(), Way::Tubes(_)));
             let x = search.traced(&Hints::default()).expect("the way of the tubes");
             holds_the_touch_circle(&x, Vec3::new(5.0, 0.0, 0.0), 1.0);
         }
@@ -11429,7 +11478,7 @@ mod tests {
     fn tubes_take_no_closed_start_points_off_their_position() {
         let is_tubes = |a: &Surface, b: &Surface| {
             let hints = Hints::default();
-            Search::new(a, b, &region(a, b), &hints, TOL).is_some_and(|s| matches!(s.way, Way::Tubes(_)))
+            Search::new(a, b, &region(a, b), &hints, TOL).is_some_and(|s| matches!(s.way(), Way::Tubes(_)))
         };
         let torus = torus_about_z(0.0, 0.0, 5.0, 1.0);
         // Of another radius, in another plane, about a tilted axis.
@@ -11609,7 +11658,9 @@ mod tests {
             let (a, b, region) = tori_on_one_tube(u, v_a, v_b);
             let implicitly = |hints: &Hints| {
                 let mut search = Search::new(&a, &b, &region, hints, TOL).expect("the ranges overlap");
-                search.way = Way::Implicit(implicit_side(&a, &b).expect("a pair with an implicit side"));
+                search.set_way(Way::Implicit(
+                    implicit_side(&a, &b).expect("a pair with an implicit side"),
+                ));
                 search.traced(hints)
             };
             let found = implicitly(&Hints::default()).expect("the touches along the rims");
@@ -11800,7 +11851,7 @@ mod tests {
         let way_with = |a: &Surface, b: &Surface, hints: &Hints| {
             let region = test_region(a, b);
             let search = Search::new(a, b, &region, hints, TOL).expect("the ranges overlap");
-            match search.way {
+            match search.way() {
                 Way::Sections(side, sections::Distance::BlendTube(..)) => Some(side),
                 Way::Sections(..) | Way::Implicit(_) | Way::Tubes(_) => {
                     panic!("two blends have no other signed distance")
@@ -12625,7 +12676,7 @@ mod tests {
             for (a, b) in [(blend.clone(), other.clone()), (other.clone(), blend.clone())] {
                 let region = test_region(&a, &b);
                 let search = Search::new(&a, &b, &region, &Hints::default(), TOL).expect("the ranges overlap");
-                let Way::Sections(side, distance) = search.way else {
+                let Way::Sections(side, distance) = search.way() else {
                     panic!("{name}: the way along the cross sections");
                 };
                 assert!(
@@ -12807,7 +12858,7 @@ mod tests {
         };
         let hints = Hints::default();
         let mut search = Search::new(&a, &b, &r, &hints, TOL).expect("the ranges overlap");
-        search.way = Way::General;
+        search.set_way(Way::General);
         let undecided = Box2::new(Vec2::new(0.4, 0.4), Vec2::new(0.6, 0.6));
         search.undecided(undecided, undecided, space, UncertainReason::MinimumSize);
         let x = search.traced(&hints).expect("an intersection");

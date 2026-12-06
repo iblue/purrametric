@@ -2192,7 +2192,7 @@ mod tests {
         let torus = Surface::Torus(Torus::new(frame(Vec3::new(0.0, 4.5, 2.5), Vec3::X), 1.0, 0.4));
         for other in [x, torus] {
             let search = Search::new(&p, &other, &region(&p, &other), &Hints::default(), TOL).expect("a search");
-            let Way::Sections(Side::A, distance) = search.way else {
+            let Way::Sections(Side::A, distance) = search.way() else {
                 panic!("the way along the cross sections with the rim round as P");
             };
             let own = search.uv(Side::A);
