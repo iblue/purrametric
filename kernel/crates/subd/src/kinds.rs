@@ -39,6 +39,19 @@ impl Cage {
     ///
     /// # Preconditions
     /// The cage meets the invariants the index depends on ([`Cage::topology`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, EdgeIndex};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let cage = builder.finish().cage;
+    /// // Every edge of a lone triangle is a boundary edge, and so sharp.
+    /// assert!(cage.is_sharp_edge(EdgeIndex::from_at(0)));
+    /// ```
     pub fn is_sharp_edge(&self, edge: EdgeIndex) -> bool {
         let topology = self.topology();
         topology.is_boundary_edge(edge) || matches!(self.edge(topology.edge_id(edge)).sharpness(), Sharpness::Crease)
@@ -56,6 +69,21 @@ impl Cage {
     ///
     /// # Cost
     /// O(valence), an allocation per sector.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let cage = builder.finish().cage;
+    /// let vertex = cage.topology().vertex_index(corners[0]).expect("a vertex");
+    /// // A vertex of a lone triangle: one open sector of one face between its two boundary edges.
+    /// let sectors = cage.sectors(vertex);
+    /// assert_eq!((sectors.len(), sectors[0].faces.len(), sectors[0].closed), (1, 1, false));
+    /// ```
     pub fn sectors(&self, vertex: VertexIndex) -> Vec<Sector> {
         let ring = self.topology().ring(vertex);
         let sharp: Vec<bool> = ring.spokes.iter().map(|&edge| self.is_sharp_edge(edge)).collect();
@@ -102,6 +130,20 @@ impl Cage {
     ///
     /// # Cost
     /// O(valence).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, VertexKind};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let cage = builder.finish().cage;
+    /// let vertex = cage.topology().vertex_index(corners[0]).expect("a vertex");
+    /// // The boundary turns around a single face: the vertex is an automatic corner.
+    /// assert_eq!(cage.vertex_kind(vertex), VertexKind::AutomaticCorner);
+    /// ```
     pub fn vertex_kind(&self, vertex: VertexIndex) -> VertexKind {
         let topology = self.topology();
         if self.vertex(topology.vertex_id(vertex)).is_corner() {

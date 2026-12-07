@@ -64,6 +64,25 @@ impl CageTopology {
     ///
     /// # Cost
     /// O(elements log elements) for the lookup of the edge of every side; the tables are allocated once.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, CageError, CageTopology};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let [a, b, c] = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&[a, b, c]);
+    /// let cage = builder.finish().cage;
+    /// let topology = CageTopology::build(&cage).expect("a triangle");
+    /// assert_eq!((topology.vertex_count(), topology.edge_count(), topology.face_count()), (3, 3, 1));
+    ///
+    /// // A second triangle through the same side in the same direction cannot be indexed.
+    /// let mut builder = CageBuilder::new(&cage);
+    /// let d = builder.add_vertex(Vec3::Z);
+    /// builder.add_face(&[a, b, d]);
+    /// assert!(matches!(CageTopology::build(&builder.finish().cage), Err(CageError::EdgeNotOriented(_))));
+    /// ```
     pub fn build(cage: &Cage) -> Result<CageTopology, CageError> {
         let vertices: IdTable<CageVertexId, VertexIndex> = IdTable::new(&cage.vertices);
         let edges: IdTable<CageEdgeId, EdgeIndex> = IdTable::new(&cage.edges);
@@ -409,6 +428,21 @@ impl CageTopology {
     ///
     /// # Cost
     /// O(valence), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let cage = builder.finish().cage;
+    /// let topology = cage.topology();
+    /// let vertex = topology.vertex_index(corners[1]).expect("a vertex");
+    /// assert_eq!(topology.fan(vertex).count(), 1);
+    /// assert!(topology.is_boundary_vertex(vertex));
+    /// ```
     pub fn fan(&self, vertex: VertexIndex) -> Fan<'_> {
         let start = self.outgoing(vertex);
         Fan {
@@ -420,8 +454,26 @@ impl CageTopology {
 
     /// The faces around a vertex and the edges between them, in the order of the fan, as one sector without cuts.
     ///
+    /// # Parameters
+    /// - `vertex`: the dense index of the vertex.
+    ///
     /// # Cost
     /// O(valence), two allocations.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let cage = builder.finish().cage;
+    /// let topology = cage.topology();
+    /// let ring = topology.ring(topology.vertex_index(corners[0]).expect("a vertex"));
+    /// // One face between its two boundary edges: an open run with one spoke more than faces.
+    /// assert_eq!((ring.faces.len(), ring.spokes.len(), ring.closed), (1, 2, false));
+    /// ```
     pub fn ring(&self, vertex: VertexIndex) -> Sector {
         let mut faces = Vec::new();
         let mut spokes = Vec::new();

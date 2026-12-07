@@ -30,6 +30,15 @@ impl<T> History<T> {
     ///
     /// # Parameters
     /// - `state`: the state that is opened.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_arena::History;
+    ///
+    /// let history = History::new("sketch");
+    /// assert_eq!(*history.current(), "sketch");
+    /// assert!(!history.has_previous() && !history.has_next());
+    /// ```
     pub fn new(state: T) -> History<T> {
         History::with_depth(state, HISTORY_DEPTH)
     }
@@ -62,6 +71,20 @@ impl<T> History<T> {
     ///
     /// # Cost
     /// O(1), O(depth) where the oldest state is dropped.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_arena::History;
+    ///
+    /// let mut history = History::with_depth("opened", 2);
+    /// history.push("moved");
+    /// history.push("creased");
+    /// history.push("extruded");
+    /// // Only two steps back are kept: "opened" is gone.
+    /// assert_eq!(history.undo(), Some(&"creased"));
+    /// assert_eq!(history.undo(), Some(&"moved"));
+    /// assert_eq!(history.undo(), None);
+    /// ```
     pub fn push(&mut self, state: T) {
         self.states.truncate(self.current + 1);
         self.states.push(state);
@@ -74,6 +97,17 @@ impl<T> History<T> {
     }
 
     /// Goes back one step and returns the state then current; empty if there is no previous state.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_arena::History;
+    ///
+    /// let mut history = History::new(1);
+    /// history.push(2);
+    /// assert_eq!(history.undo(), Some(&1));
+    /// assert_eq!(history.redo(), Some(&2));
+    /// assert_eq!(history.redo(), None);
+    /// ```
     pub fn undo(&mut self) -> Option<&T> {
         if !self.has_previous() {
             return None;

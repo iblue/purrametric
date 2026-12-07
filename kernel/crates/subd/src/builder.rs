@@ -75,6 +75,18 @@ impl CageBuilder {
     ///
     /// # Returns
     /// The handle of the new vertex, which is neither a corner nor frozen and has no edge until a face uses it.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let a = builder.add_vertex(Vec3::X);
+    /// let b = builder.add_vertex(Vec3::Y);
+    /// // The numbers count up from 1 in the order of creation.
+    /// assert_eq!((builder.cage().vertex(a).number(), builder.cage().vertex(b).number()), (1, 2));
+    /// ```
     pub fn add_vertex(&mut self, position: Vec3) -> CageVertexId {
         let number = self.cage.numbers.counters.next(Token::CageVertex);
         let id = self.cage.vertices.insert(CageVertex {
@@ -91,8 +103,25 @@ impl CageBuilder {
 
     /// The edge between two vertices, if the cage has one.
     ///
+    /// # Parameters
+    /// - `a`: one end.
+    /// - `b`: the other end.
+    ///
     /// # Cost
     /// O(log edges), after the index of the edges is built on the first call.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let [a, b, c] = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&[a, b, c]);
+    /// assert!(builder.edge_between(c, b).is_some(), "the side b c, found from either end");
+    /// let d = builder.add_vertex(Vec3::Z);
+    /// assert!(builder.edge_between(a, d).is_none());
+    /// ```
     pub fn edge_between(&mut self, a: CageVertexId, b: CageVertexId) -> Option<CageEdgeId> {
         self.index().get(&key(a, b)).copied()
     }
@@ -111,6 +140,19 @@ impl CageBuilder {
     /// # Preconditions
     /// The corners are 3 to [`FACE_SIDES_MAX`] vertices of the cage; whether they are distinct is checked by
     /// [`Cage::check`], not here. A violation of the number of corners or a corner that is no vertex is a bug.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y].map(|p| builder.add_vertex(p));
+    /// let face = builder.add_face(&corners);
+    /// let cage = builder.finish().cage;
+    /// // A quad has four sides, and the builder made the four edges.
+    /// assert_eq!((cage.face(face).corners().len(), cage.edge_count()), (4, 4));
+    /// ```
     pub fn add_face(&mut self, corners: &[CageVertexId]) -> CageFaceId {
         self.ensure_edges(corners);
         let number = self.cage.numbers.counters.next(Token::CageFace);
@@ -133,6 +175,21 @@ impl CageBuilder {
     ///
     /// # Preconditions
     /// The builder holds the face; the corners as for [`CageBuilder::add_face`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let [a, b, c, d] = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y].map(|p| builder.add_vertex(p));
+    /// let face = builder.add_face(&[a, b, c, d]);
+    /// // The face gives up the corner d: it keeps its number, and d, left without an edge, goes.
+    /// builder.replace_face(face, &[a, b, c]);
+    /// let cage = builder.finish().cage;
+    /// assert_eq!((cage.face(face).number(), cage.face(face).corners().len()), (1, 3));
+    /// assert!(cage.try_vertex(d).is_none());
+    /// ```
     pub fn replace_face(&mut self, face: CageFaceId, corners: &[CageVertexId]) {
         self.ensure_edges(corners);
         self.cage.faces.get_mut(face).corners = SmallList::from_slice(corners);
@@ -143,8 +200,26 @@ impl CageBuilder {
     /// Removes a face. Its edges stay, and go at the end if no other face has them as a side; so do the vertices that
     /// are then left without an edge. The number of the face is never given again.
     ///
+    /// # Parameters
+    /// - `face`: the face to remove.
+    ///
     /// # Preconditions
     /// The builder holds the face.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, ElementKind};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// let face = builder.add_face(&corners);
+    /// builder.remove_face(face);
+    /// let cage = builder.finish().cage;
+    /// // Nothing is left of the triangle, and its numbers are used up.
+    /// assert!(cage.is_empty() && cage.vertex_count() == 0);
+    /// assert_eq!(cage.next_number(ElementKind::Face), 2);
+    /// ```
     pub fn remove_face(&mut self, face: CageFaceId) {
         let removed = self.cage.faces.remove(face);
         self.cage.numbers.faces.remove(&removed.number);
@@ -166,6 +241,10 @@ impl CageBuilder {
 
     /// Tags a vertex as a corner or removes the tag.
     ///
+    /// # Parameters
+    /// - `vertex`: the vertex.
+    /// - `corner`: whether it is a corner.
+    ///
     /// # Preconditions
     /// The builder holds the vertex.
     pub fn set_corner(&mut self, vertex: CageVertexId, corner: bool) {
@@ -173,6 +252,10 @@ impl CageBuilder {
     }
 
     /// Freezes a vertex or thaws it.
+    ///
+    /// # Parameters
+    /// - `vertex`: the vertex.
+    /// - `frozen`: whether no operation may move or remove it.
     ///
     /// # Preconditions
     /// The builder holds the vertex.
@@ -182,8 +265,25 @@ impl CageBuilder {
 
     /// Sets the tag of an edge.
     ///
+    /// # Parameters
+    /// - `edge`: the edge.
+    /// - `sharpness`: its tag.
+    ///
     /// # Preconditions
     /// The builder holds the edge; the sharpness is valid ([`Sharpness::is_valid`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, Sharpness};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let [a, b, c] = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&[a, b, c]);
+    /// let edge = builder.edge_between(a, b).expect("a side of the triangle");
+    /// builder.set_sharpness(edge, Sharpness::Semi(1.5));
+    /// assert_eq!(builder.finish().cage.edge(edge).sharpness(), Sharpness::Semi(1.5));
+    /// ```
     pub fn set_sharpness(&mut self, edge: CageEdgeId, sharpness: Sharpness) {
         assert!(sharpness.is_valid(), "the sharpness {sharpness:?} is outside its range");
         self.cage.edges.get_mut(edge).sharpness = sharpness;
@@ -191,8 +291,23 @@ impl CageBuilder {
 
     /// The cage, after the elements left without faces are removed.
     ///
+    /// # Returns
+    /// The cage and the elements the builder created that it still holds.
+    ///
     /// # Cost
     /// O(1) if no face was removed or replaced, otherwise O(faces + edges).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let built = builder.finish();
+    /// assert_eq!((built.created.vertices.len(), built.created.edges.len(), built.created.faces.len()), (3, 3, 1));
+    /// ```
     pub fn finish(mut self) -> Built {
         if self.leftovers {
             self.collect_leftovers();

@@ -377,6 +377,18 @@ impl Cage {
     ///
     /// # Cost
     /// O(elements) on the first call after a change of the topology, one atomic load afterwards.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let cage = builder.finish().cage;
+    /// assert_eq!(cage.topology().half_edge_count(), 3);
+    /// ```
     pub fn topology(&self) -> &Arc<CageTopology> {
         match self.try_topology() {
             Ok(topology) => topology,
@@ -421,6 +433,22 @@ impl Cage {
     ///
     /// # Cost
     /// O(corners), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 2.0,
+    ///     height: 3.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// assert!((cage.signed_volume() - 6.0).abs() < 1e-12);
+    /// ```
     pub fn signed_volume(&self) -> f64 {
         let mut six_volumes = 0.0;
         for (_, face) in self.faces() {
