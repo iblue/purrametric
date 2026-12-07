@@ -10,6 +10,14 @@
 //! The rule is the same wherever a vertex lies: the corner vertex of a cone is its own limit point, so its position is
 //! its nominal place; the rim vertices between a tube and a cap lie on a crease, so their limit points move along
 //! the rim only, and the rest of the cage adapts to them.
+//!
+//! **What holds exactly and what approximately.** Exactly, to within the linear resolution of the solve: the limit point of
+//! every vertex lies on the nominal shape, a corner at its place, a ring on its circle. Approximately: between the limit
+//! points the surface is what the rules of the surface make of the cage. A boundary or crease curve through the limit
+//! points of a ring of m vertices is a cubic spline, which lies inside the circle at the middle of a span by
+//! R (1 − (cos(3α/2) + 23 cos(α/2)) · 6 / (24 (4 + 2 cos α))) for α = 2π / m; the inside of a sphere, a torus, a cone tip
+//! deviates by amounts that grow with the size of a face against the curvature, and the tests measure them for the counts
+//! they use.
 
 use std::f64::consts::TAU;
 
@@ -189,12 +197,29 @@ impl Blueprint {
 
 /// The point of the circle of radius `radius` at the height `z` of the vertex `k` of a ring of `around` vertices: the
 /// vertices are at equal angles, the vertex 0 at the angle `phase` steps from the x axis.
+///
+/// # Parameters
+/// - `radius`: the radius of the circle, in millimetres.
+/// - `z`: the height of the plane of the circle.
+/// - `k`: the place of the vertex in the ring, from 0 to `around` − 1, counter-clockwise seen from +z.
+/// - `around`: the number of vertices of the ring.
+/// - `phase`: the angle of the vertex 0 from the x axis, in steps of the ring (2π / `around` each).
 pub(crate) fn ring_point(radius: f64, z: f64, k: usize, around: usize, phase: f64) -> Vec3 {
     let angle = TAU * (k as f64 + phase) / around as f64;
     Vec3::new(radius * cos(angle), radius * sin(angle), z)
 }
 
 /// The vertices of a ring at the height `z`, each given the nominal place [`ring_point`] has.
+///
+/// # Parameters
+/// - `blueprint`: where the vertices go.
+/// - `radius`: the radius of the circle, in millimetres.
+/// - `z`: the height of the plane of the circle.
+/// - `around`: the number of vertices.
+/// - `phase`: the angle of the first vertex, in steps of the ring.
+///
+/// # Returns
+/// The indices of the vertices, in the order of the ring.
 pub(crate) fn add_ring(blueprint: &mut Blueprint, radius: f64, z: f64, around: usize, phase: f64) -> Vec<usize> {
     (0..around)
         .map(|k| blueprint.vertex(ring_point(radius, z, k, around, phase)))
@@ -256,6 +281,9 @@ pub(crate) fn grid_sides(around: usize) -> [usize; 2] {
 
 /// The phase of the ring of a disc with a grid in the middle: its vertex 0 lies half the faces of the short side of the
 /// grid before the x axis, so that the disc is symmetric about the x axis.
+///
+/// # Parameters
+/// - `around`: the number of faces around the disc, even and at least 4.
 pub(crate) fn grid_phase(around: usize) -> f64 {
     let [_, q] = grid_sides(around);
     -(q as f64) / 2.0
@@ -457,6 +485,10 @@ pub(crate) fn add_tube(blueprint: &mut Blueprint, rows: &[Row], around: usize, p
 }
 
 /// The caps of a tube that exist: a cap on an end whose row is a tip is left out, since the tip closes that end.
+///
+/// # Parameters
+/// - `rows`: the rows of the tube, from the base up; at least two.
+/// - `caps`: the ends that are asked to be closed.
 pub(crate) fn effective_caps(rows: &[Row], caps: Caps) -> Caps {
     let open = |row: &Row| classify(row.radius, LINEAR_RESOLUTION) != Comparison::Within;
     Caps {
