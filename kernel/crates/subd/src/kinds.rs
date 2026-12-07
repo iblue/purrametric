@@ -9,7 +9,7 @@ use crate::sharpness::Sharpness;
 use crate::topology::Sector;
 
 /// The kind of a vertex, from the number of its sharp edges and its corner tag.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VertexKind {
     /// No sharp edge, no corner tag: the surface is smooth through the vertex.
     Smooth,

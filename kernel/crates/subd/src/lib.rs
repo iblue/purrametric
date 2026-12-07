@@ -44,8 +44,11 @@
 mod apply;
 mod builder;
 mod cage;
+mod cap;
 mod check;
 mod error;
+mod fan;
+mod frame;
 mod ids;
 mod kinds;
 mod ops;
@@ -60,14 +63,29 @@ mod apply_tests;
 #[cfg(test)]
 mod cage_tests;
 #[cfg(test)]
+mod cap_tests;
+#[cfg(test)]
+mod fan_test_support;
+#[cfg(test)]
+mod frame_tests;
+#[cfg(test)]
+mod limit_tests;
+#[cfg(test)]
 mod ops_tests;
+#[cfg(test)]
+mod shape_tests;
 #[cfg(test)]
 mod test_support;
 
 pub use apply::{Applied, CageOp};
 pub use builder::{Built, CageBuilder};
 pub use cage::{Cage, CageEdge, CageFace, CageVertex, Element, ElementKind, Elements};
+pub use cap::{Cap, CapTable, FrameEntry};
 pub use error::{CageError, Invariant, Parameter};
+pub use fan::{CORNER_CAP_CELLS, FanShape};
+pub use frame::{
+    CAP_DEGREE, CAP_ORDER, CapNet, CellPoints, FRAME_DEGREE, FRAME_ORDER, FanPoints, FrameNet, Frames, SpokePoints,
+};
 pub use ids::{CageEdgeId, CageFaceId, CageVertexId, EdgeIndex, FaceIndex, HalfEdgeIndex, VertexIndex};
 pub use kinds::VertexKind;
 pub use ops::cuboid::BoxParameters;
