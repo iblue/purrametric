@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
-use pm_numerics::{Comparison, classify, compare_parameters, larger_tolerance};
+use pm_numerics::{Comparison, Vec3, classify, compare_parameters, larger_tolerance};
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneRef, VertexId, VertexRef, World};
 
 use super::{EdgePlan, FacePlan, Image, SkinError, VertexPlan, facing_sign, lanes_in};
@@ -185,6 +185,16 @@ impl<'w> Node<'w> {
     /// Whether a gap draws several vertices together here.
     pub(super) fn is_drawn(&self) -> bool {
         self.vertices.len() > 1
+    }
+
+    /// The middle of the node: the centroid of the points of its vertices, each of the same weight. The vertex itself
+    /// for a node of one; for a gap a point of the hull of its vertices, no farther from any of them than they are from
+    /// each other.
+    ///
+    /// # Cost
+    /// O(vertices of the node), no allocation.
+    pub(super) fn middle(&self) -> Vec3 {
+        Vec3::centroid(self.vertices.iter().map(|vertex| vertex.point()))
     }
 
     /// The tolerance of the node: the largest of its vertices.
@@ -359,6 +369,37 @@ mod tests {
         assert!(!node.holds(below));
         // The face vanishes once.
         assert!(gaps.with(&world, &index, top, why).is_none());
+    }
+
+    #[test]
+    fn the_middle_of_a_node_is_its_vertex_or_the_centroid_of_the_vertices_a_gap_draws_together() {
+        let (world, index, top) = cube();
+        let vertex = world
+            .face(top)
+            .lanes()
+            .next()
+            .expect("a lane")
+            .edge()
+            .start()
+            .expect("a vertex");
+        // Without a gap the node is the vertex alone.
+        assert_eq!(Gaps::default().node(&world, vertex.id()).middle(), vertex.point());
+        // The top of the cube: its four corners are one node, whose middle lies in the plane z = 10 over the centre.
+        let gaps = Gaps::default()
+            .with(&world, &index, top, SkinError::SurfaceEnds(top))
+            .expect("a face of one loop inside the skin");
+        let node = gaps.node(&world, vertex.id());
+        assert_eq!(node.vertices().len(), 4);
+        assert!(
+            node.middle().coincides(Vec3::new(5.0, 5.0, 10.0), 1e-12),
+            "{:?}",
+            node.middle()
+        );
+        // The node is the same whichever of its vertices asks for it, and so is its middle.
+        for corner in node.vertices() {
+            let named = gaps.node(&world, corner.id());
+            assert_eq!(named.middle(), node.middle());
+        }
     }
 
     #[test]

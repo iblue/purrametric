@@ -1,0 +1,25 @@
+description = "The three edges at the corner (0, 0, 10) of a cube of 10 rounded with r = 2, three quarter cylinders meeting in an eighth of a sphere, and the sphere deleted with the option Delete and Patch: the three fillets grow on their cylinders until they meet in one point across each other at 60 degrees, with a new edge between each two of them from that point to the vertex where the two touch the plane beside them."
+
+# Checked against closed forms and a quadrature that do not use the kernel, with r = 2, L = 10 and the corner at the
+# origin of a, b, c measured along the three edges. The result is the cube less the union of the three prisms of the
+# spandrels S = {(u, v): u < r, v < r, (u − r)² + (v − r)² > r²} of the rounds, each L long, which meet at the corner.
+# Volume: L³ − (3·L·A − 3·r³·(5/3 − π/2) + r³·t) with A = (1 − π/4)·r² the area of S, the pair r³·(5/3 − π/2) the
+# integral of the squared width of S, and the triple r³·t the cube of side r in which every two coordinates measured
+# from the axes have a squared sum above r²: t = (1 − m)³ + 6m − m³ − 3/2 − 3π/4 with m = 1/√2; 976.08451518717.
+# Area: the three planes at the corner keep (L − r)² each, the three far planes L² − A each, each cylinder
+# 2·r·((L − r)·π/4 + r·(1 − m)); 571.85243889845. Centroid: the moments of the same region by a quadrature over (b, c)
+# of the length in a that the rounds leave, 5.07161097489 from the corner along each edge: (5.0716, 5.0716, 4.9284).
+# The new vertex lies at (2 − √2, 2 − √2, 8 + √2), where the three cylinders meet; nine faces, the sphere gone, and 14
+# vertices: the 13 of the rounded cube and that one, with the three edges of the sphere replaced by three from the
+# vertex to the places where two cylinders touch the plane beside them.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 976.0845151871697
+area = 571.8524388984472
+centroid = [5.071610974888694, 5.071610974888694, 4.928389025111306]

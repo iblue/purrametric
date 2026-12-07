@@ -174,6 +174,8 @@ Whether the faces of the skin go all around the vertex decides to whom the segme
 | all around, four or more faces | end differently | two faces that were not neighbors at the vertex become neighbors: one point per three faces, between two points a new edge that is the intersection of the offsets of the two new neighbors (decomposition of the cycle into triangles, k − 2 points and k − 3 new edges for k faces) |
 | all around, three faces | end differently | `VertexSplits` (three faces have one common point, or their intersection curves are not the ones that belong together) |
 
+**The point of three faces.** Where three faces of the cycle follow each other, it is the end of the corner of the middle one. For any other three, and where that corner has no point, it is the point at the three distances found by Newton from the middle of the node: the centroid of the vertices of its gap, the vertex itself where no gap draws it. The first step from there is the common point of the three tangent planes at the feet of the middle, which a vertex of a gap, where the faces beside it touch, does not give (principle 4 of [delete-and-patch.md](delete-and-patch.md)).
+
 **Which decomposition.** For k faces there are several. The one that applies is the one in which no face is turned inside out at the vertex: its corner runs from the arriving edge via the new edges to the leaving one, without folding over. This is the rule of the winding number (w ≥ 1), read at the vertex. If no decomposition or more than one fulfills it (saddle), it is `VertexSplits`.
 
 | Case | Faces in the cycle | Decomposition |

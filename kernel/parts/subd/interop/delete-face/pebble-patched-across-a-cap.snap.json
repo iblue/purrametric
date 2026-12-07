@@ -215,10 +215,10 @@
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "NewtonSolves": 15827,
-        "NewtonSteps": 47279,
-        "NotConverged": 519,
-        "SurfaceEvaluations": 159195
+        "NewtonSolves": 961,
+        "NewtonSteps": 4128,
+        "NotConverged": 51,
+        "SurfaceEvaluations": 16541
       }
     }
   ]
