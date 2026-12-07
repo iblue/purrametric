@@ -61,11 +61,27 @@ const BOOLEANS_AND_BLENDS: &[(&str, Build)] = &[
     }),
     ("interop/boolean/block-cut-by-the-saddle", block_cut_by_the_saddle),
     ("interop/boolean/pebble-united-with-a-cylinder-on-its-bottom", || {
-        pebble_on_its_bottom(Boolean::Unite, false)
+        pebble_on_its_bottom(Boolean::Unite, false, CAP_IN_ONE_FACE)
     }),
     ("interop/boolean/pebble-cut-by-a-cylinder-from-its-bottom", || {
-        pebble_on_its_bottom(Boolean::Subtract, true)
+        pebble_on_its_bottom(Boolean::Subtract, true, CAP_IN_ONE_FACE)
     }),
+    (
+        "interop/boolean/pebble-united-with-a-cylinder-across-its-flat-bottom",
+        || pebble_on_its_bottom(Boolean::Unite, false, CAP_ACROSS_FACES),
+    ),
+    (
+        "interop/boolean/pebble-cut-by-a-cylinder-across-its-flat-bottom",
+        || pebble_on_its_bottom(Boolean::Subtract, true, CAP_ACROSS_FACES),
+    ),
+    (
+        "interop/boolean/pebble-united-with-a-cylinder-across-its-flat-bottom-beside-its-middle",
+        || pebble_on_its_bottom(Boolean::Unite, false, CAP_ACROSS_FACES_BESIDE_THE_MIDDLE),
+    ),
+    (
+        "interop/boolean/pebble-cut-by-a-cylinder-across-its-flat-bottom-beside-its-middle",
+        || pebble_on_its_bottom(Boolean::Subtract, true, CAP_ACROSS_FACES_BESIDE_THE_MIDDLE),
+    ),
     ("interop/fillet/crease-of-the-pebble", || crease_blend(Blend::Fillet)),
     ("interop/chamfer/crease-of-the-pebble", || crease_blend(Blend::Chamfer)),
     ("interop/fillet/edge-of-a-cut-of-the-pebble", || {
@@ -101,6 +117,13 @@ const CAP_IN_ONE_FACE: ([f64; 2], f64) = ([-1.0, -0.75], 0.5);
 /// The circle of the cylinder on the bottom that lies across the four flat Faces of the bottom: the centre (x, y) and the
 /// radius, in mm. Its centre is the Vertex where the four meet, and each Face holds a quarter of it.
 const CAP_ACROSS_FACES: ([f64; 2], f64) = ([0.0, 0.0], 1.0);
+
+/// The circle of the cylinder on the bottom that lies across the four flat Faces of the bottom with its centre beside the
+/// Vertex where they meet: the centre (x, y) and the radius, in mm. The circle starts at its largest x, (1.5, 0.3),
+/// inside the Face of larger x and y, whose two parts of it, on each side of the start, are two sections of that Face;
+/// it crosses the Edges between the Faces in four places, none of them the start, and stays in the flat part of the
+/// bottom, which spans x from −2 to 2 and y from −1.5 to 1.5.
+const CAP_ACROSS_FACES_BESIDE_THE_MIDDLE: ([f64; 2], f64) = ([0.5, 0.3], 1.0);
 
 /// The height of the cylinder on the bottom, in mm.
 const BOTTOM_CYLINDER_HEIGHT: f64 = 4.0;
@@ -229,34 +252,12 @@ fn bottom_cylinder(scene: &mut Scene, inside: bool, cap: ([f64; 2], f64)) {
         .expect("the cylinder extrudes");
 }
 
-/// The pebble and a cylinder whose cap lies in one Face of its flat bottom, and the Boolean `operation` of the two:
-/// united the cylinder is a boss under it, cut the cylinder is a blind bore from the bottom.
-fn pebble_on_its_bottom(operation: Boolean, inside: bool) -> Scene {
+/// The pebble and a cylinder whose cap, the circle `cap`, lies in its flat bottom, and the Boolean `operation` of the
+/// two: united the cylinder is a boss under it, cut the cylinder is a blind bore from the bottom.
+fn pebble_on_its_bottom(operation: Boolean, inside: bool, cap: ([f64; 2], f64)) -> Scene {
     let mut scene = pebble_scene();
-    bottom_cylinder(&mut scene, inside, CAP_IN_ONE_FACE);
+    bottom_cylinder(&mut scene, inside, cap);
     boolean(&mut scene, operation).expect("the Boolean builds");
-    scene
-}
-
-/// The cases the kernel gets wrong, which have no part test: the files are written by the generator for the work on the
-/// failure, and the tests of this crate that name the failure build them.
-pub(super) const KERNEL_BUGS: &[(&str, Build)] = &[
-    (
-        "interop/boolean/pebble-united-with-a-cylinder-across-its-flat-bottom",
-        || pebble_across_its_bottom(Boolean::Unite, false),
-    ),
-    (
-        "interop/boolean/pebble-cut-by-a-cylinder-across-its-flat-bottom",
-        || pebble_across_its_bottom(Boolean::Subtract, true),
-    ),
-];
-
-/// The pebble and a cylinder whose cap lies across the four flat Faces of its bottom, and the Boolean `operation` of the
-/// two, which the kernel does not build: the file holds the Boolean as the feature that fails.
-fn pebble_across_its_bottom(operation: Boolean, inside: bool) -> Scene {
-    let mut scene = pebble_scene();
-    bottom_cylinder(&mut scene, inside, CAP_ACROSS_FACES);
-    let _ = boolean(&mut scene, operation);
     scene
 }
 

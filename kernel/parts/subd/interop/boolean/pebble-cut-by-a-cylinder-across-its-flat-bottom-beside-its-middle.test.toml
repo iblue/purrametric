@@ -1,0 +1,14 @@
+description = "The pebble cut by a cylinder of radius 1 mm and 4 mm long standing in it on its flat bottom, whose cap lies across the four Faces the conversion makes of the middle Face of the bottom, with its centre beside the Vertex at the middle of the Face and the start of its circle inside one of the four Faces: a blind bore from the bottom, open across the four Faces, the arc of the circle in the Face of its start in two sections, one on each side of the start. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: V = V(pebble) − V(cylinder) = 778.1356 − π · 1² · 4 = 778.1356 − 12.5664 = 765.5692, the area 485.7698 and the counts those of the bore about the Vertex at the middle (the circle is cut by the Edges between the four Faces into four arcs, the two sections in the Face of its start being one arc across the start). The centre of mass from the moments: the moment of the body about the Vertex at the middle is 765.5692 · (0.000680, 0.005831) = (0.5206, 4.4643); the cylinder there has no moment in x and y (its centre lies on the axes), so that is the moment of the pebble; moving the bore to the centre (0.5, 0.3) of the cap takes 12.5664 · (0.5, 0.3) = (6.2832, 3.7699) more from it: (−5.7626, 0.6944) / 765.5692 = (−0.00753, 0.00091) (crates/testing/tests/subd_interop.rs).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 170
+edges = 341
+vertices = 173
+genus = 0
+volume = 765.5692090041402
+area = 485.7698158967975
+centroid = [-0.007527401431433884, 0.0009071337286318544, -0.10859291044515819]

@@ -20,7 +20,10 @@ use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Direction, FaceId, F
 
 use crate::prelude::*;
 use crate::tests::segment;
-use crate::{BoolOp, BooleanError, BooleanResult, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+use crate::{
+    BoolOp, BooleanError, BooleanResult, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ProfileLoop,
+    ProfileSegment, SweepCell, SweepEnd,
+};
 
 /// The relative target of the volumes.
 const VOLUME_TARGET: f64 = 1e-9;
@@ -2459,5 +2462,151 @@ fn a_prism_whose_slanted_side_meets_a_wall_next_to_its_apex_edge_on_the_wall_uni
         let behind = 24.0 * 0.5 / (0.5 + delta);
         let volume = 20.0 * 25.0 * 40.0 + 25.5 * 24.0 / 2.0 * 42.0 - 0.5 * behind / 2.0 * 40.0;
         run(&mut world, block, &[prism], BoolOp::Unite, &[volume]);
+    }
+}
+
+/// The cube of edge 10 at the origin as an import describes it, with its bottom, the plane z = 0, in two Faces side by
+/// side that meet in the Edge from (5, 0, 0) to (5, 10, 0): a box with a split bottom, which no operation of the
+/// kernel merges again, as a Body made of several Faces on one plane (a SubD solid with a flat bottom, an imported
+/// part) is.
+fn cube_with_a_split_bottom(world: &mut World) -> BodyId {
+    use Direction::{Against, Along};
+    let corner = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    // The bottom A B C D E F around, the top A′ C′ D′ F′ above A, C, D and F.
+    let vertices = vec![
+        corner(0.0, 0.0, 0.0),
+        corner(5.0, 0.0, 0.0),
+        corner(10.0, 0.0, 0.0),
+        corner(10.0, 10.0, 0.0),
+        corner(5.0, 10.0, 0.0),
+        corner(0.0, 10.0, 0.0),
+        corner(0.0, 0.0, 10.0),
+        corner(10.0, 0.0, 10.0),
+        corner(10.0, 10.0, 10.0),
+        corner(0.0, 10.0, 10.0),
+    ];
+    // AB, BC, CD, DE, EF, FA, the split BE, then AA′, CC′, DD′, FF′ and the top A′C′, C′D′, D′F′, F′A′.
+    let ends = [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 4),
+        (4, 5),
+        (5, 0),
+        (1, 4),
+        (0, 6),
+        (2, 7),
+        (3, 8),
+        (5, 9),
+        (6, 7),
+        (7, 8),
+        (8, 9),
+        (9, 6),
+    ];
+    let edges = ends
+        .iter()
+        .map(|&(start, end)| BoundaryEdge {
+            curve: Curve::Line(Line::new(
+                vertices[start],
+                (vertices[end] - vertices[start]).normalized().expect("apart"),
+            )),
+            start,
+            end,
+        })
+        .collect();
+    let face = |origin: Vec3, normal: Vec3, x: Vec3, lanes: Vec<(usize, Direction)>| BoundaryFace {
+        surface: Surface::Plane(Plane::new(Frame::new(origin, normal, x).expect("not parallel"))),
+        facing: Facing::Outward,
+        loops: vec![lanes],
+        points: Vec::new(),
+    };
+    let top = corner(0.0, 0.0, 10.0);
+    let faces = vec![
+        face(
+            Vec3::ZERO,
+            -Vec3::Z,
+            Vec3::X,
+            vec![(5, Against), (4, Against), (6, Against), (0, Against)],
+        ),
+        face(
+            Vec3::ZERO,
+            -Vec3::Z,
+            Vec3::X,
+            vec![(6, Along), (3, Against), (2, Against), (1, Against)],
+        ),
+        face(
+            top,
+            Vec3::Z,
+            Vec3::X,
+            vec![(11, Along), (12, Along), (13, Along), (14, Along)],
+        ),
+        face(
+            Vec3::ZERO,
+            -Vec3::Y,
+            Vec3::X,
+            vec![(0, Along), (1, Along), (8, Along), (11, Against), (7, Against)],
+        ),
+        face(
+            corner(10.0, 0.0, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            vec![(2, Along), (9, Along), (12, Against), (8, Against)],
+        ),
+        face(
+            corner(0.0, 10.0, 0.0),
+            Vec3::Y,
+            Vec3::X,
+            vec![(3, Along), (4, Along), (10, Along), (13, Against), (9, Against)],
+        ),
+        face(
+            Vec3::ZERO,
+            -Vec3::X,
+            Vec3::Y,
+            vec![(5, Along), (7, Along), (14, Against), (10, Against)],
+        ),
+    ];
+    let spec = BoundarySpec {
+        vertices,
+        edges,
+        solids: vec![BoundarySolid { shells: vec![faces] }],
+        sheets: Vec::new(),
+    };
+    let named = |cell: crate::ImportCell| {
+        let (kind, n) = match cell {
+            crate::ImportCell::Body(i) => (Token::Body, i),
+            crate::ImportCell::Face(i) => (Token::Face, i),
+            crate::ImportCell::Edge(i) => (Token::Line, i),
+            crate::ImportCell::Vertex(i) => (Token::Point, i),
+        };
+        Some(Name::numbered(None, kind, n as u32 + 1))
+    };
+    world.import_bodies(&spec, named).expect("a cube")[0]
+}
+
+#[test]
+fn a_cylinder_whose_cap_lies_across_two_coplanar_faces_of_the_bottom_adds_or_takes_its_volume() {
+    // The analytic counterpart of the circle of a cap across the four Faces of the flat bottom of a SubD solid. The cap
+    // of a column of radius 2 lies in the plane of the bottom across the Edge between its two Faces: a circle that lies
+    // on the plane over its whole range, with each Face holding its part of it. United the column is a boss under the
+    // bottom, subtracted a blind bore from it. The centre of the circle is on the Edge, as the circle meets both Faces
+    // alike, or beside it, as the seam of the circle lies in one Face.
+    for (x, y) in [(5.0, 5.0), (4.0, 5.0), (6.5, 3.0)] {
+        let (r, h) = (2.0, 3.0);
+        let of_column = PI * r * r * h;
+        let mut world = World::new();
+        let cube = cube_with_a_split_bottom(&mut world);
+        let boss = column(&mut world, 2, x, y, r, -h, h);
+        let united = run(&mut world, cube, &[boss], BoolOp::Unite, &[1000.0 + of_column]);
+        assert_eq!(united.bodies, vec![cube], "({x}, {y})");
+        assert_eq!(
+            united.overlaps,
+            vec![false],
+            "({x}, {y}): a boss under the bottom shares no volume"
+        );
+        let mut world = World::new();
+        let cube = cube_with_a_split_bottom(&mut world);
+        let bore = column(&mut world, 2, x, y, r, 0.0, h);
+        let cut = run(&mut world, cube, &[bore], BoolOp::Subtract, &[1000.0 - of_column]);
+        assert_eq!(cut.bodies, vec![cube], "({x}, {y})");
     }
 }
