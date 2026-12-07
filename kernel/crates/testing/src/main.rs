@@ -144,9 +144,9 @@ use pm_testing::{
     BugFiles, CallKind, CallSummary, Certification, CertificationVerdict, DEFAULT_OPEN_RUNS, DEFAULT_WORST,
     FeatureScriptTranslator, IntersectionCall, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult,
     MANIFEST_FILE, PERF_MIN_TIME, PartTest, PhaseReport, SUBD_CASES, SUBD_REFUSED, SketchSources, TestRunner, Timing,
-    audit_report, build_parts, build_report, open_parts, open_report, processors, repository_library, repository_parts,
-    step_round_trip_report, step_round_trips, step_round_trips_agree, subd_case, subd_part_file,
-    translate_fwpart as translate_fwpart_file, unmatched_filters,
+    audit_report, build_parts, build_report, interop_cases, interop_part_file, open_parts, open_report, processors,
+    repository_library, repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree, subd_case,
+    subd_part_file, translate_fwpart as translate_fwpart_file, unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, OPEN_ANGLE, OPEN_CHORD, SURFACE_SURFACE_TARGET};
@@ -778,8 +778,9 @@ fn translate_fwpart() -> Result<(String, Option<String>), String> {
     Ok(written(translation))
 }
 
-/// Writes the part file of the cage of a SubD part test on standard output: `pm-testing subd <case>` with a case of
-/// [`SUBD_CASES`] or [`SUBD_REFUSED`], to start a test with `new`.
+/// Writes the part file of a SubD part test on standard output: `pm-testing subd <case>` with a case of [`SUBD_CASES`]
+/// or [`SUBD_REFUSED`] (the cage of a Subd feature alone) or of [`interop_cases`] (a part in which a Body of a cage meets
+/// other features), to start a test with `new`.
 fn report_subd() -> ExitCode {
     let mut args = std::env::args().skip(2);
     let case = match (args.next(), args.next()) {
@@ -789,6 +790,10 @@ fn report_subd() -> ExitCode {
             return ExitCode::from(NOT_RUN);
         }
     };
+    if let Some(file) = interop_part_file(&case) {
+        print!("{file}");
+        return ExitCode::SUCCESS;
+    }
     match subd_case(&case) {
         Some((cage, faces)) => {
             print!("{}", subd_part_file(&cage, faces));
@@ -799,6 +804,7 @@ fn report_subd() -> ExitCode {
                 .iter()
                 .copied()
                 .chain(SUBD_REFUSED.iter().map(|(name, _)| *name))
+                .chain(interop_cases())
                 .collect();
             eprintln!("{case} is no case; the cases are {}", names.join(", "));
             ExitCode::from(NOT_RUN)

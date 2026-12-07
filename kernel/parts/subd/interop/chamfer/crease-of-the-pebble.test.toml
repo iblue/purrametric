@@ -1,0 +1,19 @@
+description = "A chamfer of width 0.4 mm on an Edge of the crease of the pebble with the Edges that continue it: the creased loop has Vertices where the Faces on both sides end in the same place, the contact curves of the chamfer meet there across smooth Edges, and the blend has no cross section (TooBig). The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# The expected failure is the documented limit of the blend where a chain passes a Vertex at which both its supports change across smooth Edges
+# (proposal S2 of the blend, not built). The bodies are those before the failing feature.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 168
+edges = 336
+vertices = 170
+genus = 0
+volume = 778.1355796000162
+area = 460.6370746522368
+centroid = [0.000668827593936311, 0.005737284031777906, -0.13106320678702268]

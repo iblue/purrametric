@@ -1,0 +1,14 @@
+description = "A hole of diameter 2.4 mm and depth 5 mm with the standard drill point, from a point of a sketch 6 mm above the origin, from where the axis enters the pebble. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: the bore is π r² (d + r / (3 tan 59°)) = π · 1.44 · (5 + 0.24) = 23.70 mm³; the pebble loses 23.69.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 170
+edges = 342
+vertices = 174
+genus = 0
+volume = 754.4448503575479
+area = 499.0292392664177
+centroid = [0.07917628942807167, -0.02548152577212512, -0.1626542240235596]

@@ -1,0 +1,94 @@
+{
+  "test": "subd/interop/loft/barrel-rim-to-a-circle",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 289.24769739421254,
+      "centroid": [
+        0.0,
+        0.0,
+        6.0
+      ],
+      "min": [
+        -4.511854635310913,
+        -4.511854635310913,
+        -0.000010000000000055512
+      ],
+      "max": [
+        4.511854635310913,
+        4.511854635310913,
+        12.00001
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)"
+      ]
+    },
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 139.32859736056974,
+      "centroid": [
+        0.0,
+        0.0,
+        14.999995
+      ],
+      "min": [
+        -4.511854635310913,
+        -4.511854635310913,
+        11.99999
+      ],
+      "max": [
+        4.511854635310913,
+        4.511854635310913,
+        18.0
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Circle 1, Edge(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)) ‹Subd 1: Twin, Rank 2›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 264,
+        "SurfaceEvaluations": 258
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 874,
+        "Projections": 1,
+        "QuadratureIntervals": 28,
+        "SurfaceEvaluations": 163
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+description = "The saddle trimmed at a cylinder of radius 4 mm about the z axis: the part inside it stays, and the cylinder stays too. The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# Checked: the area inside the cylinder from the mesh of the cage as for the plane (crates/testing/tests/subd_interop.rs); the cylinder has
+# π · 16 · 12 = 603.19 mm³ and 2π · 4 · 12 + 2π · 16 = 402.12 mm².
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 29
+edges = 65
+vertices = 37
+genus = 0
+area = 51.08012136284848
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 603.18578948924
+area = 402.1238596594934
+centroid = [-0.000000000000000236045289022533, -0.00000000000000013298326142114537, 0.0]

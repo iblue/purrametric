@@ -132,6 +132,8 @@ export function viewChanges(reply: Revived<ReplyBody>): readonly Revived<ModelVi
     reply.type === 'previewed' ||
     reply.type === 'sketchClosed' ||
     reply.type === 'sketch' ||
+    reply.type === 'subd' ||
+    reply.type === 'subdClosed' ||
     reply.type === 'views'
     ? reply.views
     : [];

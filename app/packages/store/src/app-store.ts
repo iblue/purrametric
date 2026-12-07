@@ -36,6 +36,12 @@ import {
   type RequestError,
   type Revived,
   type SketchView,
+  type SubdElement,
+  type SubdExport,
+  type SubdFindingsView,
+  type SubdKinds,
+  type SubdOp,
+  type SubdSelectQuery,
   sendsMeshOf,
   type UnwrapStageView,
   viewChanges,
@@ -54,6 +60,20 @@ import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { dragQuality, fineQuality } from './mesh-quality';
 import { isTopologyOf, sketchProfile } from './views';
 import { keptFlat, type OpenFlat } from './surface-sketch';
+import {
+  ALL_KINDS,
+  applySubdView,
+  EMPTY_SUBD,
+  heldSelection,
+  holdsElement,
+  selectionOf,
+  type SubdDisplay,
+  type SubdState,
+  type SubdToolChoice,
+  type SubdValue,
+  toggledElement,
+  withElements,
+} from './subd';
 
 /** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
 export const PREVIEW_TAG = 'preview';
@@ -63,6 +83,12 @@ export const PREVIEW_TAG = 'preview';
  * waiting.
  */
 export const SKETCH_PREVIEW_TAG = 'sketchPreview';
+
+/**
+ * The replace tag of previews of the open cage: a newer preview, or the end of the preview, supersedes one still
+ * waiting, so that a drag sends the newest position only.
+ */
+export const SUBD_PREVIEW_TAG = 'subdPreview';
 
 /** The replace tag of questions about the points to snap to: only the newest question waiting is sent. */
 const SNAP_POINTS_TAG = 'snapPoints';
@@ -140,6 +166,8 @@ export interface AppState {
   readonly mode: Mode;
   /** The open sketch, while the mode is `sketch`. */
   readonly sketch: Revived<SketchView> | null;
+  /** The open cage with its surface and the state of its mode, while the mode is `subd`. */
+  readonly subd: SubdState | null;
   /**
    * The flat of the open Surface Sketch, kept from the reply that opened it (the kernel sends its laid Faces only then);
    * none without an open sketch that lies on Faces.
@@ -222,6 +250,22 @@ export interface Inspected {
   readonly object: NameId;
   readonly value: Revived<DebugInspection>;
 }
+
+/**
+ * What came of a request on the open cage. `refused`: the kernel refused it (the cage is as it was), `superseded`: a
+ * newer request of the same tag replaced it before it was sent, `failed`: no answer.
+ */
+export type SubdOpResult =
+  | {
+      readonly kind: 'ok';
+      /** The elements the operations created. */
+      readonly created: readonly Revived<SubdElement>[];
+      /** The elements the last operation left selected. */
+      readonly selection: readonly Revived<SubdElement>[];
+    }
+  | { readonly kind: 'refused'; readonly error: Revived<RequestError> }
+  | { readonly kind: 'superseded' }
+  | { readonly kind: 'failed' };
 
 /** The flows of the application. Every action that talks to the kernel resolves when the kernel answered. */
 export interface AppActions {
@@ -433,6 +477,62 @@ export interface AppActions {
   /** Closes the open sketch and drops its changes. */
   cancelSketch(): Promise<void>;
   /**
+   * Inserts a `Subd` feature with an empty cage and opens its cage. The cage is a draft: cancelling it removes the
+   * feature again. Resolves whether the cage opened.
+   */
+  createSubd(): Promise<boolean>;
+  /** Opens the cage of a `Subd` feature for editing; resolves whether it opened. */
+  openSubd(feature: NameId): Promise<boolean>;
+  /**
+   * Applies a batch of operations to the open cage, all or none, as one step of its history; the elements the batch
+   * leaves selected become the selection.
+   */
+  editSubd(ops: readonly Revived<SubdOp>[]): Promise<SubdOpResult>;
+  /**
+   * Shows the open cage with a batch of operations applied, without a step in its history, until `endSubdPreview`,
+   * another preview, an edit, an undo or a redo; only the newest waiting preview is sent. A refusal is kept as the
+   * refusal of the cage (`SubdState.refusal`), not told as a notice.
+   */
+  previewSubd(ops: readonly Revived<SubdOp>[]): Promise<SubdOpResult>;
+  /** Shows the open cage as its history has it again, after a preview. */
+  endSubdPreview(): Promise<SubdOpResult>;
+  /** The elements a selection query finds in the cage as shown; none if the kernel refused or did not answer. */
+  selectSubd(query: Revived<SubdSelectQuery>): Promise<readonly Revived<SubdElement>[] | null>;
+  undoSubd(): Promise<void>;
+  redoSubd(): Promise<void>;
+  /**
+   * What Check finds in the cage as shown, with the elements; none if the kernel refused or did not answer. The answer
+   * is kept as `SubdState.checked` until the cage changes.
+   */
+  checkSubd(): Promise<Revived<SubdFindingsView> | null>;
+  /** The cage or the mesh of its surface as the text of an OBJ file; none if the kernel refused. */
+  exportSubdMesh(what: SubdExport): Promise<string | null>;
+  /**
+   * Closes the open cage; its feature takes the edited cage and the part regenerates. If the page changed the option of
+   * the feature, the feature takes it in a step of its own after that.
+   */
+  finishSubd(): Promise<void>;
+  /** Closes the open cage and drops its changes; a draft feature goes with it. */
+  cancelSubd(): Promise<void>;
+  /** Replaces the selection of the open cage. */
+  setSubdSelection(elements: readonly Revived<SubdElement>[]): void;
+  /** Adds the elements to the selection of the open cage. */
+  addSubdSelection(elements: readonly Revived<SubdElement>[]): void;
+  /** Adds an element to the selection of the open cage, or removes it if it is selected. */
+  toggleSubdSelected(element: Revived<SubdElement>): void;
+  /** Chooses the kinds of elements a click and a rectangle select. */
+  setSubdKinds(kinds: SubdKinds): void;
+  /** Chooses what of the cage and its surface is shown. */
+  setSubdDisplay(display: SubdDisplay): void;
+  /** Chooses the tool of the open cage with the values of its parameters, or none; a tool chosen is armed. */
+  setSubdTool(tool: SubdToolChoice | null): void;
+  /** Sets values of the parameters of the tool of the open cage; the others keep theirs. */
+  setSubdValues(values: Readonly<Record<string, SubdValue>>): void;
+  /** Sets the elements drawn as hovered, those of the cage the pointer is over or an error names. */
+  setSubdHover(elements: readonly Revived<SubdElement>[]): void;
+  /** Chooses the option of the feature that Finish gives it. */
+  setSubdFaces(faces: SubdState['facesOption']): void;
+  /**
    * Tells the size of one CSS pixel on the model in millimetres, from the camera of the viewer, whenever it changes.
    * The views are asked for at half a pixel, on a ladder of powers of two (see `fineQuality`). Once the size rested
    * for `REFRESH_DELAY_MS`, the views are asked for again if they need a finer quality than they were last asked at
@@ -496,6 +596,7 @@ const INITIAL_STATE: AppState = {
   hoverReference: false,
   mode: MODEL_MODE,
   sketch: null,
+  subd: null,
   flat: null,
   notices: [],
   requestLog: [],
@@ -599,6 +700,7 @@ export function createApp(dependencies: AppDependencies): App {
       hoverReference: false,
       mode: MODEL_MODE,
       sketch: null,
+      subd: null,
       flat: null,
       part: null,
       inspection: null,
@@ -852,6 +954,7 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({
       mode: MODEL_MODE,
       sketch: null,
+      subd: null,
       flat: null,
       selection: [],
       hover: null,
@@ -912,6 +1015,132 @@ export function createApp(dependencies: AppDependencies): App {
       hoverReference: false,
     });
     return true;
+  };
+
+  /** The open cage, if the mode is `subd`. */
+  const openCage = (): SubdState | null => store.getState().subd;
+
+  /** Changes the state of the open cage; nothing if no cage is open. */
+  const changeCage = (change: (open: SubdState) => Partial<SubdState>) => {
+    store.setState((state) => (state.subd === null ? {} : { subd: { ...state.subd, ...change(state.subd) } }));
+  };
+
+  /**
+   * Takes the cage of a reply of the open cage: the difference of its view is applied to what is held, the selection
+   * keeps what the cage still has (or becomes what the tool left selected, with `adoptSelection`), and the history
+   * flags, findings and the error of the view are those of the view.
+   */
+  const applySubdReply = (body: Extract<Revived<ReplyBody>, { readonly type: 'subd' }>, adoptSelection: boolean) => {
+    const { subd: view } = body;
+    changeCage((open) => {
+      const held = applySubdView(open.held, view);
+      const kept = adoptSelection ? selectionOf(body.selection) : open.selection;
+      return {
+        held,
+        selection: view.previewing ? kept : heldSelection(kept, held.cage),
+        tool: adoptSelection && open.tool !== null ? { ...open.tool, armed: false } : open.tool,
+        density: view.density,
+        canUndo: view.canUndo,
+        canRedo: view.canRedo,
+        previewing: view.previewing,
+        findings: view.findings,
+        error: view.error,
+        refusal: null,
+        checked: view.previewing ? open.checked : null,
+        hovered: open.hovered.filter((element) => holdsElement(held.cage, element)),
+      };
+    });
+  };
+
+  /**
+   * Sends a request on the open cage and takes the cage of its reply. A refusal of the cage (an operation that fails, an
+   * element it does not have) is kept as the refusal of the cage for its page; any other failure is told as a notice.
+   */
+  const subdRequest = async (
+    body: Revived<RequestBody>,
+    options: RequestOptions = {},
+    adoptSelection = false,
+  ): Promise<SubdOpResult> => {
+    const outcome = await send(body, options, false);
+    if (outcome.kind === 'superseded') {
+      return { kind: 'superseded' };
+    }
+    if (outcome.kind === 'failed') {
+      if (outcome.error.type === 'subd') {
+        const { error } = outcome.error;
+        changeCage(() => ({ refusal: error }));
+      } else {
+        notify('error', { kind: 'requestFailed', error: outcome.error });
+      }
+      return { kind: 'refused', error: outcome.error };
+    }
+    if (outcome.kind !== 'ok' || outcome.body.type !== 'subd') {
+      return { kind: 'failed' };
+    }
+    applySubdReply(outcome.body, adoptSelection);
+    return { kind: 'ok', created: outcome.body.created, selection: outcome.body.selection };
+  };
+
+  const openSubd = async (feature: NameId): Promise<boolean> => {
+    const outcome = await send({ type: 'openSubd', feature, quality: shown });
+    if (outcome.kind !== 'ok' || outcome.body.type !== 'subd') {
+      return false;
+    }
+    const { subd: view } = outcome.body;
+    const spec = store.getState().part?.features.find((candidate) => candidate.name === feature)?.spec;
+    store.setState({
+      mode: { kind: 'subd', feature },
+      subd: {
+        feature,
+        held: applySubdView(EMPTY_SUBD, view),
+        density: view.density,
+        selection: new Map(),
+        kinds: ALL_KINDS,
+        display: 'both',
+        tool: null,
+        canUndo: view.canUndo,
+        canRedo: view.canRedo,
+        previewing: view.previewing,
+        findings: view.findings,
+        error: view.error,
+        refusal: null,
+        checked: null,
+        hovered: [],
+        facesOption: spec?.type === 'subd' ? spec.faces : 'merged',
+      },
+      selection: [],
+      hover: null,
+      hoverReference: false,
+    });
+    return true;
+  };
+
+  /** Closes the open cage with `finishSubd` or `cancelSubd`: a reply that is not a failure closes it. */
+  const closeSubd = async (body: Revived<RequestBody>): Promise<boolean> => {
+    if (!(await sendPartChange(body))) {
+      return false;
+    }
+    toModel();
+    return true;
+  };
+
+  /**
+   * Finishes the cage; if the page changed the option of the feature, the feature takes it in a step of the history of
+   * its own, as a change of the part is refused while a cage is open.
+   */
+  const finishSubd = async () => {
+    const open = openCage();
+    if (open === null || !(await closeSubd({ type: 'finishSubd', quality: shown }))) {
+      return;
+    }
+    const spec = store.getState().part?.features.find((feature) => feature.name === open.feature)?.spec;
+    if (spec?.type === 'subd' && spec.faces !== open.facesOption) {
+      await sendPartChange({
+        type: 'edit',
+        edit: { type: 'replace', feature: open.feature, spec: { ...spec, faces: open.facesOption } },
+        quality: shown,
+      });
+    }
   };
 
   /** The current draft, if a page is open. */
@@ -1300,6 +1529,8 @@ export function createApp(dependencies: AppDependencies): App {
       const { mode } = renamed;
       if (mode.kind === 'sketch') {
         await openSketch(mode.feature);
+      } else if (mode.kind === 'subd') {
+        await openSubd(mode.feature);
       } else if (mode.kind === 'editFeature') {
         actions.beginFeature(mode.spec, mode.target, mode.preview, mode.awaiting, mode.previewMode);
       }
@@ -1342,6 +1573,102 @@ export function createApp(dependencies: AppDependencies): App {
 
     editSketch(ops) {
       return sketchRequest({ type: 'editSketch', ops });
+    },
+
+    async createSubd() {
+      const applied = await sendPartChange({
+        type: 'edit',
+        edit: { type: 'insert', spec: { type: 'subd', faces: 'merged' } },
+        quality: shown,
+      });
+      const { part } = store.getState();
+      const created = applied && part !== null ? insertedFeature(part) : null;
+      return created === null ? false : openSubd(created.name);
+    },
+
+    openSubd,
+
+    editSubd(ops) {
+      return subdRequest({ type: 'editSubd', ops: [...ops], quality: shown }, {}, true);
+    },
+
+    previewSubd(ops) {
+      return subdRequest({ type: 'previewSubd', ops: [...ops] }, { replace: SUBD_PREVIEW_TAG });
+    },
+
+    endSubdPreview() {
+      return subdRequest({ type: 'endSubdPreview' }, { replace: SUBD_PREVIEW_TAG });
+    },
+
+    async selectSubd(query) {
+      const outcome = await send({ type: 'selectSubd', query }, {}, false);
+      return outcome.kind === 'ok' && outcome.body.type === 'subdSelection' ? outcome.body.elements : null;
+    },
+
+    async undoSubd() {
+      await subdRequest({ type: 'undoSubd', quality: shown });
+    },
+
+    async redoSubd() {
+      await subdRequest({ type: 'redoSubd', quality: shown });
+    },
+
+    async checkSubd() {
+      const outcome = await send({ type: 'checkSubd' }, {}, false);
+      const findings = outcome.kind === 'ok' && outcome.body.type === 'subdFindings' ? outcome.body.findings : null;
+      changeCage(() => ({ checked: findings }));
+      return findings;
+    },
+
+    async exportSubdMesh(what) {
+      const outcome = await send({ type: 'exportSubdMesh', what });
+      return outcome.kind === 'ok' && outcome.body.type === 'subdMesh' ? outcome.body.content : null;
+    },
+
+    finishSubd,
+
+    async cancelSubd() {
+      await closeSubd({ type: 'cancelSubd', quality: shown });
+    },
+
+    setSubdSelection(elements) {
+      changeCage((open) => selectionChange(open, selectionOf(elements)));
+    },
+
+    addSubdSelection(elements) {
+      changeCage((open) => selectionChange(open, withElements(open.selection, elements)));
+    },
+
+    toggleSubdSelected(element) {
+      changeCage((open) => selectionChange(open, toggledElement(open.selection, element)));
+    },
+
+    setSubdKinds(kinds) {
+      changeCage(() => ({ kinds }));
+    },
+
+    setSubdDisplay(display) {
+      changeCage(() => ({ display }));
+    },
+
+    setSubdTool(tool) {
+      changeCage(() => ({ tool: tool === null ? null : { ...tool, armed: true } }));
+    },
+
+    setSubdValues(values) {
+      changeCage((open) =>
+        open.tool === null ? {} : { tool: { ...open.tool, values: { ...open.tool.values, ...values }, armed: true } },
+      );
+    },
+
+    setSubdHover(elements) {
+      changeCage((open) => ({
+        hovered: elements.filter((element) => holdsElement(open.held.cage, element)),
+      }));
+    },
+
+    setSubdFaces(facesOption) {
+      changeCage(() => ({ facesOption }));
     },
 
     async addFont(font) {
@@ -1459,6 +1786,14 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   return { store, actions };
+}
+
+/** The change of the state of the cage that a selection chosen by the user makes: the tool is shown on it. */
+function selectionChange(open: SubdState, chosen: SubdState['selection']): Partial<SubdState> {
+  return {
+    selection: heldSelection(chosen, open.held.cage),
+    tool: open.tool === null ? null : { ...open.tool, armed: open.tool.armed || open.tool.selective },
+  };
 }
 
 /** The edit that applies a draft. */

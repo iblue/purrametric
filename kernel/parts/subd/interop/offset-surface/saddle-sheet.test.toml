@@ -1,0 +1,22 @@
+description = "Every Face of the saddle offset by 1.5 mm to the side it faces, as a new sheet with the same topology. The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# Checked: the area of an offset surface is A − 2 d ∫H dA + d² ∫K dA; the saddle is nearly minimal (H ≈ 0) with ∫K dA ≈ −0.49 mm⁻², so the
+# area falls by about d² · 0.49 = 1.1 mm² (150.32 to 149.22 found).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 48
+edges = 110
+vertices = 63
+genus = 0
+area = 150.31542072136693
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 48
+edges = 110
+vertices = 63
+genus = 0
+area = 149.21651430277262

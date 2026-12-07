@@ -1,0 +1,115 @@
+{
+  "test": "subd/interop/boolean/block-cut-by-the-saddle",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 35,
+      "edges": 79,
+      "vertices": 46,
+      "genus": 0,
+      "volume": 221.55877125985202,
+      "area": 241.04263319239504,
+      "centroid": [
+        0.015644885152068733,
+        -0.000447408882347424,
+        1.753012847704476
+      ],
+      "min": [
+        -4.12818018291347,
+        -4.0622232892476084,
+        -0.9805032725785595
+      ],
+      "max": [
+        4.0000100009976345,
+        4.087286240980403,
+        3.5
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 14, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 14, Subd 1 / CageFace 7)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 10)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 9)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 19, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 19, Subd 1 / CageFace 15)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 6)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 7)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 9, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 9, Subd 1 / CageFace 7)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 9)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 11)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 7)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 11)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 14)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 15)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 6)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 2776,
+        "SurfaceEvaluations": 2720
+      }
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 336,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "BandParts": 38,
+        "CandidatePairs": 44,
+        "Classifications": 88,
+        "CurveEvaluations": 5236,
+        "CurveSurfaceIntersections": 22,
+        "FaceIntersections": 22,
+        "IsolationParts": 2112,
+        "LeafCopies": 76,
+        "MarchingSteps": 174,
+        "NewtonSolves": 889,
+        "NewtonSteps": 1119,
+        "NotConverged": 4,
+        "Projections": 369,
+        "RootSteps": 414,
+        "SubdivisionPairs": 22,
+        "SurfaceEvaluations": 13819,
+        "SurfaceIntersections": 22
+      }
+    }
+  ]
+}

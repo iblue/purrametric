@@ -1,0 +1,21 @@
+description = "A Face of the saddle deleted and the hole filled by meowNURBS with G2 to the Faces around it. The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# Checked: as for G1, the area of the fill is the area the sheet lost, 2.46 mm².
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 47
+edges = 110
+vertices = 63
+genus = 0
+area = 147.85123479854576
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 2.464185552988238

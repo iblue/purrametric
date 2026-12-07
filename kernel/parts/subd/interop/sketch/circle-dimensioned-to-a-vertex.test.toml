@@ -1,0 +1,25 @@
+description = "A circle of radius 1 mm on the plane Top whose centre is dimensioned to a Vertex of the pebble (2 mm before it along x, 1.5 mm beyond it along y), extruded 3 mm symmetric. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: the Vertex is where the crease meets the cut at y = 0 on the side of larger x, at x = 0.5 · 12 · 1.18 = 7.08 mm; the cylinder stands at (5.08, 1.5) with π · 1² · 3 = 9.42 mm³.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 168
+edges = 336
+vertices = 170
+genus = 0
+volume = 778.1355796000162
+area = 460.6370746522368
+centroid = [0.000668827593936311, 0.005737284031777906, -0.13106320678702268]
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 9.424777960769376
+area = 25.132741228718345
+centroid = [5.079999999988, 1.5, 0.0]

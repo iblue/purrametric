@@ -1,0 +1,437 @@
+//! The part tests in which Bodies made from cages meet the other features of the kernel (`parts/subd/interop/`): the part
+//! files are the ones the generator writes, and the numbers of the results, which the part tests keep as the kernel
+//! measured them, are checked here against estimates the kernel does not make: a column integration of the fine mesh of the
+//! cage (the volume and the area of what a tool cuts from it), closed forms of the tools, and what a feature promises
+//! (the area of a disc cut out, the volume of a bore).
+//!
+//! The column integration casts the vertical line through the middle of each cell of a grid over the mesh of a body and
+//! sums the lengths of the lines inside it: the volume of the mesh, or of its part inside a tool, to the first order of
+//! the cell. The mesh is inscribed in the surface, so every estimate lies a little inside the true value.
+
+use pm_analysis::prelude::*;
+use pm_numerics::{Vec3, atan2, sqrt, tan};
+use pm_subd::SubdFaces;
+use pm_testing::{
+    PartTest, TestRunner, Timing, VOLUME_TOLERANCE, barrel_cage, interop_cases, interop_part_file, mesh_measures,
+    mesh_triangles, pebble_cage, processors, repository_parts, saddle_cage, step_round_trip_report, step_round_trips,
+    step_round_trips_agree,
+};
+
+mod interop_support;
+
+use interop_support::{area, assert_near, last, regenerated, volume};
+
+/// A triangle of a mesh.
+type Triangle = [Vec3; 3];
+
+/// A closed interval of z, as (low, high).
+type Interval = (f64, f64);
+
+/// The cells per direction of the grid of a column integration: with the tools of the cases, 8 mm across, the cell is
+/// 0.02 mm, a fiftieth of the finest cells of the mesh.
+const COLUMNS: usize = 400;
+
+/// The shift of the grid of a column integration from the corner of its region, in cells: no line of the grid then
+/// runs along an edge of the triangles of a mesh of the cages, whose vertices lie on the lattice of the cage and the
+/// lines of its subdivision.
+const GRID_SHIFT: f64 = 0.5 + 0.0123456789;
+
+/// The distance along z within which two crossings of a line with a mesh are one: the line runs through an edge, in mm.
+const SAME_PLACE: f64 = 1e-9;
+
+/// The cells per direction of the buckets that find the triangles of a column.
+const BUCKETS: usize = 64;
+
+/// A mesh found by its places in the plane xy: the triangles in a grid of buckets over their extent.
+struct Columns {
+    triangles: Vec<Triangle>,
+    lower: [f64; 2],
+    bucket: [f64; 2],
+    buckets: Vec<Vec<usize>>,
+}
+
+impl Columns {
+    /// The columns of `triangles`.
+    fn new(triangles: Vec<Triangle>) -> Columns {
+        let xs = triangles.iter().flatten().map(|p| p.x);
+        let ys = triangles.iter().flatten().map(|p| p.y);
+        let (x0, x1) = xs.clone().fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        let (y0, y1) = ys.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
+        let bucket = [(x1 - x0) / BUCKETS as f64, (y1 - y0) / BUCKETS as f64];
+        let mut buckets = vec![Vec::new(); BUCKETS * BUCKETS];
+        let index = |value: f64, lower: f64, size: f64| (((value - lower) / size) as usize).min(BUCKETS - 1);
+        for (k, triangle) in triangles.iter().enumerate() {
+            let lows = [
+                triangle.iter().map(|p| p.x).fold(f64::MAX, f64::min),
+                triangle.iter().map(|p| p.y).fold(f64::MAX, f64::min),
+            ];
+            let highs = [
+                triangle.iter().map(|p| p.x).fold(f64::MIN, f64::max),
+                triangle.iter().map(|p| p.y).fold(f64::MIN, f64::max),
+            ];
+            for i in index(lows[0], x0, bucket[0])..=index(highs[0], x0, bucket[0]) {
+                for j in index(lows[1], y0, bucket[1])..=index(highs[1], y0, bucket[1]) {
+                    buckets[j * BUCKETS + i].push(k);
+                }
+            }
+        }
+        Columns {
+            triangles,
+            lower: [x0, y0],
+            bucket,
+            buckets,
+        }
+    }
+
+    /// The places along z where the vertical line through (x, y) crosses the mesh, each with the ratio of the area of
+    /// the triangle it crosses to that of its projection, sorted by z.
+    fn crossings(&self, x: f64, y: f64) -> Vec<(f64, f64)> {
+        let at = |value: f64, k: usize| (value - self.lower[k]) / self.bucket[k];
+        let (i, j) = (at(x, 0), at(y, 1));
+        if i < 0.0 || j < 0.0 || i >= BUCKETS as f64 || j >= BUCKETS as f64 {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        for &k in &self.buckets[j as usize * BUCKETS + i as usize] {
+            let [a, b, c] = self.triangles[k];
+            let twice = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+            if twice == 0.0 {
+                continue;
+            }
+            let wa = ((b.x - x) * (c.y - y) - (c.x - x) * (b.y - y)) / twice;
+            let wb = ((c.x - x) * (a.y - y) - (a.x - x) * (c.y - y)) / twice;
+            let wc = 1.0 - wa - wb;
+            if wa >= 0.0 && wb >= 0.0 && wc >= 0.0 {
+                let ratio = (b - a).cross(c - a).length() / twice.abs();
+                found.push((wa * a.z + wb * b.z + wc * c.z, ratio));
+            }
+        }
+        found.sort_by(|p, q| p.0.total_cmp(&q.0));
+        // A line through an edge shared by two triangles meets both: one place.
+        found.dedup_by(|p, q| (p.0 - q.0).abs() < SAME_PLACE);
+        found
+    }
+
+    /// The intervals of z inside the closed mesh along the vertical line through (x, y).
+    ///
+    /// # Preconditions
+    /// The line does not run along an edge of the mesh, so that it crosses it an even number of times.
+    fn inside(&self, x: f64, y: f64) -> Vec<Interval> {
+        let crossings = self.crossings(x, y);
+        assert!(
+            crossings.len().is_multiple_of(2),
+            "a line crosses a closed mesh an even number of times"
+        );
+        crossings.chunks(2).map(|pair| (pair[0].0, pair[1].0)).collect()
+    }
+}
+
+/// The total length of the part of `a` that lies in `b`: the length of the intersection of two sets of intervals, each
+/// of disjoint intervals.
+fn overlap(a: &[Interval], b: &[Interval]) -> f64 {
+    a.iter()
+        .flat_map(|p| b.iter().map(move |q| (p.1.min(q.1) - p.0.max(q.0)).max(0.0)))
+        .sum()
+}
+
+/// The total length of a set of disjoint intervals.
+fn length(a: &[Interval]) -> f64 {
+    a.iter().map(|p| p.1 - p.0).sum()
+}
+
+/// The integral over the rectangle `region` = ([x0, x1], [y0, y1]) of `f(x, y)` by the midpoint rule on a grid of
+/// [`COLUMNS`] cells per direction, shifted by [`GRID_SHIFT`].
+fn integrate(region: ([f64; 2], [f64; 2]), f: impl Fn(f64, f64) -> f64) -> f64 {
+    let (xs, ys) = region;
+    let (hx, hy) = ((xs[1] - xs[0]) / COLUMNS as f64, (ys[1] - ys[0]) / COLUMNS as f64);
+    let mut sum = 0.0;
+    for i in 0..COLUMNS {
+        for j in 0..COLUMNS {
+            sum += f(
+                xs[0] + (i as f64 + GRID_SHIFT) * hx,
+                ys[0] + (j as f64 + GRID_SHIFT) * hy,
+            );
+        }
+    }
+    sum * hx * hy
+}
+
+/// The mesh of the one component of `cage` as columns.
+fn columns_of(cage: &pm_subd::Cage) -> Columns {
+    let mut components = mesh_triangles(cage, SubdFaces::Merged).expect("converts");
+    assert_eq!(components.len(), 1, "one component");
+    Columns::new(components.remove(0))
+}
+
+#[test]
+fn every_case_has_its_part_test_and_the_files_are_what_the_generator_writes() {
+    let tests = PartTest::discover(&repository_parts()).expect("the tests can be read");
+    for name in interop_cases() {
+        let file = repository_parts().join(format!("subd/{name}.part.json"));
+        let content = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        assert_eq!(content, interop_part_file(name).expect("a case"), "{name}");
+        assert!(
+            tests.iter().any(|test| test.name == format!("subd/{name}")),
+            "{name} has a test"
+        );
+    }
+}
+
+/// A tool that cuts the pebble: where along z it reaches at (x, y), the rectangle of the plane xy that holds it, and
+/// its volume.
+struct Tool {
+    case: &'static str,
+    region: ([f64; 2], [f64; 2]),
+    reach: Box<dyn Fn(f64, f64) -> Vec<Interval>>,
+    volume: f64,
+}
+
+/// The three tools of the Boolean cases: the box of 8 × 6 × 4 mm about (4, 2, 0), the cylinder of radius 2.5 mm about
+/// (−2.5, 1) and 12 mm long, the sphere of radius 3.5 mm about (5.5, 0, 1).
+fn tools() -> Vec<Tool> {
+    let sphere = |x: f64, y: f64| {
+        let rest = 3.5f64 * 3.5 - (x - 5.5) * (x - 5.5) - y * y;
+        if rest > 0.0 {
+            vec![(1.0 - sqrt(rest), 1.0 + sqrt(rest))]
+        } else {
+            Vec::new()
+        }
+    };
+    vec![
+        Tool {
+            case: "a-box",
+            region: ([0.0, 8.0], [-1.0, 5.0]),
+            reach: Box::new(|_, _| vec![(-2.0, 2.0)]),
+            volume: 8.0 * 6.0 * 4.0,
+        },
+        Tool {
+            case: "a-cylinder",
+            region: ([-5.0, 0.0], [-1.5, 3.5]),
+            reach: Box::new(|x, y| {
+                if (x + 2.5) * (x + 2.5) + (y - 1.0) * (y - 1.0) < 2.5 * 2.5 {
+                    vec![(-6.0, 6.0)]
+                } else {
+                    Vec::new()
+                }
+            }),
+            volume: std::f64::consts::PI * 2.5 * 2.5 * 12.0,
+        },
+        Tool {
+            case: "a-sphere",
+            region: ([2.0, 9.0], [-3.5, 3.5]),
+            reach: Box::new(sphere),
+            volume: 4.0 / 3.0 * std::f64::consts::PI * 3.5 * 3.5 * 3.5,
+        },
+    ]
+}
+
+#[test]
+fn the_booleans_of_the_pebble_have_the_volumes_of_inclusion_and_exclusion_of_its_mesh_and_the_tool() {
+    let cage = pebble_cage();
+    let mesh = columns_of(&cage);
+    let pebble = mesh_measures(&cage, SubdFaces::Merged).expect("converts")[0]
+        .volume
+        .expect("closed");
+    for tool in tools() {
+        let common = integrate(tool.region, |x, y| overlap(&mesh.inside(x, y), &(tool.reach)(x, y)));
+        // The pebble lies inside the box of the region only where it meets the tool: the integral is over the tool's.
+        for (operation, expected) in [
+            ("united-with", pebble + tool.volume - common),
+            ("cut-by", pebble - common),
+            ("intersected-with", common),
+        ] {
+            let case = format!("interop/boolean/pebble-{operation}-{}", tool.case);
+            let part = regenerated(&case);
+            assert_eq!(last(&part).bodies().len(), 1, "{case}");
+            assert_near(&case, volume(&part, 0), expected, VOLUME_TOLERANCE);
+        }
+    }
+}
+
+#[test]
+fn the_saddle_cuts_the_block_to_the_volume_above_its_mesh() {
+    let cage = saddle_cage();
+    let mesh = columns_of(&cage);
+    // The block of 8 × 8 mm about the origin, 7 mm high about z = 0: what stays is above the sheet.
+    let expected = integrate(([-4.0, 4.0], [-4.0, 4.0]), |x, y| {
+        let height = mesh.crossings(x, y);
+        assert_eq!(
+            height.len(),
+            1,
+            "the sheet is a graph over the plane xy at ({x}, {y}): {height:?}"
+        );
+        3.5 - height[0].0
+    });
+    let part = regenerated("interop/boolean/block-cut-by-the-saddle");
+    assert_near(
+        "the block above the saddle",
+        volume(&part, 0),
+        expected,
+        VOLUME_TOLERANCE,
+    );
+}
+
+#[test]
+fn the_bore_of_the_hole_has_the_volume_of_a_cylinder_and_a_drill_point_below_the_top_of_the_pebble() {
+    let cage = pebble_cage();
+    let mesh = columns_of(&cage);
+    let before = mesh_measures(&cage, SubdFaces::Merged).expect("converts")[0]
+        .volume
+        .expect("closed");
+    let (radius, depth) = (1.2, 5.0);
+    // The bore starts where its axis meets the top and ends in the cone of the drill point of 118° beyond its depth.
+    let tip = radius / tan(118.0f64.to_radians() / 2.0);
+    let expected = std::f64::consts::PI * radius * radius * (depth + tip / 3.0);
+    let part = regenerated("interop/hole/pebble-from-a-sketch-above");
+    assert_near(
+        "the volume the bore removes",
+        before - volume(&part, 0),
+        expected,
+        VOLUME_TOLERANCE,
+    );
+    assert!(
+        mesh.crossings(-2.5, 1.0).len() >= 2,
+        "the axis meets the top and the bottom"
+    );
+}
+
+#[test]
+fn the_circle_of_the_split_line_cuts_a_disc_of_its_area_from_the_saddle() {
+    let cage = saddle_cage();
+    let sheet = mesh_measures(&cage, SubdFaces::Merged).expect("converts")[0].area;
+    let part = regenerated("interop/split-line/saddle-split-by-a-circle");
+    // The Surface Sketch is laid flat with the least strain: the circle of radius 0.5 mm of the flat is a disc of about
+    // its area on the surface, which the Delete Face takes away.
+    let disc = std::f64::consts::PI * 0.5 * 0.5;
+    assert_near(
+        "the sheet less the disc",
+        area(&part, 0),
+        sheet - disc,
+        VOLUME_TOLERANCE,
+    );
+}
+
+#[test]
+fn the_sheet_trimmed_at_a_plane_and_at_a_cylinder_keeps_the_area_of_its_mesh_there() {
+    let cage = saddle_cage();
+    let mesh = columns_of(&cage);
+    // The area of a graph over the plane xy is the integral of the ratio of the area of its triangles to that of their
+    // projections.
+    let over = |region, inside: &dyn Fn(f64, f64) -> bool| {
+        integrate(region, |x, y| {
+            if inside(x, y) {
+                mesh.crossings(x, y).iter().map(|c| c.1).sum()
+            } else {
+                0.0
+            }
+        })
+    };
+    let at_plane = over(([0.7, 6.0], [-6.0, 6.0]), &|_, _| true);
+    let plane = regenerated("interop/trim-surface/saddle-at-a-plane");
+    assert_near(
+        "the sheet at larger x than 0.7",
+        area(&plane, 0),
+        at_plane,
+        VOLUME_TOLERANCE,
+    );
+    let in_cylinder = over(([-4.0, 4.0], [-4.0, 4.0]), &|x, y| x * x + y * y < 16.0);
+    let cylinder = regenerated("interop/trim-surface/saddle-at-a-cylinder");
+    assert_near(
+        "the sheet inside the cylinder",
+        area(&cylinder, 0),
+        in_cylinder,
+        VOLUME_TOLERANCE,
+    );
+}
+
+#[test]
+fn the_pebble_united_with_its_mirror_image_has_the_volume_of_the_union_of_two_meshes() {
+    let cage = pebble_cage();
+    let mesh = columns_of(&cage);
+    // The image at the plane x = 5 (the offset of the plane from Right): x becomes 10 − x.
+    let image = Columns::new(
+        mesh_triangles(&cage, SubdFaces::Merged)
+            .expect("converts")
+            .remove(0)
+            .into_iter()
+            .map(|t| t.map(|p| Vec3::new(10.0 - p.x, p.y, p.z)))
+            .collect(),
+    );
+    let union = integrate(([-7.5, 17.5], [-5.5, 5.5]), |x, y| {
+        let (a, b) = (mesh.inside(x, y), image.inside(x, y));
+        length(&a) + length(&b) - overlap(&a, &b)
+    });
+    let part = regenerated("interop/mirror/pebble-united-with-its-image");
+    assert_eq!(last(&part).bodies().len(), 1, "the union is one body");
+    assert_near("the union with the image", volume(&part, 0), union, VOLUME_TOLERANCE);
+}
+
+#[test]
+fn the_barrel_knit_with_two_planar_surfaces_has_the_volume_its_mesh_and_two_discs_enclose() {
+    let triangles = mesh_triangles(&barrel_cage(), SubdFaces::Merged)
+        .expect("converts")
+        .remove(0);
+    // The signed volume of the tetrahedra the triangles span with the origin, and the flat ends: the bottom at z = 0
+    // adds nothing, the top at z = 12 adds a third of its area times 12, its area that of the polygon of the points of
+    // the mesh at z = 12, which are the points of the ring there, taken in the order around the axis.
+    let tubes: f64 = triangles.iter().map(|[a, b, c]| a.dot(b.cross(*c))).sum::<f64>() / 6.0;
+    let mut ring: Vec<Vec3> = triangles
+        .iter()
+        .flatten()
+        .filter(|p| (p.z - 12.0).abs() < 1e-9)
+        .copied()
+        .collect();
+    ring.sort_by(|p, q| atan2(p.y, p.x).total_cmp(&atan2(q.y, q.x)));
+    ring.dedup_by(|p, q| p.dist(*q) < 1e-9);
+    let cap = 0.5
+        * (0..ring.len())
+            .map(|i| {
+                let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+                p.x * q.y - q.x * p.y
+            })
+            .sum::<f64>();
+    let expected = tubes + 12.0 * cap / 3.0;
+    let part = regenerated("interop/knit/barrel-closed-by-two-planar-surfaces");
+    // The mesh polygon of the ring lies inside the ring of the Edge: the estimate is a little low.
+    assert_near("the barrel closed", volume(&part, 0), expected, VOLUME_TOLERANCE);
+}
+
+#[test]
+fn a_thickened_sheet_has_the_volume_of_its_area_times_its_thickness_to_the_first_order_of_its_curvature() {
+    // The volume of the offset layer of thickness t is A t + H t² + K t³ / 3 (Steiner), where H and K are the mean
+    // and the Gaussian curvature integrated over the sheet. The sheets are shallow, so the corrections are small: the
+    // volume lies within a tenth of A t.
+    let case = "interop/thicken/saddle-sheet";
+    let sheet = mesh_measures(&saddle_cage(), SubdFaces::Merged).expect("converts")[0].area;
+    let part = regenerated(case);
+    let solid = last(&part).world().body(last(&part).bodies()[0]);
+    assert!(solid.kind() == pm_topology::BodyKind::Solid, "{case}: a solid");
+    assert!(
+        last(&part).world().deep_check(None).is_empty(),
+        "{case}: the full check holds"
+    );
+    assert_near(case, volume(&part, 0), sheet, 0.1);
+}
+
+#[test]
+fn the_solids_of_the_interoperation_parts_come_back_from_step() {
+    // Every solid the parts of the rows Boolean, Knit, Extrude, Hole, Mirror, Pattern, Transform and Sketch make: written,
+    // read back by the reader of the kernel and compared in counts, volume, area and centre of mass.
+    let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(processors());
+    let filters: Vec<String> = [
+        "boolean",
+        "knit",
+        "extrude",
+        "hole",
+        "mirror",
+        "pattern",
+        "transform",
+        "sketch",
+    ]
+    .iter()
+    .map(|row| format!("subd/interop/{row}"))
+    .collect();
+    let results = step_round_trips(&runner, &filters, None).expect("the tests exist");
+    let report = step_round_trip_report(&results);
+    assert!(step_round_trips_agree(&results), "{report}");
+}

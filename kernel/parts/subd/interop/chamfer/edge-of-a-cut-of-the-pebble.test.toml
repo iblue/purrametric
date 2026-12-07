@@ -1,0 +1,15 @@
+description = "The pebble cut by the plane z = 1.5, and the loop of Edges between the planar Face and the Faces of the cage chamfered with equal distance 0.5 mm. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: an equal chamfer of width w cuts a triangle of legs w cot(α/2) = 0.40 mm at the interior angle α = 103°: ½ · 0.40² · sin α · L = 0.077 · 40 = 3.1 mm³;
+# the kernel removes 3.11.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 153
+edges = 336
+vertices = 185
+genus = 0
+volume = 590.4029928194392
+area = 409.2628818045319
+centroid = [0.000000010667734383144054, -0.000000009783215533872758, -0.9324133956823555]

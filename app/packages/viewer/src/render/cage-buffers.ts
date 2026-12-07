@@ -108,6 +108,9 @@ export class CageBuffers {
   private emphasizedFaces = 0;
   private surfaceBounds: Bounds | null = null;
   private surfaceOpen: boolean | null = null;
+  private surfaceDimmed = false;
+  /** Whether the one state of the surface was written for the cage's openness and dimming as they are now. */
+  private surfaceStateWritten = false;
   private sets: readonly ShadedSet[] = [];
   private scratch = new Float32Array(0);
   private readonly state = new Uint16Array(SLOT_STATE_COMPONENTS);
@@ -449,19 +452,35 @@ export class CageBuffers {
     });
   }
 
-  /** Writes the one state of the surface's meshes when the cage has become open or closed since it was written. */
+  /** Writes the one state of the surface's meshes when the cage has become open or closed or the surface dimmed since. */
   private refreshSurfaceState(): void {
     const open = this.model?.isOpen ?? false;
-    if (open === this.surfaceOpen) {
+    if (open === this.surfaceOpen && this.surfaceStateWritten) {
       return;
     }
     this.surfaceOpen = open;
+    this.surfaceStateWritten = true;
     this.surfaceStates.write(1, (target) => {
-      target[0] = EMPHASIS_NONE;
+      target[0] = this.surfaceDimmed ? EMPHASIS_FADED : EMPHASIS_NONE;
       target[SLOT_STATE_LOOK] = SOLID_LOOK_ROW;
       target[SLOT_STATE_THREAD] = NO_THREAD;
       target[SLOT_STATE_FLAGS] = this.shapeFlags(open);
     });
+  }
+
+  /**
+   * Shows the surface faded as the faces of the model are, or at full strength again.
+   *
+   * # Cost
+   * One upload of the one state of the surface.
+   */
+  setSurfaceDimmed(dimmed: boolean): void {
+    if (dimmed === this.surfaceDimmed) {
+      return;
+    }
+    this.surfaceDimmed = dimmed;
+    this.surfaceStateWritten = false;
+    this.refreshSurfaceState();
   }
 
   /** Chooses the shaded sets again, after anything that decides them changed. */

@@ -1,0 +1,16 @@
+description = "The whole rim of the saddle extended by 1 mm along its surface. The extension of a NURBS beyond its knots is proved regular only over a range, which is 0 at the sides on the boundary of these patches, so the Face does not grow (SurfaceEnds, Folds). The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# The expected failure is the limit of the extension of a NURBS Surface (DomainLimit::Folds). The bodies are those before the failing feature.
+
+[fails]
+feature = "ExtendSurface 1"
+error = "Operation.Extend.SurfaceEnds"
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 48
+edges = 110
+vertices = 63
+genus = 0
+area = 150.31542072136693

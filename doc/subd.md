@@ -528,10 +528,10 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 | Box, Plane, Disc, Cylinder, Cone, Sphere, Quadball, Torus | the grids of section 2.1. A Disc without a hole is a ring of quads around a centre grid of p × q quads with p + q half the faces around (an even number), which has vertices of three and four edges only. Caps of Cylinder and Cone are such discs, joined along a creased rim. A Cone with radius 0 ends in a fan of triangles at a corner vertex. Sphere: rings of quads between two fans of triangles. Quadball: the surface of a box of quads pushed onto the sphere by the map that balances the areas. The round primitives are built on their nominal shape and then solved (the limit solve below) so that the limit point of every vertex lies at its nominal place; between the limit points the surface is off the nominal shape by what a cubic spline through them is (measured at radius 10 with the default counts: 6 · 10⁻⁴ for a ring of 16, 3 · 10⁻² for a sphere of 16 × 8) |
 | Face | one face through the given vertices; a point that is no vertex becomes one. Fails with `NotManifold` if an edge would get a third face, `Orientation` if it would run against its neighbour |
 | Extrude Curves | the fitted chain and its copy moved by the vector, rows between them |
-| Revolve | the fitted chain turned in equal steps, each ring placed by the radius rule above; a point of the chain on the axis becomes one vertex with a fan of triangles; a full turn closes the rings |
-| Sweep | the fitted profile carried along the fitted path in the frame the Sweep feature uses for rigid profiles; with a second rail the profile is scaled and turned about the path so that its marked point stays on the rail |
+| Revolve | the fitted chain turned in equal steps, each ring placed by the radius rule above; a point of the chain on the axis becomes one vertex with a fan of triangles, smooth where the chain meets the axis at a right angle and a corner otherwise; a full turn closes the rings |
+| Sweep | the fitted profile carried along the fitted path in the frame the Sweep feature uses for rigid profiles; with a second rail the profile is scaled and turned about the path so that its marked point lies on the point of the rail at the same share of its length |
 | Loft | every section fitted with the same count, from corresponding start points (the first point of each chain as chosen; for closed sections the point nearest to the start of the previous section), rows between sections by fitting chains through corresponding points |
-| Pipe | a ring of the radius rule around the path at each of its fitted points, in the rotation-minimizing frame; ends open, closed by a disc, or by a half Quadball |
+| Pipe | a ring of the radius rule around the path at each of its fitted points, in the rotation-minimizing frame, mitred at kinks of the path; ends open, closed by a disc, or round: a disc of quads lifted onto a hemisphere (the rim of a half Quadball does not lie at equal angles, so it cannot continue the rings) |
 | From Faces | a grid of sample points on each four-sided Face (transfinite interpolation of its four sides in its parameter plane), then Interpolate so that the limit points are the samples; adjacent Faces share the vertices on their common Edge when their counts agree. Fails with `NotFourSided` |
 | Import Mesh | faces by index; fails with `NotManifold` or `NotOrientable` naming the faces; orientation made consistent per component from its first face; optionally edges whose two faces do not share vertex indices in the file become creases after welding |
 
@@ -575,7 +575,7 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 | Circularize | the best-fit plane and centre of the loop, the mean radius or the given one, the vertices at equal angles in the order of the loop, starting at the angle of the first |
 | Set Position | the chosen coordinates of each vertex set to the value, or to the mean of the selection |
 | Pull | Cage: each vertex to its nearest point on the targets plus the offset along their normal. Limit: the positions for which the limit points lie there: the targets are the nearest points to the present limit points, the positions follow by the limit solve below, and both are repeated until no target moves by more than the linear resolution. A vertex the targets give no point for fails the tool with `NoTarget` |
-| Match | G0: the chain is fitted to the target Curve (section 6.3, chain fitted to a Curve) between the points of the target nearest to its ends. G1 in addition: the next row of vertices inward is moved along the normals of the Face beside the target so that the derivative of the surface across the boundary lies in that Face's tangent plane at each fitted point (a tridiagonal system in the amounts). Associative: the match is stored in the feature and applied again when the feature regenerates |
+| Match | G0: the chain is fitted to the target Curve (section 6.3, chain fitted to a Curve) between the points of the target nearest to its ends; the largest distance of the fitted boundary from the target is returned with the outcome (for a circle of radius 10 it is 6 · 10⁻⁴ with 16 faces and falls sixteenfold per doubling). A closed chain needs a closed target without kinks. G1 in addition: the next row of vertices inward is moved along the normals of the Face beside the target so that the derivative of the surface across the boundary lies in that Face's tangent plane at each fitted point (a tridiagonal system in the amounts). Associative: the match is stored in the feature and applied again when the feature regenerates |
 | Interpolate | the positions for which the limit points of the chosen vertices are their present positions, all others fixed: the limit solve below, once |
 | Mirror | positions reflected, faces reversed |
 
@@ -834,6 +834,19 @@ The viewer gains a cage layer, drawn in WebGL as the model is (the overlay canno
 ### 9.6 Text and icons
 
 Every label, tooltip, hint, unit and error text is in the i18n, English and German: the tab, the commands, the tools and their parameters, the kinds of elements, the findings of Check and every variant of `CageError` and `SubdError`. Every command has an icon drawn by the rules of [ui/icons.md](ui/icons.md).
+### 9.7 What stage 6 built, and where it differs from the sections above
+
+The cage layer of the viewer, the mode in the store, the controller, the page, the tab, the tool registry, the manipulator, the texts and the icons are built as written, with these differences and limits:
+
+- **The mapping onto the viewer lives in the UI.** The store does not depend on the viewer, so the one mapping from the held cage and surface to the viewer's cage layer is `modes/subd/cage-feed.ts` of the UI package. The viewer's ids are the places of the elements in the arrays last given to it; the feed turns a hit back into the element.
+- **The tab returns as after a sketch.** When the mode ends the tab of the features the user worked on (Features or Surfaces) returns, not the tab SubD the user may have started from, because the frame keeps one rule for every mode with a tab (`ModeModule.tab`).
+- **Undo and redo are routed through `MODE_HISTORY`**, a table of the modes that have a history of their own (the sketch and the cage), which the commands `undo` and `redo` consult.
+- **The viewer gained two calls the plan did not name:** `setSubdSurfaceDimmed` (the surface of a cage that cannot be converted is shown faded, as the faces of a model are) and `setAltPressTaken` (where a press with Alt on a handle of the manipulator is the UI's, not a move of the view).
+- **Alt with a drag on a handle is two steps of the history:** the extrusion by the distance zero is an `EditSubd` of its own, and the drag that follows is a second one. One step would need the kernel to take both operations as one edit with a preview in between.
+- **The manipulator has the spaces World and View only.** Selection (the mean normal and the first edge) and Normal (each element in its own frame) need frames that only the kernel knows, since the UI computes no geometry. What is missing is a query on the open cage that answers, for a selection, the frame of the selection and the frame of every selected element, or a `Transform` whose motion names the space and lets the kernel resolve it.
+- **Tools not built**, because their operations have no wire form yet: Disc, Cylinder, Cone, Sphere, Quadball and Torus (primitives); Thicken; Pull; Interpolate; Extrude Curves, Revolve, Sweep, Loft and Pipe (creation from curves); Match; From Faces. Every other tool of section 2 has its command, icon, texts and a test of its `build`. Face and Insert Point are built because their operations exist on the wire.
+- **The icons are provisional** until the contact sheet is signed off as [ui/icons.md](ui/icons.md) requires.
+- **Measured: a Boolean of a SubD box with a cylinder whose cap lies in the bottom plane of the box fails** with `Operation.Boolean.IntersectionFailed.Coincident`, most likely because the bottom of the cage is flat in the middle, so that its NURBS Surface coincides with the plane of the cap. The end-to-end test uses a cylinder that crosses the face.
 
 ## 10. Costs and performance
 
@@ -930,6 +943,8 @@ One part test per row under `kernel/parts/subd/interop/`, each with a SubD Body 
 | Curves into the cage | Extrude Curves, Revolve, Sweep, Loft, Pipe and Match from lines, arcs, ellipses, splines of sketches and from Edges on NURBS and intersection curves; Pull onto planes, cylinders, tori and NURBS Faces; From Faces on a cylinder, a loft and a blend Face |
 
 A row that fails because of the SubD Body (its topology, its geometry, a tolerance) is a bug of this work and is fixed. A row that fails with a documented limit of the other feature on NURBS Faces is recorded with that feature's error as its expected result and listed in the README under that feature; it is not worked around here.
+
+The result of the tests, row by row: [subd-interop.md](subd-interop.md).
 
 ## 12. Stages
 

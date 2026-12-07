@@ -73,10 +73,11 @@ export interface NavigationTarget {
   /** The centre of the view, about which a zoom drag zooms. */
   center(): ScreenPoint;
   /**
-   * Whether Alt with the left button moves the view as the middle button does. Not while something shown in the view
-   * takes that press itself (the view selector reaches its faces at the back with it).
+   * Whether Alt with the left button pressed at `at` moves the view as the middle button does. Not while something shown
+   * in the view takes that press itself (the view selector reaches its faces at the back with it, the manipulator of a
+   * SubD extrudes with it).
    */
-  altNavigates(): boolean;
+  altNavigates(at: ScreenPoint): boolean;
 }
 
 /** A drag in progress. */
@@ -126,7 +127,7 @@ export class Navigation {
     if (this.drag !== null || e.pointerType === 'touch') {
       return;
     }
-    const alt = e.altKey && this.target.altNavigates();
+    const alt = e.altKey && this.target.altNavigates(this.position(e));
     const gesture = gestureFor(e.button, { ctrl: e.ctrlKey, shift: e.shiftKey, alt });
     if (gesture === null) {
       return;
