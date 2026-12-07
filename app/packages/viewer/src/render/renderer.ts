@@ -291,6 +291,8 @@ export class Renderer {
   private readonly cageDotStyle = lineStyle(EDGE_COLORS, CAGE_DOT_WIDTHS);
   private readonly cageDotBehindStyle = lineStyle(EDGE_COLORS, CAGE_DOT_WIDTHS, SOLID, BEHIND);
   private readonly cageFaceColors = packColors(CAGE_FACE_FILL);
+  /** The faces the frame in progress has drawn, kept between frames so that a frame allocates no list. */
+  private readonly drawnFaces: DrawnModel[] = [];
   private readonly planeFillColors = packColors(BASE_PLANE_FILL);
   private readonly regionColors = packColors(REGION_FILL);
 
@@ -423,7 +425,8 @@ export class Renderer {
     // An analysis replaces the shading once its variant is ready; until then the faces keep their looks.
     const analysis = frame.analysis;
     const analysisProgram = analysis === null ? null : this.analysis.program(analysis);
-    const models: DrawnModel[] = [];
+    const models = this.drawnFaces;
+    models.length = 0;
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
       let nearGlass: WebGLTexture | null = null;
       if (analysis !== null && analysisProgram !== null) {
