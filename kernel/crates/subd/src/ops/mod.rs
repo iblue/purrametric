@@ -19,6 +19,32 @@ use crate::error::{CageError, Parameter};
 pub(crate) mod cuboid;
 pub(crate) mod plane;
 
+// The operations on the topology, the tags and the shape.
+pub(crate) mod circularize;
+pub(crate) mod collapse;
+pub(crate) mod crease;
+pub(crate) mod delete;
+pub(crate) mod detach;
+pub(crate) mod dissolve;
+pub(crate) mod duplicate;
+pub(crate) mod flatten;
+pub(crate) mod flip;
+pub(crate) mod freeze;
+pub(crate) mod mirror;
+pub(crate) mod motion;
+pub(crate) mod set_position;
+pub(crate) mod sharpness;
+pub(crate) mod slide;
+pub(crate) mod smooth;
+pub(crate) mod soft;
+pub(crate) mod spin;
+pub(crate) mod stitch;
+pub(crate) mod straighten;
+pub(crate) mod support;
+pub(crate) mod transform;
+pub(crate) mod unweld;
+pub(crate) mod weld;
+
 /// The most faces a primitive has along one of its directions.
 ///
 /// A box of 256 faces in each direction has 6 · 256² ≈ 4 · 10⁵ faces, forty times the realistic large cage of 10⁴

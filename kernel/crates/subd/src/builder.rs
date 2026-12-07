@@ -11,6 +11,8 @@ use crate::cage::{Cage, CageEdge, CageFace, CageVertex, Elements};
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId};
 use crate::sharpness::{FACE_SIDES_MAX, Sharpness};
 
+mod rules;
+
 /// What a builder returns: the cage and the elements that were created and still exist in it.
 #[derive(Clone, Debug)]
 pub struct Built {

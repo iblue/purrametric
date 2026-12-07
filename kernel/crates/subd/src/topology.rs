@@ -491,6 +491,53 @@ impl CageTopology {
         Sector { faces, spokes, closed }
     }
 
+    /// The edge between two vertices, in either direction.
+    ///
+    /// # Parameters
+    /// - `a`: one end.
+    /// - `b`: the other end.
+    ///
+    /// # Returns
+    /// The edge, or nothing if the two vertices are not joined by an edge.
+    ///
+    /// # Cost
+    /// O(valence of `a`), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let [a, b, c] = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&[a, b, c]);
+    /// let cage = builder.finish().cage;
+    /// let topology = cage.topology();
+    /// let index = |v| topology.vertex_index(v).expect("a vertex");
+    /// // Found whichever way it runs, also at the boundary vertex where it is the last edge of the fan.
+    /// assert!(topology.edge_joining(index(a), index(b)).is_some());
+    /// assert_eq!(topology.edge_joining(index(b), index(a)), topology.edge_joining(index(a), index(b)));
+    /// assert_eq!(topology.edge_joining(index(c), index(a)), topology.edge_joining(index(a), index(c)));
+    /// ```
+    pub fn edge_joining(&self, a: VertexIndex, b: VertexIndex) -> Option<EdgeIndex> {
+        let mut last = None;
+        for h in self.fan(a) {
+            if self.target(h) == b {
+                return Some(self.edge(h));
+            }
+            last = Some(h);
+        }
+        // The last edge of an open fan arrives at the vertex: no outgoing half-edge runs along it.
+        let last = last?;
+        if self.is_boundary_vertex(a) {
+            let arriving = self.prev(last);
+            if self.origin(arriving) == b {
+                return Some(self.edge(arriving));
+            }
+        }
+        None
+    }
+
     /// The number of components: sets of faces connected through edges with two faces. They are numbered in the order
     /// of their first face.
     pub fn component_count(&self) -> usize {

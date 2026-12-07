@@ -71,7 +71,17 @@ mod frame_tests;
 #[cfg(test)]
 mod limit_tests;
 #[cfg(test)]
+mod ops_shape_tests;
+#[cfg(test)]
+mod ops_tag_tests;
+#[cfg(test)]
+mod ops_test_support;
+#[cfg(test)]
 mod ops_tests;
+#[cfg(test)]
+mod ops_topology_tests;
+#[cfg(test)]
+mod rules_tests;
 #[cfg(test)]
 mod shape_tests;
 #[cfg(test)]
@@ -96,3 +106,28 @@ pub use sharpness::{EdgePointRule, FACE_SIDES_MAX, SHARPNESS_MAX, Sharpness, VAL
 pub use source::{GeometrySource, NoGeometry};
 pub use stencil::{RefinePoint, Stencil};
 pub use topology::{CageTopology, Fan, Sector};
+
+// The operations on the topology, the tags and the shape.
+pub use ops::circularize::CircularizeParameters;
+pub use ops::collapse::CollapseParameters;
+pub use ops::crease::CreaseParameters;
+pub use ops::delete::DeleteParameters;
+pub use ops::detach::DetachParameters;
+pub use ops::dissolve::DissolveParameters;
+pub use ops::duplicate::DuplicateParameters;
+pub use ops::flatten::FlattenParameters;
+pub use ops::flip::FlipParameters;
+pub use ops::freeze::FreezeParameters;
+pub use ops::mirror::MirrorParameters;
+pub use ops::motion::{Motion, MotionMap};
+pub use ops::set_position::{Coordinate, SetPositionParameters};
+pub use ops::sharpness::SharpnessParameters;
+pub use ops::slide::{SlideParameters, SlideTarget};
+pub use ops::smooth::{SMOOTH_STEPS_MAX, SmoothParameters};
+pub use ops::soft::{Falloff, Reach, SoftSelection};
+pub use ops::spin::SpinEdgeParameters;
+pub use ops::stitch::{StitchParameters, StitchPosition};
+pub use ops::straighten::StraightenParameters;
+pub use ops::transform::TransformParameters;
+pub use ops::unweld::UnweldParameters;
+pub use ops::weld::{WeldByDistanceParameters, WeldParameters, WeldTarget};
