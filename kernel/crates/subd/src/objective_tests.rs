@@ -1,4 +1,4 @@
-//! The criteria and the minimization of the projection of a cap: that a criterion is the integral of the squared
+//! The objective of a cap and the alternative objectives of the survey: that a criterion is the integral of the squared
 //! derivatives it names, that the minimizer of every objective is stationary along every direction the constraints
 //! leave, and that objectives that the frames of a regular fan can satisfy leave them as they are.
 
@@ -10,7 +10,8 @@ use crate::fan::FanShape;
 use crate::fan_test_support::{Net, cap_fans, evaluate, grid_point, random_points, regular_fan};
 use crate::frame::{CAP_DEGREE, CAP_ORDER, Frames, OUTER_LAYERS, PATCH_POINTS};
 use crate::kinds::VertexKind;
-use crate::objective::{Criterion, DERIVATIVE_ORDER_MAX, OBJECTIVES, Objective, weigh_by_cells};
+use crate::objective::{CURVATURE_ORDER, curvature_form, derivative_form, weigh_by_cells};
+use crate::objective_survey::{Criterion, DERIVATIVE_ORDER_MAX, OBJECTIVES, Objective, table};
 
 /// An eigenvalue at most this share of the largest counts as zero: the forms here are exact in the rounding of a few
 /// units, and their smallest eigenvalue that is not zero is above 10⁻⁵ of the largest.
@@ -58,8 +59,7 @@ fn scalar_net(values: &[f64]) -> Net {
 #[test]
 fn the_form_of_a_criterion_of_derivatives_is_symmetric_with_the_polynomials_below_its_order_as_null_space() {
     for order in 0..=DERIVATIVE_ORDER_MAX {
-        let criterion = Criterion::derivatives(order, true);
-        let form = criterion.form();
+        let form = &derivative_form(order);
         assert_eq!((form.rows(), form.columns()), (PATCH_POINTS, PATCH_POINTS));
         for p in 0..PATCH_POINTS {
             for q in 0..PATCH_POINTS {
@@ -93,7 +93,7 @@ fn the_form_of_a_criterion_of_derivatives_is_the_integral_of_the_squared_derivat
                 }
             }
         }
-        let form = Criterion::derivatives(order, true).form().clone();
+        let form = derivative_form(order);
         let column = Matrix::from_rows(PATCH_POINTS, 1, values.clone());
         let value = column.transposed().times(&form.times(&column))[(0, 0)];
         assert!(
@@ -106,10 +106,39 @@ fn the_form_of_a_criterion_of_derivatives_is_the_integral_of_the_squared_derivat
 #[test]
 fn the_squared_distance_is_the_weighted_distance_of_the_gram_matrix_of_the_bernstein_basis() {
     let weighted = Criterion::weighted_distance(&bernstein_gram(CAP_DEGREE));
-    let distance = Criterion::squared_distance();
-    assert_eq!(weighted.form(), distance.form());
-    assert!(distance.on_difference() && weighted.on_difference());
-    assert_eq!(distance.form(), Criterion::derivatives(0, true).form());
+    assert_eq!(weighted.form(), &derivative_form(0));
+    assert!(weighted.on_difference());
+    assert_eq!(Criterion::derivatives(0, true).form(), &derivative_form(0));
+}
+
+#[test]
+fn the_form_of_the_objective_of_a_cap_is_that_of_the_second_derivatives_and_vanishes_on_affine_differences() {
+    assert_eq!(CURVATURE_ORDER, 2);
+    let form = curvature_form();
+    assert_eq!(&form, &derivative_form(CURVATURE_ORDER));
+    // The differences that are affine in u and v, 1, u and v with a point as coefficient, have zero second derivatives:
+    // the control points at j and l of the Bernstein form of u and v are j / 5 and l / 5.
+    let n = CAP_DEGREE as f64;
+    let affine = [
+        vec![1.0; PATCH_POINTS],
+        (0..PATCH_POINTS)
+            .map(|i| (i / CAP_ORDER) as f64 / n)
+            .collect::<Vec<f64>>(),
+        (0..PATCH_POINTS)
+            .map(|i| (i % CAP_ORDER) as f64 / n)
+            .collect::<Vec<f64>>(),
+    ];
+    for values in affine {
+        let column = Matrix::from_rows(PATCH_POINTS, 1, values);
+        let value = column.transposed().times(&form.times(&column))[(0, 0)];
+        assert!(value.abs() < 1e-13, "{value}");
+    }
+    // The product of u and v has a mixed second derivative.
+    let bilinear: Vec<f64> = (0..PATCH_POINTS)
+        .map(|i| (i / CAP_ORDER) as f64 / n * ((i % CAP_ORDER) as f64 / n))
+        .collect();
+    let column = Matrix::from_rows(PATCH_POINTS, 1, bilinear);
+    assert!(column.transposed().times(&form.times(&column))[(0, 0)] > 1.0);
 }
 
 #[test]
@@ -183,7 +212,7 @@ fn the_minimizer_of_every_objective_is_stationary_along_every_direction_the_cons
         let frames = Frames::new(&random_points(fan, SEED));
         for objective in OBJECTIVES {
             let criteria = objective.criteria();
-            let (table, minimum) = projection.table(&criteria);
+            let (table, minimum) = table(&projection, objective);
             let inputs = table.inputs();
             // The freedom the criteria before the last leave is a subspace; the criterion at hand is stationary along it.
             for (stage, criterion) in criteria.iter().enumerate() {
@@ -237,7 +266,7 @@ fn the_reduced_hessian_of_every_objective_is_positive_definite() {
     for fan in cap_fans().into_iter().filter(|fan| fan.has_cap() && fan.cells() <= 12) {
         let projection = Projection::new(fan);
         for objective in OBJECTIVES {
-            let (_, minimum) = projection.table(&objective.criteria());
+            let (_, minimum) = table(&projection, objective);
             let eigenvalues = minimum.hessian.symmetric_eigenvalues();
             let (smallest, largest) = (eigenvalues[0], eigenvalues[eigenvalues.len() - 1]);
             assert!(
@@ -253,7 +282,7 @@ fn only_the_layered_objective_leaves_freedom_to_its_second_criterion() {
     for fan in cap_fans().into_iter().filter(|fan| fan.has_cap() && fan.cells() <= 8) {
         let projection = Projection::new(fan);
         for objective in OBJECTIVES {
-            let (_, minimum) = projection.table(&objective.criteria());
+            let (_, minimum) = table(&projection, objective);
             match objective {
                 Objective::Layered => assert!(
                     minimum.freedom_after_first.is_some_and(|freedom| freedom > 0),
@@ -271,7 +300,7 @@ fn the_outer_layers_and_the_weights_of_every_table_are_those_of_the_raised_frame
     for fan in cap_fans().into_iter().filter(|fan| fan.has_cap() && fan.cells() <= 8) {
         let projection = Projection::new(fan);
         for objective in OBJECTIVES {
-            let (table, _) = projection.table(&objective.criteria());
+            let (table, _) = table(&projection, objective);
             let (weights, raised) = (table.weights(), projection.raised());
             for cell in 0..fan.cells() {
                 for j in 0..CAP_ORDER {
@@ -310,7 +339,7 @@ fn every_objective_on_the_difference_leaves_the_frames_of_a_regular_fan_as_they_
     let fan = points.fan();
     let projection = Projection::new(fan);
     for order in 0..=DERIVATIVE_ORDER_MAX {
-        let (table, _) = projection.table(&Objective::Difference(order).criteria());
+        let (table, _) = table(&projection, Objective::Difference(order));
         let cap = table.apply(&frames);
         for (cell, net) in cap.iter().enumerate() {
             let raised = frames.raised(cell);
@@ -327,9 +356,21 @@ fn every_objective_on_the_difference_leaves_the_frames_of_a_regular_fan_as_they_
 }
 
 #[test]
-fn the_table_of_the_squared_distance_is_the_table_of_the_cap() {
+fn the_table_of_the_cap_is_that_of_the_curvature_objective_of_the_survey() {
+    // The objective of a cap built by the projection and the same objective by the survey, which minimizes a list of
+    // criteria by its own loop, agree.
     for fan in cap_fans().into_iter().filter(|fan| fan.has_cap() && fan.cells() <= 8) {
-        let (table, _) = Projection::new(fan).table(&Objective::Difference(0).criteria());
-        assert_eq!(table.weights(), CapTable::of(fan).weights(), "{fan:?}");
+        let projection = Projection::new(fan);
+        let (surveyed, _) = table(&projection, Objective::Difference(CURVATURE_ORDER));
+        let produced = CapTable::of(fan);
+        assert_eq!(projection.table().weights(), produced.weights(), "{fan:?}");
+        let worst = surveyed
+            .weights()
+            .values()
+            .iter()
+            .zip(produced.weights().values())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        assert!(worst < 1e-12, "{fan:?}: {worst}");
     }
 }

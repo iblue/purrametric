@@ -26,18 +26,18 @@ use crate::fan_test_support::{
 };
 use crate::frame::Frames;
 use crate::kinds::VertexKind;
-use crate::objective::{OBJECTIVES, Objective};
+use crate::objective_survey::{OBJECTIVES, Objective, table};
 
 /// The number of parameters per direction of a cell at which the curvatures and the distances of a patch are measured,
 /// ends included.
-const GRID: usize = 9;
+pub(crate) const GRID: usize = 9;
 
 /// The number of parameters along a side of a patch at which the normal curvatures on the two sides of it are compared,
 /// ends included.
 const SIDE_SAMPLES: usize = 17;
 
 /// The curvatures per cell of the survey: a flatter cage, the cage of the shape tests, and a more curved one.
-const SAMPLINGS: [f64; 3] = [FINE_CELL_CURVATURE, CELL_CURVATURE, COARSE_CELL_CURVATURE];
+pub(crate) const SAMPLINGS: [f64; 3] = [FINE_CELL_CURVATURE, CELL_CURVATURE, COARSE_CELL_CURVATURE];
 
 /// The numbers of cells of the smooth fans surveyed: from the triangle to the dodecagon.
 const SMOOTH_CELLS: std::ops::RangeInclusive<usize> = 3..=12;
@@ -85,7 +85,7 @@ fn surveyed_fans() -> Vec<FanShape> {
 }
 
 /// The parameters 0, 1/(n − 1), …, 1.
-fn parameters(n: usize) -> Vec<f64> {
+pub(crate) fn parameters(n: usize) -> Vec<f64> {
     (0..n).map(|i| i as f64 / (n - 1) as f64).collect()
 }
 
@@ -93,33 +93,40 @@ fn parameters(n: usize) -> Vec<f64> {
 /// curvature over those of the surface, and the number of points at which the Gaussian curvature does not have the
 /// sign of the surface.
 #[derive(Clone, Debug)]
-struct Curvatures {
+pub(crate) struct Curvatures {
     /// Whether the normal does not vanish at any point of the grid and is within a right angle of the normal at V.
-    regular: bool,
+    pub(crate) regular: bool,
     /// The smallest and the largest K / K₀.
-    gaussian: (f64, f64),
+    pub(crate) gaussian: (f64, f64),
     /// The smallest and the largest H / H₀, for the saddle (H − H₀) / s.
-    mean: (f64, f64),
+    pub(crate) mean: (f64, f64),
     /// The number of grid points at which K / K₀ is not above zero.
-    wrong: usize,
+    pub(crate) wrong: usize,
+    /// The same without the grid points on a sharp spoke.
+    pub(crate) wrong_off_sharp: usize,
 }
 
 /// The curvatures of the patches `nets` of the fan `fan` sampled from `shape` with the curvature `s`.
-fn curvatures(shape: Shape, s: f64, fan: FanShape, nets: &[Net]) -> Curvatures {
+pub(crate) fn curvatures(shape: Shape, s: f64, fan: FanShape, nets: &[Net]) -> Curvatures {
     let at_v = normal(&nets[0], 0.0, 0.0).0;
     let mut measure = Curvatures {
         regular: true,
         gaussian: (f64::INFINITY, f64::NEG_INFINITY),
         mean: (f64::INFINITY, f64::NEG_INFINITY),
         wrong: 0,
+        wrong_off_sharp: 0,
     };
     for (cell, net) in nets.iter().enumerate() {
         for &u in &parameters(GRID) {
             for &v in &parameters(GRID) {
+                // The spoke along u at v = 0 and the one along v at u = 0.
+                let on_sharp_spoke =
+                    (v == 0.0 && fan.is_sharp(fan.u_spoke(cell))) || (u == 0.0 && fan.is_sharp(fan.v_spoke(cell)));
                 let (n, length) = normal(net, u, v);
                 if !(length > 0.0 && n.dot(at_v) > 0.0) {
                     measure.regular = false;
                     measure.wrong += 1;
+                    measure.wrong_off_sharp += usize::from(!on_sharp_spoke);
                     continue;
                 }
                 let forms = Forms::of(net, u, v);
@@ -133,6 +140,7 @@ fn curvatures(shape: Shape, s: f64, fan: FanShape, nets: &[Net]) -> Curvatures {
                 measure.mean = (measure.mean.0.min(h), measure.mean.1.max(h));
                 if k.is_nan() || k <= 0.0 {
                     measure.wrong += 1;
+                    measure.wrong_off_sharp += usize::from(!on_sharp_spoke);
                 }
             }
         }
@@ -142,7 +150,7 @@ fn curvatures(shape: Shape, s: f64, fan: FanShape, nets: &[Net]) -> Curvatures {
 
 /// The largest jump of the normal curvature across the outer sides of the cap, between the cap and its frame, over `s`:
 /// along the side u = 1 in the direction of ∂ᵤ, along the side v = 1 in the direction of ∂ᵥ.
-fn outer_jump(s: f64, caps: &[Net], frames: &[Net]) -> f64 {
+pub(crate) fn outer_jump(s: f64, caps: &[Net], frames: &[Net]) -> f64 {
     let mut worst: f64 = 0.0;
     for (cap, frame) in caps.iter().zip(frames) {
         for &t in &parameters(SIDE_SAMPLES) {
@@ -163,7 +171,7 @@ fn outer_jump(s: f64, caps: &[Net], frames: &[Net]) -> f64 {
 /// The largest jump of the normal curvature across the smooth spokes of the cap over `s`: between the patch that has the
 /// spoke on its u axis and the one that has it on its v axis, in the direction across the spoke (the normal times the
 /// tangent of the spoke).
-fn spoke_jump(s: f64, fan: FanShape, caps: &[Net]) -> f64 {
+pub(crate) fn spoke_jump(s: f64, fan: FanShape, caps: &[Net]) -> f64 {
     let mut worst: f64 = 0.0;
     for spoke in (0..fan.spokes()).filter(|&m| !fan.is_sharp(m)) {
         let (beyond, before) = (
@@ -181,7 +189,7 @@ fn spoke_jump(s: f64, fan: FanShape, caps: &[Net]) -> f64 {
 }
 
 /// The largest distances of a set of patches from another set of patches and from the surface, over the grid.
-fn distances(shape: Shape, s: f64, nets: &[Net], others: &[Net]) -> (f64, f64) {
+pub(crate) fn distances(shape: Shape, s: f64, nets: &[Net], others: &[Net]) -> (f64, f64) {
     let (mut between, mut from_surface): (f64, f64) = (0.0, 0.0);
     for (net, other) in nets.iter().zip(others) {
         for &u in &parameters(GRID) {
@@ -223,13 +231,13 @@ fn survey(fans: &[FanShape], objectives: &[Objective], samplings: &[f64]) -> Vec
     for &fan in fans {
         let projection = Projection::new(fan);
         for &objective in objectives {
-            let (table, minimum) = projection.table(&objective.criteria());
+            let (cap_table, minimum) = table(&projection, objective);
             let eigenvalues = minimum.hessian.symmetric_eigenvalues();
             let hessian = (eigenvalues[0], eigenvalues[eigenvalues.len() - 1]);
             for shape in SHAPES {
                 for &s in samplings {
                     let frames = Frames::new(&sampled_fan(shape, s, fan));
-                    let cap = table.apply(&frames);
+                    let cap = cap_table.apply(&frames);
                     let (cap_nets, frame_nets): (Vec<Net>, Vec<Net>) = (
                         cap.iter().map(net_of).collect(),
                         (0..fan.cells()).map(|cell| net_of(frames.cell(cell))).collect(),
@@ -274,7 +282,7 @@ fn label(objective: Objective) -> String {
 fn print_survey(rows: &[Row]) {
     for row in rows {
         println!(
-            "SURVEY {:?} k={:2} {:>2} {:?} s={}: regular {}/{} K/K0 [{:.3}, {:.3}] {} ({} wrong) H [{:.3}, {:.3}] \
+            "SURVEY {:?} k={:2} {:>2} {:?} s={}: regular {}/{} K/K0 [{:.3}, {:.3}] {} ({} wrong, {} off the sharp spokes) H [{:.3}, {:.3}] \
              frames K [{:.3}, {:.3}] H [{:.3}, {:.3}] outer {:.3} spoke {:.3} gap {:.4} dev {:.4} frames dev {:.4} \
              hessian [{:.2e}, {:.2e}] freedom {:?}",
             row.fan.kind(),
@@ -288,6 +296,7 @@ fn print_survey(rows: &[Row]) {
             row.cap.gaussian.1,
             if row.cap.wrong == 0 { "ok" } else { "BAD" },
             row.cap.wrong,
+            row.cap.wrong_off_sharp,
             row.cap.mean.0,
             row.cap.mean.1,
             row.frames.gaussian.0,

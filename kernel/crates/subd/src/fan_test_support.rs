@@ -129,11 +129,6 @@ impl Forms {
     }
 }
 
-/// The Gaussian curvature of the patch at (u, v): (L N − M²) / (E G − F²) of its fundamental forms.
-pub(crate) fn gaussian_curvature(net: &Net, u: f64, v: f64) -> f64 {
-    Forms::of(net, u, v).gaussian()
-}
-
 /// The limit point of V for random points: the closed form (n² V + 4 Σ aᵢ + Σ dᵢ) / (n (n + 5)) of a smooth vertex of
 /// valence n, which a dart takes as well (its table does not depend on the limit point beyond the centre of the cap);
 /// at a crease (a + 4 V + b) / 6 with the ends of the two sharp spokes; at a corner V.
@@ -266,6 +261,17 @@ pub(crate) fn mapped(points: &FanPoints<Vec3>, map: impl Fn(Vec3) -> Vec3) -> Fa
         })
         .collect();
     FanPoints::new(fan, map(*points.vertex()), map(*points.limit()), spokes, cells)
+}
+
+/// The cell that has `spoke` on its u axis and the one that has it on its v axis, where they exist.
+pub(crate) fn cells_of_spoke(fan: FanShape, spoke: usize) -> (Option<usize>, Option<usize>) {
+    let after = (spoke < fan.cells()).then_some(spoke);
+    let before = if spoke == 0 {
+        fan.is_closed().then(|| fan.cells() - 1)
+    } else {
+        Some(spoke - 1)
+    };
+    (after, before)
 }
 
 /// The fans of the tests of the cap tables: per kind and number of cells as the plan lists them.
@@ -452,15 +458,6 @@ impl Shape {
             Shape::Sphere => ((q - Vec3::new(0.0, 0.0, 1.0 / s)).length() - 1.0 / s).abs(),
             Shape::Paraboloid => (q.z - s * (q.x * q.x / 2.0 + q.y * q.y / 4.0)).abs(),
             Shape::Saddle => (q.z - s * (q.x * q.x - q.y * q.y) / 2.0).abs(),
-        }
-    }
-
-    /// The Gaussian curvature of the surface at V.
-    pub(crate) fn curvature(self, s: f64) -> f64 {
-        match self {
-            Shape::Sphere => s * s,
-            Shape::Paraboloid => s * s / 2.0,
-            Shape::Saddle => -s * s,
         }
     }
 

@@ -1,8 +1,9 @@
 //! Caps: around a vertex whose surface is not a finite spline, the family of biquintic patches, one per cell of its
-//! fan, that is nearest to the frames of the fan and joins G1 across its smooth spokes.
+//! fan, that is nearest to the frames of the fan in curvature and joins G1 across its smooth spokes.
 //!
-//! The cap of a fan is the family P₀ … P_{k−1} of patches of degree 5 × 5 that minimizes Σᵢ ∫∫ |Pᵢ − Tᵢ|² over the unit
-//! squares, with Tᵢ the frame of cell i raised to degree 5, subject to
+//! The cap of a fan is the family P₀ … P_{k−1} of patches of degree 5 × 5 that minimizes
+//! Σᵢ ∫∫ |δ_uu|² + 2 |δ_uv|² + |δ_vv|² over the unit squares, δ = Pᵢ − Tᵢ the difference from the frame Tᵢ of cell i raised
+//! to degree 5 (the squared norm of the second derivatives of the difference), subject to
 //!
 //! 1. the two outer layers of control points (the indices 4 and 5 in either direction) of every patch are those of
 //!    its raised frame, so the cap joins its surroundings C1;
@@ -30,7 +31,7 @@
 //! maps the points of the frames to the 36 control points per cell. The unknowns are, per free spoke, the control
 //! points q₁ and q₂ of its quartic (q₀ is the limit point, q₃ and q₄ come from the outer layers) and, per cell, the
 //! nine control points b_{j,l} with j and l from 1 to 3. The constraints are linear equations C x = D t in the unknowns
-//! x and the points t of the frames; the objective is a quadratic form with the Gram matrix of the Bernstein basis.
+//! x and the points t of the frames; the objective is a quadratic form in the control points.
 //! The table is computed by the null-space method: a particular solution and the null space of C from the QR
 //! decomposition, then the reduced normal equations by Cholesky.
 //!
@@ -53,7 +54,7 @@ use crate::frame::{
     CAP_DEGREE, CAP_ORDER, CapNet, FRAME_DEGREE, FRAME_ORDER, FrameNet, Frames, OUTER_LAYERS, PATCH_POINTS,
 };
 use crate::kinds::VertexKind;
-use crate::objective::{Criterion, Minimum, minimize};
+use crate::objective::minimize;
 use crate::stencil::RefinePoint;
 
 /// The degree of a spoke: the curve along which two patches of a cap meet, one degree below the patches so that the
@@ -393,8 +394,8 @@ fn sparse_times(rows: &[Vec<(usize, f64)>], dense: &Matrix) -> Matrix {
 }
 
 /// The constraints of the cap of a fan, solved: the control points of all its patches as an affine function of the free
-/// unknowns that remain after the constraints and of the entries of the frames, which every objective of the cap
-/// minimizes over.
+/// unknowns that remain after the constraints and of the entries of the frames, over which the objective of the cap is
+/// minimized.
 ///
 /// The unknowns x of the construction meet C x = D t for the entries t of the frames. With x = x₀ + N z for a particular
 /// solution x₀ (linear in t) and an orthonormal basis N of the null space of C, the control points of the cells are
@@ -511,24 +512,31 @@ impl Projection {
         }
     }
 
-    /// The table of the minimizer of `criteria` in turn, and the minimum found.
-    ///
-    /// # Preconditions
-    /// As for [`minimize`].
+    /// The table of the cap: the minimizer of the objective of a cap ([`minimize`]) under the constraints.
     ///
     /// # Cost
     /// As for [`minimize`].
-    pub(crate) fn table(&self, criteria: &[Criterion]) -> (CapTable, Minimum) {
-        let minimum = minimize(criteria, &self.free, &self.given, &self.raised);
-        let weights = self.given.plus(&self.free.times(&minimum.coefficients), 1.0);
-        let table = CapTable {
+    pub(crate) fn table(&self) -> CapTable {
+        self.table_of(&minimize(&self.free, &self.given, &self.raised))
+    }
+
+    /// The table of the cap whose free unknowns are `coefficients` · t for the entries t of the frames: the control
+    /// points `given` · t + `free` · `coefficients` · t.
+    ///
+    /// # Parameters
+    /// - `coefficients`: one row per free unknown ([`Projection::free`] has that many columns), one column per entry of
+    ///   the frames.
+    ///
+    /// # Cost
+    /// O(points · unknowns · entries) for the product.
+    pub(crate) fn table_of(&self, coefficients: &Matrix) -> CapTable {
+        CapTable {
             fan: self.fan,
             inputs: self.inputs.clone(),
-            weights,
+            weights: self.given.plus(&self.free.times(coefficients), 1.0),
             equations: self.equations,
             rank: self.rank,
-        };
-        (table, minimum)
+        }
     }
 }
 
@@ -538,6 +546,11 @@ impl Projection {
     /// 36 rows per cell, one column per direction of the null space of the constraints.
     pub(crate) fn free(&self) -> &Matrix {
         &self.free
+    }
+
+    /// The control points of every cell at z = 0 as a function of the entries of the frames: B.
+    pub(crate) fn given(&self) -> &Matrix {
+        &self.given
     }
 
     /// The control points of the raised frames as a function of the entries of the frames.
@@ -555,7 +568,7 @@ impl Projection {
 /// that meet the relations the entries presuppose.
 ///
 /// Invariants: `weights` has [`FanShape::cells`] · 36 rows and one column per entry of `inputs`; `inputs` is sorted and
-/// without duplicates; `rank` ≤ `equations`. Established by [`CapTable::of`], the only way to build a table.
+/// without duplicates; `rank` ≤ `equations`. Established by [`Projection::table_of`], through which [`CapTable::of`] builds it.
 ///
 /// # Cost
 /// 8 bytes per weight: 36 k rows of about 12 k + 1 entries, for k = 32 about 4 MB; built once per fan and process, in
@@ -583,7 +596,7 @@ impl CapTable {
     /// The fan has a cap ([`FanShape::has_cap`]).
     ///
     /// # Cost
-    /// A lookup when the table exists; otherwise O(k³), under a millisecond for k ≤ 8, and the table takes 8 bytes
+    /// A lookup when the table exists; otherwise O(k³), a few milliseconds for k ≤ 8, and the table takes 8 bytes
     /// per weight until the process ends.
     ///
     /// # Examples
@@ -600,17 +613,7 @@ impl CapTable {
     /// ```
     pub fn of(fan: FanShape) -> Arc<CapTable> {
         assert!(fan.has_cap(), "the fan {fan:?} has no cap, only frames");
-        TABLES.get_or_build(fan, || {
-            Arc::new(CapTable::build(fan, &[Criterion::squared_distance()]).0)
-        })
-    }
-
-    /// The table of `fan` for the criteria `criteria`, minimized in turn, together with what the minimization found.
-    ///
-    /// # Preconditions
-    /// The fan has a cap; the criteria are valid for [`minimize`].
-    pub(crate) fn build(fan: FanShape, criteria: &[Criterion]) -> (CapTable, Minimum) {
-        Projection::new(fan).table(criteria)
+        TABLES.get_or_build(fan, || Arc::new(Projection::new(fan).table()))
     }
 
     /// The fan of the table.

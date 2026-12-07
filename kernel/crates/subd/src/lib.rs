@@ -91,6 +91,8 @@ mod frame_tests;
 #[cfg(test)]
 mod limit_tests;
 #[cfg(test)]
+mod objective_survey;
+#[cfg(test)]
 mod objective_tests;
 #[cfg(test)]
 mod ops_shape_tests;
