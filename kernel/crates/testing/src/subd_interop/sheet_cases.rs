@@ -22,7 +22,6 @@ use super::scene::{PICK_RADIUS, Scene, circle_edits, near};
 /// the tests of this crate build them and measure what they make.
 pub(super) const THICKEN: &[(&str, Build)] = &[
     ("interop/thicken/saddle-sheet", saddle_thickened),
-    ("interop/thicken/dome-with-a-pentagon", dome_thickened),
 ];
 
 /// The cases of this file.
@@ -98,21 +97,6 @@ fn saddle_scene() -> Scene {
 /// The saddle thickened to its front side.
 fn saddle_thickened() -> Scene {
     let mut scene = saddle_scene();
-    let sheet = scene.body(0);
-    let name = scene.name(Token::Thicken);
-    let _ = scene.push(Feature::Thicken(ThickenFeature::new(
-        name,
-        vec![sheet],
-        SADDLE_THICKNESS,
-        ThickenSide::Front,
-    )));
-    scene
-}
-
-/// The dome of a pentagon thickened to its front side.
-fn dome_thickened() -> Scene {
-    let mut scene = Scene::new();
-    scene.subd(&crate::subd_parts::dome_cage(), SubdFaces::Merged);
     let sheet = scene.body(0);
     let name = scene.name(Token::Thicken);
     let _ = scene.push(Feature::Thicken(ThickenFeature::new(

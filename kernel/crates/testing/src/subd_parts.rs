@@ -243,20 +243,18 @@ pub struct MeshMeasure {
 pub fn mesh_measures(cage: &Cage, faces: SubdFaces) -> Result<Vec<MeshMeasure>, SubdError> {
     let layout = cage.layout(faces)?;
     let complex = layout.surface(&cage.positions())?;
-    let mesh = layout.mesh(&complex, SUBD_DENSITY_MAX);
+    let components = mesh_triangles(cage, faces)?;
     Ok(complex
         .components()
         .iter()
-        .map(|component| {
+        .zip(components)
+        .map(|(component, triangles)| {
             let (mut area, mut six_volume, mut moment) = (0.0, 0.0, Vec3::ZERO);
-            for face in &mesh.faces[component.faces.clone()] {
-                for triangle in &face.triangles {
-                    let [a, b, c] = triangle.map(|k| face.positions[k as usize]);
-                    area += 0.5 * (b - a).cross(c - a).length();
-                    let tetrahedron = a.dot(b.cross(c));
-                    six_volume += tetrahedron;
-                    moment = moment + (a + b + c) * tetrahedron;
-                }
+            for [a, b, c] in triangles {
+                area += 0.5 * (b - a).cross(c - a).length();
+                let tetrahedron = a.dot(b.cross(c));
+                six_volume += tetrahedron;
+                moment = moment + (a + b + c) * tetrahedron;
             }
             // The mesh of a face runs counter-clockwise seen from the side of the faces of the cage; a cage turned
             // inside out then has a negative volume, which the faces of its body reverse: the volume is the magnitude.
@@ -270,6 +268,52 @@ pub fn mesh_measures(cage: &Cage, faces: SubdFaces) -> Result<Vec<MeshMeasure>, 
                 volume: component.closed.then_some(volume),
                 centroid: component.closed.then_some(centroid),
             }
+        })
+        .collect())
+}
+
+/// The triangles of the mesh of every component of `cage` at [`SUBD_DENSITY_MAX`], each as the positions of its three
+/// corners, counter-clockwise seen from the side the faces of the cage face: the mesh [`mesh_measures`] measures.
+///
+/// # Parameters
+/// - `cage`: the cage.
+/// - `faces`: the option of the feature.
+///
+/// # Returns
+/// One list of triangles per component, in the order of the components of the complex.
+///
+/// # Errors
+/// The error of the conversion.
+///
+/// # Cost
+/// The conversion and a mesh of 2 · SUBD_DENSITY_MAX² triangles per cell of level 1.
+///
+/// # Examples
+/// ```
+/// use pm_testing::{mesh_triangles, subd_case};
+///
+/// let (cage, faces) = subd_case("box-1x1x1").expect("a case");
+/// let components = mesh_triangles(&cage, faces).expect("converts");
+/// // One component: the box.
+/// assert_eq!(components.len(), 1);
+/// assert!(!components[0].is_empty());
+/// ```
+pub fn mesh_triangles(cage: &Cage, faces: SubdFaces) -> Result<Vec<Vec<[Vec3; 3]>>, SubdError> {
+    let layout = cage.layout(faces)?;
+    let complex = layout.surface(&cage.positions())?;
+    let mesh = layout.mesh(&complex, SUBD_DENSITY_MAX);
+    Ok(complex
+        .components()
+        .iter()
+        .map(|component| {
+            mesh.faces[component.faces.clone()]
+                .iter()
+                .flat_map(|face| {
+                    face.triangles
+                        .iter()
+                        .map(|triangle| triangle.map(|k| face.positions[k as usize]))
+                })
+                .collect()
         })
         .collect())
 }
@@ -502,7 +546,16 @@ const DOME_HEIGHT: f64 = 3.0;
 
 /// A pentagon raised over the rim, and five quads from its sides to the rim: an open cage whose pentagon has five
 /// vertices of three edges each.
-pub(crate) fn dome_cage() -> Cage {
+///
+/// # Examples
+/// ```
+/// use pm_testing::dome_cage;
+///
+/// // The pentagon and five quads around it, on ten vertices.
+/// let cage = dome_cage();
+/// assert_eq!((cage.vertex_count(), cage.face_count()), (10, 6));
+/// ```
+pub fn dome_cage() -> Cage {
     let mut builder = CageBuilder::new(&Cage::new());
     let inner: Vec<CageVertexId> = (0..DOME_SIDES)
         .map(|i| builder.add_vertex(on_circle(DOME_RADII[0], i as f64 / DOME_SIDES as f64, DOME_HEIGHT)))
