@@ -2604,6 +2604,7 @@ export const en = {
   'subd.param.moveY': 'Move Y',
   'subd.param.moveZ': 'Move Z',
   'subd.param.offset': 'Offset from the plane',
+  'subd.param.targetOffset': 'Offset from the target',
   'subd.param.offsetX': 'Offset X',
   'subd.param.offsetY': 'Offset Y',
   'subd.param.offsetZ': 'Offset Z',

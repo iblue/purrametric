@@ -2716,6 +2716,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.param.moveY': 'Verschieben Y',
   'subd.param.moveZ': 'Verschieben Z',
   'subd.param.offset': 'Abstand von der Ebene',
+  'subd.param.targetOffset': 'Abstand vom Ziel',
   'subd.param.offsetX': 'Versatz X',
   'subd.param.offsetY': 'Versatz Y',
   'subd.param.offsetZ': 'Versatz Z',

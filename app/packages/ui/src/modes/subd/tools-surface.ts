@@ -71,7 +71,7 @@ export const PULL_TOOL: SubdTool = {
     objectsParameter('faces', 'subd.param.targetFaces', 'subd.hint.pickTargetFaces', FACE_PICKS),
     objectsParameter('bodies', 'subd.param.targetBodies', 'subd.hint.pickTargetBodies', FACE_PICKS, 'body'),
     choiceParameter('mode', 'subd.param.pullMode', optionsOf('pull', PULL_MODES)),
-    lengthParameter('offset', 'subd.param.offset', 0, 'any'),
+    lengthParameter('offset', 'subd.param.targetOffset', 0, 'any'),
   ],
   build(selected, values) {
     const targets = distinctNames([namesOf(values, 'faces'), namesOf(values, 'bodies')]);
