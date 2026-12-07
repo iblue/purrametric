@@ -130,6 +130,8 @@ mod objective_tests;
 #[cfg(test)]
 mod ops_shape_tests;
 #[cfg(test)]
+mod ops_surface_tests;
+#[cfg(test)]
 mod ops_tag_tests;
 #[cfg(test)]
 mod ops_test_support;
@@ -221,3 +223,6 @@ pub use ops::region::Grouping;
 pub use ops::subdivide::{SubdivideKind, SubdivideParameters};
 pub use select::{ElementKinds, SelectQuery, SimilarKind};
 pub use walk::{Chain, EdgeRing};
+// The tools that need the surface of the cage.
+pub use ops::interpolate::InterpolateParameters;
+pub use ops::pull::{PullMode, PullParameters};

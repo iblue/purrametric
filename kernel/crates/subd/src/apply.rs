@@ -43,6 +43,9 @@ use crate::ops::insert_point::{self, InsertPointParameters};
 use crate::ops::inset::{self, InsetParameters};
 use crate::ops::offset_edges::{self, OffsetEdgesParameters};
 use crate::ops::subdivide::{self, SubdivideParameters};
+// The tools that need the surface of the cage (Interpolate, Pull).
+use crate::ops::interpolate::{self, InterpolateParameters};
+use crate::ops::pull::{self, PullParameters};
 use crate::source::GeometrySource;
 
 /// A tool: one variant per tool, with the parameters of the tool.
@@ -123,6 +126,11 @@ pub enum CageOp {
     OffsetEdges(OffsetEdgesParameters),
     /// Selected edges replaced by a strip of faces.
     Bevel(BevelParameters),
+    // The tools that need the surface of the cage.
+    /// The cage changed so that the surface passes through the present positions of vertices.
+    Interpolate(InterpolateParameters),
+    /// Vertices moved onto the targets, as cage points or so that their limit points lie there.
+    Pull(PullParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -228,6 +236,8 @@ impl Cage {
             CageOp::Bridge(parameters) => bridge::run(self, parameters, context)?,
             CageOp::OffsetEdges(parameters) => offset_edges::run(self, parameters, context)?,
             CageOp::Bevel(parameters) => bevel::run(self, parameters, context)?,
+            CageOp::Interpolate(parameters) => interpolate::run(self, parameters, context)?,
+            CageOp::Pull(parameters) => pull::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {

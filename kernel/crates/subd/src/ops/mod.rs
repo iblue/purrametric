@@ -61,6 +61,11 @@ pub(crate) mod region;
 pub(crate) mod splits;
 pub(crate) mod subdivide;
 
+// The tools that need the surface of the cage (Interpolate, Pull, Thicken) and what they share.
+pub(crate) mod interpolate;
+pub(crate) mod limit;
+pub(crate) mod pull;
+
 /// The most faces a primitive has along one of its directions.
 ///
 /// A box of 256 faces in each direction has 6 · 256² ≈ 4 · 10⁵ faces, forty times the realistic large cage of 10⁴

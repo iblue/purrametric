@@ -1,6 +1,6 @@
 //! The limit map as stencils and the solve that inverts it.
 
-use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec3, sqrt};
 
 use crate::builder::CageBuilder;
 use crate::cage::Cage;
@@ -12,7 +12,7 @@ use crate::limit_solve::PULL_STEPS_MAX;
 use crate::sharpness::Sharpness;
 use crate::subd_error::SubdError;
 use crate::surface_support::{jittered, prism, sphere, torus, tube};
-use crate::test_support::{cube, grid, tagged};
+use crate::test_support::{cube, grid};
 
 /// How far the limit point of a stencil may lie from the point of the surface: rounding of both sums.
 const AGREEMENT: f64 = 1e-10;
@@ -218,7 +218,7 @@ fn rounds_and_rate(cage: &Cage, size: f64, seed: u64) -> (usize, f64) {
             Some(wanted[k])
         })
         .expect("the iteration contracts");
-    let sizes: Vec<f64> = norms.iter().map(|sum| sum.sqrt()).collect();
+    let sizes: Vec<f64> = norms.iter().map(|&sum| sqrt(sum)).collect();
     let start = sizes[0];
     let mut worst = 0.0_f64;
     for pair in sizes.windows(2) {
