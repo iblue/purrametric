@@ -331,11 +331,11 @@ fn pair_anew(world: &mut World, stamped: &Stamped, pair: &EdgePair, moved: &mut 
 
 /// Removes every cut edge that has become a slit (see [`pm_topology::EdgeRef::is_slit`]) with
 /// [`World::remove_slit`], in the order of the pairs and then of the lonely edges. Only cut edges can be slits: every
-/// edge imprinting inserts is one, and a participant, the result of an operation, has no slits. Removing a slit leaves
-/// every other slit a slit, so the order does not change the result, except on a surface periodic in both
-/// directions, where two slits can cross in their loop (a meridian and a longitude of a torus, both with the face on
-/// either side): removing one leaves the other with its lanes in two loops, a winding ring that is no slit and stays.
-/// The fixed order keeps that deterministic.
+/// edge imprinting inserts is one, and a participant, the result of an operation, has no slits (so the pieces of its
+/// own edges among the lonely edges are none). Removing a slit leaves every other slit a slit, so the order does not
+/// change the result, except on a surface periodic in both directions, where two slits can cross in their loop (a
+/// meridian and a longitude of a torus, both with the face on either side): removing one leaves the other with its
+/// lanes in two loops, a winding ring that is no slit and stays. The fixed order keeps that deterministic.
 ///
 /// # Cost
 /// O(cut edges · length of their loops); a loop per bridge.

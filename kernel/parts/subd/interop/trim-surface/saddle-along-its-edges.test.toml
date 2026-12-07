@@ -1,0 +1,13 @@
+description = "The saddle trimmed at the plane Right, x = 0, which is the line of the cage along its Edges at x = 0: the part at larger x stays. The Edges of the Body between its Faces lie on that plane only at the two ends of the line, the first and the last piece; between them the limit surface of the cage, whose inner edge is turned, leaves the plane by up to 0.7 mm, so the plane runs along the Edges at the two ends and cuts the Faces between them. The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# Checked: the area of the part at x ≥ 0 is the integral of the ratio of the areas of the triangles of the mesh of the cage to their projections
+# (crates/testing/tests/subd_interop.rs).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 21
+edges = 54
+vertices = 34
+genus = 0
+area = 75.12101938137026

@@ -27,6 +27,10 @@ pub(super) const CASES: &[(&str, Build)] = &[
     ("interop/offset-surface/saddle-sheet", saddle_offset),
     ("interop/trim-surface/saddle-at-a-plane", saddle_trimmed_at_a_plane),
     (
+        "interop/trim-surface/saddle-along-its-edges",
+        saddle_trimmed_along_its_edges,
+    ),
+    (
         "interop/trim-surface/saddle-at-a-cylinder",
         saddle_trimmed_at_a_cylinder,
     ),
@@ -130,6 +134,21 @@ fn saddle_trimmed_at_a_plane() -> Scene {
         name,
         vec![sheet],
         TrimTool::Plane(plane),
+        TrimKeep::Front,
+    )));
+    scene
+}
+
+/// The saddle trimmed at the plane Right, x = 0, which runs along a line of Edges of the grid of the cage: the part at
+/// larger x stays.
+fn saddle_trimmed_along_its_edges() -> Scene {
+    let mut scene = saddle_scene();
+    let sheet = scene.body(0);
+    let name = scene.name(Token::TrimSurface);
+    let _ = scene.push(Feature::TrimSurface(TrimSurfaceFeature::new(
+        name,
+        vec![sheet],
+        TrimTool::Plane(PlaneChoice::Base(BasePlane::Right)),
         TrimKeep::Front,
     )));
     scene

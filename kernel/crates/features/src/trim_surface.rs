@@ -8,7 +8,7 @@ use pm_numerics::{Box2, Vec2, Vec3};
 use pm_operations::BoolOp;
 use pm_operations::prelude::*;
 use pm_oriented_geometry::faces_space_box;
-use pm_topology::{BodyId, BodyKind, Facing};
+use pm_topology::{BodyId, BodyKind, Facing, World};
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
@@ -154,8 +154,10 @@ impl TrimSurfaceFeature {
     ///    sheet cut into several pieces is told apart there.
     ///
     /// A sheet no tool cuts would stay whole or go as a whole, by the side of the tool it lies on; the feature fails
-    /// instead, since nothing was trimmed. A cut shows in a new edge among those the boolean reports
-    /// ([`pm_operations::BooleanResult::edges`]), one that has no name yet.
+    /// instead, since nothing was trimmed. A cut shows in an edge among those the boolean reports
+    /// ([`pm_operations::BooleanResult::edges`]) that bounds one face of the result and whose name is none of the edges
+    /// that bounded one face of the sheet before: a new edge, which has no name yet, or an edge along which the tool
+    /// parted two faces.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for the tool or a sheet; [`ParameterError::NotPlanarFace`] for a plane chosen on a
@@ -208,11 +210,17 @@ impl TrimSurfaceFeature {
                     .collect(),
                 Tool::Plane(plane) => vec![sheet_across(ctx, plane, *target)],
             };
+            let rim = rim_names(ctx.state().world(), *target);
             let result = ctx.boolean(*target, &tools, op)?;
-            // A cut leaves a new edge, the boundary of a piece that remains, which has no name before the end of the
-            // feature; without one the sheet is whole, or nothing of it is left.
+            // A cut leaves a boundary the sheet did not have: an edge of a piece that remains, the boundary of the
+            // piece, whose name is none of those of the rim before. A new edge has no name before the end of the
+            // feature, and the pieces of an edge keep its name; without such a boundary the sheet is whole, or nothing
+            // of it is left.
             let world = ctx.state().world();
-            let cut = result.edges.iter().any(|&edge| world.edge(edge).name().is_none());
+            let cut = result.edges.iter().any(|&edge| {
+                let edge = world.edge(edge);
+                edge.lanes().count() == 1 && edge.name().is_none_or(|name| rim.binary_search(name).is_err())
+            });
             if result.bodies.is_empty() || !cut {
                 uncut.push(name.clone());
             }
@@ -223,6 +231,22 @@ impl TrimSurfaceFeature {
             Err(FeatureError::Parameter(ParameterError::NothingTrimmed(uncut)))
         }
     }
+}
+
+/// The names of the edges of the rim of the sheet `body`, those that bound one face, sorted and each once.
+///
+/// # Cost
+/// O(edges of the body · log), one clone of a name per rim edge.
+fn rim_names(world: &World, body: BodyId) -> Vec<Name> {
+    let mut names: Vec<Name> = world
+        .body(body)
+        .edges()
+        .filter(|edge| edge.lanes().count() == 1)
+        .filter_map(|edge| edge.name().cloned())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// The resolved tool of a trim.

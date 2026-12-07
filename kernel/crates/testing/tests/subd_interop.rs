@@ -334,6 +334,15 @@ fn the_sheet_trimmed_at_a_plane_and_at_a_cylinder_keeps_the_area_of_its_mesh_the
         at_plane,
         VOLUME_TOLERANCE,
     );
+    // The plane x = 0 along the line of the Edges of the cage: the same estimate over x ≥ 0.
+    let at_edges = over(([0.0, 6.0], [-6.0, 6.0]), &|_, _| true);
+    let along = regenerated("interop/trim-surface/saddle-along-its-edges");
+    assert_near(
+        "the sheet at larger x than 0",
+        area(&along, 0),
+        at_edges,
+        VOLUME_TOLERANCE,
+    );
     let in_cylinder = over(([-4.0, 4.0], [-4.0, 4.0]), &|x, y| x * x + y * y < 16.0);
     let cylinder = regenerated("interop/trim-surface/saddle-at-a-cylinder");
     assert_near(
@@ -413,15 +422,63 @@ fn a_thickened_sheet_has_the_volume_of_its_area_times_its_thickness_to_the_first
     assert_near(case, volume(&part, 0), sheet, 0.1);
 }
 
+/// The volume of the body number `body` of the state after the feature `at`.
+fn volume_after(part: &pm_features::Part, at: usize, body: usize) -> f64 {
+    let state = part.state_after(at).expect("computed");
+    state
+        .world()
+        .body(state.bodies()[body])
+        .mass_properties(pm_numerics::LINEAR_RESOLUTION)
+        .expect("converges")
+        .volume
+}
+
+/// The relative tolerance of a volume that is a sum or a difference of volumes the kernel measured on the same bodies.
+const SUM_TOLERANCE: f64 = 1e-6;
+
+#[test]
+fn a_cylinder_whose_cap_lies_in_one_flat_face_of_the_bottom_adds_or_takes_its_volume() {
+    // The pebble is the first body, the cylinder the second, the Boolean the fourth feature (the sketch and the
+    // extrusion come between): the boss under the bottom adds its volume, the bore from the bottom takes it.
+    for (case, sign) in [
+        ("interop/boolean/pebble-united-with-a-cylinder-on-its-bottom", 1.0),
+        ("interop/boolean/pebble-cut-by-a-cylinder-from-its-bottom", -1.0),
+    ] {
+        let part = regenerated(case);
+        let (pebble, cylinder) = (volume_after(&part, 0, 0), volume_after(&part, 2, 1));
+        assert_near(case, volume(&part, 0), pebble + sign * cylinder, SUM_TOLERANCE);
+        assert_eq!(last(&part).bodies().len(), 1, "{case}: one body");
+    }
+}
+
+#[test]
+#[ignore = "kernel bug: an Edge that lies on several Faces of a flat bottom, a part of it on each, is no section of any"]
+fn a_cylinder_whose_cap_lies_across_the_flat_faces_of_the_bottom_adds_or_takes_its_volume() {
+    for (case, sign) in [
+        (
+            "interop/boolean/pebble-united-with-a-cylinder-across-its-flat-bottom",
+            1.0,
+        ),
+        ("interop/boolean/pebble-cut-by-a-cylinder-across-its-flat-bottom", -1.0),
+    ] {
+        let part = regenerated(case);
+        let (pebble, cylinder) = (volume_after(&part, 0, 0), volume_after(&part, 2, 1));
+        assert_near(case, volume(&part, 0), pebble + sign * cylinder, SUM_TOLERANCE);
+    }
+}
+
 #[test]
 fn the_solids_of_the_interoperation_parts_come_back_from_step() {
-    // Every solid the parts of the rows Boolean, Knit, Extrude, Hole, Mirror, Pattern, Transform and Sketch make: written,
-    // read back by the reader of the kernel and compared in counts, volume, area and centre of mass.
+    // Every solid the parts of the rows Boolean, Knit, Extrude, Fillet, Chamfer, Hole, Mirror, Pattern, Transform and
+    // Sketch make: written, read back by the reader of the kernel and compared in counts, volume, area and centre of
+    // mass.
     let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(processors());
     let filters: Vec<String> = [
         "boolean",
         "knit",
         "extrude",
+        "fillet",
+        "chamfer",
         "hole",
         "mirror",
         "pattern",

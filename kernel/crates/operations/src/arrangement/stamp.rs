@@ -13,7 +13,9 @@
 //!
 //! A participant stamped [`Imprint::EdgesOnly`] keeps its faces as they are: its edges are split where events lie on
 //! them, and it gets vertices only there, so that none is left without edges. The edges stamped into another
-//! participant have no counterpart on it; they are `lonely`, and each keeps what it lies on there ([`Against`]).
+//! participant have no counterpart on it; they are `lonely`, and each keeps what it lies on there ([`Against`]). So do
+//! the pieces of the edges of an imprinted participant that lie on a face of such a participant: they are cuts of its
+//! faces at the edge, where the faces on either side of the edge go to different sides of the other participant.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,8 +80,9 @@ pub(crate) struct Stamped {
     pub(crate) root: BTreeMap<FaceId, FaceId>,
     /// Per participant the vertex of every used group.
     pub(crate) group_vertex: Vec<BTreeMap<usize, VertexId>>,
-    /// The edges stamped into a participant whose counterpart would lie on a participant stamped
-    /// [`Imprint::EdgesOnly`], each with what it lies on there: cut edges that are not joined.
+    /// The edges of a participant whose counterpart would lie on a participant stamped [`Imprint::EdgesOnly`], each
+    /// with what it lies on there: the cut edges stamped into the participant and the pieces of its own edges that lie
+    /// on a face of the other. Not joined.
     pub(crate) lonely: BTreeMap<EdgeId, Against>,
     /// The edges of cut pieces beyond a continued face, without lanes ([`Placement::Beyond`]): what the face may be
     /// rerouted along ([`Stamped::reroute`]).
@@ -323,11 +326,24 @@ impl Stamping {
                             .of_face(*face)
                             .expect("a section lies on a face of the participants")
                             .0;
+                        let own_pieces = within(world, &pieces, s.edge, s.t0, s.t1);
                         if !faces[other] {
-                            // Its face is not imprinted: the section stamps nothing.
+                            // Its face is not imprinted, so no edge is stamped into it. The pieces of the edge that
+                            // lie on it are cuts of the faces at the edge all the same, each keeping the face it lies
+                            // on.
+                            if faces[own] {
+                                stamped.lonely.extend(own_pieces.into_iter().map(|p| {
+                                    (
+                                        p,
+                                        Against::Face {
+                                            face: *face,
+                                            pcurve: pcurve.clone(),
+                                        },
+                                    )
+                                }));
+                            }
                             continue;
                         }
-                        let own_pieces = within(world, &pieces, s.edge, s.t0, s.t1);
                         let curve: Curve = world.edge(s.edge).curve().clone();
                         for p in own_pieces {
                             let e = world.edge(p);
