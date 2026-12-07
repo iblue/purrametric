@@ -297,6 +297,7 @@ pub(crate) mod slice;
 
 // The tools that take Curves and Surfaces of other features, and what they share.
 pub(crate) mod extrude_curves;
+pub(crate) mod from_faces;
 pub(crate) mod lattice;
 pub(crate) mod loft;
 pub(crate) mod match_chain;

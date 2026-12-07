@@ -14,6 +14,8 @@
 //! **Poles.** A column of the table whose samples are one point (the point of a profile on the axis of a Revolve) is one
 //! vertex, and the quads that would touch it twice become triangles.
 
+use std::collections::BTreeMap;
+
 use pm_numerics::Vec3;
 
 use crate::fit::Strand;
@@ -44,6 +46,18 @@ pub(crate) struct LatticeSpec<'a> {
     /// Whether the faces run against the order (row, column) → (row, column + 1) → (row + 1, column + 1): by default the
     /// normal of a quad is the direction of the columns' index crossed with that of the rows'.
     pub reversed: bool,
+}
+
+/// Vertices that lattices share: a class number for every place of a lattice, and the vertex a class has been given.
+///
+/// Two places with one class are one vertex, in one lattice or in several that are added with the same `known`. Where the
+/// samples of two places of one class differ (they agree to the linear resolution, as the points of a common side of two
+/// Faces do), the vertex has those of the first lattice that made it.
+pub(crate) struct Shared<'a> {
+    /// The class of every place, `classes[row][column]`.
+    pub classes: &'a [Vec<usize>],
+    /// The blueprint vertex of every class that has one; filled by [`add_lattice_sharing`].
+    pub known: &'a mut BTreeMap<usize, usize>,
 }
 
 /// The vertices a lattice made, by row and column. They are added to the blueprint row by row, each row along the
@@ -86,6 +100,23 @@ fn fitted_table(samples: &[Vec<Vec3>], rows: &Strand, columns: &Strand) -> Vec<V
 /// The invariant of [`LatticeSpec`]; a pole is a column of one point, in no kink of the columns, and at most one end
 /// column of an open strand or any column of a closed one.
 pub(crate) fn add_lattice(blueprint: &mut Blueprint, spec: &LatticeSpec<'_>) -> Lattice {
+    add_lattice_sharing(blueprint, spec, None)
+}
+
+/// Adds a lattice whose places may be vertices that other lattices share ([`Shared`]); see [`add_lattice`].
+///
+/// # Parameters
+/// - `blueprint`: where the vertices, faces and creases go.
+/// - `spec`: the samples, the structure of both directions, the poles and the orientation.
+/// - `shared`: the classes of the places and the vertices the classes have been given so far, if any.
+///
+/// # Preconditions
+/// As for [`add_lattice`]; `shared.classes` has the shape of the table of samples.
+pub(crate) fn add_lattice_sharing(
+    blueprint: &mut Blueprint,
+    spec: &LatticeSpec<'_>,
+    mut shared: Option<Shared<'_>>,
+) -> Lattice {
     let (rows, columns) = (spec.rows, spec.columns);
     assert!(
         spec.samples.len() == rows.len() && spec.samples.iter().all(|row| row.len() == columns.len()),
@@ -100,7 +131,16 @@ pub(crate) fn add_lattice(blueprint: &mut Blueprint, spec: &LatticeSpec<'_>) -> 
             let vertex = match (pole_of(column), pole_vertices[column]) {
                 (Some(_), Some(vertex)) => vertex,
                 (pole, _) => {
+                    let class = shared.as_ref().map(|shared| shared.classes[row][column]);
+                    let known = class.and_then(|c| shared.as_ref().and_then(|s| s.known.get(&c).copied()));
+                    if let (Some(vertex), None) = (known, pole) {
+                        vertices[row][column] = vertex;
+                        continue;
+                    }
                     let vertex = blueprint.vertex_from(spec.samples[row][column], starts[row][column]);
+                    if let (Some(class), Some(shared)) = (class, shared.as_mut()) {
+                        shared.known.insert(class, vertex);
+                    }
                     if pole == Some(PoleKind::Corner) {
                         blueprint.corner(vertex);
                     }

@@ -225,6 +225,8 @@ impl Blueprint {
             builder.set_corner(ids[vertex], true);
         }
         let scratch = builder.finish().cage;
+        // What the user can cause by the shapes he gives (Faces that make no manifold) is his error, not a bug.
+        scratch.try_topology().map_err(CageError::into_failure)?;
         let space = Box3::model_space();
         let failed = |error: CageError| -> CageError {
             if self.nominal.iter().any(|&p| !p.is_finite() || !space.contains(p)) {
@@ -257,7 +259,8 @@ impl Blueprint {
     ///   round so that they still face outward.
     ///
     /// # Errors
-    /// [`CageError::ShapeOutsideModel`] if the places cannot be solved and a nominal place is not finite or lies outside
+    /// The failure a violated invariant of the topology of the shape stands for ([`CageError::into_failure`]: the faces
+    /// do not make a manifold or run against each other); [`CageError::ShapeOutsideModel`] if the places cannot be solved and a nominal place is not finite or lies outside
     /// the model space; the violations of [`Cage::check`] the positions can cause: [`CageError::PositionOutsideModel`] for
     /// a vertex outside the model space.
     pub(crate) fn place(&self, cage: &Cage, frame: &Frame) -> Result<Outcome, CageError> {

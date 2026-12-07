@@ -50,6 +50,7 @@ use crate::ops::cone::{self, ConeParameters};
 use crate::ops::cylinder::{self, CylinderParameters};
 use crate::ops::disc::{self, DiscParameters};
 use crate::ops::extrude_curves::{self, ExtrudeCurvesParameters};
+use crate::ops::from_faces::{self, FromFacesParameters};
 use crate::ops::interpolate::{self, InterpolateParameters};
 use crate::ops::loft::{self, LoftParameters};
 use crate::ops::match_chain::{self, MatchParameters};
@@ -188,6 +189,8 @@ pub enum CageOp {
     /// A boundary chain placed so that the surface follows a target chain of curves, and with G1 leaves it tangent to the
     /// surface beside it.
     Match(MatchParameters),
+    /// A cage whose surface follows four-sided Faces of other features, added as components.
+    FromFaces(FromFacesParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -432,6 +435,7 @@ impl Cage {
             CageOp::Pipe(parameters) => pipe::run(self, parameters, context)?,
             CageOp::Loft(parameters) => loft::run(self, parameters, context)?,
             CageOp::Match(parameters) => match_chain::run(self, parameters, context)?,
+            CageOp::FromFaces(parameters) => from_faces::run(self, parameters, context)?,
         })
     }
 

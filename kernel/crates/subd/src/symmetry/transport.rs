@@ -602,9 +602,12 @@ impl CageOp {
             | CageOp::Quadball(_)
             | CageOp::Torus(_) => SymmetryClass::Carried,
             // The tools that take Curves and Surfaces add a component of their own.
-            CageOp::ExtrudeCurves(_) | CageOp::Revolve(_) | CageOp::Sweep(_) | CageOp::Pipe(_) | CageOp::Loft(_) => {
-                SymmetryClass::Carried
-            }
+            CageOp::ExtrudeCurves(_)
+            | CageOp::Revolve(_)
+            | CageOp::Sweep(_)
+            | CageOp::Pipe(_)
+            | CageOp::Loft(_)
+            | CageOp::FromFaces(_) => SymmetryClass::Carried,
         }
     }
 
@@ -682,7 +685,8 @@ impl CageOp {
             | CageOp::Sweep(_)
             | CageOp::Pipe(_)
             | CageOp::Loft(_)
-            | CageOp::Match(_) => None,
+            | CageOp::Match(_)
+            | CageOp::FromFaces(_) => None,
         })
     }
 
@@ -1003,6 +1007,8 @@ impl CageOp {
                 sections: t.chains(&p.sections),
                 ..p.clone()
             }),
+            // It names no element, so what it is carried by is the identity: the Faces stay as they are.
+            CageOp::FromFaces(p) => CageOp::FromFaces(p.clone()),
             // The vertices of the chain are a structure: they stay the vertices they are, and the target is carried.
             CageOp::Match(p) => CageOp::Match(MatchParameters {
                 chain: t.vertex_list(&p.chain)?,

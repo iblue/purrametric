@@ -296,6 +296,7 @@ pub use fit::{
     ChainSampler, FittedChain, Fitter, Sample, Strand, apportion, fit_chain, fit_chain_as, is_cyclic, run_count,
 };
 pub use ops::extrude_curves::ExtrudeCurvesParameters;
+pub use ops::from_faces::{FaceSource, FromFacesParameters, SidePiece};
 pub use ops::loft::LoftParameters;
 pub use ops::match_chain::{MatchContinuity, MatchParameters};
 pub use ops::pipe::{PipeEnd, PipeParameters};
