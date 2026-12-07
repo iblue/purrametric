@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{Vec3, asin};
+use pm_numerics::{Vec3, asin, sqrt};
 use pm_operations::BooleanError;
 use pm_sketch::{CircleEntity, EntityGeometry, SketchEdit};
 use pm_topology::{BodyId, BodyKind};
@@ -237,6 +237,32 @@ fn a_bent_sheet_whose_kink_lies_in_the_target_trims_it() {
 }
 
 #[test]
+fn a_plane_along_the_kink_of_a_bent_sheet_trims_it() {
+    // A sheet of two faces that meet at an angle along the line x = 0, y = 0, and the plane Right through that line,
+    // which the faces lie on either side of.
+    let ahead = BasePlane::Right.normal().x > 0.0;
+    for keep in [TrimKeep::Front, TrimKeep::Behind] {
+        let mut part = Part::new(Arc::new(Collect::default()));
+        let edits = polyline(&[(-10.0, -5.0), (0.0, 0.0), (10.0, -5.0)]);
+        let names = sketch_on(&mut part, BasePlane::Top, &edits);
+        let lines = vec![reference(&part, &names[3][0]), reference(&part, &names[4][0])];
+        let bent = extruded(&mut part, lines, 10.0, ProfileResult::Surface);
+        let tool = TrimTool::Plane(PlaneChoice::Base(BasePlane::Right));
+        let at = trim(&mut part, &[&bent], tool, keep).expect("the plane divides the bent sheet at its kink");
+        let state = part.state_after(at).expect("computed");
+        let [piece] = named(state, &bent)[..] else {
+            panic!("the sheet keeps its name: {:?}", state.bodies());
+        };
+        let (area, lo, hi) = extent(state, piece);
+        let face = 10.0 * sqrt(125.0);
+        assert!(near(area, face), "{area}");
+        let positive = ahead == (keep == TrimKeep::Front);
+        let expected = if positive { (0.0, 10.0) } else { (-10.0, 0.0) };
+        assert!(near(lo, expected.0) && near(hi, expected.1), "{keep:?}: {lo} to {hi}");
+    }
+}
+
+#[test]
 fn a_trim_names_what_it_cannot_trim() {
     let parameter = |result: Result<usize, FeatureError>| match result {
         Err(FeatureError::Parameter(error)) => error,
@@ -268,6 +294,17 @@ fn a_trim_names_what_it_cannot_trim() {
         parameter(trim(&mut part, &[&wall], tool, TrimKeep::Front)),
         ParameterError::BodyInBothRoles { body: wall.clone() }
     );
+
+    // A plane through the rim of the sheet, which lies on one side of it, cuts nothing, on either side: the rim stays a
+    // rim.
+    for keep in [TrimKeep::Front, TrimKeep::Behind] {
+        let mut part = Part::new(Arc::new(Collect::default()));
+        let wall = add_sheet(&mut part, (0.0, 0.0), (30.0, 0.0), 10.0);
+        assert_eq!(
+            parameter(trim(&mut part, &[&wall], right(), keep)),
+            ParameterError::NothingTrimmed(vec![wall.clone()])
+        );
+    }
 
     // A sheet beside the wall cuts nothing, on either side.
     for keep in [TrimKeep::Front, TrimKeep::Behind] {
