@@ -15,7 +15,9 @@ use crate::ops::plane::{self, PlaneParameters};
 use crate::ops::extrude::{self, ExtrudeEdgesParameters, ExtrudeFacesParameters};
 use crate::ops::face::{self, FaceParameters};
 use crate::ops::insert_loop::{self, InsertLoopParameters};
+use crate::ops::insert_point::{self, InsertPointParameters};
 use crate::ops::inset::{self, InsetParameters};
+use crate::ops::subdivide::{self, SubdivideParameters};
 use crate::source::GeometrySource;
 
 /// A tool: one variant per tool, with the parameters of the tool.
@@ -36,6 +38,10 @@ pub enum CageOp {
     Inset(InsetParameters),
     /// New edge loops across a ring of edges.
     InsertLoop(InsertLoopParameters),
+    /// An edge between two points on the boundary of one face.
+    InsertPoint(InsertPointParameters),
+    /// Faces split as one refinement step splits them, keeping the cage or the surface.
+    Subdivide(SubdivideParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -111,6 +117,8 @@ impl Cage {
             CageOp::ExtrudeEdges(parameters) => extrude::run_edges(self, parameters, context)?,
             CageOp::Inset(parameters) => inset::run(self, parameters, context)?,
             CageOp::InsertLoop(parameters) => insert_loop::run(self, parameters, context)?,
+            CageOp::InsertPoint(parameters) => insert_point::run(self, parameters, context)?,
+            CageOp::Subdivide(parameters) => subdivide::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {

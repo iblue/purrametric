@@ -26,9 +26,11 @@ pub(crate) mod plane;
 pub(crate) mod extrude;
 pub(crate) mod face;
 pub(crate) mod insert_loop;
+pub(crate) mod insert_point;
 pub(crate) mod inset;
 pub(crate) mod region;
 pub(crate) mod splits;
+pub(crate) mod subdivide;
 
 /// The most faces a primitive has along one of its directions.
 ///

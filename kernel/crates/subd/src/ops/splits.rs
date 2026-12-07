@@ -126,19 +126,21 @@ impl EdgeSplits {
         Ok(())
     }
 
-    /// Gives every piece of a split edge the tag of the edge.
+    /// Gives every piece of a split edge a tag made from the tag of the edge.
     ///
     /// # Parameters
     /// - `cage`: the cage the splits are of.
     /// - `builder`: the builder to tag the pieces in; every face beside a split edge has been given the new vertices, so
     ///   that the pieces exist.
+    /// - `inherit`: the tag a piece gets from the tag of its edge; the same tag for tools that cut an edge and keep the
+    ///   surface it bounds, [`Sharpness::after_step`] for a refinement step.
     ///
     /// # Preconditions
     /// The faces beside every split edge are rebuilt ([`EdgeSplits::insert_into_faces`] or the tool's own).
-    pub(crate) fn tag_pieces(&self, cage: &Cage, builder: &mut CageBuilder) {
+    pub(crate) fn tag_pieces(&self, cage: &Cage, builder: &mut CageBuilder, inherit: fn(Sharpness) -> Sharpness) {
         let topology = cage.topology();
         for (&edge, splits) in &self.by_edge {
-            let tag = cage.edge(topology.edge_id(edge)).sharpness();
+            let tag = inherit(cage.edge(topology.edge_id(edge)).sharpness());
             if tag == Sharpness::Smooth {
                 continue;
             }
@@ -245,7 +247,7 @@ mod tests {
         splits.insert(shared, 0.5, middle);
         assert_eq!(EdgeSplits::point_on_edge(&cage, shared, 0.5), Vec3::new(1.0, 0.5, 0.0));
         splits.insert_into_faces(&cage, &mut builder, &BTreeSet::new()).expect("a face with six corners");
-        splits.tag_pieces(&cage, &mut builder);
+        splits.tag_pieces(&cage, &mut builder, |tag| tag);
         let (below, above) = (
             builder.edge_between(grid_vertex(&cage, 2, 1, 0), middle).expect("a piece"),
             builder.edge_between(middle, grid_vertex(&cage, 2, 1, 1)).expect("a piece"),

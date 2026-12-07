@@ -233,7 +233,7 @@ fn a_face_that_would_get_too_many_corners_is_refused() {
         let p = builder.cage().vertex(v).position();
         builder.add_vertex(p * 1.5)
     });
-    builder.add_face(&[ring[1], ring[0], outer[0], outer[1]]);
+    builder.add_face(&[ring[1], ring[0], outer[1], outer[0]]);
     let far_side = builder.edge_between(outer[0], outer[1]).expect("an edge");
     let cage = builder.finish().cage;
     assert_eq!(

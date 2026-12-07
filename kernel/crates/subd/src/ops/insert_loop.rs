@@ -161,7 +161,7 @@ pub(crate) fn run(
         rebuilt.insert(quad);
     }
     splits.insert_into_faces(cage, &mut builder, &rebuilt)?;
-    splits.tag_pieces(cage, &mut builder);
+    splits.tag_pieces(cage, &mut builder, |tag| tag);
 
     let mut selection = Elements::default();
     for k in 0..ring.quads.len() {
