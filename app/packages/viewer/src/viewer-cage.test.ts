@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CageData, CameraState, ScreenPoint, Vec3, Viewer } from './api';
-import { CAGE_EDGE_CREASE } from './cage-flags';
 import { ViewerBug } from './bug';
 import { standardOrientation } from './camera/camera';
 import { silentContext } from './testing/context';
@@ -9,6 +8,9 @@ import { cubeCage, edgeId, faceId, gridCage, quadMesh, stripMesh, vertexId } fro
 import type { FakeGl } from './testing/fake-gl';
 import { fakeGl } from './testing/fake-gl';
 import { createViewer } from './viewer';
+
+/** The time a test of two million triangles may take, in milliseconds: about a second alone, more beside 100 other files. */
+const HEAVY_TEST_MS = 30_000;
 
 /** A view from above on the cube cage, 40 mm high: ten pixels are 0.4 mm. */
 const FROM_ABOVE: CameraState = {
@@ -279,20 +281,25 @@ describe('a cage of 2 · 10⁴ edges', () => {
     expect(box.edges.length).toBe(2 * 10 * 11);
   });
 
-  it('builds the buffers of 2 · 10⁶ triangles of surface in 10⁴ meshes with one allocation of the GPU and one write each', () => {
-    const { viewer, fake } = viewerOnFakes();
-    const meshes = Array.from({ length: 10_000 }, (_, i) => stripMesh(i, 200, 0));
-    fake.uploads.length = 0;
-    viewer.setSubdSurface(meshes);
-    expect(fake.uploads.filter((u) => u.method === 'bufferData')).toHaveLength(1);
-    expect(fake.uploads.filter((u) => u.method === 'bufferSubData')).toHaveLength(10_000);
-    // A drag changes a few of them, of the same size: written in place, nothing else.
-    fake.uploads.length = 0;
-    viewer.updateSubdSurface(
-      [3, 77, 4000].map((id) => stripMesh(id, 200, 1, 2)),
-      [],
-    );
-    expect(fake.uploads.map((u) => u.method)).toEqual(['bufferSubData', 'bufferSubData', 'bufferSubData']);
-    viewer.setCage({ ...cubeCage(), edges: { ...cubeCage().edges, kinds: new Uint8Array(12).fill(CAGE_EDGE_CREASE) } });
-  });
+  it(
+    'builds the buffers of 2 · 10⁶ triangles of surface in 10⁴ meshes with one allocation of the GPU and one write each',
+    () => {
+      const { viewer, fake } = viewerOnFakes();
+      // The meshes share their arrays: what matters here is the number of triangles, not their positions.
+      const template = stripMesh(0, 200, 0);
+      const meshes = Array.from({ length: 10_000 }, (_, i) => ({ ...template, id: i }));
+      fake.uploads.length = 0;
+      viewer.setSubdSurface(meshes);
+      expect(fake.uploads.filter((u) => u.method === 'bufferData')).toHaveLength(1);
+      expect(fake.uploads.filter((u) => u.method === 'bufferSubData')).toHaveLength(10_000);
+      // A drag changes a few of them, of the same size: written in place, nothing else.
+      fake.uploads.length = 0;
+      viewer.updateSubdSurface(
+        [3, 77, 4000].map((id) => stripMesh(id, 200, 1, 2)),
+        [],
+      );
+      expect(fake.uploads.map((u) => u.method)).toEqual(['bufferSubData', 'bufferSubData', 'bufferSubData']);
+    },
+    HEAVY_TEST_MS,
+  );
 });

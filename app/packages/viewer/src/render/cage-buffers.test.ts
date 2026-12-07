@@ -19,6 +19,9 @@ import { POOL_PLAIN_CORNER_FLOATS } from './triangle-pool';
 
 const BYTES = Float32Array.BYTES_PER_ELEMENT;
 
+/** The time a test of two million triangles may take, in milliseconds: about a second alone, more beside 100 other files. */
+const HEAVY_TEST_MS = 30_000;
+
 const NO_ELEMENTS = { vertices: new Set<number>(), edges: new Set<number>(), faces: new Set<number>() };
 
 function emphasis(
@@ -360,15 +363,21 @@ describe('CageBuffers: the surface', () => {
     expect(buffers.shaded).toEqual([]);
   });
 
-  it('takes a surface of two million triangles as 10⁴ meshes without a copy of it on the CPU', () => {
-    const { fake, buffers } = setup();
-    const pieces = Array.from({ length: 10_000 }, (_, i) => piece(i, 200));
-    fake.uploads.length = 0;
-    buffers.loadSurface(pieces, null);
-    expect(buffers.surface.count).toBe(2_000_000 * 3);
-    // One allocation on the GPU for all, then one write per mesh: nothing is copied to make room.
-    expect(fake.uploads.filter((u) => u.method === 'bufferData')).toHaveLength(1);
-    expect(fake.uploads.filter((u) => u.method === 'copyBufferSubData')).toEqual([]);
-    expect(fake.uploads.filter((u) => u.method === 'bufferSubData')).toHaveLength(10_000);
-  });
+  it(
+    'takes a surface of two million triangles as 10⁴ meshes without a copy of it on the CPU',
+    () => {
+      const { fake, buffers } = setup();
+      // The pieces share their arrays: what matters here is the number of triangles, not their positions.
+      const template = piece(0, 200);
+      const pieces = Array.from({ length: 10_000 }, (_, i) => ({ ...template, id: i }));
+      fake.uploads.length = 0;
+      buffers.loadSurface(pieces, null);
+      expect(buffers.surface.count).toBe(2_000_000 * 3);
+      // One allocation on the GPU for all, then one write per mesh: nothing is copied to make room.
+      expect(fake.uploads.filter((u) => u.method === 'bufferData')).toHaveLength(1);
+      expect(fake.uploads.filter((u) => u.method === 'copyBufferSubData')).toEqual([]);
+      expect(fake.uploads.filter((u) => u.method === 'bufferSubData')).toHaveLength(10_000);
+    },
+    HEAVY_TEST_MS,
+  );
 });
