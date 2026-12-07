@@ -333,6 +333,48 @@ impl Matrix {
         dependent
     }
 
+    /// An orthonormal basis of the null space of the matrix: the vectors x with A·x = 0, as the columns of a matrix
+    /// of n rows and n − r columns, r the rank. It is the trailing columns of the orthogonal factor of the QR
+    /// decomposition of Aᵀ, whose first r columns span the range of Aᵀ, the row space of A, so the others are
+    /// orthogonal to every row of A. Unlike [`QR::null_space`], whose basis solves with the triangular factor and is not
+    /// orthonormal, the basis does not amplify the rounding of a problem posed in it: the reduced normal equations
+    /// of a constrained fit have the condition number of the fit and not that of the basis too.
+    ///
+    /// The rank is decided as [`QR::solve`] does: a diagonal entry of R of Aᵀ at most [`SINGULAR_PIVOT`] times the
+    /// largest counts as zero.
+    ///
+    /// # Returns
+    /// The matrix with n rows and n − r columns, `NᵀN` the identity; no columns if the matrix has full column rank.
+    ///
+    /// # Cost
+    /// O(n · m · min(n, m)) for the decomposition and O(n² · (n − r)) for the basis; two allocations of the size of
+    /// the matrix and one of the result.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // The plane x + y + z = 0 has two orthonormal vectors in it.
+    /// let a = Matrix::from_rows(1, 3, vec![1.0, 1.0, 1.0]);
+    /// let null = a.orthonormal_null_space();
+    /// assert_eq!((null.rows(), null.columns()), (3, 2));
+    /// let x: f64 = (0..3).map(|i| null[(i, 0)]).sum();
+    /// assert!(x.abs() < 1e-15);
+    /// ```
+    pub fn orthonormal_null_space(&self) -> Matrix {
+        let n = self.columns;
+        let qr = self.transposed().qr();
+        let rank = qr.rank(SINGULAR_PIVOT * qr.largest_pivot());
+        let mut basis = Matrix::zeros(n, n - rank);
+        for free in 0..n - rank {
+            let column = qr.q_column(rank + free);
+            for i in 0..n {
+                basis[(i, free)] = column[i];
+            }
+        }
+        basis
+    }
+
     /// The largest Euclidean norm of a column, 0 for a matrix without columns or rows: the magnitude of the first
     /// pivot of [`Matrix::qr`] ([`QR::largest_pivot`]), without the decomposition. A scale for the
     /// thresholds of the rank where only the threshold is needed, or where the matrix is decomposed in blocks
@@ -754,6 +796,51 @@ impl QR {
     /// [`QR::rank`].
     pub fn largest_pivot(&self) -> f64 {
         if self.tau.is_empty() { 0.0 } else { self.r[(0, 0)].abs() }
+    }
+
+    /// Column `j` of the orthogonal factor Q: Q·eⱼ, with A·P = Q·R. The columns of Q are orthonormal; the first
+    /// r = [`QR::rank`] of them span the range of A, the others its orthogonal complement.
+    ///
+    /// # Parameters
+    /// - `j`: the index of the column, below the number of rows of A.
+    ///
+    /// # Returns
+    /// A unit vector with one entry per row of A.
+    ///
+    /// # Cost
+    /// O(m · min(m, n)), one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // The columns of Q of a 2×2 matrix are a basis of the plane turned: orthonormal.
+    /// let qr = Matrix::from_rows(2, 2, vec![3.0, 1.0, 4.0, 2.0]).qr();
+    /// let (a, b) = (qr.q_column(0), qr.q_column(1));
+    /// assert!((a.values()[0] * b.values()[0] + a.values()[1] * b.values()[1]).abs() < 1e-15);
+    /// assert!((a.values().iter().map(|x| x * x).sum::<f64>() - 1.0).abs() < 1e-15);
+    /// ```
+    pub fn q_column(&self, j: usize) -> Vector {
+        let m = self.r.rows;
+        assert!(j < m, "column {j} of an orthogonal matrix of order {m}");
+        let mut y = vec![0.0; m];
+        y[j] = 1.0;
+        // Q = H₀ H₁ … H_{s−1}: the reflections act in the reverse of the order in which `solve` applies them to b.
+        for (k, &tau) in self.tau.iter().enumerate().rev() {
+            if tau == 0.0 {
+                continue;
+            }
+            let mut s = y[k];
+            for i in k + 1..m {
+                s += self.r[(i, k)] * y[i];
+            }
+            s *= tau;
+            y[k] -= s;
+            for i in k + 1..m {
+                y[i] -= s * self.r[(i, k)];
+            }
+        }
+        Vector::from_values(y)
     }
 
     /// The least-squares solution x of min |A·x − b|. Diagonal entries of R at most [`SINGULAR_PIVOT`] times the
@@ -1179,6 +1266,78 @@ mod tests {
             let v = Vector::from_values((0..3).map(|i| null[(i, j)]).collect());
             assert!(a.mul_vector(&v).max_abs() <= 1e-14);
         }
+    }
+
+    #[test]
+    fn the_columns_of_q_are_orthonormal_and_the_first_ones_span_the_range() {
+        // Rank 2: the third column is the sum of the first two.
+        let a = Matrix::from_rows(4, 3, vec![1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 2.0, 1.0, 3.0, 1.0, -1.0, 0.0]);
+        let qr = a.qr();
+        let rank = qr.rank(1e-12);
+        assert_eq!(rank, 2);
+        let q: Vec<Vector> = (0..4).map(|j| qr.q_column(j)).collect();
+        for i in 0..4 {
+            for j in 0..4 {
+                let dot: f64 = (0..4).map(|k| q[i][k] * q[j][k]).sum();
+                assert!((dot - if i == j { 1.0 } else { 0.0 }).abs() < 1e-14, "({i}, {j})");
+            }
+        }
+        // Every column of A lies in the span of the first `rank` columns of Q.
+        for column in 0..3 {
+            let mut rest: Vec<f64> = (0..4).map(|i| a[(i, column)]).collect();
+            for basis in &q[..rank] {
+                let dot: f64 = (0..4).map(|k| basis[k] * rest[k]).sum();
+                for k in 0..4 {
+                    rest[k] -= dot * basis[k];
+                }
+            }
+            assert!(max_abs(&rest) < 1e-14, "column {column}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "orthogonal matrix of order")]
+    fn a_column_of_q_beyond_its_order_is_a_bug() {
+        Matrix::identity(2).qr().q_column(2);
+    }
+
+    #[test]
+    fn the_orthonormal_null_space_is_orthonormal_and_in_the_null_space() {
+        // Three rows, one of them the sum of the other two: rank 2 in 5 unknowns, so a null space of dimension 3.
+        let a = Matrix::from_rows(
+            3,
+            5,
+            vec![
+                1.0, 2.0, 0.0, -1.0, 3.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 3.0, 1.0, 0.0, 3.0,
+            ],
+        );
+        let null = a.orthonormal_null_space();
+        assert_eq!((null.rows(), null.columns()), (5, 3));
+        let gram = null.transposed().times(&null);
+        for i in 0..3 {
+            for j in 0..3 {
+                assert!((gram[(i, j)] - if i == j { 1.0 } else { 0.0 }).abs() < 1e-14);
+            }
+        }
+        let product = a.times(&null);
+        assert!(max_abs(product.values()) < 1e-14);
+        // It spans the same space as the other basis: the basis of `QR::null_space` lies in it.
+        let qr = a.qr();
+        let other = qr.null_space(SINGULAR_PIVOT * qr.largest_pivot());
+        assert_eq!(other.columns(), null.columns());
+        let projected = null.times(&null.transposed().times(&other));
+        for i in 0..5 {
+            for j in 0..3 {
+                assert!((projected[(i, j)] - other[(i, j)]).abs() < 1e-13);
+            }
+        }
+    }
+
+    #[test]
+    fn the_orthonormal_null_space_has_no_columns_for_full_column_rank_and_all_for_zero() {
+        let full = Matrix::from_rows(3, 2, vec![1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        assert_eq!(full.orthonormal_null_space().columns(), 0);
+        assert_eq!(Matrix::zeros(2, 3).orthonormal_null_space(), Matrix::identity(3));
     }
 
     #[test]
