@@ -54,11 +54,12 @@ describe('the registry of tools', () => {
     }
   });
 
-  it('gives the parameters of a tool different ids, each with a value to start with except the elements and the file', () => {
+  it('gives the parameters of a tool different ids, each with a value to start with except a point, which has hidden numbers', () => {
     for (const tool of SUBD_TOOLS) {
       const ids = tool.parameters.map((parameter) => parameter.id);
       expect([tool.id, new Set(ids).size]).toEqual([tool.id, ids.length]);
-      expect([tool.id, Object.keys(defaultValues(tool)).toSorted()]).toEqual([tool.id, ids.toSorted()]);
+      const valued = tool.parameters.filter((parameter) => parameter.kind !== 'point').map((parameter) => parameter.id);
+      expect([tool.id, Object.keys(defaultValues(tool)).toSorted()]).toEqual([tool.id, valued.toSorted()]);
     }
   });
 
@@ -66,7 +67,23 @@ describe('the registry of tools', () => {
     for (const tool of SUBD_TOOLS.filter((candidate) => candidate.creates)) {
       expect([tool.id, meetsNeed(tool.needs, select())]).toEqual([tool.id, true]);
     }
-    expect(SUBD_TOOLS.filter((tool) => tool.creates).map((tool) => tool.id)).toEqual(['box', 'plane', 'importMesh']);
+    expect(SUBD_TOOLS.filter((tool) => tool.creates).map((tool) => tool.id)).toEqual([
+      'box',
+      'plane',
+      'disc',
+      'cylinder',
+      'cone',
+      'sphere',
+      'quadball',
+      'torus',
+      'extrudeCurves',
+      'revolve',
+      'sweep',
+      'pipe',
+      'loft',
+      'fromFaces',
+      'importMesh',
+    ]);
   });
 
   it('is selective where it needs elements and not where it needs none', () => {
@@ -310,9 +327,10 @@ describe('the tools that move the vertices', () => {
     expect(ops('transform', [f(1)], { moveX: 1, moveY: 2, moveZ: 3 })).toEqual([
       {
         type: 'transform',
-        elements: [f(1)],
+        elements: { type: 'elements', elements: [f(1)] },
         motion: { type: 'translation', offset: [1, 2, 3] },
         soft: null,
+        space: 'world',
       },
     ]);
     const all = ops('transform', [v(1), f(2)], { moveZ: 1, turn: 0.5, about: 'x', scaleY: 2 });
@@ -322,7 +340,7 @@ describe('the tools that move the vertices', () => {
       'scaling',
     ]);
     // The elements are every selected element, the vertices first.
-    expect(all?.[0]).toMatchObject({ elements: [v(1), f(2)] });
+    expect(all?.[0]).toMatchObject({ elements: { type: 'elements', elements: [v(1), f(2)] } });
     expect(all?.[1]).toMatchObject({ motion: { pivot: [1, 2, 3], axis: [1, 0, 0], angle: 0.5 } });
     expect(all?.[2]).toMatchObject({ motion: { factors: [1, 2, 1], frame: { origin: [1, 2, 3], x: [1, 0, 0] } } });
   });

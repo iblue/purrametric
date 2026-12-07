@@ -11,6 +11,7 @@ import type {
   SubdFindingsView,
   SubdKind,
   SubdKinds,
+  SubdMatchView,
   SubdSurfaceMesh,
   SubdView,
 } from '@purrametric/protocol';
@@ -297,8 +298,12 @@ export function selectedOfKind(selection: SubdSelection, kind: SubdKind): readon
   return [...selection.values()].filter((element) => element.kind === kind);
 }
 
-/** The values a parameter of a tool takes: a number, a text, a choice, a switch, or elements taken from the selection. */
-export type SubdValue = number | string | boolean | readonly Revived<SubdElement>[];
+/**
+ * The values a parameter of a tool takes: a number, a text, a choice, a switch, elements taken from the selection, objects
+ * of the model picked in the 3D view (a list of names), or an ordered list of such lists (the sections of a loft).
+ */
+export type SubdValue =
+  number | string | boolean | readonly Revived<SubdElement>[] | readonly NameId[] | readonly (readonly NameId[])[];
 
 /** A tool chosen with the values of its parameters by their ids. */
 export interface SubdToolChoice {
@@ -354,6 +359,13 @@ export interface SubdState {
   readonly hovered: readonly Revived<SubdElement>[];
   /** The option of the feature the page edits and Finish writes into the feature (see `SubdFaces`). */
   readonly facesOption: SubdFaces;
+  /** The matches the feature keeps with the cage, as the last view listed them. */
+  readonly matches: readonly Revived<SubdMatchView>[];
+  /**
+   * The largest distance, in mm, between the surface and what the operations of the last edit or preview put it on
+   * (measured by Match); none if they measured none.
+   */
+  readonly deviation: number | null;
 }
 
 /** The kinds a click selects when the mode opens: all three. */

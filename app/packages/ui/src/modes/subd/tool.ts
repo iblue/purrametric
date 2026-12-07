@@ -1,10 +1,11 @@
 // What a tool of the SubD mode is: a module with an id, what it needs selected, its parameters, and the operations it
 // builds from the selection and the values of its parameters. The generic page renders any tool from these; the frame
 // of the mode knows no single tool, only the registry of tools.
-import type { BasePlaneView, Revived, SubdElement, SubdKind, SubdOp } from '@purrametric/protocol';
+import type { BasePlaneView, NameId, Revived, SubdElement, SubdKind, SubdOp } from '@purrametric/protocol';
 import type { SubdValue } from '@purrametric/store';
 
 import type { ValueRange } from '../../features/expression';
+import type { ModelPickKind } from '@purrametric/viewer/api';
 import type { MessageKey } from '../../i18n/i18n';
 import type { IconName } from '../../icons';
 
@@ -119,8 +120,43 @@ export type ParameterSpec =
   | (ParameterBase & { readonly kind: 'elements'; readonly elements: SubdKind; readonly hint: MessageKey })
   /** The text of a file the user chooses. */
   | (ParameterBase & { readonly kind: 'file'; readonly hint: MessageKey })
+  /**
+   * Objects of the model picked in the 3D view while the field is active, in the order picked; a pick toggles one. The
+   * value is the list of their names.
+   */
+  | (ParameterBase & {
+      readonly kind: 'objects';
+      readonly hint: MessageKey;
+      /** What the 3D view lets the user pick while the field is active. */
+      readonly picks: readonly ModelPickKind[];
+      /** What a hit stands for: the object itself, or the body of a picked face. */
+      readonly takes: ObjectsTaken;
+    })
+  /**
+   * An ordered list of sections, each a list of objects of the model picked in the 3D view while its box is active. The
+   * value is the list of the lists of names; the page adds and removes sections.
+   */
+  | (ParameterBase & {
+      readonly kind: 'sections';
+      readonly hint: MessageKey;
+      readonly picks: readonly ModelPickKind[];
+      /** The fewest sections the tool needs, which the page starts with. */
+      readonly min: number;
+    })
+  /**
+   * A point of the model picked in the 3D view on one of the objects of `picks` while the field is active. The value
+   * lives in the hidden numbers `<id>X`, `<id>Y`, `<id>Z` and `<id>Set` (1 once picked), which `pointParameters` makes.
+   */
+  | (ParameterBase & {
+      readonly kind: 'point';
+      readonly hint: MessageKey;
+      readonly picks: readonly ModelPickKind[];
+    })
   /** A number the tool keeps for itself, such as an axis a drag of the manipulator chose; no field shows it. */
   | (Omit<ParameterBase, 'label'> & { readonly kind: 'hidden'; readonly default: number });
+
+/** What a hit of the 3D view stands for in a field of objects. */
+export type ObjectsTaken = 'object' | 'body';
 
 /** The values of the parameters of a tool by their ids. */
 export type Values = Readonly<Record<string, SubdValue>>;
@@ -162,7 +198,13 @@ export function defaultValues(tool: SubdTool): Values {
   for (const parameter of tool.parameters) {
     switch (parameter.kind) {
       case 'elements':
+      case 'objects':
         values[parameter.id] = [];
+        break;
+      case 'sections':
+        values[parameter.id] = Array.from({ length: parameter.min }, () => []);
+        break;
+      case 'point':
         break;
       case 'file':
         values[parameter.id] = '';
@@ -229,6 +271,49 @@ export function flagOf(values: Values, id: string): boolean {
   return value;
 }
 
+/** Whether an entry of a list value is a name of an object of the model. */
+function isName(entry: unknown): entry is NameId {
+  return typeof entry === 'number';
+}
+
+/** Whether an entry of a list value is an element of the cage. */
+function isElement(entry: unknown): entry is Revived<SubdElement> {
+  return typeof entry === 'object' && entry !== null && 'kind' in entry && 'number' in entry && 'image' in entry;
+}
+
+/** Whether an entry of a list value is a list of names. */
+function isNames(entry: unknown): entry is readonly NameId[] {
+  return Array.isArray(entry) && entry.every(isName);
+}
+
+/**
+ * The names a value holds.
+ *
+ * # Preconditions
+ * The value `id` is a list of names (a bug of the tool otherwise: this throws).
+ */
+export function namesOf(values: Values, id: string): readonly NameId[] {
+  const value = values[id];
+  if (!Array.isArray(value) || !value.every(isName)) {
+    throw new Error(`the value ${id} of the tool is not a list of names`);
+  }
+  return value;
+}
+
+/**
+ * The lists of names a value holds.
+ *
+ * # Preconditions
+ * The value `id` is a list of lists of names.
+ */
+export function sectionsOf(values: Values, id: string): readonly (readonly NameId[])[] {
+  const value = values[id];
+  if (!Array.isArray(value) || !value.every(isNames)) {
+    throw new Error(`the value ${id} of the tool is not a list of lists of names`);
+  }
+  return value;
+}
+
 /**
  * The elements a value holds.
  *
@@ -237,7 +322,7 @@ export function flagOf(values: Values, id: string): boolean {
  */
 export function elementsOf(values: Values, id: string): readonly Revived<SubdElement>[] {
   const value = values[id];
-  if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean' || value === undefined) {
+  if (!Array.isArray(value) || !value.every(isElement)) {
     throw new Error(`the value ${id} of the tool is not a list of elements`);
   }
   return value;

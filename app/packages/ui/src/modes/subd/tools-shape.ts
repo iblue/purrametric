@@ -1,11 +1,20 @@
 // The tools that change where the vertices of the cage lie: Transform (which the manipulator in the view drives),
 // Slide, Smooth, Flatten, Straighten, Circularize, Set Position and Mirror. Each builds the operations of the wire from
 // the selected elements and the values of its parameters; the kernel moves the vertices, the UI only chooses the motion.
-import type { Revived, SubdCoordinate, SubdElement, SubdMotion, SubdSoftSelection } from '@purrametric/protocol';
+import type {
+  Revived,
+  SubdCoordinate,
+  SubdElement,
+  SubdMotion,
+  SubdMoved,
+  SubdSoftSelection,
+  SubdSpace,
+} from '@purrametric/protocol';
 
 import type { MessageKey } from '../../i18n/i18n';
 import { type Frame, AXIS_DIRECTIONS, WORLD_AXES } from './frames';
 import { type Point, type SelectedElements, type SubdTool, flagOf, numberOf, textOf } from './tool';
+import { extrudeInPlace } from './tools-topology';
 import {
   angleParameter,
   choiceParameter,
@@ -47,6 +56,21 @@ const IDENTITY_FRAME: readonly [Point, Point, Point] = [
   [0, 0, 1],
 ];
 
+/**
+ * The spaces of the manipulator: the axes of the world, of the view, of the selection (the frame the kernel reports for
+ * it) and of the normal (each vertex in the frame of its own surface point).
+ */
+export const SPACES = ['world', 'view', 'selection', 'normal'] as const;
+
+/**
+ * The space the kernel is asked to read the motion in: the world for every space with one set of axes for the whole
+ * selection (the UI turns the amount into world vectors with them), the normal for the space whose axes differ per
+ * vertex (the amount is in coordinates).
+ */
+function spaceOf(values: Parameters<SubdTool['build']>[1]): Revived<SubdSpace> {
+  return textOf(values, 'space') === 'normal' ? 'normal' : 'world';
+}
+
 /** The elements a Transform moves: every selected element; the kernel moves the vertices of each. */
 function movedElements(selected: SelectedElements): readonly Revived<SubdElement>[] {
   return [...selected.vertex, ...selected.edge, ...selected.face];
@@ -82,7 +106,9 @@ function turnAxis(values: Parameters<SubdTool['build']>[1]): Point {
 /**
  * The tool Transform: the selected elements moved, turned and scaled by the motion the values hold, as the
  * manipulator in the view sets them while it is dragged and as they are typed. The motions are applied in the order
- * move, turn, scale; a motion of no amount is left out. The pivot is the centre of the selection.
+ * move, turn, scale; a motion of no amount is left out. The pivot is the centre of the selection, or where the manipulator
+ * stood when it was dragged. With `extrude` the selected faces or boundary edges are extruded in place first, in the same
+ * step, and the motion moves what the extrusion made.
  */
 export const TRANSFORM_TOOL: SubdTool = {
   id: 'transform',
@@ -91,7 +117,8 @@ export const TRANSFORM_TOOL: SubdTool = {
   needs: [{ vertex: { min: 1 } }, { edge: { min: 1 } }, { face: { min: 1 } }],
   preview: true,
   parameters: [
-    choiceParameter('space', 'subd.param.space', optionsOf('space', ['world', 'view'])),
+    choiceParameter('space', 'subd.param.space', optionsOf('space', SPACES)),
+    flagParameter('extrude', 'subd.param.extrudeFirst'),
     ...vectorParameters('move', ['subd.param.moveX', 'subd.param.moveY', 'subd.param.moveZ'], [0, 0, 0]),
     choiceParameter('about', 'subd.param.about', optionsOf('about', ['x', 'y', 'z', 'drag']), 'z'),
     angleParameter('turn', 'subd.param.turn', 0, 'any'),
@@ -99,6 +126,8 @@ export const TRANSFORM_TOOL: SubdTool = {
     factorParameter('scaleX', 'subd.param.scaleX', 1),
     factorParameter('scaleY', 'subd.param.scaleY', 1),
     factorParameter('scaleZ', 'subd.param.scaleZ', 1),
+    ...hiddenVector('pivot', [0, 0, 0]),
+    { kind: 'hidden', id: 'pivotSet', default: 0 },
     ...hiddenVector('frameX', IDENTITY_FRAME[0]),
     ...hiddenVector('frameY', IDENTITY_FRAME[1]),
     ...hiddenVector('frameZ', IDENTITY_FRAME[2]),
@@ -117,8 +146,18 @@ export const TRANSFORM_TOOL: SubdTool = {
     }),
   ],
   build(selected, values, context) {
-    const elements = movedElements(selected);
+    const extrude = flagOf(values, 'extrude');
+    const leading = extrude ? extrudeInPlace(selected, context) : [];
+    if (leading === null) {
+      return null;
+    }
+    // After an extrusion the elements are those it left selected, which exist only once it has run.
+    const elements: Revived<SubdMoved> = extrude
+      ? { type: 'left' }
+      : { type: 'elements', elements: movedElements(selected) };
+    const space = spaceOf(values);
     const soft = softOf(values);
+    const pivot = numberOf(values, 'pivotSet') === 0 ? context.pivot : vectorOf(values, 'pivot');
     const motions: Revived<SubdMotion>[] = [];
     const offset = vectorOf(values, 'move');
     if (nonZero(offset)) {
@@ -126,20 +165,22 @@ export const TRANSFORM_TOOL: SubdTool = {
     }
     const angle = numberOf(values, 'turn');
     const axis = turnAxis(values);
-    if (angle !== 0 && context.pivot !== null && nonZero(axis)) {
-      motions.push({ type: 'rotation', pivot: context.pivot, axis, angle });
+    if (angle !== 0 && pivot !== null && nonZero(axis)) {
+      motions.push({ type: 'rotation', pivot, axis, angle });
     }
     const factors: Point = [numberOf(values, 'scaleX'), numberOf(values, 'scaleY'), numberOf(values, 'scaleZ')];
-    if (factors.some((factor) => factor !== 1) && context.pivot !== null) {
+    if (factors.some((factor) => factor !== 1) && pivot !== null) {
       const frame: Frame = {
-        origin: context.pivot,
+        origin: pivot,
         x: vectorOf(values, 'frameX'),
         y: vectorOf(values, 'frameY'),
         z: vectorOf(values, 'frameZ'),
       };
       motions.push({ type: 'scaling', frame, factors });
     }
-    return motions.length === 0 ? null : motions.map((motion) => ({ type: 'transform', elements, motion, soft }));
+    return motions.length === 0
+      ? null
+      : [...leading, ...motions.map((motion) => ({ type: 'transform' as const, elements, motion, soft, space }))];
   },
 };
 

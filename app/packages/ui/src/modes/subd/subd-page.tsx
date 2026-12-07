@@ -2,14 +2,21 @@
 // with the kinds a click selects, the display, the option of the feature, what Check finds, and why the last request or
 // the conversion failed (its elements are highlighted while the pointer is over the message). The commands that end the
 // mode are the buttons of its head.
-import type { Revived, SubdElement, SubdErrorView, SubdFindingsView, SubdKind } from '@purrametric/protocol';
+import type {
+  Revived,
+  SubdElement,
+  SubdErrorView,
+  SubdFindingsView,
+  SubdKind,
+  SubdMatchView,
+} from '@purrametric/protocol';
 import { selectedOfKind, type SubdDisplay, type SubdState } from '@purrametric/store';
 
 import { commandById } from '../../commands/registry';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
-import { CheckField, ChoiceField, type ChoiceOption, Section, ValueRow } from '../../features/fields';
+import { CheckField, ChoiceField, type ChoiceOption, ObjectList, Section, ValueRow } from '../../features/fields';
 import { subdErrorMessage } from '../../i18n/errors';
 import { Icon } from '../../icons';
 import type { ModePageProps } from '../mode';
@@ -128,6 +135,77 @@ function FindingsSection({ open }: { readonly open: SubdState }) {
   );
 }
 
+/** The vertices of a match as elements of the cage, in the order of its chain. */
+function chainOf(match: Revived<SubdMatchView>): readonly Revived<SubdElement>[] {
+  return match.chain.map((number) => ({ kind: 'vertex', number, image: 0 }));
+}
+
+/**
+ * A key for each match: what it is made of, and for a match equal to an earlier one its number among them. A match has no
+ * identity of its own beyond its place in the list, which changes when one is removed.
+ */
+function matchKeys(matches: readonly Revived<SubdMatchView>[]): readonly string[] {
+  const seen = new Map<string, number>();
+  return matches.map((match) => {
+    const made = `${match.chain.join(',')}|${match.target.join(',')}|${match.continuity}`;
+    const earlier = seen.get(made) ?? 0;
+    seen.set(made, earlier + 1);
+    return `${made}|${earlier}`;
+  });
+}
+
+/**
+ * The matches the feature keeps: for each its chain, its continuity and its target, with the button that removes it as
+ * one step of the history. The pointer over an entry highlights its chain in the cage and its target in the model.
+ */
+function MatchesSection({ open }: { readonly open: SubdState }) {
+  const t = useTranslate();
+  const { app } = useUiContext();
+  if (open.matches.length === 0) {
+    return null;
+  }
+  const keys = matchKeys(open.matches);
+  return (
+    <Section title="subd.matches" icon="subdMatch">
+      {open.matches.map((match, index) => (
+        <div
+          key={keys[index]}
+          className="pm-selitem"
+          data-match={index}
+          onPointerEnter={() => {
+            app.actions.setSubdHover(chainOf(match));
+            app.actions.setHover(match.target[0] ?? null);
+          }}
+          onPointerLeave={() => {
+            app.actions.setSubdHover([]);
+            app.actions.setHover(null);
+          }}
+        >
+          <span>
+            {t('subd.matches.chain', { chain: match.chain.join(', ') })}
+            {' · '}
+            {t(`subd.matches.${match.continuity}`)}
+          </span>
+          <ObjectList label="subd.matches.target" names={match.target} empty="subd.matches.target" />
+          <button
+            type="button"
+            className="pm-x"
+            title={t('subd.matches.remove')}
+            aria-label={t('subd.matches.remove')}
+            onClick={() => {
+              app.actions.setSubdHover([]);
+              app.actions.setHover(null);
+              void app.actions.removeSubdMatch(index);
+            }}
+          >
+            {t('pm.removeSymbol')}
+          </button>
+        </div>
+      ))}
+    </Section>
+  );
+}
+
 /** The reason of the last refusal or of the failed conversion; the pointer over it highlights its elements. */
 function Failure({ error }: { readonly error: Revived<SubdErrorView> }) {
   const locale = useUi((state) => state.locale);
@@ -170,6 +248,7 @@ export function SubdColumn({ confirmation }: ModePageProps) {
         <ToolSection open={{ ...open, tool: open.tool }} />
       )}
       <SelectionSection open={open} />
+      <MatchesSection open={open} />
       <Section title="subd.display" icon="subdDisplayBoth">
         <ChoiceField
           label="subd.display"

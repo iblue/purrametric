@@ -3,6 +3,7 @@
 // wire from the selected elements and the values of its parameters; whether they fit the cage is the kernel's decision.
 import type {
   Revived,
+  SubdOp,
   SubdBridgeSide,
   SubdCagePoint,
   SubdEdgeDirection,
@@ -17,7 +18,18 @@ import type {
   SubdWeldTarget,
 } from '@purrametric/protocol';
 
-import { type Point, type SelectedElements, type SubdTool, elementsOf, flagOf, numberOf, textOf } from './tool';
+import {
+  type BuildContext,
+  defaultValues,
+  elementsOf,
+  flagOf,
+  meetsNeed,
+  numberOf,
+  type Point,
+  type SelectedElements,
+  type SubdTool,
+  textOf,
+} from './tool';
 import {
   choiceParameter,
   chosenPlane,
@@ -113,6 +125,18 @@ export const EXTRUDE_TOOL: SubdTool = {
       : [{ type: 'extrudeEdges', edges: selected.edge, direction: along, distance }];
   },
 };
+
+/**
+ * The extrusion by no distance that an Alt drag of the manipulator begins with: the selected faces, or boundary edges,
+ * are extruded in place, so that the copies of their boundary exist for the motion that follows. None if nothing selected
+ * can be extruded.
+ */
+export function extrudeInPlace(selected: SelectedElements, context: BuildContext): readonly Revived<SubdOp>[] | null {
+  if (!meetsNeed(EXTRUDE_TOOL.needs, selected)) {
+    return null;
+  }
+  return EXTRUDE_TOOL.build(selected, { ...defaultValues(EXTRUDE_TOOL), distance: 0 }, context);
+}
 
 /** The tool Inset: a ring of faces inside the selected faces. */
 export const INSET_TOOL: SubdTool = {

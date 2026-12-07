@@ -1,10 +1,10 @@
 // The manipulator in the 3D view: it draws its handles at the pivot of the selection, finds the handle under the pointer,
 // and turns a drag of a handle into the amount of the Transform tool. Every frame of a drag changes the values of the
 // tool, whose preview the kernel is asked for from the state before the drag; the release applies the tool as one step.
-// With Alt a drag on a handle extrudes the selected faces or boundary edges first. The amount is computed on the screen;
-// the kernel moves the vertices.
-import type { Revived, SubdOp } from '@purrametric/protocol';
-import { type App, type SubdState, type SubdValue } from '@purrametric/store';
+// With Alt a drag on a handle extrudes the selected faces or boundary edges first, in the same step: the values of the tool
+// then say `extrude`, and the preview and the release send the extrusion and the motion as one batch. The amount is
+// computed on the screen in the axes of the space the manipulator stands in; the kernel moves the vertices.
+import { type App, type SubdValue } from '@purrametric/store';
 import {
   emphasisCssColor,
   fillArrowHead,
@@ -35,10 +35,11 @@ import {
   WORLD_FRAME_AXES,
   BOX_HALF_PX,
 } from './manipulator';
-import { EXTRUDE_TOOL } from './tools-topology';
-import { TRANSFORM_TOOL } from './tools-shape';
+import { followSelectionFrame } from './selection-frame';
+import { extrudeInPlace } from './tools-topology';
+import { SPACES, TRANSFORM_TOOL } from './tools-shape';
 import { applyTool, buildContextOf, centreOf } from './tool-run';
-import { defaultValues, meetsNeed, selectedElements } from './tool';
+import { defaultValues, selectedElements } from './tool';
 
 /** The colours of the three axes: red, green and blue, as in the manipulators of other modellers. */
 export const AXIS_COLORS: readonly [string, string, string] = ['#e5484d', '#30a46c', '#3b82f6'];
@@ -67,11 +68,34 @@ export const NEUTRAL_AMOUNT: Readonly<Record<string, SubdValue>> = {
   scaleX: 1,
   scaleY: 1,
   scaleZ: 1,
+  extrude: false,
+  pivotSet: 0,
 };
+
+/** The spaces of the manipulator, as the tool Transform names them. */
+export type ManipulatorSpace = (typeof SPACES)[number];
+
+/** The space a text names; the world if it names none. */
+function spaceNamed(text: SubdValue | undefined): ManipulatorSpace {
+  return SPACES.find((space) => space === text) ?? 'world';
+}
+
+/**
+ * Whether the axes of a space differ per vertex or per selection, so that only the kernel knows them: the frame of the
+ * surface at the selection (the space Selection, and the space Normal, whose axes are those of the frame of the selection
+ * where the manipulator stands and of every vertex where the motion is made).
+ */
+function standsInSelectionFrame(space: ManipulatorSpace): boolean {
+  return space === 'selection' || space === 'normal';
+}
 
 /** A drag of a handle in progress. */
 interface Drag {
   readonly handle: Handle;
+  /** The space of the motion, which stays while the drag lasts. */
+  readonly space: ManipulatorSpace;
+  /** Whether the selection is extruded in place first, in the same step (an Alt drag). */
+  readonly extrude: boolean;
   /** The frame of the space at the start: it stays while the drag lasts, also if the camera moves. */
   readonly frame: ManipulatorFrame;
   /** Where the pointer grabbed the handle. */
@@ -191,16 +215,6 @@ function framed(
   };
 }
 
-/** The extrusion with no distance that an Alt drag begins with, for the selection; none if nothing can be extruded. */
-function extrusionOps(app: App, open: SubdState): readonly Revived<SubdOp>[] | null {
-  const selected = selectedElements(open.selection.values());
-  if (!meetsNeed(EXTRUDE_TOOL.needs, selected)) {
-    return null;
-  }
-  const values = { ...defaultValues(EXTRUDE_TOOL), distance: 0 };
-  return EXTRUDE_TOOL.build(selected, values, buildContextOf(app.store.getState(), open));
-}
-
 /**
  * Creates the manipulator of the open cage on a viewer.
  *
@@ -210,14 +224,24 @@ function extrusionOps(app: App, open: SubdState): readonly Revived<SubdOp>[] | n
 export function createManipulator(app: App, viewer: Viewer): Manipulator {
   let drag: Drag | null = null;
   let hovered: Handle | null = null;
-  /** Whether the button is held, also while an Alt press waits for its extrusion. */
-  let pressed = false;
-  let last: PointerInput | null = null;
+  /** The space the manipulator stands in: the one of the tool Transform while it is chosen, else the last one it had. */
+  let space: ManipulatorSpace = 'world';
 
-  const open = (): SubdState | null => app.store.getState().subd;
+  const open = () => app.store.getState().subd;
   const project = (point: Vec) => viewer.project(point);
 
-  /** The frame of the space the manipulator shows now: at the pivot, in the axes of the tool's space. */
+  const unfollowSpace = app.store.subscribe((state) => {
+    if (state.subd?.tool?.id === TRANSFORM) {
+      space = spaceNamed(state.subd.tool.values['space']);
+    }
+  });
+  const selectionFrame = followSelectionFrame(
+    app,
+    () => standsInSelectionFrame(space),
+    () => viewer.requestRender(),
+  );
+
+  /** The frame of the space the manipulator shows now: at the pivot, in the axes of the space. */
   const frameNow = (): ManipulatorFrame | null => {
     if (drag !== null) {
       return drag.frame;
@@ -226,12 +250,16 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
     if (cage === null || (cage.tool !== null && cage.tool.id !== TRANSFORM)) {
       return null;
     }
+    if (standsInSelectionFrame(space)) {
+      // Where the frame of the selection is the kernel's: there is none to show before it has answered.
+      const frame = selectionFrame.current(cage.selection);
+      return frame === null ? null : { origin: frame.origin, axes: [frame.x, frame.y, frame.z] };
+    }
     const origin = centreOf(cage.held.cage, cage.selection);
     if (origin === null) {
       return null;
     }
-    const view = cage.tool?.values['space'] === 'view';
-    return { origin, axes: view ? viewAxes(viewer.camera().orientation) : WORLD_FRAME_AXES };
+    return { origin, axes: space === 'view' ? viewAxes(viewer.camera().orientation) : WORLD_FRAME_AXES };
   };
 
   const shownFor = (frame: ManipulatorFrame, pixel: number) =>
@@ -257,7 +285,11 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
     }
   };
 
-  /** The values a drag with the pointer at `at` stands for. */
+  /**
+   * The values a drag with the pointer at `at` stands for. The motion is given in the axes of the space of the drag: of
+   * the frame shown, or, in the space Normal, in coordinates of the frame (the axes of the world as the coordinates),
+   * which the kernel reads in the frame of each vertex.
+   */
   const amountOf = (current: Drag, at: ScreenPoint): Readonly<Record<string, SubdValue>> | null => {
     const { handle, frame } = current;
     const centre = project(frame.origin);
@@ -265,7 +297,8 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
       return null;
     }
     const perMillimetre = (axis: AxisIndex) => screenPerMillimetre(project, frame, axis);
-    const [x, y, z] = frame.axes;
+    const axes = current.space === 'normal' ? WORLD_FRAME_AXES : frame.axes;
+    const [x, y, z] = axes;
     switch (handle.kind) {
       case 'move': {
         const along = perMillimetre(handle.axis);
@@ -273,7 +306,7 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
           return null;
         }
         const mm = moveAlong(along, current.grab, at);
-        const direction = frame.axes[handle.axis];
+        const direction = axes[handle.axis];
         return { ...NEUTRAL_AMOUNT, moveX: direction[0] * mm, moveY: direction[1] * mm, moveZ: direction[2] * mm };
       }
       case 'plane': {
@@ -283,7 +316,7 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
         if (moved === null) {
           return null;
         }
-        const [u, v] = [frame.axes[a], frame.axes[b]];
+        const [u, v] = [axes[a], axes[b]];
         return {
           ...NEUTRAL_AMOUNT,
           moveX: u[0] * moved[0] + v[0] * moved[1],
@@ -292,8 +325,10 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
         };
       }
       case 'turn': {
-        const axis = frame.axes[handle.axis];
-        current.turn += turnAbout(centre, current.last, at, towardViewer(axis, viewer.viewDirection()));
+        // The sense of the turn on the screen follows the axis as it is drawn.
+        const shown = frame.axes[handle.axis];
+        const axis = axes[handle.axis];
+        current.turn += turnAbout(centre, current.last, at, towardViewer(shown, viewer.viewDirection()));
         return { ...NEUTRAL_AMOUNT, about: 'drag', turn: current.turn, axisX: axis[0], axisY: axis[1], axisZ: axis[2] };
       }
       case 'scale': {
@@ -313,16 +348,34 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
     }
   };
 
-  const begin = (handle: Handle, at: ScreenPoint, frame: ManipulatorFrame) => {
-    drag = { handle, frame, grab: at, last: at, turn: 0 };
+  /** Whether the selected faces or boundary edges can be extruded: what Alt on a handle asks for. */
+  const canExtrude = (): boolean => {
     const cage = open();
-    const space = cage?.tool?.values['space'];
-    setAmount({ ...NEUTRAL_AMOUNT, space: space === 'view' ? 'view' : 'world' });
+    return (
+      cage !== null &&
+      extrudeInPlace(selectedElements(cage.selection.values()), buildContextOf(app.store.getState(), cage)) !== null
+    );
+  };
+
+  /** What a drag adds to every amount: its space, whether it extrudes first, and the pivot where the manipulator stood. */
+  const settingsOf = (current: Drag): Readonly<Record<string, SubdValue>> => {
+    const [pivotX, pivotY, pivotZ] = current.frame.origin;
+    return { space: current.space, extrude: current.extrude, pivotX, pivotY, pivotZ, pivotSet: 1 };
+  };
+
+  /**
+   * Begins the drag of a handle: the tool Transform gets the space, the pivot where the manipulator stands, and, with
+   * `extrude`, the extrusion to make first. The preview and the release then send the extrusion and the motion as one
+   * batch, which is one step of the history.
+   */
+  const begin = (handle: Handle, at: ScreenPoint, frame: ManipulatorFrame, extrude: boolean) => {
+    const started: Drag = { handle, space, extrude, frame, grab: at, last: at, turn: 0 };
+    drag = started;
+    setAmount({ ...NEUTRAL_AMOUNT, ...settingsOf(started) });
   };
 
   const end = () => {
     drag = null;
-    pressed = false;
   };
 
   return {
@@ -332,32 +385,16 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
       if (frame === null || handle === null) {
         return false;
       }
-      pressed = true;
-      last = input;
-      const cage = open();
-      const ops = input.behind && cage !== null ? extrusionOps(app, cage) : null;
-      if (ops === null) {
-        begin(handle, input.screen, frame);
-        return true;
-      }
-      // With Alt the faces or edges are extruded first, in a step of their own; the handle then drags what was made.
-      void app.actions.editSubd(ops).then((result) => {
-        const now = open();
-        const moved = now === null ? null : frameNow();
-        if (result.kind === 'ok' && pressed && last !== null && moved !== null) {
-          begin(handle, last.screen, moved);
-        }
-      });
+      begin(handle, input.screen, frame, input.behind && canExtrude());
       return true;
     },
 
     pointerMove(input) {
-      last = input;
       if (drag !== null) {
         const values = amountOf(drag, input.screen);
         drag.last = input.screen;
         if (values !== null) {
-          setAmount(values);
+          setAmount({ ...values, ...settingsOf(drag) });
         }
         return true;
       }
@@ -418,6 +455,8 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
 
     dispose() {
       stopPixel();
+      unfollowSpace();
+      selectionFrame.dispose();
     },
   };
 }

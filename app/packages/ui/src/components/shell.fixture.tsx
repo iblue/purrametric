@@ -402,6 +402,7 @@ export function answer(request: Request): ScriptedAnswer {
     case 'previewSubd':
     case 'endSubdPreview':
     case 'selectSubd':
+    case 'subdFrame':
     case 'removeSubdMatch':
     case 'undoSubd':
     case 'redoSubd':

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { renderShell, ViewerDouble } from '../../components/shell.fixture';
 import { translate, type MessageKey, type MessageParams } from '../../i18n/i18n';
-import { CageKernel, face } from './subd.fixture';
+import { CageKernel, face, vertex } from './subd.fixture';
 
 afterEach(cleanup);
 
@@ -37,7 +37,10 @@ async function command(container: HTMLElement, id: string): Promise<HTMLElement>
 }
 
 /** The requests of a kind the kernel double got. */
-function sent(transport: ScriptedTransport, type: 'editSubd' | 'previewSubd' | 'finishSubd' | 'cancelSubd') {
+function sent(
+  transport: ScriptedTransport,
+  type: 'editSubd' | 'previewSubd' | 'finishSubd' | 'cancelSubd' | 'removeSubdMatch',
+) {
   return transport.requestsOf(type);
 }
 
@@ -146,5 +149,112 @@ describe('the commands that end the mode', () => {
     await waitFor(() => expect(context.app.store.getState().mode.kind).toBe('model'));
     expect(sent(context.transport, 'finishSubd')).toHaveLength(1);
     expect(context.app.store.getState().subd).toBeNull();
+  });
+});
+
+describe('the tools that take objects of the model', () => {
+  it('start outside the mode by inserting the feature, and show a box per field that takes picks', async () => {
+    const context = frame();
+    fireEvent.click(await screen.findByRole('tab', { name: t('tab.subd') }));
+    fireEvent.click(await command(context.container, 'subd.revolve'));
+    await waitFor(() => expect(context.app.store.getState().mode.kind).toBe('subd'));
+    expect(context.app.store.getState().subd?.tool?.id).toBe('revolve');
+    const box = await screen.findByRole('listbox', { name: t('subd.param.curves') });
+    expect(box.textContent).toContain(t('subd.hint.pickCurves'));
+    // The first field is active: the 3D view picks the curves of the model.
+    expect(box.className).toContain('active');
+  });
+
+  it('show the sections of a loft, each with a box, and add and remove sections', async () => {
+    const context = frame();
+    fireEvent.click(await screen.findByRole('tab', { name: t('tab.subd') }));
+    fireEvent.click(await command(context.container, 'subd.loft'));
+    await waitFor(() => expect(context.app.store.getState().subd?.tool?.id).toBe('loft'));
+    expect(await screen.findAllByRole('listbox', { name: t('subd.param.sections') })).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: t('subd.addSection') }));
+    expect(await screen.findAllByRole('listbox', { name: t('subd.param.sections') })).toHaveLength(3);
+    fireEvent.click(screen.getAllByRole('button', { name: t('subd.removeSection') })[0] ?? document.body);
+    await waitFor(() => expect(screen.getAllByRole('listbox', { name: t('subd.param.sections') })).toHaveLength(2));
+    // The least number of sections stays: there is no button to remove one.
+    expect(screen.queryAllByRole('button', { name: t('subd.removeSection') })).toHaveLength(0);
+  });
+
+  it('show the objects picked and take one out by its button', async () => {
+    const context = frame();
+    fireEvent.click(await screen.findByRole('tab', { name: t('tab.subd') }));
+    fireEvent.click(await command(context.container, 'subd.pipe'));
+    await waitFor(() => expect(context.app.store.getState().subd?.tool?.id).toBe('pipe'));
+    act(() => context.app.actions.setSubdValues({ path: [4, 5] }));
+    const box = await screen.findByRole('listbox', { name: t('subd.param.path') });
+    expect(box.querySelectorAll('.pm-selitem')).toHaveLength(2);
+    fireEvent.click(box.querySelectorAll('.pm-x')[0] ?? box);
+    await waitFor(() => expect(context.app.store.getState().subd?.tool?.values['path']).toEqual([5]));
+  });
+
+  it('show the point picked on the rail of a sweep', async () => {
+    const context = frame();
+    fireEvent.click(await screen.findByRole('tab', { name: t('tab.subd') }));
+    fireEvent.click(await command(context.container, 'subd.sweep'));
+    await waitFor(() => expect(context.app.store.getState().subd?.tool?.id).toBe('sweep'));
+    const box = await screen.findByRole('listbox', { name: t('subd.param.railMark') });
+    expect(box.textContent).toContain(t('subd.hint.pickRailMark'));
+    act(() => context.app.actions.setSubdValues({ markX: 1, markY: 2.5, markZ: 3, markSet: 1 }));
+    await waitFor(() => expect(box.textContent).toContain('1, 2.5, 3'));
+  });
+});
+
+describe('the deviation of a match', () => {
+  it('shows the largest distance the last preview or edit measured, and nothing when none was', async () => {
+    const context = await opened();
+    act(() => context.app.actions.setSubdSelection([face(1)]));
+    fireEvent.click(await command(context.container, 'subd.extrude'));
+    await waitFor(() => expect(sent(context.transport, 'previewSubd').length).toBeGreaterThan(0));
+    expect(screen.queryByText(t('subd.deviation'))).toBeNull();
+    context.kernel.deviation = 0.0006;
+    fireEvent.change(await screen.findByLabelText(t('subd.param.distance')), { target: { value: '3' } });
+    fireEvent.blur(screen.getByLabelText(t('subd.param.distance')));
+    expect(await screen.findByText(t('subd.deviation'))).toBeTruthy();
+    expect(screen.getByText(`0.0006 ${t('unit.mm')}`)).toBeTruthy();
+    expect(context.app.store.getState().subd?.deviation).toBe(0.0006);
+  });
+});
+
+describe('the matches the feature keeps', () => {
+  /** A match of the chain 3, 4, 5 on the curves 40 and 41, as the kernel lists it. */
+  const MATCH = { chain: [3, 4, 5], target: [40, 41], continuity: 'g1' } as const;
+
+  it('are listed with their chain and continuity, and are not shown while there are none', async () => {
+    const context = await opened();
+    expect(screen.queryByText(t('subd.matches'))).toBeNull();
+    context.kernel.matches = [MATCH];
+    await act(async () => {
+      await context.app.actions.editSubd([]);
+    });
+    expect(await screen.findByText(t('subd.matches'))).toBeTruthy();
+    expect(screen.getByText(/Vertices 3, 4, 5/)).toBeTruthy();
+    expect(screen.getByText(/G1/)).toBeTruthy();
+    expect(context.app.store.getState().subd?.matches).toEqual([MATCH]);
+  });
+
+  it('highlight their chain and their target under the pointer, and are removed by their button', async () => {
+    const context = await opened();
+    context.kernel.matches = [MATCH];
+    await act(async () => {
+      await context.app.actions.editSubd([]);
+    });
+    const entry = (await screen.findByText(/Vertices 3, 4, 5/)).closest('.pm-selitem');
+    expect(entry).not.toBeNull();
+    fireEvent.pointerEnter(entry ?? document.body);
+    expect(context.app.store.getState().subd?.hovered).toEqual([vertex(3), vertex(4), vertex(5)]);
+    expect(context.app.store.getState().hover).toBe(40);
+    fireEvent.pointerLeave(entry ?? document.body);
+    expect(context.app.store.getState().subd?.hovered).toEqual([]);
+    expect(context.app.store.getState().hover).toBeNull();
+    fireEvent.pointerEnter(entry ?? document.body);
+    fireEvent.click(screen.getByRole('button', { name: t('subd.matches.remove') }));
+    await waitFor(() => expect(sent(context.transport, 'removeSubdMatch')).toHaveLength(1));
+    expect(sent(context.transport, 'removeSubdMatch')[0]).toMatchObject({ index: 0 });
+    await waitFor(() => expect(context.app.store.getState().subd?.matches).toEqual([]));
+    expect(screen.queryByText(t('subd.matches'))).toBeNull();
   });
 });

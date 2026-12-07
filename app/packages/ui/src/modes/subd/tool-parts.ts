@@ -1,6 +1,7 @@
 // The parts the tools are made of: constructors of the specs of parameters, the choice of a plane with its offset and what
 // a plane parameter makes of them, and the lists of elements the operations take. Each is shared by several tools.
-import type { BasePlane } from '@purrametric/protocol';
+import type { BasePlane, NameId } from '@purrametric/protocol';
+import type { ModelPickKind } from '@purrametric/viewer/api';
 
 import type { ValueRange } from '../../features/expression';
 import type { MessageKey } from '../../i18n/i18n';
@@ -10,6 +11,7 @@ import {
   type BuildContext,
   type ChoiceOptionSpec,
   numberOf,
+  type ObjectsTaken,
   type Point,
   type ParameterSpec,
   textOf,
@@ -175,4 +177,79 @@ export function chosenPlane(values: Values, context: BuildContext, plane = 'plan
     throw new Error(`${name} is no base plane`);
   }
   return planeFrame(context.basePlanes, name, numberOf(values, offset));
+}
+
+/**
+ * What a pick of a curve can be: a curve of a sketch, a piece of one, an Edge, a piece of one. A piece is the part of a
+ * curve between two neighbouring points of the sketches on it; where a curve has no such point inside its range it is its
+ * own only piece and is picked as the curve.
+ */
+export const CURVE_PICKS: readonly ModelPickKind[] = ['sketchCurve', 'sketchPiece', 'edge', 'edgePiece'];
+
+/** What a pick of a Face can be. */
+export const FACE_PICKS: readonly ModelPickKind[] = ['face'];
+
+/** The field of objects of the model picked in the 3D view, in the order picked. */
+export function objectsParameter(
+  id: string,
+  label: MessageKey,
+  hint: MessageKey,
+  picks: readonly ModelPickKind[],
+  takes: ObjectsTaken = 'object',
+  options: Options = {},
+): ParameterSpec {
+  return { kind: 'objects', id, label, hint, picks, takes, ...options };
+}
+
+/** The field of an ordered list of sections of objects, which starts with `min` empty sections. */
+export function sectionsParameter(
+  id: string,
+  label: MessageKey,
+  hint: MessageKey,
+  picks: readonly ModelPickKind[],
+  min: number,
+  options: Options = {},
+): ParameterSpec {
+  return { kind: 'sections', id, label, hint, picks, min, ...options };
+}
+
+/** The ids of the numbers a point of the model is kept in: its three coordinates and whether it was picked. */
+export function pointIds(id: string): {
+  readonly x: string;
+  readonly y: string;
+  readonly z: string;
+  readonly set: string;
+} {
+  return { x: `${id}X`, y: `${id}Y`, z: `${id}Z`, set: `${id}Set` };
+}
+
+/** The field of a point picked on an object of the model, with the hidden numbers it is kept in. */
+export function pointParameters(
+  id: string,
+  label: MessageKey,
+  hint: MessageKey,
+  picks: readonly ModelPickKind[],
+  options: Options = {},
+): readonly ParameterSpec[] {
+  const ids = pointIds(id);
+  return [
+    { kind: 'point', id, label, hint, picks, ...options },
+    { kind: 'hidden', id: ids.x, default: 0 },
+    { kind: 'hidden', id: ids.y, default: 0 },
+    { kind: 'hidden', id: ids.z, default: 0 },
+    { kind: 'hidden', id: ids.set, default: 0 },
+  ];
+}
+
+/** The point a field of a point holds, or none before one was picked. */
+export function pickedPoint(values: Values, id: string): Point | null {
+  const ids = pointIds(id);
+  return numberOf(values, ids.set) === 0
+    ? null
+    : [numberOf(values, ids.x), numberOf(values, ids.y), numberOf(values, ids.z)];
+}
+
+/** The names of the objects of the lists, each once, in the order they appear. */
+export function distinctNames(lists: readonly (readonly NameId[])[]): readonly NameId[] {
+  return [...new Set(lists.flat())];
 }

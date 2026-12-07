@@ -35,7 +35,7 @@ function toolCommand(tool: (typeof SUBD_TOOLS)[number]): Command {
     ...(shortcut === undefined ? {} : { shortcut }),
     enabled: ({ state }) => toolEnabled(state, tool),
     active: (context) => openCage(context)?.tool?.id === tool.id,
-    run: ({ app }) => void startTool(app, tool),
+    run: ({ app, ui }) => void startTool(app, ui, tool),
   });
 }
 
@@ -169,7 +169,7 @@ const TOOL_STATE_COMMANDS: readonly Command[] = [
     icon: 'cancel',
     ...texts('endTool'),
     enabled: (context) => openCage(context)?.tool != null,
-    run: ({ app }) => void endTool(app),
+    run: ({ app, ui }) => void endTool(app, ui),
   }),
 ];
 

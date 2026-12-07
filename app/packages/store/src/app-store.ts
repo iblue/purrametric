@@ -23,6 +23,7 @@ import {
   type DimensionPick,
   type FeatureEdit,
   type FeatureView,
+  type FrameView,
   composeView,
   EMPTY_VIEWS,
   type MeshQualityView,
@@ -262,6 +263,8 @@ export type SubdOpResult =
       readonly created: readonly Revived<SubdElement>[];
       /** The elements the last operation left selected. */
       readonly selection: readonly Revived<SubdElement>[];
+      /** The largest distance the operations measured between the surface and the geometry they put it on, if any did. */
+      readonly deviation: number | null;
     }
   | { readonly kind: 'refused'; readonly error: Revived<RequestError> }
   | { readonly kind: 'superseded' }
@@ -498,6 +501,13 @@ export interface AppActions {
   endSubdPreview(): Promise<SubdOpResult>;
   /** The elements a selection query finds in the cage as shown; none if the kernel refused or did not answer. */
   selectSubd(query: Revived<SubdSelectQuery>): Promise<readonly Revived<SubdElement>[] | null>;
+  /**
+   * The frame of the surface at a selection of the open cage as shown: where the manipulator of the spaces Selection and
+   * Normal stands and which way its axes point (see `RequestBody.subdFrame`); none if the kernel refused it.
+   */
+  subdFrame(elements: readonly Revived<SubdElement>[]): Promise<Revived<FrameView> | null>;
+  /** Removes the match at a position of `SubdState.matches` as one step of the history of the cage. */
+  removeSubdMatch(index: number): Promise<SubdOpResult>;
   undoSubd(): Promise<void>;
   redoSubd(): Promise<void>;
   /**
@@ -1045,6 +1055,8 @@ export function createApp(dependencies: AppDependencies): App {
         previewing: view.previewing,
         findings: view.findings,
         error: view.error,
+        matches: view.matches,
+        deviation: body.deviation,
         refusal: null,
         checked: view.previewing ? open.checked : null,
         hovered: open.hovered.filter((element) => holdsElement(held.cage, element)),
@@ -1078,7 +1090,12 @@ export function createApp(dependencies: AppDependencies): App {
       return { kind: 'failed' };
     }
     applySubdReply(outcome.body, adoptSelection);
-    return { kind: 'ok', created: outcome.body.created, selection: outcome.body.selection };
+    return {
+      kind: 'ok',
+      created: outcome.body.created,
+      selection: outcome.body.selection,
+      deviation: outcome.body.deviation,
+    };
   };
 
   const openSubd = async (feature: NameId): Promise<boolean> => {
@@ -1103,6 +1120,8 @@ export function createApp(dependencies: AppDependencies): App {
         previewing: view.previewing,
         findings: view.findings,
         error: view.error,
+        matches: view.matches,
+        deviation: null,
         refusal: null,
         checked: null,
         hovered: [],
@@ -1598,6 +1617,15 @@ export function createApp(dependencies: AppDependencies): App {
 
     endSubdPreview() {
       return subdRequest({ type: 'endSubdPreview' }, { replace: SUBD_PREVIEW_TAG });
+    },
+
+    async subdFrame(elements) {
+      const outcome = await send({ type: 'subdFrame', elements: [...elements] }, {}, false);
+      return outcome.kind === 'ok' && outcome.body.type === 'subdFrame' ? outcome.body.frame : null;
+    },
+
+    removeSubdMatch(index) {
+      return subdRequest({ type: 'removeSubdMatch', index, quality: shown });
     },
 
     async selectSubd(query) {

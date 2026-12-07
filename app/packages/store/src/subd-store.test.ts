@@ -3,6 +3,7 @@
 import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/kernel-client/testing';
 import {
   type FeatureView,
+  type FrameView,
   type NameNode,
   type PartView,
   PROTOCOL_VERSION,
@@ -25,6 +26,9 @@ const FEATURE = 10;
 
 const face = (number: number): Revived<SubdElement> => ({ kind: 'face', number, image: 0 });
 const vertex = (number: number): Revived<SubdElement> => ({ kind: 'vertex', number, image: 0 });
+
+/** The frame the kernel double reports for any selection. */
+const FRAME: FrameView = { origin: [1, 2, 3], x: [0, 1, 0], y: [-1, 0, 0], z: [0, 0, 1] };
 
 const PART_FEATURE = (faces: 'merged' | 'perCageFace'): FeatureView => ({
   name: FEATURE,
@@ -53,6 +57,10 @@ class CageKernel {
   leaves: Revived<SubdElement>[] = [];
   /** Why the next operation is refused, or none. */
   refuse: { readonly code: string; readonly elements: Revived<SubdElement>[] } | null = null;
+  /** The matches the feature keeps, which every view lists. */
+  matches: Revived<SubdView>['matches'] = [];
+  /** The deviation the next answer to an edit or a preview reports. */
+  deviation: number | null = null;
 
   part(): PartView {
     return {
@@ -72,6 +80,7 @@ class CageKernel {
       canUndo: this.undoable > 0,
       canRedo: this.redoable > 0,
       error: this.conversionError,
+      matches: this.matches,
       ...extra,
     };
   }
@@ -84,7 +93,7 @@ class CageKernel {
 
   /** The reply of a request on the cage with the view; the first view resets, the others are differences. */
   reply(view: Revived<SubdView>, selection: Revived<SubdElement>[] = []): ScriptedAnswer {
-    const body = { type: 'subd' as const, subd: view, created: [], selection, deviation: null, views: [] };
+    const body = { type: 'subd' as const, subd: view, created: [], selection, deviation: this.deviation, views: [] };
     const { body: encoded, buffers } = encodedReply(body);
     return { kind: 'ok', body: encoded, buffers };
   }
@@ -151,6 +160,14 @@ class CageKernel {
     }
     if (body.type === 'selectSubd') {
       return { kind: 'ok', body: { type: 'subdSelection', elements: [face(1), face(2)] } };
+    }
+    if (body.type === 'subdFrame') {
+      return { kind: 'ok', body: { type: 'subdFrame', frame: FRAME } };
+    }
+    if (body.type === 'removeSubdMatch') {
+      this.matches = this.matches.filter((_, at) => at !== body.index);
+      this.undoable += 1;
+      return this.reply(this.difference());
     }
     return { kind: 'failed', error: { type: 'unsupported', code: body.type } };
   };
@@ -263,9 +280,10 @@ describe('edits', () => {
 /** A Transform of the vertex 1 by a translation up. */
 const moved = (z: number): Revived<SubdOp> => ({
   type: 'transform',
-  elements: [vertex(1)],
+  elements: { type: 'elements', elements: [vertex(1)] },
   motion: { type: 'translation', offset: [0, 0, z] },
   soft: null,
+  space: 'world',
 });
 
 describe('previews', () => {
@@ -337,6 +355,48 @@ describe('queries', () => {
     const found = await app.actions.selectSubd({ type: 'all', kinds: { vertices: false, edges: false, faces: true } });
     expect(found).toEqual([face(1), face(2)]);
     expect(app.store.getState().subd?.selection.size).toBe(0);
+  });
+});
+
+describe('the frame of a selection', () => {
+  it('is asked of the kernel for the elements, and changes nothing of the cage', async () => {
+    const { app, transport } = await OPEN();
+    const before = app.store.getState().subd;
+    const frame = await app.actions.subdFrame([face(1), vertex(3)]);
+    expect(frame).toEqual(FRAME);
+    expect(transport.requestsOf('subdFrame')).toEqual([
+      expect.objectContaining({ type: 'subdFrame', elements: [face(1), vertex(3)] }),
+    ]);
+    expect(app.store.getState().subd).toBe(before);
+  });
+});
+
+describe('matches and the deviation', () => {
+  const MATCH = { chain: [1, 2, 5], target: [40], continuity: 'g0' } as const;
+
+  it('are held as the last view lists them, and the deviation as the last edit or preview measured it', async () => {
+    const { app, kernel } = await OPEN();
+    expect(app.store.getState().subd).toMatchObject({ matches: [], deviation: null });
+    kernel.matches = [MATCH];
+    kernel.deviation = 0.25;
+    const result = await app.actions.previewSubd([moved(1)]);
+    expect(result).toMatchObject({ kind: 'ok', deviation: 0.25 });
+    expect(app.store.getState().subd).toMatchObject({ matches: [MATCH], deviation: 0.25 });
+    kernel.deviation = null;
+    await app.actions.editSubd([moved(1)]);
+    expect(app.store.getState().subd).toMatchObject({ matches: [MATCH], deviation: null });
+  });
+
+  it('are removed by their position, as a step of the history, and the view without them is held', async () => {
+    const { app, kernel, transport } = await OPEN();
+    kernel.matches = [MATCH, { ...MATCH, chain: [3, 4] }];
+    await app.actions.editSubd([moved(1)]);
+    expect(app.store.getState().subd?.matches).toHaveLength(2);
+    const result = await app.actions.removeSubdMatch(0);
+    expect(result.kind).toBe('ok');
+    expect(transport.requestsOf('removeSubdMatch')[0]).toMatchObject({ index: 0 });
+    expect(app.store.getState().subd?.matches).toEqual([{ ...MATCH, chain: [3, 4] }]);
+    expect(app.store.getState().subd?.canUndo).toBe(true);
   });
 });
 

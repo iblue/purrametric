@@ -9,6 +9,7 @@ import { staysClick } from '@purrametric/viewer/api';
 
 import {
   type ControllerDependencies,
+  hitName,
   type KeyInput,
   type ModeController,
   type PointerInput,
@@ -17,6 +18,7 @@ import {
 import { CageFeed, PICK_KINDS } from './cage-feed';
 import { createManipulator } from './manipulator-controller';
 import { selectBy } from './queries';
+import { leaveFields, pickableByTool, pickIntoTool } from './tool-fields';
 import { endTool, followPreview } from './tool-run';
 
 /** The colour of the rectangle of a box selection: the selection's own. */
@@ -63,7 +65,7 @@ interface Press {
  * The mode is `subd` and the store holds the open cage.
  */
 export function subdController(dependencies: ControllerDependencies): ModeController {
-  const { app, viewer } = dependencies;
+  const { app, ui, viewer } = dependencies;
   const feed = new CageFeed(viewer);
   const manipulator = createManipulator(app, viewer);
   const stopPreview = followPreview(app);
@@ -105,6 +107,12 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
     ];
   };
 
+  /**
+   * The object of the model under a position that the active field of the chosen tool takes, or none: the 3D view picks
+   * only the kinds of that field, so what it finds is one.
+   */
+  const pickedByField = (at: ScreenPoint) => (pickableByTool(app, ui).length === 0 ? null : viewer.pick(at));
+
   const hover = (elements: readonly Revived<SubdElement>[]) => {
     const now = app.store.getState().subd?.hovered ?? [];
     if (elements.length !== now.length || elements.some((element, i) => element !== now[i])) {
@@ -113,11 +121,15 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
   };
 
   return {
-    // Nothing of the model is picked by the viewer's own rays: the cage has its own picking.
-    pickable: (): readonly PickKind[] => [],
+    // The cage has its own picking; of the model only what the active field of the chosen tool takes is picked.
+    pickable: (): readonly PickKind[] => pickableByTool(app, ui),
 
     pointerDown(input: PointerInput) {
       if (input.button !== PRIMARY_BUTTON || manipulator.pointerDown(input)) {
+        return;
+      }
+      const hit = pickedByField(input.screen);
+      if (hit !== null && pickIntoTool(app, ui, hit)) {
         return;
       }
       press = { at: input.screen, toggle: input.toggle, rectangle: null };
@@ -134,6 +146,16 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
           viewer.requestRender();
         }
         return;
+      }
+      const object = pickedByField(input.screen);
+      if (object !== null) {
+        // What the field would take is emphasized; the cage under it is not.
+        app.actions.setHover(hitName(object));
+        hover([]);
+        return;
+      }
+      if (app.store.getState().hover !== null) {
+        app.actions.setHover(null);
       }
       const element = elementAt(input.screen);
       hover(element === null ? [] : [element]);
@@ -198,6 +220,9 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
       press = null;
       manipulator.pointerLeave();
       hover([]);
+      if (app.store.getState().hover !== null) {
+        app.actions.setHover(null);
+      }
       viewer.requestRender();
     },
 
@@ -211,8 +236,13 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
         return true;
       }
       const open = app.store.getState().subd;
+      if (ui.getState().activeField !== null && pickableByTool(app, ui).length > 0) {
+        // The field gives the pointer back to the cage.
+        leaveFields(ui);
+        return true;
+      }
       if (open?.tool != null) {
-        void endTool(app);
+        void endTool(app, ui);
         return true;
       }
       if (open !== null && open.selection.size > 0) {
@@ -241,6 +271,8 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
       unsubscribe();
       stopPreview();
       manipulator.dispose();
+      leaveFields(ui);
+      app.actions.setHover(null);
       viewer.setAltPressTaken(null);
       feed.sync(null);
       viewer.requestRender();

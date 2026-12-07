@@ -9,11 +9,14 @@ import {
   type HeldCage,
   type SubdSelection,
   type SubdState,
-  type SubdToolState,
   vertexKeysOf,
 } from '@purrametric/store';
 
-import { toolById } from './tool-registry';
+import type { StoreApi } from 'zustand/vanilla';
+
+import type { UiState } from '../../ui-store';
+import { firstFieldId, leaveFields } from './tool-fields';
+import { activeTool, toolById } from './tool-registry';
 import {
   type BuildContext,
   defaultValues,
@@ -57,11 +60,6 @@ export function buildContextOf(state: Pick<AppState, 'connection'>, open: SubdSt
   return { basePlanes: basePlanesOf(state.connection), pivot: centreOf(open.held.cage, open.selection) };
 }
 
-/** The tool the open cage has chosen, with its state. */
-export function activeTool(open: SubdState): { readonly tool: SubdTool; readonly state: SubdToolState } | null {
-  return open.tool === null ? null : { tool: toolById(open.tool.id), state: open.tool };
-}
-
 /**
  * The operations the chosen tool builds for the selection and the values now; none without a tool or while what it
  * needs is not selected or its values do not build.
@@ -92,16 +90,20 @@ export function toolEnabled(state: AppState, tool: SubdTool): boolean {
 
 /**
  * Chooses a tool: with its default values and armed; a tool without parameters runs at once on the selection. Outside the
- * mode a tool that creates inserts the feature, opens its cage, and then starts.
+ * mode a tool that creates inserts the feature, opens its cage, and then starts. A tool with fields that take objects of
+ * the model starts with the first of them active.
  *
  * # Preconditions
  * The tool is enabled (see `toolEnabled`).
  */
-export async function startTool(app: App, tool: SubdTool): Promise<void> {
+export async function startTool(app: App, ui: StoreApi<UiState>, tool: SubdTool): Promise<void> {
   if (app.store.getState().subd === null && !(await app.actions.createSubd())) {
     return;
   }
-  app.actions.setSubdTool({ id: tool.id, values: defaultValues(tool), selective: isSelective(tool) });
+  const values = defaultValues(tool);
+  app.actions.setSubdTool({ id: tool.id, values, selective: isSelective(tool) });
+  // A tool that takes objects of the model starts with its first field active: the first click in the view fills it.
+  ui.setState({ activeField: firstFieldId(tool, values) });
   if (runsAtOnce(tool)) {
     await applyTool(app);
     app.actions.setSubdTool(null);
@@ -126,9 +128,10 @@ export async function applyTool(app: App): Promise<void> {
 }
 
 /** Ends the chosen tool and shows the cage as its history has it. */
-export async function endTool(app: App): Promise<void> {
+export async function endTool(app: App, ui: StoreApi<UiState>): Promise<void> {
   const open = app.store.getState().subd;
   app.actions.setSubdTool(null);
+  leaveFields(ui);
   if (open?.previewing === true) {
     await app.actions.endSubdPreview();
   }

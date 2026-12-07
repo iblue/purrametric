@@ -1,6 +1,9 @@
 // The tools of the SubD mode by id, and the groups they stand in on the tab of the command toolbar. The frame of the mode
 // knows no single tool, only this registry.
+import { CURVE_TOOLS } from './tools-curves';
 import { BOX_TOOL, FACE_TOOL, IMPORT_MESH_TOOL, PLANE_TOOL } from './tools-create';
+import { ROUND_TOOLS } from './tools-round';
+import { INTERPOLATE_TOOL, MATCH_TOOL, PULL_TOOL, THICKEN_TOOL } from './tools-surface';
 import {
   BEVEL_TOOL,
   BRIDGE_TOOL,
@@ -44,11 +47,13 @@ import {
   UNCREASE_TOOL,
   UNFREEZE_TOOL,
 } from './tools-tags';
+import type { SubdState, SubdToolState } from '@purrametric/store';
+
 import type { SubdTool } from './tool';
 
 /** The tools in groups, as the tab lists them: create, edit the topology, shape, creases, symmetry. */
 export const TOOL_GROUPS: readonly (readonly SubdTool[])[] = [
-  [BOX_TOOL, PLANE_TOOL, FACE_TOOL, IMPORT_MESH_TOOL],
+  [BOX_TOOL, PLANE_TOOL, ...ROUND_TOOLS, FACE_TOOL, ...CURVE_TOOLS, IMPORT_MESH_TOOL],
   [
     EXTRUDE_TOOL,
     INSET_TOOL,
@@ -70,6 +75,7 @@ export const TOOL_GROUPS: readonly (readonly SubdTool[])[] = [
     SPIN_EDGE_TOOL,
     DUPLICATE_TOOL,
     DETACH_TOOL,
+    THICKEN_TOOL,
     FLIP_TOOL,
   ],
   [
@@ -80,6 +86,9 @@ export const TOOL_GROUPS: readonly (readonly SubdTool[])[] = [
     STRAIGHTEN_TOOL,
     CIRCULARIZE_TOOL,
     SET_POSITION_TOOL,
+    PULL_TOOL,
+    MATCH_TOOL,
+    INTERPOLATE_TOOL,
     MIRROR_TOOL,
   ],
   [CREASE_TOOL, UNCREASE_TOOL, SHARPNESS_TOOL, FREEZE_TOOL, UNFREEZE_TOOL],
@@ -103,4 +112,9 @@ export function toolById(id: string): SubdTool {
     throw new Error(`no SubD tool ${id}`);
   }
   return found;
+}
+
+/** The tool the open cage has chosen, with its state. */
+export function activeTool(open: SubdState): { readonly tool: SubdTool; readonly state: SubdToolState } | null {
+  return open.tool === null ? null : { tool: toolById(open.tool.id), state: open.tool };
 }

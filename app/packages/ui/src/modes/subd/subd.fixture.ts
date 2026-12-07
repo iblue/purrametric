@@ -4,6 +4,7 @@ import { ScriptedTransport, type ScriptedAnswer } from '@purrametric/kernel-clie
 import {
   type BasePlaneView,
   type FeatureView,
+  type FrameView,
   type NameNode,
   type PartView,
   PROTOCOL_VERSION,
@@ -11,6 +12,7 @@ import {
   type Revived,
   type SubdElement,
   type SubdErrorView,
+  type SubdMatchView,
   type SubdView,
 } from '@purrametric/protocol';
 import { cageView, encodedReply, subdView, triangleMesh } from '@purrametric/protocol/testing';
@@ -70,6 +72,12 @@ export class CageKernel {
   exported = 'o cage';
   /** Whether the cage was opened by the last request. */
   open = false;
+  /** The frame the kernel reports for a selection: at the centre of the first face, along the axes of the world. */
+  frame: FrameView = { origin: [50, 50, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+  /** The matches the feature keeps with the cage: every view lists them, as the kernel's does. */
+  matches: Revived<SubdMatchView>[] = [];
+  /** The largest deviation the next answer to an edit or a preview reports, or none. */
+  deviation: number | null = null;
 
   part(): PartView {
     return {
@@ -87,6 +95,7 @@ export class CageKernel {
       ...cageView(POINTS, FACES),
       feature: FEATURE,
       surface: [triangleMesh(7)],
+      matches: this.matches,
       canUndo: this.steps > 0,
       error: this.conversionError,
     };
@@ -94,7 +103,13 @@ export class CageKernel {
 
   /** A view that lists nothing of the cage but the flags of the history. */
   difference(extra: Partial<Revived<SubdView>> = {}): Revived<SubdView> {
-    return subdView({ feature: FEATURE, canUndo: this.steps > 0, error: this.conversionError, ...extra });
+    return subdView({
+      feature: FEATURE,
+      canUndo: this.steps > 0,
+      error: this.conversionError,
+      matches: this.matches,
+      ...extra,
+    });
   }
 
   reply(view: Revived<SubdView>, selection: Revived<SubdElement>[] = []): ScriptedAnswer {
@@ -103,7 +118,7 @@ export class CageKernel {
       subd: view,
       created: [],
       selection,
-      deviation: null,
+      deviation: this.deviation,
       views: [],
     });
     return { kind: 'ok', body, buffers };
@@ -153,6 +168,14 @@ export class CageKernel {
     }
     if (body.type === 'undoSubd' || body.type === 'redoSubd') {
       this.steps += body.type === 'undoSubd' ? -1 : 1;
+      return this.reply(this.difference());
+    }
+    if (body.type === 'subdFrame') {
+      return { kind: 'ok', body: { type: 'subdFrame', frame: this.frame } };
+    }
+    if (body.type === 'removeSubdMatch') {
+      this.steps += 1;
+      this.matches = this.matches.filter((_, at) => at !== body.index);
       return this.reply(this.difference());
     }
     if (body.type === 'selectSubd') {

@@ -7,14 +7,33 @@ import { useState } from 'react';
 
 import { commandById } from '../../commands/registry';
 import { useCommandContext } from '../../components/use-commands';
-import { useTranslate, useUiContext } from '../../context';
-import { CheckField, ChoiceField, CountField, MeasureField, Section } from '../../features/fields';
+import { useTranslate, useUi, useUiContext } from '../../context';
+import {
+  CheckField,
+  ChoiceField,
+  CountField,
+  MeasureField,
+  Section,
+  SelectionBox,
+  ValueRow,
+} from '../../features/fields';
+import { formatMeasures } from '../../i18n/i18n';
 import type { ExpressionUnit } from '../../features/expression';
 import { Icon } from '../../icons';
 import { messageKey } from './keys';
 import { chosenOps } from './tool-run';
 import { toolById } from './tool-registry';
-import { elementsOf, meetsNeed, type ParameterSpec, selectedElements, type SubdTool, type Values } from './tool';
+import { sectionFieldId, toolFields } from './tool-fields';
+import { pickedPoint } from './tool-parts';
+import {
+  elementsOf,
+  meetsNeed,
+  type ParameterSpec,
+  sectionsOf,
+  selectedElements,
+  type SubdTool,
+  type Values,
+} from './tool';
 
 /** The unit a parameter's field shows its value in. */
 const UNITS: Readonly<Record<'length' | 'angle' | 'ratio' | 'factor', ExpressionUnit>> = {
@@ -30,6 +49,8 @@ interface ParameterFieldProps {
   readonly values: Values;
   readonly change: (values: Readonly<Record<string, SubdValue>>) => void;
   readonly selection: readonly Revived<SubdElement>[];
+  /** The tool the parameter belongs to: its fields that take objects of the model come from it. */
+  readonly tool: SubdTool;
 }
 
 /** A button of the page with an icon and a label. */
@@ -131,6 +152,81 @@ function FileField({
   );
 }
 
+/** The box of a list of objects of the model picked in the 3D view. */
+function ObjectsField({ spec, values, change, tool }: ParameterFieldProps & { readonly spec: ParameterSpec }) {
+  const field = toolFields(tool, values).find((candidate) => candidate.id === spec.id);
+  return field === undefined ? null : <SelectionBox field={field} spec={values} change={change} />;
+}
+
+/** The boxes of the sections of a loft, with the buttons that add a section and remove one. */
+function SectionsField({
+  spec,
+  values,
+  change,
+  tool,
+}: ParameterFieldProps & { readonly spec: Extract<ParameterSpec, { kind: 'sections' }> }) {
+  const t = useTranslate();
+  const sections = sectionsOf(values, spec.id);
+  const fields = toolFields(tool, values);
+  return (
+    <>
+      {sections.map((_, index) => {
+        const field = fields.find((candidate) => candidate.id === sectionFieldId(spec.id, index));
+        return field === undefined ? null : (
+          <div key={field.id}>
+            <SelectionBox field={field} spec={values} change={change} />
+            {sections.length > spec.min && (
+              <button
+                type="button"
+                className="pm-x"
+                title={t('subd.removeSection')}
+                aria-label={t('subd.removeSection')}
+                onClick={() => change({ [spec.id]: sections.filter((_section, at) => at !== index) })}
+              >
+                {t('pm.removeSymbol')}
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <div className="pm-buttons">
+        <button type="button" className="pm-btn" onClick={() => change({ [spec.id]: [...sections, []] })}>
+          {t('subd.addSection')}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** The field of a point picked on an object of the model: a box that shows the point once it is picked. */
+function PointField({
+  spec,
+  values,
+}: ParameterFieldProps & { readonly spec: Extract<ParameterSpec, { kind: 'point' }> }) {
+  const t = useTranslate();
+  const locale = useUi((state) => state.locale);
+  const { ui } = useUiContext();
+  const active = useUi((state) => state.activeField === spec.id);
+  const point = pickedPoint(values, spec.id);
+  return (
+    <div className="pm-selwrap">
+      <div className="pm-label">{t(spec.label)}</div>
+      <div
+        className={`pm-selbox${active ? ' active' : ''}`}
+        role="listbox"
+        aria-label={t(spec.label)}
+        onClick={() => ui.setState({ activeField: spec.id })}
+      >
+        {point === null ? (
+          <div className="pm-selhint">{t(spec.hint)}</div>
+        ) : (
+          <div className="pm-selitem">{formatMeasures(locale, point).join(', ')}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** The field of one parameter, or nothing for a parameter that does not show for the values. */
 function ParameterField(props: ParameterFieldProps) {
   const { spec, values, change } = props;
@@ -179,6 +275,12 @@ function ParameterField(props: ParameterFieldProps) {
       return <ElementsField {...props} spec={spec} />;
     case 'file':
       return <FileField {...props} spec={spec} />;
+    case 'objects':
+      return <ObjectsField {...props} spec={spec} />;
+    case 'sections':
+      return <SectionsField {...props} spec={spec} />;
+    case 'point':
+      return <PointField {...props} spec={spec} />;
     case 'hidden':
       return null;
   }
@@ -191,6 +293,7 @@ export function ToolSection({
   readonly open: SubdState & { readonly tool: NonNullable<SubdState['tool']> };
 }) {
   const t = useTranslate();
+  const locale = useUi((state) => state.locale);
   const context = useCommandContext();
   const { app } = useUiContext();
   const tool: SubdTool = toolById(open.tool.id);
@@ -202,8 +305,21 @@ export function ToolSection({
     <Section title={messageKey(`subd.cmd.${tool.id}`)} icon={tool.icon}>
       <div className={`pm-note${met ? '' : ' status-under'}`}>{t(messageKey(`subd.hint.${tool.id}`))}</div>
       {tool.parameters.map((spec) => (
-        <ParameterField key={spec.id} spec={spec} values={open.tool.values} change={change} selection={selection} />
+        <ParameterField
+          key={spec.id}
+          spec={spec}
+          values={open.tool.values}
+          change={change}
+          selection={selection}
+          tool={tool}
+        />
       ))}
+      {open.deviation !== null && (
+        <ValueRow
+          label="subd.deviation"
+          value={`${formatMeasures(locale, [open.deviation]).join('')} ${t('unit.mm')}`}
+        />
+      )}
       <div className="pm-buttons">
         <PageButton
           icon="ok"
