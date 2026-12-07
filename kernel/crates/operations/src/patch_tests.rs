@@ -3,12 +3,14 @@
 //! and for its volume against the hand calculation, with the names of what stays. And the failures, which leave the
 //! world as it was.
 
+use std::f64::consts::PI;
+
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::{AtDistance, MeetingPoint};
 use pm_geometry::{Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Box2, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, sqrt};
-use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, VertexId, World};
 
 use crate::blend_tests::{chamfer, edge_between, fillet};
 use crate::boolean_tests::{block, column, cube, name_all, prism_at};
@@ -160,54 +162,146 @@ fn a_fillet_on_a_concave_edge_gives_the_inner_corner_back() {
     assert_valid(&mut world, patched[0], BodyKind::Solid, Some(64.0 * 5.0));
 }
 
-/// The cube of 10 with the fillets of 2 on the three edges at its corner (10, 0, 10): the body and the faces of the
-/// blend, three cylinders about the lines along the axes through (8, 2, 8) and the sphere of the corner.
-fn cube_with_a_vertex_blend(world: &mut World) -> (BodyId, Vec<FaceId>) {
+/// The edge of the cube of the tests of the vertex blend, in mm.
+const CUBE_EDGE: f64 = 10.0;
+
+/// The cube of [`CUBE_EDGE`] with the fillets of `radius` on the three edges at its corner `corner`, each of whose
+/// coordinates is 0 or the edge: the body and the faces of the blend, three cylinders about the lines along the axes
+/// that lie `radius` inside the faces at the corner, and the sphere of the corner.
+fn cube_with_a_vertex_blend_at(world: &mut World, corner: Vec3, radius: f64) -> (BodyId, Vec<FaceId>) {
     let body = cube(world);
-    let p = Vec3::new;
-    let edges = vec![
-        edge_between(world, body, p(0.0, 0.0, 10.0), p(10.0, 0.0, 10.0)),
-        edge_between(world, body, p(10.0, 0.0, 10.0), p(10.0, 10.0, 10.0)),
-        edge_between(world, body, p(10.0, 0.0, 0.0), p(10.0, 0.0, 10.0)),
+    let ends = [
+        Vec3::new(CUBE_EDGE - corner.x, corner.y, corner.z),
+        Vec3::new(corner.x, CUBE_EDGE - corner.y, corner.z),
+        Vec3::new(corner.x, corner.y, CUBE_EDGE - corner.z),
     ];
-    let blend = fillet(world, body, &[(edges, 2.0)]).expect("the blend succeeds");
+    let edges = ends.iter().map(|&end| edge_between(world, body, corner, end)).collect();
+    let blend = fillet(world, body, &[(edges, radius)]).expect("the blend succeeds");
     assert_eq!(blend.faces.len(), 4);
     (body, blend.faces)
 }
 
+/// The cube of 10 with the fillets of 2 on the three edges at its corner (10, 0, 10).
+fn cube_with_a_vertex_blend(world: &mut World) -> (BodyId, Vec<FaceId>) {
+    cube_with_a_vertex_blend_at(world, Vec3::new(CUBE_EDGE, 0.0, CUBE_EDGE), 2.0)
+}
+
+/// x³, multiplied out: the power function of the platform is not deterministic.
+fn cubed(x: f64) -> f64 {
+    x * x * x
+}
+
+/// The volume of the cube of [`CUBE_EDGE`] whose three rounds of `radius` at one corner are grown until they meet, in
+/// mm³, from closed forms that do not use the kernel.
+///
+/// Measured from the corner along the three edges, a round on the edge along a removes from the cube the prism, as long
+/// as the edge, of the spandrel S = {(u, v): u < r, v < r, (u − r)² + (v − r)² > r²} in (b, c), and likewise for the
+/// other two. The body that the three grown rounds enclose is the cube less the union of the three prisms, by inclusion
+/// and exclusion: three prisms of the area (1 − π/4) r² and the length of the edge; less three pairs, each the integral
+/// of the squared width r − √(2 r c − c²) of S at c, r³ (5/3 − π/2); plus the triple, which lies in the cube of side r
+/// where each two of the three distances from the axes have a squared sum above r²: either all three are at least
+/// m r, m = 1/√2, or exactly one is below, and then the other two are above √(r² − x²), whence
+/// r³ ((1 − m)³ + 3 ∫₀ᵐ (1 − √(1 − x²))² dx) = r³ ((1 − m)³ + 6 m − m³ − 3/2 − 3π/4).
+fn cube_with_its_rounds_grown_to_their_meeting(radius: f64) -> f64 {
+    let m = 1.0 / sqrt(2.0);
+    let prism = (1.0 - PI / 4.0) * radius * radius * CUBE_EDGE;
+    let pair = cubed(radius) * (5.0 / 3.0 - PI / 2.0);
+    let triple = cubed(radius) * (cubed(1.0 - m) + 6.0 * m - cubed(m) - 1.5 - 3.0 * PI / 4.0);
+    cubed(CUBE_EDGE) - (3.0 * prism - 3.0 * pair + triple)
+}
+
 #[test]
-fn the_three_fillets_of_a_vertex_blend_meet_in_one_point_across_each_other() {
+fn the_volume_of_the_rounds_grown_to_their_meeting_agrees_with_a_quadrature_of_their_spandrels() {
+    // The union of the three prisms by a midpoint rule over the cube of side r at the corner, the prisms beyond it being
+    // prisms of the spandrel alone: the cells that straddle the boundary of S limit the rule to some 10⁻³ mm³ at 100³.
+    let (radius, cells) = (2.0, 100);
+    let width = radius / cells as f64;
+    let outside = |u: f64, v: f64| (u - radius) * (u - radius) + (v - radius) * (v - radius) > radius * radius;
+    let mut inside_the_union = 0_usize;
+    for i in 0..cells {
+        for j in 0..cells {
+            for k in 0..cells {
+                let (a, b, c) = (
+                    (i as f64 + 0.5) * width,
+                    (j as f64 + 0.5) * width,
+                    (k as f64 + 0.5) * width,
+                );
+                inside_the_union += usize::from(outside(b, c) || outside(a, c) || outside(a, b));
+            }
+        }
+    }
+    let corner = inside_the_union as f64 * cubed(width);
+    let spandrel = (1.0 - PI / 4.0) * radius * radius;
+    let union = corner + 3.0 * (CUBE_EDGE - radius) * spandrel;
+    let volume = cube_with_its_rounds_grown_to_their_meeting(radius);
+    assert!(
+        (cubed(CUBE_EDGE) - union - volume).abs() < 5e-3,
+        "{volume} against {}",
+        cubed(CUBE_EDGE) - union
+    );
+}
+
+#[test]
+fn the_three_fillets_of_a_vertex_blend_meet_in_one_point_from_the_middle_of_their_gap() {
     // The cylinders (y − 2)² + (z − 8)² = 4, (x − 8)² + (z − 8)² = 4 and (x − 8)² + (y − 2)² = 4 meet where all three
     // squares are 2: (8 + √2, 2 − √2, 8 + √2) on the side of the corner. Their normals there are pairwise at 60° (the
     // dot products of the unit normals have the absolute value ½), their triple product has the absolute value 1/√2:
-    // the three distances have a well-conditioned point, and Newton finds it from the middle of the corner, though
-    // not from the vertices of the sphere, where two of the three surfaces are tangent.
+    // the three distances have a well-conditioned point, and Newton finds it from the middle of the gap, the centroid of
+    // the vertices of the sphere, though not from any of those vertices, where two of the three surfaces are tangent.
     let mut world = World::new();
     let (body, _) = cube_with_a_vertex_blend(&mut world);
     let fillets = faces_on(&world, body, |s| matches!(s, Surface::Cylinder(_)));
     assert_eq!(fillets.len(), 3);
     let surfaces: Vec<&Surface> = fillets.iter().map(|&f| world.face(f).surface()).collect();
+    let sphere = faces_on(&world, body, |s| matches!(s, Surface::Sphere(_)));
+    let mut vertices: Vec<(VertexId, Vec3)> = world
+        .face(sphere[0])
+        .lanes()
+        .flat_map(|lane| lane.edge().vertices())
+        .map(|vertex| (vertex.id(), vertex.point()))
+        .collect();
+    vertices.sort_by_key(|&(id, _)| id);
+    vertices.dedup_by_key(|&mut (id, _)| id);
+    assert_eq!(vertices.len(), 3);
+    let middle = Vec3::centroid(vertices.iter().map(|&(_, point)| point));
+    assert!(
+        middle.coincides(Vec3::new(26.0 / 3.0, 4.0 / 3.0, 26.0 / 3.0), 1e-12),
+        "{middle:?}"
+    );
     // The three surfaces at the distance 0, with the foot of `point` on each as the place their feet are sought from.
+    let feet_of = |point: Vec3| {
+        [0, 1, 2].map(|k| {
+            surfaces[k]
+                .foot(point, Vec2::ZERO, Box2::unbounded(), LINEAR_RESOLUTION)
+                .expect("an analytic surface has a foot")
+        })
+    };
     let sides_at = |point: Vec3| {
+        let feet = feet_of(point);
         [0, 1, 2].map(|k| AtDistance {
             surface: surfaces[k],
             distance: 0.0,
-            near: surfaces[k]
-                .foot(point, Vec2::ZERO, Box2::unbounded(), LINEAR_RESOLUTION)
-                .expect("an analytic surface has a foot"),
+            near: feet[k],
         })
     };
     let expected = Vec3::new(8.0 + sqrt(2.0), 2.0 - sqrt(2.0), 8.0 + sqrt(2.0));
-    let middle = Vec3::new(8.0, 2.0, 8.0);
-    let found = MeetingPoint::at_distances(sides_at(expected), middle).expect("the three fillets cross each other");
+    // The first step of Newton from the middle is the common point of the three tangent planes at its feet, and here it
+    // is the point itself: the point lies on the line from each axis through the middle, so in each tangent plane.
+    for (surface, foot) in surfaces.iter().zip(feet_of(middle)) {
+        let at = surface.derivatives(foot.x, foot.y, 1);
+        let normal = at.normal().expect("a cylinder has a normal");
+        assert!(normal.dot(expected - at.at(0, 0)).abs() < 1e-9);
+    }
+    let found = MeetingPoint::at_distances(sides_at(middle), middle).expect("the three fillets cross each other");
     assert!(found.position.coincides(expected, 1e-9), "{:?}", found.position);
-    // A vertex of the sphere lies on two of the fillets, which touch the plane of the top there and so each other: two
-    // of the three normals are one.
-    let vertex = Vec3::new(8.0, 2.0, 10.0);
-    assert_eq!(
-        MeetingPoint::at_distances(sides_at(vertex), vertex).map(|met| met.position),
-        Err(SolveError::Singular)
-    );
+    // Two of the three surfaces touch at each vertex of the sphere: the normals are not independent there.
+    for &(_, vertex) in &vertices {
+        assert_eq!(
+            MeetingPoint::at_distances(sides_at(vertex), vertex).map(|met| met.position),
+            Err(SolveError::Singular),
+            "{vertex:?}"
+        );
+    }
     let normals = [0, 1, 2].map(|k| surfaces[k].normal(found.feet[k].x, found.feet[k].y));
     for (a, b) in [(0, 1), (0, 2), (1, 2)] {
         assert!((normals[a].dot(normals[b]).abs() - 0.5).abs() < 1e-9, "{a} and {b}");
@@ -216,21 +310,68 @@ fn the_three_fillets_of_a_vertex_blend_meet_in_one_point_across_each_other() {
 }
 
 #[test]
-fn a_vertex_blend_closes_neither_alone_nor_with_its_fillets() {
-    // The corner alone: its three fillets meet in one point (the test above), but the point of three faces around a
-    // gap is sought from the vertices of the gap and from the points the corners end at, where each fillet is tangent
-    // to a face beside it, and none is found. With the fillets: the faces around meet at the corner of the cube, but
-    // also, with the ends of the fillets, at the far corners, beyond the reach of the faces around the gap. Both
-    // fail, and the world stays as it was.
+fn the_corner_of_a_vertex_blend_is_patched_by_its_three_fillets_grown_to_their_meeting_point() {
+    // The fillets meet in one point across each other and touch the planes beside them at the three vertices of the
+    // sphere: the point, three new edges from it to those vertices, and the sphere gone. At every corner of the cube,
+    // that is, at every orientation of the three edges, and at the radii 1, 2 and 4.
+    let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let side = CUBE_EDGE;
+    let mut cases: Vec<(Vec3, f64)> = [0.0, side]
+        .into_iter()
+        .flat_map(|x| {
+            [0.0, side]
+                .into_iter()
+                .flat_map(move |y| [0.0, side].map(|z| (at(x, y, z), 2.0)))
+        })
+        .collect();
+    cases.extend([1.0, 4.0].map(|radius| (at(side, 0.0, side), radius)));
+    assert_eq!(cases.len(), 10);
+    for (corner, radius) in cases {
+        let mut world = World::new();
+        let (body, _) = cube_with_a_vertex_blend_at(&mut world, corner, radius);
+        let sphere = faces_on(&world, body, |s| matches!(s, Surface::Sphere(_)));
+        assert_eq!(sphere.len(), 1, "{corner:?}");
+        let mut names = face_names(&world, body);
+        names.retain(|n| n != world.face(sphere[0]).name());
+        let patched = world
+            .delete_and_patch_faces(&sphere)
+            .unwrap_or_else(|error| panic!("the corner {corner:?} at the radius {radius}: {error:?}"));
+        assert_eq!(patched.len(), 1);
+        let solid = patched[0];
+        // The faces stay, less the sphere: three fillets grown, no face made. 10 faces, 21 edges and 13 vertices before.
+        assert_eq!(counts(&world, solid), (9, 21, 14), "{corner:?} at the radius {radius}");
+        assert_eq!(face_names(&world, solid), names);
+        // The point where the cylinders meet lies, from the corner, r (1 − 1/√2) along each edge into the cube.
+        let inward = |c: f64| if c < side / 2.0 { 1.0 } else { -1.0 };
+        let reach = radius * (1.0 - 1.0 / sqrt(2.0));
+        let meeting = corner + at(inward(corner.x), inward(corner.y), inward(corner.z)) * reach;
+        let there: Vec<_> = world
+            .body(solid)
+            .vertices()
+            .filter(|vertex| vertex.point().coincides(meeting, 1e-6))
+            .collect();
+        assert_eq!(
+            there.len(),
+            1,
+            "{corner:?} at the radius {radius}: one vertex at {meeting:?}"
+        );
+        assert_eq!(there[0].edges().count(), 3);
+        assert_valid(
+            &mut world,
+            solid,
+            BodyKind::Solid,
+            Some(cube_with_its_rounds_grown_to_their_meeting(radius)),
+        );
+    }
+}
+
+#[test]
+fn the_three_fillets_and_the_corner_of_a_vertex_blend_do_not_close() {
+    // With the fillets, the faces around the gap meet at the corner of the cube, but also, with the ends of the fillets,
+    // at the far corners, beyond the reach of the faces around the gap. The patch fails, and the world stays as it was.
     let mut world = World::new();
-    let (body, blend) = cube_with_a_vertex_blend(&mut world);
-    let corner = faces_on(&world, body, |s| matches!(s, Surface::Sphere(_)));
+    let (_, blend) = cube_with_a_vertex_blend(&mut world);
     let before = world.clone();
-    assert_eq!(
-        world.delete_and_patch_faces(&corner),
-        Err(PatchError::DoesNotClose(corner[0]))
-    );
-    assert_unchanged(&world, &before);
     let result = world.delete_and_patch_faces(&blend);
     assert!(
         matches!(result, Err(PatchError::DoesNotClose(face)) if blend.contains(&face)),

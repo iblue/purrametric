@@ -17,7 +17,8 @@
 //! **Which faces become neighbours.** A closed fan of k faces is a polygon with the faces for its corners and their
 //! edges for its sides; a triangulation of it names the triples that meet in a point and, with its diagonals, the new
 //! neighbours. The point of a triple is found before any new edge ([`triples`]): where its faces follow each other in the
-//! fan it is the point the corner of the middle one ends at, otherwise the point at the distances of its three faces.
+//! fan it is the point the corner of the middle one ends at, otherwise the point at the distances of its three faces,
+//! sought from the middle of the node ([`super::gap::Node::middle`]).
 //! The triangulation taken is the one in which no face is turned over: the path of every face around the vertex, from
 //! the edge that arrives over the new edges to the edge that leaves, does not cross itself. A vertex with none of that
 //! kind, or with several (faces that form a saddle), is not split.
@@ -70,13 +71,13 @@ pub(super) type Triples = BTreeMap<[usize; 3], TriplePoint>;
 /// The points every three faces of the closed fan at `vertex` meet in ([`Triples`]), from the old geometry alone: for
 /// three faces that follow each other in the fan the point the corner of the middle one ends at (`points`, in the order
 /// of `corners`); for any other three, and where that corner has no point, the point at the distances of the three
-/// faces ([`MeetingPoint::at_distances`]), sought from the vertices of the node and then from the points the corners
-/// end at. A triple
-/// without a point is left out. Empty for an open fan and for a closed one of fewer than four or more than
-/// [`SPLIT_FACES_MAX`] faces.
+/// faces ([`MeetingPoint::at_distances`]), sought from the middle of the node ([`super::gap::Node::middle`]): the
+/// first step there is the point of the tangent planes of the three faces at their feet, which a vertex of a gap, where
+/// the faces beside it touch, does not give. A triple without a point is left out. Empty for an open fan and for a
+/// closed one of fewer than four or more than [`SPLIT_FACES_MAX`] faces.
 ///
 /// # Cost
-/// Per triple of faces a point problem (up to one per corner where the faces are tangent at the vertex) and three feet.
+/// Per triple of faces one point problem and three feet.
 pub(super) fn triples(
     vertex: &Node<'_>,
     gaps: &Gaps,
@@ -118,13 +119,9 @@ pub(super) fn triples(
         let at = corners.iter().position(|corner| corner.into.id() == fan[i].into.id())?;
         points[at].as_ref()
     };
-    // Where a point at distances is sought from: the vertices of the node, then where the corners end.
-    let starts: Vec<Vec3> = vertex
-        .vertices()
-        .iter()
-        .map(|own| own.point())
-        .chain(points.iter().flatten().map(|point| point.position))
-        .collect();
+    // Where a point at distances is sought from: the middle of the node, where the first step of the search is the
+    // point of the tangent planes of the three faces at their feet.
+    let start = vertex.middle();
     for a in 0..k {
         for b in a + 1..k {
             for c in b + 1..k {
@@ -144,12 +141,10 @@ pub(super) fn triples(
                     (point.position, at, point.feet.clone())
                 });
                 let met = of_corner.or_else(|| {
-                    starts.iter().find_map(|&start| {
-                        let sides = [a, b, c].map(|i| of(i).side(at_vertex(i, start)));
-                        MeetingPoint::at_distances(sides, start).ok().map(|met| {
-                            let feet = [a, b, c].into_iter().zip(met.feet).map(|(i, uv)| (fan[i].face, uv));
-                            (met.position, Vec::new(), feet.collect())
-                        })
+                    let sides = [a, b, c].map(|i| of(i).side(at_vertex(i, start)));
+                    MeetingPoint::at_distances(sides, start).ok().map(|met| {
+                        let feet = [a, b, c].into_iter().zip(met.feet).map(|(i, uv)| (fan[i].face, uv));
+                        (met.position, Vec::new(), feet.collect())
                     })
                 });
                 let Some((position, at, known)) = met else { continue };
