@@ -287,7 +287,10 @@ fn ring_sides(face: FaceRef<'_>, first: Vec<LaneRef<'_>>, second: Vec<LaneRef<'_
     let surface = face.surface();
     let seam = |from: Vec2, to: Vec2| -> Option<Vec<SidePiece>> {
         let length = (to - from).length();
-        if surface.eval(from.x, from.y).coincides(surface.eval(to.x, to.y), LINEAR_RESOLUTION) {
+        if surface
+            .eval(from.x, from.y)
+            .coincides(surface.eval(to.x, to.y), LINEAR_RESOLUTION)
+        {
             return None;
         }
         Some(vec![SidePiece {

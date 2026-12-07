@@ -6,12 +6,9 @@
 use pm_protocol::feature::{BooleanOperation, FeatureSpec, PlaneChoice};
 use pm_protocol::model::{BodyView, CurveKind};
 use pm_protocol::sketch::FrameView;
-use pm_protocol::subd::{
-    SubdAnchor, SubdCaps, SubdElement, SubdKind, SubdLine, SubdMatchContinuity, SubdOp, SubdPipeEnd, SubdPlacement,
-    SubdPullMode, SubdSweepRail,
-};
+use pm_protocol::subd::{SubdAnchor, SubdCaps, SubdKind, SubdOp, SubdPlacement};
 
-use super::subd_session::{Answer, Cage3, WORLD, vertex};
+use super::subd_session::{Answer, Cage3, WORLD};
 use super::*;
 
 /// The Faces, Edges and Bodies of the part before the Subd feature, found by what they are.
@@ -110,7 +107,10 @@ impl Model {
                 },
             },
         );
-        assert_eq!(crossed.features.last().expect("the intersection").status, FeatureStatus::Ok);
+        assert_eq!(
+            crossed.features.last().expect("the intersection").status,
+            FeatureStatus::Ok
+        );
         // The sketch of curves.
         let (part_view, _) = insert(
             &mut ui,
@@ -372,5 +372,8 @@ fn the_round_primitives_are_added_as_components_with_the_faces_their_counts_say(
         }],
         quality: None,
     });
-    assert_eq!(super::subd_session::subd_error(error).code, "Cage.SizeNotPositive.Radius");
+    assert_eq!(
+        super::subd_session::subd_error(error).code,
+        "Cage.SizeNotPositive.Radius"
+    );
 }

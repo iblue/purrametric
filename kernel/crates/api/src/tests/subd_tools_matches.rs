@@ -56,8 +56,23 @@ fn an_associative_match_is_recorded_listed_undone_and_removed_as_steps_of_the_hi
     assert_eq!(view.matches[0].target, vec![line]);
     assert_eq!(view.matches[0].continuity, SubdMatchContinuity::G0);
     // Undo takes the match back with the cage of the edit, redo returns both.
-    assert!(model.cage.apply(RequestBody::UndoSubd { quality: None }).view.matches.is_empty());
-    assert_eq!(model.cage.apply(RequestBody::RedoSubd { quality: None }).view.matches.len(), 1);
+    assert!(
+        model
+            .cage
+            .apply(RequestBody::UndoSubd { quality: None })
+            .view
+            .matches
+            .is_empty()
+    );
+    assert_eq!(
+        model
+            .cage
+            .apply(RequestBody::RedoSubd { quality: None })
+            .view
+            .matches
+            .len(),
+        1
+    );
     // A request removes it, as a step of the history, and the cage stays as the match made it.
     let before = model.cage.held.vertices.clone();
     let removed = model.cage.apply(RequestBody::RemoveSubdMatch {
@@ -67,7 +82,12 @@ fn an_associative_match_is_recorded_listed_undone_and_removed_as_steps_of_the_hi
     assert!(removed.view.matches.is_empty());
     assert_eq!(model.cage.held.vertices, before);
     assert_eq!(
-        model.cage.apply(RequestBody::UndoSubd { quality: None }).view.matches.len(),
+        model
+            .cage
+            .apply(RequestBody::UndoSubd { quality: None })
+            .view
+            .matches
+            .len(),
         1,
         "undone"
     );
@@ -118,7 +138,11 @@ fn a_cage_finished_with_a_match_follows_its_target_when_the_sketch_changes() {
     );
     let after = corners(ui);
     let followed: Vec<&Vec3> = after.iter().filter(|c| distance_from_line(**c, 10.0) < 1e-6).collect();
-    assert_eq!(followed.len(), 2, "the corners of the chain lie on the moved line: {after:?}");
+    assert_eq!(
+        followed.len(),
+        2,
+        "the corners of the chain lie on the moved line: {after:?}"
+    );
     assert!(
         after.iter().all(|c| distance_from_line(*c, 0.0) > 1e-3),
         "the old place is left: {after:?}"
@@ -176,7 +200,7 @@ fn a_chain_whose_vertices_are_gone_fails_the_feature_with_its_code_and_a_feature
         .held
         .numbers(SubdKind::Face)
         .into_iter()
-        .map(|n| super::subd_session::face(n))
+        .map(super::subd_session::face)
         .collect();
     model.cage.edit(vec![SubdOp::Delete { elements: faces }]);
     model.cage.edit(vec![plane_at([0.0, 0.0, 0.0], 2.0, 2.0, [1, 1])]);

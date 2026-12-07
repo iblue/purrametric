@@ -12,9 +12,9 @@ use pm_protocol::subd::{
     SubdLoopSpacing, SubdMatchContinuity, SubdMotion, SubdOffsetSide, SubdOp, SubdPipeEnd, SubdPlacement, SubdPullMode,
     SubdSliceKeep, SubdSlideTarget, SubdStitchPosition, SubdSubdivideKind, SubdWeldTarget,
 };
-use pm_subd::{Cage, CageOp, GeometrySource, NoGeometry};
+use pm_subd::{Cage, CageOp, NoGeometry};
 
-use super::subd_session::{WORLD, edge, face, state_of, vertex};
+use super::subd_session::{WORLD, edge, state_of, vertex};
 use super::subd_tools::Model;
 use super::*;
 
@@ -88,7 +88,10 @@ fn tool(op: &CageOp) -> &'static str {
 /// a Face to pull onto.
 fn every_wire_operation(loop_a: &[NameId], loop_b: &[NameId], face_name: NameId) -> Vec<SubdOp> {
     let elements = |kind: SubdKind, numbers: &[u32]| -> Vec<SubdElement> {
-        numbers.iter().map(|&number| SubdElement { kind, number, image: 0 }).collect()
+        numbers
+            .iter()
+            .map(|&number| SubdElement { kind, number, image: 0 })
+            .collect()
     };
     let vertices = |numbers: &[u32]| elements(SubdKind::Vertex, numbers);
     let edges = |numbers: &[u32]| elements(SubdKind::Edge, numbers);
@@ -97,7 +100,9 @@ fn every_wire_operation(loop_a: &[NameId], loop_b: &[NameId], face_name: NameId)
         frame: WORLD,
         anchor: SubdAnchor::Centre,
     };
-    let motion = SubdMotion::Translation { offset: [1.0, 0.0, 0.0] };
+    let motion = SubdMotion::Translation {
+        offset: [1.0, 0.0, 0.0],
+    };
     let line = SubdLine {
         origin: [0.0; 3],
         direction: [0.0, 0.0, 1.0],
@@ -130,9 +135,7 @@ fn every_wire_operation(loop_a: &[NameId], loop_b: &[NameId], face_name: NameId)
             position: SubdStitchPosition::Middle,
         },
         SubdOp::Unweld { edges: edges(&[1]) },
-        SubdOp::Delete {
-            elements: faces(&[1]),
-        },
+        SubdOp::Delete { elements: faces(&[1]) },
         SubdOp::Dissolve {
             edges: edges(&[1]),
             vertices: Vec::new(),
@@ -389,9 +392,8 @@ fn every_tool_of_the_kernel_has_a_wire_form_and_the_wire_form_maps_onto_it() {
         .find(|b| b.faces().count() == 6)
         .expect("the block");
     let lid = block.faces().next().expect("a face");
-    let edge_names = |face: pm_topology::FaceRef<'_>| -> Vec<Name> {
-        face.edges().filter_map(|e| e.name().cloned()).collect()
-    };
+    let edge_names =
+        |face: pm_topology::FaceRef<'_>| -> Vec<Name> { face.edges().filter_map(|e| e.name().cloned()).collect() };
     let lid_edges = edge_names(lid);
     let opposite = block
         .faces()

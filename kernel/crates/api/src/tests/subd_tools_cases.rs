@@ -49,7 +49,9 @@ fn interpolate_moves_the_cage_so_that_the_surface_passes_through_where_it_was_an
     cage.edit(vec![plane_at([0.0, 0.0, 0.0], 8.0, 8.0, [4, 4])]);
     cage.edit(vec![SubdOp::Transform {
         elements: vec![vertex(13)],
-        motion: SubdMotion::Translation { offset: [0.0, 0.0, 3.0] },
+        motion: SubdMotion::Translation {
+            offset: [0.0, 0.0, 3.0],
+        },
         soft: None,
     }]);
     assert!((at(cage, 13)[2] - 3.0).abs() < 1e-5);
@@ -114,7 +116,7 @@ fn pull_puts_the_vertices_on_a_plane_a_cylinder_and_a_nurbs_face_in_cage_and_in_
         9,
     );
     for p in &on_mantle {
-        let radius = f64::from(p[0]).hypot(f64::from(p[2]));
+        let radius = pm_numerics::Vec2::new(f64::from(p[0]), f64::from(p[2])).length();
         assert!((radius - 20.0).abs() < 1e-3, "{p:?} is {radius} from the axis");
     }
     let mut cage = Model::build().cage;
@@ -389,9 +391,7 @@ fn the_refusals_name_what_is_at_fault_with_a_code() {
     assert_eq!(error.code, "Subd.NotOneChain");
     assert_eq!(error.objects.len(), 2, "the first curve of each chain");
     // G1 needs the Face beside the target: a curve of a sketch and an Edge between two Faces have none.
-    model
-        .cage
-        .edit(vec![plane_at([30.0, 0.0, 3.0], 10.0, 4.0, [4, 2])]);
+    model.cage.edit(vec![plane_at([30.0, 0.0, 3.0], 10.0, 4.0, [4, 2])]);
     let before = model.cage.held.clone();
     for target in [line, lines[0]] {
         let error = refusal(
