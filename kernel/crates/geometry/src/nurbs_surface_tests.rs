@@ -393,6 +393,43 @@ fn the_higher_bounds_over_a_region_come_from_those_of_each_piece_and_of_its_part
 }
 
 #[test]
+fn the_normals_along_a_line_of_the_parameter_plane_lie_in_a_narrow_cone() {
+    // A line has no width in one direction: the cone over it holds the normals along it, and is not much wider than
+    // they are spread. Lines along a knot, at the ends of the range and in the middle of an interval, of a bicubic
+    // patch and of a rational one.
+    let lines = [
+        region(0.5, 0.5, 0.1, 0.3),
+        region(0.0, 0.0, 0.0, 1.0),
+        region(0.3, 0.3, 0.2, 0.25),
+        region(1.0, 1.0, 0.1, 0.9),
+        region(0.2, 0.7, 0.0, 0.0),
+        region(0.2, 0.9, 1.0, 1.0),
+        region(0.4, 0.45, 0.6, 0.6),
+    ];
+    for s in [wave(), quarter_cylinder()] {
+        for line in lines {
+            check_surface_bounds(&s, line);
+            // The cone holds the sampled normals, and is no wider than twice the spread of them: a bound of the
+            // normals along the line, not of the neighbourhood of the surface the box of the part is cut from.
+            let cone = s.normal_cone(line);
+            let spread = (0..=32)
+                .map(|k| {
+                    let t = k as f64 / 32.0;
+                    let at = |a: f64, b: f64| a + t * (b - a);
+                    cone.axis()
+                        .angle(s.normal(at(line.min.x, line.max.x), at(line.min.y, line.max.y)))
+                })
+                .fold(0.0, f64::max);
+            assert!(
+                !cone.is_all() && cone.half_angle() <= 2.0 * spread + 1e-3,
+                "over {line:?}: {} against the spread {spread}",
+                cone.half_angle()
+            );
+        }
+    }
+}
+
+#[test]
 fn a_plane_as_nurbs_has_a_cone_of_the_angular_resolution() {
     let (u, v) = (clamped(3, &[0.4]), clamped(2, &[]));
     let mut points = Vec::new();

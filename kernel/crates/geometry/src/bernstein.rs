@@ -33,6 +33,10 @@ pub const SEGMENT_CAPACITY: usize = 2 * MAX_NURBS_DEGREE;
 /// A piece of a curve fits the Bernstein forms that the numerics evaluate on the stack.
 const _: () = assert!(SEGMENT_CAPACITY <= BERNSTEIN_CAPACITY);
 
+/// The most coefficients a numerator of the normal ([`NormalBuffer`]) has in one direction: the numerator of a rational
+/// patch of the degree p has the degree 3p − 1 (a polynomial one 2p − 1).
+pub const NORMAL_POINTS: usize = 3 * MAX_NURBS_DEGREE;
+
 /// The places of a [`Patch`]: a knot interval has (p + 1)(q + 1) control points, the transition of the extension of a
 /// rational surface (3 + 1)(3q + 1). The larger of both for p = q = [`MAX_NURBS_DEGREE`].
 pub const PATCH_CAPACITY: usize = {
@@ -2097,6 +2101,50 @@ impl NormalBuffer {
         cone_of(self.coefficients())
     }
 
+    /// The same numerator over `part` ⊆ `region`, the region it is in Bernstein form over, with de Casteljau first in
+    /// u, then in v. The coefficients over the part are those of the numerator itself, not of the numerator of the
+    /// part laid over [0, 1]², which is the numerator times the width of the part in each direction relative to
+    /// that of the region and vanishes where the part has none: so a part of no width, a line in the parameter plane,
+    /// has the normals along that line, and one of a small width those of the surface to the rounding of convex
+    /// combinations, which do not lose the digits that the differences of the points of a small part do.
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane the coefficients of this buffer are in Bernstein form over.
+    /// - `part`: the part of it to restrict the numerator to; it may have no width in either direction.
+    ///
+    /// # Returns
+    /// The buffer of the same degrees over `part`.
+    ///
+    /// # Preconditions
+    /// `region` has a positive width in both directions and holds `part`.
+    ///
+    /// # Cost
+    /// Per column and row two steps of de Casteljau, O(degree³) for the buffer; one copy of the buffer.
+    pub fn cut(&self, region: Box2, part: Box2) -> NormalBuffer {
+        let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
+        let mut out = self.clone();
+        let mut column = [Vec3::ZERO; NORMAL_POINTS];
+        for j in 0..nv {
+            for (i, slot) in column.iter_mut().enumerate().take(nu) {
+                *slot = out.coefficients[i * nv + j];
+            }
+            cut_coefficients(
+                &mut column[..nu],
+                &mut [],
+                (region.min.x, region.max.x),
+                (part.min.x, part.max.x),
+            );
+            for (i, value) in column.iter().enumerate().take(nu) {
+                out.coefficients[i * nv + j] = *value;
+            }
+        }
+        // The coefficients of a row, along v, lie side by side.
+        for row in out.coefficients.chunks_exact_mut(nv) {
+            cut_coefficients(row, &mut [], (region.min.y, region.max.y), (part.min.y, part.max.y));
+        }
+        out
+    }
+
     /// The size of the numerator over the piece: the largest length of a coefficient. Every coefficient is a sum of
     /// products of differences of control points, so its rounding follows the size of its terms, which the largest
     /// coefficient bounds up to a small factor, and not the length of the coefficient itself, which cancels.
@@ -2563,6 +2611,45 @@ mod tests {
             let size = numerator.size();
             assert!(numerator.coefficients().all(|c| c.length() <= size));
             assert!(numerator.coefficients().any(|c| c.length() == size));
+        }
+    }
+
+    #[test]
+    fn the_numerator_cut_to_a_part_is_that_of_the_part_over_its_width_and_holds_the_normals_of_a_line() {
+        for p in [sample_patch(false), sample_rational_patch()] {
+            let whole = p.normal_coefficients([false; 4]);
+            // Over a part of a width, the numerator of the part laid over [0, 1]² is this one times the width of the
+            // part relative to that of the region, in u and in v (here a half of 1 and a half of 2).
+            let part = Box2::new(Vec2::new(0.25, 0.5), Vec2::new(0.75, 1.5));
+            let (relative, size) = (0.5 * 0.5, whole.size());
+            let (cut, of_part) = (
+                whole.cut(p.region, part),
+                p.subdivided(part).normal_coefficients([false; 4]),
+            );
+            assert_eq!(cut.degrees(), whole.degrees());
+            for i in 0..=cut.degrees().0 {
+                for j in 0..=cut.degrees().1 {
+                    let d = (cut.at(i, j) * relative - of_part.at(i, j)).length();
+                    assert!(d <= 1e-12 * size, "coefficient ({i}, {j}): {d} of {size}");
+                }
+            }
+            // Over a line there is no width to scale by: the cone holds the normals along it.
+            let line = Box2::new(Vec2::new(0.4, 0.5), Vec2::new(0.4, 1.5));
+            let cone = whole.cut(p.region, line).cone();
+            assert!(!cone.is_all(), "a line has a cone");
+            let h = 1e-6;
+            for v in [0.5, 0.8, 1.1, 1.5] {
+                let su = (eval_patch(&p, 0.4 + h, v) - eval_patch(&p, 0.4 - h, v)) * (0.5 / h);
+                let sv = (eval_patch(&p, 0.4, v + h) - eval_patch(&p, 0.4, v - h)) * (0.5 / h);
+                let normal = su.cross(sv).normalized().expect("a regular patch");
+                // The normal is that of differences, good to a millionth.
+                assert!(
+                    cone.axis().angle(normal) <= cone.half_angle() + 1e-6,
+                    "the normal at v = {v}: {} against {}",
+                    cone.axis().angle(normal),
+                    cone.half_angle()
+                );
+            }
         }
     }
 

@@ -1023,6 +1023,24 @@ impl NurbsSurface {
         patch.normal_coefficients(self.touched_poles(patch))
     }
 
+    /// The coefficients of the numerator of the normal over the parts of the pieces `pu` × `pv`: those over the whole
+    /// pieces ([`NurbsSurface::whole_patch`]) cut to the parts ([`NormalBuffer::cut`]). A part of no width in one
+    /// direction, the line along which an edge of a face runs, so has the normals along it.
+    ///
+    /// # Parameters
+    /// - `pu`: the piece in u.
+    /// - `pv`: the piece in v.
+    ///
+    /// # Preconditions
+    /// Both pieces are bounded.
+    ///
+    /// # Cost
+    /// The numerator of the whole pieces and a cut of it, O(degree³) after the numerator.
+    fn part_normals(&self, pu: &Piece, pv: &Piece) -> NormalBuffer {
+        let whole = self.whole_patch(pu, pv);
+        self.normals(&whole).cut(whole.region, part_of(pu, pv))
+    }
+
     /// Checks the regularity of every pair of knot intervals, halving where unproven. Extracts each piece without
     /// keeping it: a surface is checked once when it is made, and only the pieces later bounds meet are kept.
     fn check_regular(&self) -> Result<(), NurbsError> {
@@ -1666,7 +1684,7 @@ impl SurfaceEval for NurbsSurface {
         let mut cone: Option<NormalCone> = None;
         au.pieces(region.min.x, region.max.x, |pu| {
             av.pieces(region.min.y, region.max.y, |pv| {
-                let normals = || self.normals(&self.patch(&pu.representative(), &pv.representative()));
+                let normals = || self.part_normals(&pu.representative(), &pv.representative());
                 let piece = match (pu.is_bounded(), pv.is_bounded()) {
                     (true, true) => match self.kept(&pu, &pv) {
                         Some(kept) => *kept.cone.get_or_build(|| normals().cone()),
