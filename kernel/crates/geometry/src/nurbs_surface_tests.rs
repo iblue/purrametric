@@ -893,6 +893,216 @@ fn side_of_a_cage_body() -> NurbsSurface {
     NurbsSurface::new(clamped(3, &[]), clamped(3, &[]), points, Vec::new()).expect("a regular side")
 }
 
+/// A cell of the SubD pebble that no operation reaches across its smooth Edge by the order of the proof: a bicubic
+/// patch whose control net is x = X(u) · (1 − v) with X from −2.36 to −2.1875, and y and z independent of v, so that
+/// every ruling along v ends in the plane x = 0 at v = 1. Its normal, X(u) · (0, −z′(u), y′(u)) up to a factor,
+/// vanishes where X does, 17 widths beyond u = 1, and nowhere near the patch.
+fn cell_of_the_pebble() -> NurbsSurface {
+    let rows = [
+        (-2.36, -5.31, -1.166_666_666_666_667),
+        (-2.3, -5.175, -1.555_555_555_555_556),
+        (-2.24, -5.04, -1.944_444_444_444_444_6),
+        (-2.1875, -4.859_375, -2.284_722_222_222_222_3),
+    ];
+    let points = rows
+        .iter()
+        .flat_map(|&(x, y, z)| (0..4).map(move |j| Vec3::new(x * (1.0 - j as f64 / 3.0), y, z)))
+        .collect();
+    NurbsSurface::new(clamped(3, &[]), clamped(3, &[]), points, Vec::new()).expect("a regular cell")
+}
+
+/// A bilinear patch over [0, 1]² whose Jacobian is 1 − (u + v) / c: S = (u − uv / c, v − uv / c, 0). Its rays are
+/// straight and its extension is the polynomial itself, which folds along the line u + v = c, a line that crosses
+/// the corner of every box that reaches farther than c / 2 − 1 widths, though each side alone reaches c − 2.
+fn corner_fold(c: f64) -> NurbsSurface {
+    let points = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.0 - 1.0 / c, 1.0 - 1.0 / c, 0.0),
+    ];
+    NurbsSurface::new(clamped(1, &[]), clamped(1, &[]), points, Vec::new()).expect("regular in its range")
+}
+
+/// The surface with its two directions swapped: u of the copy is v of `s`.
+fn transposed(s: &NurbsSurface) -> NurbsSurface {
+    let (nu, nv) = (s.u_knots().count(), s.v_knots().count());
+    let swap = |values: &[f64]| -> Vec<f64> {
+        if values.is_empty() {
+            return Vec::new();
+        }
+        (0..nv).flat_map(|j| (0..nu).map(move |i| values[i * nv + j])).collect()
+    };
+    let points = (0..nv)
+        .flat_map(|j| (0..nu).map(move |i| s.points()[i * nv + j]))
+        .collect();
+    NurbsSurface::new(
+        Arc::clone(s.v_knots()),
+        Arc::clone(s.u_knots()),
+        points,
+        swap(s.weights()),
+    )
+    .expect("the transposed surface is regular")
+}
+
+/// The normal numerator S_u × S_v at (u, v), by the surface itself.
+fn numerator(s: &NurbsSurface, u: f64, v: f64) -> Vec3 {
+    let d = s.derivatives(u, v, 1);
+    d.at(1, 0).cross(d.at(0, 1))
+}
+
+/// Asserts that the extension of `s` is regular over the box of `range`: the numerator of the normal points to the
+/// side of the normal in the middle of the range of the knots at every place of a grid of the box, the box taken a
+/// millionth inside the end of a side that ends (there the numerator vanishes, in a fold). A side that reaches to
+/// infinity is sampled out to `far` widths.
+fn assert_regular_over(what: &str, s: &NurbsSurface, range: RegularRange, far: f64) {
+    let m = s.normal(0.5, 0.5);
+    let [lo_u, hi_u] = [0, 1].map(|k| {
+        let (lo, hi) = (s.u_knots().range().0, s.u_knots().range().1);
+        let reach = |side: usize| {
+            if range.length[side].is_finite() {
+                range.length[side] * (1.0 - 1e-6)
+            } else {
+                far
+            }
+        };
+        if k == 0 { lo - reach(0) } else { hi + reach(1) }
+    });
+    let [lo_v, hi_v] = [0, 1].map(|k| {
+        let (lo, hi) = (s.v_knots().range().0, s.v_knots().range().1);
+        let reach = |side: usize| {
+            if range.length[side].is_finite() {
+                range.length[side] * (1.0 - 1e-6)
+            } else {
+                far
+            }
+        };
+        if k == 0 { lo - reach(2) } else { hi + reach(3) }
+    });
+    let steps = 24;
+    for i in 0..=steps {
+        for j in 0..=steps {
+            let (u, v) = (
+                lo_u + (hi_u - lo_u) * i as f64 / steps as f64,
+                lo_v + (hi_v - lo_v) * j as f64 / steps as f64,
+            );
+            let n = numerator(s, u, v);
+            assert!(
+                n.dot(m) > 0.0,
+                "{what}: the normal numerator {n:?} at ({u}, {v}) of the box {range:?} points away from {m:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_corner_that_folds_limits_every_side_to_the_widest_box_that_is_regular() {
+    // J = 1 − (u + v) / 20 vanishes on u + v = 20: the box that reaches r on every side holds the corner (1 + r, 1 + r)
+    // with J = 1 − (2 + 2r) / 20 ≥ 0 up to r = 9, though each of the sides UMax and VMax alone reaches 18 and the
+    // other two never fold. All four reach 9 widths, to the precision of the proof, a thousandth.
+    let s = corner_fold(20.0);
+    for t in motions().into_iter().chain([Transform::from_translation(Vec3::ZERO)]) {
+        let range = moved_copy(&s, &t).regular_range();
+        for (side, &reach) in range.length.iter().enumerate() {
+            assert!(
+                (9.0 * (1.0 - 2e-3)..=9.0 * (1.0 + 1e-9)).contains(&reach),
+                "side {side}: {:?} against the reach 9 of the widest regular box",
+                range.length
+            );
+        }
+    }
+    let range = s.regular_range();
+    assert_regular_over("the widest box", &s, range, 0.0);
+    // One more width on every side crosses the fold at the corner (11, 11), where J = −0.1: a wider box is none.
+    let m = s.normal(0.5, 0.5);
+    assert!(
+        numerator(&s, 11.0, 11.0).dot(m) < 0.0,
+        "J = {:?}",
+        numerator(&s, 11.0, 11.0)
+    );
+}
+
+#[test]
+fn a_side_that_folds_keeps_its_fold_and_leaves_the_others_their_rays_where_the_box_is_regular() {
+    // The rays of the fan across UMax meet at u = 1/a, a fold at 1/a − 1; the other three sides run on for ever:
+    // the box [−∞, 1/a] × ℝ is regular up to a thousandth before the fold, and no side is given up for it.
+    for a in [0.25, 1e-2, 1e-3] {
+        let s = fan(a);
+        let fold = 1.0 / a - 1.0;
+        for t in motions() {
+            let range = moved_copy(&s, &t).regular_range();
+            assert!(
+                (range.length[1] - fold).abs() <= 1e-5 * fold,
+                "a = {a}: {:?}, the fold at {fold}",
+                range.length
+            );
+            assert!(
+                range.length[0].is_infinite() && range.length[2].is_infinite() && range.length[3].is_infinite(),
+                "a = {a}: {:?}",
+                range.length
+            );
+        }
+    }
+}
+
+#[test]
+fn a_surface_without_a_fold_keeps_its_rays_in_every_direction() {
+    for (what, s) in [("a rectangle", rectangle()), ("a sheared strip", sheared_strip())] {
+        for t in motions().into_iter().chain([far_translation()]) {
+            let range = moved_copy(&s, &t).regular_range();
+            assert!(
+                range.length.iter().all(|l| l.is_infinite()),
+                "{what}: {:?}",
+                range.length
+            );
+        }
+    }
+}
+
+/// A parallelogram over [0, 1]²: S = (u + v / 2, v, 0), constant Jacobian, so that its rays never meet.
+fn sheared_strip() -> NurbsSurface {
+    let points = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.5, 1.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.5, 1.0, 0.0),
+    ];
+    NurbsSurface::new(clamped(1, &[]), clamped(1, &[]), points, Vec::new()).expect("a regular parallelogram")
+}
+
+#[test]
+fn the_cell_of_the_pebble_reaches_across_its_smooth_edge_though_its_extension_folds_far_away() {
+    // The extension in u folds where X(u) = 0, 17.15 widths along u; the sides in v are regular along all of it up to
+    // there, so that no side is limited but UMax, which keeps its fold. By the order of the proof (u first, then v along
+    // the whole extension in u) the sides in v reached 0.
+    let s = cell_of_the_pebble();
+    for t in motions().into_iter().chain([Transform::from_translation(Vec3::ZERO)]) {
+        let range = moved_copy(&s, &t).regular_range();
+        assert!(
+            range.length[0].is_infinite() && range.length[2].is_infinite() && range.length[3].is_infinite(),
+            "{:?}",
+            range.length
+        );
+        assert!((range.length[1] - 16.148148).abs() <= 1e-3, "{:?}", range.length);
+    }
+    assert_regular_over("the cell", &s, s.regular_range(), 40.0);
+    // The domain is the box, and a point 0.01 beyond the side across the smooth edge lies in it.
+    let d = s.domain(region(-1.0, 2.0, -1.0, 2.0));
+    assert_eq!((d.range.min.y, d.range.max.y), (-1.0, 2.0));
+}
+
+#[test]
+fn the_regular_range_of_a_surface_is_that_of_its_transposed_copy() {
+    for (what, s) in shapes() {
+        let range = s.regular_range();
+        let swapped = transposed(&s).regular_range();
+        let expected = RegularRange {
+            length: [range.length[2], range.length[3], range.length[0], range.length[1]],
+        };
+        assert_same_range(what, expected, swapped);
+    }
+}
+
 /// The patches whose regular range the rigid motions are checked on: parallel rays, converging rays, bicubic and
 /// biquintic free forms, a rational one.
 fn shapes() -> Vec<(&'static str, NurbsSurface)> {
@@ -904,6 +1114,8 @@ fn shapes() -> Vec<(&'static str, NurbsSurface)> {
         ("a bicubic wave", wave()),
         ("a biquintic", biquintic()),
         ("a quarter cylinder", quarter_cylinder()),
+        ("a cell of the pebble", cell_of_the_pebble()),
+        ("a corner that folds", corner_fold(20.0)),
     ]
 }
 
