@@ -1,0 +1,486 @@
+//! What the round primitives share: a blueprint of nominal limit points, faces and tags that is placed so that the
+//! surface passes through the nominal points, and the pieces the shapes are made of (a ring of vertices, a tube of rows
+//! of rings, a disc of quads around a grid).
+//!
+//! **The nominal sizes hold for the surface.** The vertices of a primitive are first given the places the surface is to
+//! pass through, the nominal places: on the circle, the sphere, the torus. The positions of the cage are then solved
+//! ([`Layout::solve_limit_points`](crate::Layout::solve_limit_points)) so that the limit point of every vertex lies at
+//! its nominal place. For a ring of m vertices that is on its own the cage radius is R · 6 / (4 + 2 cos(2π / m)) for the
+//! radius R of the circle through the limit points: the weights of a vertex on a crease or boundary are (1, 4, 1) / 6.
+//! The rule is the same wherever a vertex lies: the corner vertex of a cone is its own limit point, so its position is
+//! its nominal place; the rim vertices between a tube and a cap lie on a crease, so their limit points move along
+//! the rim only, and the rest of the cage adapts to them.
+
+use std::f64::consts::TAU;
+
+use pm_geometry::Frame;
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin, sqrt};
+
+use crate::builder::CageBuilder;
+use crate::cage::{Cage, Elements};
+use crate::error::{CageError, Parameter};
+use crate::ids::VertexIndex;
+use crate::ops::limit::layout_of;
+use crate::ops::{FACES_PER_DIRECTION_MAX, Outcome};
+use crate::sharpness::{Sharpness, VALENCE_MAX};
+
+/// The fewest faces around an axis: a ring of two faces would have two edges between the same two vertices.
+pub const FACES_AROUND_MIN: u32 = 3;
+
+/// The most faces around a pole of a sphere: the faces of the pole are the faces around a smooth vertex, at most
+/// [`VALENCE_MAX`].
+pub const POLE_FACES_MAX: u32 = VALENCE_MAX as u32;
+
+/// The most faces around the tip of a cone: the tip is a corner, whose single sector has at most one face fewer than the
+/// valence limit ([`VALENCE_MAX`]) of a vertex.
+pub const TIP_FACES_MAX: u32 = VALENCE_MAX as u32 - 1;
+
+/// How far the corners of the centre grid of a disc lie from its centre, as a fraction of the radius of the disc: the
+/// grid of quads in the middle then spans about a third of the diameter along its sides and the rings of quads between
+/// it and the circle keep a width of the same order as the grid cells. A shape parameter of the layout, not a tolerance.
+const CENTRE_GRID_REACH: f64 = 0.5;
+
+/// Which ends of a cylinder or a cone are closed by a disc of quads.
+///
+/// The disc is joined to the tube along a rim whose edges are creases, so the surface has a sharp edge there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Caps {
+    /// The end at the base of the shape, where the height is 0; its disc faces against the axis.
+    pub bottom: bool,
+    /// The end at the height of the shape; its disc faces along the axis.
+    pub top: bool,
+}
+
+/// A round primitive before it is placed: the vertices with the places the surface is to pass through, the faces, and
+/// the tags. The faces face outward in the frame of the shape.
+///
+/// Invariants: `faces` hold indices of `nominal`, at least 3 and each once; `creases` name two vertices that share a
+/// face side; `corners` name vertices. Kept by the methods that add to it; the cage that is built from it is checked
+/// by [`Blueprint::place`].
+///
+/// # Cost
+/// 24 bytes per vertex and a list of corners per face.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Blueprint {
+    nominal: Vec<Vec3>,
+    faces: Vec<Vec<usize>>,
+    creases: Vec<[usize; 2]>,
+    corners: Vec<usize>,
+}
+
+impl Blueprint {
+    /// A blueprint without elements.
+    pub(crate) fn new() -> Blueprint {
+        Blueprint::default()
+    }
+
+    /// Adds a vertex whose limit point is to lie at `nominal`, and returns its index.
+    pub(crate) fn vertex(&mut self, nominal: Vec3) -> usize {
+        self.nominal.push(nominal);
+        self.nominal.len() - 1
+    }
+
+    /// Adds a face over the vertices, in the order around it that faces outward.
+    pub(crate) fn face(&mut self, corners: &[usize]) {
+        self.faces.push(corners.to_vec());
+    }
+
+    /// Makes the edge between two vertices a crease.
+    pub(crate) fn crease(&mut self, a: usize, b: usize) {
+        self.creases.push([a, b]);
+    }
+
+    /// Makes a vertex a corner.
+    pub(crate) fn corner(&mut self, vertex: usize) {
+        self.corners.push(vertex);
+    }
+
+    /// The positions of the vertices for which their limit points lie at their nominal places.
+    ///
+    /// # Errors
+    /// [`CageError::NoSurface`] if the cage of the blueprint has no surface (a bug of the shape), and the errors of
+    /// [`Layout::solve_limit_points`](crate::Layout::solve_limit_points).
+    ///
+    /// # Cost
+    /// The layout of the shape and up to [`PULL_STEPS_MAX`](crate::PULL_STEPS_MAX) rounds over its vertices.
+    fn solved(&self) -> Result<Vec<Vec3>, CageError> {
+        let mut builder = CageBuilder::new(&Cage::new());
+        let ids: Vec<_> = self.nominal.iter().map(|&p| builder.add_vertex(p)).collect();
+        for face in &self.faces {
+            let corners: Vec<_> = face.iter().map(|&v| ids[v]).collect();
+            builder.add_face(&corners);
+        }
+        for &[a, b] in &self.creases {
+            let edge = builder
+                .edge_between(ids[a], ids[b])
+                .expect("the vertices of a crease of a blueprint share a face side");
+            builder.set_sharpness(edge, Sharpness::Crease);
+        }
+        for &vertex in &self.corners {
+            builder.set_corner(ids[vertex], true);
+        }
+        let scratch = builder.finish().cage;
+        let layout = layout_of(&scratch)?;
+        let topology = scratch.topology();
+        let unknowns: Vec<VertexIndex> = ids
+            .iter()
+            .map(|&id| topology.vertex_index(id).expect("the scratch cage holds the vertex"))
+            .collect();
+        let solution = layout.solve_limit_points(&scratch.positions(), &unknowns, |k, _| Some(self.nominal[k]))?;
+        Ok(unknowns.iter().map(|vertex| solution.positions[vertex.at()]).collect())
+    }
+
+    /// Adds the shape to a cage as a component of its own, placed in a frame, with its limit points at the nominal places.
+    ///
+    /// # Parameters
+    /// - `cage`: the cage the shape is added to.
+    /// - `frame`: where the shape stands: its nominal places are in the frame, and a frame that mirrors turns the faces
+    ///   round so that they still face outward.
+    ///
+    /// # Errors
+    /// The errors of the solve, and the violations of [`Cage::check`] the positions can cause: a vertex outside the model
+    /// space.
+    pub(crate) fn place(&self, cage: &Cage, frame: &Frame) -> Result<Outcome, CageError> {
+        let positions = self.solved()?;
+        let mut builder = CageBuilder::new(cage);
+        let ids: Vec<_> = positions.iter().map(|&p| builder.add_vertex(frame.global(p))).collect();
+        let mut selection = Elements::default();
+        for face in &self.faces {
+            let mut corners: Vec<_> = face.iter().map(|&v| ids[v]).collect();
+            if frame.is_mirrored() {
+                corners.reverse();
+            }
+            selection.faces.push(builder.add_face(&corners));
+        }
+        for &[a, b] in &self.creases {
+            let edge = builder
+                .edge_between(ids[a], ids[b])
+                .expect("the vertices of a crease of a blueprint share a face side");
+            builder.set_sharpness(edge, Sharpness::Crease);
+        }
+        for &vertex in &self.corners {
+            builder.set_corner(ids[vertex], true);
+        }
+        Outcome::checked(builder.finish(), selection)
+    }
+}
+
+/// The point of the circle of radius `radius` at the height `z` of the vertex `k` of a ring of `around` vertices: the
+/// vertices are at equal angles, the vertex 0 at the angle `phase` steps from the x axis.
+pub(crate) fn ring_point(radius: f64, z: f64, k: usize, around: usize, phase: f64) -> Vec3 {
+    let angle = TAU * (k as f64 + phase) / around as f64;
+    Vec3::new(radius * cos(angle), radius * sin(angle), z)
+}
+
+/// The vertices of a ring at the height `z`, each given the nominal place [`ring_point`] has.
+pub(crate) fn add_ring(blueprint: &mut Blueprint, radius: f64, z: f64, around: usize, phase: f64) -> Vec<usize> {
+    (0..around)
+        .map(|k| blueprint.vertex(ring_point(radius, z, k, around, phase)))
+        .collect()
+}
+
+/// A number of faces along a direction, checked against its own limits.
+///
+/// # Parameters
+/// - `value`: the number.
+/// - `which`: the parameter, for the error.
+/// - `least`: the fewest faces.
+/// - `most`: the most faces.
+///
+/// # Errors
+/// [`CageError::CountOutOfRange`] with `which` if the number lies outside `least` … `most`.
+pub(crate) fn count_between(value: u32, which: Parameter, least: u32, most: u32) -> Result<usize, CageError> {
+    if (least..=most).contains(&value) {
+        Ok(value as usize)
+    } else {
+        Err(CageError::CountOutOfRange(which))
+    }
+}
+
+/// The number of faces around an axis, checked: [`FACES_AROUND_MIN`] to [`FACES_PER_DIRECTION_MAX`], and even where a
+/// disc of quads with a grid in the middle is made.
+///
+/// # Errors
+/// [`CageError::CountOutOfRange`] with [`Parameter::FacesAround`].
+pub(crate) fn faces_around(value: u32, grid_in_the_middle: bool) -> Result<usize, CageError> {
+    let around = count_between(value, Parameter::FacesAround, FACES_AROUND_MIN, FACES_PER_DIRECTION_MAX)?;
+    if grid_in_the_middle && !around.is_multiple_of(2) {
+        return Err(CageError::CountOutOfRange(Parameter::FacesAround));
+    }
+    Ok(around)
+}
+
+/// The number of rings of a disc, checked: 1 to [`FACES_PER_DIRECTION_MAX`].
+///
+/// # Errors
+/// [`CageError::CountOutOfRange`] with [`Parameter::Rings`].
+pub(crate) fn rings(value: u32) -> Result<usize, CageError> {
+    count_between(value, Parameter::Rings, 1, FACES_PER_DIRECTION_MAX)
+}
+
+/// The sides of the grid in the middle of a disc of `around` faces around: a grid of p × q faces has 2 (p + q) vertices
+/// on its outline, one for each face around, and the sides differ by at most one, so p = ⌊around / 4⌋ and q the rest.
+///
+/// # Preconditions
+/// `around` is even and at least 4.
+pub(crate) fn grid_sides(around: usize) -> [usize; 2] {
+    assert!(
+        around >= 4 && around.is_multiple_of(2),
+        "a grid in the middle has a rectangle of faces"
+    );
+    let p = around / 4;
+    [p, around / 2 - p]
+}
+
+/// The phase of the ring of a disc with a grid in the middle: its vertex 0 lies half the faces of the short side of the
+/// grid before the x axis, so that the disc is symmetric about the x axis.
+pub(crate) fn grid_phase(around: usize) -> f64 {
+    let [_, q] = grid_sides(around);
+    -(q as f64) / 2.0
+}
+
+/// How a disc faces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Facing {
+    /// Along the z axis of the frame.
+    Up,
+    /// Against it.
+    Down,
+}
+
+/// What a disc is made of.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DiscShape {
+    /// The radius of the outer circle.
+    pub(crate) radius: f64,
+    /// The radius of the hole, or nothing for a grid of quads in the middle.
+    pub(crate) hole: Option<f64>,
+    /// The number of rings of quads, from the grid or the hole out to the circle.
+    pub(crate) rings: usize,
+    /// The height of the plane of the disc.
+    pub(crate) z: f64,
+    /// Which way it faces.
+    pub(crate) facing: Facing,
+    /// The number of faces around.
+    pub(crate) around: usize,
+    /// The phase of its rings, in steps of the ring ([`ring_point`]).
+    pub(crate) phase: f64,
+}
+
+/// What the rings of a disc start from: the places of the outline of the grid in the middle, or the radius of the hole.
+enum Middle {
+    Grid(Vec<Vec3>),
+    Hole(f64),
+}
+
+/// Adds the vertices and faces of a disc in a plane: rings of quads around a grid of quads in the middle, or around a hole,
+/// the outer ring being a ring that is given or made.
+///
+/// ```text
+///   o-----o-----o       Disc of 8 faces around, one ring: a grid of 2 × 2 faces (+) in the middle, the circle (o) drawn as
+///   |\    |    /|       a square. Every vertex of the outline of the grid is joined to the vertex of the circle that
+///   | +---+---+ |       has its place in the ring; the four corners of the grid have valence 3 (two sides of the grid and
+///   o-+---+---+-o       one edge to the circle), every other vertex inside the disc valence 4. A disc of 6 faces around
+///   | +---+---+ |       has a grid of 1 × 2 faces, one of 12 faces around a grid of 3 × 3.
+///   |/    |    \|
+///   o-----o-----o
+/// ```
+///
+/// The grid has p × q faces with p + q = around / 2, so that its outline has `around` vertices, and the sides differ by at
+/// most one (p = ⌊around / 4⌋). The vertices of the rings lie in equal steps between the outline of the grid (the vertices
+/// in equal steps along a rectangle whose corners are [`CENTRE_GRID_REACH`] of the radius from the centre) and the circle
+/// (equal angles), a vertex of the outline being paired with the vertex of the circle of the same place in the ring.
+/// With a hole the rings run between the circle of the hole and the outer circle in equal steps of the radius.
+///
+/// # Parameters
+/// - `blueprint`: where the vertices and faces go.
+/// - `shape`: the radius, the hole, the rings, the height, the facing, the faces around and the phase.
+/// - `rim`: the vertices of the outer ring if they exist (the rim of a tube), in the order of the ring; the disc then
+///   makes no vertices for its outer ring but uses these.
+///
+/// # Returns
+/// The vertices of the outer ring, in the order of the ring.
+///
+/// # Preconditions
+/// Without a hole `shape.around` is even and at least 4 and `shape.phase` is [`grid_phase`]; a hole is smaller than the
+/// radius; a rim has `shape.around` vertices at the nominal places of the outer ring.
+pub(crate) fn add_disc(blueprint: &mut Blueprint, shape: &DiscShape, rim: Option<&[usize]>) -> Vec<usize> {
+    let DiscShape {
+        radius,
+        hole,
+        rings,
+        z,
+        facing,
+        around,
+        phase,
+    } = *shape;
+    let circle = |k: usize, r: f64| ring_point(r, z, k, around, phase);
+    let mut quads: Vec<[usize; 4]> = Vec::new();
+    // The innermost ring: the outline of the grid with the places it has in the plane, or the circle of the hole.
+    let (mut previous, middle): (Vec<usize>, Middle) = match hole {
+        Some(hole) => (
+            (0..around).map(|k| blueprint.vertex(circle(k, hole))).collect(),
+            Middle::Hole(hole),
+        ),
+        None => {
+            let [p, q] = grid_sides(around);
+            let step = 2.0 * CENTRE_GRID_REACH * radius / sqrt((p * p + q * q) as f64);
+            let place = |a: usize, b: usize| {
+                Vec3::new(
+                    (a as f64 - p as f64 / 2.0) * step,
+                    (b as f64 - q as f64 / 2.0) * step,
+                    z,
+                )
+            };
+            // The outline counter-clockwise from the lower right corner, so that its vertices are in the order of the
+            // circle; then the vertices inside.
+            let mut order: Vec<(usize, usize)> = Vec::with_capacity(around);
+            order.extend((0..=q).map(|b| (p, b)));
+            order.extend((0..p).rev().map(|a| (a, q)));
+            order.extend((0..q).rev().map(|b| (0, b)));
+            order.extend((1..p).map(|a| (a, 0)));
+            let mut lattice = vec![usize::MAX; (p + 1) * (q + 1)];
+            for &(a, b) in &order {
+                lattice[a * (q + 1) + b] = blueprint.vertex(place(a, b));
+            }
+            for a in 1..p {
+                for b in 1..q {
+                    lattice[a * (q + 1) + b] = blueprint.vertex(place(a, b));
+                }
+            }
+            for a in 0..p {
+                for b in 0..q {
+                    quads.push([(a, b), (a + 1, b), (a + 1, b + 1), (a, b + 1)].map(|(i, j)| lattice[i * (q + 1) + j]));
+                }
+            }
+            let ring = order.iter().map(|&(a, b)| lattice[a * (q + 1) + b]).collect();
+            (ring, Middle::Grid(order.iter().map(|&(a, b)| place(a, b)).collect()))
+        }
+    };
+    let mut outer = previous.clone();
+    for ring in 1..=rings {
+        let t = ring as f64 / rings as f64;
+        outer = match (ring == rings, rim) {
+            (true, Some(rim)) => rim.to_vec(),
+            _ => (0..around)
+                .map(|k| {
+                    let at = match &middle {
+                        Middle::Grid(points) => points[k] + (circle(k, radius) - points[k]) * t,
+                        Middle::Hole(hole) => circle(k, hole + (radius - hole) * t),
+                    };
+                    blueprint.vertex(at)
+                })
+                .collect(),
+        };
+        for k in 0..around {
+            let next = (k + 1) % around;
+            quads.push([previous[k], outer[k], outer[next], previous[next]]);
+        }
+        previous = outer.clone();
+    }
+    for mut quad in quads {
+        if facing == Facing::Down {
+            quad.reverse();
+        }
+        blueprint.face(&quad);
+    }
+    outer
+}
+
+/// What a row of a tube is: its radius and its height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Row {
+    /// The radius of the circle of the row; 0 for a tip.
+    pub(crate) radius: f64,
+    /// The height of its plane.
+    pub(crate) z: f64,
+}
+
+/// Adds a tube of quads through rows of rings, or of one vertex where a row has the radius 0: the rows are joined by
+/// quads, and by triangles to a tip, which is made a corner. The faces face outward.
+///
+/// # Parameters
+/// - `blueprint`: where the vertices and faces go.
+/// - `rows`: the rows from the first to the last; at least two, and not both of the ends of a row of radius 0.
+/// - `around`: the number of vertices of a ring.
+/// - `phase`: the phase of the rings ([`ring_point`]).
+///
+/// # Returns
+/// The vertices of every row, in the order of its ring; a tip is a row of one vertex.
+pub(crate) fn add_tube(blueprint: &mut Blueprint, rows: &[Row], around: usize, phase: f64) -> Vec<Vec<usize>> {
+    let made: Vec<Vec<usize>> = rows
+        .iter()
+        .map(|row| {
+            if classify(row.radius, LINEAR_RESOLUTION) == Comparison::Within {
+                let tip = blueprint.vertex(Vec3::new(0.0, 0.0, row.z));
+                blueprint.corner(tip);
+                vec![tip]
+            } else {
+                add_ring(blueprint, row.radius, row.z, around, phase)
+            }
+        })
+        .collect();
+    for pair in made.windows(2) {
+        let (low, high) = (&pair[0], &pair[1]);
+        for k in 0..around {
+            let next = (k + 1) % around;
+            match (low.len(), high.len()) {
+                (1, _) => blueprint.face(&[low[0], high[next], high[k]]),
+                (_, 1) => blueprint.face(&[low[k], low[next], high[0]]),
+                _ => blueprint.face(&[low[k], low[next], high[next], high[k]]),
+            }
+        }
+    }
+    made
+}
+
+/// The caps of a tube that exist: a cap on an end whose row is a tip is left out, since the tip closes that end.
+pub(crate) fn effective_caps(rows: &[Row], caps: Caps) -> Caps {
+    let open = |row: &Row| classify(row.radius, LINEAR_RESOLUTION) != Comparison::Within;
+    Caps {
+        bottom: caps.bottom && open(&rows[0]),
+        top: caps.top && open(&rows[rows.len() - 1]),
+    }
+}
+
+/// Adds a tube through rows with a disc of quads on the ends that are capped, joined to the tube along a rim of
+/// creases.
+///
+/// # Parameters
+/// - `blueprint`: where the vertices and faces go.
+/// - `rows`: the rows of the tube, from the base up ([`add_tube`]).
+/// - `around`: the number of faces around.
+/// - `caps`: the ends to close; a cap on a tip is left out.
+/// - `cap_rings`: the number of rings of quads of a cap.
+///
+/// # Preconditions
+/// `around` is even if an end is capped; `cap_rings` is at least 1 and the tube has a row of nonzero radius.
+pub(crate) fn add_capped_tube(blueprint: &mut Blueprint, rows: &[Row], around: usize, caps: Caps, cap_rings: usize) {
+    let caps = effective_caps(rows, caps);
+    let phase = if caps.bottom || caps.top {
+        grid_phase(around)
+    } else {
+        0.0
+    };
+    let made = add_tube(blueprint, rows, around, phase);
+    let ends = [(caps.bottom, 0, Facing::Down), (caps.top, rows.len() - 1, Facing::Up)];
+    for (capped, at, facing) in ends {
+        if !capped {
+            continue;
+        }
+        let rim = &made[at];
+        let shape = DiscShape {
+            radius: rows[at].radius,
+            hole: None,
+            rings: cap_rings,
+            z: rows[at].z,
+            facing,
+            around,
+            phase,
+        };
+        add_disc(blueprint, &shape, Some(rim));
+        for k in 0..around {
+            blueprint.crease(rim[k], rim[(k + 1) % around]);
+        }
+    }
+}

@@ -6,9 +6,9 @@ use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::CageError;
 use crate::ids::CageVertexId;
+use crate::ops::Outcome;
 use crate::ops::limit::{layout_of, placed_vertices};
 use crate::ops::support::moved;
-use crate::ops::Outcome;
 use crate::source::GeometrySource;
 
 /// The parameters of the tool Interpolate: the surface is to pass through the positions the chosen vertices have now.

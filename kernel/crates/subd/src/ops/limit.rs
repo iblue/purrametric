@@ -21,7 +21,9 @@ use crate::subd_error::SubdError;
 /// without a face.
 pub(crate) fn no_surface(error: &SubdError) -> CageError {
     let first_face = |faces: &[CageFaceId]| {
-        let face = faces.first().expect("a failure of the conversion names at least one face");
+        let face = faces
+            .first()
+            .expect("a failure of the conversion names at least one face");
         CageError::NoSurface(Element::Face(*face))
     };
     match error {

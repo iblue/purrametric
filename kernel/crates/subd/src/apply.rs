@@ -43,9 +43,15 @@ use crate::ops::insert_point::{self, InsertPointParameters};
 use crate::ops::inset::{self, InsetParameters};
 use crate::ops::offset_edges::{self, OffsetEdgesParameters};
 use crate::ops::subdivide::{self, SubdivideParameters};
-// The tools that need the surface of the cage (Interpolate, Pull).
+// The tools that need the surface of the cage (Interpolate, Pull) and the round primitives.
+use crate::ops::cone::{self, ConeParameters};
+use crate::ops::cylinder::{self, CylinderParameters};
+use crate::ops::disc::{self, DiscParameters};
 use crate::ops::interpolate::{self, InterpolateParameters};
 use crate::ops::pull::{self, PullParameters};
+use crate::ops::quadball::{self, QuadballParameters};
+use crate::ops::sphere::{self, SphereParameters};
+use crate::ops::torus::{self, TorusParameters};
 use crate::source::GeometrySource;
 
 /// A tool: one variant per tool, with the parameters of the tool.
@@ -131,6 +137,19 @@ pub enum CageOp {
     Interpolate(InterpolateParameters),
     /// Vertices moved onto the targets, as cage points or so that their limit points lie there.
     Pull(PullParameters),
+    // The round primitives.
+    /// An open disc of quads: a grid in the middle or a hole, rings around it, added as a component.
+    Disc(DiscParameters),
+    /// A tube of quads, its ends open or capped, added as a component.
+    Cylinder(CylinderParameters),
+    /// A cone or a truncated cone of quads, its ends open or capped, added as a component.
+    Cone(ConeParameters),
+    /// A sphere with a fan of triangles at each pole, added as a component.
+    Sphere(SphereParameters),
+    /// A sphere of quads only, a cube pushed onto the sphere, added as a component.
+    Quadball(QuadballParameters),
+    /// A closed torus of quads, added as a component.
+    Torus(TorusParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -238,6 +257,12 @@ impl Cage {
             CageOp::Bevel(parameters) => bevel::run(self, parameters, context)?,
             CageOp::Interpolate(parameters) => interpolate::run(self, parameters, context)?,
             CageOp::Pull(parameters) => pull::run(self, parameters, context)?,
+            CageOp::Disc(parameters) => disc::run(self, parameters, context)?,
+            CageOp::Cylinder(parameters) => cylinder::run(self, parameters, context)?,
+            CageOp::Cone(parameters) => cone::run(self, parameters, context)?,
+            CageOp::Sphere(parameters) => sphere::run(self, parameters, context)?,
+            CageOp::Quadball(parameters) => quadball::run(self, parameters, context)?,
+            CageOp::Torus(parameters) => torus::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {

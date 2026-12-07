@@ -6,10 +6,10 @@ use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::{CageError, Parameter};
 use crate::ids::CageVertexId;
+use crate::ops::Outcome;
 use crate::ops::finite;
 use crate::ops::limit::{layout_of, placed_vertices};
 use crate::ops::support::moved;
-use crate::ops::Outcome;
 use crate::source::GeometrySource;
 
 /// What of a vertex lies on the target after Pull.
@@ -76,8 +76,7 @@ pub(crate) fn run(
     match parameters.mode {
         PullMode::Cage => {
             for &vertex in &chosen {
-                let target =
-                    target_of(cage.vertex(vertex).position()).ok_or(CageError::NoTarget(vertex))?;
+                let target = target_of(cage.vertex(vertex).position()).ok_or(CageError::NoTarget(vertex))?;
                 builder.set_position(vertex, target);
             }
         }

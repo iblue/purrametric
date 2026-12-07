@@ -29,17 +29,82 @@ pub struct BoxParameters {
     pub faces: [u32; 3],
 }
 
-/// The lattice points of the box: the grid of its vertices, of which only those on its surface exist.
-struct Lattice {
-    counts: [usize; 3],
-    vertices: Vec<Option<CageVertexId>>,
+/// The surface of a box of quads as pure topology: the lattice points that carry vertices and the faces over them, outward.
+///
+/// Invariants: `points` lists the lattice points (i, j, k) with 0 ≤ i ≤ `counts[0]`, 0 ≤ j ≤ `counts[1]`, 0 ≤ k ≤
+/// `counts[2]` that lie on the surface, the lowest layer of the height first, within a layer row by row along the
+/// width, within a row along the length; `faces` lists quads as indices into `points`, by side in the order bottom,
+/// top, front (the side at the smallest width), back, left (the smallest length), right, within a side row by row;
+/// every quad runs counter-clockwise seen from outside. Established by [`BoxSurface::new`].
+///
+/// # Cost
+/// O(faces): 8 bytes per face index and 12 per point.
+#[derive(Clone, Debug)]
+pub(crate) struct BoxSurface {
+    pub(crate) points: Vec<[usize; 3]>,
+    pub(crate) faces: Vec<[usize; 4]>,
 }
 
-impl Lattice {
-    /// The vertex at the lattice point (i, j, k).
-    fn at(&self, i: usize, j: usize, k: usize) -> CageVertexId {
-        let [nx, ny, _] = self.counts;
-        self.vertices[(k * (ny + 1) + j) * (nx + 1) + i].expect("the face of a box lies on its surface")
+impl BoxSurface {
+    /// The surface of a box of `counts[0]` × `counts[1]` × `counts[2]` quads.
+    ///
+    /// # Preconditions
+    /// Every count is at least 1.
+    pub(crate) fn new(counts: [usize; 3]) -> BoxSurface {
+        let [nx, ny, nz] = counts;
+        assert!(
+            nx >= 1 && ny >= 1 && nz >= 1,
+            "a box has at least one face along every direction"
+        );
+        let mut slot = vec![usize::MAX; (nx + 1) * (ny + 1) * (nz + 1)];
+        let mut points = Vec::new();
+        for k in 0..=nz {
+            for j in 0..=ny {
+                for i in 0..=nx {
+                    let on_surface = i == 0 || i == nx || j == 0 || j == ny || k == 0 || k == nz;
+                    if on_surface {
+                        slot[(k * (ny + 1) + j) * (nx + 1) + i] = points.len();
+                        points.push([i, j, k]);
+                    }
+                }
+            }
+        }
+        let at = |i: usize, j: usize, k: usize| slot[(k * (ny + 1) + j) * (nx + 1) + i];
+        let mut faces = Vec::new();
+        // Bottom (normal −z) and top (+z): the grid of the length and the width.
+        for j in 0..ny {
+            for i in 0..nx {
+                faces.push([(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)].map(|(a, b)| at(a, b, 0)));
+            }
+        }
+        for j in 0..ny {
+            for i in 0..nx {
+                faces.push([(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(a, b)| at(a, b, nz)));
+            }
+        }
+        // Front (−y) and back (+y): the grid of the length and the height.
+        for k in 0..nz {
+            for i in 0..nx {
+                faces.push([(i, k), (i + 1, k), (i + 1, k + 1), (i, k + 1)].map(|(a, c)| at(a, 0, c)));
+            }
+        }
+        for k in 0..nz {
+            for i in 0..nx {
+                faces.push([(i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k)].map(|(a, c)| at(a, ny, c)));
+            }
+        }
+        // Left (−x) and right (+x): the grid of the width and the height.
+        for k in 0..nz {
+            for j in 0..ny {
+                faces.push([(j, k), (j, k + 1), (j + 1, k + 1), (j + 1, k)].map(|(b, c)| at(0, b, c)));
+            }
+        }
+        for k in 0..nz {
+            for j in 0..ny {
+                faces.push([(j, k), (j + 1, k), (j + 1, k + 1), (j, k + 1)].map(|(b, c)| at(nx, b, c)));
+            }
+        }
+        BoxSurface { points, faces }
     }
 }
 
@@ -83,79 +148,29 @@ pub(crate) fn run(
         count(faces[1], Parameter::WidthFaces)?,
         count(faces[2], Parameter::HeightFaces)?,
     ];
-    let [nx, ny, nz] = counts;
+    let surface = BoxSurface::new(counts);
 
     let mut builder = CageBuilder::new(cage);
-    let mut lattice = Lattice {
-        counts,
-        vertices: vec![None; (nx + 1) * (ny + 1) * (nz + 1)],
-    };
-    for k in 0..=nz {
-        for j in 0..=ny {
-            for i in 0..=nx {
-                let on_surface = i == 0 || i == nx || j == 0 || j == ny || k == 0 || k == nz;
-                if !on_surface {
-                    continue;
-                }
-                let local = Vec3::new(
-                    length * (i as f64 / nx as f64),
-                    width * (j as f64 / ny as f64),
-                    height * (k as f64 / nz as f64),
-                );
-                lattice.vertices[(k * (ny + 1) + j) * (nx + 1) + i] =
-                    Some(builder.add_vertex(placement.point(length, width, local)));
-            }
-        }
-    }
-
-    let add = |builder: &mut CageBuilder, corners: [CageVertexId; 4]| {
-        let mut corners = corners;
+    let ids: Vec<CageVertexId> = surface
+        .points
+        .iter()
+        .map(|&[i, j, k]| {
+            let local = Vec3::new(
+                length * (i as f64 / counts[0] as f64),
+                width * (j as f64 / counts[1] as f64),
+                height * (k as f64 / counts[2] as f64),
+            );
+            builder.add_vertex(placement.point(length, width, local))
+        })
+        .collect();
+    let mut selection = Elements::default();
+    for quad in &surface.faces {
+        let mut corners = quad.map(|point| ids[point]);
         if placement.reverses_faces() {
             corners.reverse();
         }
-        builder.add_face(&corners)
-    };
-    let mut selection = Elements::default();
-    // Bottom (normal −z) and top (+z): the grid of the length and the width.
-    for j in 0..ny {
-        for i in 0..nx {
-            let bottom = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)].map(|(a, b)| lattice.at(a, b, 0));
-            selection.faces.push(add(&mut builder, bottom));
-        }
+        selection.faces.push(builder.add_face(&corners));
     }
-    for j in 0..ny {
-        for i in 0..nx {
-            let top = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(a, b)| lattice.at(a, b, nz));
-            selection.faces.push(add(&mut builder, top));
-        }
-    }
-    // Front (−y) and back (+y): the grid of the length and the height.
-    for k in 0..nz {
-        for i in 0..nx {
-            let front = [(i, k), (i + 1, k), (i + 1, k + 1), (i, k + 1)].map(|(a, c)| lattice.at(a, 0, c));
-            selection.faces.push(add(&mut builder, front));
-        }
-    }
-    for k in 0..nz {
-        for i in 0..nx {
-            let back = [(i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k)].map(|(a, c)| lattice.at(a, ny, c));
-            selection.faces.push(add(&mut builder, back));
-        }
-    }
-    // Left (−x) and right (+x): the grid of the width and the height.
-    for k in 0..nz {
-        for j in 0..ny {
-            let left = [(j, k), (j, k + 1), (j + 1, k + 1), (j + 1, k)].map(|(b, c)| lattice.at(0, b, c));
-            selection.faces.push(add(&mut builder, left));
-        }
-    }
-    for k in 0..nz {
-        for j in 0..ny {
-            let right = [(j, k), (j + 1, k), (j + 1, k + 1), (j, k + 1)].map(|(b, c)| lattice.at(nx, b, c));
-            selection.faces.push(add(&mut builder, right));
-        }
-    }
-
     let built = builder.finish();
     Ok(Outcome {
         cage: built.cage,

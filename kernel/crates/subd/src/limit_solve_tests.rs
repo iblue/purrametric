@@ -84,12 +84,18 @@ fn the_stencil_of_a_vertex_gives_the_limit_point_of_the_surface_for_every_kind_o
                 );
                 let weights = layout.limit_stencil(vertex);
                 assert!((weights.weight_sum() - 1.0).abs() < AGREEMENT, "{name} {seed}: affine");
-                assert!(weights.apply(&positions).dist(surface) < AGREEMENT, "{name} {seed}: the stencil");
+                assert!(
+                    weights.apply(&positions).dist(surface) < AGREEMENT,
+                    "{name} {seed}: the stencil"
+                );
                 compared += 1;
             }
         }
     }
-    assert!(compared > 500, "the cages of the survey were compared at {compared} vertices");
+    assert!(
+        compared > 500,
+        "the cages of the survey were compared at {compared} vertices"
+    );
 }
 
 #[test]
@@ -116,7 +122,12 @@ fn the_limit_point_of_a_vertex_of_an_octahedron_comes_from_triangles_only() {
     let positions = cage.positions();
     let complex = layout.surface(&positions).expect("a surface");
     for vertex in all_vertices(&cage) {
-        assert!(layout.limit_position(vertex, &positions).dist(layout.limit_point(&complex, vertex)) < AGREEMENT);
+        assert!(
+            layout
+                .limit_position(vertex, &positions)
+                .dist(layout.limit_point(&complex, vertex))
+                < AGREEMENT
+        );
     }
 }
 
@@ -189,7 +200,11 @@ fn a_target_that_runs_away_is_reported_as_a_divergence_after_the_bound() {
         })
         .expect_err("a target a unit away from wherever the limit point is is never reached");
     assert_eq!(error, CageError::PullDiverged(cage.topology().vertex_id(chosen[0])));
-    assert_eq!(asked, PULL_STEPS_MAX + 1, "every round asks once, and the last asks before it gives up");
+    assert_eq!(
+        asked,
+        PULL_STEPS_MAX + 1,
+        "every round asks once, and the last asks before it gives up"
+    );
 }
 
 /// The rounds a solve of all vertices takes to bring every limit point from a reachable target to the resolution: the
@@ -240,8 +255,16 @@ fn measured_cases() -> Vec<(&'static str, Cage, usize)> {
         ("valence 3", jittered(&cube(), 0.05, 1), 91),
         ("valence 12 at the poles", jittered(&sphere(12, 6, 1.0), 0.02, 2), 110),
         ("valence 3 at the poles", jittered(&sphere(3, 4, 1.0), 0.02, 3), 68),
-        ("a face of 4 sides, valence 3", jittered(&prism(4, 1.0, 1.0), 0.02, 4), 91),
-        ("a face of 6 sides, valence 3", jittered(&prism(6, 1.0, 1.0), 0.02, 4), 176),
+        (
+            "a face of 4 sides, valence 3",
+            jittered(&prism(4, 1.0, 1.0), 0.02, 4),
+            91,
+        ),
+        (
+            "a face of 6 sides, valence 3",
+            jittered(&prism(6, 1.0, 1.0), 0.02, 4),
+            176,
+        ),
     ]
 }
 

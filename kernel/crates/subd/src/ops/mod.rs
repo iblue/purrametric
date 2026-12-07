@@ -65,6 +65,14 @@ pub(crate) mod subdivide;
 pub(crate) mod interpolate;
 pub(crate) mod limit;
 pub(crate) mod pull;
+// The round primitives (Disc, Cylinder, Cone, Sphere, Quadball, Torus) and what they share.
+pub(crate) mod cone;
+pub(crate) mod cylinder;
+pub(crate) mod disc;
+pub(crate) mod quadball;
+pub(crate) mod round;
+pub(crate) mod sphere;
+pub(crate) mod torus;
 
 /// The most faces a primitive has along one of its directions.
 ///

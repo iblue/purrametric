@@ -118,15 +118,17 @@ mod frame_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
-mod limit_tests;
-#[cfg(test)]
 mod limit_solve_tests;
+#[cfg(test)]
+mod limit_tests;
 #[cfg(test)]
 mod limit_weights_tests;
 #[cfg(test)]
 mod objective_survey;
 #[cfg(test)]
 mod objective_tests;
+#[cfg(test)]
+mod ops_round_tests;
 #[cfg(test)]
 mod ops_shape_tests;
 #[cfg(test)]
@@ -226,3 +228,11 @@ pub use walk::{Chain, EdgeRing};
 // The tools that need the surface of the cage.
 pub use ops::interpolate::InterpolateParameters;
 pub use ops::pull::{PullMode, PullParameters};
+// The round primitives.
+pub use ops::cone::ConeParameters;
+pub use ops::cylinder::CylinderParameters;
+pub use ops::disc::DiscParameters;
+pub use ops::quadball::QuadballParameters;
+pub use ops::round::{Caps, FACES_AROUND_MIN, POLE_FACES_MAX, TIP_FACES_MAX};
+pub use ops::sphere::SphereParameters;
+pub use ops::torus::TorusParameters;

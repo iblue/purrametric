@@ -74,7 +74,7 @@ fn ids(cage: &Cage, numbers: &[u32]) -> Vec<CageVertexId> {
 }
 
 /// The limit points of all vertices of a cage, from the surface.
-fn limit_points(cage: &Cage) -> Vec<Vec3> {
+pub(crate) fn limit_points(cage: &Cage) -> Vec<Vec3> {
     let layout = cage.layout(SubdFaces::Merged).expect("a layout");
     let positions = cage.positions();
     let complex = layout.surface(&positions).expect("a surface");
@@ -109,12 +109,20 @@ fn interpolate_makes_the_surface_pass_through_the_present_positions_of_the_chose
     }
     for (id, vertex) in cage.vertices() {
         if !chosen.contains(&id) {
-            assert_eq!(applied.cage.vertex(id).position(), vertex.position(), "{id:?} was not chosen");
+            assert_eq!(
+                applied.cage.vertex(id).position(),
+                vertex.position(),
+                "{id:?} was not chosen"
+            );
         }
     }
     assert_eq!(applied.selection.vertices.len(), chosen.len());
     assert!(applied.created.vertices.is_empty());
-    assert_eq!(snapshot(&applied.cage).faces, snapshot(&cage).faces, "the topology is the same");
+    assert_eq!(
+        snapshot(&applied.cage).faces,
+        snapshot(&cage).faces,
+        "the topology is the same"
+    );
 }
 
 #[test]
@@ -168,7 +176,10 @@ fn interpolate_leaves_frozen_vertices_and_places_the_others() {
 fn interpolate_names_what_it_cannot_do() {
     let cage = sheet(3.0, 3.0, [3, 3]);
     assert_eq!(
-        fails(&cage, CageOp::Interpolate(InterpolateParameters { vertices: Vec::new() })),
+        fails(
+            &cage,
+            CageOp::Interpolate(InterpolateParameters { vertices: Vec::new() })
+        ),
         CageError::EmptySelection
     );
     // The corners of a jittered cube: the limit masks of its vertices have a null space (the alternating mode), so the
@@ -242,7 +253,10 @@ fn pull_in_limit_mode_puts_the_limit_points_on_a_plane_and_leaves_the_others() {
     for &vertex in &chosen {
         let index = applied.cage.topology().vertex_index(vertex).expect("a vertex").at();
         let height = (limits[index] - source.point).dot(tilted);
-        assert!(height.abs() < LINEAR_RESOLUTION, "{vertex:?} lies {height} off the plane");
+        assert!(
+            height.abs() < LINEAR_RESOLUTION,
+            "{vertex:?} lies {height} off the plane"
+        );
     }
     for (id, vertex) in cage.vertices() {
         if !chosen.contains(&id) {
@@ -296,7 +310,10 @@ fn pull_in_limit_mode_puts_the_limit_points_on_a_sphere_and_on_a_cylinder() {
     for &vertex in &ids(&near, &interior) {
         let index = applied.cage.topology().vertex_index(vertex).expect("a vertex").at();
         let radial = Vec3::new(limits[index].x, limits[index].y, 0.0).length();
-        assert!((radial - 2.0).abs() < LINEAR_RESOLUTION, "{vertex:?} lies at radius {radial}");
+        assert!(
+            (radial - 2.0).abs() < LINEAR_RESOLUTION,
+            "{vertex:?} lies at radius {radial}"
+        );
     }
 }
 
@@ -321,7 +338,10 @@ fn pull_in_limit_mode_with_an_offset_puts_the_limit_points_at_that_distance_alon
     for &vertex in &chosen {
         let index = applied.cage.topology().vertex_index(vertex).expect("a vertex").at();
         let off = limits[index].dist(source.centre) - (source.radius + 0.25);
-        assert!(off.abs() < LINEAR_RESOLUTION, "{vertex:?} lies {off} off the offset sphere");
+        assert!(
+            off.abs() < LINEAR_RESOLUTION,
+            "{vertex:?} lies {off} off the offset sphere"
+        );
     }
 }
 
@@ -360,20 +380,18 @@ fn pull_names_what_it_cannot_do() {
     let cage = sheet(3.0, 3.0, [3, 3]);
     let first = cage.vertices().next().map(|(id, _)| id).expect("a vertex");
     for mode in [PullMode::Cage, PullMode::Limit] {
-        let pull = |vertices: Vec<CageVertexId>, offset: f64| {
-            CageOp::Pull(PullParameters {
-                vertices,
-                mode,
-                offset,
-            })
-        };
+        let pull = |vertices: Vec<CageVertexId>, offset: f64| CageOp::Pull(PullParameters { vertices, mode, offset });
         assert_eq!(fails(&cage, pull(Vec::new(), 0.0)), CageError::EmptySelection);
         assert_eq!(
             fails(&cage, pull(vec![first], f64::NAN)),
             CageError::NotFinite(Parameter::Offset)
         );
         // No targets: nothing to pull to, and the cage is untouched.
-        assert_eq!(fails(&cage, pull(vec![first], 0.0)), CageError::NoTarget(first), "{mode:?}");
+        assert_eq!(
+            fails(&cage, pull(vec![first], 0.0)),
+            CageError::NoTarget(first),
+            "{mode:?}"
+        );
     }
     // A target that moves away as fast as the limit point approaches it is never reached.
     struct Runaway;
