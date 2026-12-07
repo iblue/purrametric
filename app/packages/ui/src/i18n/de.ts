@@ -1521,6 +1521,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Subd.Fold':
     'Die Fläche des Käfigs faltet sich bei {objects} über sich selbst: Die Eckpunkte dieser Flächen auseinanderrücken oder glätten.',
   'error.Subd.Degenerate': 'Die Eckpunkte von {objects} fallen zusammen, die Fläche hat keine Ausdehnung.',
+  'error.Subd.NotAChain':
+    'An einem Punkt enden mehr als zwei der Kurven {objects}, sie bilden also keine Kette. Wähle Kurven, die aufeinander folgen.',
+  'error.Subd.NotOneChain':
+    'Die gewählten Kurven bilden keine oder mehrere Ketten (sie beginnen bei {objects}), das Werkzeug nimmt eine. Wähle die Kurven einer Kette.',
+  'error.Subd.NoFaceBeside':
+    'Die Fläche neben {o0} ist unbekannt: nur eine Kante am Rand eines Flächenkörpers hat eine einzige Fläche neben sich. Gleiche nur in der Lage an oder wähle eine solche Kante.',
+  'error.Subd.MatchChainGone':
+    'Die Eckpunkte {objects} der Kette des gespeicherten Abgleichs {n0} sind nicht mehr im Käfig. Entferne den Abgleich oder stelle die Eckpunkte wieder her.',
+  'error.Subd.Match': 'Der gespeicherte Abgleich {n0} lässt sich nicht auf den Käfig anwenden: {reason}',
   'error.Subd.ZeroVolume': 'Der geschlossene Käfig um {o0} schließt kein Volumen ein.',
   'error.Subd.FanUnsupported':
     'Keine Fläche deckt die Flächen um {o0} ab: Ein Eckpunkt im Inneren des Käfigs braucht drei Kanten.',
@@ -2111,6 +2120,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.previewSubd': 'Käfig-Änderung vorschauen',
   'log.request.endSubdPreview': 'Käfig-Vorschau beenden',
   'log.request.selectSubd': 'Im Käfig auswählen',
+  'log.request.removeSubdMatch': 'Abgleich entfernen',
   'log.request.undoSubd': 'Im Käfig rückgängig',
   'log.request.redoSubd': 'Im Käfig wiederholen',
   'log.request.checkSubd': 'Käfig prüfen',
@@ -2155,6 +2165,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.parameter.Corner': 'Ecke',
   'subd.parameter.Plane': 'Ebene',
   'subd.parameter.Planes': 'Anzahl der Ebenen',
+  'subd.parameter.FacesAlong': 'Anzahl der Flächen entlang',
+  'subd.parameter.FacesAround': 'Anzahl der Flächen rundherum',
+  'subd.parameter.InnerRadius': 'Innenradius',
+  'subd.parameter.MinorRadius': 'Rohrradius',
+  'subd.parameter.Offset': 'Versatz',
+  'subd.parameter.Rings': 'Anzahl der Ringe',
+  'subd.parameter.TopRadius': 'Radius oben',
   'subd.parameter.Axis': 'Achse',
   'subd.parameter.Count': 'Anzahl',
   'subd.parameter.Profiles': 'Profilkurven',
@@ -2270,6 +2287,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Cage.TargetMismatch':
     'Das Ziel passt nicht zur Kette: Eine geschlossene Kette braucht ein geschlossenes Ziel ohne Ecken.',
   'subd.error.Cage.ShapeOutsideModel': 'Die Form passt nicht in den Modellraum.',
+  'subd.error.Cage.NoSurface': 'Der Käfig hat bei {e0} keine Fläche: er faltet sich oder fällt dort zusammen.',
+  'subd.error.Cage.NoTarget': 'Die Ziele haben für {e0} keinen eindeutig nächsten Punkt.',
+  'subd.error.Cage.PullDiverged':
+    'Das Heranziehen von {e0} kommt nicht zur Ruhe: die Eckpunkte liegen nahe der Mittelachse der Ziele, oder der Versatz ist zu groß.',
+  'subd.error.Cage.Unreachable':
+    'Der Grenzpunkt von {e0} lässt sich mit den gewählten Eckpunkten nicht dorthin legen, wo er gewünscht ist.',
   'subd.error.Surface.Fold':
     'Die Fläche faltet sich bei {elements} über sich selbst: Die Eckpunkte dieser Flächen auseinander bewegen oder glätten.',
   'subd.error.Surface.Degenerate': 'Die Eckpunkte von {elements} fallen zusammen, die Fläche hat keine Ausdehnung.',
@@ -2292,5 +2315,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Request.NotFinite': 'Die Zahl {parameter} ist nicht endlich.',
   'subd.error.Request.BadFrame': 'Das Koordinatensystem {parameter} hat keine Achsen.',
   'subd.error.Request.ZeroDirection': 'Die Richtung {parameter} hat die Länge null.',
+  'subd.error.Request.AssociativeOnImage':
+    'Ein Abgleich, der gespeichert wird, nennt die Eckpunkte des Grundbereichs, und {e0} ist ein Bild eines solchen.',
   'subd.error.unknownCode': 'Der Käfig meldet {code}.',
 };

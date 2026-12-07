@@ -57,6 +57,9 @@ const WRAPPERS: Readonly<
   Image: { key: 'error.Image', objects: 1, numbers: 0 },
 };
 
+/** The start of the code of a stored match that failed on the cage: the rest is the code of the error of the cage. */
+const STORED_MATCH_FAILURE = 'Subd.Match.';
+
 /**
  * The message of an error of the kernel, by its code; a code without a text shows a general text with the code. A code
  * that wraps the error of a seed feature in a copy (`WRAPPERS`) says where it arose and then words the error itself.
@@ -65,6 +68,16 @@ const WRAPPERS: Readonly<
  * None.
  */
 export function errorMessage(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): Message {
+  if (error.code.startsWith(STORED_MATCH_FAILURE)) {
+    // The tool of a stored match failed on the cage: the number of the match first, then those of the error of the cage.
+    const reason = subdErrorMessage(locale, {
+      code: `Cage.${error.code.slice(STORED_MATCH_FAILURE.length)}`,
+      elements: [],
+      names: [],
+      numbers: error.numbers.slice(1),
+    });
+    return translateMessage(locale, 'error.Subd.Match', { ...errorValues(locale, error, nameOf), reason });
+  }
   const [first, ...rest] = error.code.split('.');
   const wrapper = first === undefined ? undefined : WRAPPERS[first];
   if (wrapper !== undefined && rest.length > 0) {

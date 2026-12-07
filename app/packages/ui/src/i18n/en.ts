@@ -1457,6 +1457,15 @@ export const en = {
   'error.Subd.Degenerate': 'The vertices of {objects} coincide, so the face has no extent.',
   'error.Subd.ZeroVolume': 'The closed cage around {o0} encloses no volume.',
   'error.Subd.FanUnsupported': 'No surface covers the faces around {o0}: a vertex inside the cage needs three edges.',
+  'error.Subd.NotAChain':
+    'More than two of the curves {objects} end at one point, so they make no chain. Choose curves that follow each other.',
+  'error.Subd.NotOneChain':
+    'The chosen curves make none or several chains (they start at {objects}), and the tool takes one. Choose the curves of one chain.',
+  'error.Subd.NoFaceBeside':
+    'The surface beside {o0} is unknown: only an edge on the boundary of a sheet has one face beside it. Match with position only, or choose such an edge.',
+  'error.Subd.MatchChainGone':
+    'The vertices {objects} of the chain of the stored match {n0} are no longer in the cage. Remove the match or restore the vertices.',
+  'error.Subd.Match': 'The stored match {n0} cannot be applied to the cage: {reason}',
   'error.Check.EdgeTooShort': 'The edge {o1} is shorter than the minimum size ({n0} mm).',
   'error.Check.LoopsCoincide': 'The face {o1} has no width: two of its boundaries lie on each other along {o2}.',
   'error.Check.FaceTooNarrow': 'The face {o0} is narrower than the minimum size ({n0} mm).',
@@ -2013,6 +2022,7 @@ export const en = {
   'log.request.previewSubd': 'Preview cage edit',
   'log.request.endSubdPreview': 'End cage preview',
   'log.request.selectSubd': 'Select in cage',
+  'log.request.removeSubdMatch': 'Remove match',
   'log.request.undoSubd': 'Undo in cage',
   'log.request.redoSubd': 'Redo in cage',
   'log.request.checkSubd': 'Check cage',
@@ -2057,6 +2067,13 @@ export const en = {
   'subd.parameter.Corner': 'corner',
   'subd.parameter.Plane': 'plane',
   'subd.parameter.Planes': 'number of planes',
+  'subd.parameter.FacesAlong': 'number of faces along',
+  'subd.parameter.FacesAround': 'number of faces around',
+  'subd.parameter.InnerRadius': 'inner radius',
+  'subd.parameter.MinorRadius': 'radius of the tube',
+  'subd.parameter.Offset': 'offset',
+  'subd.parameter.Rings': 'number of rings',
+  'subd.parameter.TopRadius': 'radius at the top',
   'subd.parameter.Axis': 'axis',
   'subd.parameter.Count': 'count',
   'subd.parameter.Profiles': 'profile curves',
@@ -2166,6 +2183,12 @@ export const en = {
   'subd.error.Cage.TargetMismatch':
     'The target does not fit the chain: a closed chain needs a closed target without corners.',
   'subd.error.Cage.ShapeOutsideModel': 'The shape does not fit in the model space.',
+  'subd.error.Cage.NoSurface': 'The cage has no surface at {e0}: it folds or collapses there.',
+  'subd.error.Cage.NoTarget': 'The targets have no single nearest point for {e0}.',
+  'subd.error.Cage.PullDiverged':
+    'The pull of {e0} does not settle: the vertices lie near the medial axis of the targets, or the offset is too large.',
+  'subd.error.Cage.Unreachable':
+    'The limit point of {e0} cannot be placed where it is wanted with the vertices chosen.',
   'subd.error.Surface.Fold':
     'The surface folds over itself at {elements}: move the vertices of these faces apart or smooth them.',
   'subd.error.Surface.Degenerate': 'The vertices of {elements} coincide, so the face has no extent.',
@@ -2187,5 +2210,7 @@ export const en = {
   'subd.error.Request.NotFinite': 'The number {parameter} is not finite.',
   'subd.error.Request.BadFrame': 'The frame {parameter} has no axes.',
   'subd.error.Request.ZeroDirection': 'The direction {parameter} has length zero.',
+  'subd.error.Request.AssociativeOnImage':
+    'A match that is kept names the vertices of the fundamental domain, and {e0} is an image of one.',
   'subd.error.unknownCode': 'The cage reports {code}.',
 } as const satisfies Record<string, string>;
