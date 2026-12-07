@@ -511,7 +511,7 @@ Parameters are lengths in millimetres, ratios in 0 … 1, angles in radians, and
 | splitting a vertex | where removing faces leaves the faces around a vertex in several fans, the vertex is replaced by one vertex per fan |
 | degenerate leftovers | after a merge of vertices: a face with fewer than three distinct vertices is removed, two edges between the same vertices become one (their faces must then be two at most) |
 
-A vertex with exactly two edges inside the surface (not on a boundary) is removed by the operation that leaves it, its two edges becoming one: refinement has no rule that keeps it meaningful.
+A vertex with exactly two edges inside the surface (not on a boundary) is removed by the operation that leaves it, its two edges becoming one: refinement has no rule that keeps it meaningful. The removal runs after the result of the operation has been found valid, so it never hides an invalid one. A component that is two faces on the same vertices (what is left of a tetrahedron when one of its edges collapses) consists of such vertices only and disappears with them: it encloses nothing.
 
 ### 6.3 The operations
 
@@ -546,8 +546,8 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 | Fill Hole | One face: the loop as a face. Fan: a vertex at the centroid, a triangle per edge. Grid: a loop of 2 (a + b) vertices as a × b quads, a and the starting corner given, inner vertices by bilinear blending of the four sides | `NotALoop`, `GridCount` |
 | Weld | the vertices become one at the first, the last or the centre; degenerate leftovers are removed | `NotManifold` |
 | Weld by distance | vertices closer than the distance are grouped (transitively) and each group welded at its centre | `NotManifold` |
-| Stitch | two boundary chains with the same number of vertices, paired in order against each other's direction, each pair welded | `StitchCounts`, `NotManifold` |
-| Unweld | each chosen inner edge becomes two boundary edges; a vertex whose fan the chosen edges separate is split | |
+| Stitch | two boundary chains with the same number of vertices, each listed in the direction of its own boundary; the first of one is paired with the last of the other and so on, each pair welded | `StitchCounts`, `NotManifold` |
+| Unweld | each chosen inner edge becomes two boundary edges; a vertex whose fan the chosen edges separate is split. A single edge with both ends inside the surface cannot open (its two lips would join the same two vertices) | `NotInner`, `NotSeparated` |
 | Delete | faces are removed; an edge or vertex removes the faces around it; vertices are split where fans separate; elements without faces go | |
 | Dissolve | an edge: its two faces become one; a vertex: all faces around it become one. A face that would visit a vertex twice is refused | `WouldPinch` |
 | Collapse | each edge is welded at its middle | `NotManifold` |
@@ -561,7 +561,7 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 
 | Operation | Rule |
 |---|---|
-| Transform | the vertices of the selection are moved by the motion. With soft selection every other vertex within reach follows by the motion scaled by its weight (a translation by the weight, a rotation by the weighted angle, a scale by 1 + weight · (factor − 1)); reach is a length along cage edges from the nearest selected vertex (shortest paths) or a number of rings; the weight falls with the fraction d of the reach as 1 − d (Linear), 1 − 3 d² + 2 d³ (Smooth) or √(1 − d²) (Bulge) |
+| Transform | the vertices of the selection are moved by the motion. With soft selection every other vertex within reach follows by the motion scaled by its weight (a translation by the weight, a rotation by the weighted angle, a scale by 1 + weight · (factor − 1)); reach is a length along cage edges from the nearest selected vertex (shortest paths) or a number n of rings, of which ring n + 1 is the first that stays; the weight falls with the fraction d of the reach as 1 − d (Linear), 1 − 3 d² + 2 d³ (Smooth) or √(1 − d²) (Bulge) |
 | Slide | an edge chain: each of its vertices moves along the edge that crosses the chain there, to one side for a positive ratio and to the other for a negative one, by the ratio of that edge. A vertex: along a named edge by the ratio |
 | Smooth | steps times: each chosen vertex moves by the strength toward the average of its neighbours along edges; a vertex on a crease or boundary uses its two neighbours on it; corners stay |
 | Flatten | onto the plane, along its normal; best fit: through the centroid, normal to the direction of least variance |
