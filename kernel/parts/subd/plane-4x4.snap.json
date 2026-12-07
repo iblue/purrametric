@@ -1,0 +1,46 @@
+{
+  "test": "subd/plane-4x4",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 100.00000000000003,
+      "centroid": [
+        5.0,
+        5.0,
+        0.0
+      ],
+      "min": [
+        -0.000010000000000055512,
+        -0.000010000000000055512,
+        -0.00001
+      ],
+      "max": [
+        10.00001,
+        10.00001,
+        0.00001
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 276,
+        "SurfaceEvaluations": 268
+      }
+    }
+  ]
+}

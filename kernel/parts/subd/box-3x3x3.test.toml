@@ -1,0 +1,19 @@
+description = "A box of 10 mm with three faces per direction: eight caps and the rectangles between them."
+
+# Checked by hand: the 8 corners have valence 3, so each has a cap of 3 cells: 24 Faces. The spokes of the caps go
+# straight on along the edges of the box, and the sides of the cap cells run on in lines one cell from every side of every
+# face of the box, so each face of the box falls into 3 x 3 blocks: 4 caps, 4 strips of 1 x 4 cells and the middle of
+# 4 x 4: 6 * (4 + 4 + 1) = 54 Faces. The Vertices are the crossings of those lines: 4 per face, 2 on each of the 12 edges
+# of the box besides its ends, and the 8 corners: 24 + 24 + 8 = 56. The Edges: the 3 x 3 blocks of a face have 24 sides,
+# 12 of them on its border: 6 * 12 inside faces + 12 edges of the box * 3 = 108. Euler: 56 - 108 + 54 = 2.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 899.8040535712079
+area = 489.37155043137705
+centroid = [5.0, 5.0, 5.0]

@@ -248,6 +248,25 @@ fn a_crease_ends_rectangles_and_the_edge_it_makes_is_shared_by_the_faces_beside_
 }
 
 #[test]
+fn an_edge_is_smooth_unless_the_complex_makes_it_sharp() {
+    // The cube of caps has no crease: every edge between two caps is smooth. A grid with a creased row has the crease
+    // and the boundary sharp and no smooth edge of two faces.
+    let (world, bodies, _) = build(&box_cage([1.0, 1.0, 1.0], [1, 1, 1]));
+    assert!(world.body(bodies[0]).edges().all(|e| e.is_smooth()));
+    let cage = plane_cage([4.0, 4.0], [4, 4]);
+    let mut builder = CageBuilder::new(&cage);
+    for (id, edge) in cage.edges() {
+        let [a, b] = edge.vertices();
+        if (cage.vertex(a).position().y - 2.0).abs() < 1e-9 && (cage.vertex(b).position().y - 2.0).abs() < 1e-9 {
+            builder.set_sharpness(id, Sharpness::Crease);
+        }
+    }
+    let (world, bodies, complex) = build(&builder.finish().cage);
+    assert_eq!(complex.faces().len(), 2);
+    assert!(world.body(bodies[0]).edges().all(|e| !e.is_smooth()));
+}
+
+#[test]
 fn the_lane_of_a_side_lies_on_its_surface_at_the_curve_of_its_edge() {
     // The curve of a lane in the parameter plane maps through the surface onto the curve of the edge at the same
     // parameter: the gap between them is rounding, on the cube of caps and on the box of 3 × 3 × 3 faces.

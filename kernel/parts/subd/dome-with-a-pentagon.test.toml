@@ -1,0 +1,17 @@
+description = "A pentagon of radius 3, raised by 3, over a ring of five quads out to radius 6: open at its rim."
+
+# Checked by hand: the face point of the pentagon has valence 5 (a cap of 5 cells) and its 5 vertices valence 3 (caps
+# of 3 cells), and the cells of these fans are of level 2: 20 cap Faces in all. The pentagon is 5 cells of level 1, 20 of
+# level 2 (10 caps, 10 regular); the 5 quads have 2 cells each at the pentagon (40 cells of level 2: 10 caps, 30 regular)
+# and 2 at the rim, which are regular and stay of level 1 (10). Every regular cell is a Face of its own, since a cap, or
+# a change of level, borders each: 10 + 30 + 10 = 50. Together 20 + 50 = 70 Faces. Euler for the disc: 81 - 150 + 70 = 1;
+# the Vertices and Edges were not counted by hand.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 70
+edges = 150
+vertices = 81
+genus = 0
+area = 89.78980845295283

@@ -1,0 +1,7 @@
+description = "A torus whose last ring of quads continues in the first ring turned by one vertex: the bands close with a shift."
+
+# The conversion refuses a group of cells that closes on itself with a shift: it fails with TwistedBand.
+
+[fails]
+feature = "Subd 1"
+error = "Subd.TwistedBand"

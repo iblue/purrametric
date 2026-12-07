@@ -19,6 +19,8 @@
 //!    the parameter of the curve of the edge: the curve of the edge and the iso-curve of the surface along the side
 //!    are one curve, the point at a fraction of the range of the one at the same fraction of the range of the other,
 //!    so the line has the speed of the ratio of the two ranges.
+//! 4. **Smooth edges.** An edge of the complex that is not sharp (no crease, no boundary, no spoke of a corner without a
+//!    cap) is marked smooth: the faces beside it join tangentially along it.
 
 use std::sync::Arc;
 
@@ -120,6 +122,11 @@ impl Builder<'_> {
             None,
             None,
         );
+        // The faces beside an edge that is no crease, boundary or spoke of a corner frame continue each other: G1 along
+        // the whole edge, C2 between rectangles.
+        if !edge.sharp {
+            world.edge_mut(id).set_smooth(true);
+        }
         self.edges[index] = Some(id);
         id
     }
