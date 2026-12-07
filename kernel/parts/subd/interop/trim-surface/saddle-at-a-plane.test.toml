@@ -1,0 +1,13 @@
+description = "The saddle trimmed at a plane parallel to Right at x = 0.7 mm (between two lines of the grid of the cage): the part at larger x stays. The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# Checked: the area of the part at x ≥ 0.7 is the integral of the ratio of the areas of the triangles of the mesh of the cage to their projections
+# (crates/testing/tests/subd_interop.rs). The plane x = 0 itself, which runs along the Edges of the grid, fails with NotDividing.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 16
+edges = 42
+vertices = 27
+genus = 0
+area = 66.53277072728503

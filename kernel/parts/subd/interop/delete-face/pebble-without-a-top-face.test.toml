@@ -1,0 +1,12 @@
+description = "One Face of the top of the pebble deleted: what remains is a sheet with a hole. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: the area falls from 460.64 mm² by that of the Face, 3.04 mm² (a Face of about 1.7 × 1.8 mm).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 167
+edges = 336
+vertices = 170
+genus = 0
+area = 457.5989038661399

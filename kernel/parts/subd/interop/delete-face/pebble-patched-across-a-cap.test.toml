@@ -1,0 +1,18 @@
+description = "A Face of the cap of a corner of the pebble deleted with the option Delete and Patch: the Faces around the hole are tangent to each other and meet in no point, so they cannot close it (DoesNotClose). The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# The expected failure is the documented DoesNotClose of the patch for smooth neighbours. The bodies are those before the failing feature.
+
+[fails]
+feature = "DeleteFace 1"
+error = "Operation.Patch.DoesNotClose"
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 168
+edges = 336
+vertices = 170
+genus = 0
+volume = 778.1355796000162
+area = 460.6370746522368
+centroid = [0.000668827593936311, 0.005737284031777906, -0.13106320678702268]

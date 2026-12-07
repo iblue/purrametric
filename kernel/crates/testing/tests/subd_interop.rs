@@ -8,16 +8,18 @@
 //! sums the lengths of the lines inside it: the volume of the mesh, or of its part inside a tool, to the first order of
 //! the cell. The mesh is inscribed in the surface, so every estimate lies a little inside the true value.
 
-use std::sync::Arc;
-
 use pm_analysis::prelude::*;
-use pm_features::{Part, State};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::Vec3;
 use pm_subd::SubdFaces;
 use pm_testing::{
-    BugFiles, PartTest, VOLUME_TOLERANCE, barrel_cage, interop_cases, interop_part_file, mesh_measures, mesh_triangles,
-    pebble_cage, repository_parts, saddle_cage,
+    PartTest, TestRunner, Timing, VOLUME_TOLERANCE, barrel_cage, interop_cases, interop_part_file, mesh_measures,
+    mesh_triangles, pebble_cage, processors, repository_parts, saddle_cage, step_round_trip_report, step_round_trips,
+    step_round_trips_agree,
 };
+
+mod interop_support;
+
+use interop_support::{area, assert_near, last, regenerated, volume};
 
 /// A triangle of a mesh.
 type Triangle = [Vec3; 3];
@@ -39,58 +41,6 @@ const SAME_PLACE: f64 = 1e-9;
 
 /// The cells per direction of the buckets that find the triangles of a column.
 const BUCKETS: usize = 64;
-
-/// The part of the case `name` (`interop/<feature>/<what is done>`) as the kernel regenerates it from the file the
-/// generator writes.
-///
-/// # Preconditions
-/// The case builds.
-fn regenerated(name: &str) -> Part {
-    let file = interop_part_file(name).unwrap_or_else(|| panic!("{name} is a case"));
-    let sink = Arc::new(BugFiles::new(
-        std::env::temp_dir().join("pm-subd-interop-test"),
-        "subd-interop".to_string(),
-    ));
-    let opened = pm_api::file::read_part(&file, &pm_font::NoFonts).expect("the part reads");
-    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
-    part.regenerate(0)
-        .unwrap_or_else(|failure| panic!("{name} builds: {failure:?}"));
-    part
-}
-
-/// The state after the last feature.
-fn last(part: &Part) -> &State {
-    part.state_after(part.features().len() - 1).expect("computed")
-}
-
-/// The volume of the body number `body` of the last state.
-fn volume(part: &Part, body: usize) -> f64 {
-    let state = last(part);
-    state
-        .world()
-        .body(state.bodies()[body])
-        .mass_properties(LINEAR_RESOLUTION)
-        .expect("converges")
-        .volume
-}
-
-/// The area of the body number `body` of the last state.
-fn area(part: &Part, body: usize) -> f64 {
-    let state = last(part);
-    state
-        .world()
-        .body(state.bodies()[body])
-        .area(LINEAR_RESOLUTION)
-        .expect("converges")
-}
-
-/// Asserts that `found` lies within `tolerance` of `expected` relative to `expected`.
-fn assert_near(what: &str, found: f64, expected: f64, tolerance: f64) {
-    assert!(
-        (found - expected).abs() <= tolerance * expected.abs(),
-        "{what}: {found} against the estimate {expected}"
-    );
-}
 
 /// A mesh found by its places in the plane xy: the triangles in a grid of buckets over their extent.
 struct Columns {
@@ -305,7 +255,11 @@ fn the_saddle_cuts_the_block_to_the_volume_above_its_mesh() {
     // The block of 8 × 8 mm about the origin, 7 mm high about z = 0: what stays is above the sheet.
     let expected = integrate(([-4.0, 4.0], [-4.0, 4.0]), |x, y| {
         let height = mesh.crossings(x, y);
-        assert_eq!(height.len(), 1, "the sheet is a graph over the plane xy at ({x}, {y}): {height:?}");
+        assert_eq!(
+            height.len(),
+            1,
+            "the sheet is a graph over the plane xy at ({x}, {y}): {height:?}"
+        );
         3.5 - height[0].0
     });
     let part = regenerated("interop/boolean/block-cut-by-the-saddle");
@@ -457,4 +411,27 @@ fn a_thickened_sheet_has_the_volume_of_its_area_times_its_thickness_to_the_first
         "{case}: the full check holds"
     );
     assert_near(case, volume(&part, 0), sheet, 0.1);
+}
+
+#[test]
+fn the_solids_of_the_interoperation_parts_come_back_from_step() {
+    // Every solid the parts of the rows Boolean, Knit, Extrude, Hole, Mirror, Pattern, Transform and Sketch make: written,
+    // read back by the reader of the kernel and compared in counts, volume, area and centre of mass.
+    let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(processors());
+    let filters: Vec<String> = [
+        "boolean",
+        "knit",
+        "extrude",
+        "hole",
+        "mirror",
+        "pattern",
+        "transform",
+        "sketch",
+    ]
+    .iter()
+    .map(|row| format!("subd/interop/{row}"))
+    .collect();
+    let results = step_round_trips(&runner, &filters, None).expect("the tests exist");
+    let report = step_round_trip_report(&results);
+    assert!(step_round_trips_agree(&results), "{report}");
 }

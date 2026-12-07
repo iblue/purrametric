@@ -108,8 +108,8 @@ const HOLE: ([f64; 2], f64, f64) = ([-2.5, 1.0], 2.4, 5.0);
 /// cross.
 const MIRROR_AT: f64 = 5.0;
 
-/// The distance of the pebbles of the row, in mm: more than their width.
-const ROW_SPACING: f64 = 14.0;
+/// The distance of the pebbles of the row, in mm: more than their width across the ridge, 14.16 mm.
+const ROW_SPACING: f64 = 16.0;
 
 /// The pebbles of the row.
 const ROW_COUNT: u32 = 3;

@@ -1,0 +1,14 @@
+description = "The pebble turned about the y axis by 0.5 rad, in place. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: the volume is that of the pebble and the centroid (x, z) turns to (x cos φ + z sin φ, −x sin φ + z cos φ) = (−0.0622, −0.1153).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 168
+edges = 336
+vertices = 170
+genus = 0
+volume = 778.1355796000165
+area = 460.6370746522368
+centroid = [-0.06224809707171344, 0.005737284031777955, -0.11533943781117979]

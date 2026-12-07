@@ -20,9 +20,7 @@ use super::scene::{PICK_RADIUS, Scene, circle_edits, near};
 /// The cases of Thicken: parts the kernel builds in a fraction of a second, whose side Faces (surfaces of a loft between
 /// the boundary of a sheet and its offset) the check of a part test for folds does not finish on. They are no part tests;
 /// the tests of this crate build them and measure what they make.
-pub(super) const THICKEN: &[(&str, Build)] = &[
-    ("interop/thicken/saddle-sheet", saddle_thickened),
-];
+pub(super) const THICKEN: &[(&str, Build)] = &[("interop/thicken/saddle-sheet", saddle_thickened)];
 
 /// The cases of this file.
 pub(super) const CASES: &[(&str, Build)] = &[

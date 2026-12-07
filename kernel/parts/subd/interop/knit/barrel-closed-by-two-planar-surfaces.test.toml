@@ -1,0 +1,15 @@
+description = "A Planar Surface on each of the two ring Edges of the barrel, knit with it into a solid. The barrel is a SubD sheet: a tube of 8 × 3 faces about the z axis, narrower in the middle, open at both ends."
+
+# Checked: the volume is the signed volume of the tetrahedra of the mesh of the cage with the origin plus a third of the area of the top end times 12 mm
+# (the bottom end lies in z = 0), the ring from the mesh (crates/testing/tests/subd_interop.rs).
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 531.8845386191248
+area = 416.99673526748506
+centroid = [-0.00000000000000013171861037666427, -0.00000000000000006957677827739617, 5.999999999999999]
