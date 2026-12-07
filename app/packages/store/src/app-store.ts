@@ -1031,6 +1031,9 @@ export function createApp(dependencies: AppDependencies): App {
   /** The open cage, if the mode is `subd`. */
   const openCage = (): SubdState | null => store.getState().subd;
 
+  /** How many previews of the open cage were asked for: the one answered last is the newest if its number is this. */
+  let subdPreviewsAsked = 0;
+
   /** Changes the state of the open cage; nothing if no cage is open. */
   const changeCage = (change: (open: SubdState) => Partial<SubdState>) => {
     store.setState((state) => (state.subd === null ? {} : { subd: { ...state.subd, ...change(state.subd) } }));
@@ -1617,8 +1620,19 @@ export function createApp(dependencies: AppDependencies): App {
       return subdRequest({ type: 'editSubd', ops: [...ops], quality: shown }, {}, true);
     },
 
-    previewSubd(ops) {
-      return subdRequest({ type: 'previewSubd', ops: [...ops] }, { replace: SUBD_PREVIEW_TAG });
+    async previewSubd(ops) {
+      const asked = ++subdPreviewsAsked;
+      const result = await subdRequest({ type: 'previewSubd', ops: [...ops] }, { replace: SUBD_PREVIEW_TAG });
+      // The values are refused, so there is no preview of them; the kernel still holds the one before, which would stay
+      // shown beside the reason of the refusal. Unless a newer preview was asked meanwhile, whose answer replaces it.
+      if (result.kind === 'refused' && asked === subdPreviewsAsked && openCage()?.previewing === true) {
+        const refusal = openCage()?.refusal ?? null;
+        const ended = await subdRequest({ type: 'endSubdPreview' }, { replace: SUBD_PREVIEW_TAG });
+        if (ended.kind === 'ok') {
+          changeCage(() => ({ refusal }));
+        }
+      }
+      return result;
     },
 
     endSubdPreview() {

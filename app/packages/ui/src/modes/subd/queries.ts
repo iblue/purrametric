@@ -4,7 +4,7 @@
 import type { Revived, SubdElement, SubdKind, SubdKinds, SubdSelectQuery, SubdSimilar } from '@purrametric/protocol';
 import type { App } from '@purrametric/store';
 
-import type { SelectionNeed } from './tool';
+import { meetsNeed, type SelectionNeed, selectedElements } from './tool';
 
 /** How the elements a query finds join the selection: replace it, or extend it. */
 export type QueryHow = 'replace' | 'extend';
@@ -24,6 +24,17 @@ export interface QueryCommand {
   readonly how: QueryHow;
   /** The queries it asks; the elements of all answers are taken together. */
   queries(input: QueryInput): readonly Revived<SubdSelectQuery>[];
+}
+
+/**
+ * Whether the command can ask its query for the selection: what it needs is selected, and it has a question to ask. A
+ * query that works on a selection (Grow, Shrink, Linked) has nothing to ask about an empty one.
+ *
+ * # Cost
+ * O(selected elements).
+ */
+export function canAsk(query: QueryCommand, input: QueryInput): boolean {
+  return meetsNeed(query.needs, selectedElements(input.selection)) && query.queries(input).length > 0;
 }
 
 /** Asks the queries and takes the elements into the selection; nothing if one is not answered. */

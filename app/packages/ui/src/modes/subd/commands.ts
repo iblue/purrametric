@@ -8,7 +8,7 @@ import { type Command, command, type CommandContext, DELETE_KEY, key, SEPARATOR 
 import type { MessageKey } from '../../i18n/i18n';
 import type { IconName } from '../../icons';
 import { messageKey } from './keys';
-import { QUERY_COMMANDS, selectBy, SIMILAR_COMMANDS } from './queries';
+import { canAsk, QUERY_COMMANDS, selectBy, SIMILAR_COMMANDS } from './queries';
 import { applyTool, endTool, startTool, toolEnabled } from './tool-run';
 import { SUBD_TOOLS, TOOL_GROUPS, toolById } from './tool-registry';
 
@@ -47,7 +47,7 @@ const QUERY_CLASSES: readonly Command[] = QUERY_COMMANDS.map((query) =>
     ...texts(query.id),
     enabled(context) {
       const open = openCage(context);
-      return open !== null && query.queries({ selection: [...open.selection.values()], kinds: open.kinds }).length > 0;
+      return open !== null && canAsk(query, { selection: [...open.selection.values()], kinds: open.kinds });
     },
     run({ app, state }) {
       const open = state.subd;

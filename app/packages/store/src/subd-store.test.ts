@@ -310,6 +310,47 @@ describe('previews', () => {
     ]);
   });
 
+  it('end where a preview is refused, with the cage as its history has it and the reason of the refusal', async () => {
+    const { app, kernel, transport } = await OPEN();
+    await app.actions.previewSubd([{ type: 'flip', faces: [face(1)] }]);
+    expect(app.store.getState().subd?.previewing).toBe(true);
+    // Other values of the tool are refused: the preview of the earlier values must not stay beside the reason.
+    kernel.refuse = { code: 'Cage.InsetTooLarge', elements: [face(1)] };
+    const result = await app.actions.previewSubd([{ type: 'flip', faces: [face(2)] }]);
+    expect(result.kind).toBe('refused');
+    expect(transport.requestsOf('endSubdPreview')).toHaveLength(1);
+    expect(app.store.getState().subd).toMatchObject({ previewing: false });
+    expect(app.store.getState().subd?.refusal?.code).toBe('Cage.InsetTooLarge');
+  });
+
+  it('keep the preview of a refused one where nothing was previewed, and ask for no end', async () => {
+    const { app, kernel, transport } = await OPEN();
+    kernel.refuse = { code: 'Cage.InsetTooLarge', elements: [] };
+    await app.actions.previewSubd([{ type: 'flip', faces: [face(1)] }]);
+    expect(transport.requestsOf('endSubdPreview')).toHaveLength(0);
+    expect(app.store.getState().subd?.refusal?.code).toBe('Cage.InsetTooLarge');
+  });
+
+  it('leave a newer preview waiting alone when the one before it is refused', async () => {
+    const { app, kernel, transport } = await OPEN();
+    await app.actions.previewSubd([moved(1)]);
+    kernel.refuse = { code: 'Cage.InsetTooLarge', elements: [] };
+    transport.setScript((request) =>
+      request.body.type === 'previewSubd' && transport.requestsOf('previewSubd').length === 2
+        ? { kind: 'hold', answer: kernel.answer(request) }
+        : kernel.answer(request),
+    );
+    const refused = app.actions.previewSubd([moved(2)]);
+    await settle();
+    kernel.refuse = null;
+    const newer = app.actions.previewSubd([moved(3)]);
+    transport.release();
+    expect((await refused).kind).toBe('refused');
+    expect((await newer).kind).toBe('ok');
+    expect(transport.requestsOf('endSubdPreview')).toHaveLength(0);
+    expect(app.store.getState().subd?.previewing).toBe(true);
+  });
+
   it('end with the answer that shows the cage as its history has it', async () => {
     const { app } = await OPEN();
     await app.actions.previewSubd([{ type: 'flip', faces: [face(1)] }]);

@@ -176,6 +176,12 @@ describe('the tools that work with the surface', () => {
     ]);
   });
 
+  it('Pull names its offset as one from the target, not from a plane: its parameters are no plane', () => {
+    const offset = toolById('pull').parameters.find((parameter) => parameter.id === 'offset');
+    expect(offset).toMatchObject({ kind: 'length', label: 'subd.param.targetOffset' });
+    expect(toolById('pull').parameters.some((parameter) => parameter.id === 'plane')).toBe(false);
+  });
+
   it('Match has the chain in the order selected, the target, the continuity and whether it is kept', () => {
     expect(ops('match', [v(3), v(1), v(2)])).toBeNull();
     expect(ops('match', [v(3), v(1), v(2)], { target: [4], continuity: 'g1', associative: true })).toEqual([
