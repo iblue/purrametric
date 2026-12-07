@@ -596,6 +596,20 @@ describe('subdErrorMessage', () => {
 describe('the texts of the errors of the open cage', () => {
   /** The codes the kernel gives: the variants of its errors of the cage, of the conversion and of an OBJ file, and the mismatches of a request. */
   const CODES = [
+    'Cage.CurveNotMeasurable',
+    'Cage.CurveTooShort',
+    'Cage.SectionMismatch',
+    'Cage.SectionsTouch',
+    'Cage.CrossesAxis',
+    'Cage.PathUnsupported',
+    'Cage.RailDegenerate',
+    'Cage.ZeroVolume',
+    'Cage.NotFourSided',
+    'Cage.NotARow',
+    'Cage.TargetEmpty',
+    'Cage.NoTangentPlane',
+    'Cage.TargetMismatch',
+    'Cage.ShapeOutsideModel',
     'Cage.FaceTooFewCorners',
     'Cage.FaceTooManyCorners',
     'Cage.FaceRepeatsVertex',
