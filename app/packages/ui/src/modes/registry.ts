@@ -5,6 +5,7 @@ import type { Mode } from '@purrametric/store';
 import type { ComponentType } from 'react';
 
 import type { CommandContext } from '../commands/command';
+import type { CommandTab } from '../ui-store';
 import type { ControllerDependencies, ModeController } from './controller';
 import { FeaturePage } from './feature-page';
 import type { ModeConfirmation, ModePageProps } from './mode';
@@ -12,6 +13,8 @@ import { featureController, modelController } from './model-controller';
 import { ModelPage } from './model-page';
 import { sketchController } from './sketch/sketch-controller';
 import { SketchColumn } from './sketch/sketch-page';
+import { subdController } from './subd/subd-controller';
+import { SubdColumn } from './subd/subd-page';
 
 /** A mode in the UI. */
 export interface ModeModule {
@@ -28,16 +31,28 @@ export interface ModeModule {
   readonly confirmation: ModeConfirmation | null;
   /** The commands the corner of the 3D view shows below those that end the mode, as `context` has the mode. */
   readonly cornerCommands: (context: CommandContext) => readonly string[];
+  /**
+   * The tab of the command toolbar that comes forward while the mode is open, and gives way to the tab of features the
+   * user worked on when it ends; none for a mode that has no tab of its own.
+   */
+  readonly tab: CommandTab | null;
 }
 
 /** The module of every kind of mode. */
 export const MODES: { readonly [K in Mode['kind']]: ModeModule } = {
-  model: { createController: modelController, Page: ModelPage, confirmation: null, cornerCommands: () => [] },
+  model: {
+    createController: modelController,
+    Page: ModelPage,
+    confirmation: null,
+    cornerCommands: () => [],
+    tab: null,
+  },
   editFeature: {
     createController: featureController,
     Page: FeaturePage,
     confirmation: { ok: 'commitFeature', cancel: 'cancelFeature' },
     cornerCommands: () => [],
+    tab: null,
   },
   sketch: {
     createController: sketchController,
@@ -46,5 +61,13 @@ export const MODES: { readonly [K in Mode['kind']]: ModeModule } = {
     // A Surface Sketch is shown on its Faces or in the flat: the one command that leads from where it is to the other.
     cornerCommands: ({ state, uiState }) =>
       state.sketch?.surface == null ? [] : [uiState.unwrapped === null ? 'unwrap' : 'wrap'],
+    tab: 'sketch',
+  },
+  subd: {
+    createController: subdController,
+    Page: SubdColumn,
+    confirmation: { ok: 'finishSubd', cancel: 'cancelSubd' },
+    cornerCommands: () => [],
+    tab: 'subd',
   },
 };

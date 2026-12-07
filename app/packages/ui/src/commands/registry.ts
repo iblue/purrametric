@@ -22,6 +22,7 @@ import {
   PLANAR_CONSTRAINTS,
   SPATIAL_CONSTRAINTS,
 } from '../modes/sketch/constraints';
+import { MODE_HISTORY } from '../modes/history';
 import { SPATIAL_TOOLS } from '../modes/sketch/tool-registry';
 import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
 import {
@@ -34,6 +35,7 @@ import {
 } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import { flatChangesSomething } from '../modes/sketch/strain-tint';
+import { SUBD_COMMANDS, SUBD_TAB } from '../modes/subd/commands';
 import type { SketchToolId } from '../modes/sketch/tools';
 import {
   changeEvaluateSettings,
@@ -216,8 +218,9 @@ const FILE_COMMANDS: readonly Command[] = [
     tip: 'tip.undo',
     shortcut: ctrl('z'),
     enabled: (context) =>
-      inSketch(context) ? (context.state.sketch?.canUndo ?? false) : inModel(context) && !!context.state.part?.canUndo,
-    run: ({ app, state }) => void (state.mode.kind === 'sketch' ? app.actions.undoSketch() : app.actions.undo()),
+      MODE_HISTORY[context.state.mode.kind]?.canUndo(context.state) ??
+      (inModel(context) && !!context.state.part?.canUndo),
+    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.undo(app) ?? app.actions.undo()),
   }),
   command({
     id: 'redo',
@@ -226,8 +229,9 @@ const FILE_COMMANDS: readonly Command[] = [
     tip: 'tip.redo',
     shortcut: ctrl('y'),
     enabled: (context) =>
-      inSketch(context) ? (context.state.sketch?.canRedo ?? false) : inModel(context) && !!context.state.part?.canRedo,
-    run: ({ app, state }) => void (state.mode.kind === 'sketch' ? app.actions.redoSketch() : app.actions.redo()),
+      MODE_HISTORY[context.state.mode.kind]?.canRedo(context.state) ??
+      (inModel(context) && !!context.state.part?.canRedo),
+    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.redo(app) ?? app.actions.redo()),
   }),
   command({
     id: 'bugReport',
@@ -995,6 +999,7 @@ export const COMMANDS: readonly Command[] = [
   ...FEATURE_COMMANDS,
   ...PAGE_COMMANDS,
   ...SKETCH_COMMANDS,
+  ...SUBD_COMMANDS,
   ...FEATURE_TREE_COMMANDS,
   ...SELECTION_COMMANDS,
   ...VIEW_COMMANDS,
@@ -1055,6 +1060,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
   ],
   features: FEATURE_TOOLBAR,
   surfaces: SURFACE_TOOLBAR,
+  subd: SUBD_TAB,
   sketch: [
     'surfaceSketch',
     SEPARATOR,

@@ -1,5 +1,5 @@
-// Tests of the Subd feature in the registry: it needs nothing picked, shows its bodies in full, has no command yet, and
-// every text of its page and every error of its conversion has a translation.
+// Tests of the Subd feature in the registry: it needs nothing picked, shows its bodies in full, has one command that
+// opens its cage, and every text of its page and every error of its conversion has a translation.
 import { describe, expect, it } from 'vitest';
 
 import { errorMessage } from '../i18n/errors';
@@ -20,9 +20,11 @@ describe('the Subd feature', () => {
     expect(SPEC_NAMES.names(MERGED)).toEqual([]);
   });
 
-  it('has no command until the mode of the cage creates it', () => {
-    expect(FEATURES.subd.commands).toEqual([]);
+  it('has one command, which opens its cage, and none on the tabs of features: its tools are on the SubD tab', () => {
+    expect(FEATURES.subd.commands.map((command) => command.id)).toEqual(['editSubd']);
+    expect(FEATURES.subd.treeMenu).toEqual(['editSubd']);
     expect(FEATURES.subd.toolbar).toEqual([]);
+    expect(FEATURES.subd.tabs).toEqual([]);
   });
 
   it('has a text, in both languages, for its name, its option and each error of the conversion', () => {

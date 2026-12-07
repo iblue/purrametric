@@ -31,7 +31,7 @@ import {
 } from './modes/sketch/tools';
 
 /** The tabs of the command toolbar; `debug` only where a debugger of the kernel is available. */
-export type CommandTab = 'features' | 'surfaces' | 'sketch' | 'evaluate' | 'debug';
+export type CommandTab = 'features' | 'surfaces' | 'subd' | 'sketch' | 'evaluate' | 'debug';
 
 /**
  * The tabs whose commands start features: Features, where a new feature builds solids, and Surfaces, where it builds
@@ -347,6 +347,8 @@ export interface Restoring {
   readonly camera: CameraState | null;
   /** Whether the sketch that was open opens again: its opening keeps the camera instead of turning to the sketch. */
   readonly sketch: boolean;
+  /** Whether a mode with a tab of its own (a sketch, a cage) opens again: its opening keeps the tab that was in front. */
+  readonly tabbed: boolean;
 }
 
 /** The key under which the chosen language is stored. */
@@ -512,6 +514,13 @@ export function createUiStore(
     panels,
     hoverPlane: null,
     debugHover: null,
-    restoring: recalled === null ? null : { camera: recalled.camera, sketch: recalled.held?.mode.kind === 'sketch' },
+    restoring:
+      recalled === null
+        ? null
+        : {
+            camera: recalled.camera,
+            sketch: recalled.held?.mode.kind === 'sketch',
+            tabbed: recalled.held?.mode.kind === 'sketch' || recalled.held?.mode.kind === 'subd',
+          },
   }));
 }
