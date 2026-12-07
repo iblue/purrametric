@@ -13,7 +13,9 @@ use pm_geometry::{
     Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, MEASURE_ACCURACY, Transform, Vec3, atan2, sin_cos, sqrt};
+use pm_numerics::{
+    LINEAR_RESOLUTION, MAX_LOCAL_TOL, MEASURE_ACCURACY, Transform, Vec3, atan2, exceeds_local_tolerance, sin_cos, sqrt,
+};
 use pm_operations::prelude::*;
 use pm_operations::{
     BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, LoftCell, LoftEnds, ProfileLoop, ProfileSegment,
@@ -860,6 +862,26 @@ fn a_nurbs_surface_within_its_knots_is_written_as_it_is() {
     for (w, v) in before.weights().iter().zip(after.weights()) {
         assert!(same_value(*w, *v), "the weight {w} against {v}");
     }
+}
+
+#[test]
+fn a_vertex_off_its_edges_within_the_local_bound_is_written_with_that_distance_as_its_uncertainty() {
+    // The corner of the cube where three edges end is moved by 0.9 · MAX_LOCAL_TOL along the diagonal, so that it lies
+    // √(2/3) of that from each of the three edges, and the import ends each edge at its foot. The distance is measured
+    // at one place, the end of the edge, so the file states it as it is and not widened by the margin of a gap
+    // measured between places, which would take it beyond the bound.
+    let shift = Vec3::new(1.0, 1.0, 1.0).normalized().expect("not zero") * (0.9 * MAX_LOCAL_TOL);
+    let distance = sqrt(2.0 / 3.0) * shift.length();
+    let mut spec = cube_with_a_nurbs_top();
+    spec.vertices[7] = spec.vertices[7] + shift;
+    let mut world = World::new();
+    let solid = world.import_bodies(&spec, import_name).expect("a cube")[0];
+    let (written, _, _) = round_trip(&world, &[solid]);
+    assert!(
+        written.uncertainty > distance - LINEAR_RESOLUTION && !exceeds_local_tolerance(written.uncertainty),
+        "the file states {} for a distance of {distance}",
+        written.uncertainty
+    );
 }
 
 #[test]
