@@ -834,6 +834,19 @@ The viewer gains a cage layer, drawn in WebGL as the model is (the overlay canno
 ### 9.6 Text and icons
 
 Every label, tooltip, hint, unit and error text is in the i18n, English and German: the tab, the commands, the tools and their parameters, the kinds of elements, the findings of Check and every variant of `CageError` and `SubdError`. Every command has an icon drawn by the rules of [ui/icons.md](ui/icons.md).
+### 9.7 What stage 6 built, and where it differs from the sections above
+
+The cage layer of the viewer, the mode in the store, the controller, the page, the tab, the tool registry, the manipulator, the texts and the icons are built as written, with these differences and limits:
+
+- **The mapping onto the viewer lives in the UI.** The store does not depend on the viewer, so the one mapping from the held cage and surface to the viewer's cage layer is `modes/subd/cage-feed.ts` of the UI package. The viewer's ids are the places of the elements in the arrays last given to it; the feed turns a hit back into the element.
+- **The tab returns as after a sketch.** When the mode ends the tab of the features the user worked on (Features or Surfaces) returns, not the tab SubD the user may have started from, because the frame keeps one rule for every mode with a tab (`ModeModule.tab`).
+- **Undo and redo are routed through `MODE_HISTORY`**, a table of the modes that have a history of their own (the sketch and the cage), which the commands `undo` and `redo` consult.
+- **The viewer gained two calls the plan did not name:** `setSubdSurfaceDimmed` (the surface of a cage that cannot be converted is shown faded, as the faces of a model are) and `setAltPressTaken` (where a press with Alt on a handle of the manipulator is the UI's, not a move of the view).
+- **Alt with a drag on a handle is two steps of the history:** the extrusion by the distance zero is an `EditSubd` of its own, and the drag that follows is a second one. One step would need the kernel to take both operations as one edit with a preview in between.
+- **The manipulator has the spaces World and View only.** Selection (the mean normal and the first edge) and Normal (each element in its own frame) need frames that only the kernel knows, since the UI computes no geometry. What is missing is a query on the open cage that answers, for a selection, the frame of the selection and the frame of every selected element, or a `Transform` whose motion names the space and lets the kernel resolve it.
+- **Tools not built**, because their operations have no wire form yet: Disc, Cylinder, Cone, Sphere, Quadball and Torus (primitives); Thicken; Pull; Interpolate; Extrude Curves, Revolve, Sweep, Loft and Pipe (creation from curves); Match; From Faces. Every other tool of section 2 has its command, icon, texts and a test of its `build`. Face and Insert Point are built because their operations exist on the wire.
+- **The icons are provisional** until the contact sheet is signed off as [ui/icons.md](ui/icons.md) requires.
+- **Measured: a Boolean of a SubD box with a cylinder whose cap lies in the bottom plane of the box fails** with `Operation.Boolean.IntersectionFailed.Coincident`, most likely because the bottom of the cage is flat in the middle, so that its NURBS Surface coincides with the plane of the cap. The end-to-end test uses a cylinder that crosses the face.
 
 ## 10. Costs and performance
 
