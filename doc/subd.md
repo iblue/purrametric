@@ -337,7 +337,7 @@ Every other sector is irregular, and so is every sector of a dart. Around a regu
 
 **Rule: the surface is built from cells. A cell is a quad of the cage refined to some level ≥ 1; a cell at an irregular sector of one of its corners is a cap cell, every other cell is a regular cell. A cell is refined further exactly until this holds:**
 
-1. **Polynomial:** no edge at a corner of the cell has finite sharpness left. A cell of level 1 whose 12 edges at its corners carry at most the sharpness s on the cage is split into the uniform grid of level max(1, ⌈s⌉).
+1. **Polynomial:** no edge at a corner of the cell has finite sharpness left. A cell of level 1 whose 12 edges at its corners carry at most the finite sharpness s on the cage is split into the uniform grid of level max(1, ⌈s⌉). A boundary edge has s(e) = ∞ whatever its tag (section 5.1): a tag on it changes neither the level nor the surface, and acts only once a face is added beside it.
 2. **Isolated:** a cap cell has exactly one irregular corner, its three other corners are regular, and the eight vertices around each of those are present at its level. Level 1 achieves this for a cage of quads; a cell of level 1 with two irregular corners (the face point of a face that is not a quad, next to an irregular cage vertex: the pole of a sphere) is split once more.
 3. **One level per fan:** all cap cells of one sector have the same level, the highest any of them needs by 1 and 2. The remaining children of the split cells of the fan are regular cells of that level.
 

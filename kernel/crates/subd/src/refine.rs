@@ -187,11 +187,7 @@ impl<P> Mesh<P> {
             let edge = EdgeIndex::from_at(e);
             let [a, b] = topology.edge_ends(edge);
             edge_ends.push([small(a.at()), small(b.at())]);
-            sharpness.push(if topology.is_boundary_edge(edge) {
-                Sharpness::Crease
-            } else {
-                cage.edge(topology.edge_id(edge)).sharpness()
-            });
+            sharpness.push(cage.edge_sharpness(edge));
         }
         let mut face_start = Vec::with_capacity(topology.face_count() + 1);
         let mut face_vertices = Vec::with_capacity(topology.half_edge_count());

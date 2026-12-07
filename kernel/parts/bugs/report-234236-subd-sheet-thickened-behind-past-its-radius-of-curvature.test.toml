@@ -1,0 +1,18 @@
+description = "Bug report 2026-12-07-234236: a Subd sheet (a box cage of 20 mm open at a quad of its bottom, whose four boundary edges carry the tag semi-sharp 4) thickened by 2 behind. The tag on a boundary edge refined the cells beside the boundary to level 4 (786 Faces instead of 60); the boundary is sharp whatever its tag. The sheet bends by a radius below 2 mm on its back side about the face point of the triangle in the corner of the box (1.29 mm in its cap, 1.77 mm in the regular cell beside it): the offset behind folds there, and the refusal is the documented one."
+# Checked: sampled on a grid of 41 x 41 places per Face, the least radius of curvature on the back side is 1.29 mm in
+# the cap of the face point of the triangle (4, 2, 12) and 1.77 mm and 1.98 mm in two bicubic cells beside it, exact
+# pieces of the limit surface: the offset by 2 behind folds there. The area of the sheet agrees with that of the mesh
+# of the cage, 1167.77 mm2.
+
+[fails]
+feature = "Thicken 1"
+error = "Operation.Thicken.SurfaceEnds"
+
+[[bodies]]
+name = "Subd 6 · Body(Subd 6 / CageFace 2)"
+shells = 1
+faces = 60
+edges = 133
+vertices = 74
+genus = 0
+area = 1168.053051315171
