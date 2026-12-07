@@ -16,6 +16,7 @@ use crate::ops::bridge::{self, BridgeParameters};
 use crate::ops::extrude::{self, ExtrudeEdgesParameters, ExtrudeFacesParameters};
 use crate::ops::face::{self, FaceParameters};
 use crate::ops::insert_loop::{self, InsertLoopParameters};
+use crate::ops::offset_edges::{self, OffsetEdgesParameters};
 use crate::ops::insert_point::{self, InsertPointParameters};
 use crate::ops::fill_hole::{self, FillHoleParameters};
 use crate::ops::inset::{self, InsetParameters};
@@ -48,6 +49,8 @@ pub enum CageOp {
     FillHole(FillHoleParameters),
     /// Faces between two boundary chains or two sets of faces.
     Bridge(BridgeParameters),
+    /// New edges beside selected edges.
+    OffsetEdges(OffsetEdgesParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -127,6 +130,7 @@ impl Cage {
             CageOp::Subdivide(parameters) => subdivide::run(self, parameters, context)?,
             CageOp::FillHole(parameters) => fill_hole::run(self, parameters, context)?,
             CageOp::Bridge(parameters) => bridge::run(self, parameters, context)?,
+            CageOp::OffsetEdges(parameters) => offset_edges::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {

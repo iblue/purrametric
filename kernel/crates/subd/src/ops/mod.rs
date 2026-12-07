@@ -30,6 +30,7 @@ pub(crate) mod fill_hole;
 pub(crate) mod insert_loop;
 pub(crate) mod insert_point;
 pub(crate) mod inset;
+pub(crate) mod offset_edges;
 pub(crate) mod region;
 pub(crate) mod splits;
 pub(crate) mod subdivide;

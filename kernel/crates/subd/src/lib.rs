@@ -84,6 +84,7 @@ pub use ops::fill_hole::{FillHoleParameters, HoleFill};
 pub use ops::insert_loop::{InsertLoopParameters, LoopSpacing};
 pub use ops::insert_point::{CagePoint, InsertPointParameters};
 pub use ops::inset::{InsetAmount, InsetParameters};
+pub use ops::offset_edges::{OffsetEdgesParameters, OffsetSide};
 pub use ops::region::Grouping;
 pub use ops::subdivide::{SubdivideKind, SubdivideParameters};
 pub use ops::{Anchor, FACES_PER_DIRECTION_MAX, Placement};
