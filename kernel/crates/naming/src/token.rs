@@ -197,10 +197,23 @@ pub enum Token {
     /// Role: a curve in which the surface of a face cuts the plane of a sketch, within the face, ranked among the cuts
     /// of the face.
     Section = 90,
+    /// Feature: a subdivision surface, whose control cage is edited in a mode of its own and converted into bodies.
+    Subd = 91,
+    /// Element of the control cage of a subdivision surface: a vertex, numbered through the feature.
+    CageVertex = 92,
+    /// Element of the control cage of a subdivision surface: an edge, numbered through the feature.
+    CageEdge = 93,
+    /// Element of the control cage of a subdivision surface: a face, numbered through the feature.
+    CageFace = 94,
+    /// Role: the face of a subdivision surface that caps the surface around an irregular vertex of its cage.
+    VertexCap = 95,
+    /// Role: the face of a subdivision surface that caps the surface around the centre of a cage face that is not a
+    /// quad.
+    FaceCap = 96,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Section as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::FaceCap as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -295,6 +308,12 @@ impl Token {
         Token::Boundary,
         Token::SplitLine,
         Token::Section,
+        Token::Subd,
+        Token::CageVertex,
+        Token::CageEdge,
+        Token::CageFace,
+        Token::VertexCap,
+        Token::FaceCap,
     ];
 
     /// The stored value.
@@ -410,6 +429,12 @@ impl Token {
             Token::Boundary => "Boundary",
             Token::SplitLine => "SplitLine",
             Token::Section => "Section",
+            Token::Subd => "Subd",
+            Token::CageVertex => "CageVertex",
+            Token::CageEdge => "CageEdge",
+            Token::CageFace => "CageFace",
+            Token::VertexCap => "VertexCap",
+            Token::FaceCap => "FaceCap",
         }
     }
 }
@@ -485,7 +510,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 90] = [
+    const STORED: [(Token, u16); 96] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -576,6 +601,12 @@ mod tests {
         (Token::Boundary, 88),
         (Token::SplitLine, 89),
         (Token::Section, 90),
+        (Token::Subd, 91),
+        (Token::CageVertex, 92),
+        (Token::CageEdge, 93),
+        (Token::CageFace, 94),
+        (Token::VertexCap, 95),
+        (Token::FaceCap, 96),
     ];
 
     #[test]

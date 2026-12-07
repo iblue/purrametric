@@ -70,6 +70,14 @@ describe('the dictionaries', () => {
       expect(Object.hasOwn(DICTIONARIES.en, `token.${token}`)).toBe(true);
     }
   });
+
+  it('have a text in both languages for the tokens of the names a SubD creates', () => {
+    for (const locale of LOCALES) {
+      for (const token of ['Subd', 'CageVertex', 'CageEdge', 'CageFace', 'Patch', 'VertexCap', 'FaceCap']) {
+        expect([locale, token, Object.hasOwn(DICTIONARIES[locale], `token.${token}`)]).toEqual([locale, token, true]);
+      }
+    }
+  });
 });
 
 describe('the codes of a meowNURBS fill', () => {
