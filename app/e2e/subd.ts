@@ -37,15 +37,51 @@ export interface CageState {
     readonly sharpness: number;
     readonly flags: number;
   }[];
-  readonly faces: readonly { readonly number: number; readonly corners: readonly number[] }[];
-  /** The surface: the faces of its meshes, and the highest z of every point of them. */
-  readonly surface: { readonly meshes: number; readonly top: number | null };
+  readonly faces: readonly {
+    readonly number: number;
+    readonly corners: readonly number[];
+    /** 0 for a face of the cage itself, else the image of a symmetry it is. */
+    readonly image: number;
+  }[];
+  /** The surface: its meshes, how many points they have together, and the highest z of every point of them. */
+  readonly surface: {
+    readonly meshes: number;
+    readonly points: number;
+    readonly top: number | null;
+    /**
+     * What the points of the meshes add up to, as text: the sum of their coordinates and the sum of the squares of their
+     * coordinates. It changes when points of the surface move, also where they move through the origin.
+     */
+    readonly signature: string;
+  };
   readonly selection: readonly { readonly kind: string; readonly number: number }[];
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   readonly previewing: boolean;
   readonly tool: string | null;
+  /** The code of why the cage cannot be converted into a surface, or none. */
   readonly error: string | null;
+  /** The code of why the last request on the cage failed, or none. */
+  readonly refusal: string | null;
+  /** The display of the cage and its surface. */
+  readonly display: string;
+  /** The kinds of elements a click selects. */
+  readonly kinds: { readonly vertices: boolean; readonly edges: boolean; readonly faces: boolean };
+  /** What the last view counted of the cage (the findings of the page). */
+  readonly findings: {
+    readonly irregularVertices: number;
+    readonly nonQuadFaces: number;
+    readonly boundaryLoops: number;
+    readonly automaticCorners: number;
+    readonly cornerFrames: number;
+    readonly refused: boolean;
+  };
+  /** The matches the feature keeps: the numbers of the vertices of each chain, its continuity and its target. */
+  readonly matches: readonly {
+    readonly chain: readonly number[];
+    readonly continuity: string;
+    readonly target: readonly number[];
+  }[];
 }
 
 /**
@@ -64,7 +100,15 @@ export function cage(page: Page): Promise<CageState> {
     const numberOf = (key: number): number => open.held.cage.vertices.get(key)?.number ?? -1;
     const meshes = [...open.held.surface.values()];
     let top: number | null = null;
+    let points = 0;
+    let sum = 0;
+    let squares = 0;
     for (const mesh of meshes) {
+      points += mesh.positions.length / 3;
+      for (const coordinate of mesh.positions) {
+        sum += coordinate;
+        squares += coordinate * coordinate;
+      }
       for (let z = 2; z < mesh.positions.length; z += 3) {
         top = Math.max(top ?? Number.NEGATIVE_INFINITY, mesh.positions[z] ?? Number.NEGATIVE_INFINITY);
       }
@@ -81,17 +125,34 @@ export function cage(page: Page): Promise<CageState> {
         sharpness,
         flags,
       })),
-      faces: [...open.held.cage.faces.values()].map(({ number, corners }) => ({
+      faces: [...open.held.cage.faces.values()].map(({ number, corners, image }) => ({
         number,
         corners: corners.map(numberOf),
+        image,
       })),
-      surface: { meshes: meshes.length, top },
+      surface: { meshes: meshes.length, points, top, signature: `${sum} ${squares}` },
       selection: [...open.selection.values()].map(({ kind, number }) => ({ kind, number })),
       canUndo: open.canUndo,
       canRedo: open.canRedo,
       previewing: open.previewing,
       tool: open.tool?.id ?? null,
       error: open.error?.code ?? null,
+      refusal: open.refusal?.code ?? null,
+      display: open.display,
+      kinds: { ...open.kinds },
+      findings: {
+        irregularVertices: open.findings.irregularVertices,
+        nonQuadFaces: open.findings.nonQuadFaces,
+        boundaryLoops: open.findings.boundaryLoops,
+        automaticCorners: open.findings.automaticCorners,
+        cornerFrames: open.findings.cornerFrames,
+        refused: open.findings.refused,
+      },
+      matches: open.matches.map(({ chain, continuity, target }) => ({
+        chain: [...chain],
+        continuity,
+        target: [...target],
+      })),
     };
   });
 }
@@ -157,6 +218,21 @@ export async function screenOf(page: Page, point: Point): Promise<Screen> {
     throw new Error('the point was looked at');
   }
   return last;
+}
+
+/**
+ * Where several points of the model are seen in the page, once the camera has come to rest.
+ *
+ * # Preconditions
+ * The page runs a development build with a live viewport; the points lie in front of the camera.
+ */
+export async function screensOf(page: Page, points: readonly Point[]): Promise<readonly Screen[]> {
+  const [first] = points;
+  if (first === undefined) {
+    return [];
+  }
+  await screenOf(page, first);
+  return Promise.all(points.map((point) => seenAt(page, point)));
 }
 
 /** Where a point of the model is seen in the page now. */
@@ -331,4 +407,175 @@ export function toolValues(page: Page): Promise<Readonly<Record<string, unknown>
 /** The largest deviation the last edit or preview of the open cage measured, or none. */
 export function deviation(page: Page): Promise<number | null> {
   return page.evaluate(() => window.purrametric?.store.getState().subd?.deviation ?? null);
+}
+
+/** The kinds of elements of a cage. */
+export type ElementKind = 'vertex' | 'edge' | 'face';
+
+/** An element of the open cage, named as the kernel names it (the cage itself, not an image of a symmetry). */
+export interface Element {
+  readonly kind: ElementKind;
+  readonly number: number;
+}
+
+/** How far a point may lie from where a vertex stands and still be that vertex, in mm: far below any cage's spacing. */
+const SAME_PLACE = 1e-6;
+
+/** The distance between two points. */
+export function distance(a: Point, b: Point): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+/** The vertex of the cage that stands at a point. */
+export function vertexAtPoint(state: CageState, point: Point): Element {
+  const found = state.vertices.find((vertex) => distance(vertex.position, point) < SAME_PLACE);
+  if (!found) {
+    throw new Error(`the cage has a vertex at ${point.join(', ')}`);
+  }
+  return { kind: 'vertex', number: found.number };
+}
+
+/** The edge of the cage between the vertices that stand at two points. */
+export function edgeBetweenPoints(state: CageState, a: Point, b: Point): Element {
+  const ends = [vertexAtPoint(state, a).number, vertexAtPoint(state, b).number].toSorted((x, y) => x - y);
+  const found = state.edges.find((edge) => {
+    const [first, second] = edge.vertices.toSorted((x, y) => x - y);
+    return first === ends[0] && second === ends[1];
+  });
+  if (!found) {
+    throw new Error(`the cage has an edge from ${a.join(', ')} to ${b.join(', ')}`);
+  }
+  return { kind: 'edge', number: found.number };
+}
+
+/** The face of the cage whose centre lies at a point. */
+export function faceAtCentre(state: CageState, centre: Point): Element {
+  const found = state.faces.find((face) => distance(faceCentre(state, face), centre) < SAME_PLACE);
+  if (!found) {
+    throw new Error(`the cage has a face centred at ${centre.join(', ')}`);
+  }
+  return { kind: 'face', number: found.number };
+}
+
+/** Where the vertex of a cage stands. */
+export function positionOf(state: CageState, vertex: Element): Point {
+  return vertexAt(state, vertex.number);
+}
+
+/** Where the vertex that stood at a point of the cage before a step stands in the cage after it. */
+export function movedTo(before: CageState, after: CageState, point: Point): Point {
+  return positionOf(after, vertexAtPoint(before, point));
+}
+
+/** How many vertices, edges and faces the cage has, or how many of each are selected. */
+export interface Sizes {
+  readonly vertices: number;
+  readonly edges: number;
+  readonly faces: number;
+}
+
+/** The sizes of the cage. */
+export function sizes(state: CageState): Sizes {
+  return { vertices: state.vertices.length, edges: state.edges.length, faces: state.faces.length };
+}
+
+/** What a step changed in the sizes of the cage. */
+export function changeOf(before: CageState, after: CageState): Sizes {
+  const [then, now] = [sizes(before), sizes(after)];
+  return {
+    vertices: now.vertices - then.vertices,
+    edges: now.edges - then.edges,
+    faces: now.faces - then.faces,
+  };
+}
+
+/**
+ * What the cage is, independent of how its elements are numbered and in which order they are held: the sorted places and
+ * flags of its vertices, the places of the ends, the sharpness and the flags of its edges, and the places of the corners
+ * of its faces. Two cages with the same text are the same shape with the same tags.
+ */
+export function fingerprint(state: CageState): string {
+  const place = (number: number): string => vertexAt(state, number).join(',');
+  const vertices = state.vertices.map((vertex) => `${vertex.position.join(',')}:${vertex.flags}`).toSorted();
+  const edges = state.edges
+    .map((edge) => `${edge.vertices.map(place).toSorted().join('|')}:${edge.sharpness}:${edge.flags}`)
+    .toSorted();
+  const faces = state.faces.map((face) => `${face.image}:${face.corners.map(place).toSorted().join('|')}`).toSorted();
+  return JSON.stringify({ vertices, edges, faces });
+}
+
+/** The Euler characteristic of the cage: 2 for each closed component of genus 0, 0 for a torus, 1 for a disc. */
+export function euler(state: CageState): number {
+  return state.vertices.length - state.edges.length + state.faces.length;
+}
+
+/** Selects elements of the open cage as a click does: the store's selection is replaced and the kernel is asked. */
+export async function selectElements(page: Page, elements: readonly Element[]): Promise<void> {
+  await page.evaluate((picked) => {
+    window.purrametric?.actions.setSubdSelection(picked.map(({ kind, number }) => ({ kind, number, image: 0 })));
+  }, elements);
+  await settled(page);
+}
+
+/** The numbers of the selected elements of one kind, in the order they were selected. */
+export function selectedOf(state: CageState, kind: ElementKind): readonly number[] {
+  return state.selection.filter((element) => element.kind === kind).map((element) => element.number);
+}
+
+/** How many elements of each kind are selected. */
+export function selectedSizes(state: CageState): Sizes {
+  return {
+    vertices: selectedOf(state, 'vertex').length,
+    edges: selectedOf(state, 'edge').length,
+    faces: selectedOf(state, 'face').length,
+  };
+}
+
+/**
+ * Chooses a tool by its command, as a click on its button does, and waits for the kernel.
+ *
+ * # Preconditions
+ * The tool is enabled for what is selected (or the cage is not open yet and the tool creates).
+ */
+export async function chooseTool(page: Page, id: string): Promise<void> {
+  await choose(page, `subd.${id}`);
+  await settled(page);
+}
+
+/** Types the value of a field of the page of the tool that is a length, an angle, a ratio or a factor. */
+export async function typeValue(page: Page, label: string, text: string): Promise<void> {
+  const field = page.getByRole('textbox', { name: label, exact: true });
+  await field.fill(text);
+  await field.blur();
+  await settled(page);
+}
+
+/** Sets a field of the page of the tool that is a count (a slider). */
+export async function setCount(page: Page, label: string, count: number): Promise<void> {
+  await page.getByRole('slider', { name: label, exact: true }).fill(String(count));
+  await settled(page);
+}
+
+/** Chooses an option of a choice of the page of the tool by the text of its label. */
+export async function chooseOption(page: Page, label: string, option: string): Promise<void> {
+  await page.getByRole('combobox', { name: label, exact: true }).selectOption({ label: option });
+  await settled(page);
+}
+
+/** Switches a flag of the page of the tool. */
+export async function setFlag(page: Page, label: string, on: boolean): Promise<void> {
+  await page.getByRole('checkbox', { name: label, exact: true }).setChecked(on);
+  await settled(page);
+}
+
+/** Presses the shortcut of Undo as a hand does and waits for the kernel. */
+export async function undo(page: Page): Promise<void> {
+  await page.keyboard.press('Control+z');
+  await settled(page);
+}
+
+/** Presses the shortcut of Redo as a hand does and waits for the kernel. */
+export async function redo(page: Page): Promise<void> {
+  await page.keyboard.press('Control+y');
+  await settled(page);
 }
