@@ -374,11 +374,3 @@ fn the_round_primitives_are_added_as_components_with_the_faces_their_counts_say(
     });
     assert_eq!(super::subd_session::subd_error(error).code, "Cage.SizeNotPositive.Radius");
 }
-
-#[test]
-fn every_tool_of_the_kernel_has_a_wire_form_and_the_wire_form_maps_onto_it() {
-    let model = Model::build();
-    let cage = pm_subd::Cage::new();
-    let names = crate::names::NameTable::new();
-    let _ = (&cage, &names, &model.cage.feature);
-}

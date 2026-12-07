@@ -1121,7 +1121,7 @@ fn the_kinds_of_the_surface_faces_tell_what_they_lie_on() {
 }
 
 /// The state of the part in the file of the session.
-fn state_of(ui: &mut Ui) -> pm_features::Part {
+pub(super) fn state_of(ui: &mut Ui) -> pm_features::Part {
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };

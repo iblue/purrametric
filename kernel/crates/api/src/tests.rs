@@ -36,6 +36,8 @@ mod subd;
 mod subd_session;
 mod subd_tools;
 mod subd_tools_cases;
+mod subd_tools_matches;
+mod subd_tools_wire;
 
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceLevel, monotonic_clock};
 
