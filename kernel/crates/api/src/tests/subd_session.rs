@@ -17,31 +17,31 @@ use pm_protocol::subd::{
 use super::*;
 
 /// The frame of the world as the wire has it.
-const WORLD: FrameView = FrameView {
+pub(super) const WORLD: FrameView = FrameView {
     origin: [0.0, 0.0, 0.0],
     x: [1.0, 0.0, 0.0],
     y: [0.0, 1.0, 0.0],
     z: [0.0, 0.0, 1.0],
 };
 
-fn element(kind: SubdKind, number: u32) -> SubdElement {
+pub(super) fn element(kind: SubdKind, number: u32) -> SubdElement {
     SubdElement { kind, number, image: 0 }
 }
 
-fn vertex(number: u32) -> SubdElement {
+pub(super) fn vertex(number: u32) -> SubdElement {
     element(SubdKind::Vertex, number)
 }
 
-fn edge(number: u32) -> SubdElement {
+pub(super) fn edge(number: u32) -> SubdElement {
     element(SubdKind::Edge, number)
 }
 
-fn face(number: u32) -> SubdElement {
+pub(super) fn face(number: u32) -> SubdElement {
     element(SubdKind::Face, number)
 }
 
 /// A box of `faces` faces per direction and the size 4, centred on the origin.
-fn box_op(faces: [u32; 3]) -> SubdOp {
+pub(super) fn box_op(faces: [u32; 3]) -> SubdOp {
     SubdOp::Box {
         placement: SubdPlacement {
             frame: WORLD,
@@ -54,7 +54,7 @@ fn box_op(faces: [u32; 3]) -> SubdOp {
     }
 }
 
-fn translation(elements: Vec<SubdElement>, offset: [f64; 3]) -> SubdOp {
+pub(super) fn translation(elements: Vec<SubdElement>, offset: [f64; 3]) -> SubdOp {
     SubdOp::Transform {
         elements,
         motion: SubdMotion::Translation { offset },
@@ -64,25 +64,25 @@ fn translation(elements: Vec<SubdElement>, offset: [f64; 3]) -> SubdOp {
 
 /// The mesh of a face of the surface as the UI holds it.
 #[derive(Clone, Debug, PartialEq)]
-struct HeldMesh {
-    key: [u32; 2],
-    kind: SubdFaceKind,
-    positions: Vec<f32>,
-    normals: Vec<f32>,
-    triangles: Vec<u32>,
-    cage_faces: Vec<(u32, u32)>,
+pub(super) struct HeldMesh {
+    pub(super) key: [u32; 2],
+    pub(super) kind: SubdFaceKind,
+    pub(super) positions: Vec<f32>,
+    pub(super) normals: Vec<f32>,
+    pub(super) triangles: Vec<u32>,
+    pub(super) cage_faces: Vec<(u32, u32)>,
 }
 
 /// The ends of an edge, its sharpness and its flags as the UI holds them.
-type HeldEdge = ([(u32, u32); 2], f32, u32);
+pub(super) type HeldEdge = ([(u32, u32); 2], f32, u32);
 
 /// What the UI holds of the open cage, which it keeps by applying the views in order.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Held {
-    vertices: BTreeMap<(u32, u32), ([f32; 3], u32)>,
-    edges: BTreeMap<(u32, u32), HeldEdge>,
-    faces: BTreeMap<(u32, u32), Vec<(u32, u32)>>,
-    surface: BTreeMap<u32, HeldMesh>,
+pub(super) struct Held {
+    pub(super) vertices: BTreeMap<(u32, u32), ([f32; 3], u32)>,
+    pub(super) edges: BTreeMap<(u32, u32), HeldEdge>,
+    pub(super) faces: BTreeMap<(u32, u32), Vec<(u32, u32)>>,
+    pub(super) surface: BTreeMap<u32, HeldMesh>,
 }
 
 /// The values of a buffer of the envelope.
@@ -208,7 +208,7 @@ impl Held {
     }
 
     /// The numbers of the elements of a kind, image 0, in ascending order.
-    fn numbers(&self, kind: SubdKind) -> Vec<u32> {
+    pub(super) fn numbers(&self, kind: SubdKind) -> Vec<u32> {
         match kind {
             SubdKind::Vertex => self.vertices.keys().filter(|k| k.1 == 0).map(|k| k.0).collect(),
             SubdKind::Edge => self.edges.keys().filter(|k| k.1 == 0).map(|k| k.0).collect(),
@@ -218,19 +218,21 @@ impl Held {
 }
 
 /// A session with the UI's view of one open cage.
-struct Cage3 {
-    ui: Ui,
-    feature: NameId,
-    held: Held,
-    last: SubdView,
+pub(super) struct Cage3 {
+    pub(super) ui: Ui,
+    pub(super) feature: NameId,
+    pub(super) held: Held,
+    pub(super) last: SubdView,
 }
 
 /// The view and the elements of an answer, with the bytes it came in.
-struct Answer {
-    view: SubdView,
-    created: Vec<SubdElement>,
-    selection: Vec<SubdElement>,
-    envelope: Vec<u8>,
+pub(super) struct Answer {
+    pub(super) view: SubdView,
+    pub(super) created: Vec<SubdElement>,
+    pub(super) selection: Vec<SubdElement>,
+    pub(super) deviation: Option<f64>,
+    pub(super) views: Vec<ModelView>,
+    pub(super) envelope: Vec<u8>,
 }
 
 impl Cage3 {
@@ -240,6 +242,13 @@ impl Cage3 {
         ui.send(RequestBody::Hello {
             version: PROTOCOL_VERSION,
         });
+        Cage3::open_in(ui).0
+    }
+
+    /// A Subd feature inserted at the end of the part of `ui` (a draft, as the mode inserts it) and its cage opened;
+    /// the answer to the opening, which carries the base view of the feature.
+    pub(super) fn open_in(ui: Ui) -> (Cage3, Answer) {
+        let mut ui = ui;
         let (part, _) = part(ui.send(RequestBody::Edit {
             edit: FeatureEdit::Insert {
                 spec: FeatureSpec::Subd {
@@ -248,19 +257,19 @@ impl Cage3 {
             },
             quality: None,
         }));
-        let feature = part.features[0].name;
+        let feature = part.features.last().expect("the feature").name;
         let mut cage = Cage3 {
             ui,
             feature,
             held: Held::default(),
             last: dummy_view(),
         };
-        cage.open_again();
-        cage
+        let answer = cage.open_again();
+        (cage, answer)
     }
 
     /// Opens the cage of the feature.
-    fn open_again(&mut self) -> Answer {
+    pub(super) fn open_again(&mut self) -> Answer {
         let answer = self.answer(RequestBody::OpenSubd {
             feature: self.feature,
             quality: None,
@@ -272,7 +281,7 @@ impl Cage3 {
     }
 
     /// Sends a request that is answered with a view.
-    fn answer(&mut self, body: RequestBody) -> Answer {
+    pub(super) fn answer(&mut self, body: RequestBody) -> Answer {
         let (reply, _, envelope) = self.ui.send_raw(body);
         match reply.result {
             ReplyResult::Ok {
@@ -281,12 +290,15 @@ impl Cage3 {
                         subd,
                         created,
                         selection,
-                        ..
+                        deviation,
+                        views,
                     },
             } => Answer {
                 view: *subd,
                 created,
                 selection,
+                deviation,
+                views,
                 envelope,
             },
             ReplyResult::Ok { body } => panic!("not a view of the cage: {body:?}"),
@@ -295,23 +307,23 @@ impl Cage3 {
     }
 
     /// Sends a request whose answer the UI applies to what it holds.
-    fn apply(&mut self, body: RequestBody) -> Answer {
+    pub(super) fn apply(&mut self, body: RequestBody) -> Answer {
         let answer = self.answer(body);
         self.held.apply(&answer.view, &answer.envelope);
         self.last = answer.view.clone();
         answer
     }
 
-    fn edit(&mut self, ops: Vec<SubdOp>) -> Answer {
+    pub(super) fn edit(&mut self, ops: Vec<SubdOp>) -> Answer {
         self.apply(RequestBody::EditSubd { ops, quality: None })
     }
 
-    fn preview(&mut self, ops: Vec<SubdOp>) -> Answer {
+    pub(super) fn preview(&mut self, ops: Vec<SubdOp>) -> Answer {
         self.apply(RequestBody::PreviewSubd { ops })
     }
 
     /// The error of a request that is refused.
-    fn refused(&mut self, body: RequestBody) -> RequestError {
+    pub(super) fn refused(&mut self, body: RequestBody) -> RequestError {
         self.ui.refused(body)
     }
 }
@@ -378,7 +390,7 @@ fn dummy_view() -> SubdView {
 }
 
 /// Finishes the open cage; the part and the changes of its views.
-fn finish(ui: &mut Ui) -> (PartView, Vec<ModelView>) {
+pub(super) fn finish(ui: &mut Ui) -> (PartView, Vec<ModelView>) {
     match ui.send(RequestBody::FinishSubd { quality: None }) {
         ReplyBody::SubdClosed {
             part: Some(part),
@@ -388,7 +400,7 @@ fn finish(ui: &mut Ui) -> (PartView, Vec<ModelView>) {
     }
 }
 
-fn subd_error(error: RequestError) -> pm_protocol::subd::SubdErrorView {
+pub(super) fn subd_error(error: RequestError) -> pm_protocol::subd::SubdErrorView {
     match error {
         RequestError::Subd { error } => error,
         other => panic!("an error of the cage, not {other:?}"),

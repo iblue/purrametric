@@ -34,6 +34,8 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 mod evaluate;
 mod subd;
 mod subd_session;
+mod subd_tools;
+mod subd_tools_cases;
 
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceLevel, monotonic_clock};
 

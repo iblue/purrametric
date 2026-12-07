@@ -13,19 +13,22 @@
 //! | an Edge, a piece of an Edge | the Face beside it ([`State::faces_beside`]) |
 //! | Faces and Bodies | the nearest point and the normal there ([`SurfaceTargets`]) |
 //!
-//! **The four sides of a Face.** The outer Loop of a Face is cut into sides at its corners: at a vertex where the Lane
-//! that arrives and the one that leaves do not join tangentially ([`FaceAlgorithmsVertexRef::joint`]). A Face with
-//! exactly one Loop and four corners has four sides, each a chain of Lanes in the parameter plane; the first side is the
-//! one that begins at the first corner of the Loop after its start. Any other Face has no sides, which the tool refuses
-//! as not four-sided.
+//! **The four sides of a Face.** The boundary of a Face in its parameter plane is a rectangle or something that closes
+//! into one.
+//!
+//! | The Loops of the Face | Its sides |
+//! |---|---|
+//! | one, cut at four corners: a vertex where the Lane that arrives and the one that leaves do not join tangentially ([`FaceAlgorithmsVertexRef::joint`]) | the chains of Lanes between the corners; the first side begins at the first corner after the start of the Loop |
+//! | two, each of one Lane (the rings of a tube, whose surface closes on itself in one direction) | the Lane of the first Loop, the straight segment of the parameter plane from its end to the start of the Lane of the second, that Lane, and the segment back: the Face cut open along a line between the rings |
+//! | any other | none, which the tool refuses as not four-sided |
 
 use std::collections::BTreeSet;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::JointKind;
+use pm_geometry::{JointKind, Line2, PCurve, SurfaceEval};
 use pm_naming::{EntityKind, Name};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_operations::{BoundaryChain, BoundaryCurve};
 use pm_sketch::SketchError;
 use pm_subd::{FROM_FACES_SIDES, FaceSource, GeometrySource, SidePiece};
@@ -227,13 +230,29 @@ fn single_face(state: &State, edge: EdgeId) -> Option<FaceId> {
     }
 }
 
-/// The four sides of a Face (see the module): empty for a Face that has not exactly one Loop with four corners.
+/// The four sides of a Face (see the module): empty for a Face that has none.
 fn face_sides(face: FaceRef<'_>) -> Vec<Vec<SidePiece>> {
-    let mut loops = face.loops();
-    let (Some(outer), None) = (loops.next(), loops.next()) else {
-        return Vec::new();
-    };
-    let lanes: Vec<LaneRef<'_>> = outer.lanes().collect();
+    let loops: Vec<_> = face.loops().collect();
+    match loops[..] {
+        [outer] => corner_sides(outer.lanes().collect()),
+        [first, second] => ring_sides(face, first.lanes().collect(), second.lanes().collect()),
+        _ => Vec::new(),
+    }
+}
+
+/// The side piece of a Lane: its curve in the parameter plane over the range of its Edge, run as the Lane runs.
+fn lane_piece(lane: LaneRef<'_>) -> SidePiece {
+    let edge = lane.edge();
+    SidePiece {
+        curve: lane.pcurve().clone(),
+        t0: edge.t0(),
+        t1: edge.t1(),
+        reversed: lane.direction() == Direction::Against,
+    }
+}
+
+/// The sides of a Loop cut at its four corners: empty for a Loop with another number of corners.
+fn corner_sides(lanes: Vec<LaneRef<'_>>) -> Vec<Vec<SidePiece>> {
     let count = lanes.len();
     // The lane k ends a side where the next lane does not continue it tangentially.
     let corners: Vec<usize> = (0..count)
@@ -254,20 +273,34 @@ fn face_sides(face: FaceRef<'_>) -> Vec<Vec<SidePiece>> {
         .map(|side| {
             let from = corners[side] + 1;
             let length = (corners[(side + 1) % FROM_FACES_SIDES] + count - corners[side]) % count;
-            (from..from + length)
-                .map(|k| {
-                    let lane = lanes[k % count];
-                    let edge = lane.edge();
-                    SidePiece {
-                        curve: lane.pcurve().clone(),
-                        t0: edge.t0(),
-                        t1: edge.t1(),
-                        reversed: lane.direction() == Direction::Against,
-                    }
-                })
-                .collect()
+            (from..from + length).map(|k| lane_piece(lanes[k % count])).collect()
         })
         .collect()
+}
+
+/// The sides of a Face bounded by two rings: empty unless each Loop is one Lane and the segments between the ends of the
+/// two Lanes in the parameter plane have an extent in space.
+fn ring_sides(face: FaceRef<'_>, first: Vec<LaneRef<'_>>, second: Vec<LaneRef<'_>>) -> Vec<Vec<SidePiece>> {
+    let (&[a], &[b]) = (&first[..], &second[..]) else {
+        return Vec::new();
+    };
+    let surface = face.surface();
+    let seam = |from: Vec2, to: Vec2| -> Option<Vec<SidePiece>> {
+        let length = (to - from).length();
+        if surface.eval(from.x, from.y).coincides(surface.eval(to.x, to.y), LINEAR_RESOLUTION) {
+            return None;
+        }
+        Some(vec![SidePiece {
+            curve: PCurve::Line2(Line2::new(from, (to - from) * (1.0 / length))),
+            t0: 0.0,
+            t1: length,
+            reversed: false,
+        }])
+    };
+    match (seam(a.end_uv(), b.start_uv()), seam(b.end_uv(), a.start_uv())) {
+        (Some(up), Some(down)) => vec![vec![lane_piece(a)], up, vec![lane_piece(b)], down],
+        _ => Vec::new(),
+    }
 }
 
 /// The nearest point of Faces and Bodies of a state and the normal of the Face there, from the certified distance: what a
