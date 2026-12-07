@@ -316,6 +316,135 @@ impl<P> Mesh<P> {
     }
 }
 
+/// A part of a mesh: some of its faces with the points and edges they use, and where each comes from.
+///
+/// Invariant: the mesh holds exactly the given faces, the points of their corners and the edges of their sides, each in
+/// the order of its index in the whole mesh; `points`, `edges` and `faces` give the index in the whole mesh of every
+/// element of the part. An edge of the whole mesh that has two faces and keeps only one of them is `artificial`: it is
+/// no boundary of the surface, only of the part, and the part treats it as a crease so that it can be refined.
+/// Established by [`Mesh::restricted`].
+#[derive(Clone, Debug)]
+pub struct Restricted<P> {
+    /// The part, a mesh of its own.
+    pub mesh: Mesh<P>,
+    /// For every point of the part its index in the whole mesh.
+    pub points: Vec<usize>,
+    /// For every edge of the part its index in the whole mesh.
+    pub edges: Vec<usize>,
+    /// For every face of the part its index in the whole mesh.
+    pub faces: Vec<usize>,
+    /// For every edge of the part whether it lost a face: the whole mesh has two faces at it, the part one.
+    pub artificial: Vec<bool>,
+}
+
+impl<P: Clone> Mesh<P> {
+    /// The part of the mesh that consists of the given faces.
+    ///
+    /// # Parameters
+    /// - `faces`: the faces to keep, in ascending order without repeats.
+    ///
+    /// # Returns
+    /// The part with the maps from its elements to those of this mesh; see [`Restricted`].
+    ///
+    /// # Preconditions
+    /// `faces` is strictly ascending and every face is below [`Mesh::face_count`].
+    ///
+    /// # Cost
+    /// O(corners of the kept faces + points + edges of this mesh) for the marks, one allocation per table.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, Mesh};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let ids: Vec<_> = (0..6)
+    ///     .map(|k| builder.add_vertex(Vec3::new((k % 3) as f64, (k / 3) as f64, 0.0)))
+    ///     .collect();
+    /// builder.add_face(&[ids[0], ids[1], ids[4], ids[3]]);
+    /// builder.add_face(&[ids[1], ids[2], ids[5], ids[4]]);
+    /// let cage = builder.finish().cage;
+    /// let mesh = Mesh::from_cage(&cage, |id, _| cage.vertex(id).position());
+    /// let part = mesh.restricted(&[1]);
+    /// // The second face alone: its four points, its four edges, of which the one shared with the first is artificial.
+    /// assert_eq!((part.mesh.point_count(), part.mesh.edge_count(), part.mesh.face_count()), (4, 4, 1));
+    /// assert_eq!(part.artificial.iter().filter(|&&lost| lost).count(), 1);
+    /// ```
+    pub fn restricted(&self, faces: &[usize]) -> Restricted<P> {
+        assert!(
+            faces.windows(2).all(|pair| pair[0] < pair[1]),
+            "the faces of a part are strictly ascending"
+        );
+        let absent = u32::MAX;
+        let mut point_of = vec![absent; self.points.len()];
+        let mut edge_of = vec![absent; self.edge_count()];
+        let mut sides = vec![0u8; self.edge_count()];
+        for &f in faces {
+            assert!(
+                f < self.face_count(),
+                "face {f} of a mesh of {} faces",
+                self.face_count()
+            );
+            for &v in self.face_vertices(f) {
+                point_of[v as usize] = 0;
+            }
+            for &e in self.face_edges(f) {
+                edge_of[e as usize] = 0;
+                sides[e as usize] += 1;
+            }
+        }
+        let mut points = Vec::new();
+        for (v, mark) in point_of.iter_mut().enumerate() {
+            if *mark != absent {
+                *mark = small(points.len());
+                points.push(v);
+            }
+        }
+        let mut edges = Vec::new();
+        for (e, mark) in edge_of.iter_mut().enumerate() {
+            if *mark != absent {
+                *mark = small(edges.len());
+                edges.push(e);
+            }
+        }
+        let mut artificial = Vec::with_capacity(edges.len());
+        let mut sharpness = Vec::with_capacity(edges.len());
+        let mut edge_ends = Vec::with_capacity(edges.len());
+        for &e in &edges {
+            let lost = self.edge_faces[e][1].is_some() && sides[e] == 1;
+            artificial.push(lost);
+            sharpness.push(if lost { Sharpness::Crease } else { self.sharpness[e] });
+            let [a, b] = self.edge_ends[e];
+            edge_ends.push([point_of[a as usize], point_of[b as usize]]);
+        }
+        let mut face_start = Vec::with_capacity(faces.len() + 1);
+        let mut face_vertices = Vec::new();
+        let mut face_edges = Vec::new();
+        for &f in faces {
+            face_start.push(small(face_vertices.len()));
+            face_vertices.extend(self.face_vertices(f).iter().map(|&v| point_of[v as usize]));
+            face_edges.extend(self.face_edges(f).iter().map(|&e| edge_of[e as usize]));
+        }
+        face_start.push(small(face_vertices.len()));
+        let mesh = Mesh::assemble(
+            points.iter().map(|&v| self.points[v].clone()).collect(),
+            points.iter().map(|&v| self.corner[v]).collect(),
+            edge_ends,
+            sharpness,
+            face_start,
+            face_vertices,
+            face_edges,
+        );
+        Restricted {
+            mesh,
+            points,
+            edges,
+            faces: faces.to_vec(),
+            artificial,
+        }
+    }
+}
+
 impl<P: RefinePoint> Mesh<P> {
     /// The mesh refined once, with the links to its parents.
     ///

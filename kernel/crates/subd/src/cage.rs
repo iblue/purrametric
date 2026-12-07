@@ -11,6 +11,7 @@ use pm_trace::Module;
 
 use crate::error::CageError;
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId};
+use crate::layout::LayoutSlot;
 use crate::sharpness::Sharpness;
 use crate::topology::CageTopology;
 
@@ -215,6 +216,7 @@ pub struct Cage {
     pub(crate) faces: Arena<CageFaceId, CageFace>,
     pub(crate) numbers: CageNumbers,
     topology: Cache<Arc<CageTopology>>,
+    pub(crate) layout_slot: LayoutSlot,
 }
 
 impl Default for Cage {
@@ -237,6 +239,7 @@ impl Cage {
                 counters: NameCounters::new(),
             },
             topology: Cache::new(),
+            layout_slot: LayoutSlot::default(),
         }
     }
 
