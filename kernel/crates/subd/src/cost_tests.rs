@@ -101,32 +101,39 @@ fn measure(cage: &Cage, option: SubdFaces) {
         started.elapsed()
     );
 
+    // The vertices are numbered box by box, so the first MOVED of them are one region of the cage: a drag.
     let mut random = SplitMix64::new(1);
-    let mut moved: Vec<usize> = (0..MOVED)
+    let mut scattered: Vec<usize> = (0..MOVED)
         .map(|_| random.below(positions.len() as u64) as usize)
         .collect();
-    moved.sort_unstable();
-    moved.dedup();
-    let mut positions = positions;
-    for &v in &moved {
-        positions[v] = positions[v] + Vec3::new(random.between(-0.01, 0.01), random.between(-0.01, 0.01), 0.01);
+    scattered.sort_unstable();
+    scattered.dedup();
+    let region: Vec<usize> = (0..MOVED).collect();
+    let mut updated = complex.clone();
+    for (kind, moved) in [("scattered", scattered), ("in one region", region)] {
+        let mut moved_positions = positions.clone();
+        for &v in &moved {
+            moved_positions[v] =
+                moved_positions[v] + Vec3::new(random.between(-0.01, 0.01), random.between(-0.01, 0.01), 0.01);
+        }
+        let started = Instant::now();
+        let after = layout.update(&complex, &moved_positions, &moved).expect("an update");
+        let update_time = started.elapsed();
+        let shared = after
+            .faces()
+            .iter()
+            .zip(complex.faces())
+            .filter(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+            .count();
+        println!(
+            "  update of {} moved vertices {kind}: {:?}, {} of {} faces rebuilt",
+            moved.len(),
+            update_time,
+            complex.faces().len() - shared,
+            complex.faces().len()
+        );
+        updated = after;
     }
-    let started = Instant::now();
-    let updated = layout.update(&complex, &positions, &moved).expect("an update");
-    let update_time = started.elapsed();
-    let shared = updated
-        .faces()
-        .iter()
-        .zip(complex.faces())
-        .filter(|(a, b)| std::sync::Arc::ptr_eq(a, b))
-        .count();
-    println!(
-        "  update of {} moved vertices: {:?}, {} of {} faces rebuilt",
-        moved.len(),
-        update_time,
-        complex.faces().len() - shared,
-        complex.faces().len()
-    );
 
     let started = Instant::now();
     let mesh = layout.mesh(&updated, 4);
