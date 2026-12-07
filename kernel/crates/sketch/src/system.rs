@@ -44,11 +44,12 @@ use std::sync::Arc;
 
 use pm_numerics::{LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, larger_exact, smaller_exact};
 
+use pm_geometric_algorithms::CurveFoot;
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
+use crate::entity::{EntityGeometry, FixedCurveEntity, MIDDLE_SHARE, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::lengths::Lengths;
 use crate::quantity::{
@@ -134,24 +135,66 @@ impl LineColumns {
     }
 }
 
-/// A straight direction an equation takes: that of a line by its points, end − start, or a given one, the unit tangent
-/// of a fixed curve at one of its ends, which tangency there takes as the line along it.
+/// A straight direction an equation takes: that of a line by its points, end − start, or the unit tangent of a fixed
+/// curve at a point the sketch holds on it, which tangency there takes as the line along it.
 #[derive(Clone, Copy, Debug)]
 enum Straight {
     /// The direction from the start to the end of a line, or between two points.
     Line(LineColumns),
-    /// A given direction, constant through the solve.
-    Given(Vec3),
+    /// The unit tangent of a fixed curve at the foot of a point on it.
+    Tangent(FootColumns),
 }
 
 impl Straight {
-    /// Stage 1 of a straight direction: end − start of a line, the given vector itself without derivatives.
-    fn direction(&self, at: At<'_>) -> Spatial {
+    /// Stage 1 of a straight direction: end − start of a line; the unit tangent of a fixed curve at the foot of its
+    /// point, which turns as the point moves along the curve ([`FootColumns::tangent`]).
+    fn direction(&self, at: At<'_>, curves: &[Arc<Curve>]) -> Spatial {
         match self {
             Straight::Line(line) => line.direction(at),
-            Straight::Given(d) => Spatial::constant(*d),
+            Straight::Tangent(foot) => foot.tangent(at, curves),
         }
     }
+}
+
+/// The foot of a point on a fixed curve: the column of the x coordinate of the point, the curve by its index into the
+/// curves of the system, and where its foot is sought: over [t0, t1] by Newton from `start`, the foot of the point
+/// where signs are taken from. Beyond the ends of the range the foot stays at the end.
+#[derive(Clone, Copy, Debug)]
+struct FootColumns {
+    point: usize,
+    curve: usize,
+    start: f64,
+    t0: f64,
+    t1: f64,
+}
+
+impl FootColumns {
+    /// The point and its foot on the curve.
+    ///
+    /// # Cost
+    /// One search of the foot ([`GeometricAlgorithmsCurve::foot_near`]), no allocation.
+    fn foot(&self, at: At<'_>, curves: &[Arc<Curve>]) -> (Spatial, CurveFoot) {
+        let p = at.point(self.point);
+        let foot = curves[self.curve].foot_near(p.value, self.t0, self.t1, self.start);
+        (p, foot)
+    }
+
+    /// Stage 1 of the unit tangent t = C′ / |C′| of the curve at the foot of the point: it changes by dt/ds =
+    /// (C″ − (C″ · t) t) / |C′| per parameter s of the curve, and the parameter of the foot by its rate with the point.
+    /// At an end of the range, where the foot stays, it is constant.
+    fn tangent(&self, at: At<'_>, curves: &[Arc<Curve>]) -> Spatial {
+        let (p, foot) = self.foot(at, curves);
+        let (t, turn) = unit_tangent(&foot);
+        p.carried(t, turn, foot.rate)
+    }
+}
+
+/// The unit tangent t = C′ / |C′| of a curve at a foot, and its change per parameter of the curve,
+/// dt/ds = (C″ − (C″ · t) t) / |C′|.
+fn unit_tangent(foot: &CurveFoot) -> (Vec3, Vec3) {
+    let speed = foot.tangent.length();
+    let t = foot.tangent * (1.0 / speed);
+    (t, (foot.acceleration - t * foot.acceleration.dot(t)) * (1.0 / speed))
 }
 
 /// The columns of an arc: its centre, start, middle and end.
@@ -321,8 +364,8 @@ enum Equation {
     /// n · (p − o), the signed distance of the point from the plane through o across the unit normal n: a point on a
     /// plane, and with both ends a line on a plane.
     OnPlane { point: usize, origin: Vec3, normal: Vec3 },
-    /// The components of da × db / |db| across: parallel lines, and a line tangent to a fixed curve at their shared
-    /// end.
+    /// The components of da × db / |db| across: parallel lines, and a line tangent to a fixed curve at their common
+    /// point.
     Parallel { a: Straight, b: Straight, across: Across },
     /// dot(da, db) / |db|: perpendicular lines.
     Perpendicular { a: LineColumns, b: LineColumns },
@@ -333,18 +376,10 @@ enum Equation {
         point: usize,
         across: Across,
     },
-    /// The components across the tangent of w × t, w the offset of the point from its foot on a fixed curve (index
-    /// `curve` into the curves of the system) and t the unit tangent there: a point on a fixed curve. The foot is
-    /// sought over [t0, t1] by Newton from `start`, the foot of the point where signs are taken from; beyond the ends
-    /// of the range the foot stays at the end, and the point is held on the tangent there.
-    OnFixedCurve {
-        point: usize,
-        curve: usize,
-        start: f64,
-        t0: f64,
-        t1: f64,
-        across: Across,
-    },
+    /// The components across the tangent of w × t, w the offset of the point from its foot on a fixed curve and t the
+    /// unit tangent there: a point on a fixed curve. Beyond the ends of the range of the foot, where it stays at the
+    /// end, the point is held on the tangent there.
+    OnFixedCurve { foot: FootColumns, across: Across },
     /// sign · (the signed length of the segment across the straight line through `line` from it to the point,
     /// [`Lengths::across_line`]) − value, in the plane: the distance of a point from a line, and with both points of
     /// another line the distance of lines.
@@ -581,7 +616,7 @@ impl Equation {
                 rows.row(normal.dot(p.value - origin)).spatial(normal, &p);
             }
             Equation::Parallel { a, b, across } => {
-                let (da, db) = (a.direction(at), b.direction(at));
+                let (da, db) = (a.direction(at, curves), b.direction(at, curves));
                 for &axis in across.axes() {
                     let (r, ga, gb) = cross_over_length(da.value, db.value, axis);
                     rows.row(r).spatial(ga, &da).spatial(gb, &db);
@@ -600,23 +635,12 @@ impl Equation {
                     rows.row(r).spatial(gq, &q).spatial(gd, &d);
                 }
             }
-            Equation::OnFixedCurve {
-                point,
-                curve,
-                start,
-                t0,
-                t1,
-                across,
-            } => {
-                // r = w × t with w = p − C(s(p)), t = C′ / |C′|: dr = dp × t + w × (dt/ds) (∇s · dp), as C′ × t = 0;
-                // dt/ds = (C″ − (C″ · t) t) / |C′|. In the plane w and dt/ds are both along the normal, and the
-                // second term vanishes.
-                let p = at.point(point);
-                let foot = curves[curve].foot_near(p.value, t0, t1, start);
+            Equation::OnFixedCurve { foot, across } => {
+                // r = w × t with w = p − C(s(p)), t = C′ / |C′|: dr = dp × t + w × (dt/ds) (∇s · dp), as C′ × t = 0.
+                // In the plane w and dt/ds are both along the normal, and the second term vanishes.
+                let (p, foot) = foot.foot(at, curves);
                 let w = p.value - foot.at;
-                let speed = foot.tangent.length();
-                let t = foot.tangent * (1.0 / speed);
-                let turn = (foot.acceleration - t * foot.acceleration.dot(t)) * (1.0 / speed);
+                let (t, turn) = unit_tangent(&foot);
                 let (r, bend) = (w.cross(t), w.cross(turn));
                 for &axis in across.axes() {
                     let i = axis.index();
@@ -651,7 +675,7 @@ impl Equation {
                     .scalar(-1.0, &radius);
             }
             Equation::InPlaneOfArc { direction, arc } => {
-                let q = direction.direction(at);
+                let q = direction.direction(at, curves);
                 let (a, b, normal) = arc.plane(at);
                 let (ga, gb) = normal.back(q.value);
                 rows.row(q.value.dot(normal.value))
@@ -695,7 +719,7 @@ impl Equation {
                 }
             }
             Equation::RadiusPerpendicular { line, center, point } => {
-                let d = line.direction(at);
+                let d = line.direction(at, curves);
                 let q = at.point(point).minus(&at.point(center));
                 let (r, gq, gd) = dot_over_length(q.value, d.value);
                 rows.row(r).spatial(gq, &q).spatial(gd, &d);
@@ -1033,12 +1057,6 @@ impl System {
                 }
             }
         }
-        let mut on_curve: BTreeMap<EntityId, Vec<SketchPointId>> = BTreeMap::new();
-        for (_, c) in sketch.constraints() {
-            if let Some((point, entity)) = c.constraint.held_on_curve() {
-                on_curve.entry(entity).or_default().push(point);
-            }
-        }
         let mut signs = start.clone();
         for (&id, &c) in &points {
             if let Some(p) = before.try_point(id) {
@@ -1059,7 +1077,6 @@ impl System {
             before,
             points: &points,
             radii: &radii,
-            on_curve: &on_curve,
             signs: &signs,
             equations: Vec::new(),
             owners: Vec::new(),
@@ -1263,9 +1280,6 @@ struct Builder<'a> {
     before: &'a Sketch,
     points: &'a BTreeMap<SketchPointId, usize>,
     radii: &'a BTreeMap<EntityId, usize>,
-    /// The points that constraints put on each entity (`PointOnCurve`, `Midpoint`), ascending by the ID of the
-    /// constraint.
-    on_curve: &'a BTreeMap<EntityId, Vec<SketchPointId>>,
     /// The values signs are taken from: the start, with the positions and radii of `before` where the objects existed
     /// there.
     signs: &'a [f64],
@@ -1349,6 +1363,18 @@ impl Builder<'_> {
     /// # Cost
     /// One general projection (see [`GeometricAlgorithmsCurve::project`]).
     fn on_fixed_curve(&mut self, point: usize, f: &FixedCurveEntity<SketchPointId>) -> Equation {
+        let foot = self.foot_on(point, f);
+        let across = self.across_direction(f.curve.derivatives(foot.start, 1).at(1));
+        Equation::OnFixedCurve { foot, across }
+    }
+
+    /// The foot of the point of column `point` on the fixed curve `f`, as the equations seek it: where signs are taken
+    /// from by the general projection (over a period of a periodic curve), and then over a period around it on a
+    /// periodic curve, over the range of the entity on another. Takes the curve into the curves of the system.
+    ///
+    /// # Cost
+    /// One general projection (see [`GeometricAlgorithmsCurve::project`]).
+    fn foot_on(&mut self, point: usize, f: &FixedCurveEntity<SketchPointId>) -> FootColumns {
         let curve = &f.curve;
         let (start, t0, t1) = match curve.period() {
             Some(period) => {
@@ -1358,15 +1384,13 @@ impl Builder<'_> {
             }
             None => (curve.project(self.at(point), f.t0, f.t1).0, f.t0, f.t1),
         };
-        let across = self.across_direction(curve.derivatives(start, 1).at(1));
         self.curves.push(curve.clone());
-        Equation::OnFixedCurve {
+        FootColumns {
             point,
             curve: self.curves.len() - 1,
             start,
             t0,
             t1,
-            across,
         }
     }
 
@@ -1467,32 +1491,21 @@ impl Builder<'_> {
         )
     }
 
-    /// The points on the curve of `e`: its own (see [`EntityGeometry::points_on_curve`]), then those that
-    /// constraints put on it.
-    fn points_on(&self, e: EntityId) -> impl Iterator<Item = SketchPointId> + '_ {
-        let constrained = self.on_curve.get(&e).map_or(&[][..], Vec::as_slice);
-        self.geometry(e).points_on_curve().chain(constrained.iter().copied())
-    }
-
-    /// The common point of two curves: the first point on `a` that is on `b` as well, by the definition of the
-    /// curves or by a constraint (see [`Builder::points_on`]). The ends of `a` come first, so a shared end point is
-    /// the common point even if a constraint puts another point on both.
-    ///
-    /// Tangency is formulated at this point whenever there is one, not only at a shared end. This is no choice
-    /// among solutions: tangent curves meet only at their point of contact (lines: lie on each other), so a point on
-    /// both is that point. Formulated anywhere instead, "distance equal to a radius" would have a double root there:
-    /// the distance of the centre from a line through a point of the circle is r·cos θ for the angle θ between the
-    /// line and the tangent at that point, so the residual is about −r·θ²/2, never positive, with a vanishing
-    /// gradient in θ. Its row equals that of the point on the circle, so the system is singular at the solution: the
-    /// analysis counts a degree of freedom too many, and the solver, which sees no first-order effect of turning the
-    /// line, lowers the residual by shrinking the radius and stops with the angle still open by about √(2·target/r).
-    /// Two circles with a point on both behave the same way. At the common point the conditions have simple roots and
-    /// independent rows.
+    /// The common point of two curves ([`Sketch::common_point`]), at which tangency and continuity are formulated
+    /// whenever there is one, not only at a shared end. This is no choice among solutions: tangent curves meet only
+    /// at their point of contact (lines: lie on each other), so a point on both is that point. Formulated anywhere
+    /// instead, "distance equal to a radius" would have a double root there: the distance of the centre from a line
+    /// through a point of the circle is r·cos θ for the angle θ between the line and the tangent at that point, so the
+    /// residual is about −r·θ²/2, never positive, with a vanishing gradient in θ. Its row equals that of the point on
+    /// the circle, so the system is singular at the solution: the analysis counts a degree of freedom too many, and
+    /// the solver, which sees no first-order effect of turning the line, lowers the residual by shrinking the radius
+    /// and stops with the angle still open by about √(2·target/r). Two circles with a point on both behave the same
+    /// way. At the common point the conditions have simple roots and independent rows.
     ///
     /// # Cost
-    /// O(p_a · p_b) for p_a and p_b points on the curves, without allocation.
+    /// That of [`Sketch::common_point`].
     fn common_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
-        self.points_on(a).find(|&p| self.points_on(b).any(|q| q == p))
+        self.sketch.common_point(a, b)
     }
 
     fn is_line(&self, e: EntityId) -> bool {
@@ -1538,7 +1551,7 @@ impl Builder<'_> {
         let common = self.common_point(a, b);
         let equation = match (self.is_straight(a), self.is_straight(b)) {
             (true, true) => match common {
-                Some(_) => self.parallel(a, b),
+                Some(_) => self.parallel(a, b, common),
                 None => return self.collinear(owner, a, b),
             },
             (true, false) => return self.line_round_tangent(owner, a, b, common),
@@ -1600,7 +1613,7 @@ impl Builder<'_> {
         let r = self.round(round);
         let equation = match common {
             Some(p) => Equation::RadiusPerpendicular {
-                line: self.straight(line, round),
+                line: self.straight(line, common),
                 center: r.center_column(),
                 point: self.column(p),
             },
@@ -1616,13 +1629,8 @@ impl Builder<'_> {
         self.push(Some(owner), equation);
         if self.dimension == 3 {
             let arc = self.arc(round);
-            self.push(
-                Some(owner),
-                Equation::InPlaneOfArc {
-                    direction: self.straight(line, round),
-                    arc,
-                },
-            );
+            let direction = self.straight(line, common);
+            self.push(Some(owner), Equation::InPlaneOfArc { direction, arc });
         }
     }
 
@@ -1665,7 +1673,7 @@ impl Builder<'_> {
             return;
         }
         let equation = if self.is_line(a) {
-            self.parallel(a, b)
+            self.parallel(a, b, None)
         } else {
             Equation::SameCenter {
                 a: self.round(a).center_column(),
@@ -1706,11 +1714,11 @@ impl Builder<'_> {
     /// Two parallel lines: the components of da × db / |db| across `b`.
     /// Two straight directions parallel: of two lines, or of a line and the tangent of a fixed curve at their shared
     /// end.
-    fn parallel(&self, a: EntityId, b: EntityId) -> Equation {
-        let (sa, sb) = (self.straight(a, b), self.straight(b, a));
+    fn parallel(&mut self, a: EntityId, b: EntityId, common: Option<SketchPointId>) -> Equation {
+        let (sa, sb) = (self.straight(a, common), self.straight(b, common));
         let across = match sb {
             Straight::Line(lb) => self.across(lb),
-            Straight::Given(d) => self.across_direction(d),
+            Straight::Tangent(foot) => self.across_direction(self.curves[foot.curve].derivatives(foot.start, 1).at(1)),
         };
         Equation::Parallel { a: sa, b: sb, across }
     }
@@ -1835,28 +1843,42 @@ impl Builder<'_> {
             .unwrap_or(0.0)
     }
 
-    /// The straight direction of `e` in a condition with `other`: of a line its own, of a fixed curve its unit tangent
-    /// at the end it shares with `other`.
+    /// The straight direction of `e` in a condition at the point `common`: of a line its own; of a fixed curve its
+    /// unit tangent at the foot of that point, which the sketch holds on it (an end of the curve among them).
     ///
     /// # Preconditions
-    /// `e` is a line, or a fixed curve that shares an end with `other`, as the kinds of a constraint are checked.
-    fn straight(&self, e: EntityId, other: EntityId) -> Straight {
+    /// `e` is a line, or a fixed curve with a point `common` on it, as the kinds of a constraint are checked.
+    fn straight(&mut self, e: EntityId, common: Option<SketchPointId>) -> Straight {
         match self.geometry(e) {
             EntityGeometry::FixedCurve(f) => {
-                let shared = self
-                    .geometry(e)
-                    .shared_end(self.geometry(other))
-                    .expect("a fixed curve is tangent at an end it shares, as the kinds of a constraint are checked");
-                let [start, _] = f.ends.as_ref().expect("a fixed curve with a shared end has ends");
-                let t = if shared == *start { f.t0 } else { f.t1 };
-                let d = f.curve.derivatives(t, 1).at(1);
-                Straight::Given(d * (1.0 / d.length()))
+                let f = f.clone();
+                let point = common
+                    .expect("a fixed curve is tangent at a point on it, as the kinds of a constraint are checked");
+                Straight::Tangent(self.foot_on(self.column(point), &f))
             }
             _ => Straight::Line(self.line(e)),
         }
     }
 
-    /// Whether `e` takes part in tangency as a straight direction: a line, or a fixed curve at an end.
+    /// The point of column `point` at the fraction `value` of the arc `arc`, by its angle and so by its length: on its
+    /// circle, in space in its plane as well (the chord from the start of the arc to the point lies in it), and at
+    /// that fraction of the opening angle from the start. Pushes the first of these equations for `owner` and returns
+    /// the last.
+    fn at_arc_fraction(&mut self, owner: Option<ConstraintId>, point: usize, arc: EntityId, value: f64) -> Equation {
+        let round = self.round(arc);
+        let arc = self.arc(arc);
+        self.push(owner, Equation::OnRound { point, round });
+        if self.dimension == 3 {
+            let direction = Straight::Line(LineColumns {
+                start: arc.start,
+                end: point,
+            });
+            self.push(owner, Equation::InPlaneOfArc { direction, arc });
+        }
+        Equation::ArcFraction { arc, point, value }
+    }
+
+    /// Whether `e` takes part in tangency as a straight direction: a line, or a fixed curve at a point on it.
     fn is_straight(&self, e: EntityId) -> bool {
         matches!(
             self.geometry(e),
@@ -1894,7 +1916,7 @@ impl Builder<'_> {
                     }
                     return;
                 }
-                G::Parallel { line_a, line_b } => self.parallel(line_a, line_b),
+                G::Parallel { line_a, line_b } => self.parallel(line_a, line_b, None),
                 G::Perpendicular { line_a, line_b } => Equation::Perpendicular {
                     a: self.line(line_a),
                     b: self.line(line_b),
@@ -1915,10 +1937,29 @@ impl Builder<'_> {
                     a: self.round(a),
                     b: self.round(b),
                 },
-                G::Midpoint { point, line } => Equation::Midpoint {
-                    point: self.column(point),
-                    line: self.line(line),
-                },
+                G::Midpoint { point, curve } => {
+                    let column = self.column(point);
+                    match self.geometry(curve) {
+                        EntityGeometry::Line(_) => Equation::Midpoint {
+                            point: column,
+                            line: self.line(curve),
+                        },
+                        EntityGeometry::Arc(_) => self.at_arc_fraction(owner, column, curve, MIDDLE_SHARE),
+                        EntityGeometry::FixedCurve(f) => {
+                            let middle = f.middle().expect(
+                                "a fixed curve with a midpoint has a middle, as the constraint is checked when it is \
+                                 added and whenever the curve changes",
+                            );
+                            Equation::Fix {
+                                point: column,
+                                at: f.curve.eval(middle),
+                            }
+                        }
+                        _ => unreachable!(
+                            "a point is held in the middle of a line, an arc or a fixed curve, as its kinds are checked"
+                        ),
+                    }
+                }
                 G::Symmetric { a, b, line } => Equation::Symmetric {
                     a: self.column(a),
                     b: self.column(b),
@@ -2001,23 +2042,7 @@ impl Builder<'_> {
                                 jet: self.jets.len() - 1,
                             }
                         }
-                        EntityGeometry::Arc(_) => {
-                            let arc = self.arc(curve);
-                            let round = self.round(curve);
-                            self.push(owner, Equation::OnRound { point: column, round });
-                            if self.dimension == 3 {
-                                let direction = Straight::Line(LineColumns {
-                                    start: arc.start,
-                                    end: column,
-                                });
-                                self.push(owner, Equation::InPlaneOfArc { direction, arc });
-                            }
-                            Equation::ArcFraction {
-                                arc,
-                                point: column,
-                                value,
-                            }
-                        }
+                        EntityGeometry::Arc(_) => self.at_arc_fraction(owner, column, curve, value),
                         EntityGeometry::FixedCurve(f) => Equation::Fix {
                             point: column,
                             at: f.curve.eval(f.t0 + value * (f.t1 - f.t0)),
@@ -2049,7 +2074,7 @@ impl Builder<'_> {
                 },
                 V::LineLineDistance { line_a, line_b, value } if self.dimension == 3 => {
                     let (la, lb) = (self.line(line_a), self.line(line_b));
-                    let parallel = self.parallel(line_b, line_a);
+                    let parallel = self.parallel(line_b, line_a, None);
                     self.push(owner, parallel);
                     Equation::GapFromLine {
                         line: la,

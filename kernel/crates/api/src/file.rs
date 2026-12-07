@@ -2173,9 +2173,11 @@ enum ConditionFile {
         a: NameIndex,
         b: NameIndex,
     },
+    /// Read also with `line` for the curve, its name while the middle was that of a line only.
     Midpoint {
         point: NameIndex,
-        line: NameIndex,
+        #[serde(alias = "line")]
+        curve: NameIndex,
     },
     Symmetric {
         a: NameIndex,
@@ -3341,9 +3343,9 @@ fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameI
                 line_b: r(line_b),
             },
             G::EqualRadius { a, b } => F::EqualRadius { a: r(a), b: r(b) },
-            G::Midpoint { point, line } => F::Midpoint {
+            G::Midpoint { point, curve } => F::Midpoint {
                 point: r(point),
-                line: r(line),
+                curve: r(curve),
             },
             G::Symmetric { a, b, line } => F::Symmetric {
                 a: r(a),
@@ -5036,9 +5038,9 @@ impl NameReader<'_> {
                 line_b: r(line_b)?,
             }),
             F::EqualRadius { a, b } => Constraint::Geometric(G::EqualRadius { a: r(a)?, b: r(b)? }),
-            F::Midpoint { point, line } => Constraint::Geometric(G::Midpoint {
+            F::Midpoint { point, curve } => Constraint::Geometric(G::Midpoint {
                 point: r(point)?,
-                line: r(line)?,
+                curve: r(curve)?,
             }),
             F::Symmetric { a, b, line } => Constraint::Geometric(G::Symmetric {
                 a: r(a)?,

@@ -58,7 +58,7 @@ describe('constrainedNames', () => {
       { type: 'verticalPoints', a: 1, b: 2 },
       { type: 'parallel', lineA: 1, lineB: 2 },
       { type: 'collinear', lineA: 1, lineB: 2 },
-      { type: 'midpoint', point: 1, line: 2 },
+      { type: 'midpoint', point: 1, curve: 2 },
       { type: 'concentric', a: 1, b: 2 },
       { type: 'fix', point: 1 },
     ];
@@ -91,7 +91,7 @@ const through = (derivation: number | null) =>
       entities: TEST_SKETCH.entities.map((entity) => (entity.name === LINE_1 ? { ...entity, derivation } : entity)),
       constraints: [
         { name: 61, constraint: { type: 'pointOnCurve', point: 60, curve: LINE_1 }, dimension: null },
-        { name: 62, constraint: { type: 'midpoint', point: 60, line: LINE_1 }, dimension: null },
+        { name: 62, constraint: { type: 'midpoint', point: 60, curve: LINE_1 }, dimension: null },
         { name: 63, constraint: { type: 'pointOnCurve', point: 60, curve: 6 }, dimension: null },
         { name: 64, constraint: { type: 'pointOnCurve', point: 3, curve: 4 }, dimension: null },
       ],

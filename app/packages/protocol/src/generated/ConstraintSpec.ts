@@ -134,9 +134,9 @@ b: R, } | { "type": "midpoint",
  */
 point: R, 
 /**
- * The line.
+ * The curve.
  */
-line: R, } | { "type": "symmetric", 
+curve: R, } | { "type": "symmetric", 
 /**
  * The first point.
  */

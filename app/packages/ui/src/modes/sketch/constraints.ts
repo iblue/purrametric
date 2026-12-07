@@ -5,9 +5,11 @@
 // line or a curve with a radius); an operation names them, and the kernel takes their reference geometry into the
 // sketch. A constraint involves at least one object of the sketch, since geometry from outside is fixed.
 import type { NameId } from '@purrametric/protocol';
-import { named, type Op } from '@purrametric/store';
+import { named, type Op, type ViewObject } from '@purrametric/store';
 
 import {
+  commonPoint,
+  hasTwoEnds,
   isElliptical,
   isPlane,
   isRound,
@@ -79,8 +81,13 @@ interface Parts {
   readonly rounds: readonly NameId[];
   /** Lines, circles and arcs. */
   readonly curves: readonly NameId[];
-  /** The curves that take nothing but a point on them: ellipses, arcs of them and fixed curves. */
+  /** The curves that take nothing but a point on them: ellipses and arcs of them. */
   readonly pointOnly: readonly NameId[];
+  /**
+   * The curves the sketch has as they are (fixed curves), of the sketch or outside it (see `takenAsFixedCurve`): they
+   * take a point on them and, with two ends, a point in their middle.
+   */
+  readonly fixed: readonly NameId[];
   /** The planes that take points and lines on them (see `isPlane`). */
   readonly planes: readonly NameId[];
   /** Whether the selection holds anything else (constraints, point entities, faces of the model that are no plane). */
@@ -94,6 +101,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
   const lines: NameId[] = [];
   const rounds: NameId[] = [];
   const pointOnly: NameId[] = [];
+  const fixed: NameId[] = [];
   const planes: NameId[] = [];
   const outside = new Set<NameId>();
   let other = false;
@@ -112,13 +120,15 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
       lines.push(name);
     } else if ((geometry && isRound(geometry)) || kind === 'round') {
       rounds.push(name);
-    } else if ((geometry && (isElliptical(geometry) || geometry.type === 'fixedCurve')) || kind === 'ellipse') {
+    } else if (geometry?.type === 'fixedCurve' || (object !== null && takenAsFixedCurve(object, lookup))) {
+      fixed.push(name);
+    } else if ((geometry && isElliptical(geometry)) || kind === 'ellipse') {
       pointOnly.push(name);
     } else {
       other = true;
     }
   }
-  return { points, lines, rounds, curves: [...lines, ...rounds], pointOnly, planes, other, outside };
+  return { points, lines, rounds, curves: [...lines, ...rounds], pointOnly, fixed, planes, other, outside };
 }
 
 /**
@@ -132,20 +142,21 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - parallel, collinear, equal length: two or more lines, each related to one of them;
  * - perpendicular: two lines; or an open spline through points with the line or the spline through points it ends on
  *   (see `atSplineEnd`);
- * - tangent: two curves, at least one of them round; or, at an end they share, two curves of the sketch that have
- *   their tangent only at their ends (a spline by control points or a fixed curve) with one of the curves that continue
- *   there (see `continuesAtEnd`), never two fixed curves, which both come from the model; or an open spline through
- *   points with the curve it ends on (see `atSplineEnd`);
+ * - tangent: two curves, at least one of them round; or two curves of the sketch that are tangent at a point of both
+ *   (see `smoothAtEnd`): a spline by control points with a curve that continues it at an end they share, a fixed curve
+ *   with a line or an arc at a point the sketch puts on both, never two fixed curves, which both come from the model;
+ *   or an open spline through points with the curve it ends on (see `atSplineEnd`);
  * - curvature continuous (G2), G3: two curves of the sketch at an end they share, two lines, two arcs, or a spline by
  *   control points with any curve that continues there (see `continuesAtEnd`); G3 includes G2,
  *   and G2 includes tangency, so the user picks one level;
  * - equal radius, concentric: two or more circles or arcs, each related to one of them;
- * - point on curve: one or more points and a curve, an ellipse or a fixed curve among them (which take no other
- *   constraint), each point on the curve;
+ * - point on curve: one or more points and a curve, an ellipse or a fixed curve among them, of the sketch or outside
+ *   it, each point on the curve;
  * - pierce: a point of the sketch and one curve outside it of any kind (an edge, a curve of an earlier sketch, a
  *   construction curve), which becomes the point where the curve pierces the plane of the sketch (the kernel takes the
  *   nearest, and refuses a curve that pierces it nowhere);
- * - midpoint: a point and a line;
+ * - midpoint: a point and a curve that can have a middle, where it halves its length (see `hasMiddle`): a line, an arc
+ *   or a fixed curve with two ends;
  * - symmetric: two points and a line, the points mirror images of each other at the straight line through it;
  * - on plane: one or more points and lines of the sketch, not the origin, which is fixed, and one plane (a plane of the
  *   frame of a 3D sketch, a construction plane or a planar face of the model), each point and line on it;
@@ -200,40 +211,38 @@ function continuesAtEnd(geometry: ViewGeometry): boolean {
   );
 }
 
-/** Whether a curve has a tangent the sketch relates only at its ends: a spline by control points and a fixed curve. */
-function tangentOnlyAtEnds(geometry: ViewGeometry): boolean {
-  return geometry.type === 'fixedCurve' || geometry.type === 'controlPointSpline';
-}
-
 /**
- * The relation of smoothness of a level at the end two curves of the sketch share, in the order of the selection, or
- * none if the selection is not two such curves or the pair does not take the level (see `constraintOps`). A line and an
- * arc can never be curvature continuous, so G2 and G3 relate them only through a spline.
+ * The relation of smoothness of a level at a point two curves of the sketch have in common, in the order of the
+ * selection, or none if the selection is not two such curves or the pair does not take the level (see `constraintOps`):
+ *
+ * - with a spline by control points, at an end the two share: tangency, G2 and G3 with any curve that continues there
+ *   (see `continuesAtEnd`);
+ * - tangency of a fixed curve with a line or an arc, at a point the sketch puts on both (see `commonPoint`): an end
+ *   they share, or e.g. the end of the line held on the fixed curve, where the kernel takes the tangent of the curve;
+ * - G2 and G3 of two lines or of two arcs at an end they share. A line and an arc can never be curvature continuous,
+ *   so G2 and G3 relate them only through a spline.
  *
  * # Cost
- * O(1).
+ * O(points of the curves + constraints).
  */
 function smoothAtEnd(kind: Smoothness, selection: readonly NameId[], lookup: SketchLookup): readonly OpConstraint[] {
   const [curveA, curveB] = selection;
   const a = curveA === undefined ? undefined : lookup.entity(curveA)?.geometry;
   const b = curveB === undefined ? undefined : lookup.entity(curveB)?.geometry;
-  if (
-    selection.length !== 2 ||
-    curveA === undefined ||
-    curveB === undefined ||
-    a === undefined ||
-    b === undefined ||
-    sharedEnd(a, b) === null
-  ) {
+  if (selection.length !== 2 || curveA === undefined || curveB === undefined || a === undefined || b === undefined) {
     return [];
   }
   const pair = [a, b];
   const continuing = pair.every(continuesAtEnd);
+  const withSpline = pair.some((curve) => curve.type === 'controlPointSpline');
+  const fixed = pair.filter((curve) => curve.type === 'fixedCurve').length;
+  const atSharedEnd = sharedEnd(a, b) !== null;
   const takes =
     kind === 'tangent'
-      ? continuing && pair.some(tangentOnlyAtEnds) && !pair.every((curve) => curve.type === 'fixedCurve')
-      : (a.type === b.type && (a.type === 'line' || a.type === 'arc')) ||
-        (continuing && pair.some((curve) => curve.type === 'controlPointSpline'));
+      ? continuing &&
+        fixed < pair.length &&
+        (withSpline ? atSharedEnd : fixed > 0 && commonPoint(curveA, curveB, lookup) !== null)
+      : atSharedEnd && ((a.type === b.type && (a.type === 'line' || a.type === 'arc')) || (continuing && withSpline));
   return takes ? [{ type: kind, curveA: named(curveA), curveB: named(curveB) }] : [];
 }
 
@@ -246,17 +255,44 @@ function endsThroughPoints(geometry: ViewGeometry | undefined): boolean {
 }
 
 /**
+ * Whether the sketch takes an object outside it as a fixed curve, the curve as it is: a construction curve, an edge or
+ * a curve of an earlier sketch that is no line and no circle, and in a 3D sketch an ellipse, for which only a planar
+ * sketch has an entity of its own. The kernel decides the details (the image of a curve seen edge-on is a line) and
+ * refuses what it cannot take.
+ */
+function takenAsFixedCurve(object: ViewObject, lookup: SketchLookup): boolean {
+  if (object.kind === 'curve') {
+    return true;
+  }
+  if (object.kind !== 'edge' && object.kind !== 'sketchCurve') {
+    return false;
+  }
+  switch (object.curve) {
+    case 'nurbs':
+    case 'onSurface':
+      return true;
+    case 'ellipse':
+      return lookup.sketch.space === 'spatial';
+    case 'line':
+    case 'circle':
+    case null:
+      return false;
+  }
+}
+
+/**
  * Whether a curve is one that an open spline through points `spline` of the sketch relates its end to by `kind`: the
  * kernel relates the leg of that end, a line, so the curve is one a line takes the relation with. Tangent: a line, a
- * circle or an arc, of the sketch or outside it; another open spline through points; a spline by control points or a
- * fixed curve of the sketch at an end it shares with the spline, where alone they have a tangent to relate.
- * Perpendicular: a line of the sketch or outside it, or another open spline through points.
+ * circle, an arc or a curve the sketch takes as it is (a fixed curve), of the sketch or outside it, wherever the end
+ * of the spline lies on it; another open spline through points; a spline by control points of the sketch at an end it
+ * shares with the spline, where alone it has a tangent to relate. Perpendicular: a line of the sketch or outside it,
+ * or another open spline through points.
  */
 function takesSplineEnd(kind: Direction, curve: NameId, spline: ViewGeometry, lookup: SketchLookup): boolean {
   const object = lookup.outside(curve);
   if (object !== null) {
     const outside = outsideKind(object);
-    return outside === 'line' || (kind === 'tangent' && outside === 'round');
+    return outside === 'line' || (kind === 'tangent' && (outside === 'round' || takenAsFixedCurve(object, lookup)));
   }
   const geometry = lookup.entity(curve)?.geometry;
   if (geometry === undefined) {
@@ -268,8 +304,8 @@ function takesSplineEnd(kind: Direction, curve: NameId, spline: ViewGeometry, lo
   return (
     kind === 'tangent' &&
     (isRound(geometry) ||
-      ((geometry.type === 'fixedCurve' || (geometry.type === 'controlPointSpline' && !geometry.closed)) &&
-        sharedEnd(spline, geometry) !== null))
+      geometry.type === 'fixedCurve' ||
+      (geometry.type === 'controlPointSpline' && !geometry.closed && sharedEnd(spline, geometry) !== null))
   );
 }
 
@@ -372,18 +408,37 @@ function pivotPairs(names: readonly NameId[], lookup: SketchLookup): readonly Pi
     .map((other) => ({ pivot, other, ordered: names.indexOf(other) < at ? [other, pivot] : [pivot, other] }));
 }
 
+/**
+ * Whether a curve can have a middle, the point that halves its length, for a point to be put on: a line, an arc or a
+ * fixed curve with two ends of the sketch; outside it every object the sketch takes as a line, a round curve or a
+ * fixed curve, of which only the kernel knows whether it is closed (a full circle), which it refuses.
+ */
+function hasMiddle(curve: NameId, lookup: SketchLookup): boolean {
+  if (lookup.outside(curve) !== null) {
+    return true;
+  }
+  const geometry = lookup.entity(curve)?.geometry;
+  return (
+    geometry !== undefined &&
+    (geometry.type === 'line' || geometry.type === 'arc' || geometry.type === 'fixedCurve') &&
+    hasTwoEnds(geometry)
+  );
+}
+
 /** The constraints of a kind that adds constraints on a selection. */
 function conditions(
   kind: Exclude<ConstraintKind, 'coincident' | 'pierce' | 'curvatureContinuous' | 'g3'>,
   selection: readonly NameId[],
   lookup: SketchLookup,
 ): readonly OpConstraint[] {
-  const { points, lines, rounds, curves, pointOnly, planes, other, outside } = parts(selection, lookup);
-  // An ellipse or a fixed curve takes a point and nothing else, a plane points and lines on it.
+  const { points, lines, rounds, curves, pointOnly, fixed, planes, other, outside } = parts(selection, lookup);
+  // An ellipse takes a point and nothing else, a fixed curve also a point in its middle, a plane points and lines on
+  // it.
   if (
     other ||
     selection.length === 0 ||
     (pointOnly.length > 0 && kind !== 'pointOnCurve') ||
+    (fixed.length > 0 && kind !== 'pointOnCurve' && kind !== 'midpoint') ||
     (planes.length > 0 && kind !== 'onPlane')
   ) {
     return [];
@@ -419,7 +474,7 @@ function conditions(
     case 'concentric':
       return pairsOf(rounds).map(([a, b]) => ({ type: kind, a: named(a), b: named(b) }));
     case 'pointOnCurve': {
-      const onto = [...curves, ...pointOnly];
+      const onto = [...curves, ...pointOnly, ...fixed];
       const [curve] = onto;
       // Each constraint involves an object of the sketch: the curve, or every point.
       return points.length > 0 &&
@@ -430,8 +485,13 @@ function conditions(
         : [];
     }
     case 'midpoint': {
-      return points.length === 1 && lines.length === 1 && point !== undefined && lineA !== undefined
-        ? [{ type: 'midpoint', point: named(point), line: named(lineA) }]
+      const [curve] = [...curves, ...fixed];
+      return points.length === 1 &&
+        selection.length === 2 &&
+        point !== undefined &&
+        curve !== undefined &&
+        hasMiddle(curve, lookup)
+        ? [{ type: 'midpoint', point: named(point), curve: named(curve) }]
         : [];
     }
     case 'symmetric': {
@@ -462,8 +522,8 @@ function conditions(
     case 'fix':
       return points.length === selection.length &&
         !points.includes(lookup.origin) &&
-        !points.some((fixed) => outside.has(fixed))
-        ? points.map((fixed) => ({ type: 'fix', point: named(fixed) }))
+        !points.some((held) => outside.has(held))
+        ? points.map((held) => ({ type: 'fix', point: named(held) }))
         : [];
   }
 }

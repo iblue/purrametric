@@ -444,6 +444,49 @@ impl Sketch {
             .collect()
     }
 
+    /// The points that lie on the curve of the entity by the structure of the sketch: those the entity is built on
+    /// that lie on its curve ([`EntityGeometry::points_on_curve`]), its ends first, then those a constraint holds on it
+    /// ([`Constraint::held_on_curve`]), ascending by the ID of the constraint. The sketch keeps them on the curve
+    /// wherever both move; a point that only lies near the curve is none of them.
+    ///
+    /// # Cost
+    /// O(points of the entity + constraints), without allocation.
+    pub(crate) fn points_on(&self, entity: EntityId) -> impl Iterator<Item = SketchPointId> + '_ {
+        let held = self
+            .constraints()
+            .filter_map(|(_, c)| c.constraint.held_on_curve())
+            .filter(move |&(_, on)| on == entity)
+            .map(|(point, _)| point);
+        self.entity(entity).geometry.points_on_curve().chain(held)
+    }
+
+    /// Whether the point lies on the curve of the entity by the structure of the sketch ([`Sketch::points_on`]).
+    ///
+    /// # Cost
+    /// O(points of the entity + constraints), without allocation.
+    pub(crate) fn is_on_curve(&self, point: SketchPointId, entity: EntityId) -> bool {
+        self.points_on(entity).any(|p| p == point)
+    }
+
+    /// The common point of two curves: the first point on `a` that is on `b` as well by the structure of the sketch
+    /// ([`Sketch::points_on`]): a point both are built on, or one a constraint holds on a curve. The ends of `a` come
+    /// first, so a shared end point is the common point even if a constraint puts another point on both. The point
+    /// at which the solver formulates the tangency and the continuity of the two curves.
+    ///
+    /// # Parameters
+    /// - `a`: the first curve, whose points are tried in their order.
+    /// - `b`: the second curve.
+    ///
+    /// # Returns
+    /// The point, or none if the sketch puts no point on both.
+    ///
+    /// # Cost
+    /// O((p + h) · (q + constraints)) for the p points `a` is built on, the h points constraints hold on it and the q
+    /// points `b` is built on, without allocation.
+    pub(crate) fn common_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
+        self.points_on(a).find(|&p| self.is_on_curve(p, b))
+    }
+
     /// True if the name denotes an entity of this sketch that is construction geometry, which bounds no region; false
     /// for any other object and for a name that denotes none.
     ///

@@ -83,6 +83,13 @@ impl Grad {
         }
     }
 
+    /// `a·x`.
+    fn scaled(a: f64, x: &Grad) -> Grad {
+        let mut g = Grad::zero();
+        g.add_scaled(a, x);
+        g
+    }
+
     /// `a·x + b·y`.
     fn combined(a: f64, x: &Grad, b: f64, y: &Grad) -> Grad {
         let mut g = Grad::zero();
@@ -240,6 +247,27 @@ impl Spatial {
         Scalar {
             value: self.value.dot(v),
             grad,
+        }
+    }
+
+    /// The vector `value` that a scalar s carries along while s follows this vector: `value` changes by `rate` per unit
+    /// of s, and s by `gradient` per unit of this vector, so that the derivative of the result is `rate` ⊗ `gradient`
+    /// times that of this vector. E.g. the tangent of a curve at the foot of a point: `rate` is its change per
+    /// parameter of the curve, `gradient` that of the parameter of the foot with the point.
+    ///
+    /// Where this vector has no unknown in z (a point of a planar sketch), the result has none either: its z is that
+    /// of `value`, a constant.
+    pub(crate) fn carried(&self, value: Vec3, rate: Vec3, gradient: Vec3) -> Spatial {
+        let s = self.dot(gradient).grad;
+        let component = |axis: Axis| Grad::scaled(rate[axis.index()], &s);
+        Spatial {
+            value,
+            x: component(Axis::X),
+            y: component(Axis::Y),
+            z: match self.z.len {
+                0 => Grad::zero(),
+                _ => component(Axis::Z),
+            },
         }
     }
 
@@ -897,6 +925,42 @@ mod tests {
             ));
         }
         assert_eq!(Scalar::constant(2.5).grad.len, 0);
+    }
+
+    #[test]
+    fn a_vector_carried_along_by_a_point_has_the_derivative_of_the_chain() {
+        // The unit tangent of the circle of radius 2 about the origin at the foot of a point p: (−p.y, p.x) / |p|. At
+        // the foot its change per angle is −p / |p|, and the angle of the foot changes by (−p.y, p.x) / |p|² with p.
+        let tangent = |x: &[f64]| {
+            let p = Vec3::new(x[0], x[1], 0.0);
+            Vec3::new(-p.y, p.x, 0.0) * (1.0 / p.length())
+        };
+        let x = [3.0, 4.0, 0.5];
+        let p = Vec3::new(x[0], x[1], 0.0);
+        let (rate, gradient) = (p * (-1.0 / p.length()), Vec3::new(-p.y, p.x, 0.0) * (1.0 / p.dot(p)));
+        for dimension in [2, 3] {
+            let carried = Spatial::point(&x, 0, dimension).carried(tangent(&x), rate, gradient);
+            assert_eq!(carried.value, tangent(&x));
+            for k in 0..dimension {
+                assert!(
+                    matches_quotient(|y| tangent(y).x, &carried.x, &x, k),
+                    "x by unknown {k}"
+                );
+                assert!(
+                    matches_quotient(|y| tangent(y).y, &carried.y, &x, k),
+                    "y by unknown {k}"
+                );
+            }
+            // In the plane z is no unknown and nothing depends on it; in space the tangent in the plane z = 0 has
+            // no z either, and its derivative by every unknown is 0.
+            match dimension {
+                2 => assert_eq!(carried.z.len, 0),
+                _ => assert!((0..3).all(|k| matches_quotient(|y| tangent(y).z, &carried.z, &x, k))),
+            }
+        }
+        // A constant carries nothing.
+        let fixed = Spatial::constant(p).carried(tangent(&x), rate, gradient);
+        assert_eq!((fixed.x.len, fixed.y.len, fixed.z.len), (0, 0, 0));
     }
 
     #[test]

@@ -26,7 +26,7 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueR
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::solve::{Diagnosis, solve};
@@ -299,6 +299,10 @@ impl Sketch {
     /// edit, the names it created (see [`SketchEdit`]). With no edits, solves and analyses the sketch as it is, e.g.
     /// at the end of a drag.
     ///
+    /// A relation at a point of two curves goes with that point: where the batch leaves a tangency or a continuity
+    /// without the point it is formulated at (the constraint that held the point on a curve was removed, or the point
+    /// itself), the relation is removed with it ([`Sketch::release_relations`]), as a constraint goes with its entity.
+    ///
     /// # Preconditions
     /// Every [`SketchRef::Created`] refers to an earlier edit of the batch and to an object it created; positions
     /// are finite; the new kind of a derivation has the token of its
@@ -318,6 +322,7 @@ impl Sketch {
             let names = work.apply(edit, &created)?;
             created.push(names);
         }
+        work.release_relations();
         work.settle_copies()?;
         let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
         let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
@@ -359,7 +364,8 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if an entity has not the
     /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` two lines or two
-    /// arcs with a common end point; for `Tangent` with a fixed curve a line or an arc that shares an end with it);
+    /// arcs with a common end point; for `Tangent` with a fixed curve a line or an arc with a point on it: an end they
+    /// share, or a point a constraint holds on one of them);
     /// [`SketchError::NotOnEntity`] for a `Tangent` or a `Perpendicular` with a spline through points none of whose
     /// ends lies on the other curve; [`SketchError::OutOfRange`] for a value outside the range of the dimension
     /// (see [`Constraint::check_value`]); those of the solve, e.g. [`SketchError::Overconstrained`].
@@ -1089,12 +1095,89 @@ impl Sketch {
         Ok(())
     }
 
+    /// Whether two curves meet where continuity takes them by their derivatives: at an end they share, or at an end of
+    /// the one that a `CurveFraction` holds inside the other (the contact of a bridge there), where the parameter of
+    /// the other is known.
+    ///
+    /// # Cost
+    /// O(constraints).
+    pub(crate) fn meet(&self, a: EntityId, b: EntityId) -> bool {
+        let kind = |e: EntityId| &self.entity(e).geometry;
+        let held = |p: SketchPointId, c: EntityId| {
+            self.constraints().any(|(_, k)| {
+                matches!(
+                    k.constraint,
+                    Constraint::Value(ValueConstraint::CurveFraction { point, curve, .. }) if point == p && curve == c
+                )
+            })
+        };
+        kind(a).shared_end(kind(b)).is_some()
+            || [(a, b), (b, a)].into_iter().any(|(x, y)| {
+                kind(x)
+                    .ends()
+                    .is_some_and(|(start, end)| held(start, y) || held(end, y))
+            })
+    }
+
+    /// Whether a relation that the solver formulates at a point of both its curves has that point, its contact:
+    ///
+    /// - a tangency, a curvature continuity or a G3 with a spline by control points, and a curvature continuity or a
+    ///   G3 of two lines or two arcs: where the two meet ([`Sketch::meet`]);
+    /// - a tangency of a fixed curve with a line or an arc: their common point ([`Sketch::common_point`]).
+    ///
+    /// Every other constraint needs none and has it. A contact is an end the curves share or a point a constraint
+    /// holds on a curve, so a relation can lose it when that constraint or the point goes.
+    ///
+    /// # Preconditions
+    /// The entities of the constraint have the kinds it takes ([`Sketch::check_constraint`]).
+    ///
+    /// # Cost
+    /// O(points of the curves · constraints) for a relation at a point, O(1) otherwise.
+    pub(crate) fn has_contact(&self, constraint: &Constraint<SketchPointId, EntityId>) -> bool {
+        use GeometricConstraint as G;
+        let spline = |e: EntityId| matches!(self.entity(e).geometry, EntityGeometry::ControlPointSpline(_));
+        let fixed = |e: EntityId| matches!(self.entity(e).geometry, EntityGeometry::FixedCurve(_));
+        match *constraint {
+            Constraint::Geometric(G::Tangent { curve_a, curve_b }) => {
+                if spline(curve_a) || spline(curve_b) {
+                    self.meet(curve_a, curve_b)
+                } else if fixed(curve_a) || fixed(curve_b) {
+                    self.common_point(curve_a, curve_b).is_some()
+                } else {
+                    true
+                }
+            }
+            Constraint::Geometric(G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b }) => {
+                self.meet(curve_a, curve_b)
+            }
+            Constraint::Geometric(_) | Constraint::Value(_) => true,
+        }
+    }
+
+    /// Removes the relations that have lost their contact ([`Sketch::has_contact`]), ascending by ID: the point they
+    /// were formulated at is no longer held on both curves, so they have nothing left to hold.
+    ///
+    /// # Cost
+    /// O(constraints) and, per relation at a point, the cost of [`Sketch::has_contact`].
+    pub(crate) fn release_relations(&mut self) {
+        let lost: Vec<ConstraintId> = self
+            .constraints()
+            .filter(|(_, c)| !self.has_contact(&c.constraint))
+            .map(|(id, _)| id)
+            .collect();
+        for id in lost {
+            self.delete_constraint(id);
+        }
+    }
+
     /// Checks a constraint that comes from outside the sketch (an edit or a file): its value lies in its range, and
-    /// every entity has the kind it needs.
+    /// every entity has the kind it needs. A relation at a point of two curves is checked against the sketch as it
+    /// is: the constraint that holds the point is in it already.
     ///
     /// # Errors
     /// [`SketchError::OutOfRange`] for a value outside the range of its dimension (see [`Constraint::check_value`]),
-    /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind.
+    /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind, [`SketchError::Degenerate`] with
+    /// a fixed curve that a `Midpoint` names and whose length does not converge, so that it has no middle.
     pub(crate) fn check_constraint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
         constraint.check_value()?;
@@ -1145,23 +1228,9 @@ impl Sketch {
             )
         };
         let spline = |e: EntityId| matches!(kind(e), EntityGeometry::ControlPointSpline(_));
-        // G2 and G3 exist at a common end point for two lines, two arcs, and a spline by control points with any curve
-        // of `with_spline`: a line and an arc can never be curvature continuous, and a circle has no end point.
-        // Whether two curves meet where continuity takes them: at an end they share, or at an end of the one that a
-        // `CurveFraction` holds inside the other (the contact of a bridge there).
-        let held = |p: SketchPointId, c: EntityId| {
-            self.constraints().any(|(_, k)| {
-                matches!(k.constraint, Constraint::Value(V::CurveFraction { point, curve, .. }) if point == p && curve == c)
-            })
-        };
-        let meet = |a: EntityId, b: EntityId| {
-            kind(a).shared_end(kind(b)).is_some()
-                || [(a, b), (b, a)].into_iter().any(|(x, y)| {
-                    kind(x)
-                        .ends()
-                        .is_some_and(|(start, end)| held(start, y) || held(end, y))
-                })
-        };
+        // G2 and G3 exist where two lines, two arcs, or a spline by control points and any curve of `with_spline` meet
+        // ([`Sketch::meet`]): a line and an arc can never be curvature continuous, and a circle has no end point.
+        let meet = |a: EntityId, b: EntityId| self.meet(a, b);
         let continuous = |a: EntityId, b: EntityId| {
             let pair = match (kind(a), kind(b)) {
                 (EntityGeometry::Line(_), EntityGeometry::Line(_))
@@ -1200,17 +1269,19 @@ impl Sketch {
                 | G::Collinear { line_a, line_b }
                 | G::EqualLength { line_a, line_b } => line(line_a).and(line(line_b)),
                 G::Tangent { curve_a, curve_b } => {
-                    // A fixed curve and a spline by control points have their tangent only at their ends: tangent
-                    // there to a line, an arc or a spline by control points they share the end with (a fixed curve
-                    // also to a fixed curve, as both come from the model, no).
-                    let at_end = |e: EntityId| {
+                    // A fixed curve and a spline by control points are tangent to another curve at a point of both,
+                    // where the solver takes their tangent: a fixed curve to a line or an arc at their common point
+                    // (an end they share, or a point a constraint holds on a curve), a spline by control points to a
+                    // line, an arc, a fixed curve or another one where they meet, at an end of one of them. Two fixed
+                    // curves are not related: both come from the model.
+                    let at_point = |e: EntityId| {
                         matches!(
                             kind(e),
                             EntityGeometry::FixedCurve(_) | EntityGeometry::ControlPointSpline(_)
                         )
                     };
-                    if at_end(curve_a) || at_end(curve_b) {
-                        let (f, other) = if at_end(curve_a) {
+                    if at_point(curve_a) || at_point(curve_b) {
+                        let (f, other) = if at_point(curve_a) {
                             (curve_a, curve_b)
                         } else {
                             (curve_b, curve_a)
@@ -1220,7 +1291,7 @@ impl Sketch {
                         if !with_spline(other) || both_fixed {
                             return wrong(other);
                         }
-                        if !meet(f, other) {
+                        if !self.has_contact(constraint) {
                             return wrong(f);
                         }
                         return Ok(());
@@ -1241,7 +1312,17 @@ impl Sketch {
                     continuous(curve_a, curve_b)
                 }
                 G::Concentric { a, b } | G::EqualRadius { a, b } => round(a).and(round(b)),
-                G::Midpoint { line: l, .. } | G::Symmetric { line: l, .. } => line(l),
+                // The curves whose middle the solver holds: a line, an arc, and a fixed curve with ends, whose middle
+                // by its length is found here as the solver finds it.
+                G::Midpoint { curve: c, .. } => match kind(c) {
+                    EntityGeometry::Line(_) | EntityGeometry::Arc(_) => Ok(()),
+                    EntityGeometry::FixedCurve(f) if f.ends.is_some() => f
+                        .middle()
+                        .map(|_| ())
+                        .map_err(|_| SketchError::Degenerate(self.entity(c).name.clone())),
+                    _ => wrong(c),
+                },
+                G::Symmetric { line: l, .. } => line(l),
                 G::PointOnCurve { curve: c, .. } => any_curve(c),
             },
             Constraint::Value(v) => match *v {

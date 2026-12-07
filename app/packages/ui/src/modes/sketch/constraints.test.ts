@@ -188,6 +188,42 @@ describe('constraintOps of tangency at a common end', () => {
     }
   });
 
+  it('relates a fixed curve to a line or an arc with a point held on it, and not to one that only passes it', () => {
+    // The end of `LINE_1` (point 2) held on the fixed curve `fixedB`, which it shares no end with; the middle of the
+    // arc `arc` (point 302) at a fraction of it.
+    const held = lookupSketch(
+      {
+        ...SMOOTH_SKETCH,
+        constraints: [
+          ...SMOOTH_SKETCH.constraints,
+          { name: 501, constraint: { type: 'pointOnCurve', point: 2, curve: SMOOTH.fixedB }, dimension: null },
+          {
+            name: 502,
+            constraint: { type: 'curveFraction', point: 302, curve: SMOOTH.fixedB, value: 0.5 },
+            dimension: null,
+          },
+        ],
+      },
+      TEST_OUTSIDE,
+    );
+    const tangent = (selection: readonly NameId[]) =>
+      constraintOps('tangent', selection, held).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
+    for (const [a, b] of [
+      [LINE_1, SMOOTH.fixedB],
+      [SMOOTH.arc, SMOOTH.fixedB],
+    ] as const) {
+      expect(tangent([a, b])).toEqual([{ type: 'tangent', curveA: ref(a), curveB: ref(b) }]);
+      expect(tangent([b, a])).toEqual([{ type: 'tangent', curveA: ref(b), curveB: ref(a) }]);
+      // Without the constraints the sketch puts no point on both.
+      expect(smooth('tangent', [a, b])).toEqual([]);
+    }
+    // The line 4 has no point on the fixed curve; a point on it is no level of curvature.
+    expect(tangent([4, SMOOTH.fixedB])).toEqual([]);
+    for (const kind of CONTINUITY) {
+      expect(constraintOps(kind, [LINE_1, SMOOTH.fixedB], held)).toEqual([]);
+    }
+  });
+
   it('keeps the tangency of round curves anywhere, at a common end or not', () => {
     expect(smooth('tangent', [LINE_1, 6])).toEqual([{ type: 'tangent', curveA: ref(LINE_1), curveB: ref(6) }]);
     expect(smooth('tangent', [SMOOTH.arc, 8])).toEqual([{ type: 'tangent', curveA: ref(SMOOTH.arc), curveB: ref(8) }]);
@@ -203,12 +239,17 @@ describe('constraintOps at an end of a spline through points', () => {
       [SMOOTH.through, 8],
       // Another spline through points.
       [SMOOTH.through, SMOOTH.throughB],
-      // A spline by control points and a fixed curve at an end they share with it (point 305).
+      // A spline by control points at an end they share (point 305).
       [SMOOTH.through, SMOOTH.splineA],
+      // A fixed curve, at an end they share or wherever else the spline ends on it.
       [SMOOTH.through, SMOOTH.fixedA],
-      // A straight and a circular edge of the model.
+      [SMOOTH.through, SMOOTH.fixedB],
+      // A straight and a circular edge of the model, and the curves of the model the sketch takes as they are: a
+      // spline of an earlier sketch and a construction curve.
       [SMOOTH.through, MODEL.line],
       [SMOOTH.through, MODEL.circle],
+      [SMOOTH.through, MODEL.spline],
+      [SMOOTH.through, MODEL.helix],
     ] as const) {
       expect(smooth('tangent', [a, b])).toEqual([{ type: 'tangent', curveA: ref(a), curveB: ref(b) }]);
       expect(smooth('tangent', [b, a])).toEqual([{ type: 'tangent', curveA: ref(b), curveB: ref(a) }]);
@@ -231,9 +272,23 @@ describe('constraintOps at an end of a spline through points', () => {
       [SMOOTH.through, SMOOTH.splineA],
       [SMOOTH.through, SMOOTH.fixedA],
       [SMOOTH.through, MODEL.circle],
+      [SMOOTH.through, MODEL.spline],
+      [SMOOTH.through, MODEL.helix],
     ]) {
       expect([selection, smooth('perpendicular', selection)]).toEqual([selection, []]);
     }
+  });
+
+  it('makes it tangent to an elliptical edge of the model in a 3D sketch alone, which takes the edge as it is', () => {
+    const selection = [SMOOTH.through, MODEL.ellipse];
+    expect(smooth('tangent', selection)).toEqual([]);
+    const spatial = lookupSketch({ ...SMOOTH_SKETCH, space: 'spatial' }, TEST_OUTSIDE);
+    expect(constraintOps('tangent', selection, spatial)).toEqual([
+      {
+        type: 'addConstraint',
+        constraint: { type: 'tangent', curveA: ref(SMOOTH.through), curveB: ref(MODEL.ellipse) },
+      },
+    ]);
   });
 
   it('relates it to no curve that has no direction for it, and nothing but a pair', () => {
@@ -242,15 +297,10 @@ describe('constraintOps at an end of a spline through points', () => {
         // A closed spline has no ends, as the spline or as the curve it would end on.
         [SMOOTH.ring, LINE_1],
         [SMOOTH.through, SMOOTH.ring],
-        // A spline by control points and a fixed curve have their tangent only at their ends, which these do not share
-        // with it.
+        // A spline by control points has its tangent only at its ends, which these do not share with it.
         [SMOOTH.throughB, SMOOTH.splineA],
-        [SMOOTH.through, SMOOTH.fixedB],
         [SMOOTH.through, SMOOTH.loop],
-        // No ellipse, no curve of the model the sketch has no line or circle for, no face, no point.
-        [SMOOTH.through, MODEL.ellipse],
-        [SMOOTH.through, MODEL.spline],
-        [SMOOTH.through, MODEL.helix],
+        // No face, no point.
         [SMOOTH.through, MODEL.face],
         [SMOOTH.through, MODEL.vertex],
         [SMOOTH.through, 305],
@@ -259,6 +309,89 @@ describe('constraintOps at an end of a spline through points', () => {
         [SMOOTH.through, LINE_1, 4],
       ]) {
         expect([kind, selection, smooth(kind, selection)]).toEqual([kind, selection, []]);
+      }
+    }
+  });
+});
+
+/** The constraints that put a point in the middle of a curve for a selection, in the sketch of the tests of smoothness. */
+function middle(selection: readonly NameId[], lookup = SMOOTH_LOOKUP) {
+  return constraintOps('midpoint', selection, lookup).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
+}
+
+describe('constraintOps of a point in the middle of a curve', () => {
+  it('takes a line, an arc or a fixed curve with two ends, of the sketch or outside it', () => {
+    for (const curve of [
+      LINE_1,
+      SMOOTH.arc,
+      SMOOTH.fixedA,
+      // Outside the sketch: what it takes as a line, an arc or a fixed curve. Whether a round edge is a full circle
+      // only the kernel knows, which refuses it.
+      MODEL.line,
+      MODEL.circle,
+      MODEL.spline,
+      MODEL.helix,
+    ]) {
+      const expected = [{ type: 'midpoint', point: ref(305), curve: ref(curve) }];
+      expect([curve, middle([305, curve])]).toEqual([curve, expected]);
+      expect([curve, middle([curve, 305])]).toEqual([curve, expected]);
+    }
+  });
+
+  it('takes an elliptical edge of the model in a 3D sketch alone, which has it as it is', () => {
+    expect(middle([305, MODEL.ellipse])).toEqual([]);
+    const spatial = lookupSketch({ ...SMOOTH_SKETCH, space: 'spatial' }, TEST_OUTSIDE);
+    expect(middle([305, MODEL.ellipse], spatial)).toEqual([
+      { type: 'midpoint', point: ref(305), curve: ref(MODEL.ellipse) },
+    ]);
+  });
+
+  it('takes no curve without ends, no spline, and nothing but one point and one curve', () => {
+    const withoutEnds: Revived<SketchView>['entities'][number] = {
+      name: SMOOTH.fixedB,
+      geometry: { type: 'fixedCurve', ends: null },
+      construction: false,
+      defined: false,
+      polylines: [],
+      derivation: null,
+      copy: null,
+    };
+    const closed = lookupSketch(
+      {
+        ...SMOOTH_SKETCH,
+        entities: [...SMOOTH_SKETCH.entities.filter((entity) => entity.name !== SMOOTH.fixedB), withoutEnds],
+      },
+      TEST_OUTSIDE,
+    );
+    expect(middle([305, SMOOTH.fixedB], closed)).toEqual([]);
+    for (const selection of [
+      // A circle of the sketch (6) and closed splines have no ends; the length of a spline is no closed function of
+      // its points.
+      [305, 6],
+      [305, SMOOTH.loop],
+      [305, SMOOTH.ring],
+      [305, SMOOTH.through],
+      [305, SMOOTH.splineA],
+      // No face, no second point, no second curve, no point at all.
+      [305, MODEL.face],
+      [305, 306],
+      [305, LINE_1, SMOOTH.arc],
+      [305, 306, LINE_1],
+      [LINE_1, SMOOTH.arc],
+      [LINE_1],
+    ]) {
+      expect([selection, middle(selection)]).toEqual([selection, []]);
+    }
+  });
+
+  it('puts points on a fixed curve, of the sketch or outside it, and relates it in no other way', () => {
+    for (const curve of [SMOOTH.fixedA, MODEL.spline, MODEL.helix]) {
+      expect(smooth('pointOnCurve', [305, 306, curve])).toEqual([
+        { type: 'pointOnCurve', point: ref(305), curve: ref(curve) },
+        { type: 'pointOnCurve', point: ref(306), curve: ref(curve) },
+      ]);
+      for (const kind of ['horizontal', 'parallel', 'equalLength', 'concentric', 'symmetric', 'fix'] as const) {
+        expect([kind, curve, smooth(kind, [305, curve])]).toEqual([kind, curve, []]);
       }
     }
   });

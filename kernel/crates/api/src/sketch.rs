@@ -1378,9 +1378,9 @@ fn constraint_of<R, Q: Clone, X>(
             line_b: r(line_b)?,
         }),
         S::EqualRadius { a, b } => Constraint::Geometric(G::EqualRadius { a: r(a)?, b: r(b)? }),
-        S::Midpoint { point, line } => Constraint::Geometric(G::Midpoint {
+        S::Midpoint { point, curve } => Constraint::Geometric(G::Midpoint {
             point: r(point)?,
-            line: r(line)?,
+            curve: r(curve)?,
         }),
         S::Symmetric { a, b, line } => Constraint::Geometric(G::Symmetric {
             a: r(a)?,
@@ -1517,9 +1517,9 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 line_b: r(line_b),
             },
             G::EqualRadius { a, b } => S::EqualRadius { a: r(a), b: r(b) },
-            G::Midpoint { point, line } => S::Midpoint {
+            G::Midpoint { point, curve } => S::Midpoint {
                 point: r(point),
-                line: r(line),
+                curve: r(curve),
             },
             G::Symmetric { a, b, line } => S::Symmetric {
                 a: r(a),

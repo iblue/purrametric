@@ -725,10 +725,11 @@ pub enum ConstraintSpec<R> {
         /// The second line.
         line_b: R,
     },
-    /// Two curves tangent at their common point or anywhere; a spline by control points and a curve of the model only
-    /// at an end they share. An operation may name an open spline through points for a curve: it stands for the leg of
-    /// its end that lies on the other curve (the line from the end to its handle, which the kernel shows), and the
-    /// sketch then holds the constraint on that leg.
+    /// Two curves tangent at their common point or anywhere; a curve the sketch takes from the model as it is (a fixed
+    /// curve) only at a point the sketch puts on both (an end they share, or a point held on a curve), a spline by
+    /// control points only at an end they share. An operation may name an open spline through points for a curve: it
+    /// stands for the leg of its end that lies on the other curve (the line from the end to its handle, which the
+    /// kernel shows), and the sketch then holds the constraint on that leg.
     Tangent {
         /// The first curve.
         curve_a: R,
@@ -772,12 +773,13 @@ pub enum ConstraintSpec<R> {
         /// The second circle or arc.
         b: R,
     },
-    /// A point in the middle of a line.
+    /// A point in the middle of a curve with two ends, where the curve halves its length: of a line, an arc, or a
+    /// curve the sketch takes from the model as it is (a fixed curve).
     Midpoint {
         /// The point.
         point: R,
-        /// The line.
-        line: R,
+        /// The curve.
+        curve: R,
     },
     /// Two points mirrored at a line.
     Symmetric {

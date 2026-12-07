@@ -139,27 +139,6 @@ impl Sketch {
         Ok(Some(relations))
     }
 
-    /// Whether the point lies on the curve of the entity by the structure of the sketch: it is one of the points the
-    /// entity is built on that lie on its curve ([`EntityGeometry::points_on_curve`]), or a constraint holds it on the
-    /// curve ([`Constraint::held_on_curve`]). The points the solver takes as points of a curve where it formulates a
-    /// relation of two curves at their common point.
-    ///
-    /// # Parameters
-    /// - `point`: the point.
-    /// - `entity`: the entity.
-    ///
-    /// # Returns
-    /// True if the sketch keeps the point on the curve wherever both move.
-    ///
-    /// # Cost
-    /// O(points of the entity + constraints), without allocation.
-    pub(crate) fn is_on_curve(&self, point: SketchPointId, entity: EntityId) -> bool {
-        self.entity(entity).geometry.points_on_curve().any(|p| p == point)
-            || self
-                .constraints()
-                .any(|(_, c)| c.constraint.held_on_curve() == Some((point, entity)))
-    }
-
     /// True for a spline through points.
     fn is_through_points(&self, entity: EntityId) -> bool {
         matches!(self.entity(entity).geometry, EntityGeometry::InterpolatingSpline(_))

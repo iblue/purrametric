@@ -1,7 +1,10 @@
 //! Tests of the relations of direction at the ends of a spline through points: tangent and perpendicular by the leg of
 //! the end that lies on the other curve, what the edit makes to hold them, and what it refuses.
 
-use pm_geometry::{CubicEnds, CurveEval};
+use std::sync::Arc;
+
+use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
+use pm_geometry::{CubicEnds, Curve, CurveEval, NurbsCurve};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 
@@ -9,7 +12,8 @@ use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{
-    ArcEntity, CircleEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
+    ArcEntity, CircleEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity,
+    LineEntity,
 };
 use crate::error::SketchError;
 use crate::id::SketchObject;
@@ -662,6 +666,96 @@ fn an_end_taken_from_the_model_off_the_curve_taken_from_it_is_refused() {
             entity: arc,
         })
     );
+}
+
+/// A curve of the model that lies in no plane, from (-6, 0, 1) over (-2, 3, -2) and (3, -1, 4) to (7, 2, 0), over
+/// [0, 1].
+fn curve_in_space() -> Curve {
+    let points = [
+        Vec3::new(-6.0, 0.0, 1.0),
+        Vec3::new(-2.0, 3.0, -2.0),
+        Vec3::new(3.0, -1.0, 4.0),
+        Vec3::new(7.0, 2.0, 0.0),
+    ];
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::interpolating(&[0.0, 0.3, 0.7, 1.0], &points, CubicEnds::Open([None, None]))
+            .expect("a regular spline"),
+    ))
+}
+
+#[test]
+fn a_spline_whose_end_is_held_on_a_curve_of_the_model_is_tangent_to_it_there() {
+    // Edge 1 of the model taken into a 3D sketch as a fixed curve, and a spline whose start is held on it between its
+    // ends, as a click on the curve leaves it.
+    let curve = curve_in_space();
+    let mut derived = Derived::in_space(SketchSpace::Spatial);
+    derived.entity(
+        DerivedKey::new(Token::Projected, vec![model(1)]),
+        EntityGeometry::FixedCurve(FixedCurveEntity {
+            curve: Arc::new(curve.clone()),
+            t0: 0.0,
+            t1: 1.0,
+            ends: None,
+            on_faces: None,
+        }),
+    );
+    let on_curve = curve.eval(0.45);
+    let fit = [on_curve, Vec3::new(2.0, 6.0, 5.0), Vec3::new(6.0, 9.0, 3.0)];
+    let mut edits = vec![converted(EntityKind::Edge, &model(1), derived)];
+    edits.extend(fit.iter().map(|&position| SketchEdit::AddPoint { position }));
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: (1..=fit.len()).map(|i| created(i, 0)).collect(),
+            ends: NATURAL,
+            nodes: None,
+        }),
+        construction: false,
+    });
+    edits.push(condition(G::PointOnCurve {
+        point: created(1, 0),
+        curve: created(0, 1),
+    }));
+    let (s, c) = Sketch::new_spatial(sketch_name(), ground())
+        .edit(&edits)
+        .expect("the batch applies and solves");
+    let (edge, start, spline) = (&c[0][1], &c[1][0], &c[4][0]);
+    let (related, made) = s
+        .edit(&[tangent(named(spline), named(edge))])
+        .expect("the spline takes the relation at its start");
+    // The start is held on the curve already: the relation, the handle and its leg are new.
+    let [relation, _, leg] = &made[0][..] else {
+        panic!("a relation, a handle and a leg, got {:?}", made[0]);
+    };
+    assert_eq!(
+        constraint_of(&related, relation),
+        Constraint::Geometric(G::Tangent {
+            curve_a: leg.clone(),
+            curve_b: edge.clone(),
+        })
+    );
+    let along = |s: &Sketch| {
+        let at = position(s, start);
+        let (t, off) = curve.project(at, 0.0, 1.0);
+        assert!(off < SOLVED, "the start lies {off} off the curve");
+        let d = curve.derivatives(t, 1).at(1);
+        (tangent_at(s, spline, false), d * (1.0 / d.length()))
+    };
+    let (leaving, there) = along(&related);
+    assert!(leaving.cross(there).length() < ALIGNED, "{leaving:?} along {there:?}");
+    // Dragged along the curve to where it runs another way, the spline leaves along the tangent there.
+    let dragged = related.drag(start, curve.eval(0.9)).expect("drags");
+    let (leaving, far) = along(&dragged);
+    assert!(far.cross(there).length() > 0.1, "the curve runs another way there");
+    assert!(leaving.cross(far).length() < ALIGNED, "{leaving:?} along {far:?}");
+    // A spline that only ends near the curve is not on it.
+    let (apart, c) = Sketch::new_spatial(sketch_name(), ground())
+        .edit(&edits[..edits.len() - 1])
+        .expect("the batch applies and solves");
+    let moved = apart
+        .drag(&c[1][0], on_curve + Vec3::new(0.0, 0.0, 1.0))
+        .expect("drags");
+    let refused = moved.edit(&[tangent(named(&c[4][0]), named(&c[0][1]))]);
+    assert!(matches!(refused, Err(SketchError::NotOnEntity { .. })), "{refused:?}");
 }
 
 #[test]

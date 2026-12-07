@@ -344,7 +344,7 @@ export function relate(point: Ref, snapped: Snap, batch: SketchBatch, without: N
   };
   const middleOf = (line: NameId, turn: number) => {
     if (line !== without) {
-      constrain({ type: 'midpoint', point, line: turned(named(line), turn) });
+      constrain({ type: 'midpoint', point, curve: turned(named(line), turn) });
     }
   };
   const { target, alignments, paths } = snapped;

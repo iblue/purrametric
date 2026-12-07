@@ -4186,6 +4186,409 @@ fn a_3d_sketch_takes_the_edges_of_the_model_as_they_are_and_keeps_them_through_t
 }
 
 #[test]
+fn a_spline_of_a_3d_sketch_that_ends_on_an_edge_of_the_model_is_made_tangent_to_it_there() {
+    use pm_numerics::Vec3;
+    use pm_protocol::sketch::SplineEndsSpec;
+    let mut ui = Ui::new();
+    let (edges, _, _) = spatial_sketch_after_a_cylinder(&mut ui);
+    // The circle at the top, which a 3D sketch takes as it is, a fixed curve.
+    let top = edges
+        .iter()
+        .find(|(_, m)| (m[2] - 10.0).abs() < 1e-9)
+        .expect("the top circle")
+        .0;
+    let edge = SketchRef::Name { name: top };
+    // A spline whose first point is put on the edge, as a click on the edge leaves it.
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [4.0, 3.2, 10.3],
+            },
+            SketchOp::AddPoint {
+                position: [9.0, 6.0, 13.0],
+            },
+            SketchOp::AddPoint {
+                position: [12.0, 3.0, 16.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::InterpolatingSpline {
+                    points: vec![created(0), created(1), created(2)],
+                    ends: SplineEndsSpec::Open { start: None, end: None },
+                    nodes: None,
+                },
+                construction: false,
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::PointOnCurve {
+                    point: created(0),
+                    curve: edge,
+                },
+            },
+        ],
+    }));
+    let (start, spline) = (drawn.created[0][0], drawn.created[3][0]);
+    assert_eq!(drawn.derivations.len(), 1);
+    // Tangent to the edge, named as the edge again: the relation of the leg of the start with the fixed curve the
+    // sketch has of it, at the point held on it.
+    let (related, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Tangent {
+                curve_a: SketchRef::Name { name: spline },
+                curve_b: edge,
+            },
+        }],
+    }));
+    let [relation, handle, leg] = related.created[0][..] else {
+        panic!("a relation, a handle and a leg, got {:?}", related.created[0])
+    };
+    assert_eq!(
+        related.derivations.len(),
+        1,
+        "the reference geometry of the edge is reused"
+    );
+    let fixed = related
+        .entities
+        .iter()
+        .find(|e| matches!(e.geometry, EntitySpec::FixedCurve { .. }))
+        .expect("the edge in the sketch")
+        .name;
+    let tangency = related
+        .constraints
+        .iter()
+        .find(|c| c.name == relation)
+        .expect("the relation");
+    assert_eq!(
+        tangency.constraint,
+        ConstraintSpec::Tangent {
+            curve_a: leg,
+            curve_b: fixed
+        }
+    );
+    let position = |view: &SketchView, name: NameId| {
+        Vec3::from(view.points.iter().find(|p| p.name == name).expect("the point").position)
+    };
+    // The start lies on the circle of radius 5 at the height 10, and the leg leaves it along the circle: across the
+    // radius there, in the plane of the circle. So it does where the start is dragged along the edge.
+    let along_the_circle = |view: &SketchView| {
+        let (p, h) = (position(view, start), position(view, handle));
+        let radial = Vec3::new(p.x, p.y, 0.0);
+        assert!(
+            (radial.length() - 5.0).abs() < 1e-7 && (p.z - 10.0).abs() < 1e-7,
+            "{p:?}"
+        );
+        let d = (h - p) * (1.0 / (h - p).length());
+        assert!(
+            d.dot(radial).abs() < 1e-6 && d.z.abs() < 1e-7,
+            "{d:?} along the circle at {p:?}"
+        );
+        p
+    };
+    let before = along_the_circle(&related);
+    ui.send(RequestBody::DragSketch {
+        point: start,
+        target: [-4.0, 3.0, 10.0],
+    });
+    let (dragged, _) = sketch(ui.send(RequestBody::EndDrag));
+    let after = along_the_circle(&dragged);
+    assert!(before.dist(after) > 5.0, "the start went along the edge to {after:?}");
+}
+
+/// The first polyline of the entity `name` of the sketch that the reply of `envelope` with the header `header`
+/// carries, in the coordinates of the sketch.
+fn sketch_polyline(envelope: &[u8], header: &serde_json::Value, name: NameId) -> Vec<pm_numerics::Vec3> {
+    let wanted = serde_json::to_value(name).expect("a name");
+    let entity = header["result"]["body"]["sketch"]["entities"]
+        .as_array()
+        .expect("the entities of a sketch")
+        .iter()
+        .find(|entity| entity["name"] == wanted)
+        .expect("the entity");
+    f32s(envelope, &entity["polylines"][0])
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[x, y, z]| pm_numerics::Vec3::new(f64::from(x), f64::from(y), f64::from(z)))
+        .collect()
+}
+
+/// Where `at` lies along the polyline `line`: its distance from the nearest segment, the length of the polyline up to
+/// its foot there, the whole length, and the unit direction of that segment.
+fn along_polyline(line: &[pm_numerics::Vec3], at: pm_numerics::Vec3) -> (f64, f64, f64, pm_numerics::Vec3) {
+    let mut nearest = (f64::INFINITY, 0.0, pm_numerics::Vec3::X);
+    let mut run = 0.0;
+    for pair in line.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let length = a.dist(b);
+        if length > 0.0 {
+            let direction = (b - a) * (1.0 / length);
+            let along = (at - a).dot(direction).clamp(0.0, length);
+            let gap = at.dist(a + direction * along);
+            if gap < nearest.0 {
+                nearest = (gap, run + along, direction);
+            }
+        }
+        run += length;
+    }
+    (nearest.0, nearest.1, run, nearest.2)
+}
+
+/// How far a point may lie off the polyline a sketch shows of a curve it lies on, in mm: the polyline is drawn in
+/// single precision with the sag of its chords.
+const ON_POLYLINE: f64 = 0.05;
+
+#[test]
+fn a_spline_of_a_3d_sketch_is_tangent_to_the_nurbs_edges_it_ends_on_as_long_as_it_is_held_on_them() {
+    use pm_numerics::Vec3;
+    // 3D Sketch 1 of the part: a spline whose ends are held on two edges that are NURBS curves, tangent to each.
+    let content =
+        include_str!("../../../parts/bugs/a-spline-of-a-3d-sketch-tangent-to-the-nurbs-edges-it-ends-on.part.json");
+    let mut ui = Ui::new();
+    let (opened, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let feature = opened.features.last().expect("the 3D sketch").name;
+    let (reply, header, envelope) = ui.send_raw(RequestBody::OpenSketch { feature, quality: None });
+    let ReplyResult::Ok { body } = reply.result else {
+        panic!("the sketch opens")
+    };
+    let (view, _) = sketch(body);
+    let position = |name: NameId| Vec3::from(view.points.iter().find(|p| p.name == name).expect("a point").position);
+    let geometry = |name: NameId| {
+        &view
+            .entities
+            .iter()
+            .find(|e| e.name == name)
+            .expect("an entity")
+            .geometry
+    };
+    let fit = view
+        .entities
+        .iter()
+        .find_map(|e| match &e.geometry {
+            EntitySpec::InterpolatingSpline { points, .. } => Some(points.clone()),
+            _ => None,
+        })
+        .expect("the spline");
+    // Each tangency relates the leg of an end of the spline, a line from the end to its handle, to the fixed curve
+    // of an edge. The leg runs along the edge where the end lies on it.
+    let mut tangencies = Vec::new();
+    for c in &view.constraints {
+        let ConstraintSpec::Tangent { curve_a, curve_b } = c.constraint else {
+            continue;
+        };
+        let (leg, edge) = match geometry(curve_a) {
+            EntitySpec::Line { .. } => (curve_a, curve_b),
+            _ => (curve_b, curve_a),
+        };
+        let EntitySpec::Line { start, end } = *geometry(leg) else {
+            panic!("a leg is a line")
+        };
+        assert!(matches!(geometry(edge), EntitySpec::FixedCurve { ends: Some(_) }));
+        let (on, handle) = if fit.contains(&start) {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        assert!(fit.contains(&on), "the leg starts at an end of the spline");
+        let leaving = position(handle) - position(on);
+        let leaving = leaving * (1.0 / leaving.length());
+        let (gap, _, _, direction) = along_polyline(&sketch_polyline(&envelope, &header, edge), position(on));
+        assert!(gap < ON_POLYLINE, "the end lies {gap} off the edge");
+        // The chord of the polyline there turns from the tangent by half the angle it spans, a few hundredths.
+        assert!(
+            leaving.cross(direction).length() < 0.05,
+            "{leaving:?} along {direction:?}"
+        );
+        tangencies.push((c.name, on, edge));
+    }
+    assert_eq!(tangencies.len(), 2, "one tangency per end");
+    // Without the constraint that holds an end on its edge, the tangency there has no point left and goes with it;
+    // the other one stays.
+    let (gone, on, edge) = tangencies[0];
+    let hold = view
+        .constraints
+        .iter()
+        .find(|c| c.constraint == ConstraintSpec::PointOnCurve { point: on, curve: edge })
+        .expect("the end is held on the edge")
+        .name;
+    let (released, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemoveConstraint {
+            constraint: SketchRef::Name { name: hold },
+        }],
+    }));
+    let left = |name: NameId| released.constraints.iter().any(|c| c.name == name);
+    assert!(!left(hold) && !left(gone) && left(tangencies[1].0));
+    assert_eq!(released.constraints.len(), view.constraints.len() - 2);
+}
+
+#[test]
+fn a_point_of_a_3d_sketch_sits_in_the_middle_of_a_nurbs_edge_where_the_edge_halves_its_length() {
+    use pm_numerics::Vec3;
+    // 3D Sketch 2 of the part: a line whose start is in the middle of an edge that is a NURBS curve.
+    let content = include_str!("../../../parts/bugs/a-line-of-a-3d-sketch-from-the-middle-of-a-nurbs-edge.part.json");
+    let mut ui = Ui::new();
+    let (opened, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let feature = opened.features.last().expect("the 3D sketch").name;
+    let (reply, header, envelope) = ui.send_raw(RequestBody::OpenSketch { feature, quality: None });
+    let ReplyResult::Ok { body } = reply.result else {
+        panic!("the sketch opens")
+    };
+    let (view, _) = sketch(body);
+    let position = |view: &SketchView, name: NameId| {
+        Vec3::from(view.points.iter().find(|p| p.name == name).expect("a point").position)
+    };
+    let (middle, point, curve) = view
+        .constraints
+        .iter()
+        .find_map(|c| match c.constraint {
+            ConstraintSpec::Midpoint { point, curve } => Some((c.name, point, curve)),
+            _ => None,
+        })
+        .expect("the midpoint");
+    let edge = sketch_polyline(&envelope, &header, curve);
+    let halves = |at: Vec3| {
+        let (gap, before, whole, _) = along_polyline(&edge, at);
+        assert!(gap < ON_POLYLINE, "the point lies {gap} off the edge");
+        (before, whole - before)
+    };
+    let (before, after) = halves(position(&view, point));
+    assert!(before > 40.0, "an edge of some length: {before}");
+    assert!(
+        (before - after).abs() < ON_POLYLINE,
+        "{before} before and {after} after the middle"
+    );
+    // Without the constraint the point follows the pointer along the edge, where it is still held on it; put in the
+    // middle of the edge again, named as the edge of the model, it comes back to where it was.
+    let source = view
+        .entities
+        .iter()
+        .find(|e| e.name == curve)
+        .and_then(|e| e.derivation)
+        .and_then(|d| view.derivations.iter().find(|derivation| derivation.name == d))
+        .expect("the derivation of the edge")
+        .sources[0];
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemoveConstraint {
+            constraint: SketchRef::Name { name: middle },
+        }],
+    }));
+    let quarter = edge[edge.len() / 4];
+    ui.send(RequestBody::DragSketch {
+        point,
+        target: quarter.into(),
+    });
+    let (moved, _) = sketch(ui.send(RequestBody::EndDrag));
+    let (before_moved, after_moved) = halves(position(&moved, point));
+    assert!(after_moved - before_moved > 20.0, "the point went along the edge");
+    let (again, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Midpoint {
+                point: SketchRef::Name { name: point },
+                curve: SketchRef::Name { name: source },
+            },
+        }],
+    }));
+    assert_eq!(
+        again.derivations.len(),
+        view.derivations.len(),
+        "the edge is in the sketch already"
+    );
+    assert!(position(&again, point).dist(position(&view, point)) < 1e-6);
+}
+
+#[test]
+fn a_part_file_that_names_the_curve_of_a_midpoint_as_its_line_opens_with_the_midpoint() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let feature = inserted.features[0].name;
+    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [2.0, 1.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [8.0, 5.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: created(0),
+                    end: created(1),
+                },
+                construction: false,
+            },
+            SketchOp::AddPoint {
+                position: [4.0, 4.0, 0.0],
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::Midpoint {
+                    point: created(3),
+                    curve: created(2),
+                },
+            },
+        ],
+    }));
+    assert_eq!(drawn.constraints.len(), 1);
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    // As a kernel wrote the constraint while the middle was that of a line only.
+    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let stored = file["features"][0]["sketch"]["constraints"][0]["condition"]
+        .as_object_mut()
+        .expect("the constraint of the sketch");
+    assert_eq!(stored["type"], "midpoint");
+    let curve = stored.remove("curve").expect("the curve of the midpoint");
+    stored.insert("line".to_string(), curve);
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart {
+        content: file.to_string(),
+        quality: None,
+    }));
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let (again, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: reopened.features[0].name,
+        quality: None,
+    }));
+    let [held] = &again.constraints[..] else {
+        panic!("one constraint, got {:?}", again.constraints)
+    };
+    let ConstraintSpec::Midpoint { point, curve } = held.constraint else {
+        panic!("a midpoint, got {:?}", held.constraint)
+    };
+    let line = again.entities.iter().find(|e| e.name == curve).expect("the curve");
+    let EntitySpec::Line { start, end } = line.geometry else {
+        panic!("a line, got {:?}", line.geometry)
+    };
+    let position = |name: NameId| again.points.iter().find(|p| p.name == name).expect("a point").position;
+    let (at, a, b) = (position(point), position(start), position(end));
+    for k in 0..2 {
+        assert!(
+            (at[k] - (a[k] + b[k]) / 2.0).abs() < 1e-9,
+            "{at:?} between {a:?} and {b:?}"
+        );
+    }
+}
+
+#[test]
 fn a_3d_sketch_refuses_the_derivations_that_project_into_a_plane() {
     let mut ui = Ui::new();
     let (edges, _, _) = spatial_sketch_after_a_cylinder(&mut ui);
@@ -8318,7 +8721,7 @@ fn the_edges_of_the_model_offer_their_middles_to_a_sketch() {
             SketchOp::AddConstraint {
                 constraint: ConstraintSpec::Midpoint {
                     point: created(0),
-                    line: SketchRef::Name { name: curve },
+                    curve: SketchRef::Name { name: curve },
                 },
             },
         ],
@@ -8419,7 +8822,7 @@ fn the_lines_of_an_earlier_sketch_offer_their_middles_to_a_sketch_in_another_pla
             SketchOp::AddConstraint {
                 constraint: ConstraintSpec::Midpoint {
                     point: created(0),
-                    line: SketchRef::Name { name: middles[0] },
+                    curve: SketchRef::Name { name: middles[0] },
                 },
             },
         ],

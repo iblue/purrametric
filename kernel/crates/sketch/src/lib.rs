@@ -135,7 +135,7 @@ pub use edit::{FIRST_YIELDED, SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 pub use entity::{
     ArcEntity, CLOSED_CONTROL_POINTS, CLOSED_SPLINE_POINTS, CircleEntity, ControlPointSplineEntity, EllipseEntity,
     EllipticalArcEntity, Entity, EntityGeometry, FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity,
-    LineEntity, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint, TurnCopy,
+    LineEntity, MIDDLE_SHARE, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint, TurnCopy,
 };
 pub use error::SketchError;
 pub use fillet::FILLET_CREATES;

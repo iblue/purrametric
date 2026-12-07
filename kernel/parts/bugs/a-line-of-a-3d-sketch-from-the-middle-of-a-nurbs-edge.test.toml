@@ -1,0 +1,29 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "3D Sketch 2 puts the start of a line in the middle of an edge that is a NURBS curve, the point where the edge halves its length, and holds its end on another such edge"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 8238.14772598662
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹TrimSurface 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1) ‹TrimSurface 1: Piece, Rank 2›)›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 8238.147725328039
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 24841.021379982816

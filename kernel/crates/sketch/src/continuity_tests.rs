@@ -810,6 +810,32 @@ fn a_bridge_touches_a_line_inside_and_leaves_towards_the_other_contact_or_agains
         let leaving = bridged.point(spline.points[1]).position - contact;
         assert!(leaving.y.abs() < 1e-6, "{leaving:?}");
         assert_eq!(leaving.x > 0.0, !flip, "{leaving:?}");
+        // The continuity with the line is formulated at the contact, which the fraction holds on the line: without
+        // the fraction it has no point left and goes with it; the continuity at the shared end of the other line stays.
+        let holds = |c: &Constraint<SketchPointId, EntityId>| {
+            matches!(
+                c,
+                Constraint::Value(crate::constraint::ValueConstraint::CurveFraction { .. })
+            )
+        };
+        let relates = |s: &Sketch| {
+            s.constraints()
+                .filter(|(_, c)| {
+                    matches!(
+                        c.constraint,
+                        Constraint::Geometric(G::Tangent { .. } | G::CurvatureContinuous { .. })
+                    )
+                })
+                .count()
+        };
+        let (_, fraction) = bridged
+            .constraints()
+            .find(|(_, c)| holds(&c.constraint))
+            .expect("the fraction of the contact");
+        let released = bridged
+            .remove_constraint(&fraction.name)
+            .expect("the fraction is removed");
+        assert_eq!((relates(&bridged), relates(&released)), (2, 1));
     }
 }
 

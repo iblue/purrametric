@@ -120,8 +120,9 @@ pub enum GeometricConstraint<P, E> {
         /// The second line.
         line_b: E,
     },
-    /// Two curves tangent (G1): at their common end point if they share one, otherwise anywhere; a fixed curve and a
-    /// spline by control points only at an end they share. An edit may name a spline through points for a curve: it
+    /// Two curves tangent (G1): at their common point if the sketch puts a point on both, otherwise anywhere; a fixed
+    /// curve only at such a point (an end, or a point held on it), a spline by control points only at an end where the
+    /// two meet. An edit may name a spline through points for a curve: it
     /// stands for the leg of its end that lies on the other curve ([`crate::Sketch::relate_spline_ends`]), which the
     /// constraint in the sketch then holds.
     Tangent {
@@ -167,12 +168,13 @@ pub enum GeometricConstraint<P, E> {
         /// The second circle or arc.
         b: E,
     },
-    /// A point in the middle of a line.
+    /// A point in the middle of a curve with two ends: where the curve halves its length. A line (the mean of its
+    /// ends), an arc (at half its opening angle) or a fixed curve with ends.
     Midpoint {
         /// The point.
         point: P,
-        /// The line.
-        line: E,
+        /// The curve.
+        curve: E,
     },
     /// Two points mirrored at the straight line through a line.
     Symmetric {
@@ -388,9 +390,9 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                     a: entity(a)?,
                     b: entity(b)?,
                 },
-                G::Midpoint { point: p, line } => G::Midpoint {
+                G::Midpoint { point: p, curve } => G::Midpoint {
                     point: point(p)?,
-                    line: entity(line)?,
+                    curve: entity(curve)?,
                 },
                 G::Symmetric { a, b, line } => G::Symmetric {
                     a: point(a)?,
@@ -510,7 +512,7 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
     }
 
     /// The point the constraint holds on the curve of an entity, with the entity: of `PointOnCurve`, of `Midpoint` (the
-    /// middle of a line lies on it) and of `CurveFraction`; none of any other constraint. Two curves have such a point
+    /// middle of a curve lies on it) and of `CurveFraction`; none of any other constraint. Two curves have such a point
     /// in common where they meet by a constraint and not by a point both are built on.
     ///
     /// # Returns
@@ -531,7 +533,7 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
         match self {
             Constraint::Geometric(
                 GeometricConstraint::PointOnCurve { point, curve: entity }
-                | GeometricConstraint::Midpoint { point, line: entity },
+                | GeometricConstraint::Midpoint { point, curve: entity },
             )
             | Constraint::Value(ValueConstraint::CurveFraction {
                 point, curve: entity, ..
@@ -692,7 +694,7 @@ mod tests {
         use GeometricConstraint as G;
         let on: Constraint<u32, char> = Constraint::Geometric(G::PointOnCurve { point: 1, curve: 'C' });
         assert_eq!(on.held_on_curve(), Some((1, 'C')));
-        let middle: Constraint<u32, char> = Constraint::Geometric(G::Midpoint { point: 2, line: 'L' });
+        let middle: Constraint<u32, char> = Constraint::Geometric(G::Midpoint { point: 2, curve: 'L' });
         assert_eq!(middle.held_on_curve(), Some((2, 'L')));
         let fraction: Constraint<u32, char> = Constraint::Value(ValueConstraint::CurveFraction {
             point: 3,

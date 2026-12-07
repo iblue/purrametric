@@ -301,7 +301,7 @@ export const en = {
     'point on the centre of a circle or arc.',
   'tip.constraint.pierce':
     'Put a point where an edge or a curve of an earlier sketch pierces the plane of the sketch, e.g. the path of a sweep.',
-  'tip.constraint.midpoint': 'Put a point on the middle of a line.',
+  'tip.constraint.midpoint': 'Put a point on the middle of a line, an arc or a curve of the model.',
   'tip.constraint.symmetric': 'Make two points mirror images of each other at a line.',
   'tip.constraint.concentric': 'Give circles or arcs the same centre.',
   'tip.constraint.onPlane':

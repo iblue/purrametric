@@ -501,6 +501,33 @@ export function sharedEnd(a: ViewGeometry, b: ViewGeometry): NameId | null {
   return endsOfA?.find((end) => endsOfB?.includes(end) === true) ?? null;
 }
 
+/**
+ * The point two curves of the sketch have in common by its structure, as the kernel finds it for a relation at a point
+ * of both: the first point on `a` that is on `b` as well, where the points on a curve are its ends, the points between
+ * them that it is built on, and the points a constraint holds on it (a point on the curve, the middle of a line, a
+ * point at a fraction of a curve). None if the sketch puts no point on both, however near they pass each other.
+ *
+ * # Cost
+ * O(points of the curves + constraints).
+ */
+export function commonPoint(a: NameId, b: NameId, lookup: SketchLookup): NameId | null {
+  const onB = new Set(pointsOn(b, lookup));
+  return pointsOn(a, lookup).find((point) => onB.has(point)) ?? null;
+}
+
+/** The points on a curve of the sketch by its structure (see `commonPoint`), its ends first. */
+function pointsOn(curve: NameId, lookup: SketchLookup): readonly NameId[] {
+  const geometry = lookup.entity(curve)?.geometry;
+  const own = geometry === undefined ? [] : [...(curveEnds(geometry) ?? []), ...pointsBetweenEnds(geometry)];
+  const held = lookup.sketch.constraints.flatMap(({ constraint }) =>
+    (constraint.type === 'pointOnCurve' || constraint.type === 'curveFraction' || constraint.type === 'midpoint') &&
+    constraint.curve === curve
+      ? [constraint.point]
+      : [],
+  );
+  return [...own, ...held];
+}
+
 /** The points of the geometry of a curve with two ends that lie on it between them. */
 function pointsBetweenEnds(geometry: ViewGeometry): readonly NameId[] {
   switch (geometry.type) {
@@ -532,10 +559,8 @@ function pointsBetweenEnds(geometry: ViewGeometry): readonly NameId[] {
 export function piecesThrough(point: NameId, lookup: SketchLookup): readonly NameId[] {
   const pieces = new Set<NameId>();
   for (const { constraint } of lookup.sketch.constraints) {
-    if (constraint.type === 'pointOnCurve' && constraint.point === point) {
+    if ((constraint.type === 'pointOnCurve' || constraint.type === 'midpoint') && constraint.point === point) {
       pieces.add(constraint.curve);
-    } else if (constraint.type === 'midpoint' && constraint.point === point) {
-      pieces.add(constraint.line);
     }
   }
   for (const { name, geometry } of lookup.sketch.entities) {
@@ -593,12 +618,12 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
     case 'curvatureContinuous':
     case 'g3':
       return [constraint.curveA, constraint.curveB];
-    case 'midpoint':
     case 'pointLineDistance':
       return [constraint.point, constraint.line];
     case 'symmetric':
       return [constraint.a, constraint.b, constraint.line];
     case 'pointOnCurve':
+    case 'midpoint':
       return [constraint.point, constraint.curve];
     case 'pointOnPlane':
       return [constraint.point, constraint.plane];

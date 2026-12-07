@@ -317,7 +317,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.pierce':
     'Einen Punkt dorthin legen, wo eine Kante oder eine Kurve einer früheren Skizze die Ebene der Skizze durchstößt, ' +
     'z. B. der Pfad einer Austragung.',
-  'tip.constraint.midpoint': 'Einen Punkt in die Mitte einer Linie legen.',
+  'tip.constraint.midpoint': 'Einen Punkt in die Mitte einer Linie, eines Bogens oder einer Kurve des Modells legen.',
   'tip.constraint.symmetric': 'Zwei Punkte zu Spiegelbildern an einer Linie machen.',
   'tip.constraint.concentric': 'Kreisen oder Bögen denselben Mittelpunkt geben.',
   'tip.constraint.onPlane':

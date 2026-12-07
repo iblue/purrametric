@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use pm_geometry::{CubicEnds, Curve, KnotVector, NurbsError};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, compare_exact, equal_exact, smaller_exact};
+use pm_numerics::{SolveError, Vec3, compare_exact, equal_exact, smaller_exact};
 
 use crate::curve::beyond_resolution;
 use crate::curve_on_faces::CurveOnFaces;
@@ -148,6 +148,48 @@ pub struct FixedCurveEntity<P> {
     /// The Curve on the Faces of a Surface Sketch the curve was converted from, its image there; none for a curve that
     /// lies in a plane or in space, or that no Curve on the Faces gives.
     pub on_faces: Option<Arc<CurveOnFaces>>,
+}
+
+/// The share of the length of a curve at which its middle lies: the middle halves the length.
+pub const MIDDLE_SHARE: f64 = 0.5;
+
+impl<P> FixedCurveEntity<P> {
+    /// The parameter of the middle of the curve: where it halves its length over its range. The length does not
+    /// depend on how the curve is parametrized, so the middle is the same place for every curve of the same shape.
+    ///
+    /// # Returns
+    /// The parameter, in the range of the entity: exact on a line and a circle, otherwise found to the linear
+    /// resolution along the curve.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the length of the curve does not converge ([`Curve::at_length_share`]).
+    ///
+    /// # Cost
+    /// O(1) on a line and a circle; otherwise a few lengths of the curve, one per step of a root search.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::FixedCurveEntity;
+    ///
+    /// // A quarter of a circle of radius 2: its middle lies at half its angle.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let quarter: FixedCurveEntity<u32> = FixedCurveEntity {
+    ///     curve: Arc::new(Curve::Circle(Circle::new(frame, 2.0))),
+    ///     t0: 0.0,
+    ///     t1: std::f64::consts::FRAC_PI_2,
+    ///     ends: Some([1, 2]),
+    ///     on_faces: None,
+    /// };
+    /// let middle = quarter.middle().expect("a circle has its length in closed form");
+    /// assert!((middle - std::f64::consts::FRAC_PI_4).abs() < 1e-15);
+    /// ```
+    pub fn middle(&self) -> Result<f64, SolveError> {
+        self.curve.at_length_share(self.t0, self.t1, MIDDLE_SHARE)
+    }
 }
 
 /// A single point that means something on its own. Points that are only ends or centres of other entities need no

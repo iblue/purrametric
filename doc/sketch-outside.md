@@ -18,8 +18,8 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 | edge or curve on a line | line | like a line |
 | on a circle | circle, arc, ellipse or segment, depending on position | like a circle or arc |
 | on an ellipse | ellipse or segment | point on curve |
-| B-spline (an edge) | a point or a line where its image lies within the tolerance of one (a curve seen edge-on, as a conic), else a fixed curve of its image, or one per arc where its image folds (below) | like a point or a line, or point on curve and tangency at the ends of the fixed curve; their points count according to the first row |
-| intersection curve (a curve on a surface) | a fixed curve of its fit; none (`ProjectionUnsupported`) where the fit fails | point on curve and tangency at the ends; their points count according to the first row |
+| B-spline (an edge) | a point or a line where its image lies within the tolerance of one (a curve seen edge-on, as a conic), else a fixed curve of its image, or one per arc where its image folds (below) | like a point or a line, or, of the fixed curve, point on curve, a point in its middle (where it halves its length) and tangency of a line, an arc or the end of a spline at a point held on it (see [space-curves.md](space-curves.md), principles 12 and 13); their points count according to the first row |
+| intersection curve (a curve on a surface) | a fixed curve of its fit; none (`ProjectionUnsupported`) where the fit fails | as the fixed curve of a B-spline; their points count according to the first row |
 | text | none (`ProjectionUnsupported`) | none on the projection; its points count according to the first row |
 | face | its edges | none, derivable only as a whole |
 

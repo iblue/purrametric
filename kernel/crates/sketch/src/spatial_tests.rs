@@ -177,7 +177,7 @@ fn a_midpoint_and_a_mirror_image_in_space_take_three_rows() {
     let mut edits = two_lines();
     edits.push(condition(G::Midpoint {
         point: created(3, 0),
-        line: FIRST,
+        curve: FIRST,
     }));
     let (s, c) = build(&edits);
     assert_eq!(s.analysis().degrees_of_freedom, 12 - 3);

@@ -300,13 +300,19 @@ impl Sketch {
                 sketch.set_entity_copy(id, TurnCopy { of, turn: copy.turn });
             }
         }
+        let mut constraints = Vec::with_capacity(content.constraints.len());
         for constraint in content.constraints {
             let condition = constraint
                 .constraint
                 .try_map(|p| sketch.point_id(p), |e| sketch.entity_id(e))?;
-            sketch.check_constraint(&condition)?;
             let id = sketch.insert_named_constraint(constraint.name, condition);
             sketch.set_label(id, constraint.label);
+            constraints.push(id);
+        }
+        // Checked against the whole sketch: a relation at a point of two curves needs the constraint that holds the
+        // point, wherever that one stands among the constraints.
+        for id in constraints {
+            sketch.check_constraint(&sketch.constraint(id).constraint)?;
         }
         sketch.edit(&[]).map(|(solved, _)| solved)
     }

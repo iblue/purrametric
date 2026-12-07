@@ -649,7 +649,7 @@ describe('constraintOps', () => {
 
   it('offers a midpoint for a point and a line, concentric for two round curves', () => {
     expect(constraints('midpoint', [3, LINE_1])).toEqual([
-      { type: 'midpoint', point: { type: 'name', name: 3 }, line: { type: 'name', name: LINE_1 } },
+      { type: 'midpoint', point: { type: 'name', name: 3 }, curve: { type: 'name', name: LINE_1 } },
     ]);
     expect(constraints('concentric', [6, 8])).toEqual([
       { type: 'concentric', a: { type: 'name', name: 6 }, b: { type: 'name', name: 8 } },
@@ -831,16 +831,27 @@ describe('constraintOps with the model before the sketch', () => {
     }
   });
 
-  it('puts the end of a spline of an earlier sketch on a line, and relates the spline itself to nothing', () => {
+  it('puts the end of a spline of an earlier sketch on a line, and a point on the spline itself or in its middle', () => {
     expect(withModel('pointOnCurve', [MODEL.splineEnd, LINE_1])).toEqual([
       { type: 'pointOnCurve', point: ref(MODEL.splineEnd), curve: ref(LINE_1) },
     ]);
     expect(withModel('horizontal', [3, MODEL.splineEnd])).toEqual([
       { type: 'horizontalPoints', a: ref(3), b: ref(MODEL.splineEnd) },
     ]);
-    for (const kind of CONSTRAINT_KINDS) {
-      expect(withModel(kind, [3, MODEL.spline])).toHaveLength(kind === 'pierce' ? 1 : 0);
+    // The sketch takes the spline as it is, a fixed curve: a point lies on it, in its middle, or where it pierces the
+    // plane, and nothing else relates to it.
+    for (const curve of [MODEL.spline, MODEL.helix]) {
+      expect(withModel('pointOnCurve', [3, curve])).toEqual([
+        { type: 'pointOnCurve', point: ref(3), curve: ref(curve) },
+      ]);
+      expect(withModel('midpoint', [curve, 3])).toEqual([{ type: 'midpoint', point: ref(3), curve: ref(curve) }]);
+      const taken = new Set<ConstraintKind>(['pierce', 'pointOnCurve', 'midpoint']);
+      for (const kind of CONSTRAINT_KINDS) {
+        expect([kind, withModel(kind, [3, curve]).length]).toEqual([kind, taken.has(kind) ? 1 : 0]);
+      }
     }
+    // Both points outside the sketch: nothing of the sketch would be related.
+    expect(withModel('pointOnCurve', [MODEL.splineEnd, MODEL.spline])).toEqual([]);
   });
 
   it('puts a point of the sketch where a curve outside it of any kind pierces its plane', () => {

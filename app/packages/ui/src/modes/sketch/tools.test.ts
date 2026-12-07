@@ -843,7 +843,7 @@ const WITH_POINT_ON_LINES = lookupSketch({
   constraints: [
     ...TEST_SKETCH.constraints,
     { name: 61, constraint: { type: 'pointOnCurve', point: 60, curve: LINE_1 }, dimension: null },
-    { name: 62, constraint: { type: 'midpoint', point: 60, line: 4 }, dimension: null },
+    { name: 62, constraint: { type: 'midpoint', point: 60, curve: 4 }, dimension: null },
     { name: 63, constraint: { type: 'pointOnCurve', point: 60, curve: 6 }, dimension: null },
   ],
 });
@@ -1451,7 +1451,7 @@ describe('what a snap means', () => {
 
   it('puts a point on the middle of an edge', () => {
     const constraints = constraintsOf(lineTo(snapped(5, 0, offered({ type: 'midpoint', curve: 7 }))));
-    expect(constraints).toEqual([{ type: 'midpoint', point: created(1), line: named(7) }]);
+    expect(constraints).toEqual([{ type: 'midpoint', point: created(1), curve: named(7) }]);
   });
 
   it('starts a line on the centre or the middle of an edge, a point of its reference geometry', () => {
@@ -1788,7 +1788,7 @@ describe('the tools on the turns of a Surface Sketch', () => {
       { type: 'pointOnCurve', point: created(1), curve: turned(named(7), 1) },
     ]);
     expect(constraintsOf(lineTo(snapped(45, 5, { kind: 'midpoint', line: 4, turn: -1 })))).toEqual([
-      { type: 'midpoint', point: created(1), line: turned(named(4), -1) },
+      { type: 'midpoint', point: created(1), curve: turned(named(4), -1) },
     ]);
     // Offered on turn 2, the curve 8 one turn back from the curve 7.
     const crossing = offered({ type: 'intersection', curveA: 7, curveB: 8, turn: -1 }, 2);

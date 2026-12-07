@@ -15,6 +15,7 @@ import {
   openSketch,
   openSketchView,
   type Position,
+  settled,
   SOLVED,
   type ToPage,
 } from './sketch';
@@ -465,6 +466,226 @@ test('a spline goes through the start of a spline of an earlier sketch, previewe
   expectAt(points.find(({ name }) => name === through[1])?.position, at);
   expect(await failedRequests(page)).toEqual([]);
   expect((await snapshot(page)).notices).toEqual([]);
+});
+
+/**
+ * Draws an open spline on Top, leaves the sketch and opens a second sketch on Top, which has the spline as a curve of
+ * the model before it; resolves with the name of the spline and the map of the second sketch to the page.
+ */
+async function sketchOverSpline(
+  page: Page,
+  url: string,
+): Promise<{ readonly spline: number; readonly toPage: ToPage }> {
+  await openSketch(page, url);
+  const first = await measureView(page);
+  await choose(page, 'tool.spline');
+  for (const at of [
+    [-30, 10],
+    [0, 30],
+    [25, -5],
+  ] as const) {
+    // One click after the other, as a hand clicks.
+    // oxlint-disable-next-line no-await-in-loop
+    await clickAt(page, first, at);
+  }
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await openSketchView(page)).entities.map(({ geometry }) => geometry.type))
+    .toEqual(['interpolatingSpline']);
+  const [spline] = (await openSketchView(page)).entities;
+  if (!spline) {
+    throw new Error('a spline was drawn');
+  }
+  await page.getByRole('button', { name: 'Exit sketch' }).first().click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+  await page.getByRole('button', { name: 'Sketch', exact: true }).click();
+  await page.locator('.pm-ok').click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
+  return { spline: spline.name, toPage: await measureView(page) };
+}
+
+/**
+ * The curve the open sketch has taken of the object `source` outside it, as the sketch shows it: the positions along
+ * it in the plane of the sketch.
+ */
+async function takenCurve(page: Page, source: number): Promise<readonly Position[]> {
+  const flat = await page.evaluate((outside) => {
+    const sketch = window.purrametric?.store.getState().sketch;
+    const derivation = sketch?.derivations.find(({ sources }) => sources.includes(outside))?.name;
+    const taken = sketch?.entities.find((entity) => derivation !== undefined && entity.derivation === derivation);
+    return [...(taken?.polylines[0] ?? [])];
+  }, source);
+  const along: Position[] = [];
+  for (let i = 0; i + 2 < flat.length; i += 3) {
+    along.push([flat[i] ?? 0, flat[i + 1] ?? 0]);
+  }
+  if (along.length < 2) {
+    throw new Error('the sketch shows the curve it took');
+  }
+  return along;
+}
+
+/**
+ * Where a position lies along a curve given by positions along it: its distance from the nearest chord, the length of
+ * the curve up to its foot there, the whole length, and the direction of that chord.
+ */
+function alongCurve(
+  curve: readonly Position[],
+  [x, y]: Position,
+): { readonly gap: number; readonly before: number; readonly whole: number; readonly direction: Position } {
+  let nearest = { gap: Number.POSITIVE_INFINITY, before: 0, direction: [1, 0] as Position };
+  let run = 0;
+  for (let i = 0; i + 1 < curve.length; i += 1) {
+    const [ax, ay] = curve[i] ?? [0, 0];
+    const [bx, by] = curve[i + 1] ?? [0, 0];
+    const length = Math.hypot(bx - ax, by - ay);
+    if (length > 0) {
+      const direction: Position = [(bx - ax) / length, (by - ay) / length];
+      const along = Math.min(Math.max((x - ax) * direction[0] + (y - ay) * direction[1], 0), length);
+      const gap = Math.hypot(x - ax - direction[0] * along, y - ay - direction[1] * along);
+      if (gap < nearest.gap) {
+        nearest = { gap, before: run + along, direction };
+      }
+    }
+    run += length;
+  }
+  return { ...nearest, whole: run };
+}
+
+/**
+ * The position on the entity `name` of the open sketch at the share `share` of its length, on the polyline the sketch
+ * shows of it: where a click meets the curve away from its points.
+ */
+async function alongShown(page: Page, name: number, share: number): Promise<Position> {
+  const flat = await page.evaluate(
+    (entity) => [
+      ...(window.purrametric?.store.getState().sketch?.entities.find((e) => e.name === entity)?.polylines[0] ?? []),
+    ],
+    name,
+  );
+  const shown: Position[] = [];
+  for (let i = 0; i + 2 < flat.length; i += 3) {
+    shown.push([flat[i] ?? 0, flat[i + 1] ?? 0]);
+  }
+  const lengths = shown.slice(1).map(([x, y], i) => Math.hypot(x - (shown[i]?.[0] ?? 0), y - (shown[i]?.[1] ?? 0)));
+  let left = share * lengths.reduce((sum, length) => sum + length, 0);
+  for (const [i, length] of lengths.entries()) {
+    const [from, to] = [shown[i], shown[i + 1]];
+    if (from && to && left <= length) {
+      const t = length > 0 ? left / length : 0;
+      return [from[0] + t * (to[0] - from[0]), from[1] + t * (to[1] - from[1])];
+    }
+    left -= length;
+  }
+  throw new Error('the sketch shows the entity as a curve');
+}
+
+/**
+ * How far a point may lie off the curve the sketch shows it on, and how far the two halves of a curve may differ in
+ * length as the sketch shows them, in mm: the curve is shown by chords in single precision.
+ */
+const ON_SHOWN_CURVE = 0.05;
+
+/** How far the directions of two tangent curves may differ as the sketch shows one of them by chords, as a sine. */
+const ALONG_SHOWN_CURVE = 0.05;
+
+/** Adds the object named `name` outside the sketch to the selection, by a click where the pointer hovers it. */
+async function addObjectToSelection(page: Page, name: number): Promise<void> {
+  const at = await pointAtObject(page, name, CURVE_SCAN_STEP);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(at.x, at.y);
+  await page.keyboard.up('Shift');
+  expect((await snapshot(page)).selection).toContain(name);
+}
+
+test('the end of a line is put in the middle of a spline of an earlier sketch, where it halves its length', async ({
+  page,
+  kernel,
+}) => {
+  const { spline, toPage } = await sketchOverSpline(page, appUrl(kernel));
+  // Under the arch of the spline, where the view that shows the spline shows the plane.
+  await addLine(page, [-15, 8], [5, 12]);
+  await choose(page, 'tool.select');
+  await addToSelection(page, toPage, [5, 12]);
+  expect((await snapshot(page)).selection).toHaveLength(1);
+  await addObjectToSelection(page, spline);
+  await choose(page, 'constraint.midpoint');
+  await expect.poll(() => constraintTypes(page)).toEqual(['midpoint']);
+  await settled(page);
+  expect(await failedRequests(page)).toEqual([]);
+  expect((await snapshot(page)).notices).toEqual([]);
+  const [line] = await lines(page);
+  if (!line) {
+    throw new Error('the line stays');
+  }
+  const { gap, before, whole } = alongCurve(await takenCurve(page, spline), line[1]);
+  expect(gap).toBeLessThan(ON_SHOWN_CURVE);
+  expect(whole).toBeGreaterThan(60);
+  expect(Math.abs(2 * before - whole)).toBeLessThan(ON_SHOWN_CURVE);
+});
+
+test('a spline whose end is put on a spline of an earlier sketch is made tangent to it there', async ({
+  page,
+  kernel,
+}) => {
+  const { spline: earlier, toPage } = await sketchOverSpline(page, appUrl(kernel));
+  await choose(page, 'tool.spline');
+  // Under the arch of the earlier spline, where the view that shows it shows the plane.
+  for (const at of [
+    [-18, 6],
+    [-8, 10],
+    [6, 14],
+  ] as const) {
+    // One click after the other, as a hand clicks.
+    // oxlint-disable-next-line no-await-in-loop
+    await clickAt(page, toPage, at);
+  }
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await openSketchView(page)).entities.map(({ geometry }) => geometry.type))
+    .toEqual(['interpolatingSpline']);
+  const drawn = (await openSketchView(page)).entities[0];
+  const through = drawn?.geometry.type === 'interpolatingSpline' ? drawn.geometry.points : [];
+  const end = through.at(-1);
+  if (!drawn || end === undefined) {
+    throw new Error('a spline was drawn');
+  }
+  // Its end is put on the earlier spline, which the sketch takes as it is.
+  await choose(page, 'tool.select');
+  await addToSelection(page, toPage, [6, 14]);
+  expect((await snapshot(page)).selection).toEqual([end]);
+  await addObjectToSelection(page, earlier);
+  await choose(page, 'constraint.pointOnCurve');
+  await expect.poll(() => constraintTypes(page)).toEqual(['pointOnCurve']);
+  await settled(page);
+  // The spline and the earlier one, alone: tangent where the one ends on the other.
+  await page.evaluate(() => window.purrametric?.actions.select([]));
+  await addToSelection(page, toPage, await alongShown(page, drawn.name, 0.25));
+  expect((await snapshot(page)).selection).toEqual([drawn.name]);
+  await addObjectToSelection(page, earlier);
+  await choose(page, 'constraint.tangent');
+  await expect.poll(() => constraintTypes(page)).toEqual(['pointOnCurve', 'tangent']);
+  await settled(page);
+  expect(await failedRequests(page)).toEqual([]);
+  expect((await snapshot(page)).notices).toEqual([]);
+  // The spline has a handle at that end, and the leg from the end to it runs along the earlier spline there.
+  const { points, entities } = await openSketchView(page);
+  const now = entities.find(({ name }) => name === drawn.name)?.geometry;
+  const handle = now?.type === 'interpolatingSpline' && now.ends.type === 'open' ? now.ends.end : null;
+  const at = (name: number | null): Position => {
+    const point = points.find((candidate) => candidate.name === name);
+    if (!point) {
+      throw new Error('a point of the sketch');
+    }
+    return point.position;
+  };
+  const [from, to] = [at(end), at(handle)];
+  const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const { gap, direction } = alongCurve(await takenCurve(page, earlier), from);
+  expect(gap).toBeLessThan(ON_SHOWN_CURVE);
+  expect(length).toBeGreaterThan(1);
+  const sine = Math.abs((to[0] - from[0]) * direction[1] - (to[1] - from[1]) * direction[0]) / length;
+  expect(sine).toBeLessThan(ALONG_SHOWN_CURVE);
 });
 
 /** The strings and the fonts of the texts of the open sketch. */

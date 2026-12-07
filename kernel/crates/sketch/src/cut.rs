@@ -10,8 +10,10 @@
 //!   share the centre point, and if they share no end point they get `EqualRadius`.
 //! - **Constraints on the carrier** (direction, radius, centre, distances to the straight line or circle, tangency
 //!   anywhere, a point on the curve) go to the first piece; on the same carrier they mean the same for every piece.
-//! - **Constraints at an end point** (tangency and continuity at a common end point) go to the piece that has the
-//!   point; if that piece was trimmed away, the condition has nothing left to hold and goes with it.
+//! - **Constraints at a common point** (tangency and continuity at the point the two curves have in common, see
+//!   [`Sketch::common_point`]) go to the piece that ends at the point; if that piece was trimmed away, the condition
+//!   has nothing left to hold and goes with it. A common point inside the original that no cut falls on stays on
+//!   the carrier, and the condition goes to the first piece, as the constraint that holds the point does.
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
 //! - **Constraints on the extent of the original** (`EqualLength`, `Midpoint`, `ArcAngle`) refer to a length no
 //!   piece has; they go.
@@ -797,25 +799,30 @@ impl Sketch {
             .collect();
         constraints.sort_unstable();
         constraints.dedup();
-        for c in constraints {
-            let constraint = self.constraint(c).constraint.clone();
-            let operands = constraint.entities();
-            let mut targets = Vec::with_capacity(views.len());
-            for view in views.iter().filter(|v| operands.contains(&v.entity)) {
-                targets.push((view.entity, self.piece_for(&constraint, view, &views)));
-            }
-            match targets
-                .iter()
-                .map(|&(from, to)| to.map(|to| (from, to)))
-                .collect::<Option<Vec<_>>>()
-            {
-                Some(targets) => {
-                    let moved = constraint.map(
+        // Where every constraint goes is decided on the sketch as it is, before any of them moves: a relation at a
+        // point of the original goes by the constraint that holds the point there.
+        let moves: Vec<(ConstraintId, Option<Constraint<SketchPointId, EntityId>>)> = constraints
+            .into_iter()
+            .map(|c| {
+                let constraint = self.constraint(c).constraint.clone();
+                let operands = constraint.entities();
+                let targets: Option<Vec<(EntityId, EntityId)>> = views
+                    .iter()
+                    .filter(|v| operands.contains(&v.entity))
+                    .map(|view| self.piece_for(&constraint, view, &views).map(|to| (view.entity, to)))
+                    .collect();
+                let moved = targets.map(|targets| {
+                    constraint.map(
                         |p| *p,
                         |x| targets.iter().find(|(from, _)| from == x).map_or(*x, |&(_, to)| to),
-                    );
-                    self.set_constraint(c, moved);
-                }
+                    )
+                });
+                (c, moved)
+            })
+            .collect();
+        for (c, moved) in moves {
+            match moved {
+                Some(moved) => self.set_constraint(c, moved),
                 None => self.delete_constraint(c),
             }
         }
@@ -861,12 +868,16 @@ impl Sketch {
                 if views.iter().any(|v| v.entity == other) {
                     return Some(first);
                 }
-                match view.geometry.shared_end(&self.entity(other).geometry) {
-                    Some(p) => view
-                        .pieces
-                        .iter()
-                        .find(|(_, g)| g.ends().is_some_and(|(a, b)| a == p || b == p))
-                        .map(|&(id, _)| id),
+                // At the common point of the two, where the solver formulates the relation: the piece that ends there.
+                // An end of the original that no piece has was trimmed away, and the relation goes with it; a point
+                // inside the original stays on the carrier, on whose first piece its constraint holds it.
+                let Some(p) = self.common_point(view.entity, other) else {
+                    return Some(first);
+                };
+                let ends_at = |g: &EntityGeometry<SketchPointId>| g.ends().is_some_and(|(a, b)| a == p || b == p);
+                match view.pieces.iter().find(|(_, g)| ends_at(g)) {
+                    Some(&(id, _)) => Some(id),
+                    None if ends_at(&view.geometry) => None,
                     None => Some(first),
                 }
             }

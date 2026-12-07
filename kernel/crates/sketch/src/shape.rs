@@ -489,7 +489,10 @@ impl ShapeBuilder<'_> {
         let (b, d) = self.rectangle(first, corner)?;
         let line = self.line(first, corner, true)?;
         self.line(b, d, true)?;
-        self.constrain(G::Midpoint { point: center, line });
+        self.constrain(G::Midpoint {
+            point: center,
+            curve: line,
+        });
         Ok(())
     }
 
@@ -1124,7 +1127,7 @@ mod tests {
             sketch.constraint(last).constraint,
             Constraint::Geometric(G::Midpoint {
                 point: sketch.point_id(center).expect("a point"),
-                line: entity(&sketch, &names, 4)
+                curve: entity(&sketch, &names, 4)
             })
         );
         assert_near(

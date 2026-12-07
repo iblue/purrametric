@@ -36,6 +36,48 @@ fn a_dimensioned_rectangle_is_fully_determined() {
 }
 
 #[test]
+fn the_common_point_of_two_curves_is_one_both_are_built_on_or_one_a_constraint_holds_on_a_curve() {
+    let mut s = empty();
+    let [a, b, c, d, e, f] = [0.0, 4.0, 8.0, 12.0, 16.0, 20.0].map(|x| point(&mut s, x, 0.5 * x));
+    let (first, second, third) = (line(&mut s, a, b), line(&mut s, b, c), line(&mut s, d, e));
+    // An end both lines are built on, from either side; lines apart have none, however they lie.
+    assert_eq!(s.common_point(first, second), Some(b));
+    assert_eq!(s.common_point(second, first), Some(b));
+    assert_eq!(s.common_point(first, third), None);
+    assert!(s.is_on_curve(b, first) && !s.is_on_curve(c, first) && !s.is_on_curve(f, third));
+    // A point that constraints hold on both curves: on a line, in its middle or at a fraction of it.
+    constrain(
+        &mut s,
+        Constraint::Geometric(G::PointOnCurve { point: f, curve: first }),
+    );
+    assert_eq!(s.common_point(first, third), None);
+    constrain(&mut s, Constraint::Geometric(G::Midpoint { point: f, curve: third }));
+    assert_eq!(s.common_point(first, third), Some(f));
+    assert_eq!(s.common_point(third, first), Some(f));
+    // An end of the one that a constraint holds on the other comes before a point that lies on both by constraints
+    // only: the points a curve is built on are tried first.
+    constrain(
+        &mut s,
+        Constraint::Value(V::CurveFraction {
+            point: d,
+            curve: first,
+            value: 0.25,
+        }),
+    );
+    assert_eq!(s.common_point(third, first), Some(d));
+    assert_eq!(s.points_on(first).collect::<Vec<_>>(), vec![a, b, f, d]);
+    // A shared end stays the common point whatever constraints hold on both.
+    constrain(
+        &mut s,
+        Constraint::Geometric(G::PointOnCurve {
+            point: f,
+            curve: second,
+        }),
+    );
+    assert_eq!(s.common_point(first, second), Some(b));
+}
+
+#[test]
 fn what_a_batch_adds_is_what_the_sketch_before_it_lacks() {
     let (before, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
     assert!(before.added_since(&before).is_empty());
@@ -293,7 +335,7 @@ fn the_jacobian_matches_central_differences() {
         Constraint::Geometric(G::Concentric { a: k1, b: a2 }),
         Constraint::Geometric(G::EqualLength { line_a: l1, line_b: l3 }),
         Constraint::Geometric(G::EqualRadius { a: k2, b: a1 }),
-        Constraint::Geometric(G::Midpoint { point: p[9], line: l2 }),
+        Constraint::Geometric(G::Midpoint { point: p[9], curve: l2 }),
         Constraint::Geometric(G::Symmetric {
             a: p[4],
             b: p[6],
@@ -998,7 +1040,10 @@ fn circle_on_a_trapezoid() -> (Sketch, EntityId, [EntityId; 3]) {
             line_a: right,
             line_b: left,
         },
-        G::Midpoint { point: o, line: bottom },
+        G::Midpoint {
+            point: o,
+            curve: bottom,
+        },
     ] {
         constrain(&mut s, Constraint::Geometric(constraint));
     }
