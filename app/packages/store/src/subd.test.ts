@@ -1,5 +1,4 @@
 import type { Revived, SubdElement } from '@purrametric/protocol';
-import { subdView } from '@purrametric/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -13,7 +12,7 @@ import {
   vertexKeysOf,
   withElements,
 } from './subd';
-import { cageView, TWO_QUADS, triangleMesh } from './subd.fixture';
+import { cageView, subdView, TWO_QUADS, triangleMesh } from '@purrametric/protocol/testing';
 
 const vertex = (number: number, image = 0): Revived<SubdElement> => ({ kind: 'vertex', number, image });
 const edge = (number: number, image = 0): Revived<SubdElement> => ({ kind: 'edge', number, image });

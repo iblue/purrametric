@@ -12,14 +12,13 @@ import {
   type SubdOp,
   type SubdView,
 } from '@purrametric/protocol';
-import { subdView } from '@purrametric/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
 import { type App, createApp } from './app-store';
 import { memoryFonts } from './fonts';
 import { memoryLibrary } from './part-library';
 import { elementKey, selectedOfKind } from './subd';
-import { cageView, encodedReply, TWO_QUADS, triangleMesh } from './subd.fixture';
+import { cageView, encodedReply, subdView, TWO_QUADS, triangleMesh } from '@purrametric/protocol/testing';
 
 /** The feature the kernel double inserts. */
 const FEATURE = 10;

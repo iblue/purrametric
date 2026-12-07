@@ -304,6 +304,8 @@ export type SubdValue = number | string | boolean | readonly Revived<SubdElement
 export interface SubdToolChoice {
   readonly id: string;
   readonly values: Readonly<Record<string, SubdValue>>;
+  /** Whether the tool works on the selection, so that a change of the selection shows it again (arms it). */
+  readonly selective: boolean;
 }
 
 /**

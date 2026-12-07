@@ -1792,7 +1792,7 @@ export function createApp(dependencies: AppDependencies): App {
 function selectionChange(open: SubdState, chosen: SubdState['selection']): Partial<SubdState> {
   return {
     selection: heldSelection(chosen, open.held.cage),
-    tool: open.tool === null ? null : { ...open.tool, armed: true },
+    tool: open.tool === null ? null : { ...open.tool, armed: open.tool.armed || open.tool.selective },
   };
 }
 
