@@ -150,6 +150,35 @@ export const ON_FEATURES_TAB: readonly FeatureTab[] = ['features'];
 /** The tab of a feature that works with sheets only. */
 export const ON_SURFACES_TAB: readonly FeatureTab[] = ['surfaces'];
 
+/**
+ * The groups of features on the tabs of features of the command toolbar, in the order a tab lists them, each as the
+ * name it is known by. A tab lists the groups that have a feature on it, separated.
+ *
+ * - `sketches`: what draws the curves other features are built on (a sketch, a 3D sketch, a sketch on Faces).
+ * - `reference`: the construction geometry other features refer to (a plane, a point, a helix).
+ * - `shapes`: what builds or cuts a body or a sheet from a profile, a path or a hole position.
+ * - `boundaries`: the sheets that are built from boundaries.
+ * - `edges`: what rounds or cuts the edges of a solid.
+ * - `modify`: what changes a body or a sheet as a whole (a shell, the offset, extension, trim, knit or thickness of
+ *   sheets).
+ * - `copies`: what copies or moves bodies.
+ * - `combine`: what combines bodies or takes parts of them away (a boolean, the deletion of Faces or bodies, a split
+ *   line).
+ */
+export const FEATURE_GROUP_ORDER = [
+  'sketches',
+  'reference',
+  'shapes',
+  'boundaries',
+  'edges',
+  'modify',
+  'copies',
+  'combine',
+] as const;
+
+/** The group a feature is listed in on the tabs of features (see `FEATURE_GROUP_ORDER`). */
+export type FeatureGroup = (typeof FEATURE_GROUP_ORDER)[number];
+
 /** A feature in the UI. */
 export interface FeatureModule<K extends FeatureKind> {
   readonly kind: K;
@@ -200,6 +229,11 @@ export interface FeatureModule<K extends FeatureKind> {
   defaultPreview(spec: SpecOf<K>): PreviewMode;
   /** The ids of its commands on the tabs of the command toolbar that list them (see `tabs`), in order. */
   readonly toolbar: readonly string[];
+  /**
+   * The group its commands are listed in on those tabs, or none if it is on no tab. Within a group the features follow
+   * the order of `FEATURES`; the groups follow the order of `FEATURE_GROUP_ORDER`.
+   */
+  readonly group: FeatureGroup | null;
   /**
    * The tabs of features of the command toolbar that list its commands: the Features tab for what builds or changes
    * solids, the Surfaces tab for what builds sheets, acts on them, or is what they are built on (a sketch, a plane).

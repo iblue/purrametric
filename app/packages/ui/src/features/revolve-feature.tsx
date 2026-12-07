@@ -277,6 +277,7 @@ export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
   ],
   defaultPreview: profilePreview,
   toolbar: ['revolve'],
+  group: 'shapes',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

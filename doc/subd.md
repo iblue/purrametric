@@ -795,7 +795,7 @@ pub struct SubdSurfaceMesh { id: u32, key: [u32; 2], kind: SubdFaceKind, positio
 
 ### 9.1 Tab and commands
 
-`CommandTab` gains `'subd'` between `surfaces` and `sketch`, with the commands of section 2 in its groups: Create, Edit, Shape, Crease, Symmetry, Select, Display, then Finish. Outside the mode the creation commands and "Edit SubD" (for a selected `Subd` feature or one of its Bodies) are enabled; a creation command inserts the feature, opens the mode and starts its tool. Inside the mode the tab comes forward as the sketch tab does for a sketch, and the tab the user worked on returns when the mode ends.
+`CommandTab` gains `'subd'` between `surfaces` and `sketch`, with the commands of section 2 in its groups, separated: Edit SubD, Finish (first, so that it stays in reach on a bar that scrolls), the primitives (Box, Plane, Disc, Cylinder, Cone, Sphere, Quadball, Torus), the tools that make a component from curves, from Faces of the model or from a file, Topology, Shape, Crease, Symmetry, Select, Display, and Check with the export. Outside the mode the creation commands and "Edit SubD" (for a selected `Subd` feature or one of its Bodies) are enabled; a creation command inserts the feature, opens the mode and starts its tool. Inside the mode the tab comes forward as the sketch tab does for a sketch, and the tab the user worked on returns when the mode ends.
 
 ### 9.2 The mode
 

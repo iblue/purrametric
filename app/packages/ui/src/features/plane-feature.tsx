@@ -701,6 +701,7 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['plane'],
+  group: 'reference',
   tabs: ON_BOTH_TABS,
   treeMenu: ['hidePlane', 'showPlane'],
   placement: {

@@ -655,6 +655,7 @@ export const HOLE_FEATURE: FeatureModule<'hole'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['hole'],
+  group: 'shapes',
   tabs: ON_FEATURES_TAB,
   treeMenu: [],
   placement: null,

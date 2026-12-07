@@ -7,7 +7,7 @@ import type { DisplayStyle } from '@purrametric/viewer/api';
 
 import { addIntoDraft, draftComplete } from '../features/pages';
 import type { FeatureKind } from '../features/feature-module';
-import { FEATURE_COMMANDS, FEATURE_TOOLBAR, FEATURES, openFeaturePage, SURFACE_TOOLBAR } from '../features/registry';
+import { FEATURE_COMMANDS, featureGroups, FEATURES, openFeaturePage } from '../features/registry';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import {
@@ -30,7 +30,7 @@ import {
 } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import { flatChangesSomething } from '../modes/sketch/strain-tint';
-import { SUBD_COMMANDS, SUBD_TAB } from '../modes/subd/commands';
+import { SUBD_COMMANDS, SUBD_TAB_GROUPS } from '../modes/subd/commands';
 import type { SketchToolId } from '../modes/sketch/tools';
 import {
   changeEvaluateSettings,
@@ -50,6 +50,7 @@ import {
   inModel,
   key,
   SEPARATOR,
+  separated,
   SPACE_KEY,
   type Shortcut,
 } from './command';
@@ -1019,88 +1020,65 @@ export function commandById(id: string): Command {
   return found;
 }
 
-/** The commands of each tab of the command toolbar, in order. */
-export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
+/**
+ * The commands of each tab of the command toolbar in groups, in order: the command toolbar separates the groups. A
+ * command is in one group of a tab only.
+ */
+export const COMMAND_TAB_GROUPS: { readonly [T in CommandTab]: readonly (readonly string[])[] } = {
   debug: [
-    'debug.continue',
-    'debug.pause',
-    SEPARATOR,
-    'debug.stepOver',
-    'debug.stepInto',
-    'debug.stepOut',
-    SEPARATOR,
-    'debug.hideModel',
-    SEPARATOR,
-    'tests.show',
-    'tests.save',
-    'tests.approve',
-    SEPARATOR,
-    'debug.docs',
+    ['debug.continue', 'debug.pause'],
+    ['debug.stepOver', 'debug.stepInto', 'debug.stepOut'],
+    ['debug.hideModel'],
+    ['tests.show', 'tests.save', 'tests.approve'],
+    ['debug.docs'],
   ],
   evaluate: [
-    'measure',
-    'massProperties',
-    SEPARATOR,
-    'section',
-    SEPARATOR,
-    'zebra',
-    'draft',
-    'curvature',
-    'comb',
-    'continuity',
-    SEPARATOR,
-    'appearance',
-    SEPARATOR,
-    'xray',
+    ['measure', 'massProperties'],
+    ['section'],
+    ['zebra', 'draft', 'curvature', 'comb', 'continuity'],
+    ['appearance', 'xray'],
   ],
-  features: FEATURE_TOOLBAR,
-  surfaces: SURFACE_TOOLBAR,
-  subd: SUBD_TAB,
+  features: featureGroups('features'),
+  surfaces: featureGroups('surfaces'),
+  subd: SUBD_TAB_GROUPS,
   sketch: [
-    'surfaceSketch',
-    SEPARATOR,
-    'finishSketch',
-    SEPARATOR,
-    'tool.select',
-    'tool.line',
-    'tool.rect',
-    'tool.centerRect',
-    'tool.slot',
-    'tool.polygon',
-    'tool.circle',
-    'tool.ellipse',
-    'tool.arc',
-    'tool.threePointArc',
-    'tool.tangentArc',
-    'tool.spline',
-    'tool.controlPointSpline',
-    'tool.text',
-    'tool.point',
-    SEPARATOR,
-    'tool.dimension',
-    ...CONSTRAINT_KINDS.map((kind) => `constraint.${kind}`),
-    SEPARATOR,
-    'tool.trim',
-    'tool.split',
-    'tool.extend',
-    'tool.fillet',
-    'tool.bridge',
-    'convertEntities',
-    'offsetEntities',
-    'silhouetteEntities',
-    'intersectionPoints',
-    'showHandles',
-    'tool.insertSplinePoint',
-    'raiseSplineDegree',
-    'convertSpline',
-    'construction',
-    'strainTint',
-    'strainTintAngles',
-    'grid',
-    'angleRaster',
-    'sketchComb',
-    'deleteSelection',
+    ['surfaceSketch'],
+    ['finishSketch'],
+    [
+      'tool.select',
+      'tool.line',
+      'tool.rect',
+      'tool.centerRect',
+      'tool.slot',
+      'tool.polygon',
+      'tool.circle',
+      'tool.ellipse',
+      'tool.arc',
+      'tool.threePointArc',
+      'tool.tangentArc',
+      'tool.spline',
+      'tool.controlPointSpline',
+      'tool.text',
+      'tool.point',
+    ],
+    ['tool.dimension', ...CONSTRAINT_KINDS.map((kind) => `constraint.${kind}`)],
+    ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.bridge'],
+    ['convertEntities', 'offsetEntities', 'silhouetteEntities', 'intersectionPoints'],
+    ['showHandles', 'tool.insertSplinePoint', 'raiseSplineDegree', 'convertSpline'],
+    ['strainTint', 'strainTintAngles', 'sketchComb'],
+    ['construction', 'grid', 'angleRaster'],
+    ['deleteSelection'],
   ],
+};
+
+/** The commands of each tab of the command toolbar, in order, with a separator between the groups. */
+export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
+  debug: separated(COMMAND_TAB_GROUPS.debug),
+  evaluate: separated(COMMAND_TAB_GROUPS.evaluate),
+  features: separated(COMMAND_TAB_GROUPS.features),
+  surfaces: separated(COMMAND_TAB_GROUPS.surfaces),
+  subd: separated(COMMAND_TAB_GROUPS.subd),
+  sketch: separated(COMMAND_TAB_GROUPS.sketch),
 };
 
 /** The commands of the title bar. */

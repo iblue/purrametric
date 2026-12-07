@@ -314,6 +314,7 @@ export const CHAMFER_FEATURE: FeatureModule<'chamfer'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['chamfer'],
+  group: 'edges',
   tabs: ON_FEATURES_TAB,
   treeMenu: [],
   // Placed on an edge only, as the fillet: a face offers a sketch on it, and its edges are cut by picking it on the page.

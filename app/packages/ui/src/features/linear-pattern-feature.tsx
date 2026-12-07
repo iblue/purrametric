@@ -456,6 +456,7 @@ export const LINEAR_PATTERN_FEATURE: FeatureModule<'linearPattern'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['linearPattern'],
+  group: 'copies',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

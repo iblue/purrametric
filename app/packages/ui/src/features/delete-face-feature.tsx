@@ -95,6 +95,7 @@ export const DELETE_FACE_FEATURE: FeatureModule<'deleteFace'> = {
   ],
   defaultPreview: fullPreview,
   toolbar: ['deleteFace'],
+  group: 'combine',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

@@ -4,7 +4,7 @@
 import type { SubdExport } from '@purrametric/protocol';
 import { isReady, type SubdState } from '@purrametric/store';
 
-import { type Command, command, type CommandContext, DELETE_KEY, key, SEPARATOR } from '../../commands/command';
+import { type Command, command, type CommandContext, DELETE_KEY, key } from '../../commands/command';
 import type { MessageKey } from '../../i18n/i18n';
 import type { IconName } from '../../icons';
 import { messageKey } from './keys';
@@ -213,26 +213,19 @@ export const SUBD_COMMANDS: readonly Command[] = [
   ...END_COMMANDS,
 ];
 
-/** The ids of the commands of the tab, in order and in groups: end, create, edit, shape, creases, symmetry, select, show. */
-export const SUBD_TAB: readonly string[] = [
-  'editSubd',
-  SEPARATOR,
-  'finishSubd',
-  SEPARATOR,
-  ...TOOL_GROUPS.flatMap((group) => group.map((tool) => `subd.${tool.id}`).concat(SEPARATOR)),
-  ...KIND_COMMANDS.map((entry) => entry.id),
-  'subd.loop',
-  'subd.ring',
-  'subd.faceLoop',
-  'subd.grow',
-  'subd.shrink',
-  'subd.between',
-  'subd.linked',
-  'subd.selectAll',
-  'subd.invert',
-  ...SIMILAR.map((entry) => entry.id),
-  SEPARATOR,
-  ...DISPLAY_COMMANDS.map((entry) => entry.id),
-  'subd.check',
-  ...EXPORT_COMMANDS.map((entry) => entry.id),
+/**
+ * The commands of the tab in groups, in order: edit the cage, finish, the tool groups (see `TOOL_GROUPS`), the selection
+ * (the kinds of elements, the queries, Select Similar), the display, and Check with the export.
+ */
+export const SUBD_TAB_GROUPS: readonly (readonly string[])[] = [
+  ['editSubd'],
+  ['finishSubd'],
+  ...TOOL_GROUPS.map((group) => group.map((tool) => `subd.${tool.id}`)),
+  [
+    ...KIND_COMMANDS.map((entry) => entry.id),
+    ...QUERY_CLASSES.map((entry) => entry.id),
+    ...SIMILAR.map((entry) => entry.id),
+  ],
+  DISPLAY_COMMANDS.map((entry) => entry.id),
+  [CHECK.id, ...EXPORT_COMMANDS.map((entry) => entry.id)],
 ];

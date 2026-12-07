@@ -120,6 +120,7 @@ export const POINT_FEATURE: FeatureModule<'point'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['constructionPoint'],
+  group: 'reference',
   tabs: ON_BOTH_TABS,
   treeMenu: ['hidePoint', 'showPoint'],
   placement: {

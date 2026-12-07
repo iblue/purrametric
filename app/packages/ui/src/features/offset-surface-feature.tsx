@@ -93,6 +93,7 @@ export const OFFSET_SURFACE_FEATURE: FeatureModule<'offsetSurface'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['offsetSurface'],
+  group: 'modify',
   tabs: ON_SURFACES_TAB,
   treeMenu: [],
   placement: null,

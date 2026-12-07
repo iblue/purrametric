@@ -230,6 +230,7 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['fillet'],
+  group: 'edges',
   tabs: ON_FEATURES_TAB,
   treeMenu: [],
   // Placed on an edge only: a face offers a sketch on it, and its edges are rounded by picking it on the page.

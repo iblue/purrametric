@@ -330,6 +330,7 @@ export const HELIX_FEATURE: FeatureModule<'helix'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['helix'],
+  group: 'reference',
   tabs: ON_BOTH_TABS,
   treeMenu: ['hideHelix', 'showHelix'],
   placement: {

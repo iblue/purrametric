@@ -5,7 +5,7 @@ import type { BasePlane, FeatureView, NameId, Revived } from '@purrametric/proto
 import type { App, AppState, Spec, SpecNames } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
-import { type Command, SEPARATOR } from '../commands/command';
+import type { Command } from '../commands/command';
 import type { FeatureTab, UiState } from '../ui-store';
 import { BOOLEAN_FEATURE } from './boolean-feature';
 import { CHAMFER_FEATURE } from './chamfer-feature';
@@ -16,6 +16,7 @@ import { EXTEND_SURFACE_FEATURE } from './extend-surface-feature';
 import { OFFSET_SURFACE_FEATURE } from './offset-surface-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
 import {
+  FEATURE_GROUP_ORDER,
   type FeatureKind,
   type FeatureModule,
   itemName,
@@ -47,8 +48,9 @@ import { TRANSFORM_FEATURE } from './transform-feature';
 import { TRIM_SURFACE_FEATURE } from './trim-surface-feature';
 
 /**
- * The module of every kind, in the order the command toolbar and the menus list their commands: a kind missing here
- * is a type error, so no feature drops out of them.
+ * The module of every kind: a kind missing here is a type error, so no feature drops out of the command toolbar and the
+ * menus. The order is that of the groups of `FEATURE_GROUP_ORDER`, and within a group the order its features are listed
+ * in on the tabs of features.
  */
 export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   sketch: SKETCH_FEATURE,
@@ -57,29 +59,29 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   plane: PLANE_FEATURE,
   point: POINT_FEATURE,
   helix: HELIX_FEATURE,
-  splitLine: SPLIT_LINE_FEATURE,
   extrude: EXTRUDE_FEATURE,
   revolve: REVOLVE_FEATURE,
   sweep: SWEEP_FEATURE,
   loft: LOFT_FEATURE,
-  boolean: BOOLEAN_FEATURE,
+  hole: HOLE_FEATURE,
+  planarSurface: PLANAR_SURFACE_FEATURE,
+  meowNurbs: MEOW_NURBS_FEATURE,
   fillet: FILLET_FEATURE,
   chamfer: CHAMFER_FEATURE,
-  hole: HOLE_FEATURE,
   hollow: HOLLOW_FEATURE,
+  offsetSurface: OFFSET_SURFACE_FEATURE,
+  extendSurface: EXTEND_SURFACE_FEATURE,
+  trimSurface: TRIM_SURFACE_FEATURE,
+  knit: KNIT_FEATURE,
+  thicken: THICKEN_FEATURE,
   mirror: MIRROR_FEATURE,
   linearPattern: LINEAR_PATTERN_FEATURE,
   circularPattern: CIRCULAR_PATTERN_FEATURE,
   transform: TRANSFORM_FEATURE,
-  planarSurface: PLANAR_SURFACE_FEATURE,
-  meowNurbs: MEOW_NURBS_FEATURE,
-  trimSurface: TRIM_SURFACE_FEATURE,
-  extendSurface: EXTEND_SURFACE_FEATURE,
-  offsetSurface: OFFSET_SURFACE_FEATURE,
-  knit: KNIT_FEATURE,
-  thicken: THICKEN_FEATURE,
+  boolean: BOOLEAN_FEATURE,
   deleteFace: DELETE_FACE_FEATURE,
   deleteBody: DELETE_BODY_FEATURE,
+  splitLine: SPLIT_LINE_FEATURE,
   subd: SUBD_FEATURE,
 };
 
@@ -181,27 +183,26 @@ export const SPEC_NAMES: SpecNames = {
 /** A module of any kind. */
 type AnyFeatureModule = { readonly [K in FeatureKind]: FeatureModule<K> }[FeatureKind];
 
-/** The modules in the order the command toolbar and the menus list their commands: that of `FEATURES`. */
+/** The modules in the order of `FEATURES`. */
 const MODULES: readonly AnyFeatureModule[] = Object.values(FEATURES);
 
 /** The commands of every feature. */
 export const FEATURE_COMMANDS: readonly Command[] = MODULES.flatMap((module) => module.commands);
 
-/** The commands of `modules` on a tab of the command toolbar: each feature's group, separated. */
-function toolbarOf(modules: readonly AnyFeatureModule[]): readonly string[] {
-  return modules.flatMap((module, i) => (i === 0 ? module.toolbar : [SEPARATOR, ...module.toolbar]));
+/**
+ * The groups of commands on a tab of features of the command toolbar (see `FeatureModule.tabs`), in the order of
+ * `FEATURE_GROUP_ORDER`: those of the features of each group that are on the tab. A group without a feature on the
+ * tab is left out.
+ *
+ * # Preconditions
+ * None.
+ */
+export function featureGroups(tab: FeatureTab): readonly (readonly string[])[] {
+  const modules = MODULES.filter((module) => module.tabs.includes(tab));
+  return FEATURE_GROUP_ORDER.map((group) =>
+    modules.filter((module) => module.group === group).flatMap((module) => module.toolbar),
+  ).filter((commands) => commands.length > 0);
 }
-
-/** The commands of the features on a tab of features of the command toolbar (see `FeatureModule.tabs`). */
-function toolbarOn(tab: FeatureTab): readonly string[] {
-  return toolbarOf(MODULES.filter((module) => module.tabs.includes(tab)));
-}
-
-/** The commands of the Features tab of the command toolbar: those of the features that work with solids. */
-export const FEATURE_TOOLBAR: readonly string[] = toolbarOn('features');
-
-/** The commands of the Surfaces tab of the command toolbar: those of the features that work with sheets. */
-export const SURFACE_TOOLBAR: readonly string[] = toolbarOn('surfaces');
 
 /**
  * The commands that start a feature placed on `on`, e.g. a sketch or a construction plane on a base plane, a planar

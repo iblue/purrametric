@@ -90,6 +90,7 @@ export const PLANAR_SURFACE_FEATURE: FeatureModule<'planarSurface'> = {
   ],
   defaultPreview: fullPreview,
   toolbar: ['planarSurface'],
+  group: 'boundaries',
   tabs: ON_SURFACES_TAB,
   treeMenu: [],
   placement: null,

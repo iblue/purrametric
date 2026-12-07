@@ -124,6 +124,7 @@ export const HOLLOW_FEATURE: FeatureModule<'hollow'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['hollow'],
+  group: 'modify',
   tabs: ON_FEATURES_TAB,
   treeMenu: [],
   placement: null,

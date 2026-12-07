@@ -105,6 +105,7 @@ export const KNIT_FEATURE: FeatureModule<'knit'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['knit'],
+  group: 'modify',
   tabs: ON_SURFACES_TAB,
   treeMenu: [],
   placement: null,

@@ -166,6 +166,7 @@ export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['boolean'],
+  group: 'combine',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

@@ -103,6 +103,7 @@ export const MIRROR_FEATURE: FeatureModule<'mirror'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['mirror'],
+  group: 'copies',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

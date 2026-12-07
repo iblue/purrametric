@@ -186,6 +186,7 @@ export const TRIM_SURFACE_FEATURE: FeatureModule<'trimSurface'> = {
   ],
   defaultPreview: fullPreview,
   toolbar: ['trimSurface'],
+  group: 'modify',
   tabs: ON_SURFACES_TAB,
   treeMenu: [],
   placement: null,

@@ -113,6 +113,7 @@ export const THICKEN_FEATURE: FeatureModule<'thicken'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['thicken'],
+  group: 'modify',
   tabs: ON_SURFACES_TAB,
   treeMenu: [],
   placement: null,

@@ -237,6 +237,7 @@ export const CIRCULAR_PATTERN_FEATURE: FeatureModule<'circularPattern'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['circularPattern'],
+  group: 'copies',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

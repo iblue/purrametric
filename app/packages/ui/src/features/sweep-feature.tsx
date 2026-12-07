@@ -198,6 +198,7 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   ],
   defaultPreview: profilePreview,
   toolbar: ['sweep'],
+  group: 'shapes',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

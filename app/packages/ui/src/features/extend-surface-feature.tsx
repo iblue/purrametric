@@ -91,6 +91,7 @@ export const EXTEND_SURFACE_FEATURE: FeatureModule<'extendSurface'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['extendSurface'],
+  group: 'modify',
   tabs: ON_SURFACES_TAB,
   treeMenu: [],
   placement: null,

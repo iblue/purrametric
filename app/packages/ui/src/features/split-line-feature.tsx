@@ -106,6 +106,7 @@ export const SPLIT_LINE_FEATURE: FeatureModule<'splitLine'> = {
   ],
   defaultPreview: fullPreview,
   toolbar: ['splitLine'],
+  group: 'combine',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

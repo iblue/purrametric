@@ -42,6 +42,7 @@ export const SPATIAL_SKETCH_FEATURE: FeatureModule<'spatialSketch'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['spatialSketch'],
+  group: 'sketches',
   tabs: ON_BOTH_TABS,
   // Edit, hide and show are the commands of a sketch, which act on a sketch of either kind.
   treeMenu: [],

@@ -214,6 +214,8 @@ button {
 }
 .cm-sep {
   width: 1px;
+  /* On a bar that scrolls the line between the groups keeps its width: it has no content to hold it open. */
+  flex-shrink: 0;
   background: var(--line);
   margin: 6px 4px;
 }

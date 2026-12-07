@@ -316,6 +316,7 @@ export const TRANSFORM_FEATURE: FeatureModule<'transform'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['transform'],
+  group: 'copies',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

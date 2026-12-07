@@ -242,6 +242,7 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
   ],
   defaultPreview: profilePreview,
   toolbar: ['loft'],
+  group: 'shapes',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

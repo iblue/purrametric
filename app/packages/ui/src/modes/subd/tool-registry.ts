@@ -51,10 +51,16 @@ import type { SubdState, SubdToolState } from '@purrametric/store';
 
 import type { SubdTool } from './tool';
 
-/** The tools in groups, as the tab lists them: create, edit the topology, shape, creases, symmetry. */
+/**
+ * The tools in groups, in the order the tab lists them: the primitives that make a new component of the cage, the tools
+ * that make one from curves, from Faces of the model or from a file, the edits of the topology, of the shape, the
+ * creases and the symmetry.
+ */
 export const TOOL_GROUPS: readonly (readonly SubdTool[])[] = [
-  [BOX_TOOL, PLANE_TOOL, ...ROUND_TOOLS, FACE_TOOL, ...CURVE_TOOLS, IMPORT_MESH_TOOL],
+  [BOX_TOOL, PLANE_TOOL, ...ROUND_TOOLS],
+  [...CURVE_TOOLS, IMPORT_MESH_TOOL],
   [
+    FACE_TOOL,
     EXTRUDE_TOOL,
     INSET_TOOL,
     INSERT_LOOP_TOOL,

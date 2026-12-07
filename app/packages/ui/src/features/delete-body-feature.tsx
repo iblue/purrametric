@@ -77,6 +77,7 @@ export const DELETE_BODY_FEATURE: FeatureModule<'deleteBody'> = {
   ],
   defaultPreview: fullPreview,
   toolbar: ['deleteBody'],
+  group: 'combine',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

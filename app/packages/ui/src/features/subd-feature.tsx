@@ -104,6 +104,7 @@ export const SUBD_FEATURE: FeatureModule<'subd'> = {
   ],
   defaultPreview: fullPreview,
   toolbar: [],
+  group: null,
   tabs: [],
   treeMenu: ['editSubd'],
   placement: null,

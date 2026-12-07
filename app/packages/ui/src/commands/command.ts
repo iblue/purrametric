@@ -114,6 +114,19 @@ export interface Command {
 /** A separator between groups of commands in a list of command ids (the command toolbar, a menu). */
 export const SEPARATOR = '|';
 
+/**
+ * The ids of groups of commands as one list with a `SEPARATOR` between the groups, as the command toolbar and the
+ * menus list them. A group without commands leaves no separator.
+ *
+ * # Preconditions
+ * None.
+ */
+export function separated(groups: readonly (readonly string[])[]): readonly string[] {
+  return groups
+    .filter((group) => group.length > 0)
+    .flatMap((group, i) => (i === 0 ? group : [SEPARATOR].concat(group)));
+}
+
 /** A command with defaults for what it leaves out: enabled, never active, without a shortcut. */
 export function command(
   definition: Pick<Command, 'id' | 'icon' | 'label' | 'tip' | 'run'> &

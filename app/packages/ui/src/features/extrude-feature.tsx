@@ -900,6 +900,7 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   ],
   defaultPreview: profilePreview,
   toolbar: ['extrude'],
+  group: 'shapes',
   tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,

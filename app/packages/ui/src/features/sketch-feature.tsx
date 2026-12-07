@@ -108,6 +108,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['sketch'],
+  group: 'sketches',
   tabs: ON_BOTH_TABS,
   treeMenu: ['editSketch', 'hideSketch', 'showSketch'],
   placement: {

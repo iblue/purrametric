@@ -16,6 +16,7 @@ import {
   type FeaturePageProps,
   ghostPreview,
   nameItems,
+  ON_BOTH_TABS,
   openPage,
   type PickedObject,
   type SelectionField,
@@ -202,9 +203,9 @@ export const SURFACE_SKETCH_FEATURE: FeatureModule<'surfaceSketch'> = {
     }),
   ],
   defaultPreview: ghostPreview,
-  // The Sketch tab offers its command (see the tabs of the command toolbar), not the tabs of features.
-  toolbar: [],
-  tabs: [],
+  toolbar: ['surfaceSketch'],
+  group: 'sketches',
+  tabs: ON_BOTH_TABS,
   // Edit, hide and show are the commands of a sketch, which act on a sketch of every kind.
   treeMenu: [],
   placement: { command: 'surfaceSketch', spec: surfaceSketchOn },

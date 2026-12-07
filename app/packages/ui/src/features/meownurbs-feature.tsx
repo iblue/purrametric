@@ -315,6 +315,7 @@ export const MEOW_NURBS_FEATURE: FeatureModule<'meowNurbs'> = {
   ],
   defaultPreview: fullPreview,
   toolbar: ['meowNurbs'],
+  group: 'boundaries',
   tabs: ON_SURFACES_TAB,
   treeMenu: [],
   placement: null,
