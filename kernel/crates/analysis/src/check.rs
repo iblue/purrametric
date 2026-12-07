@@ -447,11 +447,17 @@ pub(crate) fn fold_check_faces(world: &World, faces: &[FaceId]) -> Vec<DeepCheck
 /// not reported.
 ///
 /// # Cost
-/// Nothing on a surface that cannot fold; otherwise the layout of the face for its range, a normal cone per cell, the
-/// first derivatives and a box per halving, a few cells on a regular face and about two per level of halving down to
-/// the minimum size along a fold, five normals per cell of the minimum size inside the face; the boxes of the spans of
-/// the curves of the loops once, and a classification per run of touching cells with a wide cone that none of them
-/// meets.
+/// Nothing on a surface that cannot fold. Otherwise per cell visited a normal cone, the bounds of the first
+/// derivatives and a box, and five normals per cell of the minimum size inside the face; the layout of the face for its
+/// range and the boxes of the spans of the curves of its loops once, and a classification per run of touching cells
+/// with a wide cone that none of them meets.
+///
+/// A cell is halved only where its normal cone is as wide as a quarter turn. The cone of a cell narrows with its size
+/// ([`pm_geometry::SurfaceEval::normal_cone`]), so away from a fold every cell below a size h₀ is excluded, h₀ about the
+/// least |S_u × S_v| over the largest second derivative in space: a regular face is covered by about its area over h₀²
+/// cells, and a fold of length L by about 2 L / m more, two per level of halving down to the minimum size m. A cone
+/// that did not narrow would take every cell down to the minimum size, (diagonal / m)² of them for a face of that
+/// diagonal in space; the bound of the cost of the check is that of the cone it is given.
 fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
     let surface = face.surface();
     if !surface.can_fold() {

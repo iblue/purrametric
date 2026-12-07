@@ -42,7 +42,6 @@ pub fn interop_cases() -> Vec<&'static str> {
 pub fn interop_part_file(name: &str) -> Option<String> {
     cases::all()
         .into_iter()
-        .chain(sheet_cases::THICKEN.iter().copied())
         .chain(cases::KERNEL_BUGS.iter().copied())
         .find(|(case, _)| *case == name)
         .map(|(_, build)| build().file())

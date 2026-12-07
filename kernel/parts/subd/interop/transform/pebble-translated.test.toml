@@ -1,0 +1,14 @@
+description = "The pebble translated by (3, 2, 1) mm, in place. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: the volume and the area are those of the pebble (as in the turned one) and the centroid is that of the pebble, (0.00066883, 0.00573728, −0.13106321), moved by (3, 2, 1).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 168
+edges = 336
+vertices = 170
+genus = 0
+volume = 778.135579600016
+area = 460.6370746522368
+centroid = [3.000668827593936, 2.005737284031778, 0.8689367932129772]

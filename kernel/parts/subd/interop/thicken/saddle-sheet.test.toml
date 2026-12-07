@@ -1,0 +1,16 @@
+description = "The saddle sheet (a grid of 4 × 4 faces of 12 × 12 mm at the heights z = 2.2 · x · y / 36) thickened by 1 mm to its front side: a solid whose side Faces are lofts between the boundary of the sheet and of its offset."
+
+# Checked: the volume of the layer between a sheet and its offset by t is A t + H t² + K t³ / 3 (Steiner) with H, K the mean and the Gaussian curvature integrated over the sheet. The saddle is nearly minimal (H ≈ 0) with ∫K dA = −0.49 mm⁻², and A = 150.315 mm² (fine mesh of the cage), so 150.315 − 0.49 / 3 = 150.15 mm³ (150.147 found, within 10 % of A t as the tests of the interoperation require). The area is that of the sheet, of its offset (A + t² ∫K dA = 149.83 mm²) and of the sides, the length of the boundary (4 √(12² + 4.4²) = 51.13 mm) times t: 351.27 mm² (351.28 found). The sheet is odd about the middle: the centroid lies on the axis, half a thickness above the middle of the sheet (z = 0.4978 found against 0.5: the cage of the sheet is turned at one inner edge).
+#
+# Faces: the 48 of the sheet, the 48 of its offset and the 28 of the sides (one per Edge of the boundary of the sheet); edges 2 · 110 + 28 verticals; vertices 2 · 63.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 124
+edges = 248
+vertices = 126
+genus = 0
+volume = 150.1471026570132
+area = 351.2837135515683
+centroid = [-0.00041736969451038394, 0.001534825593586261, 0.4977913899181095]
