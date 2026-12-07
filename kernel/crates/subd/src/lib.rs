@@ -54,6 +54,7 @@ mod sharpness;
 mod source;
 mod stencil;
 mod topology;
+mod measure;
 mod select;
 mod walk;
 
@@ -65,6 +66,8 @@ mod cage_tests;
 mod ops_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod topology_test_support;
 
 pub use apply::{Applied, CageOp};
 pub use builder::{Built, CageBuilder};
@@ -74,6 +77,7 @@ pub use ids::{CageEdgeId, CageFaceId, CageVertexId, EdgeIndex, FaceIndex, HalfEd
 pub use kinds::VertexKind;
 pub use ops::cuboid::BoxParameters;
 pub use ops::plane::PlaneParameters;
+pub use ops::face::{FaceParameters, FacePoint};
 pub use ops::{Anchor, FACES_PER_DIRECTION_MAX, Placement};
 pub use refine::{FaceParent, Mesh, PointOrigin, Refined};
 pub use sharpness::{EdgePointRule, FACE_SIDES_MAX, SHARPNESS_MAX, Sharpness, VALENCE_MAX};

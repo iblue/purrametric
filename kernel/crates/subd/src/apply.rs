@@ -10,6 +10,9 @@ use crate::error::CageError;
 use crate::ops::Outcome;
 use crate::ops::cuboid::{self, BoxParameters};
 use crate::ops::plane::{self, PlaneParameters};
+// The tools that edit the topology (Face, Extrude, Inset, Insert Loop, Offset Edges, Insert Point, Subdivide, Bevel,
+// Bridge, Fill Hole).
+use crate::ops::face::{self, FaceParameters};
 use crate::source::GeometrySource;
 
 /// A tool: one variant per tool, with the parameters of the tool.
@@ -19,6 +22,9 @@ pub enum CageOp {
     Box(BoxParameters),
     /// An open rectangle of quads, added as a component.
     Plane(PlaneParameters),
+    // The tools that edit the topology.
+    /// One face through given vertices and new points.
+    Face(FaceParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -89,6 +95,7 @@ impl Cage {
         } = match op {
             CageOp::Box(parameters) => cuboid::run(self, parameters, context)?,
             CageOp::Plane(parameters) => plane::run(self, parameters, context)?,
+            CageOp::Face(parameters) => face::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {

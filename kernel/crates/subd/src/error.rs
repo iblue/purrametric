@@ -1,5 +1,6 @@
 //! The errors of the cage: the invariants a cage can violate and the failures of an operation on it.
 
+use crate::cage::Element;
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId};
 
 /// One of the invariants of a cage, numbered as the list that defines them.
@@ -36,6 +37,26 @@ pub enum Parameter {
     WidthFaces,
     /// The number of faces along the height.
     HeightFaces,
+    // The parameters of the tools that edit the topology (Face, Extrude, Inset, Insert Loop, Offset Edges, Insert
+    // Point, Subdivide, Bevel, Bridge, Fill Hole).
+    /// A distance an operation moves things by, in millimetres.
+    Distance,
+    /// The width of a bevel, in millimetres.
+    BevelWidth,
+    /// A ratio along an edge or a face.
+    Ratio,
+    /// The number of segments of a bevel or a bridge.
+    Segments,
+    /// The number of loops an Insert Loop inserts.
+    Loops,
+    /// The number of points of a Face or an Insert Point.
+    Points,
+    /// The twist of a Bridge, in vertices.
+    Twist,
+    /// The side `a` of a grid that fills a hole, in faces.
+    GridSide,
+    /// The corner of a hole at which a grid starts: a position in the loop.
+    Corner,
 }
 
 /// Why a cage violates an invariant or an operation on a cage fails. Every variant carries the handles of the elements
@@ -107,6 +128,71 @@ pub enum CageError {
     SizeNotPositive(Parameter),
     /// A number of faces of a primitive is zero or above [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX).
     CountOutOfRange(Parameter),
+    // The failures of the tools that edit the topology: Face, Extrude, Inset, Insert Loop, Offset Edges, Insert Point,
+    // Subdivide, Bevel, Bridge and Fill Hole.
+    /// An element the operation names is not in the cage.
+    UnknownElement(Element),
+    /// The operation needs at least one element and was given none.
+    EmptySelection,
+    /// A number the operation takes (a distance, a width, a ratio) is not finite.
+    NotFinite(Parameter),
+    /// A ratio the operation takes is outside the open interval of the ratios its tool accepts.
+    RatioOutOfRange(Parameter),
+    /// A direction the operation takes has length zero.
+    ZeroDirection,
+    /// The faces at the vertex that the operation moves along their mean normal have normals that cancel: there is no
+    /// direction to move along.
+    NoNormal(CageVertexId),
+    /// The face has no normal: its area is zero within the linear resolution.
+    FaceWithoutNormal(CageFaceId),
+    /// The result would give an edge a third face, leave a face without its edge or make the faces around a vertex
+    /// more than one fan; the element is where it first shows.
+    NotManifold(Element),
+    /// The result would make a face run through the edge in the same direction as the face beside it.
+    Orientation(CageEdgeId),
+    /// An edge of an Extrude of edges has two faces: only boundary edges are extruded.
+    NotBoundary(CageEdgeId),
+    /// The region the operation works on has no boundary edge: it is a whole closed component.
+    NoBoundary,
+    /// An inset would turn the face over (or an edge of its boundary round): its copies would cross.
+    InsetTooLarge(CageFaceId),
+    /// The edge has no quad beside it: no ring goes through it.
+    NoRing(CageEdgeId),
+    /// The ring through the edge passes the face twice, through both pairs of its opposite sides.
+    RingCrossesItself(CageFaceId),
+    /// The chosen side of the edge has no face: the edge is a boundary edge and the side is the empty one.
+    NoFaceBeside(CageEdgeId),
+    /// The chosen edges beside the face are not one run of consecutive sides that leaves two sides, or the offset of the
+    /// face cannot be made.
+    OffsetFace(CageFaceId),
+    /// The splits Offset Edges makes on the edge, from its two ends, would meet or cross.
+    OffsetTooLarge(CageEdgeId),
+    /// The two points of a segment of an Insert Point have no face with both of them as corners (and not as
+    /// neighbours).
+    NoCommonFace([Element; 2]),
+    /// Two points of Insert Point lie on one edge: the cut would run along the edge.
+    SameEdge(CageEdgeId),
+    /// An Insert Point names the same point twice in a row.
+    RepeatedPoint(Element),
+    /// An exact Subdivide was asked for faces that are not whole components: the component of the face has faces that
+    /// are not chosen.
+    ExactNeedsComponent(CageFaceId),
+    /// A bevel is wider than the faces beside the edge allow.
+    BevelTooLarge(CageEdgeId),
+    /// The two sides of a Bridge have different numbers of vertices.
+    BridgeCounts {
+        /// The number of vertices of the first side.
+        first: usize,
+        /// The number of vertices of the second side.
+        second: usize,
+    },
+    /// The two sides of a Bridge are not of one kind: a loop and an open chain, or a set of faces whose boundary is not
+    /// one loop, or a list of vertices that is no chain of boundary edges.
+    BridgeKinds([Element; 2]),
+    /// The edges given to Fill Hole are not one closed loop of boundary edges.
+    NotALoop(CageEdgeId),
+    /// The loop of a Fill Hole as a grid has a number of vertices that is not 2 (a + b) with a and b at least 1.
+    GridCount(CageEdgeId),
 }
 
 impl CageError {
@@ -137,6 +223,32 @@ impl CageError {
             CageError::PositionNotFinite(_) | CageError::PositionOutsideModel(_) => Some(Invariant::Position),
             CageError::SharpnessOutOfRange(_) => Some(Invariant::Tags),
             CageError::Frozen(_) | CageError::SizeNotPositive(_) | CageError::CountOutOfRange(_) => None,
+            CageError::UnknownElement(_)
+            | CageError::EmptySelection
+            | CageError::NotFinite(_)
+            | CageError::RatioOutOfRange(_)
+            | CageError::ZeroDirection
+            | CageError::NoNormal(_)
+            | CageError::FaceWithoutNormal(_)
+            | CageError::NotManifold(_)
+            | CageError::Orientation(_)
+            | CageError::NotBoundary(_)
+            | CageError::NoBoundary
+            | CageError::InsetTooLarge(_)
+            | CageError::NoRing(_)
+            | CageError::RingCrossesItself(_)
+            | CageError::NoFaceBeside(_)
+            | CageError::OffsetFace(_)
+            | CageError::OffsetTooLarge(_)
+            | CageError::NoCommonFace(_)
+            | CageError::SameEdge(_)
+            | CageError::RepeatedPoint(_)
+            | CageError::ExactNeedsComponent(_)
+            | CageError::BevelTooLarge(_)
+            | CageError::BridgeCounts { .. }
+            | CageError::BridgeKinds(_)
+            | CageError::NotALoop(_)
+            | CageError::GridCount(_) => None,
         }
     }
 }
