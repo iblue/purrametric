@@ -20,11 +20,18 @@
 //!   beyond the spoke i     (s = −1): aᵢ₋₁, dᵢ₋₁, fᵢ₋₁ at r = 0, 1, 2   (cell i − 1, or the phantom row)
 //!   across V               (−1, −1): none; the limit point of V stands in for it
 //! ```
+//!
+//! The points are of any type that can be added with weights ([`RefinePoint`]): positions, or stencils that say which
+//! cage vertices a point is a weighted sum of. Everything here is a fixed weighted sum of the points of the fan.
 
-use pm_geometry::uniform_cubic_bezier;
-use pm_numerics::{VectorSpace, bernstein_elevate};
+use std::array::from_fn;
+
+use pm_cache::Cache;
+use pm_geometry::UNIFORM_CUBIC_BEZIER_WEIGHTS;
+use pm_numerics::{Matrix, bernstein_elevation_matrix};
 
 use crate::fan::FanShape;
+use crate::stencil::RefinePoint;
 
 /// The degree of a frame in each direction: bicubic, the degree of the uniform B-spline whose pieces the frames are.
 pub const FRAME_DEGREE: usize = 3;
@@ -58,6 +65,14 @@ const AT_SECOND: usize = AT_V + 2;
 
 /// The place of the row or the column beyond a spoke, of r = −1 or s = −1, in the net of the points of a cell.
 const BEYOND: usize = 0;
+
+/// The matrix of the rise of the Bézier points of a frame to those of a cap patch in one direction, built on first use.
+static RAISE: Cache<Matrix> = Cache::new();
+
+/// The matrix of the rise from [`FRAME_DEGREE`] to [`CAP_DEGREE`]: [`CAP_ORDER`] rows, [`FRAME_ORDER`] columns.
+fn raise() -> &'static Matrix {
+    RAISE.get_or_build(|| bernstein_elevation_matrix(FRAME_DEGREE, CAP_DEGREE))
+}
 
 /// The two points of a spoke beyond V, in the order of their distance: the end of the spoke in the cage and the point
 /// beyond it in the cage, collinear with V and the end in a regular grid.
@@ -101,7 +116,7 @@ pub struct FanPoints<P> {
     cells: Vec<CellPoints<P>>,
 }
 
-impl<P: VectorSpace> FanPoints<P> {
+impl<P: RefinePoint> FanPoints<P> {
     /// The points of the fan `fan`.
     ///
     /// # Parameters
@@ -109,7 +124,9 @@ impl<P: VectorSpace> FanPoints<P> {
     /// - `vertex`: the position of V.
     /// - `limit`: the limit point of V: where the surface passes. It is the left eigenvector of the refinement of
     ///   the fan applied to its points; for a smooth vertex of valence n it is (n² V + 4 Σ aᵢ + Σ dᵢ) / (n (n + 5)),
-    ///   at a crease (a + 4 V + b) / 6 with the ends of the two sharp spokes, at a corner V.
+    ///   at a crease (a + 4 V + b) / 6 with the ends of the two sharp spokes, at a corner V. In a crease sector the
+    ///   cap reads the midpoint of the first control points of the two sharp spokes instead, which is the same point
+    ///   for the limit point of a crease.
     /// - `spokes`: the two points of every spoke, spoke 0 first.
     /// - `cells`: the four points of every cell, cell 0 first.
     ///
@@ -118,7 +135,7 @@ impl<P: VectorSpace> FanPoints<P> {
     ///
     /// # Examples
     /// ```
-    /// use pm_subd::{CellPoints, FanShape, VertexKind, FanPoints, SpokePoints};
+    /// use pm_subd::{CellPoints, FanPoints, FanShape, SpokePoints, VertexKind};
     ///
     /// let fan = FanShape::new(VertexKind::Smooth, 3);
     /// let spoke = SpokePoints { first: 1.0, second: 2.0 };
@@ -150,19 +167,19 @@ impl<P: VectorSpace> FanPoints<P> {
         }
     }
 
-    /// The fan the points belong to.
+    /// The shape of the fan the points belong to.
     pub fn fan(&self) -> FanShape {
         self.fan
     }
 
     /// The position of V.
-    pub fn vertex(&self) -> P {
-        self.vertex
+    pub fn vertex(&self) -> &P {
+        &self.vertex
     }
 
     /// The limit point of V.
-    pub fn limit(&self) -> P {
-        self.limit
+    pub fn limit(&self) -> &P {
+        &self.limit
     }
 
     /// The points of spoke `spoke`.
@@ -187,43 +204,57 @@ impl<P: VectorSpace> FanPoints<P> {
     fn uniform_net(&self, cell: usize) -> [[P; FRAME_ORDER]; FRAME_ORDER] {
         let fan = self.fan;
         let (u_spoke, v_spoke) = (fan.u_spoke(cell), fan.v_spoke(cell));
-        let mut net = [[P::ZERO; FRAME_ORDER]; FRAME_ORDER];
+        let mut net: [[P; FRAME_ORDER]; FRAME_ORDER] = from_fn(|_| from_fn(|_| P::zero()));
         let own = &self.cells[cell];
-        net[AT_V][AT_V] = self.vertex;
-        net[AT_FIRST][AT_V] = self.spokes[u_spoke].first;
-        net[AT_SECOND][AT_V] = self.spokes[u_spoke].second;
-        net[AT_V][AT_FIRST] = self.spokes[v_spoke].first;
-        net[AT_V][AT_SECOND] = self.spokes[v_spoke].second;
-        net[AT_FIRST][AT_FIRST] = own.p11;
-        net[AT_SECOND][AT_FIRST] = own.p21;
-        net[AT_FIRST][AT_SECOND] = own.p12;
-        net[AT_SECOND][AT_SECOND] = own.p22;
+        net[AT_V][AT_V] = self.vertex.clone();
+        net[AT_FIRST][AT_V] = self.spokes[u_spoke].first.clone();
+        net[AT_SECOND][AT_V] = self.spokes[u_spoke].second.clone();
+        net[AT_V][AT_FIRST] = self.spokes[v_spoke].first.clone();
+        net[AT_V][AT_SECOND] = self.spokes[v_spoke].second.clone();
+        net[AT_FIRST][AT_FIRST] = own.p11.clone();
+        net[AT_SECOND][AT_FIRST] = own.p21.clone();
+        net[AT_FIRST][AT_SECOND] = own.p12.clone();
+        net[AT_SECOND][AT_SECOND] = own.p22.clone();
         // Beyond the spoke i + 1, at r = −1: the next cell turned to this chart, whose points at (0, 1), (1, 1) and
         // (2, 1) are those at s = 0, 1 and 2 here; or the reflection of the row r = 1 in the row r = 0.
         if fan.is_sharp(v_spoke) {
             let reflected: [P; AT_SECOND - AT_V + 1] =
-                std::array::from_fn(|k| net[AT_V][AT_V + k] * 2.0 - net[AT_FIRST][AT_V + k]);
-            net[BEYOND][AT_V..=AT_SECOND].copy_from_slice(&reflected);
+                from_fn(|k| reflection(&net[AT_V][AT_V + k], &net[AT_FIRST][AT_V + k]));
+            for (place, point) in net[BEYOND][AT_V..=AT_SECOND].iter_mut().zip(reflected) {
+                *place = point;
+            }
         } else {
             let next = fan.next_cell(cell);
-            net[BEYOND][AT_V] = self.spokes[fan.v_spoke(next)].first;
-            net[BEYOND][AT_FIRST] = self.cells[next].p11;
-            net[BEYOND][AT_SECOND] = self.cells[next].p21;
+            net[BEYOND][AT_V] = self.spokes[fan.v_spoke(next)].first.clone();
+            net[BEYOND][AT_FIRST] = self.cells[next].p11.clone();
+            net[BEYOND][AT_SECOND] = self.cells[next].p21.clone();
         }
         // Beyond the spoke i, at s = −1: the previous cell turned to this chart, whose points at (1, 0), (1, 1) and
         // (1, 2) are those at r = 0, 1 and 2 here; or the reflection of the row s = 1 in the row s = 0.
         if fan.is_sharp(u_spoke) {
             for row in &mut net[AT_V..=AT_SECOND] {
-                row[BEYOND] = row[AT_V] * 2.0 - row[AT_FIRST];
+                row[BEYOND] = reflection(&row[AT_V], &row[AT_FIRST]);
             }
         } else {
             let previous = fan.previous_cell(cell);
-            net[AT_V][BEYOND] = self.spokes[fan.u_spoke(previous)].first;
-            net[AT_FIRST][BEYOND] = self.cells[previous].p11;
-            net[AT_SECOND][BEYOND] = self.cells[previous].p12;
+            net[AT_V][BEYOND] = self.spokes[fan.u_spoke(previous)].first.clone();
+            net[AT_FIRST][BEYOND] = self.cells[previous].p11.clone();
+            net[AT_SECOND][BEYOND] = self.cells[previous].p12.clone();
         }
         net
     }
+}
+
+/// The reflection of `beyond` in `at`: 2 `at` − `beyond`, the point of the phantom row beyond a sharp spoke, where `at`
+/// lies on the spoke and `beyond` one step from it.
+fn reflection<P: RefinePoint>(at: &P, beyond: &P) -> P {
+    P::combination([(2.0, at), (-1.0, beyond)])
+}
+
+/// The four Bézier points of the segment of a uniform cubic B-spline with the control points `points`
+/// ([`UNIFORM_CUBIC_BEZIER_WEIGHTS`]).
+fn bezier_of_uniform<P: RefinePoint>(points: &[P; FRAME_ORDER]) -> [P; FRAME_ORDER] {
+    from_fn(|j| P::combination(UNIFORM_CUBIC_BEZIER_WEIGHTS[j].iter().copied().zip(points)))
 }
 
 /// The frames of a fan: per cell the bicubic patch of its natural net, with its Bézier point at V set to the limit
@@ -245,12 +276,12 @@ pub struct Frames<P> {
     nets: Vec<FrameNet<P>>,
 }
 
-impl<P: VectorSpace> Frames<P> {
+impl<P: RefinePoint> Frames<P> {
     /// The frames of the fan with the points `points`.
     ///
     /// For each cell, the 4 × 4 net of the uniform cubic B-spline is formed (the points beyond a smooth spoke from the
     /// neighbouring cell, beyond a sharp spoke the reflection 2 P₀ − P₁), converted to Bernstein form along s and then
-    /// along r with [`pm_geometry::uniform_cubic_bezier`], and its point at V replaced by the limit point.
+    /// along r with [`UNIFORM_CUBIC_BEZIER_WEIGHTS`], and its point at V replaced by the limit point.
     ///
     /// # Parameters
     /// - `points`: the points around V, with the limit point of V.
@@ -259,11 +290,11 @@ impl<P: VectorSpace> Frames<P> {
     /// The frames, one per cell, in the order of the cells.
     ///
     /// # Cost
-    /// 8 conversions of 4 points per cell, no allocation but the result.
+    /// 32 weighted sums of four points per cell, one allocation per cell for each point that owns one.
     ///
     /// # Examples
     /// ```
-    /// use pm_subd::{CellPoints, FanShape, VertexKind, FanPoints, Frames, SpokePoints};
+    /// use pm_subd::{CellPoints, FanPoints, FanShape, Frames, SpokePoints, VertexKind};
     ///
     /// // A fan whose points all lie at the same value has frames that all have it: the frames are affine in the
     /// // points, and the weights of a point in a frame sum to 1.
@@ -278,22 +309,18 @@ impl<P: VectorSpace> Frames<P> {
             .map(|cell| {
                 let uniform = points.uniform_net(cell);
                 // Along s in every row of constant r, then along r in every column of constant s.
-                let along_s: [[P; FRAME_ORDER]; FRAME_ORDER] = uniform.map(|row| uniform_cubic_bezier(&row));
-                let mut frame = [[P::ZERO; FRAME_ORDER]; FRAME_ORDER];
-                for l in 0..FRAME_ORDER {
-                    let column = uniform_cubic_bezier(&std::array::from_fn(|r| along_s[r][l]));
-                    for (j, &b) in column.iter().enumerate() {
-                        frame[j][l] = b;
-                    }
-                }
-                frame[0][0] = points.limit;
+                let along_s: [[P; FRAME_ORDER]; FRAME_ORDER] = from_fn(|r| bezier_of_uniform(&uniform[r]));
+                let columns: [[P; FRAME_ORDER]; FRAME_ORDER] =
+                    from_fn(|l| bezier_of_uniform(&from_fn(|r| along_s[r][l].clone())));
+                let mut frame: FrameNet<P> = from_fn(|j| from_fn(|l| columns[l][j].clone()));
+                frame[0][0] = points.limit.clone();
                 frame
             })
             .collect();
         Frames { fan: points.fan, nets }
     }
 
-    /// The fan the frames belong to.
+    /// The shape of the fan the frames belong to.
     pub fn fan(&self) -> FanShape {
         self.fan
     }
@@ -312,22 +339,25 @@ impl<P: VectorSpace> Frames<P> {
     }
 
     /// The limit point of V, the Bézier point at V of every frame.
-    pub fn limit(&self) -> P {
-        self.nets[0][0][0]
+    pub fn limit(&self) -> &P {
+        &self.nets[0][0][0]
     }
 
     /// The frame of cell `cell` raised to degree [`CAP_DEGREE`] in both directions: the same patch with the control
     /// net of a cap patch, whose outer layers a cap takes over.
     ///
+    /// # Parameters
+    /// - `cell`: the number of the cell.
+    ///
     /// # Preconditions
     /// `cell` < [`FanShape::cells`].
     ///
     /// # Cost
-    /// 4 + 6 raisings of a row, no allocation.
+    /// 4 + 6 raisings of a row, each 6 weighted sums of up to 3 points.
     ///
     /// # Examples
     /// ```
-    /// use pm_subd::{CellPoints, FanShape, VertexKind, FanPoints, Frames, SpokePoints};
+    /// use pm_subd::{CellPoints, FanPoints, FanShape, Frames, SpokePoints, VertexKind};
     ///
     /// let fan = FanShape::new(VertexKind::Smooth, 3);
     /// let spoke = SpokePoints { first: 1.0, second: 2.0 };
@@ -339,20 +369,10 @@ impl<P: VectorSpace> Frames<P> {
     /// assert_eq!(raised[5][5], frames.cell(0)[3][3]);
     /// ```
     pub fn raised(&self, cell: usize) -> CapNet<P> {
-        let net = &self.nets[cell];
-        let mut along_v = [[P::ZERO; CAP_ORDER]; FRAME_ORDER];
-        for (row, raised) in net.iter().zip(&mut along_v) {
-            bernstein_elevate(row, raised);
-        }
-        let mut cap = [[P::ZERO; CAP_ORDER]; CAP_ORDER];
-        for l in 0..CAP_ORDER {
-            let column: [P; FRAME_ORDER] = std::array::from_fn(|j| along_v[j][l]);
-            let mut raised = [P::ZERO; CAP_ORDER];
-            bernstein_elevate(&column, &mut raised);
-            for (j, &b) in raised.iter().enumerate() {
-                cap[j][l] = b;
-            }
-        }
-        cap
+        let (net, rise) = (&self.nets[cell], raise());
+        // Every row raised along v, then every column of the result along u.
+        let along_v: [[P; CAP_ORDER]; FRAME_ORDER] =
+            from_fn(|j| from_fn(|l| P::combination(rise.row(l).iter().copied().zip(&net[j]))));
+        from_fn(|j| from_fn(|l| P::combination(rise.row(j).iter().copied().zip(along_v.iter().map(|row| &row[l])))))
     }
 }

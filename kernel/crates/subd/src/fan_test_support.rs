@@ -163,7 +163,7 @@ pub(crate) fn mirrored(points: &FanPoints<Vec3>) -> FanPoints<Vec3> {
             }
         })
         .collect();
-    FanPoints::new(fan, points.vertex(), points.limit(), spokes, cells)
+    FanPoints::new(fan, *points.vertex(), *points.limit(), spokes, cells)
 }
 
 /// The same closed fan with its cells numbered from cell `by`: the spoke and the cell `by` become number 0.
@@ -176,7 +176,7 @@ pub(crate) fn turned(points: &FanPoints<Vec3>, by: usize) -> FanPoints<Vec3> {
     let k = fan.cells();
     let spokes = (0..k).map(|m| *points.spoke((m + by) % k)).collect();
     let cells = (0..k).map(|i| *points.cell((i + by) % k)).collect();
-    FanPoints::new(fan, points.vertex(), points.limit(), spokes, cells)
+    FanPoints::new(fan, *points.vertex(), *points.limit(), spokes, cells)
 }
 
 /// The map p ↦ A p + t of space, with an invertible A that is not a similarity.
@@ -208,7 +208,7 @@ pub(crate) fn mapped(points: &FanPoints<Vec3>, map: impl Fn(Vec3) -> Vec3) -> Fa
             }
         })
         .collect();
-    FanPoints::new(fan, map(points.vertex()), map(points.limit()), spokes, cells)
+    FanPoints::new(fan, map(*points.vertex()), map(*points.limit()), spokes, cells)
 }
 
 /// The fans of the tests of the cap tables: per kind and number of cells as the plan lists them.

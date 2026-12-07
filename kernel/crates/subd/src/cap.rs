@@ -45,13 +45,14 @@ use std::sync::Arc;
 
 use pm_cache::KeyedCache;
 use pm_numerics::{
-    Comparison, Matrix, SINGULAR_PIVOT, Vector, VectorSpace, bernstein_elevation_matrix, bernstein_gram, binomial,
-    classify, equal_exact, max_abs,
+    Comparison, Matrix, SINGULAR_PIVOT, Vector, bernstein_elevation_matrix, bernstein_gram, binomial, classify,
+    equal_exact, max_abs,
 };
 
 use crate::fan::FanShape;
 use crate::frame::{CAP_DEGREE, CAP_ORDER, CapNet, FRAME_DEGREE, FRAME_ORDER, FrameNet, Frames};
 use crate::kinds::VertexKind;
+use crate::stencil::RefinePoint;
 
 /// The degree of a spoke: the curve along which two patches of a cap meet, one degree below the patches so that the
 /// identity of the G1 join has the degree of the patches on both sides.
@@ -647,8 +648,8 @@ impl CapTable {
     /// The cap of the frames: per cell the control net of its patch of degree 5 × 5.
     ///
     /// # Parameters
-    /// - `frames`: the frames of the fan of the table; any [`VectorSpace`] of points, e.g. positions in space or the
-    ///   stencils of a later stage.
+    /// - `frames`: the frames of the fan of the table; any [`RefinePoint`], e.g. positions in space or the stencils
+    ///   that say which cage vertices a point is a weighted sum of.
     ///
     /// # Returns
     /// One net per cell, in the order of the cells. Its outer layers are those of the raised frames; the patches have
@@ -659,7 +660,8 @@ impl CapTable {
     /// [`Frames::new`] guarantees for the points of a fan of which a crease sector's limit point is that of a crease.
     ///
     /// # Cost
-    /// 36 k · (12 k + 1) multiply-adds of `P`, one allocation of the entries read and one of the result.
+    /// 36 k weighted sums of the 12 k + 1 entries, one allocation of the references to the entries read and one of the
+    /// result.
     ///
     /// # Examples
     /// ```
@@ -673,7 +675,7 @@ impl CapTable {
     /// let cap = CapTable::of(fan).apply(&frames);
     /// assert!(cap.iter().flatten().flatten().all(|&b| (b - 3.0).abs() < 1e-12));
     /// ```
-    pub fn apply<P: VectorSpace>(&self, frames: &Frames<P>) -> Vec<CapNet<P>> {
+    pub fn apply<P: RefinePoint>(&self, frames: &Frames<P>) -> Vec<CapNet<P>> {
         assert_eq!(
             frames.fan(),
             self.fan,
@@ -681,19 +683,17 @@ impl CapTable {
             frames.fan(),
             self.fan
         );
-        let inputs: Vec<P> = self
+        let inputs: Vec<&P> = self
             .inputs
             .iter()
-            .map(|entry| frames.cell(entry.cell)[entry.row][entry.column])
+            .map(|entry| &frames.cell(entry.cell)[entry.row][entry.column])
             .collect();
         (0..self.fan.cells())
             .map(|cell| {
                 std::array::from_fn(|j| {
                     std::array::from_fn(|l| {
                         let row = self.weights.row(cell * PATCH_POINTS + j * CAP_ORDER + l);
-                        row.iter()
-                            .zip(&inputs)
-                            .fold(P::ZERO, |sum, (&weight, &point)| sum + point * weight)
+                        P::combination(row.iter().copied().zip(inputs.iter().copied()))
                     })
                 })
             })
@@ -714,7 +714,7 @@ pub enum Cap<P> {
     Quintic(Vec<CapNet<P>>),
 }
 
-impl<P: VectorSpace> Cap<P> {
+impl<P: RefinePoint> Cap<P> {
     /// The patches over the fan of `frames`: its cap by the table of the fan if the fan has an angle, else the frames.
     ///
     /// # Cost

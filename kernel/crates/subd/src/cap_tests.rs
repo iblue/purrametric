@@ -12,9 +12,10 @@ use crate::fan_test_support::{
     affine, cap_fans, evaluate, grid_point, mapped, mirrored, net_of, normal, random_points, regular_crease_fan,
     regular_fan, turned,
 };
-use crate::frame::{CAP_DEGREE, CAP_ORDER, CapNet, FRAME_ORDER, FanPoints, Frames};
+use crate::frame::{CAP_DEGREE, CAP_ORDER, CapNet, CellPoints, FRAME_ORDER, FanPoints, Frames, SpokePoints};
 use crate::kinds::VertexKind;
 use crate::sharpness::VALENCE_MAX;
+use crate::stencil::Stencil;
 
 /// How far a constraint of a cap may be violated, relative to the size of the fan (the largest distance of one of its
 /// points from the origin, a few units for the random fans). The constraints themselves hold to about 10⁻¹⁴; the weights
@@ -44,7 +45,7 @@ fn size_of(points: &FanPoints<Vec3>) -> f64 {
     });
     spokes
         .chain(cells)
-        .chain([points.vertex(), points.limit()])
+        .chain([*points.vertex(), *points.limit()])
         .map(Vec3::length)
         .fold(0.0, f64::max)
 }
@@ -159,8 +160,8 @@ fn the_centre_of_a_crease_cap_is_the_midpoint_of_the_first_points_of_its_sharp_s
         let points = random_points(fan, 37);
         let other_limit = FanPoints::new(
             fan,
-            points.vertex(),
-            points.limit() + Vec3::new(5.0, -3.0, 2.0),
+            *points.vertex(),
+            *points.limit() + Vec3::new(5.0, -3.0, 2.0),
             (0..fan.spokes()).map(|m| *points.spoke(m)).collect(),
             (0..k).map(|i| *points.cell(i)).collect(),
         );
@@ -172,7 +173,7 @@ fn the_centre_of_a_crease_cap_is_the_midpoint_of_the_first_points_of_its_sharp_s
         let tolerance = CONSTRAINT_ROUNDING * size_of(&points);
         for (patch, other_patch) in cap.iter().zip(&other) {
             assert!(
-                (patch[0][0] - points.limit()).length() < tolerance,
+                (patch[0][0] - *points.limit()).length() < tolerance,
                 "{fan:?}: the centre is the limit point"
             );
             for (a, b) in patch.iter().flatten().zip(other_patch.iter().flatten()) {
@@ -235,7 +236,7 @@ fn every_patch_has_the_limit_point_at_v() {
         let tolerance = CONSTRAINT_ROUNDING * size_of(&points);
         for (cell, patch) in cap.iter().enumerate() {
             assert!(
-                (patch[0][0] - points.limit()).length() < tolerance,
+                (patch[0][0] - *points.limit()).length() < tolerance,
                 "{fan:?} cell {cell}"
             );
         }
@@ -425,6 +426,80 @@ fn turning_a_smooth_fan_by_a_cell_turns_its_cap() {
                             "k {k} by {by} cell {cell}"
                         );
                     }
+                }
+            }
+        }
+    }
+}
+
+/// The points of the fan with every point its own cage vertex, as stencils, and the positions of those vertices: V,
+/// the limit point, then the two points of every spoke and the four of every cell.
+fn stencils_of(points: &FanPoints<Vec3>) -> (FanPoints<Stencil>, Vec<Vec3>) {
+    let fan = points.fan();
+    let mut positions = vec![*points.vertex(), *points.limit()];
+    let (vertex, limit) = (Stencil::unit(0), Stencil::unit(1));
+    let mut spokes = Vec::new();
+    let mut cells = Vec::new();
+    let add = |positions: &mut Vec<Vec3>, p: Vec3| {
+        positions.push(p);
+        Stencil::unit(positions.len() - 1)
+    };
+    for m in 0..fan.spokes() {
+        spokes.push(SpokePoints {
+            first: add(&mut positions, points.spoke(m).first),
+            second: add(&mut positions, points.spoke(m).second),
+        });
+    }
+    for i in 0..fan.cells() {
+        cells.push(CellPoints {
+            p11: add(&mut positions, points.cell(i).p11),
+            p21: add(&mut positions, points.cell(i).p21),
+            p12: add(&mut positions, points.cell(i).p12),
+            p22: add(&mut positions, points.cell(i).p22),
+        });
+    }
+    (FanPoints::new(fan, vertex, limit, spokes, cells), positions)
+}
+
+#[test]
+fn the_frames_and_the_cap_of_stencils_are_those_of_the_positions() {
+    // A stencil says which cage vertices a point is a weighted sum of; the frames and the cap are weighted sums of the
+    // points of the fan, so the stencils of their points, applied to the positions, are their points.
+    for fan in cap_fans().into_iter().filter(|fan| fan.cells() <= 8) {
+        let points = random_points(fan, 38);
+        let (stencil_points, positions) = stencils_of(&points);
+        let tolerance = CONSTRAINT_ROUNDING * size_of(&points);
+        let frames = Frames::new(&points);
+        let stencil_frames = Frames::new(&stencil_points);
+        for cell in 0..fan.cells() {
+            for j in 0..FRAME_ORDER {
+                for l in 0..FRAME_ORDER {
+                    let stencil = &stencil_frames.cell(cell)[j][l];
+                    assert!(
+                        (stencil.apply(&positions) - frames.cell(cell)[j][l]).length() < tolerance,
+                        "{fan:?}"
+                    );
+                    assert!(
+                        (stencil.weight_sum() - 1.0).abs() < CONSTRAINT_ROUNDING,
+                        "{fan:?} frame point ({j}, {l})"
+                    );
+                }
+            }
+        }
+        let table = CapTable::of(fan);
+        let (cap, stencil_cap) = (table.apply(&frames), table.apply(&stencil_frames));
+        for (patch, stencil_patch) in cap.iter().zip(&stencil_cap) {
+            for j in 0..CAP_ORDER {
+                for l in 0..CAP_ORDER {
+                    let stencil = &stencil_patch[j][l];
+                    assert!(
+                        (stencil.apply(&positions) - patch[j][l]).length() < tolerance,
+                        "{fan:?} ({j}, {l})"
+                    );
+                    assert!(
+                        (stencil.weight_sum() - 1.0).abs() < CONSTRAINT_ROUNDING,
+                        "{fan:?} cap point ({j}, {l})"
+                    );
                 }
             }
         }

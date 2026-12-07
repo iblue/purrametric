@@ -76,8 +76,8 @@ fn the_point_at_v_alone_depends_on_the_limit_point() {
         let points = random_points(fan, 13);
         let moved = FanPoints::new(
             fan,
-            points.vertex(),
-            points.limit() + Vec3::new(1.0, -2.0, 3.0),
+            *points.vertex(),
+            *points.limit() + Vec3::new(1.0, -2.0, 3.0),
             (0..fan.spokes()).map(|m| *points.spoke(m)).collect(),
             (0..fan.cells()).map(|i| *points.cell(i)).collect(),
         );
@@ -90,7 +90,7 @@ fn the_point_at_v_alone_depends_on_the_limit_point() {
                 }
             }
         }
-        assert_eq!(other.limit(), points.limit() + Vec3::new(1.0, -2.0, 3.0));
+        assert_eq!(*other.limit(), *points.limit() + Vec3::new(1.0, -2.0, 3.0));
     }
 }
 
@@ -121,7 +121,7 @@ fn the_boundary_of_a_cell_beside_a_sharp_spoke_is_the_cubic_through_the_points_o
         let points = random_points(fan, 15);
         let frames = Frames::new(&points);
         for spoke in (0..fan.spokes()).filter(|&s| fan.is_sharp(s)) {
-            let (vertex, first, second) = (points.vertex(), points.spoke(spoke).first, points.spoke(spoke).second);
+            let (vertex, first, second) = (*points.vertex(), points.spoke(spoke).first, points.spoke(spoke).second);
             let expected = [
                 (vertex * 2.0 + first) * (1.0 / 3.0),
                 (vertex + first * 2.0) * (1.0 / 3.0),

@@ -49,7 +49,7 @@ impl LocalMesh {
     fn new(points: &FanPoints<Vec3>) -> LocalMesh {
         let k = points.fan().cells();
         let mut positions = BTreeMap::new();
-        positions.insert(Id::Centre, points.vertex());
+        positions.insert(Id::Centre, *points.vertex());
         for m in 0..k {
             positions.insert(Id::First(m), points.spoke(m).first);
             positions.insert(Id::Second(m), points.spoke(m).second);

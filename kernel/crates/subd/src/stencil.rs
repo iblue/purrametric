@@ -1,7 +1,7 @@
 //! The points a refinement computes with: positions, or stencils that say which cage vertices a point is a weighted sum
 //! of, so that the refinement of a mesh of stencils is the refinement of every mesh with the same connectivity.
 
-use pm_numerics::VectorSpace;
+use pm_numerics::{VectorSpace, equal_exact};
 
 /// What the refinement of a mesh needs of its points: a zero and the addition of a weighted point.
 ///
@@ -18,6 +18,36 @@ pub trait RefinePoint: Clone {
     /// - `weight`: the weight of `other` in the sum.
     /// - `other`: the point to add.
     fn add_scaled(&mut self, weight: f64, other: &Self);
+
+    /// The weighted sum of `terms`, added in the order given: the zero with every term of nonzero weight added. A
+    /// weight that is exactly zero is left out, so that a stencil carries no term of a point that is not in the sum.
+    ///
+    /// # Parameters
+    /// - `terms`: the weights and the points they belong to.
+    ///
+    /// # Returns
+    /// Σ weight · point.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::RefinePoint;
+    ///
+    /// // The midpoint of 1 and 3 and the point 2 · 1 − 3 beyond, as the phantom row of a crease is made.
+    /// assert_eq!(f64::combination([(0.5, &1.0), (0.5, &3.0)]), 2.0);
+    /// assert_eq!(f64::combination([(2.0, &1.0), (-1.0, &3.0)]), -1.0);
+    /// ```
+    fn combination<'a>(terms: impl IntoIterator<Item = (f64, &'a Self)>) -> Self
+    where
+        Self: 'a,
+    {
+        let mut sum = Self::zero();
+        for (weight, point) in terms {
+            if !equal_exact(&weight, &0.0, "a structural zero of a matrix of weights") {
+                sum.add_scaled(weight, point);
+            }
+        }
+        sum
+    }
 }
 
 impl<P: VectorSpace> RefinePoint for P {
