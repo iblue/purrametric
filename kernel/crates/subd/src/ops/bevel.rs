@@ -30,6 +30,13 @@ use crate::source::GeometrySource;
 ///
 /// Every chosen edge, which has two faces, is replaced by a strip of `segments` rows of quads. The width is measured in
 /// the face from the chosen edge, perpendicular to it.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. What it builds or moves follows from the faces
+/// and edges it works on and from distances measured in them, so it is the same on every image and no image can enter
+/// the domain.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BevelParameters {
     /// The edges to bevel: at least one, each with two faces.

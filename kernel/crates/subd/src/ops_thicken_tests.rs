@@ -399,3 +399,21 @@ fn a_thickened_sheet_with_sides_converts_into_one_closed_component() {
         assert_eq!(complex.euler_characteristic(), 2, "a slab is a sphere");
     }
 }
+
+#[test]
+fn thicken_on_a_symmetric_cage_is_thicken_on_the_expanded_cage() {
+    use crate::symmetry_tests::{centred_box, expanded, first_face, mirrored, signature};
+
+    for planes in [1usize, 2] {
+        let domain = mirrored(&centred_box([4.0, 4.0, 2.0], [4, 4, 2]), planes);
+        let on_domain = run(&domain, thicken(vec![first_face(&domain)], -0.5, false, true)).cage;
+        let whole = domain.expansion().expect("expandable").cage().clone();
+        let on_whole = run(&whole, thicken(vec![first_face(&whole)], -0.5, false, true)).cage;
+        assert_eq!(
+            signature(&expanded(&on_domain)),
+            signature(&on_whole),
+            "{planes} planes"
+        );
+        assert_eq!(on_whole.vertex_count(), 2 * whole.vertex_count());
+    }
+}

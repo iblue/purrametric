@@ -8,6 +8,7 @@ use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::{CageError, Parameter};
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId, VertexIndex};
+use crate::ops::motion::Motion;
 use crate::ops::region::{self, Grouping, Shell, WallRuns, add_walls, copy_tags};
 use crate::ops::{Outcome, direction, edge_index, face_set, finite};
 use crate::source::GeometrySource;
@@ -26,6 +27,15 @@ pub enum ExtrudeDirection {
 /// The regions of the faces (see [`Grouping`]) move by `distance` along the direction; the vertices on the boundary of a
 /// region are copied, and a quad per boundary edge joins the old vertices and the copies. A region that is a whole
 /// closed component has no boundary: its vertices move and nothing is added.
+///
+/// # Under symmetry
+///
+/// Along a fixed direction it builds and moves
+/// ([`SymmetryClass::BuildsAndMoves`](crate::SymmetryClass::BuildsAndMoves)): the building part adds the walls and the
+/// copies of the boundary with distance 0, the moving part is the displacement of the vertices of the faces left
+/// selected by the direction times the distance; [`ExtrudeFacesParameters::parts`] gives the two, and on a cage with a
+/// symmetric component the first runs on the expanded cage and the second on the domain. Along the normals it is
+/// carried: the displacement follows from the faces, the same on every image.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtrudeFacesParameters {
     /// The faces to extrude: at least one.
@@ -37,6 +47,58 @@ pub struct ExtrudeFacesParameters {
     /// The distance, in millimetres; any finite number: a negative one moves against the direction, and zero leaves the
     /// faces where they are and still adds the walls.
     pub distance: f64,
+}
+
+impl ExtrudeFacesParameters {
+    /// The two parts of an extrusion along a fixed direction: the building part, which adds the walls and the copies of
+    /// the boundary and leaves everything where it is, and the displacement of what was built, as the motion that moves
+    /// the vertices of the faces the building part leaves selected.
+    ///
+    /// Together they are the extrusion: the building part followed by the motion of the vertices of its selection gives
+    /// the cage the extrusion gives, bit for bit. An extrusion along the normals has no parts: its displacement follows
+    /// from the faces themselves, so that it is the same for every image of a symmetric cage.
+    ///
+    /// # Errors
+    /// [`CageError::NotFinite`] for a distance that is not finite, [`CageError::ZeroDirection`] for a fixed direction of
+    /// length zero.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{ExtrudeDirection, ExtrudeFacesParameters, Grouping, Motion};
+    ///
+    /// let along = ExtrudeFacesParameters {
+    ///     faces: Vec::new(),
+    ///     grouping: Grouping::Region,
+    ///     direction: ExtrudeDirection::Fixed(Vec3::new(0.0, 0.0, 2.0)),
+    ///     distance: 3.0,
+    /// };
+    /// let (build, motion) = along.parts().expect("a fixed direction").expect("two parts");
+    /// assert_eq!(build.distance, 0.0);
+    /// assert_eq!(motion, Motion::Translation { offset: Vec3::new(0.0, 0.0, 3.0) });
+    /// // Along the normals there is nothing to split.
+    /// let normal = ExtrudeFacesParameters { direction: ExtrudeDirection::Normal, ..along };
+    /// assert_eq!(normal.parts(), Ok(None));
+    /// ```
+    pub fn parts(&self) -> Result<Option<(ExtrudeFacesParameters, Motion)>, CageError> {
+        let distance = finite(self.distance, Parameter::Distance)?;
+        match self.direction {
+            ExtrudeDirection::Normal => Ok(None),
+            ExtrudeDirection::Fixed(vector) => {
+                let fixed = direction(vector, Parameter::Direction)?;
+                let build = ExtrudeFacesParameters {
+                    distance: 0.0,
+                    ..self.clone()
+                };
+                Ok(Some((
+                    build,
+                    Motion::Translation {
+                        offset: fixed * distance,
+                    },
+                )))
+            }
+        }
+    }
 }
 
 /// The direction boundary edges are extruded along.
@@ -53,6 +115,12 @@ pub enum EdgeDirection {
 ///
 /// Every vertex of the chosen edges is copied, and a quad per edge joins the edge and its copy. The copies of the edges
 /// are the new boundary.
+///
+/// # Under symmetry
+///
+/// Along a fixed direction it builds and moves, as [`ExtrudeFacesParameters`]: the building part adds the walls and the
+/// copies of the edges with distance 0, the moving part moves the copies ([`ExtrudeEdgesParameters::parts`]). Out of
+/// the surface it is carried: the direction follows from the face beside each edge.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtrudeEdgesParameters {
     /// The boundary edges to extrude: at least one.
@@ -61,6 +129,52 @@ pub struct ExtrudeEdgesParameters {
     pub direction: EdgeDirection,
     /// The distance, in millimetres; any finite number.
     pub distance: f64,
+}
+
+impl ExtrudeEdgesParameters {
+    /// The two parts of an extrusion along a fixed direction: the building part, which adds the walls and the copies of
+    /// the edges and leaves everything where it is, and the displacement of what was built, as the motion that moves the
+    /// vertices of the edges the building part leaves selected. See [`ExtrudeFacesParameters::parts`].
+    ///
+    /// An extrusion out of the surface has no parts.
+    ///
+    /// # Errors
+    /// [`CageError::NotFinite`] for a distance that is not finite, [`CageError::ZeroDirection`] for a fixed direction of
+    /// length zero.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{EdgeDirection, ExtrudeEdgesParameters, Motion};
+    ///
+    /// let along = ExtrudeEdgesParameters {
+    ///     edges: Vec::new(),
+    ///     direction: EdgeDirection::Fixed(Vec3::X),
+    ///     distance: -1.5,
+    /// };
+    /// let (build, motion) = along.parts().expect("valid").expect("two parts");
+    /// assert_eq!(build.distance, 0.0);
+    /// assert_eq!(motion, Motion::Translation { offset: Vec3::new(-1.5, 0.0, 0.0) });
+    /// ```
+    pub fn parts(&self) -> Result<Option<(ExtrudeEdgesParameters, Motion)>, CageError> {
+        let distance = finite(self.distance, Parameter::Distance)?;
+        match self.direction {
+            EdgeDirection::Outward => Ok(None),
+            EdgeDirection::Fixed(vector) => {
+                let fixed = direction(vector, Parameter::Direction)?;
+                let build = ExtrudeEdgesParameters {
+                    distance: 0.0,
+                    ..self.clone()
+                };
+                Ok(Some((
+                    build,
+                    Motion::Translation {
+                        offset: fixed * distance,
+                    },
+                )))
+            }
+        }
+    }
 }
 
 /// The mean of unit directions, normalized: where the mean has a length, the direction; where the directions cancel,

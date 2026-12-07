@@ -17,6 +17,11 @@ use crate::source::GeometrySource;
 ///
 /// A number above 0 and up to [`SHARPNESS_MAX`](crate::SHARPNESS_MAX) makes the edges `Semi`; 0 makes them smooth. The
 /// maximum is a semi-sharp edge of that sharpness, not a `Crease`: use Crease for an edge that is sharp for ever.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It changes tags only.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SharpnessParameters {
     /// The edges; repeats count once. At least one.

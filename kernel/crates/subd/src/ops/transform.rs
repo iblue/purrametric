@@ -14,6 +14,13 @@ use crate::source::GeometrySource;
 /// The vertices of the selection (its vertices, the ends of its edges, the corners of its faces) move by the motion.
 /// With a soft selection every other vertex within its reach follows by the motion scaled by its weight
 /// ([`Motion::weighted`]).
+///
+/// # Under symmetry
+///
+/// Moves only ([`SymmetryClass::MovesOnly`](crate::SymmetryClass::MovesOnly)): on a cage with a symmetric component it
+/// runs on the domain alone, whatever image of its elements is named. A vertex on a bounding plane keeps its place on
+/// it, the two copies of a vertex on the half-planes of a radial symmetry move together, and the images follow from the
+/// fold.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransformParameters {
     /// What is selected; at least one element.

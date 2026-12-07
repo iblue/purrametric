@@ -450,3 +450,62 @@ fn pull_in_both_modes_is_deterministic_and_keeps_the_topology() {
         assert_eq!(snapshot(&first.cage).faces, snapshot(&cage).faces);
     }
 }
+
+/// A tool of the surface as a function of the vertices it works on.
+type Tool = fn(Vec<CageVertexId>) -> CageOp;
+
+/// The tools that work with the surface run on the expanded cage of a symmetric component, for every image of what they
+/// name: what they do on the domain, expanded, is what they do on the expanded cage with all the images named.
+#[test]
+fn interpolate_and_pull_on_a_symmetric_cage_are_the_tool_on_the_expanded_cage_for_every_image() {
+    use crate::Element;
+    use crate::symmetry_tests::{centred_box, expanded, mirrored, signature, vertex_where};
+
+    let source = PlaneSource {
+        point: Vec3::new(0.0, 0.0, 3.0),
+        normal: Vec3::Z,
+    };
+    for planes in [1usize, 2] {
+        let domain = mirrored(&centred_box([4.0, 4.0, 2.0], [4, 4, 2]), planes);
+        let vertex = vertex_where(&domain, |p| p.x > 0.9 && p.y > 0.9 && (p.z - 2.0).abs() < 1e-9);
+        let expansion = domain.expansion().expect("expandable");
+        let whole = expansion.cage().clone();
+        let images: Vec<CageVertexId> = expansion
+            .orbit(Element::Vertex(vertex))
+            .into_iter()
+            .map(|element| match element {
+                Element::Vertex(id) => id,
+                other => panic!("a vertex has vertices as images, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(images.len(), 1 << planes, "one image per element of the group");
+        let ops: Vec<(&str, Tool)> = vec![
+            ("interpolate", |vertices| {
+                CageOp::Interpolate(InterpolateParameters { vertices })
+            }),
+            ("pull, cage", |vertices| {
+                CageOp::Pull(PullParameters {
+                    vertices,
+                    mode: PullMode::Cage,
+                    offset: 0.0,
+                })
+            }),
+            ("pull, limit", |vertices| {
+                CageOp::Pull(PullParameters {
+                    vertices,
+                    mode: PullMode::Limit,
+                    offset: 0.25,
+                })
+            }),
+        ];
+        for (name, op) in ops {
+            let on_domain = run(&domain, op(vec![vertex]), &source).cage;
+            let on_whole = run(&whole, op(images.clone()), &source).cage;
+            assert_eq!(
+                signature(&expanded(&on_domain)),
+                signature(&on_whole),
+                "{name} with {planes} planes"
+            );
+        }
+    }
+}

@@ -17,6 +17,12 @@ use crate::source::GeometrySource;
 /// The positions of their vertices are reflected and their faces are reversed, so that the faces face the side they
 /// faced before: a box stays a box with its faces outward. Tags and numbers stay. Mirroring twice at the same plane
 /// gives the cage back, up to the rounding of the two reflections.
+///
+/// # Under symmetry
+///
+/// Refused ([`SymmetryClass::Refused`](crate::SymmetryClass::Refused)) on a component that has a symmetry: it moves the
+/// whole component in place, so the domain would leave its fundamental domain; it fails with
+/// [`CageError::SymmetricComponent`](crate::CageError::SymmetricComponent). Clear the symmetry first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MirrorParameters {
     /// A face of each component to mirror; two faces of one component count once. At least one.

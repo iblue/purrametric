@@ -20,6 +20,10 @@ pub enum Invariant {
     Position,
     /// Every semi-sharp tag has a sharpness in (0, [`SHARPNESS_MAX`](crate::SHARPNESS_MAX)].
     Tags,
+    /// The symmetry of a component, if any, holds: its anchor face exists, the domain lies inside its fundamental
+    /// domain, the vertices on a bounding plane or on the axis lie exactly on it, a vertex on the second half-plane of
+    /// a radial symmetry is the exact turn of its partner on the first, and the expanded cage is a valid cage.
+    Symmetry,
 }
 
 /// Which parameter of an operation an error is about.
@@ -92,6 +96,15 @@ pub enum Parameter {
     Rings,
     /// The distance a vertex is moved off its target by Pull, or the thickness of Thicken, in millimetres.
     Offset,
+    // The parameters of Slice and of the symmetry tools.
+    /// A plane: the plane of a Slice, a mirror plane, a plane an operation is carried to.
+    Plane,
+    /// The list of mirror planes of a Mirror Symmetry: one to three.
+    Planes,
+    /// The axis of a Radial Symmetry.
+    Axis,
+    /// The number of sectors of a Radial Symmetry.
+    Count,
 }
 
 /// Why a cage violates an invariant or an operation on a cage fails. Every variant carries the handles of the elements
@@ -284,6 +297,43 @@ pub enum CageError {
     PullDiverged(CageVertexId),
     /// The targets have no answer for the vertex: there is nothing to pull it to.
     NoTarget(CageVertexId),
+    // The violations of the symmetry invariant and the failures of the symmetry tools.
+    /// [`Invariant::Symmetry`]: no face has this number, so the symmetry has no component.
+    SymmetryAnchorMissing(u32),
+    /// [`Invariant::Symmetry`]: the face lies in a component that has another symmetry already.
+    SymmetryOverlap(CageFaceId),
+    /// [`Invariant::Symmetry`]: the vertex of a symmetric component lies outside its fundamental domain.
+    SymmetryVertexOutside(CageVertexId),
+    /// [`Invariant::Symmetry`]: the vertex lies within the linear resolution of a bounding plane or of the axis but
+    /// not exactly on it.
+    SymmetryVertexOffPlane(CageVertexId),
+    /// [`Invariant::Symmetry`]: every corner of the face lies on one bounding plane, so the face would coincide with
+    /// its own image.
+    SymmetryFaceInPlane(CageFaceId),
+    /// [`Invariant::Symmetry`], and the failure of Radial Symmetry: the vertex on a half-plane of a radial symmetry has
+    /// no partner on the other half-plane, or is not the exact turn of its partner.
+    SymmetryBroken(CageVertexId),
+    /// [`Invariant::Symmetry`]: the expanded cage would not be a valid cage at this element of the domain: an edge
+    /// on a bounding plane with two faces of the domain, faces that run against their images, a valence above the
+    /// limit.
+    SymmetryNotExpandable(Element),
+    /// The planes of a Mirror Symmetry are not mutually perpendicular.
+    PlanesNotPerpendicular,
+    /// The operation joined components that have different symmetries; the face lies in the joined component.
+    SymmetryConflict(CageFaceId),
+    /// Nothing of the component is left in its fundamental domain: the component lies wholly beyond a bounding plane.
+    NothingKept(CageFaceId),
+    /// The component of the face has no symmetry.
+    NoSymmetry(CageFaceId),
+    /// The element names an image that its component does not have: an image other than the first of an element that
+    /// is not in a symmetric component, or one beyond the size of the group.
+    NoSuchImage(Element),
+    /// A parameter of the operation cannot be carried into the frame of the source of the element it names: the
+    /// group element turns the world axes of a coordinate into no axis, or reverses the sense of a grid.
+    NotMappable(Parameter),
+    /// The operation moves a whole component in place (Mirror) and the face lies in a component with a symmetry: the
+    /// domain would leave its fundamental domain. Clear the symmetry first.
+    SymmetricComponent(CageFaceId),
 }
 
 impl CageError {
@@ -313,6 +363,13 @@ impl CageError {
             CageError::ValenceTooHigh(_) => Some(Invariant::Valence),
             CageError::PositionNotFinite(_) | CageError::PositionOutsideModel(_) => Some(Invariant::Position),
             CageError::SharpnessOutOfRange(_) => Some(Invariant::Tags),
+            CageError::SymmetryAnchorMissing(_)
+            | CageError::SymmetryOverlap(_)
+            | CageError::SymmetryVertexOutside(_)
+            | CageError::SymmetryVertexOffPlane(_)
+            | CageError::SymmetryFaceInPlane(_)
+            | CageError::SymmetryBroken(_)
+            | CageError::SymmetryNotExpandable(_) => Some(Invariant::Symmetry),
             CageError::Frozen(_)
             | CageError::SizeNotPositive(_)
             | CageError::CountOutOfRange(_)
@@ -356,7 +413,14 @@ impl CageError {
             | CageError::GridCount(_)
             | CageError::NoSurface(_)
             | CageError::PullDiverged(_)
-            | CageError::NoTarget(_) => None,
+            | CageError::NoTarget(_)
+            | CageError::PlanesNotPerpendicular
+            | CageError::SymmetryConflict(_)
+            | CageError::NothingKept(_)
+            | CageError::NoSymmetry(_)
+            | CageError::NoSuchImage(_)
+            | CageError::NotMappable(_)
+            | CageError::SymmetricComponent(_) => None,
         }
     }
 }

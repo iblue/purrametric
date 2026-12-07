@@ -14,6 +14,11 @@ use crate::source::GeometrySource;
 /// Crease makes the edges `Crease` and the vertices corners. Uncrease makes the edges `Smooth` (whatever sharpness they
 /// had, semi-sharp included) and removes the corner tag of the vertices. An element that has the tag already stays as
 /// it is.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It changes tags only.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct CreaseParameters {
     /// The edges to tag; repeats count once.

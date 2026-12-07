@@ -14,6 +14,11 @@ use crate::source::GeometrySource;
 ///
 /// Every face of such a component runs round the other way, its corners in reverse order; positions, tags and numbers
 /// stay. Flipping twice gives the cage back.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It moves nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlipParameters {
     /// A face of each component to flip; two faces of one component count once. At least one.

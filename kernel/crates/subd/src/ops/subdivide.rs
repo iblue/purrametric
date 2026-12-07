@@ -35,6 +35,13 @@ pub enum SubdivideKind {
 ///
 /// Every chosen face of n sides is replaced by n quads that meet at a new vertex, the face point, with a new vertex on
 /// each side, the edge point.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. What it builds or moves follows from the faces
+/// and edges it works on and from distances measured in them, so it is the same on every image and no image can enter
+/// the domain.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubdivideParameters {
     /// The faces to subdivide: at least one.

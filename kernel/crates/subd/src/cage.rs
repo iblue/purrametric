@@ -13,6 +13,7 @@ use crate::error::CageError;
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId};
 use crate::layout::LayoutSlot;
 use crate::sharpness::Sharpness;
+use crate::symmetry::Symmetry;
 use crate::topology::CageTopology;
 
 /// Corners of a face that live inside the face without allocation: faces of quads are the normal case.
@@ -198,7 +199,8 @@ pub(crate) struct CageNumbers {
 /// [`FACE_SIDES_MAX`](crate::FACE_SIDES_MAX) distinct vertices, every edge two distinct vertices and at most one edge
 /// joins two vertices; every edge has one or two faces and the faces around a vertex form one fan; the two faces of an
 /// edge run through it in opposite directions; every vertex has at most [`VALENCE_MAX`](crate::VALENCE_MAX) edges;
-/// every position is finite and inside the model space. A cage is built by a [`CageBuilder`](crate::CageBuilder),
+/// every position is finite and inside the model space; the symmetry of a component, if any, holds ([`Symmetry`]). A
+/// cage is built by a [`CageBuilder`](crate::CageBuilder),
 /// which keeps the arenas and the numbers consistent, and an operation returns a cage only after [`Cage::check`]; a
 /// cage read from a file is checked when it is read.
 ///
@@ -215,6 +217,8 @@ pub struct Cage {
     pub(crate) edges: Arena<CageEdgeId, CageEdge>,
     pub(crate) faces: Arena<CageFaceId, CageFace>,
     pub(crate) numbers: CageNumbers,
+    /// The symmetric components, by the number of their anchor face, in ascending order of it.
+    pub(crate) symmetries: Vec<Symmetry>,
     topology: Cache<Arc<CageTopology>>,
     pub(crate) layout_slot: LayoutSlot,
 }
@@ -238,6 +242,7 @@ impl Cage {
                 faces: PersistentMap::new(),
                 counters: NameCounters::new(),
             },
+            symmetries: Vec::new(),
             topology: Cache::new(),
             layout_slot: LayoutSlot::default(),
         }

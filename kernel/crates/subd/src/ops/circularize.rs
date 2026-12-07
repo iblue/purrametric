@@ -25,6 +25,13 @@ const LOOP_MIN: usize = 3;
 /// placed in the order of the list at the angles 0, 2π / n, 4π / n, … from the direction from the centre to the first
 /// vertex: the first vertex keeps its angle, the others take theirs. Placing a regular polygon again leaves it where it
 /// is.
+///
+/// # Under symmetry
+///
+/// Moves only ([`SymmetryClass::MovesOnly`](crate::SymmetryClass::MovesOnly)): on a cage with a symmetric component it
+/// runs on the domain alone, whatever image of its elements is named. A vertex on a bounding plane keeps its place on
+/// it, the two copies of a vertex on the half-planes of a radial symmetry move together, and the images follow from the
+/// fold.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircularizeParameters {
     /// The vertices of the loop in the order of the loop, each once: at least three. The vertices need not be joined by

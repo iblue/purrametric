@@ -25,6 +25,13 @@ pub const SMOOTH_STEPS_MAX: u32 = 100;
 /// the boundary (its two sharp edges) uses its two neighbours along them, so that it slides along the crease and does
 /// not leave it. A corner (a tagged corner, three or more sharp edges, or the turn of a crease around one face) stays.
 /// A dart, where a crease ends, is smoothed with all its neighbours.
+///
+/// # Under symmetry
+///
+/// Moves only ([`SymmetryClass::MovesOnly`](crate::SymmetryClass::MovesOnly)): on a cage with a symmetric component it
+/// runs on the domain alone, whatever image of its elements is named. A vertex on a bounding plane keeps its place on
+/// it, the two copies of a vertex on the half-planes of a radial symmetry move together, and the images follow from the
+/// fold.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SmoothParameters {
     /// The vertices to smooth; repeats count once. At least one.

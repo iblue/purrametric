@@ -21,6 +21,13 @@ pub enum Coordinate {
 
 /// The parameters of the tool Set Position: chosen coordinates of the selected vertices, in the axes of the world, are
 /// set to a value or to their mean. The coordinates that are not chosen stay.
+///
+/// # Under symmetry
+///
+/// Moves only ([`SymmetryClass::MovesOnly`](crate::SymmetryClass::MovesOnly)): on a cage with a symmetric component it
+/// runs on the domain alone, whatever image of its elements is named. A vertex on a bounding plane keeps its place on
+/// it, the two copies of a vertex on the half-planes of a radial symmetry move together, and the images follow from the
+/// fold.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SetPositionParameters {
     /// The vertices; repeats count once. At least one.

@@ -20,6 +20,11 @@ use crate::source::GeometrySource;
 /// through several dissolved elements form one face: the face that has the boundary of all of them, in the direction of
 /// the faces, and keeps the number of the joined face with the smallest number. The vertices that are left with two
 /// edges inside the surface go too ([`CageBuilder::remove_two_valent_vertices`]).
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It moves nothing.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DissolveParameters {
     /// The edges to dissolve, each an inner edge.

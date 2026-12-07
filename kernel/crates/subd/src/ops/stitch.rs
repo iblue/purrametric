@@ -33,6 +33,12 @@ pub enum StitchPosition {
 ///
 /// A chain that closes up is listed once around, without repeating its first vertex: the edge that closes it is welded
 /// to the closing edge of the other chain by the weld of the pairs.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. The position of a vertex it makes is that of a
+/// vertex it names or a point between named vertices, so nothing is displaced.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StitchParameters {
     /// The first chain: at least one vertex, each joined to the next by a boundary edge.

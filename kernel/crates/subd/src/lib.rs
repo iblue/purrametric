@@ -39,6 +39,19 @@
 //! [`CageOp::Quadball`] and [`CageOp::Torus`]. They work with the limit points of the vertices: [`Layout::limit_stencil`]
 //! is the point where the surface passes through a vertex as a weighted sum of the vertices of the cage, and
 //! [`Layout::solve_limit_points`] places vertices so that their limit points lie at targets.
+//! # Symmetry
+//!
+//! A component can be stored as its fundamental domain and its group ([`Symmetry`], [`SymmetryKind`], [`Group`]): at
+//! up to three mutually perpendicular mirror planes (Mirror Symmetry) or about an axis (Radial Symmetry). The tools
+//! [`CageOp::MirrorSymmetry`], [`CageOp::RadialSymmetry`] and [`CageOp::ClearSymmetry`] set it up and remove it;
+//! [`Cage::expansion`] gives the whole cage with the source and the image of every element ([`Expansion`]); an operation
+//! that names elements of a symmetric component runs on the expansion and its result is folded back into the domain
+//! ([`Cage::apply_images`] says which image of each element the caller means). [`CageOp::Slice`] cuts a cage at a plane.
+//!
+//! # Exchange
+//!
+//! [`ObjMesh::parse`] and [`Cage::from_obj`] read the faces of an OBJ text (Import Mesh, also as [`CageOp::ImportMesh`]),
+//! [`Cage::to_obj`] writes a cage (Export Mesh).
 //!
 //! # Walking the cage and selecting
 //!
@@ -81,6 +94,7 @@ mod layout;
 mod limit;
 mod limit_solve;
 mod local;
+mod obj;
 mod objective;
 mod ops;
 mod query;
@@ -92,6 +106,7 @@ mod stencil;
 mod store;
 mod subd_error;
 mod surface;
+mod symmetry;
 mod topology;
 
 // Walking the cage, the selection queries, and the measures of faces the tools that edit the topology use.
@@ -130,6 +145,8 @@ mod limit_tests;
 #[cfg(test)]
 mod limit_weights_tests;
 #[cfg(test)]
+mod obj_tests;
+#[cfg(test)]
 mod objective_survey;
 #[cfg(test)]
 mod objective_tests;
@@ -156,11 +173,21 @@ mod rules_tests;
 #[cfg(test)]
 mod shape_tests;
 #[cfg(test)]
+mod slice_tests;
+#[cfg(test)]
 mod surface_support;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(test)]
 mod survey_tests;
+#[cfg(test)]
+mod symmetry_checks_tests;
+#[cfg(test)]
+mod symmetry_ops_tests;
+#[cfg(test)]
+mod symmetry_rules_tests;
+#[cfg(test)]
+mod symmetry_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -245,3 +272,11 @@ pub use ops::quadball::QuadballParameters;
 pub use ops::round::{Caps, FACES_AROUND_MIN, POLE_FACES_MAX, TIP_FACES_MAX};
 pub use ops::sphere::SphereParameters;
 pub use ops::torus::TorusParameters;
+
+// Slice, the symmetry of a component and the exchange of cages as OBJ.
+pub use obj::{ObjError, ObjMesh, ObjOptions};
+pub use ops::slice::{SliceKeep, SliceParameters};
+pub use symmetry::{
+    ClearSymmetryParameters, Expansion, Group, MIRROR_PLANES_MAX, MirrorSymmetryParameters, PLANE_ROUNDING_UNITS,
+    RADIAL_COUNT_MAX, RADIAL_COUNT_MIN, RadialSymmetryParameters, Site, Symmetry, SymmetryClass, SymmetryKind,
+};
