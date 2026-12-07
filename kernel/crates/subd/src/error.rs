@@ -105,6 +105,29 @@ pub enum Parameter {
     Axis,
     /// The number of sectors of a Radial Symmetry.
     Count,
+    // The parameters of the tools that take Curves and Surfaces of other features.
+    /// The chains of curves an Extrude Curves, a Revolve or a Sweep takes as profiles.
+    Profiles,
+    /// The path of a Sweep or a Pipe.
+    Path,
+    /// The second rail of a Sweep.
+    Rail,
+    /// The sections of a Loft.
+    Sections,
+    /// The target chain of curves of a Match.
+    Target,
+    /// The boundary chain of vertices a Match places.
+    Chain,
+    /// The sides of a Face a From Faces takes.
+    Sides,
+    /// The angle a Revolve turns by, in radians.
+    Angle,
+    /// The marked point of a profile swept along two rails.
+    Mark,
+    /// The distance an extrusion runs, in millimetres.
+    Extent,
+    /// The number of faces between the sections of a Loft.
+    FacesBetween,
 }
 
 /// Why a cage violates an invariant or an operation on a cage fails. Every variant carries the handles of the elements
@@ -337,6 +360,39 @@ pub enum CageError {
     /// The operation moves a whole component in place (Mirror) and the face lies in a component with a symmetry: the
     /// domain would leave its fundamental domain. Clear the symmetry first.
     SymmetricComponent(CageFaceId),
+    // The failures of the tools that take Curves and Surfaces of other features.
+    /// The length of the curves of the parameter did not converge, so it cannot be divided into equal parts.
+    CurveNotMeasurable(Parameter),
+    /// A face of the chain of curves of the parameter would be no longer than the linear resolution: the chain is too
+    /// short for its count of faces.
+    CurveTooShort(Parameter),
+    /// The section of a Loft (its position in the list) is open where the first is closed or closed where it is open, or
+    /// has another number of pieces between its kinks.
+    SectionMismatch(usize),
+    /// The points where a Loft passes through the sections coincide in some column, so no curve runs through them: the
+    /// position of the first section of the pair.
+    SectionsTouch(usize),
+    /// A profile of a Revolve crosses the axis, or touches it other than at an end.
+    CrossesAxis,
+    /// The path of the parameter has no frame that carries a profile along it: a curve that is no curve of the sweeps of
+    /// the kernel (a rational NURBS curve, a curve on a surface that is no helix).
+    PathUnsupported(Parameter),
+    /// The marked point of a profile lies on the path, or the rail passes through the path: the profile cannot be scaled
+    /// and turned to keep the point on the rail.
+    RailDegenerate,
+    /// The closed result encloses no volume beyond the linear resolution of its area, so it has no outside.
+    ZeroVolume,
+    /// A Face of From Faces (its position in the list) does not have four sides: its loop of curves has another number of
+    /// corners, or does not close.
+    NotFourSided(usize),
+    /// The vertex has more than one edge into the surface besides the chain, so it has no row of quads beside the
+    /// boundary: a Match with continuity cannot place the row inward of it.
+    NotARow(CageVertexId),
+    /// The target of a Match has no extent between the points nearest to the two ends of the chain: they coincide on an
+    /// open target.
+    TargetEmpty,
+    /// The surface beside the target gives no tangent plane at a point of the fitted chain.
+    NoTangentPlane(CageVertexId),
 }
 
 impl CageError {
@@ -424,7 +480,19 @@ impl CageError {
             | CageError::NoSymmetry(_)
             | CageError::NoSuchImage(_)
             | CageError::NotMappable(_)
-            | CageError::SymmetricComponent(_) => None,
+            | CageError::SymmetricComponent(_)
+            | CageError::CurveNotMeasurable(_)
+            | CageError::CurveTooShort(_)
+            | CageError::SectionMismatch(_)
+            | CageError::SectionsTouch(_)
+            | CageError::CrossesAxis
+            | CageError::PathUnsupported(_)
+            | CageError::RailDegenerate
+            | CageError::ZeroVolume
+            | CageError::NotFourSided(_)
+            | CageError::NotARow(_)
+            | CageError::TargetEmpty
+            | CageError::NoTangentPlane(_) => None,
         }
     }
 }

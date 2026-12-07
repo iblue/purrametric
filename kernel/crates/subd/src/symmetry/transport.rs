@@ -1016,6 +1016,8 @@ impl CageError {
             CageError::Unreachable(v) => CageError::Unreachable(vertex(v)),
             CageError::PullDiverged(v) => CageError::PullDiverged(vertex(v)),
             CageError::NoTarget(v) => CageError::NoTarget(vertex(v)),
+            CageError::NotARow(v) => CageError::NotARow(vertex(v)),
+            CageError::NoTangentPlane(v) => CageError::NoTangentPlane(vertex(v)),
             error @ (CageError::SymmetryAnchorMissing(_)
             | CageError::SizeNotPositive(_)
             | CageError::CountOutOfRange(_)
@@ -1030,7 +1032,17 @@ impl CageError {
             | CageError::NoBoundary
             | CageError::BridgeCounts { .. }
             | CageError::PlanesNotPerpendicular
-            | CageError::NotMappable(_)) => error,
+            | CageError::NotMappable(_)
+            | CageError::CurveNotMeasurable(_)
+            | CageError::CurveTooShort(_)
+            | CageError::SectionMismatch(_)
+            | CageError::SectionsTouch(_)
+            | CageError::CrossesAxis
+            | CageError::PathUnsupported(_)
+            | CageError::RailDegenerate
+            | CageError::ZeroVolume
+            | CageError::NotFourSided(_)
+            | CageError::TargetEmpty) => error,
         }
     }
 }

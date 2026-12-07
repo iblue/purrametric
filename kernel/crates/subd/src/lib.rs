@@ -284,3 +284,12 @@ pub use symmetry::{
     ClearSymmetryParameters, Expansion, Group, MIRROR_PLANES_MAX, MirrorSymmetryParameters, PLANE_ROUNDING_UNITS,
     RADIAL_COUNT_MAX, RADIAL_COUNT_MIN, RadialSymmetryParameters, Site, Symmetry, SymmetryClass, SymmetryKind,
 };
+
+// The tools that take Curves and Surfaces of other features: the chain fitted to a Curve, and the tools built on it.
+#[cfg(test)]
+mod curve_test_support;
+mod fit;
+#[cfg(test)]
+mod fit_tests;
+
+pub use fit::{FittedChain, Fitter, Sample, Strand, apportion, fit_chain};
