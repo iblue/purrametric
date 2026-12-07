@@ -24,6 +24,7 @@ use pm_trace::Module;
 use crate::feature::Feature;
 use crate::reference::ReferenceError;
 use crate::state::State;
+use crate::subd::SubdFailure;
 
 /// A feature failed: which one and why.
 #[derive(Clone, Debug)]
@@ -52,6 +53,8 @@ pub enum FeatureError {
     Check(CheckFailure),
     /// A bug of the kernel, caught at the boundary of the feature.
     Internal(BugReport),
+    /// The cage of a Subd feature does not convert into bodies.
+    Subd(SubdFailure),
     /// Pattern, mirror: a seed feature failed in its copy, the instance with this index of a pattern (none for the
     /// image of a mirror), with the error of the seed feature there.
     Instance {
@@ -647,6 +650,8 @@ pub enum OperationKind {
     Transform,
     /// The curves of a Surface Sketch imprinted into its Faces.
     Imprint,
+    /// The bodies of the surface of a cage.
+    SubdBodies,
 }
 
 /// The error of an operation, as the operation reports it.
