@@ -1,0 +1,46 @@
+{
+  "test": "subd/torus-with-shifts-in-both-directions",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": true,
+      "shells": 1,
+      "faces": 1,
+      "edges": 1,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 922.6973849861567,
+      "area": 724.7581088848929,
+      "centroid": [
+        -9.497611030973019e-16,
+        3.667037081952126e-16,
+        -5.964686547400611e-17
+      ],
+      "min": [
+        -9.626624341435125,
+        -9.634399547876221,
+        -2.7176307424304866
+      ],
+      "max": [
+        9.629766191941474,
+        9.634399547876221,
+        2.7176307424304866
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 2021,
+        "SurfaceEvaluations": 2018
+      }
+    }
+  ]
+}

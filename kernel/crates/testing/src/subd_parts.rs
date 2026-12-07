@@ -20,7 +20,10 @@
 //! | `corner-on-a-box-vertex` | a box of 3 × 3 × 3 faces with a corner tag on one of its vertices of three faces |
 //! | `corner-inside-a-grid` | a grid of 4 × 4 faces with a corner tag on the vertex in the middle |
 //! | `two-components` | a box and a rectangle apart |
-//! | `twisted-torus`, `pillow`, `crossed-vertices` | cages the conversion refuses: a torus whose last ring is turned, two quads on the same vertices, a flat grid with a vertex pulled across its neighbours |
+//! | `twisted-torus` | a torus whose rings of 8 faces close, and after 6 of them the walk is one face aside: cut along a line into one tube |
+//! | `torus-with-shifts-in-both-directions` | a torus of 63 faces whose closing loops both run as helices |
+//! | `helical-ribbon` | a strip of 10 × 10 faces whose seam joins a row to the row two above it: open, no closure |
+//! | `pillow`, `crossed-vertices` | cages the conversion refuses: two quads on the same vertices, a flat grid with a vertex pulled across its neighbours |
 
 use std::sync::Arc;
 
@@ -74,7 +77,7 @@ const BUMP_WAVES: [f64; 2] = [0.9, 0.7];
 const SEMI_SHARPNESS: f32 = 2.0;
 
 /// The names of the cages of the part tests that build, in the order of the module comment.
-pub const SUBD_CASES: [&str; 18] = [
+pub const SUBD_CASES: [&str; 21] = [
     "box-1x1x1",
     "box-3x3x3",
     "box-3x3x3-per-cage-face",
@@ -92,15 +95,14 @@ pub const SUBD_CASES: [&str; 18] = [
     "corner-on-a-boundary-vertex",
     "corner-on-a-box-vertex",
     "corner-inside-a-grid",
+    "twisted-torus",
+    "torus-with-shifts-in-both-directions",
+    "helical-ribbon",
     "two-components",
 ];
 
 /// The names of the cages the conversion refuses, with the code of the error the feature fails with.
-pub const SUBD_REFUSED: [(&str, &str); 3] = [
-    ("twisted-torus", "Subd.TwistedBand"),
-    ("pillow", "Subd.FanUnsupported"),
-    ("crossed-vertices", "Subd.Fold"),
-];
+pub const SUBD_REFUSED: [(&str, &str); 2] = [("pillow", "Subd.FanUnsupported"), ("crossed-vertices", "Subd.Fold")];
 
 /// The cage of the part test `name` and the option of its feature; none for a name that is no case.
 ///
@@ -121,7 +123,7 @@ pub fn subd_case(name: &str) -> Option<(Cage, SubdFaces)> {
         "box-3x3x3-per-cage-face" => Some((box_cage([3, 3, 3]), SubdFaces::PerCageFace)),
         "plane-4x4" => merged(plane_cage([4, 4])),
         "tube" => merged(tube_cage(AROUND, TUBE_ALONG)),
-        "torus" => merged(torus_cage(AROUND, TORUS_ALONG, 0)),
+        "torus" => merged(torus_cage(AROUND, TORUS_ALONG)),
         "sphere-with-poles-of-8-triangles" => merged(sphere_cage(AROUND, SPHERE_RINGS)),
         "prism-with-triangles" => merged(prism_cage()),
         "dome-with-a-pentagon" => merged(dome_cage()),
@@ -161,8 +163,13 @@ pub fn subd_case(name: &str) -> Option<(Cage, SubdFaces)> {
             builder.set_corner(grid_vertex(&cage, 4, 2, 2), true);
             merged(builder.finish().cage)
         }
+        "twisted-torus" => merged(lattice_torus_cage(SHIFT_IN_ONE_DIRECTION.0, SHIFT_IN_ONE_DIRECTION.1)),
+        "torus-with-shifts-in-both-directions" => merged(lattice_torus_cage(
+            SHIFTS_IN_BOTH_DIRECTIONS.0,
+            SHIFTS_IN_BOTH_DIRECTIONS.1,
+        )),
+        "helical-ribbon" => merged(ribbon_cage()),
         "two-components" => merged(two_components_cage()),
-        "twisted-torus" => merged(torus_cage(AROUND, TORUS_ALONG, 1)),
         "pillow" => merged(pillow_cage()),
         "crossed-vertices" => merged(crossed_cage()),
         _ => None,
@@ -330,9 +337,8 @@ fn tube_cage(around: usize, along: usize) -> Cage {
     builder.finish().cage
 }
 
-/// A torus of `around` × `along` quads, its faces facing outward. With a `shift` the last ring of the tube continues in
-/// the first ring turned by that many vertices about the axis: a cage whose bands close with a shift.
-fn torus_cage(around: usize, along: usize, shift: usize) -> Cage {
+/// A torus of `around` × `along` quads, its faces facing outward.
+fn torus_cage(around: usize, along: usize) -> Cage {
     let mut builder = CageBuilder::new(&Cage::new());
     let mut ids = Vec::new();
     for j in 0..along {
@@ -344,12 +350,91 @@ fn torus_cage(around: usize, along: usize, shift: usize) -> Cage {
     }
     for j in 0..along {
         for i in 0..around {
-            let at = |a: usize, b: usize| {
-                let (ring, turn) = if b == along { (0, shift) } else { (b, 0) };
-                ids[ring * around + (a + turn) % around]
-            };
+            let at = |a: usize, b: usize| ids[(b % along) * around + a % around];
             builder.add_face(&[at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
         }
+    }
+    builder.finish().cage
+}
+
+/// The closing loops of the torus with a shift in one direction: the ring of 8 faces around closes, and after 6 rings
+/// along the tube the walk is one face along the ring from where it started.
+const SHIFT_IN_ONE_DIRECTION: ((i64, i64), (i64, i64)) = ((8, 0), (1, 6));
+
+/// The closing loops of the torus with a shift in both directions: no line of the grid closes after the 8 faces its loops
+/// have, each loop comes back one face aside.
+const SHIFTS_IN_BOTH_DIRECTIONS: ((i64, i64), (i64, i64)) = ((8, 1), (1, 8));
+
+/// A torus of quads whose vertices are the places (i, j) of the grid divided by the lattice of the closing loops
+/// `first` = (a, b) and `second` = (c, d), with n = a d − b c > 0 faces: walking `first` or `second` faces along the grid
+/// comes back to the start. The vertex (i, j) lies at the angle 2π (i d − j c) / n about the axis and 2π (j a − i b) / n
+/// about the tube. Where a loop has both components the grid closes with a shift. Its faces face outward.
+fn lattice_torus_cage(first: (i64, i64), second: (i64, i64)) -> Cage {
+    let ((a, b), (c, d)) = (first, second);
+    let n = a * d - b * c;
+    let places = |i: i64, j: i64| ((i * d - j * c).rem_euclid(n), (j * a - i * b).rem_euclid(n));
+    let mut builder = CageBuilder::new(&Cage::new());
+    let mut vertices = std::collections::BTreeMap::new();
+    let mut at = |i: i64, j: i64| {
+        let key = places(i, j);
+        *vertices.entry(key).or_insert_with(|| {
+            let (turn, tube) = (key.0 as f64 / n as f64, std::f64::consts::TAU * key.1 as f64 / n as f64);
+            builder.add_vertex(on_circle(
+                TORUS_MAJOR + TORUS_MINOR * cos(tube),
+                turn,
+                TORUS_MINOR * sin(tube),
+            ))
+        })
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut faces = Vec::new();
+    'cells: for i in 0..n {
+        for j in 0..n {
+            if seen.insert(places(i, j)) {
+                faces.push([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+            if seen.len() == n as usize {
+                break 'cells;
+            }
+        }
+    }
+    for face in faces {
+        builder.add_face(&face);
+    }
+    builder.finish().cage
+}
+
+/// The faces around a helical ribbon and along it.
+const RIBBON_FACES: [usize; 2] = [10, 10];
+
+/// The rows by which the seam of a helical ribbon steps up.
+const RIBBON_SHIFT: usize = 2;
+
+/// The height of a row of a helical ribbon, in mm.
+const RIBBON_PITCH: f64 = 1.2;
+
+/// A strip of `RIBBON_FACES` quads about the z axis whose seam joins the vertex (around, j) to the vertex (0, j + shift):
+/// the rings of the grid run as a helix and the boundary of the cage steps up around the ribbon. Its faces face outward.
+fn ribbon_cage() -> Cage {
+    let [around, rows] = RIBBON_FACES;
+    let mut builder = CageBuilder::new(&Cage::new());
+    let mut made = std::collections::BTreeMap::new();
+    let mut at = |i: usize, j: usize| {
+        let (i, j) = if i == around { (0, j + RIBBON_SHIFT) } else { (i, j) };
+        *made.entry((i, j)).or_insert_with(|| {
+            let turn = i as f64 / around as f64;
+            let height = RIBBON_PITCH * (j as f64 - turn * RIBBON_SHIFT as f64);
+            builder.add_vertex(on_circle(RADIUS, turn, height))
+        })
+    };
+    let mut faces = Vec::new();
+    for j in 0..rows {
+        for i in 0..around {
+            faces.push([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    for face in faces {
+        builder.add_face(&face);
     }
     builder.finish().cage
 }

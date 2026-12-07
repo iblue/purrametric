@@ -36,7 +36,6 @@ describe('the Subd feature', () => {
       'error.Subd.Degenerate',
       'error.Subd.ZeroVolume',
       'error.Subd.FanUnsupported',
-      'error.Subd.TwistedBand',
     ];
     const known = keys.filter(isMessageKey);
     expect(known).toEqual(keys);

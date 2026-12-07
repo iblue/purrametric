@@ -1457,8 +1457,6 @@ export const en = {
   'error.Subd.Degenerate': 'The vertices of {objects} coincide, so the face has no extent.',
   'error.Subd.ZeroVolume': 'The closed cage around {o0} encloses no volume.',
   'error.Subd.FanUnsupported': 'No surface covers the faces around {o0}: a vertex inside the cage needs three edges.',
-  'error.Subd.TwistedBand':
-    'The faces {objects} close on themselves with a shift, which no surface of the cage can follow.',
   'error.Check.EdgeTooShort': 'The edge {o1} is shorter than the minimum size ({n0} mm).',
   'error.Check.LoopsCoincide': 'The face {o1} has no width: two of its boundaries lie on each other along {o2}.',
   'error.Check.FaceTooNarrow': 'The face {o0} is narrower than the minimum size ({n0} mm).',

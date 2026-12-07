@@ -56,12 +56,6 @@ pub enum SubdFailure {
         /// The vertex of the cage.
         vertex: Name,
     },
-    /// A group of cells closes on itself with a shift, so that it is no tensor-product surface of periodic
-    /// directions. The faces of the cage the group lies over, in ascending order of their handles.
-    TwistedBand {
-        /// The faces of the cage.
-        faces: Vec<Name>,
-    },
 }
 
 /// A control cage converted into bodies.
@@ -292,7 +286,6 @@ impl SubdFeature {
             SubdError::FanUnsupported { vertex } => SubdFailure::FanUnsupported {
                 vertex: cage.name_of(feature, Element::Vertex(vertex)),
             },
-            SubdError::TwistedBand { faces: ids } => SubdFailure::TwistedBand { faces: faces(ids) },
             SubdError::Empty => Bug::raise(
                 BugKind::ImpossibleFailure,
                 Module::Features,

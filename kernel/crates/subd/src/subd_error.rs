@@ -34,10 +34,4 @@ pub enum SubdError {
         /// The vertex.
         vertex: CageVertexId,
     },
-    /// A group of cells closes on itself with a shift (a torus whose rows continue in other rows after a turn), so
-    /// that it is no tensor-product surface of periodic directions. The faces of the cage the group lies over.
-    TwistedBand {
-        /// The faces of the cage the group lies over, ascending.
-        faces: Vec<CageFaceId>,
-    },
 }

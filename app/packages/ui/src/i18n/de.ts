@@ -1524,8 +1524,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Subd.ZeroVolume': 'Der geschlossene Käfig um {o0} schließt kein Volumen ein.',
   'error.Subd.FanUnsupported':
     'Keine Fläche deckt die Flächen um {o0} ab: Ein Eckpunkt im Inneren des Käfigs braucht drei Kanten.',
-  'error.Subd.TwistedBand':
-    'Die Flächen {objects} schließen sich mit einem Versatz zu einem Ring, dem keine Fläche des Käfigs folgen kann.',
   'error.Check.EdgeTooShort': 'Die Kante {o1} ist kürzer als die Mindestgröße ({n0} mm).',
   'error.Check.LoopsCoincide': 'Die Fläche {o1} hat keine Breite: Zwei ihrer Ränder liegen entlang {o2} aufeinander.',
   'error.Check.FaceTooNarrow': 'Die Fläche {o0} ist schmaler als die Mindestgröße ({n0} mm).',

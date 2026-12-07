@@ -125,7 +125,7 @@ fn top_level(cage: &Cage) -> usize {
     cell_levels(cage, &fans).iter().copied().max().expect("a cell") as usize
 }
 
-fn exact_on(name: &str, cage: &Cage) {
+pub(crate) fn exact_on(name: &str, cage: &Cage) {
     for option in [SubdFaces::Merged, SubdFaces::PerCageFace] {
         let complex = cage
             .layout(option)

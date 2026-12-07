@@ -63,6 +63,85 @@ pub(crate) fn torus(around: usize, tube: usize, big: f64, small: f64) -> Cage {
     builder.finish().cage
 }
 
+/// A torus of quads whose vertices are the whole-number places (i, j) of the plane divided by the lattice of the two
+/// closing loops `first` and `second`: walking `first` or `second` cells along the grid comes back to the same vertex.
+/// Where one of the closing loops has both components, the rings of the grid run as helices and the grid closes with a
+/// shift. The vertex (i, j) lies at the angles 2π (i d − j c) / n about the axis and 2π (j a − i b) / n about the tube,
+/// for `first` = (a, b), `second` = (c, d) and n = a d − b c, the radii `big` and `small`. Its faces face outward, and
+/// list their corners from the corner `corner` of the quad on, which sets the numbers the vertices get along each face.
+///
+/// # Preconditions
+/// n = a d − b c is positive, `corner` is below 4, and the lattice has no vector that makes a face of the grid meet itself
+/// (the cage is valid).
+pub(crate) fn lattice_torus(first: (i64, i64), second: (i64, i64), corner: usize, big: f64, small: f64) -> Cage {
+    let ((a, b), (c, d)) = (first, second);
+    let n = a * d - b * c;
+    assert!(n > 0, "the closing loops turn from the first to the second");
+    let places = |i: i64, j: i64| ((i * d - j * c).rem_euclid(n), (j * a - i * b).rem_euclid(n));
+    let mut builder = CageBuilder::new(&Cage::new());
+    let mut vertices = std::collections::BTreeMap::new();
+    let mut at = |i: i64, j: i64| {
+        let key = places(i, j);
+        *vertices.entry(key).or_insert_with(|| {
+            let (theta, phi) = (TAU * key.0 as f64 / n as f64, TAU * key.1 as f64 / n as f64);
+            let radius = big + small * cos(phi);
+            builder.add_vertex(Vec3::new(radius * cos(theta), radius * sin(theta), small * sin(phi)))
+        })
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut faces = Vec::new();
+    'cells: for i in 0..n {
+        for j in 0..n {
+            if seen.insert(places(i, j)) {
+                let mut places = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+                places.rotate_left(corner);
+                faces.push(places.map(|(a, b)| at(a, b)));
+            }
+            if seen.len() == n as usize {
+                break 'cells;
+            }
+        }
+    }
+    for face in faces {
+        builder.add_face(&face);
+    }
+    builder.finish().cage
+}
+
+/// The radius of the cylinder a helical ribbon winds around, and the height of one row of its quads.
+const HELIX_RADIUS: f64 = 3.0;
+const HELIX_PITCH: f64 = 0.6;
+
+/// A helical ribbon: a grid of `around` × `rows` quads about the z axis whose seam joins the vertex (around, j) to the
+/// vertex (0, j + `shift`), so that the rings of the grid run as a helix and the cage has a boundary that steps up around
+/// it. Its faces face outward.
+pub(crate) fn helix(around: usize, rows: usize, shift: usize) -> Cage {
+    let (radius, pitch) = (HELIX_RADIUS, HELIX_PITCH);
+    let mut builder = CageBuilder::new(&Cage::new());
+    let mut made = std::collections::BTreeMap::new();
+    let mut at = |i: usize, j: usize| {
+        let (i, j) = if i == around { (0, j + shift) } else { (i, j) };
+        *made.entry((i, j)).or_insert_with(|| {
+            let turn = i as f64 / around as f64;
+            builder.add_vertex(Vec3::new(
+                radius * cos(TAU * turn),
+                radius * sin(TAU * turn),
+                pitch * (j as f64 - turn * shift as f64),
+            ))
+        })
+    };
+    let mut faces = Vec::new();
+    for j in 0..rows {
+        for i in 0..around {
+            faces.push([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    for face in faces {
+        builder.add_face(&face);
+    }
+    builder.finish().cage
+}
+
 /// A sphere of the radius `radius` with a pole at each end: `around` triangles around each pole, between them `rings` − 1
 /// rings of `around` vertices joined by quads; its faces outward.
 pub(crate) fn sphere(around: usize, rings: usize, radius: f64) -> Cage {
