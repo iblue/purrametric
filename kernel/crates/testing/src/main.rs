@@ -17,6 +17,8 @@
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
+//! pm-testing subd <case>                                        the part file of the cage of a SubD part test on standard
+//!                                                             output
 //! pm-testing translate-fwpart <file.fwpart>                     the part file of a part file of the earlier code base
 //!                                                             on standard output, the failure on standard error
 //! pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] [--corner <n>]
@@ -141,9 +143,10 @@ use pm_testing::robust::{self, RobustOptions};
 use pm_testing::{
     BugFiles, CallKind, CallSummary, Certification, CertificationVerdict, DEFAULT_OPEN_RUNS, DEFAULT_WORST,
     FeatureScriptTranslator, IntersectionCall, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult,
-    MANIFEST_FILE, PERF_MIN_TIME, PartTest, PhaseReport, SketchSources, TestRunner, Timing, audit_report, build_parts,
-    build_report, open_parts, open_report, processors, repository_library, repository_parts, step_round_trip_report,
-    step_round_trips, step_round_trips_agree, translate_fwpart as translate_fwpart_file, unmatched_filters,
+    MANIFEST_FILE, PERF_MIN_TIME, PartTest, PhaseReport, SUBD_CASES, SUBD_REFUSED, SketchSources, TestRunner, Timing,
+    audit_report, build_parts, build_report, open_parts, open_report, processors, repository_library, repository_parts,
+    step_round_trip_report, step_round_trips, step_round_trips_agree, subd_case, subd_part_file,
+    translate_fwpart as translate_fwpart_file, unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, OPEN_ANGLE, OPEN_CHORD, SURFACE_SURFACE_TARGET};
@@ -775,6 +778,34 @@ fn translate_fwpart() -> Result<(String, Option<String>), String> {
     Ok(written(translation))
 }
 
+/// Writes the part file of the cage of a SubD part test on standard output: `pm-testing subd <case>` with a case of
+/// [`SUBD_CASES`] or [`SUBD_REFUSED`], to start a test with `new`.
+fn report_subd() -> ExitCode {
+    let mut args = std::env::args().skip(2);
+    let case = match (args.next(), args.next()) {
+        (Some(case), None) => case,
+        _ => {
+            eprintln!("usage: pm-testing subd <case>");
+            return ExitCode::from(NOT_RUN);
+        }
+    };
+    match subd_case(&case) {
+        Some((cage, faces)) => {
+            print!("{}", subd_part_file(&cage, faces));
+            ExitCode::SUCCESS
+        }
+        None => {
+            let names: Vec<&str> = SUBD_CASES
+                .iter()
+                .copied()
+                .chain(SUBD_REFUSED.iter().map(|(name, _)| *name))
+                .collect();
+            eprintln!("{case} is no case; the cases are {}", names.join(", "));
+            ExitCode::from(NOT_RUN)
+        }
+    }
+}
+
 /// Writes the part of a translation on standard output and its failure on standard error.
 fn report_translation(result: Result<(String, Option<String>), String>) -> ExitCode {
     match result {
@@ -802,6 +833,9 @@ fn main() -> ExitCode {
     }
     if args.peek().map(String::as_str) == Some("translate-fwpart") {
         return report_translation(translate_fwpart());
+    }
+    if args.peek().map(String::as_str) == Some("subd") {
+        return report_subd();
     }
     if args.peek().map(String::as_str) == Some("step") {
         args.next();

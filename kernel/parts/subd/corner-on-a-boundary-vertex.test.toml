@@ -1,0 +1,16 @@
+description = "A grid of 4 x 2 faces with a corner tag on the vertex in the middle of its first boundary row: two faces meet there."
+
+# Checked by hand: the vertex has two faces, which a corner makes two corner frames (the cells at the vertex), with the
+# edge between them sharp at the vertex. The sides of the two cells run straight on, in the lines at 3, 4 and 5 cells (of 8)
+# and at 1 cell (of 4), and with the border they cut the grid into 4 x 2 blocks: 2 frames and 6 rectangles, 8 Faces
+# (2 of 1 x 3, 2 of 3 x 1 and 2 of 3 x 3 cells). The Vertices are the 5 x 3 crossings, 15, the Edges 5 lines of 2
+# segments and 3 lines of 4: 22. Euler for the disc: 15 - 22 + 8 = 1.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 8
+edges = 22
+vertices = 15
+genus = 0
+area = 53.124429175178214

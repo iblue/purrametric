@@ -1,0 +1,16 @@
+description = "A grid of 6 x 6 faces with the first three edges of its middle row creased, from the boundary into the grid."
+
+# Checked by hand: the crease ends in a dart at the vertex where its third edge ends: a cap of 4 cells, its crease spoke
+# sharp. The sides of these cells and the crease run straight on to the boundary, in the lines at 5, 6 and 7 cells (of
+# 12) in both directions: 4 x 4 blocks, of which the middle 4 are the cap: 16 Faces, 12 of them rectangles (4 of 5 x 5, 3 of
+# 1 x 5 and 5 of 5 x 1 cells). The Vertices are the 5 x 5 crossings of the lines and the border, 25, the Edges 5 lines
+# of 4 segments in two directions, 40. Euler for the disc: 25 - 40 + 16 = 1.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 16
+edges = 40
+vertices = 25
+genus = 0
+area = 236.48968175941764

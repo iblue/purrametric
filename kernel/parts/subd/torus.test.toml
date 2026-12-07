@@ -1,0 +1,15 @@
+description = "A torus of 8 faces around and 6 around its tube."
+
+# Checked by hand: every vertex has valence 4, so the surface is one rectangle periodic in both directions: 1 Face
+# without Loops, no Edge and no Vertex, a solid of genus 1.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 1
+edges = 0
+vertices = 0
+genus = 1
+volume = 799.2193810629502
+area = 676.1105636538031
+centroid = [-0.000000000000001262611074854871, 0.0000000000000004972224043724341, -0.00000000000000014977306206189831]

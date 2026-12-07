@@ -31,6 +31,7 @@ import type { ProfileResult } from "./ProfileResult";
 import type { PropagatesOver } from "./PropagatesOver";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Seed } from "./Seed";
+import type { SubdFaces } from "./SubdFaces";
 import type { SurfaceOrigin } from "./SurfaceOrigin";
 import type { ThickenSide } from "./ThickenSide";
 import type { Thread } from "./Thread";
@@ -464,4 +465,8 @@ side: HollowSide, } | { "type": "splitLine",
 /**
  * The Surface Sketch. None while a draft awaits it.
  */
-sketch: NameId | null, };
+sketch: NameId | null, } | { "type": "subd", 
+/**
+ * Whether a face of the result may reach across the edges of the cage.
+ */
+faces: SubdFaces, };

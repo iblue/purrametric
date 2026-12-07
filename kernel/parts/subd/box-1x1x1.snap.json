@@ -1,0 +1,69 @@
+{
+  "test": "subd/box-1x1x1",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": true,
+      "shells": 1,
+      "faces": 24,
+      "edges": 48,
+      "vertices": 26,
+      "genus": 0,
+      "volume": 327.42612848500704,
+      "area": 229.88336683804104,
+      "centroid": [
+        5.0,
+        4.999999999999999,
+        5.0
+      ],
+      "min": [
+        0.802459135802469,
+        0.802459135802469,
+        0.802459135802469
+      ],
+      "max": [
+        9.197540864197531,
+        9.197540864197531,
+        9.197540864197531
+      ],
+      "faceNames": [
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 4)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 4, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 4, Subd 1 / CageFace 4)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 4, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 5, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 5, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 5, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 4)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 8, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 8, Subd 1 / CageFace 4)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 8, Subd 1 / CageFace 6)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 1824,
+        "SurfaceEvaluations": 1824
+      }
+    }
+  ]
+}

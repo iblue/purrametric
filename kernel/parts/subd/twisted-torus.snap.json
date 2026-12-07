@@ -1,0 +1,16 @@
+{
+  "test": "subd/twisted-torus",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 0,
+    "name": "Subd 1",
+    "error": "Subd.TwistedBand"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {}
+    }
+  ]
+}

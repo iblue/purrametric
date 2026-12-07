@@ -32,6 +32,7 @@ use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod evaluate;
+mod subd;
 
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceLevel, monotonic_clock};
 

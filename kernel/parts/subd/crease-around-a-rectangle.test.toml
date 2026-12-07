@@ -1,0 +1,16 @@
+description = "A grid of 6 x 6 faces with the edges around a rectangle of 2 x 2 faces creased."
+
+# Checked by hand: the 4 turning vertices of the crease are corners with one face inside and three outside; the three
+# outside are a cap of 3 cells each: 12 cap Faces. The sides of the cells of these caps and the crease run straight on to
+# the boundary, in the lines at 3, 4, 5, 7, 8 and 9 cells (of 12) in both directions: 7 x 7 blocks, 12 of them caps and 37
+# rectangles: 49 Faces. The Vertices are the 8 x 8 crossings of the lines and the border, 64, the Edges their 7 segments
+# in 8 lines in two directions, 112. Euler for the disc: 64 - 112 + 49 = 1.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 49
+edges = 112
+vertices = 64
+genus = 0
+area = 236.82757232775063

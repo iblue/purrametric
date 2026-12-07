@@ -1,0 +1,7 @@
+description = "Two quads on the same four vertices, one turned over: each vertex has two edges inside the surface."
+
+# No cap covers a fan of two cells: the conversion fails with FanUnsupported.
+
+[fails]
+feature = "Subd 1"
+error = "Subd.FanUnsupported"

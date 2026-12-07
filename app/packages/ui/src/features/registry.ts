@@ -40,6 +40,7 @@ import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 import { SPLIT_LINE_FEATURE } from './split-line-feature';
 import { SPATIAL_SKETCH_FEATURE } from './spatial-sketch-feature';
+import { SUBD_FEATURE } from './subd-feature';
 import { SURFACE_SKETCH_FEATURE } from './surface-sketch-feature';
 import { SWEEP_FEATURE } from './sweep-feature';
 import { TRANSFORM_FEATURE } from './transform-feature';
@@ -79,6 +80,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   thicken: THICKEN_FEATURE,
   deleteFace: DELETE_FACE_FEATURE,
   deleteBody: DELETE_BODY_FEATURE,
+  subd: SUBD_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -150,6 +152,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.transform, spec);
     case 'splitLine':
       return apply(FEATURES.splitLine, spec);
+    case 'subd':
+      return apply(FEATURES.subd, spec);
   }
 }
 

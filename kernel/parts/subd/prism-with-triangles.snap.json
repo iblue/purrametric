@@ -1,0 +1,105 @@
+{
+  "test": "subd/prism-with-triangles",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": true,
+      "shells": 1,
+      "faces": 60,
+      "edges": 120,
+      "vertices": 62,
+      "genus": 0,
+      "volume": 88.02511312791512,
+      "area": 106.89709828095366,
+      "centroid": [
+        -5.134781488891349e-16,
+        2.9669991416138163e-16,
+        6.0
+      ],
+      "min": [
+        -1.983034691358026,
+        -2.1241444539195866,
+        1.0775026633780984
+      ],
+      "max": [
+        2.202942098765433,
+        2.1241444539195875,
+        10.922497336621893
+      ],
+      "faceNames": [
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 1)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 1)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 4, Subd 1 / CageFace 2)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 5, Subd 1 / CageFace 2)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 3), Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 5), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 1))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 3) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1), Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 3), Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 3))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 3) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 5), Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 3), Subd 1 · VertexCap(Subd 1 / CageVertex 4, Subd 1 / CageFace 3))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 3) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 3), Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 3))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 5) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 5), Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 5))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 5) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 3), Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 5), Subd 1 · VertexCap(Subd 1 / CageVertex 4, Subd 1 / CageFace 5))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 5) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 5), Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 5))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1), Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 3))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 4), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 1))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 3) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 3), Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1), Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 3))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 3) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 3), Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 3))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 3) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 4), Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 3), Subd 1 · VertexCap(Subd 1 / CageVertex 5, Subd 1 / CageFace 3))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 4) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 4), Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 4))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 4) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 3), Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 4), Subd 1 · VertexCap(Subd 1 / CageVertex 5, Subd 1 / CageFace 4))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 4) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 4), Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 4))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 1) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 5))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 1) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 4))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 4) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 4), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 1), Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 4))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 4) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 4), Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 4))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 4) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 5), Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 4), Subd 1 · VertexCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 4))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 5) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 5), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 1), Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 5))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 5) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 5), Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 5))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 5) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 4), Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 5), Subd 1 · VertexCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 5))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 2) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 3), Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 2))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 2) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 5), Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 2))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 5)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 2) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 2), Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 3))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 2) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 4), Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 2))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 4)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 2) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 2), Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 5))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 2) ‹Subd 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 2), Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 4))›",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 4)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 2, Subd 1 / CageFace 4)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 4)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 4, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 4, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 4, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 5, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 5, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 5, Subd 1 / CageFace 4)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 4)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 5)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 3216,
+        "SurfaceEvaluations": 3216
+      }
+    }
+  ]
+}
