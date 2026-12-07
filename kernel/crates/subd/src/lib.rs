@@ -54,6 +54,7 @@ mod sharpness;
 mod source;
 mod stencil;
 mod topology;
+mod select;
 mod walk;
 
 #[cfg(test)]
@@ -79,4 +80,5 @@ pub use sharpness::{EdgePointRule, FACE_SIDES_MAX, SHARPNESS_MAX, Sharpness, VAL
 pub use source::{GeometrySource, NoGeometry};
 pub use stencil::{RefinePoint, Stencil};
 pub use topology::{CageTopology, Fan, Sector};
+pub use select::{ElementKinds, SelectQuery, SimilarKind};
 pub use walk::{Chain, EdgeRing};

@@ -16,8 +16,9 @@
 use crate::ids::{EdgeIndex, FaceIndex, HalfEdgeIndex, VertexIndex};
 use crate::topology::CageTopology;
 
-/// The number of sides of a face the ring walk goes through: a quad has an opposite edge.
-const QUAD_SIDES: usize = 4;
+/// The number of sides of a face the ring walk goes through: a quad has an opposite edge; a face with another number
+/// of sides is no quad.
+pub(crate) const QUAD_SIDES: usize = 4;
 
 /// The number of edges of a vertex the loop walk goes straight through: of four, the opposite one is the one that
 /// shares no face with the current one.
