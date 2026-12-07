@@ -20,6 +20,23 @@ use crate::source::GeometrySource;
 /// of the circles on the circles (the cage lies outside the outer circle, which is the boundary of the surface, by the
 /// factor 6 / (4 + 2 cos(2π / m)) for m faces around). Between two limit points the surface deviates from the circle by a
 /// fraction of the radius that the tests measure.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::Frame;
+/// use pm_subd::{Cage, CageOp, DiscParameters, NoGeometry};
+///
+/// let op = CageOp::Disc(DiscParameters {
+///     frame: Frame::WORLD,
+///     radius: 10.0,
+///     inner_radius: 0.0,
+///     faces_around: 8,
+///     rings: 1,
+/// });
+/// let cage = Cage::new().apply(&op, &NoGeometry).expect("a disc").cage;
+/// // A grid of 2 × 2 faces in the middle and one ring of 8 faces around it.
+/// assert_eq!(cage.face_count(), 4 + 8);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DiscParameters {
     /// The frame: the plane of the disc and its centre.

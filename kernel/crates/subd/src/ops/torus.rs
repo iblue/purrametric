@@ -19,6 +19,22 @@ use crate::source::GeometrySource;
 ///
 /// The size holds for the surface: the limit points of all vertices lie on the torus. Between them the surface deviates
 /// from the torus by a fraction of the minor radius that the tests measure.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::Frame;
+/// use pm_subd::{Cage, CageOp, NoGeometry, TorusParameters};
+///
+/// let op = CageOp::Torus(TorusParameters {
+///     frame: Frame::WORLD,
+///     major_radius: 20.0,
+///     minor_radius: 5.0,
+///     faces: [8, 6],
+/// });
+/// let cage = Cage::new().apply(&op, &NoGeometry).expect("a torus").cage;
+/// assert_eq!(cage.face_count(), 8 * 6);
+/// assert!(cage.signed_volume() > 0.0);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TorusParameters {
     /// The frame: the centre and the axis (z).

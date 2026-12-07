@@ -34,6 +34,12 @@
 //! [`CageOp::Bevel`], [`CageOp::Bridge`] and [`CageOp::FillHole`]; each has a parameter type that says what it does, how
 //! lengths are measured and what it leaves selected.
 //!
+//! The tools that need the surface of the cage are [`CageOp::Interpolate`], [`CageOp::Pull`] and [`CageOp::Thicken`]; the
+//! round primitives are [`CageOp::Disc`], [`CageOp::Cylinder`], [`CageOp::Cone`], [`CageOp::Sphere`],
+//! [`CageOp::Quadball`] and [`CageOp::Torus`]. They work with the limit points of the vertices: [`Layout::limit_stencil`]
+//! is the point where the surface passes through a vertex as a weighted sum of the vertices of the cage, and
+//! [`Layout::solve_limit_points`] places vertices so that their limit points lie at targets.
+//!
 //! # Walking the cage and selecting
 //!
 //! [`CageTopology`] walks the cage: the edge ring ([`CageTopology::edge_ring`]), the edge loop
@@ -140,6 +146,8 @@ mod ops_test_support;
 #[cfg(test)]
 mod ops_tests;
 #[cfg(test)]
+mod ops_thicken_tests;
+#[cfg(test)]
 mod ops_topology_tests;
 #[cfg(test)]
 mod query_tests;
@@ -228,6 +236,7 @@ pub use walk::{Chain, EdgeRing};
 // The tools that need the surface of the cage.
 pub use ops::interpolate::InterpolateParameters;
 pub use ops::pull::{PullMode, PullParameters};
+pub use ops::thicken::ThickenParameters;
 // The round primitives.
 pub use ops::cone::ConeParameters;
 pub use ops::cylinder::CylinderParameters;

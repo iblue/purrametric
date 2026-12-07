@@ -51,6 +51,7 @@ use crate::ops::interpolate::{self, InterpolateParameters};
 use crate::ops::pull::{self, PullParameters};
 use crate::ops::quadball::{self, QuadballParameters};
 use crate::ops::sphere::{self, SphereParameters};
+use crate::ops::thicken::{self, ThickenParameters};
 use crate::ops::torus::{self, TorusParameters};
 use crate::source::GeometrySource;
 
@@ -137,6 +138,8 @@ pub enum CageOp {
     Interpolate(InterpolateParameters),
     /// Vertices moved onto the targets, as cage points or so that their limit points lie there.
     Pull(PullParameters),
+    /// A copy of components along the normal of their surface, reversed, joined to the original.
+    Thicken(ThickenParameters),
     // The round primitives.
     /// An open disc of quads: a grid in the middle or a hole, rings around it, added as a component.
     Disc(DiscParameters),
@@ -257,6 +260,7 @@ impl Cage {
             CageOp::Bevel(parameters) => bevel::run(self, parameters, context)?,
             CageOp::Interpolate(parameters) => interpolate::run(self, parameters, context)?,
             CageOp::Pull(parameters) => pull::run(self, parameters, context)?,
+            CageOp::Thicken(parameters) => thicken::run(self, parameters, context)?,
             CageOp::Disc(parameters) => disc::run(self, parameters, context)?,
             CageOp::Cylinder(parameters) => cylinder::run(self, parameters, context)?,
             CageOp::Cone(parameters) => cone::run(self, parameters, context)?,

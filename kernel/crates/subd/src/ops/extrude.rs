@@ -65,7 +65,7 @@ pub struct ExtrudeEdgesParameters {
 
 /// The mean of unit directions, normalized: where the mean has a length, the direction; where the directions cancel,
 /// nothing.
-fn mean_direction(sum: Vec3, count: usize) -> Option<Vec3> {
+pub(crate) fn mean_direction(sum: Vec3, count: usize) -> Option<Vec3> {
     let mean = sum * (1.0 / count as f64);
     match classify(mean.length(), ANGULAR_RESOLUTION) {
         Comparison::Greater => mean.normalized(),

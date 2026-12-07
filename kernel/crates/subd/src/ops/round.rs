@@ -13,8 +13,10 @@
 
 use std::f64::consts::TAU;
 
+use pm_errors::{Bug, BugKind};
 use pm_geometry::Frame;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin, sqrt};
+use pm_trace::Module;
 
 use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
@@ -43,6 +45,16 @@ const CENTRE_GRID_REACH: f64 = 0.5;
 /// Which ends of a cylinder or a cone are closed by a disc of quads.
 ///
 /// The disc is joined to the tube along a rim whose edges are creases, so the surface has a sharp edge there.
+///
+/// # Examples
+/// ```
+/// use pm_subd::Caps;
+///
+/// // No end is capped by default; a cylinder with one cap on its base is closed by one disc.
+/// assert_eq!(Caps::default(), Caps { bottom: false, top: false });
+/// let base_only = Caps { bottom: true, ..Caps::default() };
+/// assert!(base_only.bottom && !base_only.top);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Caps {
     /// The end at the base of the shape, where the height is 0; its disc faces against the axis.
@@ -97,13 +109,13 @@ impl Blueprint {
 
     /// The positions of the vertices for which their limit points lie at their nominal places.
     ///
-    /// # Errors
-    /// [`CageError::NoSurface`] if the cage of the blueprint has no surface (a bug of the shape), and the errors of
-    /// [`Layout::solve_limit_points`](crate::Layout::solve_limit_points).
+    /// The shapes are made so that the cage of a blueprint has a surface and that the solve settles at every count the tools
+    /// accept (the tests run it at the largest of them); a blueprint for which it does not is a bug of the shape, not an
+    /// error of the user, and is raised as one.
     ///
     /// # Cost
     /// The layout of the shape and up to [`PULL_STEPS_MAX`](crate::PULL_STEPS_MAX) rounds over its vertices.
-    fn solved(&self) -> Result<Vec<Vec3>, CageError> {
+    fn solved(&self) -> Vec<Vec3> {
         let mut builder = CageBuilder::new(&Cage::new());
         let ids: Vec<_> = self.nominal.iter().map(|&p| builder.add_vertex(p)).collect();
         for face in &self.faces {
@@ -120,14 +132,24 @@ impl Blueprint {
             builder.set_corner(ids[vertex], true);
         }
         let scratch = builder.finish().cage;
-        let layout = layout_of(&scratch)?;
+        let failed = |error: CageError| -> ! {
+            Bug::raise(
+                BugKind::Check,
+                Module::Subd,
+                Vec::new(),
+                format!("the places of the vertices of a round primitive cannot be solved: {error:?}"),
+            )
+        };
+        let layout = layout_of(&scratch).unwrap_or_else(|error| failed(error));
         let topology = scratch.topology();
         let unknowns: Vec<VertexIndex> = ids
             .iter()
             .map(|&id| topology.vertex_index(id).expect("the scratch cage holds the vertex"))
             .collect();
-        let solution = layout.solve_limit_points(&scratch.positions(), &unknowns, |k, _| Some(self.nominal[k]))?;
-        Ok(unknowns.iter().map(|vertex| solution.positions[vertex.at()]).collect())
+        let solution = layout
+            .solve_limit_points(&scratch.positions(), &unknowns, |k, _| Some(self.nominal[k]))
+            .unwrap_or_else(|error| failed(error));
+        unknowns.iter().map(|vertex| solution.positions[vertex.at()]).collect()
     }
 
     /// Adds the shape to a cage as a component of its own, placed in a frame, with its limit points at the nominal places.
@@ -138,10 +160,10 @@ impl Blueprint {
     ///   round so that they still face outward.
     ///
     /// # Errors
-    /// The errors of the solve, and the violations of [`Cage::check`] the positions can cause: a vertex outside the model
-    /// space.
+    /// The violations of [`Cage::check`] the positions can cause: [`CageError::PositionOutsideModel`] for a vertex outside
+    /// the model space.
     pub(crate) fn place(&self, cage: &Cage, frame: &Frame) -> Result<Outcome, CageError> {
-        let positions = self.solved()?;
+        let positions = self.solved();
         let mut builder = CageBuilder::new(cage);
         let ids: Vec<_> = positions.iter().map(|&p| builder.add_vertex(frame.global(p))).collect();
         let mut selection = Elements::default();

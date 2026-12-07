@@ -32,6 +32,34 @@ pub enum PullMode {
 /// nearest point to the present limit point of each vertex, so a vertex slides until its limit point is at the foot of
 /// its own limit point on the target; with an offset the limit point settles at the distance of the offset from the
 /// target, along its normal. Frozen vertices stay and count as fixed in the solve; the vertices that are not chosen stay.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::Frame;
+/// use pm_numerics::Vec3;
+/// use pm_subd::{Anchor, Cage, CageOp, GeometrySource, Placement, PlaneParameters, PullMode, PullParameters};
+///
+/// /// The plane z = -1, facing up.
+/// struct Floor;
+/// impl GeometrySource for Floor {
+///     fn nearest(&self, point: Vec3) -> Option<(Vec3, Vec3)> {
+///         Some((Vec3::new(point.x, point.y, -1.0), Vec3::Z))
+///     }
+/// }
+///
+/// let plane = CageOp::Plane(PlaneParameters {
+///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+///     length: 2.0,
+///     width: 2.0,
+///     faces: [2, 2],
+/// });
+/// let sheet = Cage::new().apply(&plane, &Floor).expect("a plane").cage;
+/// let middle = sheet.vertex_by_number(5).expect("the middle vertex");
+/// let op = CageOp::Pull(PullParameters { vertices: vec![middle], mode: PullMode::Cage, offset: 0.5 });
+/// let applied = sheet.apply(&op, &Floor).expect("the floor answers");
+/// // The vertex is on the floor plus the offset along the normal of the floor.
+/// assert!((applied.cage.vertex(middle).position().z + 0.5).abs() < 1e-12);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct PullParameters {
     /// The vertices to pull; repeats count once. At least one.

@@ -22,6 +22,25 @@ use crate::source::GeometrySource;
 /// The size holds for the surface as for [`CylinderParameters`](crate::CylinderParameters): the limit points of the
 /// vertices lie on the cone, a tip is its own limit point. Around a tip the surface is the frames of the cells of its
 /// fan, which are G0 across their spokes.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::Frame;
+/// use pm_subd::{Caps, Cage, CageOp, ConeParameters, NoGeometry};
+///
+/// let op = CageOp::Cone(ConeParameters {
+///     frame: Frame::WORLD,
+///     radii: [10.0, 0.0],
+///     height: 25.0,
+///     faces: [8, 2],
+///     caps: Caps { bottom: true, top: false },
+///     cap_rings: 1,
+/// });
+/// let cage = Cage::new().apply(&op, &NoGeometry).expect("a cone").cage;
+/// // A fan of 8 triangles at the tip, a ring of 8 quads below it, and the cap at the base.
+/// assert_eq!(cage.face_count(), 8 + 8 + (4 + 8));
+/// assert_eq!(cage.vertices().filter(|(_, vertex)| vertex.is_corner()).count(), 1);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ConeParameters {
     /// The frame: the axis (z) and the centre of the base.

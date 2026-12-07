@@ -21,6 +21,18 @@ use crate::source::GeometrySource;
 /// The size holds for the surface: the limit points of all vertices lie on the sphere of the radius; the cage lies inside
 /// it at the poles and outside it elsewhere by the factor of its rings. Between the limit points the surface deviates from
 /// the sphere by a fraction of the radius that the tests measure.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::Frame;
+/// use pm_subd::{Cage, CageOp, NoGeometry, SphereParameters};
+///
+/// let op = CageOp::Sphere(SphereParameters { frame: Frame::WORLD, radius: 10.0, faces: [8, 4] });
+/// let cage = Cage::new().apply(&op, &NoGeometry).expect("a sphere").cage;
+/// // Two poles and three rings of 8 vertices; 8 faces in each of the 4 bands.
+/// assert_eq!(cage.vertex_count(), 2 + 3 * 8);
+/// assert_eq!(cage.face_count(), 4 * 8);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SphereParameters {
     /// The frame: the centre and the axis (z).

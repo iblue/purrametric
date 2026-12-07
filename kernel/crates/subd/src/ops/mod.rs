@@ -65,6 +65,7 @@ pub(crate) mod subdivide;
 pub(crate) mod interpolate;
 pub(crate) mod limit;
 pub(crate) mod pull;
+pub(crate) mod thicken;
 // The round primitives (Disc, Cylinder, Cone, Sphere, Quadball, Torus) and what they share.
 pub(crate) mod cone;
 pub(crate) mod cylinder;

@@ -20,6 +20,25 @@ use crate::source::GeometrySource;
 /// heights (the cage radius of a ring is R · 6 / (4 + 2 cos(2π / m)) for m faces around), the limit points of the rim on
 /// the rim circles, those of the caps in their planes. Between them the surface deviates from the cylinder by a fraction
 /// of the radius that the tests measure.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::Frame;
+/// use pm_subd::{Caps, Cage, CageOp, CylinderParameters, NoGeometry};
+///
+/// let op = CageOp::Cylinder(CylinderParameters {
+///     frame: Frame::WORLD,
+///     radius: 10.0,
+///     height: 25.0,
+///     faces: [8, 2],
+///     caps: Caps { bottom: true, top: true },
+///     cap_rings: 1,
+/// });
+/// let cage = Cage::new().apply(&op, &NoGeometry).expect("a cylinder").cage;
+/// // The tube of 8 × 2 faces and, at each end, a grid of 2 × 2 faces with a ring of 8 faces around it.
+/// assert_eq!(cage.face_count(), 16 + 2 * (4 + 8));
+/// assert!(cage.signed_volume() > 0.0);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CylinderParameters {
     /// The frame: the axis (z) and the centre of the base.

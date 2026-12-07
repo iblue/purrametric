@@ -16,14 +16,15 @@ use crate::stencil::{RefinePoint, Stencil};
 
 /// The most rounds of the iteration that places limit points ([`Layout::solve_limit_points`]) before it gives up.
 ///
-/// The error of a round is the error of the round before it multiplied by I - A, where A is the matrix of the limit
-/// masks of the vertices that are placed. On a regular grid A has the eigenvalues of a tensor product of the mask
-/// (4 + 2 cos t) / 6, so the slowest mode (t = pi in both directions) has the eigenvalue 1/9 and I - A the eigenvalue
-/// 8/9: the error shrinks to 8/9 of itself per round at worst. From a gap of 10^3 millimetres, the size of the largest
-/// model, to the linear resolution of 10^-5 millimetres is a factor of 10^8, which takes ln(10^8) / ln(9/8) = 156.4, so
-/// 157 rounds. The bound is twice that: the vertices of valence 3 and 12 and the cages measured in the tests settle in
-/// at most 116 rounds from that start, and a cage whose faces have many sides settles more slowly (their rates are
-/// measured, not proved) and may need more than the bound, which is then reported by [`CageError::PullDiverged`].
+/// The gap of a round is the gap of the round before it multiplied by I − A, where A is the matrix of the limit masks of
+/// the vertices that are placed. On a regular grid A has the eigenvalues of a tensor product of the mask (4 + 2 cos θ) / 6,
+/// so the slowest mode (θ = π in both directions) has the eigenvalue 1/9 and I − A the eigenvalue 8/9: the gap shrinks to
+/// 8/9 of itself per round at worst. From a gap of 10³ millimetres, the size of the largest model, to the linear
+/// resolution of 10⁻⁵ millimetres is a factor of 10⁸, which takes ln(10⁸) / ln(9/8) = 156.4, so 157 rounds. The bound is
+/// twice that, 314: regular grids, tubes, vertices of valence 3 and 12 and the cages measured in the tests settle in at
+/// most 116 rounds from that start (a face of 6 sides: 176), and the margin covers cages whose rates are measured and not
+/// proved. A cage with a face of many sides settles slower still and may need more than the bound, which is then reported by
+/// [`CageError::PullDiverged`].
 pub const PULL_STEPS_MAX: usize = 314;
 
 /// The positions a solve found and the number of rounds it took.
@@ -57,7 +58,7 @@ impl Layout {
     /// # Examples
     /// ```
     /// use pm_geometry::Frame;
-    /// use pm_subd::{Anchor, Cage, CageOp, NoGeometry, Placement, PlaneParameters, SubdFaces, VertexIndex};
+    /// use pm_subd::{Anchor, Cage, CageOp, NoGeometry, Placement, PlaneParameters, SubdFaces};
     ///
     /// let op = CageOp::Plane(PlaneParameters {
     ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
@@ -72,7 +73,6 @@ impl Layout {
     /// let stencil = layout.limit_stencil(inner);
     /// assert_eq!(stencil.terms().len(), 9);
     /// assert!((stencil.weight_sum() - 1.0).abs() < 1e-12);
-    /// # let _ = VertexIndex::from_at(0);
     /// ```
     pub fn limit_stencil(&self, vertex: VertexIndex) -> Stencil {
         let (vertices, weights) = self.limits.terms(vertex.at());
@@ -122,15 +122,16 @@ impl Layout {
     /// linear resolution of its target. The limit points are the weighted sums of [`Layout::limit_stencil`], so a round
     /// costs the terms of the stencils and builds no surface.
     ///
-    /// **Why it converges.** The vector (limit point − target) of the unknown vertices is multiplied by I − A in every
-    /// round, A being the square matrix of the limit weights between the unknown vertices; the target of a vertex that
-    /// is fixed is a constant. The iteration contracts when all eigenvalues of A lie in (0, 2). The masks of the limit
-    /// points are averages (their weights are positive and sum to 1, so no eigenvalue of A exceeds 1 in size), which
-    /// bounds the eigenvalues above; on a regular grid, where A is the symmetric tensor product of the mask
-    /// (4 + 2 cos θ) / 6, they lie in [1/9, 1] and I − A has the spectral radius 8/9, the rate that
-    /// [`PULL_STEPS_MAX`] is derived from. At a vertex of another valence the weights of the vertex itself and of its
-    /// neighbours differ, A is no longer symmetric, and the rate is measured, not proved (see the tests); an iteration
-    /// that does not converge is reported by [`CageError::PullDiverged`].
+    /// **When it converges.** For targets that stay where they are, the gaps (target − limit point) of the unknown
+    /// vertices are multiplied by I − A in every round, A being the square matrix of the limit weights between the
+    /// unknown vertices (the weights of the fixed vertices only move the targets by a constant). The weights of a mask are
+    /// positive and sum to 1, so every eigenvalue λ of A has |λ| ≤ 1; the iteration contracts where 0 < λ, at the rate
+    /// |1 − λ|. On a regular grid A is the symmetric tensor product of the mask (4 + 2 cos θ) / 6, its eigenvalues lie in
+    /// [1/9, 1] and the slowest mode contracts by 8/9 per round, the rate [`PULL_STEPS_MAX`] is derived from. At the
+    /// vertices of other valences A is not symmetric and the eigenvalues are measured, not proved: valences 3 and 12 settle
+    /// as fast as the regular grid, but around a face of many sides there are eigenvalues near 0 and the rate rises above
+    /// 0.97. A part of the targets that lies in the null space of A (λ = 0, as for the alternating mode of the corners of a
+    /// cube) has no solution and is never reached. Both end in [`CageError::PullDiverged`] after [`PULL_STEPS_MAX`] rounds.
     ///
     /// # Parameters
     /// - `positions`: the position of every vertex of the cage, by dense index, as the iteration starts from them.

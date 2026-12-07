@@ -219,7 +219,7 @@ const TORUS_DEVIATION: f64 = 1.1e-3;
 /// The measured deviation is the pinned one, to within 10 %: not above it, and not far below it, which would mean the
 /// surface got better without anybody looking.
 #[track_caller]
-fn assert_pinned(measured: f64, pinned: f64) {
+pub(crate) fn assert_pinned(measured: f64, pinned: f64) {
     assert!(
         measured <= pinned && measured >= pinned * 0.9,
         "the measured deviation is {measured:.4e}, pinned {pinned:.4e}"

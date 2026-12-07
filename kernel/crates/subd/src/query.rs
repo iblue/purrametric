@@ -302,7 +302,46 @@ impl Layout {
         if !self.cage.normal_defined[vertex.at()] {
             return None;
         }
-        let cell = self.cage.vertex_cell[vertex.at()] as usize;
+        self.cell_normal(complex, self.cage.vertex_cell[vertex.at()] as usize)
+    }
+
+    /// The unit normal of the surface at the corner of a cell of level 1, the vertex of the cage the cell is at, as the
+    /// cell sees it: on the side the faces of the cage face, empty where the derivatives of the surface there are parallel.
+    ///
+    /// A vertex whose cells do not share a tangent plane (a corner whose sector has no cap, a vertex of several sectors) has
+    /// a normal of its own in each cell; [`Layout::limit_normal`] has none there.
+    ///
+    /// # Parameters
+    /// - `complex`: the complex of this layout.
+    /// - `cell`: the index of the cell, the dense index of the half-edge of the cage that leaves the vertex in the face of
+    ///   the cell.
+    ///
+    /// # Preconditions
+    /// `cell` is a half-edge of the cage the layout was built from.
+    ///
+    /// # Cost
+    /// One evaluation of a surface.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Anchor, Cage, CageOp, NoGeometry, Placement, PlaneParameters, SubdFaces};
+    ///
+    /// let op = CageOp::Plane(PlaneParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 2.0,
+    ///     width: 2.0,
+    ///     faces: [2, 2],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a plane").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a plane has a layout");
+    /// let complex = layout.surface(&cage.positions()).expect("a plane has a surface");
+    /// // Every cell of a plane faces along the z axis of its frame.
+    /// let normal = layout.cell_normal(&complex, 0).expect("a normal");
+    /// assert!(normal.dist(Vec3::Z) < 1e-12);
+    /// ```
+    pub fn cell_normal(&self, complex: &Complex, cell: usize) -> Option<Vec3> {
         let (face, corner) = self.cell_place(cell);
         let at = self.evaluate(complex, face, corner, 0.0, 0.0);
         at.du.cross(at.dv).normalized()

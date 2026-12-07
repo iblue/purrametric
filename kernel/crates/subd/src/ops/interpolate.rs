@@ -19,6 +19,30 @@ use crate::source::GeometrySource;
 /// The limit points of the vertices of some cages cannot all be chosen: where the limit map has a null space (the
 /// alternating mode of the corners of a cube) a target with a part in it has no solution, and the tool fails with
 /// [`CageError::PullDiverged`].
+///
+/// # Examples
+/// ```
+/// use pm_geometry::Frame;
+/// use pm_numerics::Vec3;
+/// use pm_subd::{Anchor, Cage, CageBuilder, CageOp, InterpolateParameters, NoGeometry, Placement, PlaneParameters};
+///
+/// let plane = CageOp::Plane(PlaneParameters {
+///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+///     length: 4.0,
+///     width: 4.0,
+///     faces: [4, 4],
+/// });
+/// let flat = Cage::new().apply(&plane, &NoGeometry).expect("a plane").cage;
+/// // Lift the middle vertex by 1: the surface lies below it, for the vertices around it stay flat.
+/// let middle = flat.vertex_by_number(13).expect("the middle vertex");
+/// let mut builder = CageBuilder::new(&flat);
+/// builder.set_position(middle, Vec3::new(2.0, 2.0, 1.0));
+/// let lifted = builder.finish().cage;
+/// // Interpolate raises the cage point until the surface reaches the height 1: the mask of the vertex weights it by 16/36.
+/// let op = CageOp::Interpolate(InterpolateParameters { vertices: vec![middle] });
+/// let applied = lifted.apply(&op, &NoGeometry).expect("the surface passes through the vertex");
+/// assert!((applied.cage.vertex(middle).position().z - 36.0 / 16.0).abs() < 1e-4);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct InterpolateParameters {
     /// The vertices the surface is to pass through; repeats count once. At least one.

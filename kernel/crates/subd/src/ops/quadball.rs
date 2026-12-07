@@ -25,6 +25,18 @@ use crate::source::GeometrySource;
 /// x, y, z is ±1), maps each face of the cube onto the sixth of the sphere around the same axis and each edge and corner
 /// of the cube onto the point of the sphere in its direction, and distorts areas far less than the radial projection:
 /// the quads of a ball are of nearly equal area. The numbers 2 and 3 are those of the map.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::Frame;
+/// use pm_subd::{Cage, CageOp, NoGeometry, QuadballParameters};
+///
+/// let op = CageOp::Quadball(QuadballParameters { frame: Frame::WORLD, radius: 10.0, faces: 2 });
+/// let cage = Cage::new().apply(&op, &NoGeometry).expect("a quadball").cage;
+/// // The surface of a box of 2 × 2 × 2 quads: 6 sides of 4 faces, and 26 vertices.
+/// assert_eq!(cage.face_count(), 24);
+/// assert_eq!(cage.vertex_count(), 26);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QuadballParameters {
     /// The frame: the centre of the ball; the faces of the cube are perpendicular to its axes.
