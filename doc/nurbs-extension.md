@@ -1,0 +1,64 @@
+# The reach of the extension of a NURBS Surface
+
+**Status: proposal of 2026-12-07, not signed off, nothing of it built.** Measured on `subd/integration` with prototypes that are not kept. It belongs to the rows Fillet, Chamfer, Hollow and Extend Surface of [subd-interop.md](subd-interop.md), to proposal S2 of the blend joint design and to the blend continuation design. The code is `NurbsSurface::compute_regular_range` in `kernel/crates/geometry/src/nurbs_surface.rs`; the rules of the domain it feeds (canonical, conservative) are in the module `domain` of the same crate.
+
+## Goal
+
+A NURBS Surface is defined beyond the range of its knots, as a C2 transition and then a ray, and the kernel reads how far that continuation is surely regular as the domain of the Surface: one box, with a reason (`DomainLimit::Folds`) at each side that ends. Every operation that works at the boundary of a Face reads that box: the ball of a blend that touches a Face near its boundary, the foot of a point of an offset that lies beside a Face, the continuation of a boundary in Extend Surface. The goal is one rule for the box that takes no side from an operation because of a place far away from where the operation works, and that stays canonical (it depends on the definition of the Surface alone) and conservative (never larger than what is proven).
+
+## Findings (2026-12-07)
+
+**Where it shows.** The SubD cells of the pebble are bicubic patches, one Face each, joined by smooth Edges; the crease runs along them and at each of its 24 Vertices two smooth Edges end on it. At such a Vertex the contact points of a round beside the crease lie a few hundredths of a millimetre beyond the smooth Edge, on the extension of the cell. The Fillet of 0.4 mm on the crease fails with `Operation.Blend.TooBig` on Edge 183, at its start (t = 0), and the Hollow of the cut pebble with `Operation.Offset.VertexSplits` at Vertex 123.
+
+**The Surface.** Face 78 (a cell on one side of Edge 183) is the patch whose control net is x(u, v) = X(u) · (1 − v), with X from −2.36 to −2.19 and y, z independent of v: every ruling along v ends in the plane x = 0 at v = 1. Its normal is X(u) · (0, −z′(u), y′(u)) up to a factor, which vanishes where X(u) does, at u = 17.15: the extension in u folds there and ends, as it must. Its regular range is
+
+| Side | UMin | UMax | VMin | VMax |
+|---|---|---|---|---|
+| reach in the widths of the range of the knots (Face 78) | ∞ | 16.15 | **0** | **0** |
+
+The sides in v are proven along the whole extension in u, up to the fold at 17.15 (`compute_regular_range`: first the sides in u along the knots in v, then the sides in v along the range in u as continued, corners included). The pieces next to the fold have numerators of the normal that tend to zero, they stay unproven, the side ends at the start of the first piece left unproven, and that piece touches the side: reach 0. Nothing is irregular near the Face: with the extension in u limited to one width, the sides in v reach ∞ (measured). The first order of the proof, u before v, is a precedence that comes from the order of the code: u keeps all its reach, v gets what is left.
+
+**What the operations see.** The Newton of a cross section of the blend is bounded by the domain of the Surface (`Surface::search_bounds`); the cross section at t = 0 of Edge 183 has its contact point at v ≈ −0.009 (0.02 mm beyond the smooth Edge 177, on the extension), outside the domain, and the blend of the Edge has no cross section for t up to 0.005 and has one from 0.01 on (the contact points then lie 0.134 mm from the Edge on both sides). In the Hollow, the corner of Face 99 and that of Face 182 at Vertex 123 end where the image of a smooth Edge reaches the offset of the Face beyond the crease (`LiftedCurve::reaching`); its first point has no foot on the Face beyond the crease (Face 182 for the corner of Face 99, Face 99 for that of Face 182; `SolveError::Unheld`), the two corners have no point, and the triples of faces that contain a pair of tangent Faces get their point from the three distances, which is ambiguous within the zone of the touch (1.5·10⁻³ mm there): the point of the other corner. Neither triangulation of the fan passes; see [hollow.md](hollow.md). Extend Surface on the saddle fails with `SurfaceEnds` for the same reason (documented in [subd-interop.md](subd-interop.md) as the limit of the extension of NURBS patches at their boundary sides).
+
+## Measured with prototypes
+
+Each variant is a change of `compute_regular_range` only; the part tests are all 849 of the run (`cargo run -p pm-testing`), the Hollow and the Extend are those of `kernel/parts/subd/interop`.
+
+| Variant | Fillet and Chamfer of the crease | Hollow of the pebble | Extend of the saddle | Other part tests |
+|---|---|---|---|---|
+| as it is | `TooBig` (Edge 183, t = 0) | `VertexSplits` | `SurfaceEnds` | – |
+| the proof of the sides in v along the extension in u of one width only; the range reported as before (not sound: the box claims more than is proven) | `Check.EdgeTooShort` | builds | not measured | not measured |
+| **each direction reaches at most one width of its own range, in the range and in the proof** | `Check.EdgeTooShort` | builds | builds | none of the 826 unchanged tests, all with a snapshot, changes; the 18 tests without a snapshot (17 of meownurbs, one of fillet) cannot be compared by the run: of the 17 meownurbs tests, written to a scratch copy with and without the cap, 7 differ in counters (up to 24 % in the BlendSections of one fillet test, most below 2 %; one counter that was 0 is 1) and in one centroid in its 16th digit, volume, area and counts are the same; the fillet test was not compared. Delete Face of the patched pebble does 2.6 times the Newton solves (still fails as expected) |
+| the same at four widths | `TooBig` (Edge 236, t = 0.994) | `VertexSplits` | not measured | not measured |
+| of the two orders (u first, v first) the one whose weakest side reaches farther | `Check.EdgeTooShort` | `VertexSplits` | builds | not measured |
+
+The order does not decide: in the better of the two orders Face 99 (a cell of the Hollow) still reaches only 0.035 widths across its side u = 1, while its extension in v reaches 9.2 (a fold at 10.2), presumably the same coupling in the other direction. At four widths the pebble still fails (Fillet `TooBig` on Edge 236, Hollow `VertexSplits`); the cause was not looked at, presumably another cell whose fold lies within four widths.
+
+## Rule (proposed)
+
+**No side of the extension is given up for a place of the other direction that no operation near the Face reaches.** The domain is the box in which both directions are proven together, and its reaches are chosen by one rule instead of by the order of the proof. Three rules satisfy that; they differ in what they cost and what they keep.
+
+| Rule | What the reach of a side is | Constant | Cost | Keeps |
+|---|---|---|---|---|
+| A, the reach in widths | at most `EXTENSION_REACH_WIDTHS` widths of the range of its own direction, and what the proof of the box allows | one, with a derivation (one width is the transition of a patch of one span) | as today | canonical, conservative; the long rays are gone: Extend Surface by more than the widths fails with `SurfaceEnds` |
+| B, the same reach | the largest ρ for which the box with ρ widths on every side that is continued is proven, and no more than that side alone reaches | none | a search over ρ by halving, each step a proof over the pieces of the box, once per Surface (the result is cached as today) | canonical, conservative; no side gets less than any other, the long rays of surfaces without a fold stay |
+| C, the reach along the request | what the pieces within `within` of the request allow | none | a proof per request, cached per piece | not canonical: two requests contradict each other, which the module `domain` forbids |
+
+Table of the cases of a side, the same for A and B:
+
+| The side | Reach |
+|---|---|
+| the direction is periodic, or the side is a pole | none, as today |
+| the side alone is regular without end and so is every side of the box | unlimited (B), or the cap (A) |
+| the side alone folds at L | at most L |
+| the box with ρ widths on every side is not proven | ρ is lowered until it is (B), the cap lowered to the largest proven (A) |
+
+Rule B is the one that follows from the principle without a number. Rule A is B with ρ fixed; the measured effect of A at one width is in the table above.
+
+## What the rule does not solve
+
+With the reach fixed the round of the crease passes phases A to C and fails the check at the end of the feature: `Check.EdgeTooShort`, eight Edges of 9.556·10⁻⁵ mm, at four of the 24 Vertices of the crease (x = ±2.34, y = ±5.26). Each is the contact curve of a piece of the blend between two changes of support: on one side the contact curve crosses the smooth Edge 177 at t = 0.0085699, on the other it crosses 197 at t = 0.0086104, 4.05·10⁻⁵ of the parameter, 9.556·10⁻⁵ mm of the Edge, apart. The piece between them is shorter than the minimum size (10⁻⁴ mm, ten linear resolutions) and no object of its own: the rule "an object not surely longer than the minimum size is no object, two places that close are one" holds in phase A for the places of a run-out (the run-out design, consequence 3) and is not decided for the changes of support of phase B or for sewing (the blend joint design, open after the rule, point 1). The two changes would be one change at one cross section on which both sides change their support at once; `walk_beyond` changes one side at a time. That is a second decision, with its own table, and is not part of this proposal.
+
+## Not measured, open
+
+With the cap of one width the Hollow builds; which corner points it then finds, and on which sides of which Surfaces, was not printed. The Hollow it builds (217 Faces, 217.45 mm³, valid by the check at the end of the feature) was not compared with an independent estimate. Rule B was not prototyped, and neither was the effect of any rule on the time of a part (the regular range is computed once per Surface; rule B asks the proof several times). The 18 part tests without a snapshot are not compared by the run. Open for the sign-off: A or B (C is excluded by the module `domain`), and for A the number of widths.
