@@ -25,6 +25,13 @@ pub enum FacePoint {
 ///
 /// The face runs through the points in the order given: counter-clockwise seen from the side its normal points to. It is
 /// appended to what it shares vertices with.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. The points that are positions are placed by the
+/// caller, in the frame of the first element it names, and nothing is displaced; what lies beyond a bounding plane is
+/// cut by the fold.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceParameters {
     /// The corners in order: 3 to [`FACE_SIDES_MAX`](crate::FACE_SIDES_MAX) points, no vertex twice.

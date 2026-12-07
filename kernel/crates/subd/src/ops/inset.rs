@@ -28,6 +28,13 @@ pub enum InsetAmount {
 /// The vertices on the boundary of every region of the faces (see [`Grouping`]) are copied into the faces, so that every
 /// side of the boundary has moved by the distance perpendicular to itself in its face (at a corner the vertex moves to
 /// where the two moved sides meet); the faces of the region move onto the copies and a ring of quads joins old and new.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. What it builds or moves follows from the faces
+/// and edges it works on and from distances measured in them, so it is the same on every image and no image can enter
+/// the domain.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InsetParameters {
     /// The faces to inset: at least one, and every region must have a boundary (not a whole closed component).

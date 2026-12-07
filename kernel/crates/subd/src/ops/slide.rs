@@ -39,6 +39,13 @@ pub enum SlideTarget {
 /// The new position of a vertex is its position plus the ratio times the vector along the edge from the vertex to its
 /// other end. For a chain a ratio of 0 or more slides toward the left side of the chain and a negative one toward the
 /// right side, by its magnitude. For a vertex a negative ratio slides away from the other end of the edge.
+///
+/// # Under symmetry
+///
+/// Moves only ([`SymmetryClass::MovesOnly`](crate::SymmetryClass::MovesOnly)): on a cage with a symmetric component it
+/// runs on the domain alone, whatever image of its elements is named. A vertex on a bounding plane keeps its place on
+/// it, the two copies of a vertex on the half-planes of a radial symmetry move together, and the images follow from the
+/// fold.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlideParameters {
     /// What slides.

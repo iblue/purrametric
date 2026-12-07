@@ -12,6 +12,12 @@ use crate::source::GeometrySource;
 ///
 /// The plane is the base rectangle of its placement, `length` along the x axis of the frame and `width` along y, as a
 /// grid of quads with `faces` of them along each direction. Its faces face the direction of the z axis of the frame.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It names no element and adds a component of its
+/// own, which touches no symmetric component.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaneParameters {
     /// The frame and where its origin lies in the rectangle.

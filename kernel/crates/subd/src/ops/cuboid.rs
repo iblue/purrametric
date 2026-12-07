@@ -14,6 +14,12 @@ use crate::source::GeometrySource;
 /// The box stands on the base rectangle of its placement, `length` along the x axis of the frame and `width` along y,
 /// and rises `height` along its z axis. Every side is a grid of quads, `faces` of them along each direction of the box;
 /// the sides share the vertices on their common edges, so the cage has no vertex inside.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It names no element and adds a component of its
+/// own, which touches no symmetric component.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxParameters {
     /// The frame and where its origin lies in the base rectangle.

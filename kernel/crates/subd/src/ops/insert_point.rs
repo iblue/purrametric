@@ -41,6 +41,12 @@ impl CagePoint {
 /// Every point that lies on an edge becomes a vertex there (the two halves of the edge keep its tag, and the faces on
 /// both sides of it get the vertex as a corner). Every two consecutive points are then joined by a new smooth edge that
 /// splits a face in which they are corners that are not neighbours; a face may be cut several times.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. The position of a vertex it makes is that of a
+/// vertex it names or a point between named vertices, so nothing is displaced.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InsertPointParameters {
     /// The points in order: at least two, at most

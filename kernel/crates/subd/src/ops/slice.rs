@@ -35,6 +35,13 @@ pub enum SliceKeep {
 /// starting at its first corner. A face is strictly on the other side if it has a corner strictly on that side and
 /// none strictly on the kept side; faces on the plane belong to neither side. Where the deletion separates the faces
 /// around a vertex into several fans, the vertex is split, as by Delete.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It names no element and acts on every face; it
+/// moves no vertex: a face is cut at the plane and a side is deleted, so an image is cut or deleted and none is moved
+/// in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SliceParameters {
     /// The plane; its normal says which side is the front.

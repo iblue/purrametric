@@ -17,6 +17,12 @@ use crate::source::GeometrySource;
 /// Edges that follow one another (they share vertices) shrink together: the vertices of such a chain of edges are
 /// welded at their centroid, which for one edge is its middle. The vertex of the group with the smallest handle
 /// remains, with its handle and number.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. The position of a vertex it makes is that of a
+/// vertex it names or a point between named vertices, so nothing is displaced.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CollapseParameters {
     /// The edges to collapse, boundary edges included; repeats count once. At least one.

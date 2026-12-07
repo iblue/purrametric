@@ -13,6 +13,11 @@ use crate::source::GeometrySource;
 /// A frozen vertex is neither moved nor removed by any operation ([`Cage::apply`](crate::Cage::apply) gives it its
 /// position back and refuses the operation that removes it). Freezing a frozen vertex, or unfreezing one that is not,
 /// leaves it as it is.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It changes tags only.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreezeParameters {
     /// The vertices; repeats count once. At least one.

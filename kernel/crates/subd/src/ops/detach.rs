@@ -15,6 +15,12 @@ use crate::source::GeometrySource;
 /// This is Unweld along the boundary of the region ([`UnweldParameters`](crate::UnweldParameters)): every edge
 /// between a face of the region and a face outside it is cut open, and the vertices on the cut are split. The side
 /// with the face of the smallest number keeps the vertices, the other side gets new ones.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It moves nothing: the faces become a component of
+/// their own, with their images.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DetachParameters {
     /// The faces of the region; repeats count once. At least one.

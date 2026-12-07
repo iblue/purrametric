@@ -328,6 +328,50 @@ impl Group {
         }
     }
 
+    /// True if a face with these corners coincides with an image of a face of the domain, or of itself, and so does not
+    /// belong to the domain.
+    ///
+    /// Under a reflection at a bounding plane a face that lies in the plane is mapped onto itself, reversed. Under the
+    /// turns of a radial symmetry a face in the first half-plane is a face like any other, but a face in the second
+    /// half-plane is the turn of a face in the first: the first half-plane holds the faces that lie in the seam, and the
+    /// expansion makes the others.
+    ///
+    /// # Parameters
+    /// - `corners`: the positions of the corners of the face.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane};
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::SymmetryKind;
+    ///
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"));
+    /// let mirror = SymmetryKind::mirror(&[plane]).expect("one plane").group();
+    /// let in_plane = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 1.0, 1.0)];
+    /// assert!(mirror.face_is_an_image(&in_plane));
+    /// // For three sectors the first half-plane is along +x: a face in it is a face of the domain, one in the second is not.
+    /// let turn = SymmetryKind::radial(Frame::WORLD, 3).expect("three sectors").group();
+    /// let in_first = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 1.0)];
+    /// assert!(!turn.face_is_an_image(&in_first));
+    /// let second = turn.transform(1);
+    /// let in_second = in_first.map(|p| second.apply_point(p));
+    /// assert!(turn.face_is_an_image(&in_second));
+    /// ```
+    pub fn face_is_an_image(&self, corners: &[Vec3]) -> bool {
+        let within = |plane: &Plane| {
+            corners
+                .iter()
+                .all(|&corner| classify(signed_distance(plane, corner), LINEAR_RESOLUTION) == Comparison::Within)
+        };
+        match &self.kind {
+            SymmetryKind::Mirror { .. } => self.bounds.iter().any(within),
+            SymmetryKind::Radial { .. } => {
+                let second = self.bounds.get(1).unwrap_or(&self.bounds[0]);
+                within(second) && corners.iter().any(|&corner| self.site(corner) == Site::Second)
+            }
+        }
+    }
+
     /// The bounding planes of the fundamental domain, normals pointing into it.
     pub fn bounds(&self) -> &[Plane] {
         &self.bounds
@@ -474,6 +518,38 @@ impl Group {
                 point - self.bounds[0].frame().z() * signed_distance(&self.bounds[0], point)
             }
             _ => point,
+        }
+    }
+
+    /// The point as it is after a move of a vertex that was at `site`: a vertex stays on what it lies on. It is put onto
+    /// each bounding plane it was on, onto the axis, onto the plane of the half-plane it was on (the second half-plane
+    /// included): a displacement along a plane normal is dropped, and on a half-plane the distance from the axis and the
+    /// position along it change, not the angle.
+    ///
+    /// # Parameters
+    /// - `site`: where the vertex was before the move ([`Group::site`]).
+    /// - `point`: where the move took it.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane};
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Site, SymmetryKind};
+    ///
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"));
+    /// let group = SymmetryKind::mirror(&[plane]).expect("one plane").group();
+    /// // A vertex on the plane keeps its x; the rest of the move stays.
+    /// let moved = Vec3::new(0.5, 2.0, 3.0);
+    /// assert_eq!(group.constrained(Site::Planes(1), moved), Vec3::new(0.0, 2.0, 3.0));
+    /// assert_eq!(group.constrained(Site::Interior, moved), moved);
+    /// ```
+    pub fn constrained(&self, site: Site, point: Vec3) -> Vec3 {
+        match (site, &self.kind) {
+            (Site::Second, SymmetryKind::Radial { .. }) => {
+                let plane = self.bounds.get(1).unwrap_or(&self.bounds[0]);
+                point - plane.frame().z() * signed_distance(plane, point)
+            }
+            _ => self.snapped(site, point),
         }
     }
 

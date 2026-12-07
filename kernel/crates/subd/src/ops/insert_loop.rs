@@ -33,6 +33,12 @@ pub enum LoopSpacing {
 /// Every quad of the ring through the edge is split between its two ring edges into `count` + 1 quads. The faces that
 /// have a ring edge as a side without being in the ring (the face that ends an open ring: a face that is not a quad)
 /// get the new vertices as corners.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. The new vertices lie on the edges of the ring, so
+/// none lies outside the faces it works on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InsertLoopParameters {
     /// The edge the ring passes through.

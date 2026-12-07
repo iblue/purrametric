@@ -44,6 +44,13 @@ impl BridgeSide {
 /// Two loops are paired starting at the nearest pair of vertices (of those within the linear resolution of the nearest
 /// distance, the first in the order of the numbers of the vertices of the first side, then of the second), moved on by the
 /// twist. Two open chains are paired end to end: the first vertex of the first with the last of the second.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. What it builds or moves follows from the faces
+/// and edges it works on and from distances measured in them, so it is the same on every image and no image can enter
+/// the domain.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BridgeParameters {
     /// The first side.

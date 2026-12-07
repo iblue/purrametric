@@ -171,6 +171,8 @@ mod symmetry_checks_tests;
 #[cfg(test)]
 mod symmetry_ops_tests;
 #[cfg(test)]
+mod symmetry_rules_tests;
+#[cfg(test)]
 mod symmetry_tests;
 #[cfg(test)]
 mod test_support;
@@ -249,5 +251,5 @@ pub use obj::{ObjError, ObjMesh, ObjOptions};
 pub use ops::slice::{SliceKeep, SliceParameters};
 pub use symmetry::{
     ClearSymmetryParameters, Expansion, Group, MIRROR_PLANES_MAX, MirrorSymmetryParameters, PLANE_ROUNDING_UNITS,
-    RADIAL_COUNT_MAX, RADIAL_COUNT_MIN, RadialSymmetryParameters, Site, Symmetry, SymmetryKind,
+    RADIAL_COUNT_MAX, RADIAL_COUNT_MIN, RadialSymmetryParameters, Site, Symmetry, SymmetryClass, SymmetryKind,
 };

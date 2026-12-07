@@ -1,13 +1,15 @@
 //! Carrying an operation into the frame of a symmetric element.
 //!
-//! An operation names elements of the expanded cage by their sources and the image the caller means, and has
-//! parameters that are geometry. Running it on the expanded cage takes two steps, both done by one traversal of the
-//! operation ([`CageOp::carried`]), the same one that lists the elements it names ([`CageOp::elements`]):
+//! An operation that runs on the expanded cage (every one but those that only move vertices) names elements by their
+//! sources and the image the caller means, and has parameters that are geometry. Running it takes two steps, both done by
+//! one traversal of the operation ([`CageOp::carried`]), the same one that lists the elements it names
+//! ([`CageOp::elements`]):
 //!
 //! 1. The operation is **carried** into the frame of the first element it names: if that is the image `g` of its source,
 //!    every element it names that lies in the same symmetric component is replaced by the element whose image is
 //!    `g⁻¹` times its own, and every parameter that is geometry is mapped by `g⁻¹`. The first element is then its
-//!    source, in the domain.
+//!    source, in the domain. An operation that only moves vertices is carried the same way to the domain alone, where an
+//!    element carried to an image stands for its source.
 //! 2. An element that the operation names as a **set** (what it works on, each element alone) is replaced by all images
 //!    of its source, so that a selection that reaches across a bounding plane is one selection on one cage, without a
 //!    seam. An element that it names as part of a **structure** (a chain, a loop, the elements of a weld, the edge of
@@ -67,6 +69,26 @@ use crate::ops::weld::{WeldByDistanceParameters, WeldParameters};
 use crate::symmetry::Expansion;
 use crate::symmetry::manage::{ClearSymmetryParameters, MirrorSymmetryParameters, RadialSymmetryParameters};
 
+/// How an operation treats the images of a symmetric component: what it moves, it moves in the domain, and the images
+/// follow from the fold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SymmetryClass {
+    /// The operation only moves vertices: it runs on the domain alone, a vertex on a bounding plane stays on it, and the
+    /// two copies of a vertex on the half-planes of a radial symmetry move together. No image takes part.
+    MovesOnly,
+    /// The operation builds and then moves what it built by geometry given as a parameter (a fixed direction and a
+    /// distance, a motion): its building part runs on the expanded cage with nothing moved, and its moving part runs on
+    /// the domain as a move of what the building part left selected. An extrusion that follows the normals, or leaves the
+    /// surface, has no moving part of its own and is [`SymmetryClass::Carried`].
+    BuildsAndMoves,
+    /// The operation runs on the expanded cage with its elements and geometry carried into the frame of the first
+    /// element. No image can enter the domain: the operation moves nothing by a parameter, what it builds follows from
+    /// the faces it works on (so it is the same on every image), or it adds what the caller placed.
+    Carried,
+    /// The operation is refused on a symmetric component: it moves the whole component in place.
+    Refused,
+}
+
 /// What a traversal of an operation does with the elements and the geometry it meets.
 enum Mode<'a> {
     /// Only lists the elements, in the order of the traversal; geometry is left as it is.
@@ -88,7 +110,6 @@ pub(crate) struct Transport<'a> {
     reverses: bool,
     base: u32,
     symmetry: Option<usize>,
-    unreachable: bool,
 }
 
 impl<'a> Transport<'a> {
@@ -102,7 +123,6 @@ impl<'a> Transport<'a> {
             reverses: false,
             base: 0,
             symmetry: None,
-            unreachable: false,
         }
     }
 
@@ -129,7 +149,6 @@ impl<'a> Transport<'a> {
             reverses: false,
             base: 0,
             symmetry: None,
-            unreachable: false,
         };
         if let Some(first) = first
             && let Some(symmetry) = expansion.symmetry_of(first)
@@ -153,12 +172,6 @@ impl<'a> Transport<'a> {
             Mode::Collect(elements) => elements,
             Mode::Carry(_) => Vec::new(),
         }
-    }
-
-    /// True if an element had to be carried to an image the expansion does not hold (a traversal that carries to the
-    /// domain alone met an element that is not a source after the carry).
-    pub(crate) fn is_beyond_domain(&self) -> bool {
-        self.unreachable
     }
 
     fn next_image(&mut self) -> u32 {
@@ -190,11 +203,9 @@ impl<'a> Transport<'a> {
         match expansion.image(source, image) {
             Some(element) => Ok(element),
             None if expansion.has_images() => Err(CageError::NoSuchImage(source)),
-            None => {
-                // A traversal to the domain alone carried the element to an image the domain does not hold.
-                self.unreachable = true;
-                Ok(source)
-            }
+            // A traversal to the domain alone: what an operation moves, it moves in the domain, so an element carried to
+            // an image stands for its source.
+            None => Ok(source),
         }
     }
 
@@ -456,8 +467,21 @@ impl CageOp {
         transport.into_elements()
     }
 
-    /// True for the operations that only move vertices: the domain of a symmetric component alone is enough for them.
-    pub(crate) fn only_moves(&self) -> bool {
+    /// How the operation treats the images of a symmetric component. See [`SymmetryClass`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{CageOp, Elements, Motion, SymmetryClass, TransformParameters};
+    ///
+    /// let op = CageOp::Transform(TransformParameters {
+    ///     elements: Elements::default(),
+    ///     motion: Motion::Translation { offset: Vec3::X },
+    ///     soft: None,
+    /// });
+    /// assert_eq!(op.symmetry_class(), SymmetryClass::MovesOnly);
+    /// ```
+    pub fn symmetry_class(&self) -> SymmetryClass {
         match self {
             CageOp::Transform(_)
             | CageOp::Slide(_)
@@ -465,7 +489,9 @@ impl CageOp {
             | CageOp::Flatten(_)
             | CageOp::Straighten(_)
             | CageOp::Circularize(_)
-            | CageOp::SetPosition(_) => true,
+            | CageOp::SetPosition(_) => SymmetryClass::MovesOnly,
+            CageOp::Duplicate(_) | CageOp::ExtrudeFaces(_) | CageOp::ExtrudeEdges(_) => SymmetryClass::BuildsAndMoves,
+            CageOp::Mirror(_) => SymmetryClass::Refused,
             CageOp::Box(_)
             | CageOp::Plane(_)
             | CageOp::Weld(_)
@@ -476,18 +502,14 @@ impl CageOp {
             | CageOp::Dissolve(_)
             | CageOp::Collapse(_)
             | CageOp::SpinEdge(_)
-            | CageOp::Duplicate(_)
             | CageOp::Detach(_)
             | CageOp::Flip(_)
-            | CageOp::Mirror(_)
             | CageOp::Crease(_)
             | CageOp::Uncrease(_)
             | CageOp::Sharpness(_)
             | CageOp::Freeze(_)
             | CageOp::Unfreeze(_)
             | CageOp::Face(_)
-            | CageOp::ExtrudeFaces(_)
-            | CageOp::ExtrudeEdges(_)
             | CageOp::Inset(_)
             | CageOp::InsertLoop(_)
             | CageOp::InsertPoint(_)
@@ -500,8 +522,71 @@ impl CageOp {
             | CageOp::MirrorSymmetry(_)
             | CageOp::RadialSymmetry(_)
             | CageOp::ClearSymmetry(_)
-            | CageOp::ImportMesh(_) => false,
+            | CageOp::ImportMesh(_) => SymmetryClass::Carried,
         }
+    }
+
+    /// True for the operations that act on every face of the cage without naming one: they touch the symmetric
+    /// components as much as any other.
+    pub(crate) fn acts_on_whole_cage(&self) -> bool {
+        matches!(self, CageOp::Slice(_))
+    }
+
+    /// The two parts of an operation that builds and then moves what it built by geometry given as a parameter: the
+    /// operation with the displacement taken out, and the motion that displaces the vertices of what the first part
+    /// leaves selected. Empty for every other operation, and for an extrusion that follows the normals.
+    ///
+    /// # Errors
+    /// What the parts of the parameter types report ([`DuplicateParameters::parts`],
+    /// [`ExtrudeFacesParameters::parts`], [`ExtrudeEdgesParameters::parts`]).
+    pub(crate) fn displacement_parts(&self) -> Result<Option<(CageOp, Motion)>, CageError> {
+        Ok(match self {
+            CageOp::Duplicate(p) => {
+                let (build, motion) = p.parts()?;
+                Some((CageOp::Duplicate(build), motion))
+            }
+            CageOp::ExtrudeFaces(p) => p.parts()?.map(|(build, motion)| (CageOp::ExtrudeFaces(build), motion)),
+            CageOp::ExtrudeEdges(p) => p.parts()?.map(|(build, motion)| (CageOp::ExtrudeEdges(build), motion)),
+            CageOp::Box(_)
+            | CageOp::Plane(_)
+            | CageOp::Weld(_)
+            | CageOp::WeldByDistance(_)
+            | CageOp::Stitch(_)
+            | CageOp::Unweld(_)
+            | CageOp::Delete(_)
+            | CageOp::Dissolve(_)
+            | CageOp::Collapse(_)
+            | CageOp::SpinEdge(_)
+            | CageOp::Detach(_)
+            | CageOp::Flip(_)
+            | CageOp::Mirror(_)
+            | CageOp::Crease(_)
+            | CageOp::Uncrease(_)
+            | CageOp::Sharpness(_)
+            | CageOp::Freeze(_)
+            | CageOp::Unfreeze(_)
+            | CageOp::Transform(_)
+            | CageOp::Slide(_)
+            | CageOp::Smooth(_)
+            | CageOp::Flatten(_)
+            | CageOp::Straighten(_)
+            | CageOp::Circularize(_)
+            | CageOp::SetPosition(_)
+            | CageOp::Face(_)
+            | CageOp::Inset(_)
+            | CageOp::InsertLoop(_)
+            | CageOp::InsertPoint(_)
+            | CageOp::Subdivide(_)
+            | CageOp::FillHole(_)
+            | CageOp::Bridge(_)
+            | CageOp::OffsetEdges(_)
+            | CageOp::Bevel(_)
+            | CageOp::Slice(_)
+            | CageOp::MirrorSymmetry(_)
+            | CageOp::RadialSymmetry(_)
+            | CageOp::ClearSymmetry(_)
+            | CageOp::ImportMesh(_) => None,
+        })
     }
 
     /// True for the tools that set up or remove the symmetry of a component: they work on the domain and its symmetry
@@ -856,6 +941,7 @@ impl CageError {
             CageError::NothingKept(f) => CageError::NothingKept(face(f)),
             CageError::NoSymmetry(f) => CageError::NoSymmetry(face(f)),
             CageError::NoSuchImage(e) => CageError::NoSuchImage(map(e)),
+            CageError::SymmetricComponent(f) => CageError::SymmetricComponent(face(f)),
             error @ (CageError::SymmetryAnchorMissing(_)
             | CageError::SizeNotPositive(_)
             | CageError::CountOutOfRange(_)

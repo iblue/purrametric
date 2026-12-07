@@ -15,6 +15,11 @@ use crate::source::GeometrySource;
 /// The faces named are removed; an edge or a vertex named removes the faces around it. What the removal leaves
 /// behind goes with it: edges and vertices without faces, and a vertex whose remaining faces fall into several fans
 /// is split into one vertex per fan ([`CageBuilder::split_vertices`]).
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It moves nothing.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DeleteParameters {
     /// What to delete: faces, edges (their faces) and vertices (the faces around them). At least one element.

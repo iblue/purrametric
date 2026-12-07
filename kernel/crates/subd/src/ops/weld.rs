@@ -32,6 +32,12 @@ pub enum WeldTarget {
 /// The vertex that remains keeps its handle, its number and its tags; it is a corner if any of the welded vertices was
 /// one. The edges of the others go to it: two edges that then join the same two vertices become one edge, with the
 /// smaller number and the sharper tag.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. The position of a vertex it makes is that of a
+/// vertex it names or a point between named vertices, so nothing is displaced.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeldParameters {
     /// The vertices to weld, in the order that decides which one is the first and which the last; repeats count once.
@@ -47,6 +53,12 @@ pub struct WeldParameters {
 /// Two vertices are in one group if their distance is at most `distance`, or if a chain of vertices of the selection
 /// joins them in steps of at most `distance` (the groups are transitive). Each group of two or more vertices is welded
 /// at its centroid; the vertex that remains is the one that comes first in the list.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. The position of a vertex it makes is that of a
+/// vertex it names or a point between named vertices, so nothing is displaced.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeldByDistanceParameters {
     /// The vertices to look at, in the order that decides which vertex of a group remains; repeats count once.

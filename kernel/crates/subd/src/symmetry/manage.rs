@@ -21,6 +21,12 @@ use crate::symmetry::{Symmetry, SymmetryKind};
 /// other side is deleted, and the vertices on a plane are put exactly onto it. The other sides are the images of the
 /// kept one, welded at the planes. A component that is symmetric already is expanded first: whether the other side
 /// existed before does not matter, it is replaced by the image.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)) by the tool itself: it expands the components it
+/// replaces, folds or leaves them as they are, and moves no vertex but onto a bounding plane, so no image enters the
+/// domain. It is never run on an expanded cage.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MirrorSymmetryParameters {
     /// A face of each component; two faces of one component count once. At least one.
@@ -34,6 +40,12 @@ pub struct MirrorSymmetryParameters {
 /// One sector is kept, the wedge from the first half-plane of the frame to its turn by 2π / `count`; the component is
 /// cut at the two half-planes, what lies outside is deleted, and every vertex on the second half-plane is put at the
 /// exact turn of its partner on the first. The other sectors are the turns of the kept one.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)) by the tool itself: it expands the components it
+/// replaces, folds or leaves them as they are, and moves no vertex but onto a bounding plane, so no image enters the
+/// domain. It is never run on an expanded cage.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RadialSymmetryParameters {
     /// A face of each component; two faces of one component count once. At least one.
@@ -45,6 +57,12 @@ pub struct RadialSymmetryParameters {
 }
 
 /// The parameters of the tool Clear Symmetry: the images of the components of the given faces become cage of their own.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)) by the tool itself: it expands the components it
+/// replaces, folds or leaves them as they are, and moves no vertex but onto a bounding plane, so no image enters the
+/// domain. It is never run on an expanded cage.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClearSymmetryParameters {
     /// A face of each component; two faces of one component count once. At least one.

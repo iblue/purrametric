@@ -12,6 +12,13 @@ use crate::ops::support::{distinct, moved, require_vertices};
 use crate::source::GeometrySource;
 
 /// The parameters of the tool Straighten: the selected vertices are projected onto a line.
+///
+/// # Under symmetry
+///
+/// Moves only ([`SymmetryClass::MovesOnly`](crate::SymmetryClass::MovesOnly)): on a cage with a symmetric component it
+/// runs on the domain alone, whatever image of its elements is named. A vertex on a bounding plane keeps its place on
+/// it, the two copies of a vertex on the half-planes of a radial symmetry move together, and the images follow from the
+/// fold.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightenParameters {
     /// The vertices to straighten; repeats count once. At least one.

@@ -305,6 +305,9 @@ pub enum CageError {
     /// A parameter of the operation cannot be carried into the frame of the source of the element it names: the
     /// group element turns the world axes of a coordinate into no axis, or reverses the sense of a grid.
     NotMappable(Parameter),
+    /// The operation moves a whole component in place (Mirror) and the face lies in a component with a symmetry: the
+    /// domain would leave its fundamental domain. Clear the symmetry first.
+    SymmetricComponent(CageFaceId),
 }
 
 impl CageError {
@@ -387,7 +390,8 @@ impl CageError {
             | CageError::NothingKept(_)
             | CageError::NoSymmetry(_)
             | CageError::NoSuchImage(_)
-            | CageError::NotMappable(_) => None,
+            | CageError::NotMappable(_)
+            | CageError::SymmetricComponent(_) => None,
         }
     }
 }

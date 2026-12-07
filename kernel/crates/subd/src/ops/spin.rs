@@ -14,6 +14,11 @@ use crate::source::GeometrySource;
 /// Walking the boundary of the two faces joined along the edge in the direction of the faces, the edge from `a` to `b`
 /// is replaced by the edge from the vertex after `a` to the vertex after `b`: counter-clockwise seen from the side the
 /// faces face. Both faces keep their handles, numbers and numbers of sides; the new edge is smooth.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It moves nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpinEdgeParameters {
     /// The edge to turn, an inner edge.

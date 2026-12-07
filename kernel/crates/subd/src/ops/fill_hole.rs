@@ -35,6 +35,13 @@ pub enum HoleFill {
 /// The loop is the boundary loop through the edge. Its vertices are listed from the origin of the edge in the direction
 /// the faces beside the loop run along it, and the faces that fill the hole run the other way along it, so that the cage
 /// keeps its orientation.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. What it builds or moves follows from the faces
+/// and edges it works on and from distances measured in them, so it is the same on every image and no image can enter
+/// the domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FillHoleParameters {
     /// A boundary edge of the loop to fill.

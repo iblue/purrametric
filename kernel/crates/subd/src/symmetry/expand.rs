@@ -243,6 +243,18 @@ impl Expansion {
         self.label.get(&source).copied()
     }
 
+    /// The vertices of the cage that was expanded that lie in the component of the symmetry with this index, in ascending
+    /// order of their handles.
+    pub(crate) fn sources_of(&self, symmetry: usize) -> Vec<CageVertexId> {
+        self.label
+            .iter()
+            .filter_map(|(&element, &label)| match element {
+                Element::Vertex(vertex) if label == symmetry => Some(vertex),
+                Element::Vertex(_) | Element::Edge(_) | Element::Face(_) => None,
+            })
+            .collect()
+    }
+
     /// The faces of the expanded cage that belong to an expanded component, with their symmetry.
     pub(crate) fn face_labels(&self) -> &BTreeMap<CageFaceId, usize> {
         &self.face_label
@@ -445,15 +457,8 @@ fn expand_component(
     }
     for &face in faces {
         let corners = cage.face(face).corners();
-        let lies_in = group.bounds().iter().any(|plane| {
-            corners.iter().all(|&corner| {
-                compare_with_tolerance(
-                    crate::symmetry::group::signed_distance(plane, cage.vertex(corner).position()),
-                    0.0,
-                    LINEAR_RESOLUTION,
-                ) == Comparison::Within
-            })
-        });
+        let positions: Vec<_> = corners.iter().map(|&corner| cage.vertex(corner).position()).collect();
+        let lies_in = group.face_is_an_image(&positions);
         if lies_in {
             return Err(CageError::SymmetryFaceInPlane(face));
         }
@@ -462,21 +467,8 @@ fn expand_component(
     // The partners of a radial symmetry: the vertices on the second half-plane and their turned partners.
     let (partner_of_second, second_of_first) = pair_halves(cage, group, &vertices, &sites, Pairing::Check)?;
 
-    // The tags of a pair are shared: the expanded vertex is a corner or frozen if either is.
-    let flags = |vertex: CageVertexId| {
-        let partner = partner_of_second
-            .get(&vertex)
-            .or_else(|| second_of_first.get(&vertex))
-            .copied();
-        let own = cage.vertex(vertex);
-        match partner {
-            Some(other) => (
-                own.is_corner() || cage.vertex(other).is_corner(),
-                own.is_frozen() || cage.vertex(other).is_frozen(),
-            ),
-            None => (own.is_corner(), own.is_frozen()),
-        }
-    };
+    // The two copies of a pair carry the same tags (checked by the pairing), so a vertex has its own.
+    let flags = |vertex: CageVertexId| (cage.vertex(vertex).is_corner(), cage.vertex(vertex).is_frozen());
 
     // The images of the vertices: first those that are not on the second half-plane, then those that are.
     let mut table: BTreeMap<CageVertexId, Vec<CageVertexId>> = BTreeMap::new();
@@ -608,7 +600,8 @@ pub(crate) enum Pairing {
     /// A vertex without a partner is an ordinary vertex of the seam (the faces beside the other half-plane were
     /// deleted); partners are placed exactly by the fold afterwards.
     Fold,
-    /// As `Fold`, and the partners must be exact turns of each other: the invariant of a cage with the symmetry.
+    /// As `Fold`, and the partners must be exact turns of each other and agree in their tags: the invariant of a cage
+    /// with the symmetry.
     Check,
 }
 
@@ -622,7 +615,7 @@ pub(crate) enum Pairing {
 ///
 /// # Errors
 /// [`CageError::SymmetryBroken`], for [`Pairing::Establish`], for a vertex on one half-plane that has no partner on the
-/// other or shares its partner; for [`Pairing::Check`] for a pair that is not an exact turn.
+/// other or shares its partner; for [`Pairing::Check`] for a pair that is not an exact turn or whose copies differ in their corner or frozen tag.
 pub(crate) fn pair_halves(
     cage: &Cage,
     group: &Group,
@@ -672,8 +665,12 @@ pub(crate) fn pair_halves(
             }
             continue;
         };
-        if pairing == Pairing::Check && !bitwise_equal(&turn.apply_point(position(first)), &position(second)) {
-            return Err(CageError::SymmetryBroken(second));
+        if pairing == Pairing::Check {
+            let (a, b) = (cage.vertex(first), cage.vertex(second));
+            let exact = bitwise_equal(&turn.apply_point(position(first)), &position(second));
+            if !exact || a.is_corner() != b.is_corner() || a.is_frozen() != b.is_frozen() {
+                return Err(CageError::SymmetryBroken(second));
+            }
         }
         by_first.insert(first, second);
         by_second.insert(second, first);

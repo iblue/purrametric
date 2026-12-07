@@ -6,9 +6,18 @@
 //! onto it. The reverse is the expansion: the domain and its images under every element of the group, welded where they
 //! share a vertex on a bounding plane.
 //!
-//! An operation on a cage with symmetric components runs on the expanded cage: the elements it names (by their sources
-//! in the domain and the image the caller means) are carried into the frame of the first of them and, where they form
-//! a set, closed under the group; the geometric parameters are carried with them. The result is folded.
+//! **What an operation moves, it moves in the domain, and the images follow from the fold.** Every operation has a
+//! [`SymmetryClass`]. An operation that only moves vertices runs on the domain alone. One that builds and then moves
+//! what it built by geometry given as a parameter (a fixed direction and a distance, a motion) runs its building part on
+//! the expanded cage with nothing moved, and its moving part on the domain, as a move of what the building part left
+//! selected. Every other operation runs on the expanded cage: the elements it names (by their sources in the domain and
+//! the image the caller means) are carried into the frame of the first of them and, where they form a set, closed under
+//! the group, and the geometric parameters are carried with them; it moves nothing by a parameter, so no image can
+//! enter the domain. The result is folded.
+//!
+//! **The two copies of a vertex on the half-planes of a radial symmetry are one vertex of the whole cage.** Both stay on
+//! their half-planes when moved, the copy on the first half-plane decides where both lie (a move of the second alone
+//! places the first at its turn back), and they have the same tags.
 //!
 //! # How a symmetric component is named
 //!
@@ -36,6 +45,7 @@ pub use expand::Expansion;
 pub(crate) use group::signed_distance;
 pub use group::{Group, PLANE_ROUNDING_UNITS, Site, SymmetryKind};
 pub use manage::{ClearSymmetryParameters, MirrorSymmetryParameters, RadialSymmetryParameters};
+pub use transport::SymmetryClass;
 
 use crate::cage::Cage;
 use crate::error::CageError;

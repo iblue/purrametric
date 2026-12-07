@@ -16,6 +16,11 @@ use crate::source::GeometrySource;
 /// separates into several fans is replaced by one vertex per fan, at the same position. The fan with the face of the
 /// smallest number keeps the vertex, the others get new ones, and the edges of a moved fan take over the tag of the
 /// edge they replace. A vertex at which the cut ends inside the surface stays one vertex.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. It moves nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnweldParameters {
     /// The edges to cut open, each an inner edge (two faces); repeats count once. At least one.

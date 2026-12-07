@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_naming::NameCounters;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, classify, equal_exact};
+use pm_numerics::equal_exact;
 
 use crate::builder::CageBuilder;
 use crate::cage::{Cage, Element, ElementKind, Elements};
@@ -13,7 +13,7 @@ use crate::ops::slice::{SliceKeep, slice_scoped};
 use crate::ops::support::checked;
 use crate::symmetry::Symmetry;
 use crate::symmetry::expand::{Pairing, pair_halves};
-use crate::symmetry::group::{Group, Site, signed_distance};
+use crate::symmetry::group::{Group, Site};
 
 /// Folds every symmetric component of `cage` into the fundamental domain of its symmetry.
 ///
@@ -146,14 +146,8 @@ pub(crate) fn fold_scope(
             let outside = corners
                 .iter()
                 .any(|&corner| group.site(cage.vertex(corner).position()) == Site::Outside);
-            let in_plane = group.bounds().iter().any(|plane| {
-                corners.iter().all(|&corner| {
-                    classify(
-                        signed_distance(plane, cage.vertex(corner).position()),
-                        LINEAR_RESOLUTION,
-                    ) == Comparison::Within
-                })
-            });
+            let positions: Vec<_> = corners.iter().map(|&corner| cage.vertex(corner).position()).collect();
+            let in_plane = group.face_is_an_image(&positions);
             outside || in_plane
         })
         .collect();
@@ -212,14 +206,9 @@ pub(crate) fn fold_scope(
                 }
                 builder.set_position(second, placed);
             }
-            let (corner, frozen) = (
-                cage.vertex(first).is_corner() || cage.vertex(second).is_corner(),
-                cage.vertex(first).is_frozen() || cage.vertex(second).is_frozen(),
-            );
-            builder.set_corner(first, corner);
-            builder.set_corner(second, corner);
-            builder.set_frozen(first, frozen);
-            builder.set_frozen(second, frozen);
+            // The two copies are one vertex: the copy on the first half-plane decides its tags.
+            builder.set_corner(second, cage.vertex(first).is_corner());
+            builder.set_frozen(second, cage.vertex(first).is_frozen());
         }
         // The two sides of the seam are one edge in the expanded cage: they carry the sharper of their tags.
         let seam: Vec<_> = cage

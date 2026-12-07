@@ -36,6 +36,13 @@ pub enum OffsetSide {
 /// Where chosen edges are neighbours in a chain and the faces beside them share a side, the point on that side is the
 /// same vertex for both: the new edges join. Where a chain ends inside the surface, the face beyond its last chosen edge
 /// is not offset, and gets the end of the new edge as a corner on its side: a quad becomes a face of five sides.
+///
+/// # Under symmetry
+///
+/// Carried ([`SymmetryClass::Carried`](crate::SymmetryClass::Carried)): it runs on the expanded cage with its elements
+/// and geometry carried into the frame of the first element it names. What it builds or moves follows from the faces
+/// and edges it works on and from distances measured in them, so it is the same on every image and no image can enter
+/// the domain.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OffsetEdgesParameters {
     /// The edges to offset: at least one.
