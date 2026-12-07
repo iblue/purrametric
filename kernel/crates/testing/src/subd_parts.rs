@@ -502,7 +502,7 @@ const DOME_HEIGHT: f64 = 3.0;
 
 /// A pentagon raised over the rim, and five quads from its sides to the rim: an open cage whose pentagon has five
 /// vertices of three edges each.
-fn dome_cage() -> Cage {
+pub(crate) fn dome_cage() -> Cage {
     let mut builder = CageBuilder::new(&Cage::new());
     let inner: Vec<CageVertexId> = (0..DOME_SIDES)
         .map(|i| builder.add_vertex(on_circle(DOME_RADII[0], i as f64 / DOME_SIDES as f64, DOME_HEIGHT)))
