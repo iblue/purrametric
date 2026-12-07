@@ -754,6 +754,34 @@ impl Vec3 {
         atan2(self.cross(other).length(), self.dot(other))
     }
 
+    /// The length of the closed polygon through `corners`: the sum of the lengths of its sides, the last joined to the
+    /// first.
+    ///
+    /// # Parameters
+    /// - `corners`: the corners of the polygon in order.
+    ///
+    /// # Returns
+    /// The perimeter; zero for fewer than two corners.
+    ///
+    /// # Cost
+    /// O(corners), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// let square = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+    /// assert_eq!(Vec3::perimeter(&square), 4.0);
+    /// ```
+    pub fn perimeter(corners: &[Vec3]) -> f64 {
+        if corners.len() < 2 {
+            return 0.0;
+        }
+        (0..corners.len())
+            .map(|k| corners[k].dist(corners[(k + 1) % corners.len()]))
+            .sum()
+    }
+
     /// The area vector of the closed polygon through `corners`: half the sum of p × q over its sides p → q. Its
     /// direction is the normal of the polygon (the one the corners run counter-clockwise about), its length the area;
     /// for a polygon that is not planar it is the area of the polygon's projection onto the best-fitting direction
@@ -945,6 +973,16 @@ mod tests {
         // A triangle is half the cross product of two of its sides.
         let triangle = [Vec3::ZERO, Vec3::X, Vec3::Y];
         assert_eq!(Vec3::area_vector(triangle), Vec3::new(0.0, 0.0, 0.5));
+    }
+
+    #[test]
+    fn the_perimeter_of_a_polygon_closes_it() {
+        assert_eq!(Vec3::perimeter(&[]), 0.0);
+        assert_eq!(Vec3::perimeter(&[Vec3::X]), 0.0);
+        // Two corners are a segment run there and back.
+        assert_eq!(Vec3::perimeter(&[Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0)]), 10.0);
+        let triangle = [Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0), Vec3::new(3.0, 4.0, 0.0)];
+        assert_eq!(Vec3::perimeter(&triangle), 12.0);
     }
 
     #[test]

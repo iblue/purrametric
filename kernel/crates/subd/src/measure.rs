@@ -101,10 +101,7 @@ impl Cage {
         let topology = self.topology();
         let area = self.face_area_vector(face);
         let corners: Vec<Vec3> = topology.face_vertices(face).map(|v| self.position_at(v)).collect();
-        let perimeter: f64 = (0..corners.len())
-            .map(|k| corners[k].dist(corners[(k + 1) % corners.len()]))
-            .sum();
-        match classify(area.length(), LINEAR_RESOLUTION * perimeter) {
+        match classify(area.length(), LINEAR_RESOLUTION * Vec3::perimeter(&corners)) {
             Comparison::Greater => area.normalized(),
             Comparison::Within | Comparison::Less => None,
         }
@@ -146,12 +143,43 @@ impl Cage {
     }
 }
 
+/// True if the polygon through `corners` has an area along `normal` that exceeds the linear resolution times its
+/// perimeter: it still faces the way `normal` does, and is not a sliver. Used to find out whether moving the corners of a
+/// face turned it over.
+///
+/// # Parameters
+/// - `corners`: the corners of the polygon in order.
+/// - `normal`: a unit vector, the direction the polygon is to face.
+pub(crate) fn has_area_along(corners: &[Vec3], normal: Vec3) -> bool {
+    let area = Vec3::area_vector(corners.iter().copied()).dot(normal);
+    classify(area, LINEAR_RESOLUTION * Vec3::perimeter(corners)) == Comparison::Greater
+}
+
 #[cfg(test)]
 mod tests {
     use pm_numerics::Vec3;
 
+    use super::has_area_along;
     use crate::test_support::{cube, grid, grid_with};
     use crate::{FaceIndex, HalfEdgeIndex, VertexIndex};
+
+    #[test]
+    fn a_polygon_has_area_along_the_direction_it_faces_and_not_against_it_or_as_a_sliver() {
+        let square = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+        assert!(has_area_along(&square, Vec3::Z));
+        assert!(!has_area_along(&square, -Vec3::Z));
+        assert!(!has_area_along(&square, Vec3::X), "seen edge-on it has none");
+        let reversed: Vec<Vec3> = square.iter().rev().copied().collect();
+        assert!(!has_area_along(&reversed, Vec3::Z));
+        // A sliver of a width below the linear resolution times its length.
+        let sliver = [
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::new(1.0, 1e-9, 0.0),
+            Vec3::new(0.0, 1e-9, 0.0),
+        ];
+        assert!(!has_area_along(&sliver, Vec3::Z));
+    }
 
     #[test]
     fn the_area_vector_and_normal_of_a_face_follow_its_corners() {

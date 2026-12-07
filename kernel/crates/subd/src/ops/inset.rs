@@ -7,6 +7,7 @@ use pm_numerics::{ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, class
 use crate::cage::Cage;
 use crate::error::{CageError, Parameter};
 use crate::ids::{CageFaceId, VertexIndex};
+use crate::measure::has_area_along;
 use crate::ops::region::{self, Grouping, Shell};
 use crate::ops::{Outcome, face_set, size};
 use crate::source::GeometrySource;
@@ -193,11 +194,7 @@ fn check_not_turned_over(
             .face_normal(face)
             .ok_or(CageError::FaceWithoutNormal(topology.face_id(face)))?;
         let corners: Vec<Vec3> = topology.face_vertices(face).map(moved).collect();
-        let perimeter: f64 = (0..corners.len())
-            .map(|k| corners[k].dist(corners[(k + 1) % corners.len()]))
-            .sum();
-        let area = Vec3::area_vector(corners.iter().copied()).dot(normal);
-        if classify(area, LINEAR_RESOLUTION * perimeter) != Comparison::Greater {
+        if !has_area_along(&corners, normal) {
             return Err(CageError::InsetTooLarge(topology.face_id(face)));
         }
     }

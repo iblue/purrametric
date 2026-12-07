@@ -21,6 +21,7 @@ use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::{CageError, Parameter};
 use crate::ids::{CageEdgeId, CageVertexId, EdgeIndex, FaceIndex, HalfEdgeIndex, VertexIndex};
+use crate::measure::has_area_along;
 use crate::ops::{Outcome, count, edge_index, size};
 use crate::sharpness::{FACE_SIDES_MAX, Sharpness};
 use crate::source::GeometrySource;
@@ -462,11 +463,7 @@ impl Bevel<'_> {
             .face_normal(face)
             .ok_or(CageError::FaceWithoutNormal(topology.face_id(face)))?;
         let positions: Vec<Vec3> = corners.iter().map(|&v| built.vertex(v).position()).collect();
-        let perimeter: f64 = (0..positions.len())
-            .map(|k| positions[k].dist(positions[(k + 1) % positions.len()]))
-            .sum();
-        let area = Vec3::area_vector(positions.iter().copied()).dot(normal);
-        if classify(area, LINEAR_RESOLUTION * perimeter) != Comparison::Greater {
+        if !has_area_along(&positions, normal) {
             return Err(CageError::BevelTooLarge(topology.edge_id(topology.edge(chosen_side))));
         }
         Ok(())
