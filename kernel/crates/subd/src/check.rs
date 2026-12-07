@@ -53,7 +53,7 @@ impl Cage {
                 return Err(CageError::SharpnessOutOfRange(id));
             }
         }
-        Ok(())
+        self.check_symmetries()
     }
 
     /// Checks the invariant of the positions alone: every position is finite and inside the model space.

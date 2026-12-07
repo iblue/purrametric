@@ -85,7 +85,9 @@ mod stencil;
 mod store;
 mod subd_error;
 mod surface;
+mod symmetry;
 mod topology;
+mod obj;
 
 // Walking the cage, the selection queries, and the measures of faces the tools that edit the topology use.
 mod measure;
@@ -124,6 +126,7 @@ mod limit_weights_tests;
 mod objective_survey;
 #[cfg(test)]
 mod objective_tests;
+mod obj_tests;
 #[cfg(test)]
 mod ops_shape_tests;
 #[cfg(test)]
@@ -139,6 +142,8 @@ mod query_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
+mod slice_tests;
+#[cfg(test)]
 mod shape_tests;
 #[cfg(test)]
 mod surface_support;
@@ -146,6 +151,7 @@ mod surface_support;
 mod surface_tests;
 #[cfg(test)]
 mod survey_tests;
+mod symmetry_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -217,3 +223,11 @@ pub use ops::region::Grouping;
 pub use ops::subdivide::{SubdivideKind, SubdivideParameters};
 pub use select::{ElementKinds, SelectQuery, SimilarKind};
 pub use walk::{Chain, EdgeRing};
+
+// Slice, the symmetry of a component and the exchange of cages as OBJ.
+pub use obj::{ObjError, ObjMesh, ObjOptions};
+pub use ops::slice::{SliceKeep, SliceParameters};
+pub use symmetry::{
+    ClearSymmetryParameters, Expansion, Group, MIRROR_PLANES_MAX, MirrorSymmetryParameters, PLANE_ROUNDING_UNITS,
+    RADIAL_COUNT_MAX, RADIAL_COUNT_MIN, RadialSymmetryParameters, Site, Symmetry, SymmetryKind,
+};

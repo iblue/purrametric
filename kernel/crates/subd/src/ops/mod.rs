@@ -273,3 +273,6 @@ pub(crate) fn direction(value: Vec3, which: Parameter) -> Result<Vec3, CageError
     }
     value.normalized().ok_or(CageError::ZeroDirection)
 }
+
+// Slice.
+pub(crate) mod slice;

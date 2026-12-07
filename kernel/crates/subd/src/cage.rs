@@ -13,6 +13,7 @@ use crate::error::CageError;
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId};
 use crate::layout::LayoutSlot;
 use crate::sharpness::Sharpness;
+use crate::symmetry::Symmetry;
 use crate::topology::CageTopology;
 
 /// Corners of a face that live inside the face without allocation: faces of quads are the normal case.
@@ -215,6 +216,8 @@ pub struct Cage {
     pub(crate) edges: Arena<CageEdgeId, CageEdge>,
     pub(crate) faces: Arena<CageFaceId, CageFace>,
     pub(crate) numbers: CageNumbers,
+    /// The symmetric components, by the number of their anchor face, in ascending order of it.
+    pub(crate) symmetries: Vec<Symmetry>,
     topology: Cache<Arc<CageTopology>>,
     pub(crate) layout_slot: LayoutSlot,
 }
@@ -238,6 +241,7 @@ impl Cage {
                 faces: PersistentMap::new(),
                 counters: NameCounters::new(),
             },
+            symmetries: Vec::new(),
             topology: Cache::new(),
             layout_slot: LayoutSlot::default(),
         }

@@ -43,7 +43,11 @@ use crate::ops::insert_point::{self, InsertPointParameters};
 use crate::ops::inset::{self, InsetParameters};
 use crate::ops::offset_edges::{self, OffsetEdgesParameters};
 use crate::ops::subdivide::{self, SubdivideParameters};
+use crate::ops::slice::{self, SliceParameters};
 use crate::source::GeometrySource;
+use crate::obj::{self, ObjMesh};
+use crate::symmetry::manage;
+use crate::symmetry::{ClearSymmetryParameters, MirrorSymmetryParameters, RadialSymmetryParameters};
 
 /// A tool: one variant per tool, with the parameters of the tool.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +127,17 @@ pub enum CageOp {
     OffsetEdges(OffsetEdgesParameters),
     /// Selected edges replaced by a strip of faces.
     Bevel(BevelParameters),
+    // Slice, the symmetry tools and Import Mesh.
+    /// Every face a plane crosses is cut along it; one side is optionally deleted.
+    Slice(SliceParameters),
+    /// Components become symmetric at up to three planes.
+    MirrorSymmetry(MirrorSymmetryParameters),
+    /// Components become symmetric about an axis.
+    RadialSymmetry(RadialSymmetryParameters),
+    /// The images of symmetric components become cage of their own.
+    ClearSymmetry(ClearSymmetryParameters),
+    /// The faces of an OBJ file are added as components.
+    ImportMesh(ObjMesh),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -186,11 +201,112 @@ impl Cage {
     /// # let _ = Vec3::ZERO;
     /// ```
     pub fn apply(&self, op: &CageOp, context: &dyn GeometrySource) -> Result<Applied, CageError> {
+        self.apply_images(op, &[], context)
+    }
+
+    /// Applies an operation that names elements of the expanded cage: each element it names is a source in the domain,
+    /// and `images` says which image of it is meant (see [`Cage::expansion`]).
+    ///
+    /// For a cage without symmetric components, or an operation that names nothing in one, the images must all be 0 and
+    /// this is [`Cage::apply`]. Otherwise the operation runs on the domain alone if it only moves vertices, else on the
+    /// expanded cage: it is carried into the frame of the first element it names (that element becomes its source, and
+    /// every geometric parameter is mapped by the inverse of its group element), the elements it works on as a set are
+    /// replaced by all their images, it runs, and the result is folded back into the domain, which numbers what is new
+    /// as if the operation had run on the domain alone. The elements of the result are those of the domain.
+    ///
+    /// # Parameters
+    /// - `op`: the operation, naming source elements.
+    /// - `images`: for each element `op.elements()` lists, in that order, the image of it that is meant; missing entries
+    ///   are 0.
+    /// - `context`: the geometry of other features.
+    ///
+    /// # Errors
+    /// As [`Cage::apply`]; [`CageError::NoSuchImage`] for an image an element does not have;
+    /// [`CageError::NotMappable`] for a parameter that cannot be carried; [`CageError::SymmetryConflict`] if the
+    /// operation joined components with different symmetries; the symmetry errors if the fold leaves a domain that
+    /// cannot be expanded. The cage is untouched in every case.
+    ///
+    /// # Cost
+    /// That of [`Cage::apply`] for a cage without symmetry or an operation that only moves vertices; otherwise the
+    /// expansion, the operation on the expanded cage and the fold: O(G n log n) for a group of size G.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane};
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{
+    ///     Anchor, BoxParameters, Cage, CageOp, Element, Elements, MirrorSymmetryParameters, Motion, NoGeometry,
+    ///     Placement, TransformParameters,
+    /// };
+    ///
+    /// let boxed = BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Centre },
+    ///     length: 2.0,
+    ///     width: 2.0,
+    ///     height: 2.0,
+    ///     faces: [2, 1, 1],
+    /// };
+    /// let cage = Cage::new().apply(&CageOp::Box(boxed), &NoGeometry).expect("a box").cage;
+    /// let face = cage.faces().next().expect("a face").0;
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"));
+    /// let mirror = CageOp::MirrorSymmetry(MirrorSymmetryParameters { faces: vec![face], planes: vec![plane] });
+    /// let half = cage.apply(&mirror, &NoGeometry).expect("symmetric").cage;
+    ///
+    /// // Raise a vertex of the domain: its image on the other side rises with it.
+    /// let (vertex, _) = half.vertices().find(|(_, v)| v.position().x > 0.5).expect("a vertex");
+    /// let up = Motion::Translation { offset: Vec3::new(0.0, 0.0, 0.5) };
+    /// let op = CageOp::Transform(TransformParameters {
+    ///     elements: Elements { vertices: vec![vertex], ..Elements::default() },
+    ///     motion: up,
+    ///     soft: None,
+    /// });
+    /// assert_eq!(op.elements(), vec![Element::Vertex(vertex)]);
+    /// let raised = half.apply_images(&op, &[0], &NoGeometry).expect("a move").cage;
+    /// let expanded = raised.expansion().expect("expandable");
+    /// let (_, mirrored) = expanded.cage().vertices().find(|(_, v)| v.position().x < -0.5 && v.position().z > 1.0).expect("the image");
+    /// assert!(mirrored.position().x < 0.0);
+    /// ```
+    pub fn apply_images(&self, op: &CageOp, images: &[u32], context: &dyn GeometrySource) -> Result<Applied, CageError> {
+        if self.symmetries.is_empty() || op.is_symmetry_tool() {
+            if let Some((element, _)) = op.elements().into_iter().zip(images).find(|&(_, &image)| image != 0) {
+                return Err(CageError::NoSuchImage(element));
+            }
+            return self.apply_plain(op, context);
+        }
+        self.apply_symmetric(op, images, context)
+    }
+
+    /// Applies an operation to the cage as it is, without regard to its symmetries.
+    pub(crate) fn apply_plain(&self, op: &CageOp, context: &dyn GeometrySource) -> Result<Applied, CageError> {
         let Outcome {
             cage,
             created,
             selection,
-        } = match op {
+        } = self.run_operation(op, context)?;
+        let cage = self.restore_frozen(cage)?;
+        self.finish(op, cage, created, selection)
+    }
+
+    /// The cage after the check that an operation left it valid; a violation is a bug of the operation.
+    pub(crate) fn finish(&self, op: &CageOp, cage: Cage, created: Elements, selection: Elements) -> Result<Applied, CageError> {
+        if let Err(violation) = cage.check() {
+            Bug::raise(
+                BugKind::Check,
+                Module::Subd,
+                Vec::new(),
+                format!("the operation {op:?} left a cage that violates its invariants: {violation:?}"),
+            );
+        }
+        Ok(Applied {
+            cage,
+            created,
+            selection,
+        })
+    }
+
+    /// Runs the operation on the cage: the function of its tool.
+    pub(crate) fn run_operation(&self, op: &CageOp, context: &dyn GeometrySource) -> Result<Outcome, CageError> {
+        Ok(match op {
             CageOp::Box(parameters) => cuboid::run(self, parameters, context)?,
             CageOp::Plane(parameters) => plane::run(self, parameters, context)?,
             CageOp::Weld(parameters) => weld::run(self, parameters, context)?,
@@ -228,20 +344,11 @@ impl Cage {
             CageOp::Bridge(parameters) => bridge::run(self, parameters, context)?,
             CageOp::OffsetEdges(parameters) => offset_edges::run(self, parameters, context)?,
             CageOp::Bevel(parameters) => bevel::run(self, parameters, context)?,
-        };
-        let cage = self.restore_frozen(cage)?;
-        if let Err(violation) = cage.check() {
-            Bug::raise(
-                BugKind::Check,
-                Module::Subd,
-                Vec::new(),
-                format!("the operation {op:?} left a cage that violates its invariants: {violation:?}"),
-            );
-        }
-        Ok(Applied {
-            cage,
-            created,
-            selection,
+            CageOp::Slice(parameters) => slice::run(self, parameters, context)?,
+            CageOp::MirrorSymmetry(parameters) => manage::run_mirror(self, parameters, context)?,
+            CageOp::RadialSymmetry(parameters) => manage::run_radial(self, parameters, context)?,
+            CageOp::ClearSymmetry(parameters) => manage::run_clear(self, parameters, context)?,
+            CageOp::ImportMesh(mesh) => obj::run(self, mesh, context)?,
         })
     }
 
