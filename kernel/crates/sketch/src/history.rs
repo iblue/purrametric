@@ -1,96 +1,15 @@
 //! Undo and redo while a sketch is edited. The history lies in the sketch module so that it runs in the front end
-//! too. It stores snapshots, every state as a whole sketch: sketches share their unchanged parts, so a snapshot costs
-//! little more than what changed.
-//!
-//! Dragging enters nothing: the results of `drag` are for display only, and at the end of a drag the last sketch is
-//! entered with [`SketchHistory::push`] as one step.
+//! too; it is the generic [`History`] of `pm-arena`, which the open cage uses as well.
+
+use pm_arena::History;
 
 use crate::sketch::Sketch;
 
-/// The states of a sketch being edited and which one is current.
-///
-/// Invariant: `states` is not empty and `current` < `states.len()`; `revision` grows with every change of the current
-/// state. Established by [`SketchHistory::new`] and kept
-/// by every method.
-///
-/// # Cost
-/// 32 bytes inline, one sketch per state (shared parts counted once).
-#[derive(Clone, Debug)]
-pub struct SketchHistory {
-    states: Vec<Sketch>,
-    current: usize,
-    revision: u32,
-}
-
-impl SketchHistory {
-    /// A history with `sketch` as its only state. Fills a gap: the history starts with the sketch that is opened.
-    pub fn new(sketch: Sketch) -> SketchHistory {
-        SketchHistory {
-            states: vec![sketch],
-            current: 0,
-            revision: 0,
-        }
-    }
-
-    /// The current sketch.
-    pub fn current(&self) -> &Sketch {
-        &self.states[self.current]
-    }
-
-    /// Discards every state after the current one, appends `sketch` and makes it current.
-    pub fn push(&mut self, sketch: Sketch) {
-        self.states.truncate(self.current + 1);
-        self.states.push(sketch);
-        self.current += 1;
-        self.revision += 1;
-    }
-
-    /// Goes back one step and returns the sketch then current; empty if there is no previous state.
-    pub fn undo(&mut self) -> Option<&Sketch> {
-        if !self.has_previous() {
-            return None;
-        }
-        self.current -= 1;
-        self.revision += 1;
-        Some(self.current())
-    }
-
-    /// Goes forward one step and returns the sketch then current; empty if there is no next state.
-    pub fn redo(&mut self) -> Option<&Sketch> {
-        if !self.has_next() {
-            return None;
-        }
-        self.current += 1;
-        self.revision += 1;
-        Some(self.current())
-    }
-
-    /// How often the current state changed: a number that differs for every state the history has made current, so
-    /// that the application can tell whether what it asked about the current sketch is still valid. Fills a gap.
-    ///
-    /// # Cost
-    /// O(1).
-    pub fn revision(&self) -> u32 {
-        self.revision
-    }
-
-    /// True if there is a state to go back to. Fills a gap: the application enables its undo command by it.
-    pub fn has_previous(&self) -> bool {
-        self.current > 0
-    }
-
-    /// True if there is a state to go forward to.
-    pub fn has_next(&self) -> bool {
-        self.current + 1 < self.states.len()
-    }
-
-    /// Keeps only the current sketch, e.g. when the sketch is closed.
-    pub fn compact(&mut self) {
-        let current = self.states.swap_remove(self.current);
-        self.states = vec![current];
-        self.current = 0;
-    }
-}
+/// The states of a sketch being edited and which one is current: every state is a whole sketch, and sketches share
+/// their unchanged parts, so a snapshot costs little more than what changed. Dragging enters nothing: the results of
+/// `drag` are for display only, and at the end of a drag the last sketch is entered with [`History::push`] as one
+/// step.
+pub type SketchHistory = History<Sketch>;
 
 #[cfg(test)]
 mod tests {

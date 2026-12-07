@@ -1,8 +1,8 @@
 //! Short lists that live inside the object up to a fixed number of elements and on the heap beyond it.
 //!
-//! The lists downwards in the topology are short (a loop has 4 to 5 lanes, a vertex 3 edges), so the great majority
-//! of objects needs no allocation of its own: a leaf of the arena is copied as a whole, and reading does not jump
-//! through a pointer.
+//! The lists of the objects stored in an arena are short (a loop of the topology has 4 to 5 lanes, a vertex 3 edges, a
+//! face of a cage 4 corners), so the great majority of objects needs no allocation of its own: a leaf of the arena is
+//! copied as a whole, and reading does not jump through a pointer.
 
 use std::fmt;
 

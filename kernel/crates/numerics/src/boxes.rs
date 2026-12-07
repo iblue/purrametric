@@ -9,7 +9,7 @@
 
 use std::cmp::Ordering;
 
-use crate::accuracy::MODEL_SPACING;
+use crate::accuracy::{MODEL_EXTENT, MODEL_SPACING};
 use crate::compare::clamp_exact;
 use crate::range::Range;
 use crate::total_order_key;
@@ -400,6 +400,19 @@ impl Box3 {
         Box3 { min: p, max: p }
     }
 
+    /// The model space: the cube of every coordinate in [−[`MODEL_EXTENT`], [`MODEL_EXTENT`]], in which every point of
+    /// every body lies.
+    ///
+    /// # Returns
+    /// A box that contains exactly the finite points of the model space; no point with a NaN coordinate, and none
+    /// beyond the extent.
+    pub fn model_space() -> Box3 {
+        Box3 {
+            min: Vec3::new(-MODEL_EXTENT, -MODEL_EXTENT, -MODEL_EXTENT),
+            max: Vec3::new(MODEL_EXTENT, MODEL_EXTENT, MODEL_EXTENT),
+        }
+    }
+
     /// The smallest box around `points`; empty for none.
     ///
     /// # Cost
@@ -666,6 +679,17 @@ fn clip_slabs(axes: impl Iterator<Item = (f64, f64, f64, f64)>) -> Option<Range>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_model_space_holds_the_points_of_the_model_and_nothing_else() {
+        let space = Box3::model_space();
+        assert!(space.contains(Vec3::ZERO));
+        assert!(space.contains(Vec3::new(MODEL_EXTENT, -MODEL_EXTENT, 0.0)));
+        assert!(!space.contains(Vec3::new(MODEL_EXTENT.next_up(), 0.0, 0.0)));
+        assert!(!space.contains(Vec3::new(0.0, f64::NAN, 0.0)));
+        assert!(!space.contains(Vec3::new(0.0, 0.0, f64::INFINITY)));
+        assert!(space.is_finite());
+    }
 
     #[test]
     fn rectangle_keys_preserve_each_stored_bound() {

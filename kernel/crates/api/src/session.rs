@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
+use pm_arena::HISTORY_DEPTH;
 use pm_errors::Bug;
 use pm_features::{
     BugSink, Feature, FeatureFailure, KERNEL_VERSION, LaidFaces, Located, Part, SketchFeature, SketchPlace, State,
@@ -53,12 +54,6 @@ enum RegenerationScope {
 /// The number of the reply to a request whose number cannot be read: the UI numbers its requests from 1, so 0
 /// answers none of them, and the UI treats the reply as a broken exchange.
 pub const UNKNOWN_REQUEST_ID: u32 = 0;
-
-/// How many steps the history of the part keeps besides the current one. A step shares everything unchanged with
-/// its neighbours, so it costs what the edit changed (one regenerated feature and the states after it); a hundred
-/// steps reach back further than a user undoes in practice, as in common CAD systems, while a long session does not
-/// accumulate the states of every edit.
-pub const HISTORY_DEPTH: usize = 100;
 
 /// What the transport gives the session: where reproduction files go and the version of the build.
 ///

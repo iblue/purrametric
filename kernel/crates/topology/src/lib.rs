@@ -22,8 +22,8 @@
 //! - **Topological decisions are combinatorial**: comparing IDs, counting lanes, following references, never numbers
 //!   with a tolerance. The first shell of a body is the outer one; whoever creates or moves a shell decides that.
 //! - **Stored without pointers**: all objects live in arenas in the [`World`], one per kind, and refer to each other
-//!   by typed IDs. References downwards are short ordered lists inside the object ([`SmallList`]), upwards single
-//!   IDs. Every relation is stored in both directions, except shell → faces (see [`Shell`]), and changed only by
+//!   by typed IDs. References downwards are short ordered lists inside the object ([`pm_arena::SmallList`]), upwards
+//!   single IDs. Every relation is stored in both directions, except shell → faces (see [`Shell`]), and changed only by
 //!   the methods of the world, which keep both directions together and remove in cascade.
 //! - **Versions are immutable**: a feature clones the world (O(1)) and its operations write into the clone.
 //! - **Names** sit at bodies, faces, edges and vertices. The topology copies them and never derives them from the
@@ -45,7 +45,6 @@ mod ids;
 mod merge;
 mod objects;
 mod remove;
-mod small;
 mod spec;
 mod split;
 mod structure;
@@ -61,7 +60,6 @@ pub use handles::{
 };
 pub use ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 pub use objects::{BlendKind, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
-pub use small::SmallList;
 pub use spec::{LanePos, LaneSpec, LoopSpec};
 pub use transform::ImageError;
 pub use world::World;
