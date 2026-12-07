@@ -124,13 +124,43 @@ export function edgeMiddle(state: CageState, edge: CageState['edges'][number]): 
   return centreOf(edge.vertices.map((vertex) => vertexAt(state, vertex)));
 }
 
+/** How far a point may move between two looks and still be at rest, in CSS pixels: below what a pointer can aim at. */
+const AT_REST_PX = 0.25;
+
+/** How long the camera may take to come to rest after the view was fitted, in ms, with room on a loaded machine. */
+const CAMERA_SETTLES = 5000;
+
+/** The time between two looks at where a point is seen, in ms: a few frames. */
+const LOOK_EVERY = 100;
+
 /**
- * Where a point of the model is seen in the page.
+ * Where a point of the model is seen in the page once the camera has come to rest (a fit glides the camera, so the
+ * point is seen at the same place in two looks a few frames apart).
  *
  * # Preconditions
  * The page runs a development build with a live viewport; the point lies in front of the camera.
  */
 export async function screenOf(page: Page, point: Point): Promise<Screen> {
+  const looks: Screen[] = [];
+  await expect
+    .poll(
+      async () => {
+        looks.push(await seenAt(page, point));
+        const [before, now] = looks.slice(-2);
+        return before !== undefined && now !== undefined && Math.hypot(now.x - before.x, now.y - before.y) < AT_REST_PX;
+      },
+      { timeout: CAMERA_SETTLES, intervals: [LOOK_EVERY] },
+    )
+    .toBe(true);
+  const last = looks.at(-1);
+  if (last === undefined) {
+    throw new Error('the point was looked at');
+  }
+  return last;
+}
+
+/** Where a point of the model is seen in the page now. */
+async function seenAt(page: Page, point: Point): Promise<Screen> {
   const found = await page.evaluate((at) => {
     const viewer = window.purrametricViewer;
     const overlay = document.querySelector('section.viewport canvas.overlay');
