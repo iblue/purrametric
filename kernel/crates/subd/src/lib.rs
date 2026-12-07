@@ -82,10 +82,12 @@ mod check;
 mod complex;
 mod content;
 mod cuts;
+mod delta;
 mod display;
 mod error;
 mod fan;
 mod fans;
+mod findings;
 mod frame;
 mod grid;
 mod ids;
@@ -112,6 +114,8 @@ mod topology;
 
 // Walking the cage, the selection queries, and the measures of faces the tools that edit the topology use.
 mod measure;
+mod mesh_obj;
+mod moved;
 mod select;
 mod walk;
 
@@ -134,6 +138,8 @@ mod cost_tests;
 #[cfg(test)]
 mod cuts_tests;
 #[cfg(test)]
+mod delta_tests;
+#[cfg(test)]
 mod display_tests;
 #[cfg(test)]
 mod exact_tests;
@@ -141,6 +147,8 @@ mod exact_tests;
 mod fan_test_support;
 #[cfg(test)]
 mod fans_tests;
+#[cfg(test)]
+mod findings_tests;
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
@@ -151,6 +159,8 @@ mod limit_solve_tests;
 mod limit_tests;
 #[cfg(test)]
 mod limit_weights_tests;
+#[cfg(test)]
+mod moved_tests;
 #[cfg(test)]
 mod obj_tests;
 #[cfg(test)]
@@ -208,9 +218,11 @@ pub use cage::{Cage, CageEdge, CageFace, CageVertex, Element, ElementKind, Eleme
 pub use cap::{Cap, CapTable, FrameEntry};
 pub use complex::{CapVertex, CellKey, Complex, ComplexEdge, ComplexFace, Component, FaceKind, SideEdge, SubdFaces};
 pub use content::{CageContent, ContentError, EdgeContent, FaceContent, VertexContent};
+pub use delta::CageChanges;
 pub use display::{FaceMesh, SUBD_DENSITY_MAX, SUBD_TRIANGLES_MAX, SurfaceMesh};
 pub use error::{CageError, Invariant, Parameter};
 pub use fan::{CORNER_CAP_CELLS, FanShape};
+pub use findings::{CornerFrame, FindingCounts, Findings, IrregularVertex};
 pub use frame::{
     CAP_DEGREE, CAP_ORDER, CapNet, CellPoints, FRAME_DEGREE, FRAME_ORDER, FanPoints, FrameNet, Frames, SpokePoints,
 };

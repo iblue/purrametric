@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::name::NameId;
+use crate::subd::SubdErrorView;
 
 /// An error of the kernel as data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -67,6 +68,12 @@ pub enum RequestError {
     Sketch {
         /// The sketch's error.
         error: ErrorView,
+    },
+    /// An operation or a request on the open cage failed: the cage names something it does not have, or the operation
+    /// cannot be carried out on it. The cage and the session are unchanged.
+    Subd {
+        /// Why, with the elements involved.
+        error: SubdErrorView,
     },
     /// The session the request names does not exist (any more), e.g. because the native kernel restarted. The UI
     /// starts a new session and restores its part.

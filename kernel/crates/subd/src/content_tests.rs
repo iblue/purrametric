@@ -88,3 +88,48 @@ fn an_invariant_violation_names_its_element() {
     assert_eq!(error.element(), Some(Element::Vertex(a)));
     assert_eq!(CageError::EmptySelection.element(), None);
 }
+
+#[test]
+fn the_symmetries_of_a_cage_survive_its_content_and_a_broken_one_is_named_by_check() {
+    use crate::symmetry_tests::{centred_box, mirrored};
+    use crate::{Symmetry, SymmetryKind};
+    use pm_geometry::Frame;
+
+    let whole = centred_box([2.0, 2.0, 2.0], [2, 2, 2]);
+    let cage = mirrored(&whole, 2);
+    assert_eq!(cage.symmetries().len(), 1);
+    let content = cage.content();
+    assert_eq!(content.symmetries, cage.symmetries());
+    let read = Cage::from_content(&content).expect("resolves");
+    assert_eq!(read.check(), Ok(()));
+    assert_eq!(read.content(), content);
+    assert_eq!(read.symmetries(), cage.symmetries());
+    // The expansion of the cage read back has as many faces as the expansion of the cage that was written.
+    let expanded = read.expansion().expect("expandable");
+    assert_eq!(
+        expanded.cage().face_count(),
+        cage.expansion().expect("expandable").cage().face_count()
+    );
+
+    // A symmetry whose anchor is no face of the cage is read, and Check refuses it.
+    let mut anchorless = content.clone();
+    anchorless.symmetries = vec![Symmetry::new(
+        999,
+        SymmetryKind::radial(Frame::WORLD, 3).expect("three sectors"),
+    )];
+    let broken = Cage::from_content(&anchorless).expect("the numbers resolve");
+    assert_eq!(broken.check(), Err(CageError::SymmetryAnchorMissing(999)));
+
+    // A vertex of the domain that lies outside it is named by its element.
+    let mut outside = content.clone();
+    let vertex = outside
+        .vertices
+        .iter_mut()
+        .find(|v| v.position.x > 0.5)
+        .expect("a vertex of the domain");
+    vertex.position.x = -0.7;
+    let broken = Cage::from_content(&outside).expect("the numbers resolve");
+    let error = broken.check().expect_err("the vertex lies outside the domain");
+    assert!(matches!(error, CageError::SymmetryVertexOutside(_)), "{error:?}");
+    assert!(error.element().is_some());
+}

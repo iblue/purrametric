@@ -1,7 +1,7 @@
 import { PROTOCOL_VERSION } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { errorMessage, noticeMessage, requestErrorMessage, warningMessage } from './errors';
+import { errorMessage, noticeMessage, requestErrorMessage, subdErrorMessage, warningMessage } from './errors';
 import {
   DEFAULT_LOCALE,
   DICTIONARIES,
@@ -539,5 +539,56 @@ describe('pluralKey', () => {
       expect(DICTIONARIES[locale]['sketch.flat.faces.one']).toContain('{count}');
       expect(DICTIONARIES[locale]['sketch.flat.faces.other']).toContain('{count}');
     }
+  });
+});
+
+describe('subdErrorMessage', () => {
+  const edge = { kind: 'edge' as const, number: 7, image: 0 };
+  const image = { kind: 'face' as const, number: 12, image: 2 };
+
+  it('words an operation that failed with its elements, in both languages', () => {
+    const error = { code: 'Cage.NotBoundary', elements: [edge], numbers: [] };
+    expect(messageText(subdErrorMessage('en', error))).toBe('The edge edge 7 is not on the boundary of the cage.');
+    expect(messageText(subdErrorMessage('de', error))).toContain('Kante 7');
+  });
+
+  it('names the image of an element that is not the first', () => {
+    const error = { code: 'Cage.NoRing', elements: [image], numbers: [] };
+    expect(messageText(subdErrorMessage('en', error))).toContain('face 12, image 2');
+  });
+
+  it('says which parameter an operation is about by the third segment of the code', () => {
+    const error = { code: 'Cage.SizeNotPositive.Length', elements: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', error))).toBe('The length must be a positive number.');
+    expect(messageText(subdErrorMessage('de', error))).toBe('Länge muss eine positive Zahl sein.');
+  });
+
+  it('lists the faces a surface cannot be made over', () => {
+    const error = { code: 'Surface.Degenerate', elements: [image, { ...image, number: 13 }], numbers: [] };
+    expect(messageText(subdErrorMessage('en', error))).toContain('face 12, image 2, face 13, image 2');
+  });
+
+  it('words a mesh file and the cage error inside it', () => {
+    expect(messageText(subdErrorMessage('en', { code: 'Obj.IndexOutOfRange', elements: [], numbers: [3, 9] }))).toBe(
+      'Line 3 names the vertex 9, which the file does not have.',
+    );
+    const invalid = { code: 'Obj.Invalid.SizeNotPositive.Width', elements: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', invalid))).toBe(
+      'The faces of the file make no valid cage: The width must be a positive number.',
+    );
+  });
+
+  it('words a request that names what the cage does not have, and a field of it', () => {
+    const wrong = { code: 'Request.WrongKind.Edge', elements: [{ ...edge, kind: 'vertex' as const }], numbers: [] };
+    expect(messageText(subdErrorMessage('en', wrong))).toContain('is no edge');
+    const nan = { code: 'Request.NotFinite.offset', elements: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', nan))).toBe('The number offset is not finite.');
+  });
+
+  it('shows a general text with the code for a code without a text, and a request error carries it', () => {
+    const unknown = { code: 'Cage.FromTheFuture', elements: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', unknown))).toBe('The cage reports Cage.FromTheFuture.');
+    const request = { type: 'subd' as const, error: { code: 'Request.UnknownElement', elements: [edge], numbers: [] } };
+    expect(messageText(requestErrorMessage('en', request, nameOf))).toBe('The cage has no element edge 7.');
   });
 });

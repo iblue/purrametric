@@ -266,3 +266,82 @@ fn a_pattern_of_the_feature_is_a_body_per_instance_moved_by_its_motion() {
     assert!((centres[1] - centres[0] - 10.0).abs() < 1e-6);
     assert!((centres[2] - centres[1] - 10.0).abs() < 1e-6);
 }
+
+/// A box of 2 × 2 × 2 faces centred on the origin, made symmetric at the plane x = 0 (the half with x ≥ 0 is kept).
+fn half_box_cage() -> (Cage, Cage) {
+    use pm_geometry::Plane;
+    use pm_subd::MirrorSymmetryParameters;
+    let op = CageOp::Box(BoxParameters {
+        placement: Placement {
+            frame: Frame::WORLD,
+            anchor: Anchor::Centre,
+        },
+        length: 4.0,
+        width: 4.0,
+        height: 4.0,
+        faces: [4, 2, 2],
+    });
+    let whole = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    let face = whole.faces().next().expect("a face").0;
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"));
+    let mirror = CageOp::MirrorSymmetry(MirrorSymmetryParameters {
+        faces: vec![face],
+        planes: vec![plane],
+    });
+    let half = whole.apply(&mirror, &NoGeometry).expect("symmetric").cage;
+    (whole, half)
+}
+
+#[test]
+fn a_symmetric_cage_is_converted_whole_and_the_faces_of_its_images_are_named_as_copies_of_their_sources() {
+    let (whole, half) = half_box_cage();
+    assert!(half.face_count() < whole.face_count());
+    let mut part = new_part();
+    let at = subd(&mut part, half.clone()).expect("regenerates");
+    let state = part.state_after(at).expect("computed");
+    assert_eq!(state.bodies().len(), 1);
+    let volume = |state: &State| {
+        let body = state.world().body(state.bodies()[0]);
+        body.mass_properties(LINEAR_RESOLUTION).expect("converges").volume
+    };
+    // The surface of the half and its image is the surface of the whole cage (same limit surface of the same shape).
+    let mut plain = new_part();
+    let plain_at = subd(&mut plain, whole).expect("regenerates");
+    let expected = volume(plain.state_after(plain_at).expect("computed"));
+    assert!(
+        (volume(state) - expected).abs() < 1e-6 * expected,
+        "{} against {expected}",
+        volume(state)
+    );
+    // The faces of the images are named by copy of their sources with the instance of the group element.
+    let (faces, _, _) = names(state);
+    let copies = faces
+        .iter()
+        .filter(|name| {
+            matches!(name.body(), NameBody::Created { sources, .. }
+            if sources.iter().any(|source| matches!(source.body(), NameBody::Created { role: Token::Copy, .. })))
+        })
+        .count();
+    assert!(copies > 0, "some face lies on an image");
+    // A cage that is not symmetric has no copy in its names.
+    assert!(copies < faces.len());
+}
+
+#[test]
+fn a_symmetric_feature_moved_by_a_motion_is_the_whole_shape_moved_and_keeps_its_names() {
+    use pm_numerics::Transform;
+    let (_, half) = half_box_cage();
+    let feature = SubdFeature::new(
+        Name::numbered(None, Token::Subd, 1),
+        Arc::new(half.clone()),
+        SubdFaces::Merged,
+    );
+    let mut moved = feature.clone();
+    moved.moved(&Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)));
+    assert_eq!(moved.cage().check(), Ok(()));
+    let before = half.expansion().expect("expands");
+    let after = moved.cage().expansion().expect("expands");
+    assert_eq!(before.cage().face_count(), after.cage().face_count());
+    let shift = |cage: &Cage| cage.positions().iter().map(|p| p.x).fold(f64::MIN, f64::max);
+    assert!((shift(after.cage()) - shift(before.cage()) - 10.0).abs() < 1e-9);
+}

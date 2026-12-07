@@ -27,9 +27,7 @@ pub(crate) fn no_surface(error: &SubdError) -> CageError {
         CageError::NoSurface(Element::Face(*face))
     };
     match error {
-        SubdError::Fold { faces } | SubdError::Degenerate { faces } | SubdError::TwistedBand { faces } => {
-            first_face(faces)
-        }
+        SubdError::Fold { faces } | SubdError::Degenerate { faces } => first_face(faces),
         SubdError::ZeroVolume { face } => CageError::NoSurface(Element::Face(*face)),
         SubdError::FanUnsupported { vertex } => CageError::NoSurface(Element::Vertex(*vertex)),
         SubdError::Empty => CageError::EmptySelection,
