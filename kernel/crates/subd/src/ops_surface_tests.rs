@@ -172,6 +172,56 @@ fn interpolate_leaves_frozen_vertices_and_places_the_others() {
     assert!(applied.cage.vertex(chosen[0]).position() != frozen.vertex(chosen[0]).position());
 }
 
+/// The corners of a cube: the limit masks of its eight vertices have a null space of one dimension (the alternating mode),
+/// so positions with a part in it are not reachable as limit points, and positions without one are.
+#[test]
+fn interpolate_through_the_corners_of_a_cube_succeeds_if_and_only_if_the_positions_have_no_part_along_the_null_space() {
+    use crate::limit_solve_tests::limit_matrix;
+
+    let cube = cube();
+    let layout = cube.layout(crate::SubdFaces::Merged).expect("a layout");
+    let null = limit_matrix(&layout, 8).orthonormal_null_space();
+    assert_eq!(null.columns(), 1);
+    let all: Vec<CageVertexId> = cube.vertices().map(|(id, _)| id).collect();
+    // Positions: the corners moved by a jitter, in the range of the limit map (without a part along the null vector) and
+    // with one.
+    let moved = |extra: f64| {
+        let mut builder = CageBuilder::new(&cube);
+        let mut positions: Vec<Vec3> = cube
+            .positions()
+            .iter()
+            .enumerate()
+            .map(|(k, &p)| p + Vec3::new(0.1 * ((k * 7) % 5) as f64, -0.2 * ((k * 3) % 4) as f64, 0.05 * k as f64))
+            .collect();
+        let part = positions
+            .iter()
+            .enumerate()
+            .fold(Vec3::ZERO, |sum, (k, &p)| sum + p * null[(k, 0)]);
+        for (k, p) in positions.iter_mut().enumerate() {
+            *p = *p - part * null[(k, 0)] + Vec3::new(extra, 0.0, 0.0) * null[(k, 0)];
+        }
+        for (k, &id) in all.iter().enumerate() {
+            builder.set_position(id, positions[k]);
+        }
+        builder.finish().cage
+    };
+    let reachable = moved(0.0);
+    let applied = run(
+        &reachable,
+        CageOp::Interpolate(InterpolateParameters { vertices: all.clone() }),
+        &NoGeometry,
+    );
+    let limits = limit_points(&applied.cage);
+    for (k, &id) in all.iter().enumerate() {
+        assert!(limits[k].coincides(reachable.vertex(id).position(), LINEAR_RESOLUTION));
+    }
+    let error = fails(
+        &moved(0.05),
+        CageOp::Interpolate(InterpolateParameters { vertices: all }),
+    );
+    assert!(matches!(error, CageError::Unreachable(_)), "{error:?}");
+}
+
 #[test]
 fn interpolate_names_what_it_cannot_do() {
     let cage = sheet(3.0, 3.0, [3, 3]);
@@ -182,14 +232,6 @@ fn interpolate_names_what_it_cannot_do() {
         ),
         CageError::EmptySelection
     );
-    // The corners of a jittered cube: the limit masks of its vertices have a null space (the alternating mode), so the
-    // positions are not all reachable as limit points.
-    let cube = jittered(&cube(), 0.05, 3);
-    let all: Vec<CageVertexId> = cube.vertices().map(|(id, _)| id).collect();
-    assert!(matches!(
-        fails(&cube, CageOp::Interpolate(InterpolateParameters { vertices: all })),
-        CageError::PullDiverged(_)
-    ));
     // A vertex with two edges inside the surface has no fan: the cage has no surface there.
     let edge = inner_edge(&cage);
     let (broken, middle) = insert_vertex_on_edge(&cage, edge);

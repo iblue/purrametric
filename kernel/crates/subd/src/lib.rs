@@ -38,7 +38,7 @@
 //! round primitives are [`CageOp::Disc`], [`CageOp::Cylinder`], [`CageOp::Cone`], [`CageOp::Sphere`],
 //! [`CageOp::Quadball`] and [`CageOp::Torus`]. They work with the limit points of the vertices: [`Layout::limit_stencil`]
 //! is the point where the surface passes through a vertex as a weighted sum of the vertices of the cage, and
-//! [`Layout::solve_limit_points`] places vertices so that their limit points lie at targets.
+//! [`Layout::solve_limit_points`] places vertices so that their limit points are nearest to targets in least squares.
 //! # Symmetry
 //!
 //! A component can be stored as its fundamental domain and its group ([`Symmetry`], [`SymmetryKind`], [`Group`]): at
@@ -210,7 +210,7 @@ pub use ids::{CageEdgeId, CageFaceId, CageVertexId, EdgeIndex, FaceIndex, HalfEd
 pub use kinds::VertexKind;
 pub use layout::Layout;
 pub use limit::LimitWeights;
-pub use limit_solve::{LimitSolution, PULL_STEPS_MAX};
+pub use limit_solve::LimitSolution;
 pub use ops::cuboid::BoxParameters;
 pub use ops::plane::PlaneParameters;
 pub use ops::{Anchor, FACES_PER_DIRECTION_MAX, Placement};

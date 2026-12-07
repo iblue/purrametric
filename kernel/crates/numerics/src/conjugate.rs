@@ -203,7 +203,10 @@ mod tests {
             let a = random_gram(n, n + 3, 1.0, seed);
             let mut random = SplitMix64::new(seed + 100);
             let b: Vec<f64> = (0..n).map(|_| random.between(-2.0, 2.0)).collect();
-            let expected = a.cholesky().expect("positive definite").solve(&Vector::from_values(b.clone()));
+            let expected = a
+                .cholesky()
+                .expect("positive definite")
+                .solve(&Vector::from_values(b.clone()));
             let solution = ConjugateGradient::solve(dense(&a), &b, &vec![0.0; n], 1e-14).expect("positive definite");
             assert!(solution.settled, "{n}");
             assert!(
@@ -280,9 +283,9 @@ mod tests {
     #[test]
     fn the_solve_is_deterministic() {
         let a = random_gram(15, 20, 0.5, 9);
-        let b: Vec<f64> = (0..15).map(|k| (k as f64).sin()).collect();
-        let first = ConjugateGradient::solve(dense(&a), &b, &vec![0.0; 15], 1e-13).expect("positive definite");
-        let second = ConjugateGradient::solve(dense(&a), &b, &vec![0.0; 15], 1e-13).expect("positive definite");
+        let b: Vec<f64> = (0..15).map(|k| crate::math::sin(k as f64)).collect();
+        let first = ConjugateGradient::solve(dense(&a), &b, &[0.0; 15], 1e-13).expect("positive definite");
+        let second = ConjugateGradient::solve(dense(&a), &b, &[0.0; 15], 1e-13).expect("positive definite");
         assert_eq!(first, second);
     }
 }

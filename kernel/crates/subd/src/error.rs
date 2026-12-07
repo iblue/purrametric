@@ -292,8 +292,11 @@ pub enum CageError {
     /// conversion of the cage fails there (a vertex whose fan has no cap, faces whose cells close with a shift, a
     /// surface that folds or has no extent).
     NoSurface(Element),
-    /// The iteration that places limit points did not bring every limit point to its target in the allowed number of
-    /// rounds, or its positions left the finite numbers. The vertex whose limit point lay furthest from its target.
+    /// The targets cannot be reached with the vertices that are placed: after the least-squares solve the limit point of
+    /// the vertex lies farthest from its target, farther than the linear resolution.
+    Unreachable(CageVertexId),
+    /// The targets of Pull in limit mode, the nearest points to the limit points, did not settle within the allowed rounds:
+    /// the vertex whose target moved the most in the last round.
     PullDiverged(CageVertexId),
     /// The targets have no answer for the vertex: there is nothing to pull it to.
     NoTarget(CageVertexId),
@@ -412,6 +415,7 @@ impl CageError {
             | CageError::NotALoop(_)
             | CageError::GridCount(_)
             | CageError::NoSurface(_)
+            | CageError::Unreachable(_)
             | CageError::PullDiverged(_)
             | CageError::NoTarget(_)
             | CageError::PlanesNotPerpendicular

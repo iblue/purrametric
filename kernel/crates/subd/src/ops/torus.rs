@@ -65,7 +65,8 @@ pub struct TorusParameters {
 /// leaves the model space.
 ///
 /// # Cost
-/// The solve of the positions: O(faces) per round, up to [`PULL_STEPS_MAX`](crate::PULL_STEPS_MAX) rounds.
+/// The layout of the shape and one least-squares solve of the positions: O(faces) per round of the method of conjugate
+/// gradients, about a hundred rounds at most at the counts of the tests.
 pub(crate) fn run(
     cage: &Cage,
     parameters: &TorusParameters,

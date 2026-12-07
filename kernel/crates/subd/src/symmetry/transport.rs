@@ -58,7 +58,7 @@ use crate::ops::mirror::MirrorParameters;
 use crate::ops::motion::Motion;
 use crate::ops::offset_edges::{OffsetEdgesParameters, OffsetSide};
 use crate::ops::plane::PlaneParameters;
-use crate::ops::pull::PullParameters;
+use crate::ops::pull::{PullMode, PullParameters};
 use crate::ops::quadball::QuadballParameters;
 use crate::ops::set_position::{Coordinate, SetPositionParameters};
 use crate::ops::sharpness::SharpnessParameters;
@@ -499,6 +499,8 @@ impl CageOp {
             | CageOp::Straighten(_)
             | CageOp::Circularize(_)
             | CageOp::SetPosition(_) => SymmetryClass::MovesOnly,
+            // Each vertex goes to the nearest point of the targets to its own position, which no other vertex enters.
+            CageOp::Pull(p) if p.mode == PullMode::Cage => SymmetryClass::MovesOnly,
             CageOp::Duplicate(_) | CageOp::ExtrudeFaces(_) | CageOp::ExtrudeEdges(_) => SymmetryClass::BuildsAndMoves,
             CageOp::Mirror(_) => SymmetryClass::Refused,
             CageOp::Box(_)
@@ -1011,6 +1013,7 @@ impl CageError {
             CageError::NoSuchImage(e) => CageError::NoSuchImage(map(e)),
             CageError::SymmetricComponent(f) => CageError::SymmetricComponent(face(f)),
             CageError::NoSurface(e) => CageError::NoSurface(map(e)),
+            CageError::Unreachable(v) => CageError::Unreachable(vertex(v)),
             CageError::PullDiverged(v) => CageError::PullDiverged(vertex(v)),
             CageError::NoTarget(v) => CageError::NoTarget(vertex(v)),
             error @ (CageError::SymmetryAnchorMissing(_)

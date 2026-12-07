@@ -1,5 +1,5 @@
-//! The limit map of a layout as a linear map, and the solve that inverts it: the positions of some vertices of a cage for
-//! which their limit points lie at given targets.
+//! The limit map of a layout as a linear map, and the least-squares solve that inverts it: the positions of some vertices
+//! of a cage whose limit points are nearest to given targets.
 //!
 //! For a fixed connectivity and fixed tags the limit point of every vertex is a fixed weighted sum of the positions of
 //! the vertices of the cage (a [`Stencil`]); the layout keeps them. A solve works with those sums alone: it builds no
@@ -7,25 +7,26 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact};
+use pm_numerics::{Comparison, ConjugateGradient, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_exact};
 
 use crate::error::CageError;
 use crate::ids::VertexIndex;
 use crate::layout::Layout;
 use crate::stencil::{RefinePoint, Stencil};
 
-/// The most rounds of the iteration that places limit points ([`Layout::solve_limit_points`]) before it gives up.
+/// By how much the residual of the normal equations must fall, relative to its start, for the gaps to fall to the linear
+/// resolution.
 ///
-/// The gap of a round is the gap of the round before it multiplied by I − A, where A is the matrix of the limit masks of
-/// the vertices that are placed. On a regular grid A has the eigenvalues of a tensor product of the mask (4 + 2 cos θ) / 6,
-/// so the slowest mode (θ = π in both directions) has the eigenvalue 1/9 and I − A the eigenvalue 8/9: the gap shrinks to
-/// 8/9 of itself per round at worst. From a gap of 10³ millimetres, the size of the largest model, to the linear
-/// resolution of 10⁻⁵ millimetres is a factor of 10⁸, which takes ln(10⁸) / ln(9/8) = 156.4, so 157 rounds. The bound is
-/// twice that, 314: regular grids, tubes, vertices of valence 3 and 12 and the cages measured in the tests settle in at
-/// most 116 rounds from that start (a face of 6 sides: 176), and the margin covers cages whose rates are measured and not
-/// proved. A cage with a face of many sides settles slower still and may need more than the bound, which is then reported by
-/// [`CageError::PullDiverged`].
-pub const PULL_STEPS_MAX: usize = 314;
+/// A gap between a limit point and its target is at most the model extent at the start and must end below the linear
+/// resolution, so it falls by the ratio of the two. The residual of the normal equations is the gap times the transpose of
+/// the limit matrix, whose singular values are not below a hundredth of the largest for the cages of the kernel (the slowest
+/// mode of a regular grid has the singular value 1/9, a face of many sides lowers it to a few hundredths); the residual is
+/// that much smaller than the gap in the slowest mode, so it must fall by a hundredth of the ratio more.
+const NORMAL_RESIDUAL_FRACTION: f64 = LINEAR_RESOLUTION / MODEL_EXTENT / SINGULAR_VALUE_MARGIN;
+
+/// The ratio of the smallest singular value of the limit matrix that matters to its largest, below which the gap in that
+/// mode is not brought to the linear resolution by [`NORMAL_RESIDUAL_FRACTION`]: a hundredth.
+const SINGULAR_VALUE_MARGIN: f64 = 100.0;
 
 /// The positions a solve found and the number of rounds it took.
 ///
@@ -35,8 +36,88 @@ pub const PULL_STEPS_MAX: usize = 314;
 pub struct LimitSolution {
     /// The position of every vertex of the cage.
     pub positions: Vec<Vec3>,
-    /// The number of rounds that changed the positions: 0 if the limit points were at their targets already.
+    /// The number of rounds of the method of conjugate gradients, the most any of the three coordinates took: 0 if the
+    /// limit points were at their targets already.
     pub rounds: usize,
+}
+
+/// The rows of the limit matrix of some vertices, restricted to the columns of those vertices.
+///
+/// Invariant: `start` has one entry more than there are unknowns and rises; the terms of unknown k are
+/// `columns[start[k]..start[k + 1]]` with the weights at the same places. Established by [`Restricted::new`].
+struct Restricted {
+    start: Vec<usize>,
+    columns: Vec<u32>,
+    weights: Vec<f64>,
+}
+
+impl Restricted {
+    /// The restriction of the limit matrix to the rows and columns of `unknowns`.
+    ///
+    /// # Returns
+    /// The restricted matrix, and for every unknown the part of its limit point that the fixed vertices contribute.
+    fn new(layout: &Layout, unknowns: &[VertexIndex], positions: &[Vec3]) -> (Restricted, Vec<Vec3>) {
+        let mut place = vec![u32::MAX; positions.len()];
+        for (k, vertex) in unknowns.iter().enumerate() {
+            place[vertex.at()] = u32::try_from(k).expect("a cage has fewer than u32::MAX vertices");
+        }
+        let mut restricted = Restricted {
+            start: vec![0],
+            columns: Vec::new(),
+            weights: Vec::new(),
+        };
+        let mut fixed = Vec::with_capacity(unknowns.len());
+        for vertex in unknowns {
+            let (vertices, weights) = layout.limits.terms(vertex.at());
+            let mut contribution = Vec3::ZERO;
+            for (&other, &weight) in vertices.iter().zip(weights) {
+                match place[other as usize] {
+                    u32::MAX => contribution.add_scaled(weight, &positions[other as usize]),
+                    column => {
+                        restricted.columns.push(column);
+                        restricted.weights.push(weight);
+                    }
+                }
+            }
+            restricted.start.push(restricted.columns.len());
+            fixed.push(contribution);
+        }
+        (restricted, fixed)
+    }
+
+    fn unknowns(&self) -> usize {
+        self.start.len() - 1
+    }
+
+    /// Writes L v into `out`.
+    fn apply(&self, v: &[f64], out: &mut [f64]) {
+        for (k, row) in out.iter_mut().enumerate().take(self.unknowns()) {
+            let mut sum = 0.0;
+            for t in self.start[k]..self.start[k + 1] {
+                sum += self.weights[t] * v[self.columns[t] as usize];
+            }
+            *row = sum;
+        }
+    }
+
+    /// Writes Lᵀ v into `out`, summed in the order of the rows.
+    fn apply_transposed(&self, v: &[f64], out: &mut [f64]) {
+        out.fill(0.0);
+        for (k, &value) in v.iter().enumerate().take(self.unknowns()) {
+            for t in self.start[k]..self.start[k + 1] {
+                out[self.columns[t] as usize] += self.weights[t] * value;
+            }
+        }
+    }
+}
+
+/// The coordinate `axis` of a point.
+fn coordinate(p: Vec3, axis: usize) -> f64 {
+    match axis {
+        0 => p.x,
+        1 => p.y,
+        _ => p.z,
+    }
 }
 
 impl Layout {
@@ -114,46 +195,37 @@ impl Layout {
         self.limits.position(vertex.at(), positions)
     }
 
-    /// The positions of some vertices for which their limit points lie at targets, all other vertices staying where
-    /// they are.
+    /// The positions of some vertices whose limit points are nearest to their targets in least squares, all other vertices
+    /// staying where they are; among several such positions, the ones nearest to the present positions.
     ///
-    /// Each round moves every unknown vertex by the vector from its limit point to its target, p ← p + (target − limit
-    /// point), all vertices from the limit points of the round before. It ends when every limit point is within the
-    /// linear resolution of its target. The limit points are the weighted sums of [`Layout::limit_stencil`], so a round
-    /// costs the terms of the stencils and builds no surface.
-    ///
-    /// **When it converges.** For targets that stay where they are, the gaps (target − limit point) of the unknown
-    /// vertices are multiplied by I − A in every round, A being the square matrix of the limit weights between the
-    /// unknown vertices (the weights of the fixed vertices only move the targets by a constant). The weights of a mask are
-    /// positive and sum to 1, so every eigenvalue λ of A has |λ| ≤ 1; the iteration contracts where 0 < λ, at the rate
-    /// |1 − λ|. On a regular grid A is the symmetric tensor product of the mask (4 + 2 cos θ) / 6, its eigenvalues lie in
-    /// [1/9, 1] and the slowest mode contracts by 8/9 per round, the rate [`PULL_STEPS_MAX`] is derived from. At the
-    /// vertices of other valences A is not symmetric and the eigenvalues are measured, not proved: valences 3 and 12 settle
-    /// as fast as the regular grid, but around a face of many sides there are eigenvalues near 0 and the rate rises above
-    /// 0.97. A part of the targets that lies in the null space of A (λ = 0, as for the alternating mode of the corners of a
-    /// cube) has no solution and is never reached. Both end in [`CageError::PullDiverged`] after [`PULL_STEPS_MAX`] rounds.
+    /// The limit points of the unknown vertices are L x + c, where L is the matrix of the limit weights between the
+    /// unknown vertices and c what the fixed vertices contribute. The least-squares positions are those with
+    /// Lᵀ L x = Lᵀ (target − c); they are found for each coordinate by the method of conjugate gradients
+    /// ([`ConjugateGradient`]) started at the present positions, whose iterates stay in the present positions plus the
+    /// range of Lᵀ L, so that a change of the positions along the null space of L (which changes no limit point) is never
+    /// made: the result is the minimizer nearest to the start. Where the targets can be reached, the limit points end within
+    /// the linear resolution of them; where a part of them lies outside the range of L (the alternating mode of the
+    /// corners of a cube, whose limit points it does not move), they cannot, and the solve fails.
     ///
     /// # Parameters
-    /// - `positions`: the position of every vertex of the cage, by dense index, as the iteration starts from them.
+    /// - `positions`: the position of every vertex of the cage, by dense index; the start of the solve.
     /// - `unknowns`: the dense indices of the vertices that are placed, each once.
-    /// - `target`: asked in every round for every unknown vertex: the place in `unknowns` and the limit point it has now;
-    ///   returns the point it is to have, or nothing where it has none. A target that does not depend on the limit
-    ///   point is a plain solve; one that does (the nearest point of a surface) makes the vertices slide onto it.
+    /// - `targets`: where the limit point of each unknown vertex is to lie, in the order of `unknowns`.
     ///
     /// # Returns
-    /// The positions and the number of rounds.
+    /// The positions of every vertex and the number of rounds.
     ///
     /// # Preconditions
-    /// `positions` has an entry for every vertex of the cage the layout was built from, and `unknowns` names vertices of
-    /// it, none twice; `target` returns finite points.
+    /// `positions` has an entry for every vertex of the cage the layout was built from, `unknowns` names vertices of it,
+    /// none twice, and `targets` has one finite point for each.
     ///
     /// # Errors
-    /// [`CageError::NoTarget`] with the first vertex of `unknowns` for which `target` has no answer;
-    /// [`CageError::PullDiverged`] with the vertex whose limit point is furthest from its target, if [`PULL_STEPS_MAX`]
-    /// rounds were not enough or a position left the finite numbers.
+    /// [`CageError::Unreachable`] with the vertex whose limit point lies farthest from its target, if any lies farther
+    /// than the linear resolution after the solve.
     ///
     /// # Cost
-    /// O(rounds · terms of the stencils of the unknown vertices) and `rounds` asks of `target` per vertex; no surface.
+    /// At most [`ConjugateGradient::rounds_max`] rounds per coordinate, each over the terms of the stencils of the unknown
+    /// vertices twice (the matrix and its transpose); in practice tens of rounds. No surface is built.
     ///
     /// # Examples
     /// ```
@@ -172,87 +244,72 @@ impl Layout {
     /// let positions = cage.positions();
     /// // Lift the limit point of the vertex 5 by one: its cage point rises by more, since the neighbours stay.
     /// let target = positions[5] + Vec3::Z;
+    /// let vertex = VertexIndex::from_at(5);
     /// let solution = layout
-    ///     .solve_limit_points(&positions, &[VertexIndex::from_at(5)], |_, _| Some(target))
-    ///     .expect("the iteration contracts");
-    /// let limit = layout.limit_position(VertexIndex::from_at(5), &solution.positions);
-    /// assert!(limit.dist(target) < 1e-5);
-    /// // The mask weights the vertex by 16/36, so its height is 36/16 = 2.25 higher than its target's rise of 1.
+    ///     .solve_limit_points(&positions, &[vertex], &[target])
+    ///     .expect("the target can be reached");
+    /// assert!(layout.limit_position(vertex, &solution.positions).dist(target) < 1e-5);
+    /// // The mask weights the vertex by 16/36, so its height is 36/16 = 2.25.
     /// assert!((solution.positions[5].z - 2.25).abs() < 1e-4);
     /// ```
     pub fn solve_limit_points(
         &self,
         positions: &[Vec3],
         unknowns: &[VertexIndex],
-        mut target: impl FnMut(usize, Vec3) -> Option<Vec3>,
+        targets: &[Vec3],
     ) -> Result<LimitSolution, CageError> {
-        let mut positions = positions.to_vec();
+        assert_eq!(unknowns.len(), targets.len(), "one target per unknown vertex");
+        let (matrix, fixed) = Restricted::new(self, unknowns, positions);
+        let n = unknowns.len();
+        let mut solved = positions.to_vec();
         let mut rounds = 0;
-        loop {
-            let round = self.measure(&positions, unknowns, &mut target)?;
-            if round.settled {
-                return Ok(LimitSolution { positions, rounds });
-            }
-            let named = |k: usize| self.cage.vertex_ids[unknowns[k].at()];
-            if rounds == PULL_STEPS_MAX {
-                return Err(CageError::PullDiverged(named(round.worst)));
-            }
-            for (k, &vertex) in unknowns.iter().enumerate() {
-                let moved = positions[vertex.at()] + round.gaps[k];
-                if !moved.is_finite() {
-                    return Err(CageError::PullDiverged(named(k)));
-                }
-                positions[vertex.at()] = moved;
-            }
-            rounds += 1;
-        }
-    }
-
-    /// The gap of every unknown vertex between its limit point and its target at some positions, whether all gaps are
-    /// within the linear resolution, and the unknown with the greatest gap.
-    ///
-    /// # Errors
-    /// [`CageError::NoTarget`] for the first unknown without a target.
-    fn measure(
-        &self,
-        positions: &[Vec3],
-        unknowns: &[VertexIndex],
-        target: &mut impl FnMut(usize, Vec3) -> Option<Vec3>,
-    ) -> Result<Round, CageError> {
-        let mut round = Round {
-            gaps: Vec::with_capacity(unknowns.len()),
-            settled: true,
-            worst: 0,
-        };
-        let mut farthest = 0.0;
-        for (k, &vertex) in unknowns.iter().enumerate() {
-            let limit = self.limit_position(vertex, positions);
-            let Some(wanted) = target(k, limit) else {
-                return Err(CageError::NoTarget(self.cage.vertex_ids[vertex.at()]));
+        let mut scratch = vec![0.0; n];
+        for axis in 0..3 {
+            // Lᵀ L x = Lᵀ (target − c), from the present coordinates.
+            let wanted: Vec<f64> = (0..n)
+                .map(|k| coordinate(targets[k], axis) - coordinate(fixed[k], axis))
+                .collect();
+            let mut rhs = vec![0.0; n];
+            matrix.apply_transposed(&wanted, &mut rhs);
+            let start: Vec<f64> = unknowns.iter().map(|v| coordinate(positions[v.at()], axis)).collect();
+            let normal = |v: &[f64], out: &mut [f64]| {
+                matrix.apply(v, &mut scratch);
+                matrix.apply_transposed(&scratch, out);
             };
-            assert!(wanted.is_finite(), "a target of the solve is a finite point");
-            let gap = wanted - limit;
-            round.settled &= limit.coincides(wanted, LINEAR_RESOLUTION);
-            let distance = gap.length();
-            let farther = compare_exact(
-                distance,
-                farthest,
-                "the gaps of one round are ordered only to name the vertex that fails; a tie names either",
-            ) == Ordering::Greater;
-            if farther {
-                farthest = distance;
-                round.worst = k;
+            let solution = ConjugateGradient::solve(normal, &rhs, &start, NORMAL_RESIDUAL_FRACTION)
+                .expect("LᵀL is positive semidefinite");
+            rounds = rounds.max(solution.rounds);
+            for (k, vertex) in unknowns.iter().enumerate() {
+                let place = &mut solved[vertex.at()];
+                match axis {
+                    0 => place.x = solution.x[k],
+                    1 => place.y = solution.x[k],
+                    _ => place.z = solution.x[k],
+                }
             }
-            round.gaps.push(gap);
         }
-        Ok(round)
+        let mut worst: Option<(usize, f64)> = None;
+        for (k, &vertex) in unknowns.iter().enumerate() {
+            let miss = self.limit_position(vertex, &solved).dist(targets[k]);
+            let farther = worst.is_none_or(|(_, far)| {
+                compare_exact(
+                    miss,
+                    far,
+                    "the misses of the vertices are ordered only to name the one that fails; a tie names either",
+                ) == Ordering::Greater
+            });
+            if farther {
+                worst = Some((k, miss));
+            }
+        }
+        if let Some((k, miss)) = worst
+            && classify(miss, LINEAR_RESOLUTION) == Comparison::Greater
+        {
+            return Err(CageError::Unreachable(self.cage.vertex_ids[unknowns[k].at()]));
+        }
+        Ok(LimitSolution {
+            positions: solved,
+            rounds,
+        })
     }
-}
-
-/// What one round of the solve found: the vector from the limit point to the target of every unknown vertex, whether all
-/// of them are within the linear resolution, and the place of the unknown with the greatest gap.
-struct Round {
-    gaps: Vec<Vec3>,
-    settled: bool,
-    worst: usize,
 }

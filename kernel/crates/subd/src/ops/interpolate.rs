@@ -13,12 +13,12 @@ use crate::source::GeometrySource;
 
 /// The parameters of the tool Interpolate: the surface is to pass through the positions the chosen vertices have now.
 ///
-/// The positions of the chosen vertices change so that their limit points are the positions they have before the tool;
-/// every other vertex stays. A frozen vertex stays too, and its limit point is whatever the others make it.
-///
-/// The limit points of the vertices of some cages cannot all be chosen: where the limit map has a null space (the
-/// alternating mode of the corners of a cube) a target with a part in it has no solution, and the tool fails with
-/// [`CageError::PullDiverged`].
+/// The positions of the chosen vertices change so that their limit points are the positions they have before the tool,
+/// as far as the least-squares solve of [`Layout::solve_limit_points`](crate::Layout::solve_limit_points) reaches them;
+/// every other vertex stays. A frozen vertex stays too, and its limit point is whatever the others make it. Where the
+/// limit points of the chosen vertices cannot be placed independently (the limit map has a null space: the alternating
+/// mode of the corners of a cube moves none of them) and a position has a part there, the tool fails with
+/// [`CageError::Unreachable`]; where they can, the vertices move the least that places them.
 ///
 /// # Examples
 /// ```
@@ -49,8 +49,8 @@ pub struct InterpolateParameters {
     pub vertices: Vec<CageVertexId>,
 }
 
-/// Runs the tool Interpolate: the chosen vertices are placed by [`Layout::solve_limit_points`](crate::Layout::solve_limit_points)
-/// with their present positions as the targets of their limit points. The chosen vertices are left selected.
+/// Runs the tool Interpolate: the chosen vertices are placed by one least-squares solve with their present positions as
+/// the targets of their limit points. The chosen vertices are left selected.
 ///
 /// # Parameters
 /// - `cage`: the cage.
@@ -62,12 +62,12 @@ pub struct InterpolateParameters {
 ///
 /// # Errors
 /// [`CageError::EmptySelection`] for no vertex; [`CageError::NoSurface`] where the cage has no surface;
-/// [`CageError::PullDiverged`] if the iteration does not settle within [`PULL_STEPS_MAX`](crate::PULL_STEPS_MAX)
-/// rounds; [`CageError::PositionOutsideModel`] if a place leaves the model space.
+/// [`CageError::Unreachable`] with the vertex whose limit point misses its position most, if one misses by more than
+/// the linear resolution; [`CageError::PositionOutsideModel`] if a place leaves the model space.
 ///
 /// # Cost
-/// The layout of the cage (kept with its version) and `PULL_STEPS_MAX` rounds at most over the stencils of the chosen
-/// vertices; no surface is built.
+/// The layout of the cage (kept with its version) and the solve over the stencils of the chosen vertices; no surface is
+/// built.
 pub(crate) fn run(
     cage: &Cage,
     parameters: &InterpolateParameters,
@@ -77,7 +77,7 @@ pub(crate) fn run(
     let layout = layout_of(cage)?;
     let positions = cage.positions();
     let targets: Vec<Vec3> = free.iter().map(|vertex| positions[vertex.at()]).collect();
-    let solution = layout.solve_limit_points(&positions, &free, |k, _| Some(targets[k]))?;
+    let solution = layout.solve_limit_points(&positions, &free, &targets)?;
     let topology = cage.topology();
     let mut builder = CageBuilder::new(cage);
     for &vertex in &free {

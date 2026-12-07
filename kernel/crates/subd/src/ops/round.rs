@@ -117,12 +117,12 @@ impl Blueprint {
 
     /// The positions of the vertices for which their limit points lie at their nominal places.
     ///
-    /// The shapes are made so that the cage of a blueprint has a surface and that the solve settles at every count the tools
-    /// accept (the tests run it at the largest of them); a blueprint for which it does not is a bug of the shape, not an
+    /// The shapes are made so that the cage of a blueprint has a surface and that every nominal place can be reached at every
+    /// count the tools accept (the tests run it at the largest of them); a blueprint for which it does not is a bug of the shape, not an
     /// error of the user, and is raised as one.
     ///
     /// # Cost
-    /// The layout of the shape and up to [`PULL_STEPS_MAX`](crate::PULL_STEPS_MAX) rounds over its vertices.
+    /// The layout of the shape and one least-squares solve over its vertices.
     fn solved(&self) -> Vec<Vec3> {
         let mut builder = CageBuilder::new(&Cage::new());
         let ids: Vec<_> = self.nominal.iter().map(|&p| builder.add_vertex(p)).collect();
@@ -155,7 +155,7 @@ impl Blueprint {
             .map(|&id| topology.vertex_index(id).expect("the scratch cage holds the vertex"))
             .collect();
         let solution = layout
-            .solve_limit_points(&scratch.positions(), &unknowns, |k, _| Some(self.nominal[k]))
+            .solve_limit_points(&scratch.positions(), &unknowns, &self.nominal)
             .unwrap_or_else(|error| failed(error));
         unknowns.iter().map(|vertex| solution.positions[vertex.at()]).collect()
     }
