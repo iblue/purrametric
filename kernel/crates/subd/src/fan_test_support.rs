@@ -2,11 +2,14 @@
 //! the Bernstein form of a patch with its derivatives, and the fans sampled from a surface.
 
 use std::f64::consts::PI;
+use std::sync::Arc;
 
-use pm_numerics::{SplitMix64, Vec3, bernstein_value_and_slope, cos, sin};
+use pm_geometry::{KnotVector, NurbsSurface};
+
+use pm_numerics::{SplitMix64, Vec3, bernstein_value_and_slope, cos, sin, sqrt};
 
 use crate::fan::FanShape;
-use crate::frame::{CellPoints, FanPoints, SpokePoints};
+use crate::frame::{CAP_DEGREE, CAP_ORDER, CapNet, CellPoints, FanPoints, SpokePoints};
 use crate::kinds::VertexKind;
 
 /// How far a random point lies from its place in the regular layout of the fan, in the unit of the layout (the
@@ -63,18 +66,72 @@ pub(crate) fn normal(net: &Net, u: f64, v: f64) -> (Vec3, f64) {
     (cross * (1.0 / length), length)
 }
 
+/// The fundamental forms of a regular patch at one point, with the unit normal ∂ᵤS × ∂ᵥS / |∂ᵤS × ∂ᵥS|.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Forms {
+    /// The partial derivative in u.
+    pub(crate) su: Vec3,
+    /// The partial derivative in v.
+    pub(crate) sv: Vec3,
+    /// The unit normal.
+    pub(crate) n: Vec3,
+    /// The coefficients E, F, G of the first fundamental form.
+    pub(crate) first: [f64; 3],
+    /// The coefficients L, M, N of the second fundamental form.
+    pub(crate) second: [f64; 3],
+}
+
+impl Forms {
+    /// The fundamental forms of the patch with the control net `net` at (u, v) in the unit square.
+    ///
+    /// # Preconditions
+    /// The patch is regular at (u, v): ∂ᵤS × ∂ᵥS is not zero.
+    pub(crate) fn of(net: &Net, u: f64, v: f64) -> Forms {
+        let (su, sv) = (evaluate(net, u, v, 1, 0), evaluate(net, u, v, 0, 1));
+        let (suu, suv, svv) = (
+            evaluate(net, u, v, 2, 0),
+            evaluate(net, u, v, 1, 1),
+            evaluate(net, u, v, 0, 2),
+        );
+        let n = su.cross(sv).normalized().expect("a regular patch");
+        Forms {
+            su,
+            sv,
+            n,
+            first: [su.dot(su), su.dot(sv), sv.dot(sv)],
+            second: [suu.dot(n), suv.dot(n), svv.dot(n)],
+        }
+    }
+
+    /// The Gaussian curvature (L N − M²) / (E G − F²).
+    pub(crate) fn gaussian(&self) -> f64 {
+        let ([e, f, g], [l, m, n]) = (self.first, self.second);
+        (l * n - m * m) / (e * g - f * f)
+    }
+
+    /// The mean curvature (E N − 2 F M + G L) / (2 (E G − F²)), positive where the surface bends towards the normal.
+    pub(crate) fn mean(&self) -> f64 {
+        let ([e, f, g], [l, m, n]) = (self.first, self.second);
+        (e * n - 2.0 * f * m + g * l) / (2.0 * (e * g - f * f))
+    }
+
+    /// The normal curvature in the direction `direction` of the tangent plane: with direction = a ∂ᵤS + b ∂ᵥS of
+    /// length 1, a² L + 2 a b M + b² N.
+    ///
+    /// # Preconditions
+    /// `direction` is a unit vector of the tangent plane.
+    pub(crate) fn normal_curvature(&self, direction: Vec3) -> f64 {
+        let ([e, f, g], [l, m, n]) = (self.first, self.second);
+        let (du, dv) = (direction.dot(self.su), direction.dot(self.sv));
+        let determinant = e * g - f * f;
+        let (a, b) = ((g * du - f * dv) / determinant, (e * dv - f * du) / determinant);
+        a * a * l + 2.0 * a * b * m + b * b * n
+    }
+}
+
 /// The Gaussian curvature of the patch at (u, v): (L N − M²) / (E G − F²) of its fundamental forms.
 pub(crate) fn gaussian_curvature(net: &Net, u: f64, v: f64) -> f64 {
-    let (su, sv) = (evaluate(net, u, v, 1, 0), evaluate(net, u, v, 0, 1));
-    let (suu, suv, svv) = (
-        evaluate(net, u, v, 2, 0),
-        evaluate(net, u, v, 1, 1),
-        evaluate(net, u, v, 0, 2),
-    );
-    let n = su.cross(sv).normalized().expect("a regular patch");
-    let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
-    let (l, m, nn) = (suu.dot(n), suv.dot(n), svv.dot(n));
-    (l * nn - m * m) / (e * g - f * f)
+    Forms::of(net, u, v).gaussian()
 }
 
 /// The limit point of V for random points: the closed form (n² V + 4 Σ aᵢ + Σ dᵢ) / (n (n + 5)) of a smooth vertex of
@@ -101,7 +158,7 @@ pub(crate) fn limit_point(
 
 /// The step of the angle between neighbouring spokes of the regular layout of a fan: its angle if it has one, else a
 /// half turn over the cells.
-fn layout_step(fan: FanShape) -> f64 {
+pub(crate) fn layout_step(fan: FanShape) -> f64 {
     fan.angle().unwrap_or(PI / fan.cells() as f64)
 }
 
@@ -341,4 +398,142 @@ pub(crate) fn bezier_of_net(net: [[Vec3; 4]; 4]) -> [[Vec3; 4]; 4] {
         }
     }
     patch
+}
+
+/// The curvature of the sampled surfaces times the distance of a cell: the angle a cell spans on the sphere in rad.
+/// 0.25 is a sphere of the radius of four cells, 14° per cell: a coarse cage of a rounded shape.
+pub(crate) const CELL_CURVATURE: f64 = 0.25;
+
+/// A twice as coarse cage: a sphere of the radius of two cells, 29° per cell.
+pub(crate) const COARSE_CELL_CURVATURE: f64 = 0.5;
+
+/// A twice as fine cage: a sphere of the radius of eight cells, 7° per cell.
+pub(crate) const FINE_CELL_CURVATURE: f64 = 0.125;
+
+/// The surfaces the fans are sampled from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// A sphere tangent to the plane at V, the points at the same geodesic distances from V as in the layout.
+    Sphere,
+    /// The elliptic paraboloid z = s (x² / 2 + y² / 4) over the points of the layout.
+    Paraboloid,
+    /// The saddle z = s (x² − y²) / 2 over the points of the layout.
+    Saddle,
+}
+
+/// The shapes in the order of the tables of measured values.
+pub(crate) const SHAPES: [Shape; 3] = [Shape::Sphere, Shape::Paraboloid, Shape::Saddle];
+
+impl Shape {
+    /// The point of the surface over the point `p` of the plane of the layout.
+    pub(crate) fn point(self, s: f64, p: [f64; 2]) -> Vec3 {
+        match self {
+            Shape::Sphere => {
+                let radius = 1.0 / s;
+                let rho = sqrt(p[0] * p[0] + p[1] * p[1]);
+                if rho == 0.0 {
+                    return Vec3::ZERO;
+                }
+                let angle = rho / radius;
+                Vec3::new(
+                    radius * sin(angle) * p[0] / rho,
+                    radius * sin(angle) * p[1] / rho,
+                    radius * (1.0 - cos(angle)),
+                )
+            }
+            Shape::Paraboloid => Vec3::new(p[0], p[1], s * (p[0] * p[0] / 2.0 + p[1] * p[1] / 4.0)),
+            Shape::Saddle => Vec3::new(p[0], p[1], s * (p[0] * p[0] - p[1] * p[1]) / 2.0),
+        }
+    }
+
+    /// How far `q` lies from the surface: the distance from the sphere, the height above the others.
+    pub(crate) fn distance(self, s: f64, q: Vec3) -> f64 {
+        match self {
+            Shape::Sphere => ((q - Vec3::new(0.0, 0.0, 1.0 / s)).length() - 1.0 / s).abs(),
+            Shape::Paraboloid => (q.z - s * (q.x * q.x / 2.0 + q.y * q.y / 4.0)).abs(),
+            Shape::Saddle => (q.z - s * (q.x * q.x - q.y * q.y) / 2.0).abs(),
+        }
+    }
+
+    /// The Gaussian curvature of the surface at V.
+    pub(crate) fn curvature(self, s: f64) -> f64 {
+        match self {
+            Shape::Sphere => s * s,
+            Shape::Paraboloid => s * s / 2.0,
+            Shape::Saddle => -s * s,
+        }
+    }
+
+    /// The Gaussian and the mean curvature of the surface over the place `p` of the plane of the layout, with the normal
+    /// towards positive z (towards the centre of the sphere), from the heights z of the paraboloid and the saddle (the
+    /// sphere has the curvature s and the mean curvature s everywhere).
+    pub(crate) fn curvatures(self, s: f64, p: [f64; 2]) -> (f64, f64) {
+        let (zx, zy, zxx, zyy) = match self {
+            Shape::Sphere => return (s * s, s),
+            Shape::Paraboloid => (s * p[0], s * p[1] / 2.0, s, s / 2.0),
+            Shape::Saddle => (s * p[0], -s * p[1], s, -s),
+        };
+        let slope = 1.0 + zx * zx + zy * zy;
+        let gaussian = zxx * zyy / (slope * slope);
+        let mean = ((1.0 + zy * zy) * zxx + (1.0 + zx * zx) * zyy) / (2.0 * slope * sqrt(slope));
+        (gaussian, mean)
+    }
+}
+
+/// The unit vector of spoke `spoke` of the regular layout of `fan` in the plane: the angle `spoke` · φ from the first
+/// spoke, φ the angle of the fan (a half turn over the cells for a crease sector), the spokes of a closed fan modulo the
+/// cells.
+pub(crate) fn layout_direction(fan: FanShape, spoke: usize) -> [f64; 2] {
+    let spoke = if fan.is_closed() { spoke % fan.cells() } else { spoke };
+    let angle = layout_step(fan) * spoke as f64;
+    [cos(angle), sin(angle)]
+}
+
+/// The place u a_i + v a_{i+1} of the plane of the layout of `fan`, a_i the direction of spoke i: the place of the point
+/// (u, v) of the cell `cell` in coordinates along its two spokes.
+pub(crate) fn layout_place(fan: FanShape, cell: usize, u: f64, v: f64) -> [f64; 2] {
+    let (x, y) = (layout_direction(fan, cell), layout_direction(fan, cell + 1));
+    [u * x[0] + v * y[0], u * x[1] + v * y[1]]
+}
+
+/// The points of the fan `fan` sampled from `shape` with the curvature `s`: the points of spoke m at the places
+/// a_m and 2 a_m of the layout ([`layout_place`]), those of cell i at the places u a_i + v a_{i+1} for (u, v) among
+/// (1, 1), (2, 1), (1, 2), (2, 2), V at the origin.
+///
+/// # Preconditions
+/// The fan has frames from points of this layout: not a corner.
+pub(crate) fn sampled_fan(shape: Shape, s: f64, fan: FanShape) -> FanPoints<Vec3> {
+    let cells = fan.cells();
+    let at = |i: usize, u: f64, v: f64| shape.point(s, layout_place(fan, i, u, v));
+    let vertex = shape.point(s, [0.0, 0.0]);
+    let spokes: Vec<SpokePoints<Vec3>> = (0..fan.spokes())
+        .map(|m| {
+            let end = layout_direction(fan, m);
+            SpokePoints {
+                first: shape.point(s, end),
+                second: shape.point(s, [2.0 * end[0], 2.0 * end[1]]),
+            }
+        })
+        .collect();
+    let faces: Vec<CellPoints<Vec3>> = (0..cells)
+        .map(|i| CellPoints {
+            p11: at(i, 1.0, 1.0),
+            p21: at(i, 2.0, 1.0),
+            p12: at(i, 1.0, 2.0),
+            p22: at(i, 2.0, 2.0),
+        })
+        .collect();
+    let limit = limit_point(fan, vertex, &spokes, &faces);
+    FanPoints::new(fan, vertex, limit, spokes, faces)
+}
+
+/// Whether the kernel proves the patch of a cap regular: the biquintic surface with one knot interval per direction is
+/// accepted by [`NurbsSurface::new`], which decides it by the Bernstein coefficients of the normal and not by samples.
+pub(crate) fn kernel_accepts_as_regular(patch: &CapNet<Vec3>) -> bool {
+    let clamped = Arc::new(
+        KnotVector::new(CAP_DEGREE, [vec![0.0; CAP_ORDER], vec![1.0; CAP_ORDER]].concat(), false)
+            .expect("a clamped knot vector of one interval"),
+    );
+    let control_points: Vec<Vec3> = patch.iter().flatten().copied().collect();
+    NurbsSurface::new(clamped.clone(), clamped, control_points, Vec::new()).is_ok()
 }

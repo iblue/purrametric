@@ -14,6 +14,7 @@ use crate::fan_test_support::{
 };
 use crate::frame::{CAP_DEGREE, CAP_ORDER, CapNet, CellPoints, FRAME_ORDER, FanPoints, Frames, SpokePoints};
 use crate::kinds::VertexKind;
+use crate::objective::Criterion;
 use crate::sharpness::VALENCE_MAX;
 use crate::stencil::Stencil;
 
@@ -585,7 +586,9 @@ fn the_cap_is_the_nearest_patches_to_the_frames_among_all_that_meet_the_constrai
     let other_weights = Matrix::identity(CAP_ORDER);
     for fan in cap_fans().into_iter().filter(|fan| fan.cells() <= 8) {
         let (points, frames, cap) = cap_of_random(fan, 32);
-        let other = CapTable::build(fan, &other_weights).apply(&frames);
+        let other = CapTable::build(fan, &[Criterion::weighted_distance(&other_weights)])
+            .0
+            .apply(&frames);
         let raised: Vec<CapNet<Vec3>> = (0..fan.cells()).map(|cell| frames.raised(cell)).collect();
         let (to_frames, other_to_frames, between) = (
             objective(&cap, &raised, &gram),

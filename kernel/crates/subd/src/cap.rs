@@ -45,22 +45,20 @@ use std::sync::Arc;
 
 use pm_cache::KeyedCache;
 use pm_numerics::{
-    Comparison, Matrix, SINGULAR_PIVOT, Vector, bernstein_elevation_matrix, bernstein_gram, binomial, classify,
-    equal_exact, max_abs,
+    Comparison, Matrix, SINGULAR_PIVOT, Vector, bernstein_elevation_matrix, binomial, classify, equal_exact, max_abs,
 };
 
 use crate::fan::FanShape;
-use crate::frame::{CAP_DEGREE, CAP_ORDER, CapNet, FRAME_DEGREE, FRAME_ORDER, FrameNet, Frames};
+use crate::frame::{
+    CAP_DEGREE, CAP_ORDER, CapNet, FRAME_DEGREE, FRAME_ORDER, FrameNet, Frames, OUTER_LAYERS, PATCH_POINTS,
+};
 use crate::kinds::VertexKind;
+use crate::objective::{Criterion, Minimum, minimize};
 use crate::stencil::RefinePoint;
 
 /// The degree of a spoke: the curve along which two patches of a cap meet, one degree below the patches so that the
 /// identity of the G1 join has the degree of the patches on both sides.
 const SPOKE_DEGREE: usize = CAP_DEGREE - 1;
-
-/// The number of outer layers of control points of a patch that are those of its raised frame: two, which fix the
-/// value and the first derivative across the outer side.
-const OUTER_LAYERS: usize = 2;
 
 /// The control points of a patch per direction that are neither on a spoke nor in the outer layers: the indices 1
 /// to 3, which a cap computes.
@@ -83,9 +81,6 @@ const SHARP_JOIN_EQUATIONS: usize = 1;
 const REPARAMETRIZATION_DEGREE: usize = 2;
 
 const _: () = assert!(SPOKE_DEGREE - 1 + REPARAMETRIZATION_DEGREE == CAP_DEGREE);
-
-/// The number of control points of a cap patch, the length of a row block of the table.
-const PATCH_POINTS: usize = CAP_ORDER * CAP_ORDER;
 
 /// A process-wide cache of the cap tables, one per fan. A table depends only on the fan.
 static TABLES: KeyedCache<FanShape, Arc<CapTable>> = KeyedCache::new();
@@ -384,22 +379,6 @@ impl Construction {
     }
 }
 
-/// The weights of the objective: the Gram matrix of the Bernstein basis of one patch, G ⊗ G, with the index j · 6 + l
-/// of a control point.
-fn patch_gram(gram: &Matrix) -> Matrix {
-    let mut patch = Matrix::zeros(PATCH_POINTS, PATCH_POINTS);
-    for j in 0..CAP_ORDER {
-        for l in 0..CAP_ORDER {
-            for j2 in 0..CAP_ORDER {
-                for l2 in 0..CAP_ORDER {
-                    patch[(j * CAP_ORDER + l, j2 * CAP_ORDER + l2)] = gram[(j, j2)] * gram[(l, l2)];
-                }
-            }
-        }
-    }
-    patch
-}
-
 /// The rows `rows` (each a sparse combination of the rows of `dense`) times `dense`: Σ weight · row of `dense`.
 fn sparse_times(rows: &[Vec<(usize, f64)>], dense: &Matrix) -> Matrix {
     let mut product = Matrix::zeros(rows.len(), dense.columns());
@@ -413,20 +392,158 @@ fn sparse_times(rows: &[Vec<(usize, f64)>], dense: &Matrix) -> Matrix {
     product
 }
 
-/// The weighted blocks of `stacked`: for every cell the block of its 36 rows replaced by `patch_gram` times it.
-fn weigh_by_cells(patch_gram: &Matrix, stacked: &Matrix) -> Matrix {
-    let mut weighted = Matrix::zeros(stacked.rows(), stacked.columns());
-    for first in (0..stacked.rows()).step_by(PATCH_POINTS) {
-        for p in 0..PATCH_POINTS {
-            for q in 0..PATCH_POINTS {
-                let weight = patch_gram[(p, q)];
-                for c in 0..stacked.columns() {
-                    weighted[(first + p, c)] += weight * stacked[(first + q, c)];
+/// The constraints of the cap of a fan, solved: the control points of all its patches as an affine function of the free
+/// unknowns that remain after the constraints and of the entries of the frames, which every objective of the cap
+/// minimizes over.
+///
+/// The unknowns x of the construction meet C x = D t for the entries t of the frames. With x = x₀ + N z for a particular
+/// solution x₀ (linear in t) and an orthonormal basis N of the null space of C, the control points of the cells are
+/// `given` · t + `free` · z, and those of the raised frames `raised` · t.
+///
+/// Invariants: `free`, `given` and `raised` have [`FanShape::cells`] · 36 rows; `given` and `raised` have one column per
+/// entry of `inputs`; `rank` ≤ `equations`. Established by [`Projection::new`].
+///
+/// # Cost
+/// 36 k rows of about 12 k + 1 entries for `given` and `raised`, and of about 7 k free unknowns for `free`: for k = 32
+/// about 4 MB and 2 MB; built in O(k³) operations, those of the QR decomposition of the 4 k × 11 k constraints.
+pub(crate) struct Projection {
+    fan: FanShape,
+    inputs: Vec<FrameEntry>,
+    equations: usize,
+    rank: usize,
+    free: Matrix,
+    given: Matrix,
+    raised: Matrix,
+}
+
+impl Projection {
+    /// The constraints of the cap of `fan`, solved.
+    ///
+    /// # Preconditions
+    /// The fan has a cap ([`FanShape::has_cap`]).
+    ///
+    /// # Cost
+    /// O(k³).
+    pub(crate) fn new(fan: FanShape) -> Projection {
+        assert!(fan.has_cap(), "the fan {fan:?} has no cap, only frames");
+        let construction = Construction::new(fan);
+        let cells = fan.cells();
+        let unknowns = construction.unknowns();
+        let inputs = construction.inputs();
+        let column_of = |entry: &FrameEntry| {
+            inputs
+                .binary_search(entry)
+                .expect("every entry of a form is among the inputs")
+        };
+
+        // The constraints C x = D t.
+        let equations = construction.join_equations();
+        let mut c = Matrix::zeros(equations.len(), unknowns);
+        let mut d = Matrix::zeros(equations.len(), inputs.len());
+        for (row, equation) in equations.iter().enumerate() {
+            for (index, weight) in equation.unknown_part() {
+                c[(row, index)] = weight;
+            }
+            for (entry, weight) in equation.input_part() {
+                d[(row, column_of(&entry))] = -weight;
+            }
+        }
+
+        // The control points y = M x + F t, and those of the raised frames T t, per point.
+        let points = cells * PATCH_POINTS;
+        let mut m: Vec<Vec<(usize, f64)>> = Vec::with_capacity(points);
+        let mut f = Matrix::zeros(points, inputs.len());
+        let mut raised = Matrix::zeros(points, inputs.len());
+        for cell in 0..cells {
+            for j in 0..CAP_ORDER {
+                for l in 0..CAP_ORDER {
+                    let row = cell * PATCH_POINTS + j * CAP_ORDER + l;
+                    let point = construction.point(cell, j, l);
+                    m.push(point.unknown_part());
+                    for (entry, weight) in point.input_part() {
+                        f[(row, column_of(&entry))] = weight;
+                    }
+                    for (entry, weight) in construction.raised_frame_point(cell, j, l).input_part() {
+                        raised[(row, column_of(&entry))] += weight;
+                    }
                 }
             }
         }
+
+        // A particular solution of every column of D, and the null space of C.
+        let qr = c.qr();
+        let rank = qr.rank(SINGULAR_PIVOT * qr.largest_pivot());
+        let null_space = c.orthonormal_null_space();
+        assert_eq!(
+            rank + null_space.columns(),
+            unknowns,
+            "the rank of the constraints of the cap of {fan:?} is decided alike from their rows and their columns"
+        );
+        let mut particular = Matrix::zeros(unknowns, inputs.len());
+        for column in 0..inputs.len() {
+            let rhs = Vector::from_values((0..d.rows()).map(|row| d[(row, column)]).collect());
+            let solution = qr.solve(&rhs);
+            for row in 0..unknowns {
+                particular[(row, column)] = solution[row];
+            }
+        }
+        let residual = {
+            let product = c.times(&particular);
+            let differences: Vec<f64> = product.values().iter().zip(d.values()).map(|(a, b)| a - b).collect();
+            max_abs(&differences)
+        };
+        let scale = max_abs(c.values()) + max_abs(d.values());
+        assert_eq!(
+            classify(residual, SINGULAR_PIVOT * scale),
+            Comparison::Within,
+            "the constraints of the cap of {fan:?} are inconsistent: the frames of a fan must share the points along \
+             their spokes, and a crease sector its limit point (residual {residual:e})"
+        );
+
+        Projection {
+            fan,
+            inputs,
+            equations: c.rows(),
+            rank,
+            free: sparse_times(&m, &null_space),
+            given: sparse_times(&m, &particular).plus(&f, 1.0),
+            raised,
+        }
     }
-    weighted
+
+    /// The table of the minimizer of `criteria` in turn, and the minimum found.
+    ///
+    /// # Preconditions
+    /// As for [`minimize`].
+    ///
+    /// # Cost
+    /// As for [`minimize`].
+    pub(crate) fn table(&self, criteria: &[Criterion]) -> (CapTable, Minimum) {
+        let minimum = minimize(criteria, &self.free, &self.given, &self.raised);
+        let weights = self.given.plus(&self.free.times(&minimum.coefficients), 1.0);
+        let table = CapTable {
+            fan: self.fan,
+            inputs: self.inputs.clone(),
+            weights,
+            equations: self.equations,
+            rank: self.rank,
+        };
+        (table, minimum)
+    }
+}
+
+#[cfg(test)]
+impl Projection {
+    /// The control points per unit of every free unknown: the matrix A of the control points r = A z + B t of all cells,
+    /// 36 rows per cell, one column per direction of the null space of the constraints.
+    pub(crate) fn free(&self) -> &Matrix {
+        &self.free
+    }
+
+    /// The control points of the raised frames as a function of the entries of the frames.
+    pub(crate) fn raised(&self) -> &Matrix {
+        &self.raised
+    }
 }
 
 /// The table of a fan: a matrix from the independent entries of its frames to the 36 control points of every cell of
@@ -483,137 +600,17 @@ impl CapTable {
     /// ```
     pub fn of(fan: FanShape) -> Arc<CapTable> {
         assert!(fan.has_cap(), "the fan {fan:?} has no cap, only frames");
-        TABLES.get_or_build(fan, || Arc::new(CapTable::build(fan, &bernstein_gram(CAP_DEGREE))))
+        TABLES.get_or_build(fan, || {
+            Arc::new(CapTable::build(fan, &[Criterion::squared_distance()]).0)
+        })
     }
 
-    /// The table of `fan` for the objective with the Gram matrix `gram` of the Bernstein basis of degree 5, which is
-    /// that of [`bernstein_gram`] for the cap. Another symmetric positive definite matrix weighs the control points
-    /// differently and gives another cap with the same constraints.
+    /// The table of `fan` for the criteria `criteria`, minimized in turn, together with what the minimization found.
     ///
     /// # Preconditions
-    /// The fan has a cap; `gram` is symmetric and positive definite of order [`CAP_ORDER`].
-    pub(crate) fn build(fan: FanShape, gram: &Matrix) -> CapTable {
-        let construction = Construction::new(fan);
-        let cells = fan.cells();
-        let unknowns = construction.unknowns();
-        let inputs = construction.inputs();
-        let column_of = |entry: &FrameEntry| {
-            inputs
-                .binary_search(entry)
-                .expect("every entry of a form is among the inputs")
-        };
-
-        // The constraints C x = D t.
-        let equations = construction.join_equations();
-        let mut c = Matrix::zeros(equations.len(), unknowns);
-        let mut d = Matrix::zeros(equations.len(), inputs.len());
-        for (row, equation) in equations.iter().enumerate() {
-            for (index, weight) in equation.unknown_part() {
-                c[(row, index)] = weight;
-            }
-            for (entry, weight) in equation.input_part() {
-                d[(row, column_of(&entry))] = -weight;
-            }
-        }
-
-        // The control points y = M x + F t and the residual to the raised frames r = y − T = M x + W t, per point.
-        let points = cells * PATCH_POINTS;
-        let mut m: Vec<Vec<(usize, f64)>> = Vec::with_capacity(points);
-        let mut f = Matrix::zeros(points, inputs.len());
-        let mut w = Matrix::zeros(points, inputs.len());
-        for cell in 0..cells {
-            for j in 0..CAP_ORDER {
-                for l in 0..CAP_ORDER {
-                    let row = cell * PATCH_POINTS + j * CAP_ORDER + l;
-                    let point = construction.point(cell, j, l);
-                    m.push(point.unknown_part());
-                    for (entry, weight) in point.input_part() {
-                        f[(row, column_of(&entry))] = weight;
-                        w[(row, column_of(&entry))] += weight;
-                    }
-                    for (entry, weight) in construction.raised_frame_point(cell, j, l).input_part() {
-                        w[(row, column_of(&entry))] -= weight;
-                    }
-                }
-            }
-        }
-
-        // A particular solution of every column of D, and the null space of C.
-        let qr = c.qr();
-        let rank = qr.rank(SINGULAR_PIVOT * qr.largest_pivot());
-        let null_space = c.orthonormal_null_space();
-        assert_eq!(
-            rank + null_space.columns(),
-            unknowns,
-            "the rank of the constraints of the cap of {fan:?} is decided alike from their rows and their columns"
-        );
-        let mut particular = Matrix::zeros(unknowns, inputs.len());
-        for column in 0..inputs.len() {
-            let rhs = Vector::from_values((0..d.rows()).map(|row| d[(row, column)]).collect());
-            let solution = qr.solve(&rhs);
-            for row in 0..unknowns {
-                particular[(row, column)] = solution[row];
-            }
-        }
-        let residual = {
-            let product = c.times(&particular);
-            let differences: Vec<f64> = product.values().iter().zip(d.values()).map(|(a, b)| a - b).collect();
-            max_abs(&differences)
-        };
-        let scale = max_abs(c.values()) + max_abs(d.values());
-        assert_eq!(
-            classify(residual, SINGULAR_PIVOT * scale),
-            Comparison::Within,
-            "the constraints of the cap of {fan:?} are inconsistent: the frames of a fan must share the points along \
-             their spokes, and a crease sector its limit point (residual {residual:e})"
-        );
-
-        // The minimizer: x = particular + null space · y, with y from the reduced normal equations
-        // (Nᵀ Mᵀ G M N) y = − Nᵀ Mᵀ G (M particular + W) t.
-        let patch_gram = patch_gram(gram);
-        let a = sparse_times(&m, &null_space);
-        let mut b = sparse_times(&m, &particular);
-        for row in 0..points {
-            for column in 0..inputs.len() {
-                b[(row, column)] += w[(row, column)];
-            }
-        }
-        let a_transposed = a.transposed();
-        let normal = a_transposed.times(&weigh_by_cells(&patch_gram, &a));
-        let right = a_transposed.times(&weigh_by_cells(&patch_gram, &b));
-        let cholesky = normal
-            .cholesky()
-            .expect("the reduced normal equations are positive definite: M is injective and the Gram matrix is");
-        let mut reduction = Matrix::zeros(null_space.columns(), inputs.len());
-        for column in 0..inputs.len() {
-            let mut y: Vec<f64> = (0..null_space.columns()).map(|row| -right[(row, column)]).collect();
-            cholesky.solve_in_place(&mut y);
-            for (row, value) in y.into_iter().enumerate() {
-                reduction[(row, column)] = value;
-            }
-        }
-        let correction = null_space.times(&reduction);
-        let mut solution = particular;
-        for row in 0..unknowns {
-            for column in 0..inputs.len() {
-                solution[(row, column)] += correction[(row, column)];
-            }
-        }
-
-        // The table: the control points from the unknowns and the frames.
-        let mut weights = sparse_times(&m, &solution);
-        for row in 0..points {
-            for column in 0..inputs.len() {
-                weights[(row, column)] += f[(row, column)];
-            }
-        }
-        CapTable {
-            fan,
-            inputs,
-            weights,
-            equations: c.rows(),
-            rank,
-        }
+    /// The fan has a cap; the criteria are valid for [`minimize`].
+    pub(crate) fn build(fan: FanShape, criteria: &[Criterion]) -> (CapTable, Minimum) {
+        Projection::new(fan).table(criteria)
     }
 
     /// The fan of the table.

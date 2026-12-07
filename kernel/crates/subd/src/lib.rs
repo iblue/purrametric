@@ -65,6 +65,7 @@ mod fan;
 mod frame;
 mod ids;
 mod kinds;
+mod objective;
 mod ops;
 mod refine;
 mod sharpness;
@@ -90,6 +91,8 @@ mod frame_tests;
 #[cfg(test)]
 mod limit_tests;
 #[cfg(test)]
+mod objective_tests;
+#[cfg(test)]
 mod ops_shape_tests;
 #[cfg(test)]
 mod ops_tag_tests;
@@ -103,6 +106,8 @@ mod ops_topology_tests;
 mod rules_tests;
 #[cfg(test)]
 mod shape_tests;
+#[cfg(test)]
+mod survey_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

@@ -5,38 +5,16 @@
 //! The numbers are measured and printed (run with `--no-capture`); the tests pin them with a margin, so that a change
 //! of the construction that moves them is seen and decided on.
 
-use std::f64::consts::TAU;
-use std::sync::Arc;
-
-use pm_geometry::{KnotVector, NurbsSurface};
-use pm_numerics::{Vec3, cos, sin, sqrt};
+use pm_numerics::Vec3;
 
 use crate::cap::CapTable;
 use crate::fan::FanShape;
-use crate::fan_test_support::{evaluate, gaussian_curvature, limit_point, net_of, normal};
-use crate::frame::{CAP_DEGREE, CAP_ORDER, CapNet, CellPoints, FanPoints, Frames, SpokePoints};
+use crate::fan_test_support::{
+    CELL_CURVATURE, COARSE_CELL_CURVATURE, SHAPES, Shape, evaluate, gaussian_curvature, kernel_accepts_as_regular,
+    net_of, normal, sampled_fan,
+};
+use crate::frame::{CapNet, Frames};
 use crate::kinds::VertexKind;
-
-/// The surfaces the fans are sampled from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shape {
-    /// A sphere tangent to the plane at V, the points at the same geodesic distances from V as in the layout.
-    Sphere,
-    /// The elliptic paraboloid z = s (x² / 2 + y² / 4) over the points of the layout.
-    Paraboloid,
-    /// The saddle z = s (x² − y²) / 2 over the points of the layout.
-    Saddle,
-}
-
-/// The shapes in the order of the tables of measured values.
-const SHAPES: [Shape; 3] = [Shape::Sphere, Shape::Paraboloid, Shape::Saddle];
-
-/// The curvature of the sampled surfaces times the distance of a cell: the angle a cell spans on the sphere in rad.
-/// 0.25 is a sphere of the radius of four cells, 14° per cell: a coarse cage of a rounded shape.
-const CELL_CURVATURE: f64 = 0.25;
-
-/// A twice as coarse cage: a sphere of the radius of two cells, 29° per cell.
-const COARSE_CELL_CURVATURE: f64 = 0.5;
 
 /// The number of parameters per direction at which a patch is examined, ends included.
 const SHAPE_GRID: usize = 9;
@@ -88,79 +66,6 @@ const MEASURED_DEVIATION: [[f64; MEASURED_FANS]; 3] = [
 /// sphere, and of three and of six or more on the paraboloid, has points of the other sign.
 const SIGN_KEPT: [&[usize]; 3] = [&[4, 5, 6], &[4, 5], &[3, 4, 5, 6, 7, 8]];
 
-impl Shape {
-    /// The point of the surface over the point `p` of the plane of the layout.
-    fn point(self, s: f64, p: [f64; 2]) -> Vec3 {
-        match self {
-            Shape::Sphere => {
-                let radius = 1.0 / s;
-                let rho = sqrt(p[0] * p[0] + p[1] * p[1]);
-                if rho == 0.0 {
-                    return Vec3::ZERO;
-                }
-                let angle = rho / radius;
-                Vec3::new(
-                    radius * sin(angle) * p[0] / rho,
-                    radius * sin(angle) * p[1] / rho,
-                    radius * (1.0 - cos(angle)),
-                )
-            }
-            Shape::Paraboloid => Vec3::new(p[0], p[1], s * (p[0] * p[0] / 2.0 + p[1] * p[1] / 4.0)),
-            Shape::Saddle => Vec3::new(p[0], p[1], s * (p[0] * p[0] - p[1] * p[1]) / 2.0),
-        }
-    }
-
-    /// How far `q` lies from the surface: the distance from the sphere, the height above the others.
-    fn distance(self, s: f64, q: Vec3) -> f64 {
-        match self {
-            Shape::Sphere => ((q - Vec3::new(0.0, 0.0, 1.0 / s)).length() - 1.0 / s).abs(),
-            Shape::Paraboloid => (q.z - s * (q.x * q.x / 2.0 + q.y * q.y / 4.0)).abs(),
-            Shape::Saddle => (q.z - s * (q.x * q.x - q.y * q.y) / 2.0).abs(),
-        }
-    }
-
-    /// The Gaussian curvature of the surface at V.
-    fn curvature(self, s: f64) -> f64 {
-        match self {
-            Shape::Sphere => s * s,
-            Shape::Paraboloid => s * s / 2.0,
-            Shape::Saddle => -s * s,
-        }
-    }
-}
-
-/// The points of the smooth fan of `cells` cells sampled from `shape`: spoke i of the layout at the angle i · 2π / k,
-/// the points of a cell at the places u a_i + v a_{i+1} of the plane for (u, v) among (1, 0), (2, 0), (1, 1), (2, 1),
-/// (1, 2) and (2, 2).
-fn sampled_fan(shape: Shape, s: f64, cells: usize) -> FanPoints<Vec3> {
-    let fan = FanShape::new(VertexKind::Smooth, cells);
-    let a = |i: usize| {
-        let angle = TAU * (i % cells) as f64 / cells as f64;
-        [cos(angle), sin(angle)]
-    };
-    let at = |i: usize, u: f64, v: f64| {
-        let (x, y) = (a(i), a(i + 1));
-        shape.point(s, [u * x[0] + v * y[0], u * x[1] + v * y[1]])
-    };
-    let vertex = shape.point(s, [0.0, 0.0]);
-    let spokes: Vec<SpokePoints<Vec3>> = (0..cells)
-        .map(|m| SpokePoints {
-            first: at(m, 1.0, 0.0),
-            second: at(m, 2.0, 0.0),
-        })
-        .collect();
-    let faces: Vec<CellPoints<Vec3>> = (0..cells)
-        .map(|i| CellPoints {
-            p11: at(i, 1.0, 1.0),
-            p21: at(i, 2.0, 1.0),
-            p12: at(i, 1.0, 2.0),
-            p22: at(i, 2.0, 2.0),
-        })
-        .collect();
-    let limit = limit_point(fan, vertex, &spokes, &faces);
-    FanPoints::new(fan, vertex, limit, spokes, faces)
-}
-
 /// What the patches of a cap and of its frames do over the grid of the unit square.
 #[derive(Debug)]
 struct Measure {
@@ -186,7 +91,7 @@ struct Measure {
 
 /// Measures the cap of the fan sampled from `shape` with the curvature `s`.
 fn measure(shape: Shape, s: f64, cells: usize) -> Measure {
-    let points = sampled_fan(shape, s, cells);
+    let points = sampled_fan(shape, s, FanShape::new(VertexKind::Smooth, cells));
     let frames = Frames::new(&points);
     let cap: Vec<CapNet<Vec3>> = CapTable::of(points.fan()).apply(&frames);
     let reference = shape.curvature(s);
@@ -270,24 +175,12 @@ fn every_patch_of_the_cap_of_a_sampled_fan_is_regular_and_turns_by_less_than_a_r
 
 #[test]
 fn the_kernel_accepts_every_cap_patch_of_a_sampled_fan_as_a_regular_surface() {
-    // A cap patch is a NurbsSurface of degree 5 × 5 with a single knot interval, whose regularity the surface proves
-    // by the Bernstein coefficients of its normal, not by samples.
-    let clamped = Arc::new(
-        KnotVector::new(CAP_DEGREE, [vec![0.0; CAP_ORDER], vec![1.0; CAP_ORDER]].concat(), false)
-            .expect("a clamped knot vector of one interval"),
-    );
     for shape in SHAPES {
         for cells in MEASURED_CELLS {
-            let points = sampled_fan(shape, CELL_CURVATURE, cells);
+            let points = sampled_fan(shape, CELL_CURVATURE, FanShape::new(VertexKind::Smooth, cells));
             let cap = CapTable::of(points.fan()).apply(&Frames::new(&points));
             for (cell, patch) in cap.iter().enumerate() {
-                let control_points: Vec<Vec3> = patch.iter().flatten().copied().collect();
-                let surface = NurbsSurface::new(clamped.clone(), clamped.clone(), control_points, Vec::new());
-                assert!(
-                    surface.is_ok(),
-                    "{shape:?} {cells} cells, cell {cell}: {:?}",
-                    surface.err()
-                );
+                assert!(kernel_accepts_as_regular(patch), "{shape:?} {cells} cells, cell {cell}");
             }
         }
     }
