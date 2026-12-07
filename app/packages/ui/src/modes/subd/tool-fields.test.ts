@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { PointerInput } from '../controller';
 import { subdController } from './subd-controller';
 import { activeField, firstFieldId, pickableByTool, sectionFieldId, toolFields } from './tool-fields';
-import { startTool } from './tool-run';
+import { applyTool, startTool } from './tool-run';
 import { toolById } from './tool-registry';
 import { defaultValues } from './tool';
 import { face, openCage, type OpenCage, vertex } from './subd.fixture';
@@ -96,6 +96,17 @@ describe('a tool that takes objects of the model', () => {
     await context.app.actions.checkSubd();
     const previews = context.transport.requestsOf('previewSubd');
     expect(previews.at(-1)?.ops[0]).toMatchObject({ type: 'pipe', path: [7] });
+  });
+
+  it('gives the view back to the cage once the tool is applied', async () => {
+    const context = await started();
+    await startTool(context.app, context.ui, toolById('pipe'));
+    context.viewer.hit = curve(7);
+    context.controller.pointerDown(at(10, 10));
+    await applyTool(context.app);
+    expect(context.app.store.getState().subd?.tool).toBeNull();
+    expect(context.ui.getState().activeField).toBeNull();
+    expect(context.controller.pickable()).toEqual([]);
   });
 
   it('takes no object that does not fit the field, and the press then falls to the cage', async () => {

@@ -13,6 +13,9 @@ export const FACES_AROUND = 16;
 /** The fewest faces around an axis a round primitive takes (`FACES_AROUND_MIN` of the kernel's cage). */
 export const FACES_AROUND_MIN = 3;
 
+/** The fewest faces from pole to pole of a sphere: two, a fan at each pole and nothing between. */
+export const POLE_TO_POLE_MIN = 2;
+
 /** The faces along the axis of a new tube or cone: two, so that a ring can be moved without moving the whole side. */
 export const FACES_ALONG = 2;
 
@@ -170,7 +173,7 @@ export const SPHERE_TOOL: SubdTool = {
     ...planeParameters(),
     lengthParameter('radius', 'subd.param.radius', PRIMITIVE_RADIUS),
     around(),
-    countParameter('along', 'subd.param.facesPoleToPole', FACES_POLE_TO_POLE, 2, PRIMITIVE_FACES_MAX),
+    countParameter('along', 'subd.param.facesPoleToPole', FACES_POLE_TO_POLE, POLE_TO_POLE_MIN, PRIMITIVE_FACES_MAX),
   ],
   build(_selected, values, context) {
     const frame = frameOf(values, context);

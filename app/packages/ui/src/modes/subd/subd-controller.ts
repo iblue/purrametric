@@ -81,6 +81,10 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
   const sync = () => {
     const open = app.store.getState().subd;
     feed.sync(open);
+    if (open?.tool === null && ui.getState().activeField !== null) {
+      // The tool is over (applied, or ended elsewhere): no field takes picks any more.
+      leaveFields(ui);
+    }
     if (!fitted && open !== null && open.held.cage.vertices.size > 0) {
       fitted = true;
       viewer.fit();

@@ -23,6 +23,7 @@ import {
 } from './tool-parts';
 import { flagOf, namesOf, numberOf, sectionsOf, type SubdTool, textOf } from './tool';
 import { PRIMITIVE_FACES_MAX, PRIMITIVE_SIZE } from './tools-create';
+import { FACES_AROUND_MIN } from './tools-round';
 
 /** The faces along a curve a new tool starts with: eight, enough to follow a bend, few enough to move by hand. */
 export const FACES_ALONG_CURVE = 8;
@@ -32,6 +33,12 @@ export const FACES_ACROSS = 4;
 
 /** The faces around a new pipe. */
 export const FACES_AROUND_PIPE = 8;
+
+/** The faces around the axis of a new revolution: twice those along its curves, so that a face is about as long as wide. */
+export const FACES_AROUND_REVOLUTION = FACES_ALONG_CURVE * 2;
+
+/** The radius of a new pipe: a quarter of the size of a new box. */
+export const PIPE_RADIUS = PRIMITIVE_SIZE / 4;
 
 /** The rings of quads of a round end of a pipe. */
 export const END_RINGS = 2;
@@ -111,7 +118,7 @@ export const REVOLVE_TOOL: SubdTool = {
     ),
     angleParameter('angle', 'subd.param.angle', FULL_TURN, 'positive'),
     countParameter('along', 'subd.param.facesAlongCurves', FACES_ALONG_CURVE, 1, PRIMITIVE_FACES_MAX),
-    countParameter('around', 'subd.param.facesAround', FACES_ALONG_CURVE * 2, 1, PRIMITIVE_FACES_MAX),
+    countParameter('around', 'subd.param.facesAround', FACES_AROUND_REVOLUTION, 1, PRIMITIVE_FACES_MAX),
   ],
   build(_selected, values) {
     const curves = namesOf(values, 'curves');
@@ -173,8 +180,8 @@ export const PIPE_TOOL: SubdTool = {
   preview: true,
   parameters: [
     objectsParameter('path', 'subd.param.path', 'subd.hint.pickPath', CURVE_PICKS),
-    lengthParameter('radius', 'subd.param.radius', PRIMITIVE_SIZE / 4),
-    countParameter('around', 'subd.param.facesAround', FACES_AROUND_PIPE, 3, PRIMITIVE_FACES_MAX),
+    lengthParameter('radius', 'subd.param.radius', PIPE_RADIUS),
+    countParameter('around', 'subd.param.facesAround', FACES_AROUND_PIPE, FACES_AROUND_MIN, PRIMITIVE_FACES_MAX),
     countParameter('along', 'subd.param.facesAlongCurves', FACES_ALONG_CURVE, 1, PRIMITIVE_FACES_MAX),
     choiceParameter('start', 'subd.param.startEnd', optionsOf('end', PIPE_ENDS)),
     choiceParameter('end', 'subd.param.endEnd', optionsOf('end', PIPE_ENDS)),

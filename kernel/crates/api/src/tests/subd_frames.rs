@@ -98,7 +98,7 @@ fn in_the_space_normal_every_vertex_moves_along_its_own_normal() {
         soft: None,
         space: SubdSpace::Normal,
     }]);
-    let diagonal = 1.0 / 3.0_f64.sqrt();
+    let diagonal = 1.0 / pm_numerics::sqrt(3.0);
     for (&number, before) in numbers.iter().zip(before) {
         let after = position(&cage, number);
         // The centre of the box is (0, 0, 2): a corner moves one away from it, along its diagonal.
