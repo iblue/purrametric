@@ -128,16 +128,12 @@ pub(crate) fn run(
 ) -> Result<Outcome, CageError> {
     require_vertices(cage, &parameters.vertices);
     let vertices = distinct(&parameters.vertices);
-    let (Some(&first), Some(&last)) = (vertices.first(), vertices.last()) else {
-        return Err(CageError::TooFewElements {
-            needed: WELD_MIN_VERTICES,
-        });
-    };
     if vertices.len() < WELD_MIN_VERTICES {
         return Err(CageError::TooFewElements {
             needed: WELD_MIN_VERTICES,
         });
     }
+    let (first, last) = (vertices[0], vertices[vertices.len() - 1]);
     let (survivor, position) = match parameters.target {
         WeldTarget::First => (first, cage.vertex(first).position()),
         WeldTarget::Last => (last, cage.vertex(last).position()),
