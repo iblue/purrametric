@@ -1255,6 +1255,125 @@ fn a_sheet_across_a_sheet_trims_it_on_either_side() {
     }
 }
 
+/// The four sides of the cube of edge 10 at the origin as a sheet: the cube without its bottom and its top.
+fn cube_sides(world: &mut World) -> BodyId {
+    let solid = cube(world);
+    let ends: Vec<FaceId> = world
+        .body(solid)
+        .faces()
+        .filter(|f| {
+            let b = f.space_box();
+            (b.max.z - b.min.z).abs() < 1e-9
+        })
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(ends.len(), 2);
+    assert_eq!(world.delete_faces(&ends), vec![solid]);
+    solid
+}
+
+/// The distance of the plane of the cuts of [`cube_sides`] from the plane through two of its edges, in mm: large
+/// against the linear resolution, so that the cuts cross the faces.
+const OFF_THE_EDGES: f64 = 0.01;
+
+/// The frame of the plane x − y = d · √2, `d` from the plane through the edges of [`cube_sides`] at (0, 0) and (10, 10);
+/// its normal points to the side of larger x − y, its x axis along the diagonal, its y axis along z.
+fn diagonal_frame(d: f64) -> Frame {
+    let normal = Vec3::new(1.0, -1.0, 0.0).normalized().expect("nonzero");
+    Frame::new(normal * d, normal, Vec3::new(1.0, 1.0, 0.0)).expect("not parallel")
+}
+
+#[test]
+fn a_sheet_tool_through_edges_of_a_sheet_parts_the_faces_at_them_as_one_beside_them_does() {
+    // The four sides of the cube of edge 10 and a plane that contains two of their edges, the vertical ones at (0, 0)
+    // and (10, 10), with two sides on either side of it. In front of the plane lie the sides y = 0 and x = 10. At the
+    // distance d the plane cuts the other two sides, a strip of each, and the area in front falls by 20 · √2 · d, a
+    // line in d: the plane through the edges takes the middle of the strips.
+    let strips = 20.0 * sqrt(2.0) * OFF_THE_EDGES;
+    for (op, sign) in [(BoolOp::Subtract, -1.0), (BoolOp::Intersect, 1.0)] {
+        let mut world = World::new();
+        let target = cube_sides(&mut world);
+        let tool = sheet_in(&mut world, 2, diagonal_frame(0.0), 60.0);
+        let result = run_sheets(&mut world, target, &[tool], op, &[200.0]);
+        assert_eq!(result.bodies, vec![target], "the target keeps its ID");
+        assert_eq!(
+            world.body(target).faces().count(),
+            2,
+            "the two sides on one side of the plane"
+        );
+        let boundary = world.body(target).edges().filter(|e| e.lanes().count() == 1).count();
+        assert_eq!(
+            boundary, 6,
+            "the edges at the plane are boundary now, the other two edges are not"
+        );
+        for d in [-OFF_THE_EDGES, OFF_THE_EDGES] {
+            let mut world = World::new();
+            let target = cube_sides(&mut world);
+            let tool = sheet_in(&mut world, 2, diagonal_frame(d), 60.0);
+            run_sheets(
+                &mut world,
+                target,
+                &[tool],
+                op,
+                &[200.0 + sign * (d / OFF_THE_EDGES) * strips],
+            );
+        }
+    }
+}
+
+/// A box of 20 mm along the normal of `frame` from its plane, over a rectangle of 40 × 20 mm whose middle lies on the
+/// origin of the frame, its short side along the y axis of the frame.
+fn box_on(world: &mut World, n: u32, frame: Frame) -> BodyId {
+    let (long, short) = (20.0, 10.0);
+    let at = |x: f64, y: f64| frame.origin() + frame.x() * x + frame.y() * y;
+    let c = [
+        at(-long, -short),
+        at(long, -short),
+        at(long, short + 10.0),
+        at(-long, short + 10.0),
+    ];
+    let loops = [ProfileLoop {
+        segments: (0..4).map(|i| segment(c[i], c[(i + 1) % 4], i as u32 + 1)).collect(),
+        corners: c.to_vec(),
+    }];
+    extruded_from(world, n, frame, &loops, 20.0)
+}
+
+#[test]
+fn a_solid_tool_with_a_face_through_edges_of_a_sheet_parts_the_faces_at_them_as_one_beside_them_does() {
+    // The same sides and a box whose face lies in the plane through two of their edges, the box on the side of larger
+    // x − y: outside it lie the other two sides, inside it the sides y = 0 and x = 10, and at the distance d from the
+    // plane the face of the box cuts a strip of each of the other two.
+    let strips = 20.0 * sqrt(2.0) * OFF_THE_EDGES;
+    for (op, sign) in [(BoolOp::Subtract, 1.0), (BoolOp::Intersect, -1.0)] {
+        for d in [-OFF_THE_EDGES, 0.0, OFF_THE_EDGES] {
+            let mut world = World::new();
+            let target = cube_sides(&mut world);
+            let tool = box_on(&mut world, 2, diagonal_frame(d));
+            run_sheets(
+                &mut world,
+                target,
+                &[tool],
+                op,
+                &[200.0 + sign * (d / OFF_THE_EDGES) * strips],
+            );
+        }
+    }
+}
+
+#[test]
+fn a_plane_through_the_seam_of_a_tube_parts_it_in_two_halves() {
+    // The seam of a tube is an edge in the interior of its one face; the plane through the axis that contains it cuts
+    // the face along it and along the line opposite.
+    for op in [BoolOp::Subtract, BoolOp::Intersect] {
+        let mut world = World::new();
+        let target = tube(&mut world, 1, 5.0, 0.0, 10.0);
+        let frame = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel");
+        let tool = sheet_in(&mut world, 2, frame, 60.0);
+        run_sheets(&mut world, target, &[tool], op, &[TAU * 5.0 * 10.0 / 2.0]);
+    }
+}
+
 #[test]
 fn a_tube_through_a_sheet_cuts_a_hole_or_keeps_the_disc() {
     // The cut closes in the face: the square of side 30 at z = 0 and the side of a cylinder of radius 5 through it.

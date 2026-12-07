@@ -103,10 +103,58 @@ pub enum StepWriteError {
 /// between the places of the fits as well.
 const CHECK_PLACES_PER_SPAN: usize = 2 * FIT_SAMPLES_PER_SPAN;
 
-/// The factor between the largest gap the check measures and the uncertainty a file states: the ratio of the true
-/// deviation of a fit to the one measured at its places ([`FIT_TRUE_ACCURACY`] over [`pm_numerics::FIT_ACCURACY`]),
-/// as the gap between the places of the check may exceed the one at them by as much.
+/// The factor between the largest gap the check measures along the edges and the uncertainty a file states: the ratio of
+/// the true deviation of a fit to the one measured at its places ([`FIT_TRUE_ACCURACY`] over
+/// [`pm_numerics::FIT_ACCURACY`]), as the gap between the places of the check may exceed the one at them by as much.
+/// The distance of the end of an edge from its vertex is measured at one place and has no between: it takes no margin.
 const GAP_MARGIN: f64 = FIT_TRUE_ACCURACY / FIT_ACCURACY;
+
+/// The largest of a kind of gaps measured in one file, and the edge it was measured at.
+///
+/// Invariant: `edge` is none exactly where nothing was measured, and then `value` is 0.
+#[derive(Clone, Copy, Debug)]
+struct LargestGap {
+    value: f64,
+    edge: Option<EdgeId>,
+}
+
+impl LargestGap {
+    /// Nothing measured.
+    const NONE: LargestGap = LargestGap { value: 0.0, edge: None };
+
+    /// The largest of this gap and `gap` measured at `edge`; a tie keeps this one.
+    fn with(self, edge: EdgeId, gap: f64) -> LargestGap {
+        let wider = compare_exact(
+            gap,
+            self.value,
+            "gaps measured in one file, the largest of which it states; a tie keeps the first",
+        ) == Ordering::Greater;
+        if wider {
+            LargestGap {
+                value: gap,
+                edge: Some(edge),
+            }
+        } else {
+            self
+        }
+    }
+
+    /// This gap times `factor`, at the same edge.
+    fn scaled(self, factor: f64) -> LargestGap {
+        LargestGap {
+            value: self.value * factor,
+            ..self
+        }
+    }
+
+    /// The larger of two gaps; a tie keeps the first.
+    fn larger(self, other: LargestGap) -> LargestGap {
+        match other.edge {
+            Some(edge) => self.with(edge, other.value),
+            None => self,
+        }
+    }
+}
 
 /// A body to write, with the name the file gives it.
 #[derive(Clone, Copy, Debug)]
@@ -145,9 +193,10 @@ pub struct WrittenStep {
     pub fitted_edges: usize,
     /// The largest deviation of a fit measured at its places, in mm.
     pub deviation: f64,
-    /// The uncertainty the file states, in mm: the larger of the largest tolerance of an edge or a vertex of the
-    /// solids and the largest gap measured between a written edge and the written surface of one of its faces or one
-    /// of its vertices, times [`GAP_MARGIN`] for the places between those of the measurement.
+    /// The uncertainty the file states, in mm: the largest of the tolerance of an edge or a vertex of the solids, the
+    /// largest gap measured along a written edge against the written surface of one of its faces times [`GAP_MARGIN`]
+    /// for the places between those of the measurement, and the largest distance of the end of a written edge from its
+    /// vertex.
     pub uncertainty: f64,
 }
 
@@ -236,8 +285,8 @@ pub fn write_step(
         fitted_faces: 0,
         fitted_edges: 0,
         deviation: 0.0,
-        gap: 0.0,
-        gap_edge: None,
+        gap: LargestGap::NONE,
+        vertex_gap: LargestGap::NONE,
     };
     let mut items = Vec::with_capacity(bodies.len() + 1);
     for b in bodies {
@@ -249,13 +298,13 @@ pub fn write_step(
             .map(|e| e.tolerance())
             .chain(body.vertices().map(|v| v.tolerance()))
     }));
-    let gap = writer.gap * GAP_MARGIN;
-    if let Some(edge) = writer.gap_edge
-        && exceeds_local_tolerance(gap)
+    let gap = writer.gap.scaled(GAP_MARGIN).larger(writer.vertex_gap);
+    if let Some(edge) = gap.edge
+        && exceeds_local_tolerance(gap.value)
     {
         return Err(StepWriteError::Gap(edge));
     }
-    let uncertainty = larger_tolerance(tolerance, gap);
+    let uncertainty = larger_tolerance(tolerance, gap.value);
     writer.product(items, header.product, uncertainty);
     Ok(WrittenStep {
         text: writer.file.to_text(&header_section(header)),
@@ -447,10 +496,11 @@ struct Writer {
     fitted_edges: usize,
     /// The largest deviation of a fit measured.
     deviation: f64,
-    /// The largest gap measured between a written edge and the written surface of one of its faces or one of its
-    /// vertices ([`Writer::check`]), and the edge.
-    gap: f64,
-    gap_edge: Option<EdgeId>,
+    /// The largest gap measured along a written edge against the written surface of one of its faces
+    /// ([`Writer::check`]).
+    gap: LargestGap,
+    /// The largest distance of the end of a written edge from its vertex ([`Writer::check`]).
+    vertex_gap: LargestGap,
 }
 
 impl Writer {
@@ -585,7 +635,8 @@ impl Writer {
     /// surface: at [`CHECK_PLACES_PER_SPAN`] places per span of the written curve of every lane, the point of the
     /// written curve against the point of the written surface at the parameters of the lane in the layout of the face,
     /// which must lie inside the written patch, and the vertices at the ends against the curve. The largest distance
-    /// is the gap of the file ([`Writer::gap`]), from which its uncertainty follows.
+    /// of each kind is a gap of the file ([`Writer::gap`], [`Writer::vertex_gap`]), from which its uncertainty
+    /// follows.
     ///
     /// An edge the face runs through twice (a seam) must close the written surface: see [`closes_across`].
     ///
@@ -632,30 +683,17 @@ impl Writer {
                         if !inside(uv) {
                             return Err(StepWriteError::Region(face.id()));
                         }
-                        self.measured(edge.id(), curve.eval(t).dist(written.eval(uv.x, uv.y)));
+                        self.gap = self.gap.with(edge.id(), curve.eval(t).dist(written.eval(uv.x, uv.y)));
                     }
                 }
                 for (vertex, t) in [(edge.start(), t0), (edge.end(), t1)] {
                     if let Some(vertex) = vertex {
-                        self.measured(edge.id(), curve.eval(t).dist(vertex.point()));
+                        self.vertex_gap = self.vertex_gap.with(edge.id(), curve.eval(t).dist(vertex.point()));
                     }
                 }
             }
         }
         Ok(())
-    }
-
-    /// Records a gap measured at the edge `edge`.
-    fn measured(&mut self, edge: EdgeId, gap: f64) {
-        let wider = compare_exact(
-            gap,
-            self.gap,
-            "gaps measured in one file, the largest of which it states; a tie keeps the first",
-        ) == Ordering::Greater;
-        if wider {
-            self.gap = gap;
-            self.gap_edge = Some(edge);
-        }
     }
 
     /// The `VERTEX_POINT` of a vertex, written at its first use.
