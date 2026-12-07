@@ -76,6 +76,22 @@ pub enum Parameter {
     GridSide,
     /// The corner of a hole at which a grid starts: a position in the loop.
     Corner,
+    // The parameters of the tools that need the surface of the cage or round shapes: Disc, Cylinder, Cone, Sphere,
+    // Quadball, Torus, Thicken, Pull.
+    /// The radius of the hole of a disc, in millimetres.
+    InnerRadius,
+    /// The radius of the end of a cone at its height, in millimetres.
+    TopRadius,
+    /// The radius of the tube of a torus, in millimetres.
+    MinorRadius,
+    /// The number of faces around the axis of a round shape.
+    FacesAround,
+    /// The number of faces along the axis of a round shape, or between its poles.
+    FacesAlong,
+    /// The number of rings of quads of a disc.
+    Rings,
+    /// The distance a vertex is moved off its target by Pull, or the thickness of Thicken, in millimetres.
+    Offset,
 }
 
 /// Why a cage violates an invariant or an operation on a cage fails. Every variant carries the handles of the elements
@@ -258,6 +274,16 @@ pub enum CageError {
     NotALoop(CageEdgeId),
     /// The loop of a Fill Hole as a grid has a number of vertices that is not 2 (a + b) with a and b at least 1.
     GridCount(CageEdgeId),
+    // The failures of the tools that need the surface of the cage: Interpolate, Pull, Thicken, and the round shapes.
+    /// The cage has no surface at the element, so a tool that asks for limit points or normals cannot run: the
+    /// conversion of the cage fails there (a vertex whose fan has no cap, faces whose cells close with a shift, a
+    /// surface that folds or has no extent).
+    NoSurface(Element),
+    /// The iteration that places limit points did not bring every limit point to its target in the allowed number of
+    /// rounds, or its positions left the finite numbers. The vertex whose limit point lay furthest from its target.
+    PullDiverged(CageVertexId),
+    /// The targets have no answer for the vertex: there is nothing to pull it to.
+    NoTarget(CageVertexId),
 }
 
 impl CageError {
@@ -327,7 +353,10 @@ impl CageError {
             | CageError::BridgeCounts { .. }
             | CageError::BridgeKinds(_)
             | CageError::NotALoop(_)
-            | CageError::GridCount(_) => None,
+            | CageError::GridCount(_)
+            | CageError::NoSurface(_)
+            | CageError::PullDiverged(_)
+            | CageError::NoTarget(_) => None,
         }
     }
 }

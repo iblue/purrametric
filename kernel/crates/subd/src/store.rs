@@ -55,6 +55,20 @@ impl PointStore {
         index
     }
 
+    /// Adds a copy of point `point` of another store and returns its index.
+    ///
+    /// # Preconditions
+    /// `point` is a point of `other`.
+    pub(crate) fn push_copy(&mut self, other: &PointStore, point: usize) -> u32 {
+        let index = u32::try_from(self.len()).expect("a layout has fewer than u32::MAX points");
+        let (vertices, weights) = other.terms(point);
+        self.indices.extend_from_slice(vertices);
+        self.weights.extend_from_slice(weights);
+        self.offsets
+            .push(u32::try_from(self.indices.len()).expect("a layout has fewer than u32::MAX terms"));
+        index
+    }
+
     /// The vertices and the weights of point `point`.
     pub(crate) fn terms(&self, point: usize) -> (&[u32], &[f64]) {
         let (from, to) = (self.offsets[point] as usize, self.offsets[point + 1] as usize);

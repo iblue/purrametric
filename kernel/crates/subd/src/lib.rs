@@ -73,6 +73,7 @@ mod joints;
 mod kinds;
 mod layout;
 mod limit;
+mod limit_solve;
 mod local;
 mod objective;
 mod ops;
@@ -118,6 +119,8 @@ mod frame_tests;
 mod layout_tests;
 #[cfg(test)]
 mod limit_tests;
+#[cfg(test)]
+mod limit_solve_tests;
 #[cfg(test)]
 mod limit_weights_tests;
 #[cfg(test)]
@@ -168,6 +171,7 @@ pub use ids::{CageEdgeId, CageFaceId, CageVertexId, EdgeIndex, FaceIndex, HalfEd
 pub use kinds::VertexKind;
 pub use layout::Layout;
 pub use limit::LimitWeights;
+pub use limit_solve::{LimitSolution, PULL_STEPS_MAX};
 pub use ops::cuboid::BoxParameters;
 pub use ops::plane::PlaneParameters;
 pub use ops::{Anchor, FACES_PER_DIRECTION_MAX, Placement};

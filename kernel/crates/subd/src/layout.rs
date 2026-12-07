@@ -38,6 +38,8 @@ use crate::store::PointStore;
 use crate::subd_error::SubdError;
 use crate::topology::CageTopology;
 
+mod limits;
+
 /// How far a periodic net lies from the net of the cells that is indexed by the place of the cell: a periodic cubic
 /// spline over the knots 0 … m uses on the interval [i, i + 1] the control points i − 3 … i, the net of a cell the
 /// points one before the cell to two after it, i − 1 … i + 2, so that the control point c is the net point c + 2.
@@ -212,6 +214,8 @@ pub struct Layout {
     pub(crate) cage: CageData,
     pub(crate) levels: Vec<u8>,
     pub(crate) store: PointStore,
+    /// The limit point of every vertex of the cage, by dense index, as a point of a store of its own.
+    pub(crate) limits: PointStore,
     pub(crate) fans: Vec<FanData>,
     pub(crate) patches: Vec<Patch>,
     pub(crate) edges: Vec<crate::joints::EdgeSpec>,
@@ -286,6 +290,7 @@ impl Layout {
         for level in 1..=top {
             build.rectangles(level, option)?;
         }
+        let limits = build.limits(cage);
         let Build {
             store,
             mut fan_data,
@@ -334,6 +339,7 @@ impl Layout {
             cage: data,
             levels,
             store,
+            limits,
             fans: fan_data,
             patches,
             edges: joined.edges,

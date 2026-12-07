@@ -26,6 +26,7 @@ use crate::kinds::VertexKind;
 use crate::local::ABSENT;
 use crate::sharpness::Sharpness;
 use crate::subd_error::SubdError;
+use crate::topology::{CageTopology, Sector};
 
 /// The level of a cell without finite sharpness and with one irregular corner at most: the first refinement.
 pub(crate) const FIRST_LEVEL: u8 = 1;
@@ -73,8 +74,6 @@ impl Fans {
         for v in 0..vertices {
             let vertex = VertexIndex::from_at(v);
             let kind = cage.vertex_kind(vertex);
-            let outgoing: Vec<(FaceIndex, HalfEdgeIndex)> =
-                topology.fan(vertex).map(|h| (topology.face(h), h)).collect();
             for sector in cage.sectors(vertex) {
                 let count = sector.faces.len();
                 let regular = match kind {
@@ -91,21 +90,10 @@ impl Fans {
                         vertex: topology.vertex_id(vertex),
                     });
                 };
-                let cells = sector
-                    .faces
-                    .iter()
-                    .map(|face| {
-                        let (_, half_edge) = outgoing
-                            .iter()
-                            .find(|(f, _)| f == face)
-                            .expect("a face of a sector has a half-edge that leaves the vertex");
-                        half_edge.at() as u32
-                    })
-                    .collect();
                 fans.push(Fan {
                     shape,
                     centre: v as u32,
-                    cells,
+                    cells: sector_cells(topology, vertex, &sector),
                     vertex: CapVertex::Vertex(cage.vertex(topology.vertex_id(vertex)).number()),
                 });
             }
@@ -147,6 +135,31 @@ impl Fans {
             .filter(|&&fan| fan != ABSENT)
             .map(|&fan| fan as usize)
     }
+}
+
+/// The cells of level 1 of a sector of a vertex: the half-edges that leave the vertex in the faces of the sector, in the
+/// order of the sector.
+///
+/// # Parameters
+/// - `topology`: the topology of the cage.
+/// - `vertex`: the vertex.
+/// - `sector`: a sector of the vertex ([`Cage::sectors`](crate::Cage::sectors)).
+///
+/// # Cost
+/// O(valence · faces of the sector).
+pub(crate) fn sector_cells(topology: &CageTopology, vertex: VertexIndex, sector: &Sector) -> Vec<u32> {
+    let outgoing: Vec<(FaceIndex, HalfEdgeIndex)> = topology.fan(vertex).map(|h| (topology.face(h), h)).collect();
+    sector
+        .faces
+        .iter()
+        .map(|face| {
+            let (_, half_edge) = outgoing
+                .iter()
+                .find(|(f, _)| f == face)
+                .expect("a face of a sector has a half-edge that leaves the vertex");
+            half_edge.at() as u32
+        })
+        .collect()
 }
 
 /// The level every cell of level 1 is refined to.

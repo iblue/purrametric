@@ -309,7 +309,7 @@ impl Layout {
     }
 
     /// The face of the cage and the corner of a cell of level 1.
-    fn cell_place(&self, cell: usize) -> (FaceIndex, usize) {
+    pub(crate) fn cell_place(&self, cell: usize) -> (FaceIndex, usize) {
         let face = self.cage.cell_face[cell] as usize;
         (FaceIndex::from_at(face), cell - self.cage.start[face] as usize)
     }
