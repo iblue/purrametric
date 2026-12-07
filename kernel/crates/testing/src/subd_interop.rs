@@ -20,7 +20,9 @@ pub fn interop_cases() -> Vec<&'static str> {
     cases::all().into_iter().map(|(name, _)| name).collect()
 }
 
-/// The part file of the interoperation case `name`; none for a name that is no case.
+/// The part file of the interoperation case `name`; none for a name that is no case. Besides the cases of the part tests
+/// it writes those that have none: the cases of Thicken, whose side Faces the check of a part test for folds does not
+/// finish on, and the cases the kernel gets wrong.
 ///
 /// # Parameters
 /// - `name`: the name of a case, `interop/<feature>/<what is done>`.
@@ -41,6 +43,7 @@ pub fn interop_part_file(name: &str) -> Option<String> {
     cases::all()
         .into_iter()
         .chain(sheet_cases::THICKEN.iter().copied())
+        .chain(cases::KERNEL_BUGS.iter().copied())
         .find(|(case, _)| *case == name)
         .map(|(_, build)| build().file())
 }
