@@ -55,6 +55,9 @@ pub enum Parameter {
     Points,
     /// The twist of a Bridge, in vertices.
     Twist,
+    /// The number of vertices of the loop a hole is filled over: a face has at most
+    /// [`FACE_SIDES_MAX`](crate::FACE_SIDES_MAX) corners and a vertex at most [`VALENCE_MAX`](crate::VALENCE_MAX) edges.
+    LoopLength,
     /// The side `a` of a grid that fills a hole, in faces.
     GridSide,
     /// The corner of a hole at which a grid starts: a position in the loop.

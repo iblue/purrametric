@@ -16,6 +16,7 @@ use crate::ops::extrude::{self, ExtrudeEdgesParameters, ExtrudeFacesParameters};
 use crate::ops::face::{self, FaceParameters};
 use crate::ops::insert_loop::{self, InsertLoopParameters};
 use crate::ops::insert_point::{self, InsertPointParameters};
+use crate::ops::fill_hole::{self, FillHoleParameters};
 use crate::ops::inset::{self, InsetParameters};
 use crate::ops::subdivide::{self, SubdivideParameters};
 use crate::source::GeometrySource;
@@ -42,6 +43,8 @@ pub enum CageOp {
     InsertPoint(InsertPointParameters),
     /// Faces split as one refinement step splits them, keeping the cage or the surface.
     Subdivide(SubdivideParameters),
+    /// Faces that close a boundary loop.
+    FillHole(FillHoleParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -119,6 +122,7 @@ impl Cage {
             CageOp::InsertLoop(parameters) => insert_loop::run(self, parameters, context)?,
             CageOp::InsertPoint(parameters) => insert_point::run(self, parameters, context)?,
             CageOp::Subdivide(parameters) => subdivide::run(self, parameters, context)?,
+            CageOp::FillHole(parameters) => fill_hole::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {

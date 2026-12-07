@@ -79,6 +79,7 @@ pub use ops::cuboid::BoxParameters;
 pub use ops::plane::PlaneParameters;
 pub use ops::extrude::{EdgeDirection, ExtrudeDirection, ExtrudeEdgesParameters, ExtrudeFacesParameters};
 pub use ops::face::{FaceParameters, FacePoint};
+pub use ops::fill_hole::{FillHoleParameters, HoleFill};
 pub use ops::insert_loop::{InsertLoopParameters, LoopSpacing};
 pub use ops::insert_point::{CagePoint, InsertPointParameters};
 pub use ops::inset::{InsetAmount, InsetParameters};

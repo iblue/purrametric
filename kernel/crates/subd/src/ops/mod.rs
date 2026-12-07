@@ -25,6 +25,7 @@ pub(crate) mod plane;
 // Bridge, Fill Hole) and what they share.
 pub(crate) mod extrude;
 pub(crate) mod face;
+pub(crate) mod fill_hole;
 pub(crate) mod insert_loop;
 pub(crate) mod insert_point;
 pub(crate) mod inset;
