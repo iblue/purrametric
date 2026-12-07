@@ -23,6 +23,7 @@ use crate::name::{NameId, NameNode};
 use crate::sketch::{
     DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView, UnwrapStageView,
 };
+use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -168,6 +169,72 @@ pub enum RequestBody {
     },
     /// Close the open sketch and drop its changes.
     CancelSketch,
+    /// Open the cage of a `Subd` feature for editing, in the mode of the cage. The reply is [`ReplyBody::Subd`] with the
+    /// whole cage and its surface. Refused while a sketch or another cage is open.
+    OpenSubd {
+        /// The `Subd` feature.
+        feature: NameId,
+        /// The quality the surface is meshed at (the chord decides the density, see
+        /// [`crate::subd::SubdView::density`]); none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Apply a batch of operations to the open cage, all or none, as one step of its history. The reply is
+    /// [`ReplyBody::Subd`] with what changed, the elements the batch created and those it leaves selected.
+    EditSubd {
+        /// The operations, in order.
+        ops: Vec<SubdOp>,
+        /// The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+        /// that gave one.
+        quality: Option<MeshQualityView>,
+    },
+    /// Show what a batch of operations would make of the open cage, without a step in its history, e.g. the moves of a
+    /// drag. The density of the meshes stays. It stays shown until `EndSubdPreview`, another preview, an edit, an undo
+    /// or a redo. The reply is [`ReplyBody::Subd`].
+    PreviewSubd {
+        /// The operations, in order, applied to the current state of the history.
+        ops: Vec<SubdOp>,
+    },
+    /// Drop the preview of the open cage; the reply is [`ReplyBody::Subd`] with the cage as its history has it.
+    EndSubdPreview,
+    /// The elements a selection query finds in the cage as shown (the preview if there is one). Changes nothing. The
+    /// reply is [`ReplyBody::SubdSelection`].
+    SelectSubd {
+        /// The query.
+        query: SubdSelectQuery,
+    },
+    /// Go back one step in the open cage's history.
+    UndoSubd {
+        /// The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+        /// that gave one.
+        quality: Option<MeshQualityView>,
+    },
+    /// Go forward one step in the open cage's history.
+    RedoSubd {
+        /// The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+        /// that gave one.
+        quality: Option<MeshQualityView>,
+    },
+    /// What Check finds in the cage as shown, with the elements. Changes nothing. The reply is
+    /// [`ReplyBody::SubdFindings`].
+    CheckSubd,
+    /// The cage as shown, or the mesh of its surface as shown, as the text of an OBJ file. Changes nothing. The reply is
+    /// [`ReplyBody::SubdMesh`].
+    ExportSubdMesh {
+        /// What is exported.
+        what: SubdExport,
+    },
+    /// Close the open cage; its feature takes the edited cage (a preview is dropped) and the part regenerates as one
+    /// step of its history.
+    FinishSubd {
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Close the open cage and drop its changes. A `Subd` feature that had no cage when it was opened, which the mode
+    /// was started for, is removed with it, as a step of the part's history.
+    CancelSubd {
+        /// The quality of the meshes of the views the reply changes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
     /// The dimensions one or two objects of the open sketch allow, measured, for the smart dimension of the UI.
     DimensionCandidates {
         /// The objects, in the order the user picked them, each on the turn it was picked on.
@@ -532,6 +599,41 @@ pub enum ReplyBody {
         /// The sketch. Boxed, because it is far larger than the other variants.
         sketch: Box<SketchView>,
         /// The changes of the views; after [`RequestBody::OpenSketch`] the base view of the sketch's feature.
+        views: Vec<ModelView>,
+    },
+    /// The open cage changed (or was opened).
+    Subd {
+        /// The cage and its surface, as a difference. Boxed, because it is far larger than the other variants.
+        subd: Box<SubdView>,
+        /// The elements the operations of the request created; empty for a request without operations.
+        created: Vec<SubdElement>,
+        /// The elements the last tool of the request leaves selected, so that the next drag continues the tool.
+        selection: Vec<SubdElement>,
+        /// The changes of the views; after [`RequestBody::OpenSubd`] the base view of the feature, which shows what the
+        /// cage is drawn among.
+        views: Vec<ModelView>,
+    },
+    /// The answer to [`RequestBody::SelectSubd`].
+    SubdSelection {
+        /// The elements found, each kind in ascending order of the numbers and images.
+        elements: Vec<SubdElement>,
+    },
+    /// The answer to [`RequestBody::CheckSubd`].
+    SubdFindings {
+        /// What Check finds.
+        findings: SubdFindingsView,
+    },
+    /// The answer to [`RequestBody::ExportSubdMesh`].
+    SubdMesh {
+        /// The text of the OBJ file. The UI saves it as it is.
+        content: String,
+    },
+    /// The open cage was closed. After [`RequestBody::FinishSubd`], and after [`RequestBody::CancelSubd`] of a feature
+    /// that is removed with it, the part changed as well.
+    SubdClosed {
+        /// The part, if it changed.
+        part: Option<PartView>,
+        /// The changes of the views.
         views: Vec<ModelView>,
     },
     /// The answer to [`RequestBody::Refresh`]: the views again, at the quality asked for.

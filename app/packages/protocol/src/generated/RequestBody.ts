@@ -12,6 +12,9 @@ import type { NameId } from "./NameId";
 import type { NameNode } from "./NameNode";
 import type { NamedBody } from "./NamedBody";
 import type { SketchOp } from "./SketchOp";
+import type { SubdExport } from "./SubdExport";
+import type { SubdOp } from "./SubdOp";
+import type { SubdSelectQuery } from "./SubdSelectQuery";
 import type { ViewKind } from "./ViewKind";
 
 /**
@@ -125,7 +128,55 @@ target: [number, number, number], } | { "type": "endDrag" } | { "type": "undoSke
 /**
  * The quality of the meshes of the views the reply changes; none for the kernel's default.
  */
-quality: MeshQualityView | null, } | { "type": "cancelSketch" } | { "type": "dimensionCandidates", 
+quality: MeshQualityView | null, } | { "type": "cancelSketch" } | { "type": "openSubd", 
+/**
+ * The `Subd` feature.
+ */
+feature: NameId, 
+/**
+ * The quality the surface is meshed at (the chord decides the density, see
+ * [`crate::subd::SubdView::density`]); none for the kernel's default.
+ */
+quality: MeshQualityView | null, } | { "type": "editSubd", 
+/**
+ * The operations, in order.
+ */
+ops: Array<SubdOp>, 
+/**
+ * The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+ * that gave one.
+ */
+quality: MeshQualityView | null, } | { "type": "previewSubd", 
+/**
+ * The operations, in order, applied to the current state of the history.
+ */
+ops: Array<SubdOp>, } | { "type": "endSubdPreview" } | { "type": "selectSubd", 
+/**
+ * The query.
+ */
+query: SubdSelectQuery, } | { "type": "undoSubd", 
+/**
+ * The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+ * that gave one.
+ */
+quality: MeshQualityView | null, } | { "type": "redoSubd", 
+/**
+ * The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+ * that gave one.
+ */
+quality: MeshQualityView | null, } | { "type": "checkSubd" } | { "type": "exportSubdMesh", 
+/**
+ * What is exported.
+ */
+what: SubdExport, } | { "type": "finishSubd", 
+/**
+ * The quality of the meshes of the views the reply changes; none for the kernel's default.
+ */
+quality: MeshQualityView | null, } | { "type": "cancelSubd", 
+/**
+ * The quality of the meshes of the views the reply changes; none for the kernel's default.
+ */
+quality: MeshQualityView | null, } | { "type": "dimensionCandidates", 
 /**
  * The objects, in the order the user picked them, each on the turn it was picked on.
  */
