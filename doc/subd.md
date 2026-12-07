@@ -293,7 +293,7 @@ pub struct CageFace   { number: u32, corners: SmallList<CageVertexId, 4> }
 
 ### 4.5 The file
 
-The feature stores its cage as lists in the order of the numbers: vertices (number, position, corner, frozen), faces (number, the numbers of their vertices), and only the edges that carry something (number, the numbers of their two vertices, sharpness); the numbers of all other edges are assigned by rule (in the order of their faces and corners) when they first appear and are stored from then on, so every edge that a name could refer to is listed. Reading checks the invariants and refuses a file that violates them with the element.
+The feature stores its cage as lists in the order of the numbers: vertices (number, position, corner, frozen), faces (number, the numbers of their vertices), every edge (number, the numbers of its two vertices, sharpness) and the next number of each kind. Every edge is listed, tagged or not, because its number is part of its name and no rule could give the same numbers back after edits. Reading checks the invariants and refuses a file that violates them with the element (`Cage::content`, `Cage::from_content`).
 
 ## 5. The surface of a cage
 
@@ -659,7 +659,7 @@ An operation of the open mode that uses such geometry stores positions only: the
 | component, closed | a solid with one Shell |
 | component, open | a sheet |
 
-No tolerance is needed anywhere: the Curve of an Edge is an iso-curve of both its Surfaces, and a Vertex is the common corner of its Faces, each up to rounding. A test measures both for every part test and fails above a hundredth of the linear resolution.
+No tolerance is needed anywhere: the Curve of an Edge is an iso-curve of both its Surfaces, and a Vertex is the common corner of its Faces, each up to rounding. A test measures both for every part test and fails above a hundredth of the linear resolution. An Edge of the complex that is not sharp is marked smooth, as the features that read smoothness expect of an Edge between Faces that continue each other.
 
 **Orientation.** A sheet faces as its cage is oriented. A closed component is a solid with its material inside: if the signed volume of the cage (the sum of the signed tetrahedra of its faces, fanned from their first vertex, against the origin) is negative, every Face is reversed; if it is within the tolerance of zero for its size, the conversion fails with `ZeroVolume`.
 
@@ -669,8 +669,8 @@ No tolerance is needed anywhere: the Curve of an Edge is an iso-curve of both it
 |---|---|
 | Body | `Body(F)`, F the cage face with the smallest number in the component |
 | Face on a rectangle | `Patch(F, V)`, the cage face and cage vertex of its key |
-| Face on a cap cell at a cage vertex | `VertexCap(F, V)` |
-| Face on a cap cell at the face point of a cage face that is not a quad | `FaceCap(F, V)` |
+| Face on a cap cell or a corner frame at a cage vertex | `VertexCap(F, V)` |
+| Face on a cap cell or a corner frame at the face point of a cage face that is not a quad | `FaceCap(F, V)` |
 | Edges, Vertices | by the Faces around them, as for every feature |
 
 F and V are the names of cage elements (section 4.4), so the creator is the feature and the sources are names, never positions in a list. Rectangles of one level-1 cell that fall into different Faces (the rest of a cell beside a cap of level 2, the bands beside a semi-sharp crease) share a name and are told apart by the links the `Namer` gives same-named objects, by neighbourhood and location.
