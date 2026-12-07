@@ -56,6 +56,7 @@ function frameOf(
     planes: null,
     debug: null,
     marks: null,
+    cage: null,
     looks: new LookTable([]),
     section: null,
     analysis: null,

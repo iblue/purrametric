@@ -38,6 +38,11 @@ import {
 } from '@purrametric/store';
 import type {
   AnalysisMarks,
+  CageBoxHits,
+  CageData,
+  CageDisplay,
+  CageEmphasis,
+  CageHit,
   CameraState,
   DisplayStyle,
   EmphasisSet,
@@ -51,6 +56,7 @@ import type {
   ScreenPoint,
   Section,
   StandardView,
+  SubdSurfaceMesh,
   Viewer,
   ViewSelector,
 } from '@purrametric/viewer/api';
@@ -758,6 +764,35 @@ export class ViewerDouble implements Viewer {
   analysis: FaceAnalysis | null = null;
   setFaceAnalysis(analysis: FaceAnalysis | null): void {
     this.analysis = analysis;
+  }
+  /** The cage and its display, emphasis and surface, as the last calls of `setCage` and its companions left them. */
+  cage: CageData | null = null;
+  cageDisplay: CageDisplay = 'both';
+  cageEmphasis: CageEmphasis | null = null;
+  subdSurface: readonly SubdSurfaceMesh[] | null = null;
+  setCage(cage: CageData | null): void {
+    this.cage = cage;
+  }
+  updateCage(): void {
+    this.calls.push('updateCage');
+  }
+  setSubdSurface(meshes: readonly SubdSurfaceMesh[] | null): void {
+    this.subdSurface = meshes;
+  }
+  updateSubdSurface(): void {
+    this.calls.push('updateSubdSurface');
+  }
+  setCageDisplay(display: CageDisplay): void {
+    this.cageDisplay = display;
+  }
+  setCageEmphasis(emphasis: CageEmphasis): void {
+    this.cageEmphasis = emphasis;
+  }
+  pickCage(): CageHit | null {
+    return null;
+  }
+  pickCageBox(): CageBoxHits {
+    return { vertices: [], edges: [], faces: [] };
   }
   /** The marks of the analyses, as the last call of `setAnalysisMarks` left them. */
   marks: AnalysisMarks | null = null;

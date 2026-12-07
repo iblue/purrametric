@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { DepthRaster, NO_DEPTH } from './depth-raster';
 
-describe('DepthRaster', () => {
-  const raster = (): DepthRaster => new DepthRaster({ left: 0, top: 0, right: 10, bottom: 10 });
+const raster = (): DepthRaster => new DepthRaster({ left: 0, top: 0, right: 10, bottom: 10 });
 
+const flat = (r: DepthRaster, depth: number): void => {
+  r.addTriangle(0, 0, depth, 10, 0, depth, 0, 10, depth);
+};
+
+describe('DepthRaster', () => {
   it('is empty until a triangle is drawn, also outside its rectangle', () => {
     const r = raster();
     expect(r.depthAt(5, 5)).toBe(NO_DEPTH);
@@ -24,9 +28,6 @@ describe('DepthRaster', () => {
   it('keeps the nearest depth where triangles overlap, whichever is drawn first', () => {
     const nearFirst = raster();
     const farFirst = raster();
-    const flat = (r: DepthRaster, depth: number): void => {
-      r.addTriangle(0, 0, depth, 10, 0, depth, 0, 10, depth);
-    };
     flat(nearFirst, 7);
     flat(nearFirst, 3);
     flat(farFirst, 3);

@@ -117,9 +117,9 @@ describe('triangulatePolygon', () => {
     ]);
     const out = new Uint32Array(8).fill(99);
     triangulatePolygon(positions, Uint32Array.from([7, 3, 2, 1, 0, 8]), 1, 4, out, 2);
-    expect([...out.slice(0, 2)]).toEqual([99, 99]);
-    expect([...out.slice(8)]).toEqual([]);
-    expect([...out.slice(2)].every((corner) => corner < 4)).toBe(true);
+    expect([...out.subarray(0, 2)]).toEqual([99, 99]);
+    expect([...out.subarray(8)]).toEqual([]);
+    expect([...out.subarray(2)].every((corner) => corner < 4)).toBe(true);
   });
 
   it('still gives n − 2 triangles for a polygon without area or one folded onto itself', () => {

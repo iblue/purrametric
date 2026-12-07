@@ -6,6 +6,13 @@ import type { BasePlaneView, FrameView, ModelViews, NameId, Revived, ViewKind } 
 import type {
   AnalysisMarks,
   AxisLabels,
+  CageBoxHits,
+  CageChanges,
+  CageData,
+  CageDisplay,
+  CageEmphasis,
+  CageHit,
+  CagePickKind,
   FaceAnalysis,
   FaceHit,
   BasePlaneLabels,
@@ -19,9 +26,11 @@ import type {
   PickHit,
   PickKind,
   ScreenPoint,
+  ScreenRectangle,
   Section,
   ShownDebugValue,
   StandardView,
+  SubdSurfaceMesh,
   Vec3,
   Viewer,
   ViewerCanvases,
@@ -50,12 +59,14 @@ import { addScaled, scale } from './math/vec3';
 import { check } from './bug';
 import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
+import { pickCage, pickCageBox } from './pick/cage-picking';
 import { faceAt, occluded, pick } from './pick/picking';
 import { normalizedSection } from './scene/section';
 import { keepingValues, normalizedAnalysis } from './render/face-analysis';
 import { expandCornerValues } from './scene/corner-values';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { clampedLighting, DEFAULT_LIGHTING } from './render/lighting';
+import { CageBuffers } from './render/cage-buffers';
 import { DebugBuffers } from './render/debug-buffers';
 import { MarkBuffers } from './render/mark-buffers';
 import type { MarkGeometry } from './scene/marks';
@@ -164,6 +175,10 @@ class ViewerImpl implements Viewer {
   /** The debug values last uploaded. */
   private debugUploaded: DebugGeometry | null = null;
   private markBuffers: MarkBuffers | null = null;
+  /** The GPU copy of the cage and its surface, made when the first of them is shown. */
+  private cageBuffers: CageBuffers | null = null;
+  /** The emphasis of the cage's elements as last given, for the GPU copy made later. */
+  private cageEmphasis: CageEmphasis | null = null;
   /** The marks last uploaded. */
   private marksUploaded: MarkGeometry | null = null;
   private originShown = true;
@@ -319,6 +334,78 @@ class ViewerImpl implements Viewer {
   setAnalysisMarks(marks: AnalysisMarks | null): void {
     this.scene.setAnalysisMarks(marks);
     this.requestRender();
+  }
+
+  setCage(cage: CageData | null): void {
+    const model = this.scene.cage.setCage(cage);
+    if (model === null) {
+      this.cageBuffers?.clearCage();
+    } else {
+      this.cageGpu().loadCage(model);
+    }
+    this.requestRender();
+  }
+
+  updateCage(changes: CageChanges): void {
+    const { model, delta } = this.scene.cage.updateCage(changes);
+    this.cageGpu().updateCage(model, delta);
+    this.requestRender();
+  }
+
+  setSubdSurface(meshes: readonly SubdSurfaceMesh[] | null): void {
+    const surface = this.scene.cage.surface;
+    if (meshes === null) {
+      surface.clear();
+      this.cageBuffers?.clearSurface();
+    } else {
+      const pieces = surface.replaceAll(meshes);
+      this.cageGpu().loadSurface(pieces, surface.bounds);
+    }
+    this.requestRender();
+  }
+
+  updateSubdSurface(changed: readonly SubdSurfaceMesh[], removedIds: readonly number[]): void {
+    const surface = this.scene.cage.surface;
+    const pieces = surface.update(changed, removedIds);
+    this.cageGpu().updateSurface(pieces, removedIds, surface.bounds);
+    this.requestRender();
+  }
+
+  setCageDisplay(display: CageDisplay): void {
+    this.scene.cage.display = display;
+    this.cageBuffers?.setDisplay(display);
+    this.requestRender();
+  }
+
+  setCageEmphasis(emphasis: CageEmphasis): void {
+    this.cageEmphasis = emphasis;
+    this.cageBuffers?.setEmphasis(emphasis);
+    this.requestRender();
+  }
+
+  pickCage(at: ScreenPoint, kinds: readonly CagePickKind[]): CageHit | null {
+    const model = this.scene.cage.model;
+    if (model === null || kinds.length === 0) {
+      return null;
+    }
+    const pose = this.currentPose();
+    const camera = { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) };
+    const { surface, display } = this.scene.cage;
+    const facesHide = this.displayStyle !== 'wireframe';
+    return pickCage({ model, surface, display, facesHide }, camera, at, new Set(kinds), this.section);
+  }
+
+  pickCageBox(rectangle: ScreenRectangle, kinds: readonly CagePickKind[], visibleOnly: boolean): CageBoxHits {
+    const model = this.scene.cage.model;
+    if (model === null || kinds.length === 0) {
+      return { vertices: [], edges: [], faces: [] };
+    }
+    const pose = this.currentPose();
+    const camera = { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) };
+    const { surface, display } = this.scene.cage;
+    const facesHide = this.displayStyle !== 'wireframe';
+    const scene = { model, surface, display, facesHide };
+    return pickCageBox(scene, camera, rectangle, new Set(kinds), visibleOnly, this.section);
   }
 
   occluded(point: Vec3): boolean {
@@ -557,6 +644,8 @@ class ViewerImpl implements Viewer {
     this.debugBuffers = null;
     this.markBuffers?.dispose();
     this.markBuffers = null;
+    this.cageBuffers?.dispose();
+    this.cageBuffers = null;
     this.renderer.dispose();
     this.painters.clear();
     this.pixelListeners.clear();
@@ -701,6 +790,16 @@ class ViewerImpl implements Viewer {
     return this.debugBuffers;
   }
 
+  /** The GPU copy of the cage and its surface, made at the first use with the display and emphasis given so far. */
+  private cageGpu(): CageBuffers {
+    if (this.cageBuffers === null) {
+      this.cageBuffers = new CageBuffers(this.gl);
+      this.cageBuffers.setDisplay(this.scene.cage.display);
+      this.cageBuffers.setEmphasis(this.cageEmphasis);
+    }
+    return this.cageBuffers;
+  }
+
   /** The GPU copy of the marks of the analyses, brought up to date, or none without marks. */
   private prepareMarks(): MarkBuffers | null {
     const marks = this.scene.marks;
@@ -751,6 +850,7 @@ class ViewerImpl implements Viewer {
       planes: this.preparePlanes(),
       debug: this.prepareDebug(),
       marks: this.prepareMarks(),
+      cage: this.cageBuffers,
       looks: this.scene.lookTable(),
       section: this.section,
       analysis: this.analysis,
