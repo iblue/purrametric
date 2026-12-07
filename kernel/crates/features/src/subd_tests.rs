@@ -308,13 +308,19 @@ fn a_symmetric_cage_is_converted_whole_and_the_faces_of_its_images_are_named_as_
     let mut plain = new_part();
     let plain_at = subd(&mut plain, whole).expect("regenerates");
     let expected = volume(plain.state_after(plain_at).expect("computed"));
-    assert!((volume(state) - expected).abs() < 1e-6 * expected, "{} against {expected}", volume(state));
+    assert!(
+        (volume(state) - expected).abs() < 1e-6 * expected,
+        "{} against {expected}",
+        volume(state)
+    );
     // The faces of the images are named by copy of their sources with the instance of the group element.
     let (faces, _, _) = names(state);
     let copies = faces
         .iter()
-        .filter(|name| matches!(name.body(), NameBody::Created { sources, .. }
-            if sources.iter().any(|source| matches!(source.body(), NameBody::Created { role: Token::Copy, .. }))))
+        .filter(|name| {
+            matches!(name.body(), NameBody::Created { sources, .. }
+            if sources.iter().any(|source| matches!(source.body(), NameBody::Created { role: Token::Copy, .. })))
+        })
         .count();
     assert!(copies > 0, "some face lies on an image");
     // A cage that is not symmetric has no copy in its names.
@@ -325,7 +331,11 @@ fn a_symmetric_cage_is_converted_whole_and_the_faces_of_its_images_are_named_as_
 fn a_symmetric_feature_moved_by_a_motion_is_the_whole_shape_moved_and_keeps_its_names() {
     use pm_numerics::Transform;
     let (_, half) = half_box_cage();
-    let feature = SubdFeature::new(Name::numbered(None, Token::Subd, 1), Arc::new(half.clone()), SubdFaces::Merged);
+    let feature = SubdFeature::new(
+        Name::numbered(None, Token::Subd, 1),
+        Arc::new(half.clone()),
+        SubdFaces::Merged,
+    );
     let mut moved = feature.clone();
     moved.moved(&Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)));
     assert_eq!(moved.cage().check(), Ok(()));

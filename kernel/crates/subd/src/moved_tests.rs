@@ -56,8 +56,18 @@ fn a_cage_without_symmetry_has_every_position_moved_and_a_reflection_turns_its_f
     assert_eq!(moved.check(), Ok(()));
     // The faces run the other way round.
     let (first, _) = cage.faces().next().expect("a face");
-    let before: Vec<u32> = cage.face(first).corners().iter().map(|&c| cage.vertex(c).number()).collect();
-    let after: Vec<u32> = moved.face(first).corners().iter().map(|&c| moved.vertex(c).number()).collect();
+    let before: Vec<u32> = cage
+        .face(first)
+        .corners()
+        .iter()
+        .map(|&c| cage.vertex(c).number())
+        .collect();
+    let after: Vec<u32> = moved
+        .face(first)
+        .corners()
+        .iter()
+        .map(|&c| moved.vertex(c).number())
+        .collect();
     assert_eq!(after, before.iter().rev().copied().collect::<Vec<_>>());
 }
 
@@ -68,7 +78,10 @@ fn the_planes_of_a_mirror_symmetry_move_with_the_cage_in_every_kind_of_motion() 
     for motion in [
         Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)),
         rigid(),
-        Transform::from_reflection(Vec3::new(0.5, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0).normalized().expect("normal")),
+        Transform::from_reflection(
+            Vec3::new(0.5, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0).normalized().expect("normal"),
+        ),
     ] {
         assert_moved(&cage, &motion);
     }

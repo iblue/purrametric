@@ -12,7 +12,11 @@ use crate::symmetry::{Site, Symmetry, SymmetryKind};
 
 /// The bits of a position: its coordinates as keys that order exactly as the numbers do.
 fn bits(point: Vec3) -> [i64; 3] {
-    [total_order_key(point.x), total_order_key(point.y), total_order_key(point.z)]
+    [
+        total_order_key(point.x),
+        total_order_key(point.y),
+        total_order_key(point.z),
+    ]
 }
 
 impl Cage {
@@ -83,7 +87,9 @@ impl Cage {
         // The vertices on the first half-plane of a radial symmetry and their second copies, by the exact turn.
         let mut seconds: BTreeMap<[i64; 3], usize> = BTreeMap::new();
         for (k, vertex) in content.vertices.iter().enumerate() {
-            let id = self.vertex_by_number(vertex.number).expect("a vertex of the content is a vertex of the cage");
+            let id = self
+                .vertex_by_number(vertex.number)
+                .expect("a vertex of the content is a vertex of the cage");
             if let Some(symmetry) = view.symmetry_of(Element::Vertex(id))
                 && old_groups[symmetry].site(vertex.position) == Site::Second
             {
@@ -92,7 +98,9 @@ impl Cage {
         }
         let mut seam_partners: Vec<(usize, usize, usize)> = Vec::new();
         for (k, vertex) in content.vertices.iter().enumerate() {
-            let id = self.vertex_by_number(vertex.number).expect("a vertex of the content is a vertex of the cage");
+            let id = self
+                .vertex_by_number(vertex.number)
+                .expect("a vertex of the content is a vertex of the cage");
             let Some(symmetry) = view.symmetry_of(Element::Vertex(id)) else {
                 continue;
             };
@@ -106,7 +114,9 @@ impl Cage {
 
         let old_positions: Vec<Vec3> = content.vertices.iter().map(|v| v.position).collect();
         for (k, vertex) in content.vertices.iter_mut().enumerate() {
-            let id = self.vertex_by_number(vertex.number).expect("a vertex of the content is a vertex of the cage");
+            let id = self
+                .vertex_by_number(vertex.number)
+                .expect("a vertex of the content is a vertex of the cage");
             let moved = motion.apply_point(old_positions[k]);
             vertex.position = match view.symmetry_of(Element::Vertex(id)) {
                 Some(symmetry) => {
@@ -117,7 +127,9 @@ impl Cage {
             };
         }
         for (symmetry, first, second) in seam_partners {
-            let turned = new_groups[symmetry].transform(1).apply_point(content.vertices[first].position);
+            let turned = new_groups[symmetry]
+                .transform(1)
+                .apply_point(content.vertices[first].position);
             content.vertices[second].position = turned;
         }
         if motion.is_mirror() {
@@ -139,12 +151,8 @@ impl Cage {
 /// direction of the axis is reversed.
 fn carried_kind(kind: &SymmetryKind, motion: &Transform) -> SymmetryKind {
     let image = |frame: &Frame, z: Vec3| {
-        Frame::new(
-            motion.apply_point(frame.origin()),
-            z,
-            motion.apply_direction(frame.x()),
-        )
-        .expect("the image of a frame under a similarity is a frame")
+        Frame::new(motion.apply_point(frame.origin()), z, motion.apply_direction(frame.x()))
+            .expect("the image of a frame under a similarity is a frame")
     };
     match kind {
         SymmetryKind::Mirror { planes } => {

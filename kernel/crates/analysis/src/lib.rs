@@ -37,8 +37,8 @@ pub use continuity::{
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use inquiry::{PairMeasure, Shape};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
-pub use nearest::NearestPoint;
 pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
+pub use nearest::NearestPoint;
 pub use surface_curvature::{
     CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP, CurvatureRanges,
     PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS, RADIUS_RANGE_WITHOUT_CURVATURE,

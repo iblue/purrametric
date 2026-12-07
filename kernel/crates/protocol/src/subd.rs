@@ -943,9 +943,10 @@ pub enum SubdFaceKind {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SubdSurfaceMesh {
-    /// The place of the face among the faces of the surface of the view: it identifies the mesh in a difference. While
-    /// the cage keeps its topology and its tags the face keeps its id; otherwise the ids are those of the new surface and
-    /// every face is listed, those of the old surface beyond the new ones in `removed_surface`.
+    /// The identity of the face among the faces of the surface the UI holds: it identifies the mesh in a difference. A
+    /// face keeps its id for as long as the surface has a face of the same cell and kind (`key` and `kind`), also
+    /// across changes of the topology and of the tags; a new face has an id no face has had before in this session of
+    /// the cage.
     pub id: u32,
     /// The numbers of the face of the cage and the vertex whose cell is the smallest of the face: the key Show Patches
     /// colours by, and what the face is named after.
@@ -1155,7 +1156,11 @@ mod tests {
         );
         let coordinates = SubdOp::SetPosition {
             vertices: Vec::new(),
-            coordinates: [Some(SubdCoordinate::Value { value: 2.0 }), None, Some(SubdCoordinate::Mean)],
+            coordinates: [
+                Some(SubdCoordinate::Value { value: 2.0 }),
+                None,
+                Some(SubdCoordinate::Mean),
+            ],
         };
         assert_eq!(
             round_trip(&coordinates),

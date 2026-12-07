@@ -42,12 +42,12 @@ use pm_features::{
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
-use pm_geometry::{CarriedParameters, Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve};
+use pm_geometry::{CarriedParameters, Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve, Plane};
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
     RegionSide, SplitGroup, Token,
 };
-use pm_numerics::{Box3, Motion2, Vec2, Vec3, compare_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, Box3, Motion2, Vec2, Vec3, compare_exact};
 use pm_operations::Propagation;
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
@@ -55,7 +55,9 @@ use pm_sketch::{
     FixedCurveEntity, FixedPlaneEntity, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity,
     PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy, ValueConstraint as V,
 };
-use pm_subd::{Cage, CageContent, EdgeContent, FaceContent, Sharpness, SubdFaces, VertexContent};
+use pm_subd::{
+    Cage, CageContent, EdgeContent, FaceContent, Sharpness, SubdFaces, Symmetry, SymmetryKind, VertexContent,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::errors::Refusal;
@@ -990,6 +992,73 @@ struct CageFile {
     next_vertex: u32,
     next_edge: u32,
     next_face: u32,
+    /// The symmetries of the components of the cage; none for a cage without any, which is not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    symmetries: Vec<CageSymmetryFile>,
+}
+
+/// The symmetry of one component of a cage: the number of its anchor face and its group.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CageSymmetryFile {
+    component: u32,
+    kind: SymmetryKindFile,
+}
+
+/// The group and the fundamental domain of a symmetry.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum SymmetryKindFile {
+    /// One to three mutually perpendicular planes, the normal of each pointing into the domain.
+    Mirror { planes: Vec<AxesFile> },
+    /// A turn about an axis by 2π / `count`: the frame whose z axis is the axis and whose x axis points along the first
+    /// bounding half-plane.
+    Radial { axis: AxesFile, count: u32 },
+}
+
+/// A frame as its origin and its three axes, written as they are held, so that what lies exactly on a plane of a
+/// symmetry still does after a file.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AxesFile {
+    origin: [f64; 3],
+    x: [f64; 3],
+    y: [f64; 3],
+    z: [f64; 3],
+}
+
+impl AxesFile {
+    /// The file form of a frame.
+    fn of(frame: &Frame) -> AxesFile {
+        AxesFile {
+            origin: frame.origin().into(),
+            x: frame.x().into(),
+            y: frame.y().into(),
+            z: frame.z().into(),
+        }
+    }
+
+    /// The frame with exactly these axes.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for numbers that are not finite, axes that are no unit vectors or not at a right angle.
+    fn frame(&self) -> Result<Frame, Refusal> {
+        let [origin, x, y, z] = [self.origin, self.x, self.y, self.z].map(Vec3::from);
+        let unit = |v: &Vec3| v.is_finite() && v.is_unit();
+        let right = |a: &Vec3, b: &Vec3| a.is_perpendicular_within(*b, 1.0, ANGULAR_RESOLUTION);
+        if !(origin.is_finite() && unit(&x) && unit(&y) && unit(&z) && right(&x, &y) && right(&y, &z) && right(&z, &x))
+        {
+            return Err(Refusal::BadRequest(
+                "a frame of a symmetry of a cage has axes that are no unit vectors at a right angle".to_string(),
+            ));
+        }
+        Ok(Frame::from_axes(origin, x, y, z))
+    }
 }
 
 /// A vertex of a cage.
@@ -3198,6 +3267,22 @@ fn cage_file(content: &CageContent) -> CageFile {
         next_vertex: content.next[0],
         next_edge: content.next[1],
         next_face: content.next[2],
+        symmetries: content
+            .symmetries
+            .iter()
+            .map(|symmetry| CageSymmetryFile {
+                component: symmetry.component(),
+                kind: match symmetry.kind() {
+                    SymmetryKind::Mirror { planes } => SymmetryKindFile::Mirror {
+                        planes: planes.iter().map(|plane| AxesFile::of(plane.frame())).collect(),
+                    },
+                    SymmetryKind::Radial { axis, count } => SymmetryKindFile::Radial {
+                        axis: AxesFile::of(axis),
+                        count: *count,
+                    },
+                },
+            })
+            .collect(),
     }
 }
 
@@ -3244,6 +3329,31 @@ fn read_cage(feature: &Name, file: &CageFile) -> Result<Cage, Refusal> {
             })
             .collect(),
         next: [file.next_vertex, file.next_edge, file.next_face],
+        symmetries: file
+            .symmetries
+            .iter()
+            .map(|symmetry| {
+                let bad = |error: pm_subd::CageError| {
+                    Refusal::BadRequest(format!(
+                        "the symmetry of the cage of {} is not valid: {error:?}",
+                        feature.to_text()
+                    ))
+                };
+                let kind = match &symmetry.kind {
+                    SymmetryKindFile::Mirror { planes } => {
+                        let planes = planes
+                            .iter()
+                            .map(|axes| axes.frame().map(Plane::new))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        SymmetryKind::mirror(&planes).map_err(bad)?
+                    }
+                    SymmetryKindFile::Radial { axis, count } => {
+                        SymmetryKind::radial(axis.frame()?, *count).map_err(bad)?
+                    }
+                };
+                Ok(Symmetry::new(symmetry.component, kind))
+            })
+            .collect::<Result<Vec<_>, Refusal>>()?,
     };
     let cage = Cage::from_content(&content).map_err(|error| {
         Refusal::BadRequest(match error {
