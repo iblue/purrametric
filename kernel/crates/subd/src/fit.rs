@@ -29,8 +29,8 @@ use pm_numerics::{
 };
 
 use crate::error::{CageError, Parameter};
-use crate::ops::count;
 use crate::ops::round::FACES_AROUND_MIN;
+use crate::ops::{FACES_PER_DIRECTION_MAX, count};
 
 /// The weight of a neighbour in the limit point of a vertex on a crease or boundary: the uniform cubic B-spline has the
 /// weights (1, 4, 1) / 6 at its knots.
@@ -404,7 +404,7 @@ pub struct Sample {
 /// `samples[i]` is the place the limit curve of the surface passes through at the vertex i of the chain, `points[i]` the
 /// cage point that puts it there, and `strand` says how the points hang together (closed or open, kinks).
 ///
-/// Invariant: `samples` and `points` have `strand.len()` entries; `points` is the fit of `samples` along `strand`
+/// Invariant: `samples` and `points` have `strand.len()` entries; `run_faces` adds up to the faces of the strand; `points` is the fit of `samples` along `strand`
 /// ([`Fitter::fit`]); `chain` is the chain of curves the samples lie on, which is the chain given, or for a closed chain
 /// with kinks that chain begun at its first kink. Established by [`fit_chain`].
 ///
@@ -420,6 +420,9 @@ pub struct FittedChain {
     pub points: Vec<Vec3>,
     /// The structure of the vertices: closed or open, and the kinks.
     pub strand: Strand,
+    /// The number of faces of each run of the chain between its kinks, in the order of the runs: what [`fit_chain_as`]
+    /// takes to fit another chain with the same division.
+    pub run_faces: Vec<usize>,
 }
 
 /// The pieces of a chain between its kinks.
@@ -615,66 +618,178 @@ pub fn fit_chain(chain: &CurveChain, faces: u32, which: Parameter) -> Result<Fit
     if chain.is_closed() && total < FACES_AROUND_MIN as usize {
         return Err(CageError::CountOutOfRange(which));
     }
-    let (chain, ranges, cyclic) = runs_of(chain);
-    if total < ranges.len() {
+    let split = Split::new(chain, which)?;
+    if total < split.ranges.len() {
         return Err(CageError::CountOutOfRange(which));
     }
-    let lengths: Vec<Vec<f64>> = ranges
-        .iter()
-        .map(|range| piece_lengths(&chain.pieces()[range.clone()], which))
-        .collect::<Result<_, _>>()?;
-    let run_totals: Vec<f64> = lengths.iter().map(|l| l.iter().sum()).collect();
-    let run_faces = apportion(total, &run_totals);
-    for (&length, &faces) in run_totals.iter().zip(&run_faces) {
-        if classify(length / faces as f64, LINEAR_RESOLUTION) != Comparison::Greater {
-            return Err(CageError::CurveTooShort(which));
-        }
+    let run_faces = apportion(total, &split.run_totals);
+    split.fit(&run_faces, which)
+}
+
+/// A chain of curves fitted with the number of faces of every run given, as the faces of another chain were divided: the
+/// samples of corresponding chains (the sections of a Loft) then correspond vertex by vertex and kink by kink.
+///
+/// # Parameters
+/// - `chain`: the curves, in the direction of travel.
+/// - `run_faces`: the number of faces of each run of the chain between its kinks ([`FittedChain::run_faces`] of the chain
+///   to correspond to), at least 1 each.
+/// - `which`: the parameter the chain is, for the errors.
+///
+/// # Preconditions
+/// `run_faces` has an entry for every run of the chain ([`run_count`]).
+///
+/// # Errors
+/// [`CageError::CountOutOfRange`] with `which` if the faces added up are out of range or fewer than
+/// [`FACES_AROUND_MIN`] for a closed chain; [`CageError::CurveNotMeasurable`] where a length does not converge;
+/// [`CageError::CurveTooShort`] where a face of a run would be no longer than the linear resolution.
+///
+/// # Cost
+/// As [`fit_chain`].
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+/// use pm_numerics::Vec3;
+/// use pm_subd::{Parameter, fit_chain, fit_chain_as};
+///
+/// // A chain of one run divided into 4 faces; another chain fitted with the same faces has as many vertices.
+/// let straight = |length: f64| {
+///     let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+///     CurveChain::new(vec![ChainPiece::new(line, 0.0, length, false)], false)
+/// };
+/// let first = fit_chain(&straight(2.0), 4, Parameter::Sections).expect("a line");
+/// let second = fit_chain_as(&straight(8.0), &first.run_faces, Parameter::Sections).expect("a line");
+/// assert_eq!(second.samples.len(), first.samples.len());
+/// ```
+pub fn fit_chain_as(chain: &CurveChain, run_faces: &[usize], which: Parameter) -> Result<FittedChain, CageError> {
+    let total: usize = run_faces.iter().sum();
+    if run_faces.contains(&0)
+        || total > FACES_PER_DIRECTION_MAX as usize
+        || (chain.is_closed() && total < FACES_AROUND_MIN as usize)
+    {
+        return Err(CageError::CountOutOfRange(which));
     }
-    let chain_length: f64 = run_totals.iter().sum();
-    let mut samples: Vec<Sample> = Vec::with_capacity(total + 1);
-    let mut kinks = Vec::new();
-    let mut before = 0.0;
-    for (run, range) in ranges.iter().enumerate() {
-        let pieces = &chain.pieces()[range.clone()];
-        if run > 0 || (chain.is_closed() && !cyclic) {
-            kinks.push(samples.len());
+    Split::new(chain, which)?.fit(run_faces, which)
+}
+
+/// The number of runs of a chain: its pieces between kinks, which is the number of entries [`fit_chain_as`] takes.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+/// use pm_numerics::Vec3;
+/// use pm_subd::run_count;
+///
+/// // Two lines at a right angle: a kink between them, two runs.
+/// let leg = |from: Vec3, direction: Vec3| ChainPiece::new(Curve::Line(Line::new(from, direction)), 0.0, 1.0, false);
+/// let corner = CurveChain::new(vec![leg(Vec3::ZERO, Vec3::X), leg(Vec3::X, Vec3::Y)], false);
+/// assert_eq!(run_count(&corner), 2);
+/// ```
+pub fn run_count(chain: &CurveChain) -> usize {
+    runs_of(chain).1.len()
+}
+
+/// True if a closed chain has no kink: it is fitted as a cycle and starts at the start it is given.
+pub fn is_cyclic(chain: &CurveChain) -> bool {
+    runs_of(chain).2
+}
+
+/// A chain split into its runs and measured: what both ways of fitting it ([`fit_chain`], [`fit_chain_as`]) start from.
+struct Split {
+    chain: CurveChain,
+    ranges: Vec<Range<usize>>,
+    cyclic: bool,
+    lengths: Vec<Vec<f64>>,
+    run_totals: Vec<f64>,
+}
+
+impl Split {
+    /// The runs of the chain and the lengths of their pieces.
+    ///
+    /// # Errors
+    /// [`CageError::CurveNotMeasurable`] with `which` if a length does not converge.
+    fn new(chain: &CurveChain, which: Parameter) -> Result<Split, CageError> {
+        let (chain, ranges, cyclic) = runs_of(chain);
+        let lengths: Vec<Vec<f64>> = ranges
+            .iter()
+            .map(|range| piece_lengths(&chain.pieces()[range.clone()], which))
+            .collect::<Result<_, _>>()?;
+        let run_totals = lengths.iter().map(|l| l.iter().sum()).collect();
+        Ok(Split {
+            chain,
+            ranges,
+            cyclic,
+            lengths,
+            run_totals,
+        })
+    }
+
+    /// The samples and the cage points with `run_faces` faces in each run.
+    ///
+    /// # Errors
+    /// [`CageError::CurveTooShort`] with `which` if a face of a run would be no longer than the linear resolution.
+    fn fit(self, run_faces: &[usize], which: Parameter) -> Result<FittedChain, CageError> {
+        let Split {
+            chain,
+            ranges,
+            cyclic,
+            lengths,
+            run_totals,
+        } = self;
+        assert_eq!(run_faces.len(), ranges.len(), "a count of faces per run of the chain");
+        for (&length, &faces) in run_totals.iter().zip(run_faces) {
+            if classify(length / faces as f64, LINEAR_RESOLUTION) != Comparison::Greater {
+                return Err(CageError::CurveTooShort(which));
+            }
         }
-        for i in 0..run_faces[run] {
-            // The first sample of a run is the start of its first piece exactly, not a root found.
-            let (inside, t, point) = if i == 0 {
-                (0, pieces[0].start_parameter(), pieces[0].start())
-            } else {
+        let total: usize = run_faces.iter().sum();
+        let chain_length: f64 = run_totals.iter().sum();
+        let mut samples: Vec<Sample> = Vec::with_capacity(total + 1);
+        let mut kinks = Vec::new();
+        let mut before = 0.0;
+        for (run, range) in ranges.iter().enumerate() {
+            let pieces = &chain.pieces()[range.clone()];
+            if run > 0 || (chain.is_closed() && !cyclic) {
+                kinks.push(samples.len());
+            }
+            for i in 0..run_faces[run] {
+                // The first sample of a run is the start of its first piece exactly, not a root found.
+                let (inside, t, point) = if i == 0 {
+                    (0, pieces[0].start_parameter(), pieces[0].start())
+                } else {
+                    let arc = run_totals[run] * (i as f64 / run_faces[run] as f64);
+                    locate(pieces, &lengths[run], arc, which)?
+                };
                 let arc = run_totals[run] * (i as f64 / run_faces[run] as f64);
-                locate(pieces, &lengths[run], arc, which)?
-            };
-            let arc = run_totals[run] * (i as f64 / run_faces[run] as f64);
+                samples.push(Sample {
+                    point,
+                    piece: range.start + inside,
+                    parameter: t,
+                    share: (before + arc) / chain_length,
+                });
+            }
+            before += run_totals[run];
+        }
+        if !chain.is_closed() {
+            let last = chain.pieces().len() - 1;
+            let end = &chain.pieces()[last];
             samples.push(Sample {
-                point,
-                piece: range.start + inside,
-                parameter: t,
-                share: (before + arc) / chain_length,
+                point: end.end(),
+                piece: last,
+                parameter: end.end_parameter(),
+                share: 1.0,
             });
         }
-        before += run_totals[run];
+        let strand = Strand::new(samples.len(), chain.is_closed(), kinks);
+        let points = strand
+            .fitter()
+            .fit(&samples.iter().map(|s| s.point).collect::<Vec<_>>());
+        Ok(FittedChain {
+            chain,
+            samples,
+            points,
+            strand,
+            run_faces: run_faces.to_vec(),
+        })
     }
-    if !chain.is_closed() {
-        let last = chain.pieces().len() - 1;
-        let end = &chain.pieces()[last];
-        samples.push(Sample {
-            point: end.end(),
-            piece: last,
-            parameter: end.end_parameter(),
-            share: 1.0,
-        });
-    }
-    let strand = Strand::new(samples.len(), chain.is_closed(), kinks);
-    let points = strand
-        .fitter()
-        .fit(&samples.iter().map(|s| s.point).collect::<Vec<_>>());
-    Ok(FittedChain {
-        chain,
-        samples,
-        points,
-        strand,
-    })
 }

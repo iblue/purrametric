@@ -55,6 +55,7 @@ use crate::ops::insert_loop::{InsertLoopParameters, LoopSpacing};
 use crate::ops::insert_point::{CagePoint, InsertPointParameters};
 use crate::ops::inset::InsetParameters;
 use crate::ops::interpolate::InterpolateParameters;
+use crate::ops::loft::LoftParameters;
 use crate::ops::mirror::MirrorParameters;
 use crate::ops::motion::Motion;
 use crate::ops::offset_edges::{OffsetEdgesParameters, OffsetSide};
@@ -558,7 +559,7 @@ impl CageOp {
             | CageOp::Quadball(_)
             | CageOp::Torus(_) => SymmetryClass::Carried,
             // The tools that take Curves and Surfaces add a component of their own.
-            CageOp::ExtrudeCurves(_) | CageOp::Revolve(_) | CageOp::Sweep(_) | CageOp::Pipe(_) => {
+            CageOp::ExtrudeCurves(_) | CageOp::Revolve(_) | CageOp::Sweep(_) | CageOp::Pipe(_) | CageOp::Loft(_) => {
                 SymmetryClass::Carried
             }
         }
@@ -636,7 +637,8 @@ impl CageOp {
             | CageOp::ExtrudeCurves(_)
             | CageOp::Revolve(_)
             | CageOp::Sweep(_)
-            | CageOp::Pipe(_) => None,
+            | CageOp::Pipe(_)
+            | CageOp::Loft(_) => None,
         })
     }
 
@@ -951,6 +953,10 @@ impl CageOp {
             }),
             CageOp::Pipe(p) => CageOp::Pipe(PipeParameters {
                 path: t.chain(&p.path),
+                ..p.clone()
+            }),
+            CageOp::Loft(p) => CageOp::Loft(LoftParameters {
+                sections: t.chains(&p.sections),
                 ..p.clone()
             }),
         })

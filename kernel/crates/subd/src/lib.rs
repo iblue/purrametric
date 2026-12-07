@@ -292,8 +292,11 @@ mod fit;
 #[cfg(test)]
 mod fit_tests;
 
-pub use fit::{ChainSampler, FittedChain, Fitter, Sample, Strand, apportion, fit_chain};
+pub use fit::{
+    ChainSampler, FittedChain, Fitter, Sample, Strand, apportion, fit_chain, fit_chain_as, is_cyclic, run_count,
+};
 pub use ops::extrude_curves::ExtrudeCurvesParameters;
+pub use ops::loft::LoftParameters;
 pub use ops::pipe::{PipeEnd, PipeParameters};
 pub use ops::revolve::RevolveParameters;
 pub use ops::sweep::{SweepParameters, SweepRail};

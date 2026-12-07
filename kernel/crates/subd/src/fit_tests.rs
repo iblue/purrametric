@@ -10,7 +10,7 @@ use crate::curve_test_support::{
     arc, circle, corner, distance_to, ellipse, line, line_piece, line_then_arc, radius_of, spline, spline_point,
 };
 use crate::error::{CageError, Parameter};
-use crate::fit::{Strand, apportion, fit_chain};
+use crate::fit::{Strand, apportion, fit_chain, fit_chain_as, is_cyclic, run_count};
 
 const WHICH: Parameter = Parameter::Profiles;
 
@@ -452,4 +452,65 @@ fn the_fit_is_deterministic() {
     let a = fit_chain(&chain, 13, WHICH).expect("an ellipse");
     let b = fit_chain(&chain, 13, WHICH).expect("an ellipse");
     assert_eq!(a, b);
+}
+
+#[test]
+fn the_runs_of_a_chain_are_counted_and_a_closed_chain_without_kinks_is_cyclic() {
+    assert_eq!(run_count(&line(Vec3::ZERO, Vec3::X)), 1);
+    assert_eq!(run_count(&corner(2.0)), 2);
+    assert_eq!(run_count(&line_then_arc(3.0, 1.0)), 1, "a tangent joint is no kink");
+    assert_eq!(run_count(&circle(Vec3::ZERO, Vec3::Z, 1.0)), 1);
+    assert!(is_cyclic(&circle(Vec3::ZERO, Vec3::Z, 1.0)));
+    assert!(!is_cyclic(&line(Vec3::ZERO, Vec3::X)), "an open chain is not a cycle");
+}
+
+#[test]
+fn a_chain_fitted_with_the_division_of_another_corresponds_to_it() {
+    // Legs of 1 and 3 over 8 faces: 2 and 6. A chain with legs of 3 and 1 gets the same division, not 6 and 2.
+    let first = fit_chain(&corner_legs(1.0, 3.0), 8, WHICH).expect("two lines");
+    assert_eq!(first.run_faces, vec![2, 6]);
+    let second = fit_chain_as(&corner_legs(3.0, 1.0), &first.run_faces, WHICH).expect("two lines");
+    assert_eq!(second.strand, first.strand);
+    assert_eq!(second.run_faces, first.run_faces);
+    assert!(
+        second.samples[2].point.dist(Vec3::new(3.0, 0.0, 0.0)) < 1e-12,
+        "the kink of the second chain"
+    );
+    // The same division gives the same fit as the count would.
+    let same = fit_chain_as(&corner_legs(1.0, 3.0), &first.run_faces, WHICH).expect("two lines");
+    assert_eq!(same, first);
+}
+
+#[test]
+fn a_division_that_cannot_hold_is_refused() {
+    let chain = corner_legs(1.0, 1.0);
+    assert_eq!(
+        fit_chain_as(&chain, &[0, 3], WHICH),
+        Err(CageError::CountOutOfRange(WHICH))
+    );
+    assert_eq!(
+        fit_chain_as(&chain, &[200, 100], WHICH),
+        Err(CageError::CountOutOfRange(WHICH))
+    );
+    let closed = circle(Vec3::ZERO, Vec3::Z, 1.0);
+    assert_eq!(
+        fit_chain_as(&closed, &[2], WHICH),
+        Err(CageError::CountOutOfRange(WHICH))
+    );
+    let tiny = corner_legs(1.0, 2.0 * LINEAR_RESOLUTION);
+    assert_eq!(
+        fit_chain_as(&tiny, &[2, 2], WHICH),
+        Err(CageError::CurveTooShort(WHICH))
+    );
+}
+
+/// Two lines at a right angle, of the lengths `a` along x and `b` along y.
+fn corner_legs(a: f64, b: f64) -> CurveChain {
+    CurveChain::new(
+        vec![
+            line_piece(Vec3::ZERO, Vec3::new(a, 0.0, 0.0)),
+            line_piece(Vec3::new(a, 0.0, 0.0), Vec3::new(a, b, 0.0)),
+        ],
+        false,
+    )
 }

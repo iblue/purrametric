@@ -51,6 +51,7 @@ use crate::ops::cylinder::{self, CylinderParameters};
 use crate::ops::disc::{self, DiscParameters};
 use crate::ops::extrude_curves::{self, ExtrudeCurvesParameters};
 use crate::ops::interpolate::{self, InterpolateParameters};
+use crate::ops::loft::{self, LoftParameters};
 use crate::ops::pipe::{self, PipeParameters};
 use crate::ops::pull::{self, PullParameters};
 use crate::ops::quadball::{self, QuadballParameters};
@@ -181,6 +182,8 @@ pub enum CageOp {
     Sweep(SweepParameters),
     /// A tube of quads around a path, its ends open, flat or round, added as a component.
     Pipe(PipeParameters),
+    /// A surface through sections of curves, with rows between them, added as a component.
+    Loft(LoftParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -423,6 +426,7 @@ impl Cage {
             CageOp::Revolve(parameters) => revolve::run(self, parameters, context)?,
             CageOp::Sweep(parameters) => sweep::run(self, parameters, context)?,
             CageOp::Pipe(parameters) => pipe::run(self, parameters, context)?,
+            CageOp::Loft(parameters) => loft::run(self, parameters, context)?,
         })
     }
 
