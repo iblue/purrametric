@@ -26,6 +26,14 @@ use crate::topology::CageTopology;
 const DEVIATION_SAMPLES: usize = 8;
 
 /// How the surface continues from a matched chain.
+///
+/// # Examples
+/// ```
+/// use pm_subd::MatchContinuity;
+///
+/// // G1 asks for more than G0: the surface also leaves the chain tangent to the surface beside the target.
+/// assert_ne!(MatchContinuity::G0, MatchContinuity::G1);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MatchContinuity {
     /// The boundary curve of the surface follows the target (positional continuity).
@@ -293,15 +301,17 @@ fn row_inward(topology: &CageTopology, chain: &BoundaryChain) -> Result<Row, Cag
         across.push(topology.other_end(via, v));
         if let Some(edge) = onward {
             let next = topology.other_end(edge, v);
-            let along: Vec<EdgeIndex> = topology
-                .vertex_edges(next)
-                .into_iter()
-                .filter(|&e| topology.is_boundary_edge(e))
-                .collect();
-            let inward = other_edges(topology, next, &along);
-            if along.len() != 2 || inward.len() != 1 {
-                return Err(not_a_row(v));
-            }
+            // The next boundary vertex has the neighbour across the boundary as the chain's vertices have, or is a corner of
+            // the sheet, whose other edge leads to it.
+            let others = other_edges(topology, next, &[edge]);
+            let (inner, boundary): (Vec<EdgeIndex>, Vec<EdgeIndex>) =
+                others.iter().partition(|&&e| !topology.is_boundary_edge(e));
+            let via = match (inner.len(), boundary.len()) {
+                (0, 1) => boundary[0],
+                (1, 1) => inner[0],
+                _ => return Err(not_a_row(v)),
+            };
+            let inward = [via];
             beyond[usize::from(k != 0)] = Some((next, topology.other_end(inward[0], next)));
         }
     }

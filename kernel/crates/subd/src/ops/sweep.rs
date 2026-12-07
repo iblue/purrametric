@@ -20,6 +20,31 @@ use crate::source::GeometrySource;
 ///
 /// Invariant: the marked point is not on the path at any row and the rail does not pass through the path (the profile
 /// would be scaled to nothing or turned about no axis); checked by the tool, not the type.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+/// use pm_numerics::Vec3;
+/// use pm_subd::{Cage, CageOp, NoGeometry, SweepParameters, SweepRail};
+///
+/// // A profile of length 2 along x, carried along z for 4; the point (1, 0, 0) of it follows a rail from (1, 0, 0) to
+/// // (3, 0, 4), so the profile widens from 2 to 6.
+/// let straight = |from: Vec3, to: Vec3| {
+///     let line = Curve::Line(Line::new(from, (to - from).normalized().expect("two points")));
+///     CurveChain::new(vec![ChainPiece::new(line, 0.0, from.dist(to), false)], false)
+/// };
+/// let op = CageOp::Sweep(SweepParameters {
+///     profiles: vec![straight(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0))],
+///     path: straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 4.0)),
+///     rail: Some(SweepRail {
+///         chain: straight(Vec3::new(1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 4.0)),
+///         mark: Vec3::new(1.0, 0.0, 0.0),
+///     }),
+///     faces: [2, 4],
+/// });
+/// let cage = Cage::new().apply(&op, &NoGeometry).expect("a sweep").cage;
+/// assert_eq!(cage.face_count(), 8);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweepRail {
     /// The rail, in its direction of travel, from the point that corresponds to the start of the path.

@@ -555,6 +555,21 @@ pub fn nearest_place(chain: &CurveChain, point: Vec3) -> (usize, f64, f64) {
 ///
 /// # Preconditions
 /// The chain is closed; the place lies on it.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame};
+/// use pm_numerics::Vec3;
+/// use pm_subd::{nearest_place, restarted_at};
+///
+/// // A circle of radius 2 begun at the point nearest to (0, 5, 0): at the top of the circle.
+/// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+/// let circle = Curve::Circle(Circle::new(frame, 2.0));
+/// let chain = CurveChain::new(vec![ChainPiece::new(circle, 0.0, std::f64::consts::TAU, false)], true);
+/// let (piece, parameter, _) = nearest_place(&chain, Vec3::new(0.0, 5.0, 0.0));
+/// let begun = restarted_at(&chain, (piece, parameter));
+/// assert!(begun.pieces()[0].start().dist(Vec3::new(0.0, 2.0, 0.0)) < 1e-9);
+/// ```
 pub fn restarted_at(chain: &CurveChain, place: (usize, f64)) -> CurveChain {
     let (open, _) = chain.opened(Some(place));
     CurveChain::new(open.pieces().to_vec(), true)
@@ -567,6 +582,19 @@ pub fn restarted_at(chain: &CurveChain, place: (usize, f64)) -> CurveChain {
 ///
 /// # Cost
 /// The chain and a length per piece.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+/// use pm_numerics::Vec3;
+/// use pm_subd::{ChainSampler, Parameter};
+///
+/// // A line of length 8 along x: the point at the share 3/4 of its length is at x = 6.
+/// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+/// let chain = CurveChain::new(vec![ChainPiece::new(line, 0.0, 8.0, false)], false);
+/// let sampler = ChainSampler::new(&chain, Parameter::Rail).expect("a line");
+/// assert!(sampler.at(0.75).expect("a point").dist(Vec3::new(6.0, 0.0, 0.0)) < 1e-12);
+/// ```
 #[derive(Clone, Debug)]
 pub struct ChainSampler {
     chain: CurveChain,

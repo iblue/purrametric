@@ -53,6 +53,16 @@
 //! [`ObjMesh::parse`] and [`Cage::from_obj`] read the faces of an OBJ text (Import Mesh, also as [`CageOp::ImportMesh`]),
 //! [`Cage::to_obj`] writes a cage (Export Mesh).
 //!
+//! # Curves and Surfaces of other features
+//!
+//! A chain of curves ([`pm_geometry::CurveChain`]) is fitted by [`fit_chain`]: samples at equal fractions of its arc
+//! length between its kinks and the cage points whose boundary or crease curve (the cubic B-spline) passes through them.
+//! The tools built on it are [`CageOp::ExtrudeCurves`], [`CageOp::Revolve`], [`CageOp::Sweep`], [`CageOp::Loft`],
+//! [`CageOp::Pipe`] and [`CageOp::FromFaces`], which place a cage so that the limit points of its vertices lie at samples
+//! of the geometry, and [`CageOp::Match`], which places a boundary chain on a target and reports the deviation of the surface
+//! from it ([`Applied::deviation`]). A geometry source can be seen through the group element of each vertex
+//! ([`SeenSource`]), so that under a symmetry an image is pulled to the image of its source's target.
+//!
 //! # Walking the cage and selecting
 //!
 //! [`CageTopology`] walks the cage: the edge ring ([`CageTopology::edge_ring`]), the edge loop
@@ -291,9 +301,12 @@ mod curve_test_support;
 mod fit;
 #[cfg(test)]
 mod fit_tests;
+#[cfg(test)]
+mod symmetry_curves_tests;
 
 pub use fit::{
-    ChainSampler, FittedChain, Fitter, Sample, Strand, apportion, fit_chain, fit_chain_as, is_cyclic, run_count,
+    ChainSampler, FittedChain, Fitter, Sample, Strand, apportion, fit_chain, fit_chain_as, is_cyclic, nearest_place,
+    restarted_at, run_count,
 };
 pub use ops::extrude_curves::ExtrudeCurvesParameters;
 pub use ops::from_faces::{FaceSource, FromFacesParameters, SidePiece};

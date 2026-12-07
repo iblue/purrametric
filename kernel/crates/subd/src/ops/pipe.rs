@@ -14,6 +14,15 @@ use crate::ops::{Outcome, size};
 use crate::source::GeometrySource;
 
 /// How an end of a pipe is closed.
+///
+/// # Examples
+/// ```
+/// use pm_subd::PipeEnd;
+///
+/// // A pipe with a flat end at its start and a round one at its end.
+/// let ends = [PipeEnd::Flat, PipeEnd::Round];
+/// assert_ne!(ends[0], ends[1]);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PipeEnd {
     /// Left open: the ring of the end is a boundary.
