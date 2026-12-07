@@ -7,6 +7,7 @@ use pm_numerics::Vec3;
 use crate::cage::{Cage, CageEdge, CageFace, CageVertex, Element, ElementKind};
 use crate::error::CageError;
 use crate::sharpness::Sharpness;
+use crate::symmetry::Symmetry;
 
 /// A vertex with its number.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,9 +42,12 @@ pub struct FaceContent {
     pub vertices: Vec<u32>,
 }
 
-/// The content of a cage: every element with its number, and the next number of each kind.
+/// The content of a cage: every element with its number, the next number of each kind and the symmetries of its
+/// components.
 ///
-/// Invariant: none; [`Cage::from_content`] checks that the numbers resolve, [`Cage::check`] the invariants of a cage.
+/// Invariant: none; [`Cage::from_content`] checks that the numbers resolve, [`Cage::check`] the invariants of a cage,
+/// the symmetric ones included (the anchor of a symmetry is a face of the cage, the domain lies inside its fundamental
+/// domain, the expansion is a valid cage).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CageContent {
     /// The vertices, in ascending order of their numbers.
@@ -55,6 +59,8 @@ pub struct CageContent {
     /// The next number of the vertices, the edges and the faces: above every number given so far, also to elements
     /// that were removed since.
     pub next: [u32; 3],
+    /// The symmetries, each naming its component by the number of its anchor face, in ascending order of the numbers.
+    pub symmetries: Vec<Symmetry>,
 }
 
 /// Why a [`CageContent`] makes no cage: a number that does not resolve.
@@ -143,13 +149,15 @@ impl Cage {
             edges,
             faces,
             next: KINDS.map(|kind| self.next_number(kind)),
+            symmetries: self.symmetries.clone(),
         }
     }
 
     /// The cage with exactly the elements and numbers of `content`, as a file read back.
     ///
     /// The result is not checked against the invariants of a cage: whoever reads untrusted content calls
-    /// [`Cage::check`] on it, which names the element that violates one.
+    /// [`Cage::check`] on it, which names the element that violates one; the symmetries are taken as they are and
+    /// checked there as well.
     ///
     /// # Parameters
     /// - `content`: the lists by number.
@@ -172,6 +180,7 @@ impl Cage {
     ///     edges: Vec::new(),
     ///     faces: vec![FaceContent { number: 1, vertices: vec![1, 1, 1] }],
     ///     next: [2, 1, 2],
+    ///     symmetries: Vec::new(),
     /// };
     /// assert_eq!(
     ///     Cage::from_content(&content).expect_err("a number twice"),
@@ -252,6 +261,7 @@ impl Cage {
             });
             cage.numbers.faces.set(face.number, id);
         }
+        cage.symmetries = content.symmetries.clone();
         cage.invalidate_topology();
         Ok(cage)
     }
@@ -292,7 +302,12 @@ impl CageError {
             | CageError::VertexNotAFan(vertex)
             | CageError::ValenceTooHigh(vertex)
             | CageError::PositionNotFinite(vertex)
-            | CageError::PositionOutsideModel(vertex) => Some(Element::Vertex(vertex)),
+            | CageError::PositionOutsideModel(vertex)
+            | CageError::SymmetryVertexOutside(vertex)
+            | CageError::SymmetryVertexOffPlane(vertex)
+            | CageError::SymmetryBroken(vertex) => Some(Element::Vertex(vertex)),
+            CageError::SymmetryOverlap(face) | CageError::SymmetryFaceInPlane(face) => Some(Element::Face(face)),
+            CageError::SymmetryNotExpandable(element) => Some(element),
             _ => None,
         }
     }

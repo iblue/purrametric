@@ -1,0 +1,90 @@
+{
+  "test": "subd/helical-ribbon",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 45,
+      "edges": 96,
+      "vertices": 51,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 354.0631502086735,
+      "centroid": [
+        0.15915250468754305,
+        0.0,
+        6.199999999999999
+      ],
+      "min": [
+        -4.6817049906249135,
+        -4.6796110681418766,
+        -2.00001
+      ],
+      "max": [
+        5.00001,
+        4.6796110681418766,
+        14.400009999999998
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 102, Subd 1 / CageFace 90)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 103, Subd 1 / CageFace 91)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 112, Subd 1 / CageFace 100)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 10)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 21)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 23, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 23, Subd 1 / CageFace 21)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 32, Subd 1 / CageFace 20)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 32, Subd 1 / CageFace 30)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 32, Subd 1 / CageFace 31)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 32, Subd 1 / CageFace 41)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 33, Subd 1 / CageFace 21)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 42, Subd 1 / CageFace 30)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 42, Subd 1 / CageFace 41)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 43, Subd 1 / CageFace 31)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 43, Subd 1 / CageFace 41)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 52, Subd 1 / CageFace 40)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 52, Subd 1 / CageFace 50)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 52, Subd 1 / CageFace 51)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 52, Subd 1 / CageFace 61)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 53, Subd 1 / CageFace 41)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 62, Subd 1 / CageFace 50)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 62, Subd 1 / CageFace 61)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 63, Subd 1 / CageFace 51)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 63, Subd 1 / CageFace 61)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 72, Subd 1 / CageFace 60)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 72, Subd 1 / CageFace 70)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 72, Subd 1 / CageFace 71)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 72, Subd 1 / CageFace 81)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 73, Subd 1 / CageFace 61)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 82, Subd 1 / CageFace 70)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 82, Subd 1 / CageFace 81)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 83, Subd 1 / CageFace 71)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 83, Subd 1 / CageFace 81)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 93, Subd 1 / CageFace 81)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 21, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 21, Subd 1 / CageFace 11)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 21, Subd 1 / CageFace 21)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 92, Subd 1 / CageFace 80)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 92, Subd 1 / CageFace 90)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 92, Subd 1 / CageFace 91)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 6420,
+        "SurfaceEvaluations": 6396
+      }
+    }
+  ]
+}

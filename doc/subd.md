@@ -384,8 +384,9 @@ The limit point of V is the left eigenvector for the eigenvalue 1 of the refinem
 | smooth vertex of valence n ≠ 4 | n, closed | 2π / n | none |
 | dart of valence n | n, closed | 2π / n | one, shared by the first and the last cell, free |
 | sector of k ≠ 2 faces at a crease vertex | k, open | π / k | first and last, fixed |
-| sector of 3 faces at a corner (the inner corner of an L, a crease that turns at a vertex of four faces) | 3, open | π / 2 | first and last, fixed |
-| any other sector of k ≥ 2 faces at a corner | k, open | none | all: see below |
+| sector of 3 faces between two sharp edges at a corner (the inner corner of an L, a crease that turns at a vertex of four faces) | 3, open | π / 2 | first and last, fixed |
+| any other sector of k ≥ 2 faces between sharp edges at a corner | k, open | none | all: see below |
+| the whole ring of k faces around a corner without a sharp edge (a corner tag on a vertex inside the surface) | k, closed | none | all: see below |
 
 The factor (1 − u)² makes the identity hold to first order at the outer end of a spoke, where the frames are C1 and have compatible twists; with it the right side has degree 5 exactly when the spoke has degree 4, which is why the spokes have that degree and the patches degree 5. Holding the outside to second order as well (three fixed layers) leaves a spoke no freedom at degree 5, and at degree 6 has no solution for even n: the alternating sum of the second control points of the spokes would be fixed by the data.
 
@@ -399,7 +400,7 @@ and holds identically for j = 4, 5 by constraint 1. For j = 0 it reads (q⁺₁ 
 
 **Unknowns and solve.** Per smooth spoke q₁ and q₂; per cell the nine points b_{j,l} with j, l in 1 … 3. Everything else is data. The constraints are linear equations C x = D t in the unknowns x and the frame points t, the objective is a quadratic form made of the Gram matrices of the Bernstein basis and of its first and second derivatives per direction (for the basis itself G_{ij} = C(5,i) C(5,j) / (11 C(10, i+j))). The form has no null direction under the constraints: a difference without second derivatives is affine per patch, and it vanishes with its first derivative across on the outer sides. The minimizer is linear in t: x = X t. X is computed by the null-space method with `pm-numerics`: a particular solution and the null space N of C from its rank-revealing QR (C is short of full rank by 2 for every closed fan and by 1 for a crease sector, consistently), then the reduced normal equations in N by Cholesky. Composed with the map from the points of the fan to the frames, it gives the **table** of the fan: the control points of the cap as fixed weights of the mesh points around V. A table depends only on the row of the table above and k, is built on first use and cached for the process; building the table for k = 32 solves a system of about 350 unknowns. For a crease sector the centre is the point of the crease curve, (a + 4 V + b) / 6, which the two sharp spokes of the frames already share; the table reads it from them.
 
-**Corners.** At a corner with a sector of two faces or of four and more, no fixed fan of angles maps onto the sector for every position of its creases (two creases meeting at nearly a straight angle with different speeds have no symmetric G1 fan), and the limit surface itself has no tangent plane there. **Rule: such a sector is its frames: every spoke of it is sharp over the cap cell.** The Edges along those spokes are sharp at V and become smooth at their far end. This is the one place the surface is not G1 away from tagged edges; Check counts these sectors.
+**Corners.** At a corner with a sector of two faces or of four and more, no fixed fan of angles maps onto the sector for every position of its creases (two creases meeting at nearly a straight angle with different speeds have no symmetric G1 fan), and the limit surface itself has no tangent plane there. **Rule: such a sector is its frames: every spoke of it is sharp over the cap cell.** The Edges along those spokes are sharp at V and become smooth at their far end. The same holds for the ring of faces around a corner tag on a vertex without a sharp edge: its spokes are smooth edges of the cage, so the rows of its frames beyond a spoke are those of the neighbouring cell, and the surface leaves the sharp point smoothly along every spoke. This is the one place the surface is not G1 away from tagged edges; Check counts these sectors.
 
 **Why curvature.** The frames have the curvature of the limit surface along their outer sides and a fair shape inside; what they lack is a common tangent plane along the spokes near V. A cap that is merely near them in position buys that tangent plane with ripples that cost little distance and much curvature: measured on fans sampled from a sphere, a paraboloid and a saddle, the nearest cap in position had Gaussian curvature of the wrong sign along the spokes for valence 3 and from valence 6 or 7 on, where the frames themselves keep the sign up to valence 7 to 10. The nearest cap in second derivatives keeps the sign wherever the frames do, to within one valence, and its curvature across its outer sides differs from the surroundings' by a tenth of what the other left. Norms of first or third derivatives, energies of the cap alone and a lexicographic "first C2 to the surroundings, then fairest" were measured with it; none kept the sign as far (the survey is kept as tests beside the caps).
 
@@ -417,7 +418,7 @@ and holds identically for j = 4, 5 by constraint 1. For j = 0 it reads (q⁺₁ 
 
 "Opposite" exists at a vertex of four cell edges. The set is a least fixed point, so it does not depend on the order in which edges are visited.
 
-Every group this rule leaves is a rectangle of cells, or a band that closes on itself in one direction (a tube), or in both (a torus): a group with a reflex corner would have two cuts ending at that corner whose continuations run through the group. Around an irregular vertex the cuts leave the corners of the fan of cap cells in both directions; they divide what surrounds the fan into a strip along the continuation of every spoke and a quadrant between two strips. In a cage of well-arranged quads these cuts run from irregular vertex to irregular vertex and the Faces are the large patches a designer sees in the cage; in a disordered cage they become small, down to single cells.
+Every group this rule leaves is a rectangle of cells, or a band that closes on itself in one direction (a tube), or in both (a torus): a group with a reflex corner would have two cuts ending at that corner whose continuations run through the group. Walked on the grid, a group is a product of two intervals with a lattice of translations that close it; a group is one periodic Surface exactly when that lattice is made of whole periods along the two directions. A tube always is. A torus whose lattice is any other (walking once around one way arrives shifted along the other; it has fewer cells than the product of its two shortest periods) is cut along the straight line of cell edges through its edge with the smallest key: that leaves one Face periodic along the line, whose two rims are one ring Edge with both its Lanes in this Face. Around an irregular vertex the cuts leave the corners of the fan of cap cells in both directions; they divide what surrounds the fan into a strip along the continuation of every spoke and a quadrant between two strips. In a cage of well-arranged quads these cuts run from irregular vertex to irregular vertex and the Faces are the large patches a designer sees in the cage; in a disordered cage they become small, down to single cells.
 
 A rectangle of m × n cells of level ℓ is one bicubic `NurbsSurface` with m × n knot intervals of width 1 (one unit per cell): its control net is the (m + 3) × (n + 3) net of level-ℓ points over and around it, with phantom points beyond sharp sides, brought to clamped knots by knot insertion at the ends; a direction in which the band closes is periodic. A cap cell is one `NurbsSurface` of degree 5 × 5 with a single knot interval, or of degree 3 × 3 for a frame at a corner. Every Face is untrimmed: its boundary is the boundary of its knot rectangle.
 
@@ -468,6 +469,8 @@ The layout is cached in the cage beside its `CageTopology`, keyed by the version
 | a regular grid of quads, open | one rectangle, bicubic, its boundary the cubic splines of the boundary vertices; the corners of the grid are corners |
 | a tube of quads | one Face periodic in one direction with two ring Edges |
 | a torus of quads | one Face periodic in both directions, without Edges |
+| a torus of quads whose rings close with a shift | one Face periodic in one direction, cut along one line of edges: one ring Edge with both Lanes in the Face, no Vertices |
+| a corner tag on a vertex inside the surface | the cells around it are corner frames, the Edges along its spokes sharp at the vertex |
 | a cube (8 vertices of valence 3) | 24 cap cells of level 1 in 8 caps, 48 Edges (24 spokes, 24 between caps), 26 Vertices |
 | a box of 3 × 3 × 3 faces | 8 caps of 3 cap cells; rectangles between them |
 | a sphere with poles of 12 triangles | per pole one cap of 12 cells and 12 caps of 3 cells (the face points of the triangles), all of level 2; rectangles elsewhere |
@@ -609,7 +612,8 @@ pub enum SymmetryKind {
 - **Invariant 7** (section 4.3), checked by `Cage::check`: the anchor face exists and no component has two symmetries; every vertex lies inside the domain; those within the linear resolution of a bounding plane or of the axis lie exactly on it; no face is an image of a face of the domain or of itself; the two copies of a radial seam vertex are at the exact turn of each other and agree in their corner and frozen tags; the expanded cage is a valid cage (an edge on a bounding plane with two faces of the domain, or a valence above the limit after welding, is `SymmetryNotExpandable`).
 - **Numbers.** The images and what an operation makes on the expanded cage are numbered anew after the fold, from the counters of the cage the operation started from, so that the numbers are those of the operation on the domain alone.
 - **Names.** An element of the expanded cage that is the image of a source under the group element number g ≥ 1 is named as the copies of a pattern are: `Copy` of the source with the instance g as a second source.
-- **Conversion.** The surface is that of the expanded cage; nothing in section 5 knows symmetry.
+- **Conversion.** The surface is that of the expanded cage; nothing in section 5 knows symmetry. The Faces of an image are named as the copies of a pattern are: the name of the source with the instance g.
+- **Moving a cage.** `Cage::moved` moves every vertex by a similarity and carries the symmetries along: the planes and the axis are the images (a reflection reverses the axis of a radial symmetry, since it reverses the sense of a turn), a vertex on a plane, the axis or the first half-plane is put exactly onto it again, and the second copy of a seam vertex is the exact turn of its partner. The feature uses it for the copies of patterns and mirrors.
 - Mirror Symmetry and Radial Symmetry fold the component and store the group; a component that has a symmetry is expanded first, so whether the other side existed before does not matter. Clear Symmetry replaces the component by its expanded cage.
 
 | Case | Result |
@@ -655,7 +659,7 @@ An operation of the open mode that uses such geometry stores positions only: the
 |---|---|
 | vertex | Vertex at its point, without a tolerance |
 | edge | Edge on its `NurbsCurve` over its range between its two Vertices; a ring edge without Vertices |
-| Face | Face on its `NurbsSurface`, facing by `reversed`; one Loop whose Lanes follow the four sides, each Lane a straight line in the parameter plane; a tube has two Loops of one ring Lane each, a torus none |
+| Face | Face on its `NurbsSurface`, facing by `reversed`; one Loop whose Lanes follow the four sides, each Lane a straight line in the parameter plane; a tube has two Loops of one ring Lane each (on the same ring Edge for a torus cut at its shift), a torus none |
 | component, closed | a solid with one Shell |
 | component, open | a sheet |
 
@@ -692,7 +696,6 @@ Bicubic and biquintic NURBS Faces without trims, cubic and quintic NURBS Edges (
 | `ZeroVolume` | section 7.1 |
 | `Empty` | the cage has no face (the feature then builds nothing and does not fail; this error is for an operation that needs a surface) |
 | `FanUnsupported` | a vertex inside the surface has two edges: no fan of the tables of 5.4 exists for it. The operations remove such vertices (section 6.2); an imported mesh can have them |
-| `TwistedBand` | a group of cells closes on itself with a shift (a tube whose rings of quads run as a helix): section 13, point 11 |
 
 The surface cutting through itself is not detected by the conversion: it costs an intersection of every Face with every other. It is found by the first feature that meets it, as for any self-intersecting sweep or loft.
 
@@ -717,59 +720,71 @@ The feature has no references besides its match targets, consumes nothing and cr
 
 ### 8.2 The file
 
-The cage as in section 4.5, the symmetries, the matches and the option, under the version of the part file. Opening checks the invariants of the cage.
+The cage as in section 4.5, the symmetries (per component the number of its anchor face and its group: the planes or the axis as origin and three axes, written as they are held, so that what lies exactly on a plane still does after a file), the matches and the option, under the version of the part file. A cage without symmetry writes none. Opening checks the invariants of the cage.
 
 ### 8.3 The open cage in the session
 
 ```rust
-struct OpenSubd { feature: Name, history: Arc<History<Cage>>, previewed: Option<Applied>, input: State, shown: ShownSubd }
+struct OpenSubd { feature: Name, draft: bool, history: Arc<History<Cage>>, previewed: Option<Cage>, input: State, faces: SubdFaces, chord: f64, shown: ShownSubd }
 ```
 
 - `History<T>` is the history of the open sketch made generic (states, current, revision, a depth of at most `HISTORY_DEPTH` steps); the sketch and the cage use the same type. It lives in the lowest crate both reach (`pm-arena`).
-- `previewed` is the result of the last preview on top of the current state; an edit or the end of the preview drops it.
+- `draft` is true if the feature had no cage when it was opened: the mode was started for it (the UI inserts the feature with an empty cage and opens it). Cancelling the cage removes a draft as a step of the history of the part; finishing keeps it.
+- `previewed` is the cage the last preview made on top of the current state; an edit, an undo, a redo or the end of the preview drops it.
+- `chord` is the chord the density of the meshes is chosen for; a request that changes the cage may give a new quality.
 - `input` is the state before the feature: what is drawn around the cage and what Pull, Match and the creation tools take geometry from.
-- `shown` remembers what the UI has (which elements and which surface Faces at which version), so that every answer is a difference.
+- `shown` remembers what the UI has (the version of the cage, and the surface: its layout, its complex, the positions it was made for, its meshes and the id of every face), so that every answer is a difference.
 - While a cage is open, requests that change the part are refused, as while a sketch is open.
 
 ### 8.4 Requests
 
 | Request | Effect | Answer |
 |---|---|---|
-| `OpenSubd { feature, quality }` | opens the cage of the feature | the whole `SubdView` |
-| `EditSubd { ops }` | applies the operations in order to the current state and pushes the result; all or none | the changed parts, `created`, `selection` |
+| `OpenSubd { feature, quality }` | opens the cage of the feature | the whole `SubdView`, and the base view |
+| `EditSubd { ops, quality }` | applies the operations in order to the current state and pushes the result; all or none (an empty list pushes nothing) | the changed parts, `created`, `selection` |
 | `PreviewSubd { ops }` | applies them to the current state without pushing; replaces an earlier preview | the changed parts against what is shown |
 | `EndSubdPreview` | drops the preview | the changed parts back |
 | `SelectSubd { query }` | a selection query (section 6.5) on the shown state | elements |
-| `UndoSubd`, `RedoSubd` | moves in the history | the changed parts |
+| `UndoSubd { quality }`, `RedoSubd { quality }` | moves in the history | the changed parts |
 | `CheckSubd` | the list of Check | findings with elements, counts |
-| `ExportSubdMesh { what }` | the cage or the shown surface mesh as OBJ text | bytes |
-| `FinishSubd { quality }` | writes the cage into the feature and regenerates the part | the reply of a changed part |
-| `CancelSubd` | drops the open cage; a feature created for it and never finished is removed | the reply of a part |
+| `ExportSubdMesh { what }` | the expanded cage or the shown surface mesh as OBJ text | the text (`SubdMesh`) |
+| `FinishSubd { quality }` | writes the cage into the feature and regenerates the part | `SubdClosed` with the changed part |
+| `CancelSubd { quality }` | drops the open cage; a draft feature is removed | `SubdClosed`, with the part if the feature was removed |
+
+A request that fails answers with `RequestError::Subd` (an operation that fails, an element the cage does not have, a number that is no number) or `WrongState` (`SubdOpen`, `SubdClosed`, `SubdCanUndo`, `SubdCanRedo`, `SubdSurface`), and leaves the session as it was. The session refuses a request that changes the part, opens a sketch or opens another cage while a cage is open.
 
 A drag is a sequence of `PreviewSubd` with one Transform, each from the state before the drag, followed by one `EditSubd` with the last. The queue of the client already drops previews that wait behind a newer one.
 
-`SubdOp` is the wire form of `CageOp`: the same variants, elements as `SubdElement`, geometry of other features as `NameId`s that `pm-api` resolves into the `GeometrySource`, Curves and Surfaces of section 6.6. Import Mesh carries the text of the file.
+`SubdOp` is the wire form of `CageOp`: the same variants, elements as `SubdElement`, geometry of other features as `NameId`s that `pm-api` resolves into the `GeometrySource` (`SurfaceTargets`: the nearest point of the chosen Faces and the Faces of chosen Bodies, with the normal of the Face there, from `AnalysisWorld::nearest_on_faces`; none where it is not single), Curves and Surfaces of section 6.6. Import Mesh carries the text of the file. An element is resolved by its number in the cage of the fundamental domains; the image of every element it names goes to `Cage::apply_images` in the order `CageOp::elements` lists them, which the mapping finds by converting the operation twice, the first time with a placeholder handle per element met. A new variant of `CageOp` is one arm in each exhaustive match of the mapping.
 
 ### 8.5 The view
 
 ```rust
 pub struct SubdElement { kind: SubdKind /* Vertex, Edge, Face */, number: u32, image: u16 }
 pub struct SubdView {
-    reset: bool,
-    vertices: SubdVertices,   // buffers: number, image, position, flags (corner, frozen, kind, on a symmetry plane)
-    edges: SubdEdges,         // buffers: number, image, the two vertices by index, sharpness, flags (boundary)
-    faces: SubdFaces,         // buffers: number, image, corner offsets, corners by index
+    feature: NameId, reset: bool,
+    vertices: SubdVertices,   // buffers: number, image, position, flags (corner, frozen, on a symmetry plane, kind)
+    edges: SubdEdges,         // buffers: number, image, the two vertices by number and image, sharpness, flags (crease, boundary)
+    faces: SubdCageFaces,     // buffers: number, image, corner offsets, corners by number and image
     removed: Vec<SubdElement>,
     surface: Vec<SubdSurfaceMesh>, removed_surface: Vec<u32>,
-    density: u32, can_undo: bool, can_redo: bool, findings: SubdCounts,
+    density: u32, can_undo: bool, can_redo: bool, previewing: bool,
+    findings: SubdCounts, error: Option<SubdErrorView>,
 }
-pub struct SubdSurfaceMesh { id: u32, key: [u32; 2], kind: SubdFaceKind, positions: F32Buffer, normals: F32Buffer, triangles: U32Buffer, cage_faces: U32Buffer }
+pub struct SubdSurfaceMesh { id: u32, key: [u32; 2], kind: SubdFaceKind, positions: F32Buffer, normals: F32Buffer, triangles: U32Buffer, cage_faces: U32Buffer, cage_face_images: U32Buffer }
 ```
 
 - Cage elements travel as numbers in buffers, not as `NameId`s. The rule of the protocol is that no id of the kernel crosses the wire; the numbers are the persistent numbers of the names, and `image` the group element of a symmetry. A name node per element would cost about a hundred bytes and a JSON object each, for up to 10⁵ elements per answer; a `NameId` is made only for what is referred to outside the mode.
-- A topology change sends the cage with `reset`; a change of positions or tags sends only the changed elements.
+- An edge and a face name their vertices by number and image, not by place in a buffer: a difference lists some of the elements only. The elements of the cage are the elements of the expanded cage; an element is identified by the number of its source and its image.
+- The cage is sent as a difference against the version the UI holds, from the arenas of the persistent cage (`Cage::changes_since`): the elements added or changed, those that are gone, and those whose derived flags can have changed with them (the kind of a vertex follows from the tags and the faces around it, the boundary flag of an edge from the faces beside it). `reset` is sent for the first view, for a cage with symmetric components (its images are numbered anew with every expansion, so every element is sent) and for a cage the arenas cannot compare with the one the UI holds. The surface is a difference of its own and is never reset.
+- The faces of the surface have ids that persist: a face keeps its id for as long as the surface has a face of the same cell and kind, across changes of topology and tags, and is sent only if its mesh differs; the faces of a cage whose layout is kept are compared by the node of their mesh.
+- The flags of a vertex are the bits `CORNER`, `FROZEN`, `ON_SYMMETRY` and its kind (smooth, dart, crease, corner, automatic corner) from bit `KIND_SHIFT` up; those of an edge `CREASE` and `BOUNDARY`; its sharpness is a number (0 for a smooth edge and a crease).
+- `findings` are the counts of Check (irregular vertices and the highest valence among them, faces that are no quads, boundary loops, automatic corners, sectors at a corner that are frames, whether the conversion is refused), recomputed when the tags or the topology change.
+- `error` is a `SubdErrorView`: the code (`Surface.<variant>`) with the elements and numbers of the error.
 - `surface` holds the meshes of the Faces of the complex that changed, `cage_faces` per triangle the cage face it lies on (for picking in the smooth display), `key` and `kind` for Show Patches.
 - When the cage cannot be converted, the answer carries the cage, the error with its elements and no surface change: the last surface stays in view, dimmed by the UI.
+- A face of the surface of a cage with symmetric components lies over the expanded cage; the mesh names the cage face of every triangle by the number of its source and its image.
+- The density is chosen for the chord of the quality at the opening and after every change that is kept; a preview keeps the density it has, raised to the lowest density its layout allows.
 
 ## 9. The UI
 
@@ -858,6 +873,18 @@ The layout is the largest item. It is dropped when the mode ends; a regeneration
 
 Part tests under `kernel/parts/perf` and unit benchmarks pin the targets: opening the large cage, a drag frame of 100 vertices, an Insert Loop on it, its conversion to a Body. They are budgets in the sense of the README: counters fail everywhere, times with `--perf`.
 
+### 10.5 Measured with the session (stage 5)
+
+A plane of 100 × 100 faces (10⁴ faces, 10⁴ vertices), through the requests of the session (`a_cage_of_ten_thousand_faces_costs_in_time_and_bytes` prints them; no assertion on a time), debug build with optimizations, one thread:
+
+| Request | Faces: Merged (the plane is one Face) | Faces: Per cage face (10⁴ Faces) |
+|---|---|---|
+| `OpenSubd` | 180 to 270 ms, 11.6 MB | 320 to 440 ms, 17.1 MB |
+| `PreviewSubd`, 100 neighbouring vertices moved | 145 to 185 ms, 10.3 MB | 15 to 23 ms, 0.64 MB (400 Faces) |
+| `EditSubd` with an Insert Loop | 200 to 210 ms, 10.4 MB | 320 ms, 0.69 MB (400 Faces) |
+
+The unit of the surface sent is a Face, so with `Merged` a regular grid is one rectangle: a move of one vertex of it re-meshes and sends the whole rectangle (open point 14).
+
 ## 11. Tests
 
 Every public function has unit tests for its normal case and the special cases its description names; every special case is tested against its general case. Beyond that:
@@ -927,16 +954,17 @@ Each is a measurement or a decision the stages will meet. None may be closed by 
 
 1. **The shape of the caps at high valence.** Measured (2026-12-07) on fans sampled from a sphere, an elliptic paraboloid and a saddle: the caps keep the sign of the Gaussian curvature for valences 3 to 8 on all three; from valence 9 (paraboloid) or 12 (sphere, saddle) they lose it in places, as the frames do from valence 8 to 11: the natural patches of a fan of many faces are themselves not fair in the outer half of their cells, and a cap that joins them C1 inherits that. Along a crease or boundary between regular cells the curvature across it is zero by the rule of the phantom row, so the Gaussian curvature vanishes there on any cage; this is the standard behaviour of the boundary of a Catmull-Clark surface. At a dart and at an irregular sector of a crease vertex that does not hold: the second derivative of a frame across a sharp spoke is its value at V times the cube of the distance to the far end, and on convex shapes the frames, and the caps with them, have Gaussian curvature of the wrong sign within three quarters of a cell of the sharp spoke (on a saddle they keep the sign); for darts of three and four faces on a sphere the cap also loses it in cells away from the crease where its frames keep it. The tests pin both as measured. Valences above 8 are legal and stay so; Check lists the valence of every irregular vertex. Should fair caps for high valences, or fair ends of creases, be wanted, the frames are the place to change (a guide shape with a common second-order expansion at the centre, as in the bi-5 caps of Karčiauskas and Peters, which share the layout of 5.4), not the objective and not the cases.
 2. **Cap level.** Caps cover level-1 cells, so on a very coarse cage (a cube) the whole surface is caps and no cell is an exact piece of the limit surface. If the shape tests show the caps of coarse cages departing from the limit surface more than is acceptable, the minimum level of a cap rises to 2 for every cage, as one constant of the rule in 5.3, at four times the Faces around each irregular vertex.
-3. **Faces without Loops and ring Edges on periodic NURBS** (a torus or a tube of quads as one Face). The topology allows them; the interoperation tests show whether every feature handles them on a NURBS Surface as on a torus or cylinder. A feature that does not is fixed in that feature; the conversion does not cut bands open to avoid it.
+3. **Faces without Loops and ring Edges on periodic NURBS** (a torus or a tube of quads as one Face). The topology allows them; the interoperation tests show whether every feature handles them on a NURBS Surface as on a torus or cylinder. A feature that does not is fixed in that feature; the conversion does not cut bands open to avoid it. Measured so far: the check at the end of a feature, the continuity measurement and the STEP round trip accept the torus without Loops and the tube with ring Edges.
 4. **Edges that are sharp at one end and smooth at the other** (the spokes of corner frames, the crease spoke of a dart). To be measured: how Fillet, Hollow and the classification of convexity treat them.
 5. **Corner sectors of two faces and of four and more** are corner frames, G0 across their spokes. A G1 construction for them needs the unsymmetric form of the G1 identity (a second function scaling one side), with spokes of lower degree; it can replace the frames later without changing anything outside the cap cells.
 6. **Names of rectangles under topology edits:** how many references survive typical edit sequences is measured in the name tests; if too few do, "Per cage face" becomes the default rather than the naming gaining rules.
 7. **Match and Knit:** a matched boundary follows its target within what the count of its vertices allows. Whether Knit then joins the sheet to the target's Body depends on that distance against the largest local tolerance; the Match tool reports the distance, and the test of 11.1 fixes a count that knits.
 9. **The tessellation of the finished Body** runs through the general path of the kernel, per Face a constrained triangulation, although every SubD Face is a rectangle. If Finish on the large cage misses its budget because of it, a rectangle path in the tessellation (an optimization tested against the general path) is the answer.
 10. **G1 Match to more than the first row** and G2 matching are not planned.
-11. **Bands that close with a shift.** A group of regular cells that closes on itself after a shift along the closing direction is no periodic tensor-product surface. The conversion refuses such a cage with `TwistedBand` today. The rule to build: such a band is cut along the line of cell edges across it that passes the edge with the smallest key, which makes it a rectangle whose two cut sides meet each other with the shift (an Edge with both Lanes in one Face, which the topology allows).
+11. **A Face that meets itself along the cut of a shifted torus** (section 5.5) is refused by the STEP writer, which rejects every Face that runs through one of its Edges twice without its Surface closing there; that is the writer's documented limit, also for the twisted sweep of a ring, and is its to lift.
 13. **The partners of a radial seam are found by position.** The fold pairs a vertex on the second half-plane with the vertex on the first that lies at its turn, and two candidates at one place (a copy an operation just made at distance 0) are told apart by their order. A decision about topology should not rest on positions: the rule to build is that a seam vertex stores the number of its partner, set when the symmetry is established and carried by every operation that copies or splits a seam vertex.
 14. **Pull onto targets that do not share the symmetry.** Pull in limit mode is computed on the expanded cage, and every image is pulled to its own nearest point of the targets; that is the symmetric result only when the targets have the symmetry of the cage. The rule: under a symmetry the targets seen by an image are the images of the targets (the source of the geometry is carried by the group element of each image), so that an image is pulled to the image of its source's target.
+15. **The display unit is a Face.** A rectangle of many cells is one Face, so a move of one of its vertices re-meshes and sends the whole rectangle (10 MB for the plane of 10⁴ faces, section 10.5), while the same cage with the option "Per cage face" sends 400 small Faces for 100 moved vertices. A mesh per block of cells of a rectangle (the cells a vertex reaches, 16 per vertex at most) would send what moved; it is an optimization of the display, tested against the whole-Face mesh, and independent of the Body.
 12. **The cost of the regularity proof.** Building a `NurbsSurface` proves it regular, and that proof is about four fifths of the time of a conversion (90 of 114 ms on the large cage) and of every rebuilt Face in an update; moving 100 neighbouring vertices takes 4.5 ms, 100 scattered ones 70 ms. If drags of scattered selections need more, the display of a preview can be meshed from the nets without building Surfaces (the fold check then runs when the edit is committed), as an optimization tested against the general path.
 
 ## 14. Sources

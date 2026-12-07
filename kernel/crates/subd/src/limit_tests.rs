@@ -41,6 +41,8 @@ enum Id {
 /// in order around it.
 struct LocalMesh {
     cells: usize,
+    /// Whether the centre is a corner: its vertex point is the centre itself.
+    corner: bool,
     positions: BTreeMap<Id, Vec3>,
     faces: Vec<[Id; 4]>,
 }
@@ -61,6 +63,7 @@ impl LocalMesh {
         }
         let mut mesh = LocalMesh {
             cells: k,
+            corner: points.fan().kind().is_corner(),
             positions,
             faces: Vec::new(),
         };
@@ -115,8 +118,11 @@ impl LocalMesh {
     }
 
     /// The point of the next level at the vertex `v`: ((n − 2) v + Σ neighbours / n + Σ face points / n) / n, for a
-    /// vertex all of whose faces are in the local mesh.
+    /// vertex all of whose faces are in the local mesh; the rule Corner at a corner: the vertex itself.
     fn vertex_point(&self, v: Id) -> Vec3 {
+        if self.corner && v == Id::Centre {
+            return self.positions[&v];
+        }
         let faces: Vec<&[Id; 4]> = self.faces.iter().filter(|face| face.contains(&v)).collect();
         let mut neighbours: Vec<Id> = Vec::new();
         for face in &faces {
@@ -155,9 +161,12 @@ impl LocalMesh {
 }
 
 #[test]
-fn the_frames_of_a_smooth_fan_agree_with_the_limit_surface_along_their_outer_sides() {
-    for k in [3, 4, 5, 6, 7, 8, 12] {
-        let fan = FanShape::new(VertexKind::Smooth, k);
+fn the_frames_of_a_smooth_fan_and_of_a_corner_ring_agree_with_the_limit_surface_along_their_outer_sides() {
+    let valences = [3, 4, 5, 6, 7, 8, 12];
+    let smooth = valences.map(|k| FanShape::new(VertexKind::Smooth, k));
+    let rings = valences.map(|k| FanShape::corner_ring(k).expect("a corner ring"));
+    for fan in smooth.into_iter().chain(rings) {
+        let k = fan.cells();
         for seed in 0..3 {
             let points = random_points(fan, 40 + seed);
             let (frames, mesh) = (Frames::new(&points), LocalMesh::new(&points));

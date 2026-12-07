@@ -31,6 +31,7 @@ use pm_operations::{
     ProfileError, SkinError, SweepEnd, SweepError, ThickenError,
 };
 use pm_protocol::error::RequestError;
+use pm_protocol::subd::SubdErrorView;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, SketchError, ValueRange};
 use pm_topology::ImageError;
@@ -150,9 +151,6 @@ impl Coded for SubdFailure {
             }
             SubdFailure::FanUnsupported { vertex } => {
                 data.segment("FanUnsupported").objects([vertex]);
-            }
-            SubdFailure::TwistedBand { faces } => {
-                data.segment("TwistedBand").objects(faces);
             }
         }
     }
@@ -1193,6 +1191,10 @@ pub enum Refusal {
     /// (`Font.Missing`, `Font.Unsupported`, `Font.Malformed`, `Font.TooLarge` with the largest size in bytes,
     /// `Font.TooComplex`, `Font.Taken`, `Font.RightToLeft` with the code point of the character).
     Font(FontError),
+    /// A request on the open cage names something the cage does not have or an operation on it fails. Its code is
+    /// `Cage.<variant>`, `Obj.<variant>` or `Request.<variant>` ([`crate::subd_errors`]), with the elements it names;
+    /// the elements of the cage are no names, so the error is already in its wire form.
+    Subd(SubdErrorView),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -1267,6 +1269,7 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Font(error) => RequestError::Refused {
             error: error_view(error, names),
         },
+        Refusal::Subd(error) => RequestError::Subd { error: error.clone() },
     }
 }
 

@@ -199,7 +199,7 @@ fn a_surface_that_folds_over_names_the_faces_of_its_cells() {
 }
 
 #[test]
-fn a_band_that_closes_with_a_shift_is_refused() {
+fn a_band_that_closes_with_a_shift_is_cut_into_a_tube_and_converts() {
     // A torus built of a grid of 4 × 3 faces whose last column is glued to the first with the rows shifted by one.
     let (nx, ny) = (4usize, 3usize);
     let mut builder = CageBuilder::new(&Cage::new());
@@ -231,8 +231,14 @@ fn a_band_that_closes_with_a_shift_is_refused() {
         // The gluing needs the vertices to be distinct: with 3 rows it is.
         panic!("the twisted torus is a valid cage");
     }
-    let error = twisted.layout(SubdFaces::Merged).expect_err("a refusal");
-    assert!(matches!(error, SubdError::TwistedBand { .. }), "{error:?}");
+    let complex = twisted
+        .layout(SubdFaces::Merged)
+        .expect("a layout")
+        .surface(&twisted.positions())
+        .expect("a surface");
+    // One face periodic in one direction, whose two ring sides are one edge.
+    assert_eq!((complex.faces().len(), complex.edges().len()), (1, 1));
+    assert_eq!(complex.euler_characteristic(), 0);
 }
 
 #[test]
@@ -280,7 +286,7 @@ fn the_layout_of_every_kind_of_cage_builds_for_random_tags() {
                         Err(SubdError::Fold { .. }) => {}
                         Err(other) => panic!("{name} {seed}: {other:?}"),
                     },
-                    Err(SubdError::FanUnsupported { .. } | SubdError::TwistedBand { .. }) => {}
+                    Err(SubdError::FanUnsupported { .. }) => {}
                     Err(other) => panic!("{name} {seed}: {other:?}"),
                 }
             }

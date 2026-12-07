@@ -30,6 +30,9 @@ fn fans(most: usize) -> Vec<FanShape> {
     for k in 1..=most {
         all.push(FanShape::new(VertexKind::Corner, k));
     }
+    for k in 3..=most {
+        all.push(FanShape::corner_ring(k).expect("a corner ring"));
+    }
     all
 }
 
@@ -66,8 +69,12 @@ fn a_crease_vertex_is_the_middle_of_a_cubic_spline_through_its_two_sharp_neighbo
 
 #[test]
 fn a_corner_is_its_own_limit_point() {
-    for k in 1..=12 {
-        let weights = LimitWeights::of(FanShape::new(VertexKind::Corner, k));
+    // The sectors between sharp edges, and the rings of faces around a corner tag.
+    let shapes = (1..=12)
+        .map(|k| FanShape::new(VertexKind::Corner, k))
+        .chain((3..=12).map(|k| FanShape::corner_ring(k).expect("a corner ring")));
+    for fan in shapes {
+        let (weights, k) = (LimitWeights::of(fan), fan.cells());
         assert!((weights.vertex() - 1.0).abs() < WEIGHT_ROUNDING, "k {k}");
         assert!(
             weights

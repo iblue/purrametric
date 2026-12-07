@@ -255,7 +255,7 @@ impl Layout {
     ///
     /// # Errors
     /// [`SubdError::Empty`] for a cage without a face, [`SubdError::FanUnsupported`] for a vertex whose fan has no
-    /// cap, [`SubdError::TwistedBand`] for a group of cells that closes on itself with a shift.
+    /// cap.
     ///
     /// # Preconditions
     /// The cage meets its invariants ([`Cage::check`]).
@@ -288,7 +288,7 @@ impl Layout {
             build.fan(fan);
         }
         for level in 1..=top {
-            build.rectangles(level, option)?;
+            build.rectangles(level, option);
         }
         let limits = build.limits(cage);
         let Build {
@@ -674,23 +674,20 @@ impl<'a> Build<'a> {
     }
 
     /// Makes the patches of the rectangles of a level.
-    fn rectangles(&mut self, level_number: usize, option: SubdFaces) -> Result<(), SubdError> {
+    fn rectangles(&mut self, level_number: usize, option: SubdFaces) {
         let (data, levels, stack) = (self.data, self.levels, self.stack);
         let level = &stack[level_number - 1];
         let regular: Vec<bool> = (0..level.mesh.face_count())
             .map(|f| levels[level.root[f] as usize] as usize == level_number && !self.cap_cell[level_number - 1][f])
             .collect();
         if !regular.iter().any(|&r| r) {
-            return Ok(());
+            return;
         }
         let cut = cuts(level, &regular, option == SubdFaces::PerCageFace);
-        let found = rectangles(level, &regular, &cut, &|root| {
-            data.face_ids[data.cell_face[root as usize] as usize]
-        })?;
+        let found = rectangles(level, &regular, &cut, &|root| data.key(root as usize));
         for rectangle in &found {
             self.rectangle(level_number, rectangle);
         }
-        Ok(())
     }
 
     /// Makes the patch of a rectangle: its control net as store points, its chains and the places of its cells.
@@ -918,8 +915,7 @@ impl Cage {
     /// - `option`: whether the faces may reach across the edges of the cage.
     ///
     /// # Errors
-    /// [`SubdError::Empty`] for a cage without a face, [`SubdError::FanUnsupported`] for a vertex whose fan has no cap,
-    /// [`SubdError::TwistedBand`] for a group of cells that closes on itself with a shift.
+    /// [`SubdError::Empty`] for a cage without a face, [`SubdError::FanUnsupported`] for a vertex whose fan has no cap.
     ///
     /// # Preconditions
     /// The cage meets its invariants ([`Cage::check`]).

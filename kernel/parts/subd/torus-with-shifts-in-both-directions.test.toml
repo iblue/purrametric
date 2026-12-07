@@ -1,0 +1,18 @@
+description = "A torus of 63 faces whose two closing loops both run as helices: no line of its grid closes after 8 faces."
+
+# Checked by hand: the loops (8, 1) and (1, 8) of the grid close it, 8 * 8 - 1 * 1 = 63 faces, 252 cells of level 1. The
+# straight lines of the grid close only after 63 faces in either direction (the lattice of the loops has the shortest
+# period 63 along each direction alone, and 63 * 63 is not 63), so no band closes without a shift. The group is cut along
+# the straight line through its smallest edge, 126 cells long, into one Face periodic in one direction, a tube of 126 x 2
+# cells, whose two ring sides are the one ring Edge: 1 Face, 1 Edge, no Vertex, Euler 0 - 0 + 0 = 0, genus 1.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 1
+edges = 1
+vertices = 0
+genus = 1
+volume = 922.6973849861567
+area = 724.7581088848929
+centroid = [-0.0000000000000009497611030973019, 0.0000000000000003667037081952126, -0.00000000000000005964686547400611]

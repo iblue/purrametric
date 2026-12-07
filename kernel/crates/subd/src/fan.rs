@@ -4,9 +4,10 @@
 //! A fan is a run of k cells around V, the faces of a sector of V ([`crate::Sector`]) with the first level of
 //! refinement taken as cells. Cell i lies between spoke i and spoke i + 1; its parameters (u, v) run along spoke i (the
 //! u axis, at v = 0) and along spoke i + 1 (the v axis, at u = 0), V at (0, 0). A **closed** fan is the whole cycle of
-//! cells around V (a smooth vertex, or a dart whose one crease ends at V): k cells and k spokes, spoke k being spoke 0.
-//! An **open** fan is the sector between two sharp edges (a crease vertex, a corner): k cells and k + 1 spokes, the
-//! first and the last of them sharp.
+//! cells around V (a smooth vertex, a dart whose one crease ends at V, or a corner tag on a vertex without a sharp
+//! edge): k cells and k spokes, spoke k being spoke 0. An **open** fan is the sector between two sharp edges (a crease
+//! vertex, a corner): k cells and k + 1 spokes, the first and the last of them sharp; where the one sharp edge of a
+//! vertex starts and ends the whole turn, they are the same edge.
 //!
 //! ```text
 //!        spoke 2          cell i, seen from outside
@@ -42,34 +43,43 @@ const REGULAR_CORNER_CELLS: usize = 1;
 /// The fewest cells around a smooth vertex or a dart: a vertex of valence 2 is removed by the cage.
 const CLOSED_CELLS_MIN: usize = 3;
 
-/// The shape of a fan: the kind of its vertex and its number of cells k. Of the kinds of a vertex a fan has four, the
-/// two corners ([`VertexKind::Corner`] and [`VertexKind::AutomaticCorner`]) being one:
+/// The shape of a fan: the kind of its vertex, its number of cells k and whether the cells close around V. Of the kinds
+/// of a vertex a fan has four, the two corners ([`VertexKind::Corner`] and [`VertexKind::AutomaticCorner`]) being one:
 ///
-/// | Kind | Fan | Spokes | Angle between spokes |
+/// | Kind | Fan | Sharp spokes | Angle between spokes |
 /// |---|---|---|---|
-/// | `Smooth` | closed, a smooth vertex of valence k | none sharp | 2π / k |
-/// | `Dart` | closed, a crease ends at V | spoke 0 sharp and free | 2π / k |
-/// | `Crease` | open, a sector at a crease vertex | spokes 0 and k sharp and fixed | π / k |
-/// | `Corner` | open, a sector at a corner | spokes 0 and k sharp and fixed | π / 2 for k = 3, else none |
+/// | `Smooth` | closed, a smooth vertex of valence k | none | 2π / k |
+/// | `Dart` | closed, a crease ends at V | spoke 0, free | 2π / k |
+/// | `Crease` | open, a sector at a crease vertex | spokes 0 and k, fixed | π / k |
+/// | `Corner` | open, a sector at a corner | spokes 0 and k, fixed | π / 2 for k = 3, else none |
+/// | `Corner` | closed, a corner tag on a vertex without a sharp edge | none | none |
+///
+/// The sharp spokes of the table are the sharp edges of the cage: the rows of points beyond a spoke come from the
+/// neighbouring cell across it where the edge is smooth, and are the phantom row where it is sharp. A fan has a cap
+/// where it has an angle; the surface of a corner without one is its frames, whose edges along the spokes the complex
+/// marks sharp whatever the spokes are in the cage.
 ///
 /// A sharp spoke is **fixed** when the surface along it is the crease curve of the frames, which no cap changes; the
 /// sharp spoke of a dart is free: it is a curve of the cap, shared by the last and the first cell, beyond which the
 /// surface goes on smoothly.
 ///
 /// Invariants: the kind is never [`VertexKind::AutomaticCorner`], which is stored as `Corner`; k lies in the range of
-/// the kind (see [`FanShape::new`]). Established by [`FanShape::new`]. A shape is a key: it determines the cap table,
-/// the numbering of spokes and the frames, and nothing else of the cage near V.
+/// the kind (see [`FanShape::new`]); the fan is closed for `Smooth` and `Dart`, open for `Crease` and either for
+/// `Corner`. Established by [`FanShape::new`] and [`FanShape::corner_ring`]. A shape is a key: it determines the cap
+/// table, the numbering of spokes and the frames, and nothing else of the cage near V.
 ///
 /// # Cost
-/// 16 bytes, `Copy`.
+/// 24 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FanShape {
     kind: VertexKind,
     cells: usize,
+    closed: bool,
 }
 
 impl FanShape {
-    /// The shape of the fan of a vertex of the kind `kind` with `cells` cells.
+    /// The shape of the fan of a vertex of the kind `kind` with `cells` cells: closed for a smooth vertex and a dart,
+    /// open for a crease and a corner (a corner whose cells close around it is [`FanShape::corner_ring`]).
     ///
     /// # Parameters
     /// - `kind`: the kind of the vertex; an automatic corner is a corner to its fan.
@@ -95,14 +105,15 @@ impl FanShape {
             Some(fan) => fan,
             None => {
                 let kind = if kind.is_corner() { VertexKind::Corner } else { kind };
-                let (least, most) = FanShape::cells_range(kind);
+                let (least, most) = FanShape::cells_range(kind, FanShape::closes(kind));
                 panic!("a fan of kind {kind:?} has {least} to {most} cells, got {cells}")
             }
         }
     }
 
-    /// The shape of the fan of a vertex of the kind `kind` with `cells` cells, or nothing where no fan of the kind
-    /// has that many cells: the cage a vertex of such a fan belongs to cannot be converted.
+    /// The shape of the fan of a vertex of the kind `kind` with `cells` cells, closed for a smooth vertex and a dart and
+    /// open for a crease and a corner, or nothing where no fan of the kind has that many cells: the cage a vertex of
+    /// such a fan belongs to cannot be converted.
     ///
     /// # Parameters
     /// - `kind`: the kind of the vertex; an automatic corner is a corner to its fan.
@@ -118,15 +129,52 @@ impl FanShape {
     /// ```
     pub fn try_new(kind: VertexKind, cells: usize) -> Option<FanShape> {
         let kind = if kind.is_corner() { VertexKind::Corner } else { kind };
-        let (least, most) = FanShape::cells_range(kind);
-        (least..=most).contains(&cells).then_some(FanShape { kind, cells })
+        let closed = FanShape::closes(kind);
+        let (least, most) = FanShape::cells_range(kind, closed);
+        (least..=most)
+            .contains(&cells)
+            .then_some(FanShape { kind, cells, closed })
     }
 
-    /// The fewest and the most cells a fan of the kind has.
-    fn cells_range(kind: VertexKind) -> (usize, usize) {
+    /// The shape of the fan of a corner whose cells close around it: a corner tag on a vertex without a sharp edge,
+    /// whose faces form a whole cycle.
+    ///
+    /// # Parameters
+    /// - `cells`: k, the number of cells, the valence of the vertex.
+    ///
+    /// # Returns
+    /// The closed corner fan, or nothing where k is below 3 or above [`VALENCE_MAX`]: the cage a vertex of such a fan
+    /// belongs to cannot be converted.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::{FanShape, VertexKind};
+    ///
+    /// // A corner tag on a vertex of a cube: three cells and three spokes, no sharp spoke, no cap.
+    /// let fan = FanShape::corner_ring(3).expect("a closed fan of three cells");
+    /// assert_eq!((fan.kind(), fan.spokes(), fan.is_closed(), fan.has_cap()), (VertexKind::Corner, 3, true, false));
+    /// assert!(FanShape::corner_ring(2).is_none());
+    /// ```
+    pub fn corner_ring(cells: usize) -> Option<FanShape> {
+        let (least, most) = FanShape::cells_range(VertexKind::Corner, true);
+        (least..=most).contains(&cells).then_some(FanShape {
+            kind: VertexKind::Corner,
+            cells,
+            closed: true,
+        })
+    }
+
+    /// True if the fan of a vertex of the kind closes around it unless it is a corner ring: a smooth vertex and a dart.
+    fn closes(kind: VertexKind) -> bool {
+        matches!(kind, VertexKind::Smooth | VertexKind::Dart)
+    }
+
+    /// The fewest and the most cells a fan of the kind has, closed or open.
+    fn cells_range(kind: VertexKind, closed: bool) -> (usize, usize) {
         match kind {
             VertexKind::Smooth | VertexKind::Dart => (CLOSED_CELLS_MIN, VALENCE_MAX),
             VertexKind::Crease => (REGULAR_CREASE_CELLS, VALENCE_MAX - 1),
+            VertexKind::Corner | VertexKind::AutomaticCorner if closed => (CLOSED_CELLS_MIN, VALENCE_MAX),
             VertexKind::Corner | VertexKind::AutomaticCorner => (REGULAR_CORNER_CELLS, VALENCE_MAX - 1),
         }
     }
@@ -141,9 +189,10 @@ impl FanShape {
         self.cells
     }
 
-    /// True if the fan is the whole cycle around V (`Smooth`, `Dart`), false for the sector between two sharp edges.
+    /// True if the fan is the whole cycle around V (`Smooth`, `Dart`, a corner ring), false for the sector between two
+    /// sharp edges.
     pub fn is_closed(self) -> bool {
-        matches!(self.kind, VertexKind::Smooth | VertexKind::Dart)
+        self.closed
     }
 
     /// The number of different spokes: k for a closed fan (spoke k is spoke 0), k + 1 for an open one.
@@ -254,8 +303,8 @@ impl FanShape {
         (cell + self.cells - 1) % self.cells
     }
 
-    /// True if the surface has a crease along `spoke`: the sharp spoke of a dart (spoke 0), the first and the last
-    /// spoke of an open fan.
+    /// True if the edge of the cage along `spoke` is sharp: the sharp spoke of a dart (spoke 0), the first and the last
+    /// spoke of an open fan; no spoke of a closed fan of a smooth vertex or a corner.
     ///
     /// # Parameters
     /// - `spoke`: the number of the spoke.
@@ -280,7 +329,9 @@ impl FanShape {
         match self.kind {
             VertexKind::Smooth => false,
             VertexKind::Dart => spoke == 0,
-            VertexKind::Crease | VertexKind::Corner | VertexKind::AutomaticCorner => spoke == 0 || spoke == self.cells,
+            VertexKind::Crease | VertexKind::Corner | VertexKind::AutomaticCorner => {
+                !self.closed && (spoke == 0 || spoke == self.cells)
+            }
         }
     }
 
@@ -307,7 +358,8 @@ impl FanShape {
 
     /// φ, the angle of the regular fan to which the spokes are an affine image, so that the neighbouring spokes of a
     /// spoke add up to 2 cos φ times it: 2π / k for a closed fan, π / k for a crease sector, π / 2 for the corner
-    /// sector of three faces; none for any other corner sector, whose surface has no tangent plane at V.
+    /// sector of three faces; none for any other corner sector and for a corner ring, whose surface has no tangent
+    /// plane at V.
     ///
     /// # Returns
     /// The angle in rad, or `None` where the fan has no cap.
@@ -327,7 +379,9 @@ impl FanShape {
         match self.kind {
             VertexKind::Smooth | VertexKind::Dart => Some(2.0 * PI / self.cells as f64),
             VertexKind::Crease => Some(PI / self.cells as f64),
-            VertexKind::Corner | VertexKind::AutomaticCorner => (self.cells == CORNER_CAP_CELLS).then_some(FRAC_PI_2),
+            VertexKind::Corner | VertexKind::AutomaticCorner => {
+                (!self.closed && self.cells == CORNER_CAP_CELLS).then_some(FRAC_PI_2)
+            }
         }
     }
 
@@ -376,7 +430,7 @@ impl FanShape {
         match self.kind {
             VertexKind::Smooth => self.cells == REGULAR_SMOOTH_CELLS,
             VertexKind::Crease => self.cells == REGULAR_CREASE_CELLS,
-            VertexKind::Corner | VertexKind::AutomaticCorner => self.cells == REGULAR_CORNER_CELLS,
+            VertexKind::Corner | VertexKind::AutomaticCorner => !self.closed && self.cells == REGULAR_CORNER_CELLS,
             VertexKind::Dart => false,
         }
     }
@@ -399,6 +453,9 @@ mod tests {
         ] {
             fans.extend(cells.map(|k| FanShape::new(kind, k)));
         }
+        fans.extend(
+            (3..=VALENCE_MAX).map(|k| FanShape::corner_ring(k).expect("a corner ring of 3 to the largest valence")),
+        );
         fans
     }
 
@@ -449,6 +506,8 @@ mod tests {
             let expected: Vec<usize> = match fan.kind() {
                 VertexKind::Smooth => vec![],
                 VertexKind::Dart => vec![0],
+                // A corner ring has no sharp edge of the cage around it.
+                VertexKind::Corner if fan.is_closed() => vec![],
                 VertexKind::Crease | VertexKind::Corner | VertexKind::AutomaticCorner => vec![0, fan.cells()],
             };
             assert_eq!(sharp, expected, "{fan:?}");
@@ -484,6 +543,27 @@ mod tests {
                 None => assert!(!fan.has_cap(), "corner {k}"),
             }
         }
+    }
+
+    #[test]
+    fn a_corner_ring_is_closed_without_sharp_spokes_without_an_angle_and_without_a_cap() {
+        for k in 3..=VALENCE_MAX {
+            let ring = FanShape::corner_ring(k).expect("a corner ring");
+            let open = FanShape::new(VertexKind::Corner, k.min(VALENCE_MAX - 1));
+            assert!(ring.is_closed() && !open.is_closed(), "{k}");
+            assert_eq!((ring.cells(), ring.spokes()), (k, k));
+            assert!(
+                (0..k).all(|spoke| !ring.is_sharp(spoke) && !ring.is_fixed(spoke)),
+                "{k}"
+            );
+            assert!(ring.angle().is_none() && ring.cosine().is_none() && !ring.has_cap() && !ring.is_regular());
+            // The ring that wraps is another shape than the sector that starts and ends at sharp edges, even at three
+            // cells, where the sector has a cap.
+            assert_ne!(ring, FanShape::new(VertexKind::Corner, 3));
+        }
+        assert!(FanShape::corner_ring(2).is_none() && FanShape::corner_ring(VALENCE_MAX + 1).is_none());
+        // The sector of three faces of the inner corner of an L keeps its cap.
+        assert!(FanShape::new(VertexKind::Corner, CORNER_CAP_CELLS).has_cap());
     }
 
     #[test]

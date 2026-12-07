@@ -1,0 +1,15 @@
+description = "A strip of 10 x 10 faces about an axis whose seam joins a row to the row two above it: the rings of the grid run as a helix."
+
+# Checked by hand: the seam joins the vertex (10, j) to the vertex (0, j + 2), so the strip is an annulus whose two
+# boundary curves step up around it. No closure is met twice at another place: the vertices where the seam ends have
+# three faces and their caps cut the strip, so no group closes with a shift and the conversion makes no cut of its own.
+# The surface has 45 Faces, 51 Vertices and 96 Edges, which for an annulus satisfy Euler 51 - 96 + 45 = 0.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 45
+edges = 96
+vertices = 51
+genus = 0
+area = 354.0631502086735

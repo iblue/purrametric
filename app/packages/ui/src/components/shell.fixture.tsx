@@ -395,6 +395,18 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'stepFile', content: `ISO-10303-21; ${body.product}` } };
     case 'addFont':
       return { kind: 'ok', body: { type: 'fontAdded' } };
+    case 'openSubd':
+    case 'editSubd':
+    case 'previewSubd':
+    case 'endSubdPreview':
+    case 'selectSubd':
+    case 'undoSubd':
+    case 'redoSubd':
+    case 'checkSubd':
+    case 'exportSubdMesh':
+    case 'finishSubd':
+    case 'cancelSubd':
+      return { kind: 'failed', error: { type: 'unsupported', code: 'Subd' } };
     case 'resync':
       return { kind: 'ok', body: { type: 'resynced', names: body.names } };
     case 'captureBug':

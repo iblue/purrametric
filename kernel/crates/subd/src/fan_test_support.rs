@@ -152,9 +152,10 @@ pub(crate) fn limit_point(
 }
 
 /// The step of the angle between neighbouring spokes of the regular layout of a fan: its angle if it has one, else a
-/// half turn over the cells.
+/// full turn over the cells of a closed fan and a half turn over those of an open one.
 pub(crate) fn layout_step(fan: FanShape) -> f64 {
-    fan.angle().unwrap_or(PI / fan.cells() as f64)
+    let turn = if fan.is_closed() { 2.0 * PI } else { PI };
+    fan.angle().unwrap_or(turn / fan.cells() as f64)
 }
 
 /// The points of a random fan: the regular layout of the fan in a plane (the ends of the spokes at distance 1 and 2
