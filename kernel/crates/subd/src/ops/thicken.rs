@@ -1,4 +1,4 @@
-//! Thicken: a copy of a component offset along the normal of the surface, reversed, joined to the original by walls.
+//! Thicken: a copy of a component offset along the normal of the surface, joined to the original by walls.
 
 use std::collections::BTreeMap;
 
@@ -26,21 +26,25 @@ use crate::source::GeometrySource;
 /// For every component that one of the given faces belongs to, every vertex is copied to its position plus `distance`
 /// along the normal of the surface there ([`Layout::limit_normal`]; where the surface has several normals at the vertex
 /// (a corner whose sector is made of frames, a vertex of several sectors) the mean of the normals of its sectors, each the
-/// mean of the normals of its cells); the copy is a component of its own with the faces reversed, so that it faces
-/// against the original; for a positive distance the pair is oriented inward, the faces point into the material between
-/// them, and the surface of a closed result then has the sign of a volume that is negative (the conversion of a closed
-/// component with a negative volume reverses it); a negative distance moves the copy against the normal and gives faces
-/// that point outward.
+/// mean of the normals of its cells). The copy is a component of its own.
 ///
-/// With `both_sides` the original moves by half the distance against the normal and the copy by half of it along the normal,
-/// so that the middle surface stays. With `with_sides` a quad joins every boundary edge of the original to its copy, which
-/// closes a sheet into one closed component; the edges of the rims, on the original and on the copy, become creases so that
-/// the wall has sharp edges to both sheets, and the edges between the vertices and their copies are smooth. Without sides
-/// the copy is a component of its own, open like the original, and nothing changes at the rim.
+/// **Orientation.** With `with_sides` the two sheets bound a thickness, and the one farther along the normals (the copy
+/// for a positive distance, the original for a negative one) keeps the orientation of the original surface, so that its
+/// faces point away from the thickness; the other sheet is reversed (a positive distance reverses the faces of the original,
+/// which keep their handles and numbers). A closed result then faces outward for either sign of the distance: a sheet
+/// closed by sides has a positive signed volume, a closed component copied outward is a shell with the outer sheet facing
+/// outward and the inner one inward. Without sides the copy is an offset copy that faces as its original, and the original
+/// is untouched.
+///
+/// With `both_sides` the original moves by half the distance against the normal and the copy by half of it along the
+/// normal, so that the middle surface stays; the sheet at the half distance along the normal is the outer one. With
+/// `with_sides` a quad joins every boundary edge of the original to its copy, which closes a sheet into one closed
+/// component; the edges of the rims, on the original and on the copy, become creases so that the wall has sharp edges to
+/// both sheets, and the edges between the vertices and their copies are smooth. Without sides nothing changes at the rim.
 ///
 /// The copy keeps the tags of its original: every edge of the copy has the sharpness of its original (a rim that gets a wall
 /// is a crease as said), every vertex the corner tag of its original; the copies are not frozen. A closed component has no
-/// boundary and is copied as it is: the result is two closed components.
+/// boundary and gets no wall: the result is two closed components.
 ///
 /// # Examples
 /// ```
@@ -170,6 +174,17 @@ pub(crate) fn run(
     }
     let image = |vertex: VertexIndex| copies[&vertex];
 
+    // With sides the sheet farther along the normals keeps the orientation of the original surface, the other is reversed.
+    let outer_is_copy = classify(distance, LINEAR_RESOLUTION) == Comparison::Greater;
+    let reverse_original = parameters.with_sides && outer_is_copy;
+    let reverse_copy = parameters.with_sides && !outer_is_copy;
+    if reverse_original {
+        for &face in &faces {
+            let mut corners = cage.face(face).corners().to_vec();
+            corners.reverse();
+            builder.replace_face(face, &corners);
+        }
+    }
     let mut selection = Elements::default();
     for &face in &faces {
         let mut corners: Vec<CageVertexId> = cage
@@ -178,7 +193,9 @@ pub(crate) fn run(
             .iter()
             .map(|&corner| image(topology.vertex_index(corner).expect("the cage holds the vertex")))
             .collect();
-        corners.reverse();
+        if reverse_copy {
+            corners.reverse();
+        }
         selection.faces.push(builder.add_face(&corners));
     }
     let sides = faces
@@ -194,7 +211,11 @@ pub(crate) fn run(
             topology,
             &boundary,
             &|vertex| image(vertex),
-            WallRuns::AgainstHalfEdge,
+            if reverse_original {
+                WallRuns::WithHalfEdge
+            } else {
+                WallRuns::AgainstHalfEdge
+            },
         );
         for &h in &boundary {
             let (a, b) = (topology.origin(h), topology.target(h));

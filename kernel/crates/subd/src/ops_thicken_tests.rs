@@ -1,4 +1,4 @@
-//! The tool Thicken: a copy of components along the normal of the surface, reversed, joined to the original.
+//! The tool Thicken: a copy of components along the normal of the surface, joined to the original.
 
 use pm_geometry::SurfaceEval;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
@@ -35,12 +35,20 @@ fn run(cage: &Cage, op: CageOp) -> crate::Applied {
     applied
 }
 
+/// The z component of the unit normal of a face.
+fn face_normal_z(cage: &Cage, face: CageFaceId) -> f64 {
+    let topology = cage.topology();
+    cage.face_normal(topology.face_index(face).expect("a face of the cage"))
+        .expect("a face with an area")
+        .z
+}
+
 fn characteristic(cage: &Cage) -> i64 {
     cage.vertex_count() as i64 - cage.edge_count() as i64 + cage.face_count() as i64
 }
 
 #[test]
-fn a_flat_sheet_thickened_with_sides_is_one_closed_slab_whose_copy_is_reversed() {
+fn a_flat_sheet_thickened_with_sides_is_one_closed_slab_that_faces_outward() {
     let cage = sheet(4.0, 4.0, [4, 4]);
     let applied = run(&cage, thicken(vec![first_face(&cage)], 2.0, false, true));
     let result = &applied.cage;
@@ -51,7 +59,8 @@ fn a_flat_sheet_thickened_with_sides_is_one_closed_slab_whose_copy_is_reversed()
     let topology = result.topology();
     assert_eq!(topology.component_count(), 1);
     assert!(topology.is_component_closed(0), "the sheet with its sides is closed");
-    // The original stays, the copy lies 2 above, its faces reversed: the slab is oriented inward.
+    // The original stays, the copy lies 2 above and faces as the surface did; the original is the inner sheet and faces
+    // the other way: the slab faces outward.
     for (id, vertex) in cage.vertices() {
         assert_eq!(result.vertex(id).position(), vertex.position());
     }
@@ -63,10 +72,22 @@ fn a_flat_sheet_thickened_with_sides_is_one_closed_slab_whose_copy_is_reversed()
     assert_eq!(copy.len(), 25);
     assert!(copy.iter().all(|p| (p.z - 2.0).abs() < 1e-12));
     assert!(
-        (result.signed_volume() + 32.0).abs() < 1e-9,
+        (result.signed_volume() - 32.0).abs() < 1e-9,
         "the volume is {}",
         result.signed_volume()
     );
+    for (id, _) in cage.faces() {
+        assert!(
+            face_normal_z(result, id) < -0.5,
+            "the original sheet faces against the thickness"
+        );
+    }
+    for &id in &applied.selection.faces {
+        assert!(
+            face_normal_z(result, id) > 0.5,
+            "the copy keeps the orientation of the surface"
+        );
+    }
     assert_eq!(
         applied.selection.faces.len(),
         16,
@@ -83,6 +104,13 @@ fn a_negative_distance_goes_against_the_normal_and_gives_faces_that_point_outwar
     let cage = sheet(4.0, 4.0, [4, 4]);
     let applied = run(&cage, thicken(vec![first_face(&cage)], -2.0, false, true));
     assert!((applied.cage.signed_volume() - 32.0).abs() < 1e-9);
+    // The original is the outer sheet and keeps its orientation; the copy below it is reversed.
+    for (id, _) in cage.faces() {
+        assert!(face_normal_z(&applied.cage, id) > 0.5);
+    }
+    for &id in &applied.selection.faces {
+        assert!(face_normal_z(&applied.cage, id) < -0.5);
+    }
     let lowest = applied
         .cage
         .positions()
@@ -99,7 +127,7 @@ fn on_both_sides_each_sheet_is_half_the_distance_from_the_middle_surface() {
     let zs: Vec<f64> = applied.cage.positions().iter().map(|p| p.z).collect();
     assert_eq!(zs.iter().filter(|&&z| (z + 1.0).abs() < 1e-12).count(), 25);
     assert_eq!(zs.iter().filter(|&&z| (z - 1.0).abs() < 1e-12).count(), 25);
-    assert!((applied.cage.signed_volume() + 32.0).abs() < 1e-9);
+    assert!((applied.cage.signed_volume() - 32.0).abs() < 1e-9);
 }
 
 #[test]
@@ -415,5 +443,54 @@ fn thicken_on_a_symmetric_cage_is_thicken_on_the_expanded_cage() {
             "{planes} planes"
         );
         assert_eq!(on_whole.vertex_count(), 2 * whole.vertex_count());
+    }
+}
+
+#[test]
+fn a_closed_result_faces_outward_for_either_sign_of_the_distance_and_every_option() {
+    let flat = sheet(4.0, 4.0, [3, 3]);
+    let dome = grid(4, 4, |i, j| {
+        let (x, y) = (i as f64 - 2.0, j as f64 - 2.0);
+        1.0 - 0.1 * (x * x + y * y)
+    });
+    for (name, cage) in [("flat", &flat), ("dome", &dome)] {
+        for distance in [1.5, -1.5] {
+            for both_sides in [false, true] {
+                let result = run(cage, thicken(vec![first_face(cage)], distance, both_sides, true)).cage;
+                assert!(result.topology().is_component_closed(0), "{name}");
+                assert!(
+                    result.signed_volume() > 0.0,
+                    "{name}, distance {distance}, both sides {both_sides}: the volume is {}",
+                    result.signed_volume()
+                );
+            }
+        }
+    }
+    // A closed component copied outward is a shell: the outer sheet faces outward, the inner one inward.
+    let ball = jittered(&sphere(8, 4, 4.0), 0.05, 3);
+    for distance in [1.0, -1.0] {
+        let shell = run(&ball, thicken(vec![first_face(&ball)], distance, false, true)).cage;
+        assert!(
+            shell.signed_volume() > 0.0,
+            "the shell has material: {}",
+            shell.signed_volume()
+        );
+    }
+}
+
+#[test]
+fn without_sides_the_copy_faces_as_its_original_and_the_original_is_untouched_for_either_sign() {
+    let cage = sheet(4.0, 4.0, [3, 3]);
+    for distance in [1.5, -1.5] {
+        let result = run(&cage, thicken(vec![first_face(&cage)], distance, false, false)).cage;
+        for (id, face) in cage.faces() {
+            assert_eq!(result.face(id).corners(), face.corners(), "the original is untouched");
+            assert!(face_normal_z(&result, id) > 0.5);
+        }
+        let copies: Vec<_> = result.faces().filter(|(id, _)| cage.try_face(*id).is_none()).collect();
+        assert_eq!(copies.len(), 9);
+        for (id, _) in copies {
+            assert!(face_normal_z(&result, id) > 0.5, "the copy faces as its original");
+        }
     }
 }
