@@ -26,6 +26,7 @@ pm-numerics = { path = "../numerics" }
 pm-operations = { path = "../operations" }
 pm-oriented-geometry = { path = "../oriented-geometry" }
 pm-sketch = { path = "../sketch" }
+pm-subd = { path = "../subd" }
 pm-topology = { path = "../topology" }
 pm-trace = { path = "../trace" }
 
