@@ -3,7 +3,15 @@
 // their coverage of each pixel, as a 2D canvas strokes a path with round caps and joins, solid or dashed.
 import { EMPHASIS_LEVELS, EMPHASIS_NONE } from '../../emphasis';
 import { SLOT_FLAG_EMPHASIZED_ONLY } from '../../scene/view-geometry';
-import { ATTRIBUTE_SEGMENT_END, ATTRIBUTES, HEADER, SECTION, SLOT_STATE } from './common';
+import {
+  ATTRIBUTE_SEGMENT_COLOR,
+  ATTRIBUTE_SEGMENT_END,
+  ATTRIBUTE_SEGMENT_WIDTH,
+  ATTRIBUTES,
+  HEADER,
+  SECTION,
+  SLOT_STATE,
+} from './common';
 
 /**
  * How far a segment's quad reaches beyond the line's half width, in device pixels: the coverage falls off over the
@@ -32,10 +40,32 @@ export const LINE_LAYER_DEPTH = 1 / EMPHASIS_LEVELS;
  * ones on top. The camera is orthographic: `w` is 1, and the depth along the segment is linear on the screen. A segment
  * of a slot drawn only while emphasized (see `SLOT_FLAG_EMPHASIZED_ONLY`) without emphasis collapses to a point outside
  * the clip volume and draws nothing.
+ *
+ * With `ownStyle` a segment without emphasis takes its colour (`aColor`, with alpha) and width (`aWidth`) from its
+ * record instead of the tables of the emphasis, and is not drawn at all where its alpha is zero; `uStyleScale` (a
+ * factor on the alpha and one on the width, for every segment) draws the lines fainter and thinner where they lie
+ * behind the faces.
  */
-export const LINE_VERTEX = `${HEADER}
+export function lineVertex(ownStyle: boolean): string {
+  const attributes = ownStyle
+    ? `layout(location = ${ATTRIBUTE_SEGMENT_COLOR}) in vec4 aColor;
+layout(location = ${ATTRIBUTE_SEGMENT_WIDTH}) in float aWidth;`
+    : '';
+  const style = ownStyle
+    ? `bool own = code == EMPHASIS_NONE;
+  if (own && aColor.a <= 0.0) {
+    gl_Position = CLIPPED;
+    return;
+  }
+  float width = (own ? aWidth : uWidths[code]) * uStyleScale.y * uPixelRatio;
+  vColor = own ? aColor : uColors[code];
+  vColor.a *= uStyleScale.x;`
+    : `float width = uWidths[code] * uPixelRatio;
+  vColor = uColors[code];`;
+  return `${HEADER}
 ${ATTRIBUTES}
 layout(location = ${ATTRIBUTE_SEGMENT_END}) in vec3 aSegmentEnd;
+${attributes}
 ${SLOT_STATE}
 const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
 const float FRINGE = float(${LINE_FRINGE_PIXELS});
@@ -54,6 +84,8 @@ uniform float uPixelRatio;
 uniform vec2 uViewport;
 uniform float uPull;
 uniform bool uLayered;
+// A factor on the alpha and one on the width of every segment; used with segments of their own style.
+uniform vec2 uStyleScale;
 // Position in device pixels: x along the segment from its start, y across it; and in the world, along the segment.
 out vec2 vLocal;
 out vec3 vWorld;
@@ -67,8 +99,7 @@ void main() {
     gl_Position = CLIPPED;
     return;
   }
-  float width = uWidths[code] * uPixelRatio;
-  vColor = uColors[code];
+  ${style}
   vColor.a *= min(width / MIN_WIDTH, 1.0);
   vHalfWidth = 0.5 * max(width, MIN_WIDTH);
   vec4 start = uViewProjection * vec4(aPosition, 1.0);
@@ -91,6 +122,13 @@ void main() {
   gl_Position = vec4(screen / toPixels, depth, 1.0);
 }
 `;
+}
+
+/** The vertex shader of the lines of the model: see `lineVertex`. */
+export const LINE_VERTEX = lineVertex(false);
+
+/** The vertex shader of lines that carry their own style (the lines of a cage): see `lineVertex`. */
+export const STYLED_LINE_VERTEX = lineVertex(true);
 
 /**
  * The fragment shader of lines: the share of the pixel the line covers, from its distance to the segment (a capsule

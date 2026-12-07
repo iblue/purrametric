@@ -18,6 +18,7 @@ import { ProgramVariants } from './gl/program';
 import { bindTexture, createFramebuffer, createTexture2d, drawFullscreen } from './gl/resources';
 import type { OverlapTextures, OverlapUniforms } from './face-overlap';
 import { bindOverlap, FaceOverlap, OVERLAP_UNIFORMS, unbindOverlap } from './face-overlap';
+import type { SlotStateTexture, TriangleSource } from './gpu-buffers';
 import { FloatTableTexture } from './gpu-buffers';
 import { exposureFactor, KEY_RADIUS, keyColor, keyDirection, keyLightWorld, shadowProjection } from './lighting';
 import type { LookTable } from './looks';
@@ -195,8 +196,18 @@ export interface ShadingView {
   readonly section: SectionPlane;
 }
 
-/** What the shading of faces reads of their buffers: the corner records, the slot states and the thread table. */
-export type FaceBuffers = Pick<ViewBuffers, 'faces' | 'states' | 'threads'>;
+/**
+ * What the shading of faces reads of their buffers: the triangles (corner records, see `expandFaceCorners`), the slot
+ * states and the thread table. Faces of a view and meshes of a cage's surface (see `TrianglePool`) are such buffers.
+ */
+export interface FaceBuffers {
+  readonly faces: TriangleSource;
+  readonly states: SlotStateTexture;
+  readonly threads: FloatTableTexture;
+}
+
+/** The faces the shading draws as a whole: their buffers and the number of bodies they belong to. */
+export type ShadedFaces = FaceBuffers & Pick<ViewBuffers, 'faceBodies'>;
 
 /** The key light's shadow as the surface shader reads it. */
 export interface ShadowInput {
@@ -639,7 +650,7 @@ export class FaceShading {
    * # Cost
    * For faces of two or more bodies, two draws of the faces without shading.
    */
-  findOverlap(view: ShadingView, buffers: ViewBuffers): OverlapTextures | null {
+  findOverlap(view: ShadingView, buffers: ShadedFaces): OverlapTextures | null {
     return this.overlap.prepare(view, buffers, buffers.faceBodies, this.lookTexture.texture, null, null);
   }
 
@@ -659,7 +670,7 @@ export class FaceShading {
    * two more draws without shading; with glass three depth-only draws of the faces, a copy of the image and
    * [`GLASS_LAYERS`] + 1 draws of the faces with as many copies of the image.
    */
-  draw(view: ShadingView, buffers: ViewBuffers, faceBounds: Bounds, lighting: Lighting): WebGLTexture | null {
+  draw(view: ShadingView, buffers: ShadedFaces, faceBounds: Bounds, lighting: Lighting): WebGLTexture | null {
     const gl = this.gl;
     const drawFaces = (): void => {
       buffers.faces.draw(gl.TRIANGLES);
@@ -881,7 +892,7 @@ export class FaceShading {
    * The faces in the plain shading, while the physically based one or the studio light is not ready; nothing while
    * the plain one is being compiled too.
    */
-  private drawPlain(view: ShadingView, buffers: ViewBuffers): void {
+  private drawPlain(view: ShadingView, buffers: ShadedFaces): void {
     const p = this.plain.program;
     if (p === null) {
       return;

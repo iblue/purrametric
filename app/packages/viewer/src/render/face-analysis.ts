@@ -76,7 +76,7 @@ export function keepingValues(previous: FaceAnalysis | null, next: FaceAnalysis)
   return { ...next, values: before };
 }
 
-type AnalysisUniforms =
+export type AnalysisUniforms =
   | 'uViewProjection'
   | 'uSlotStates'
   | 'uTint'
@@ -127,10 +127,13 @@ const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
   ...OVERLAP_UNIFORMS,
 ];
 
-/** The faces drawn in an analysis: their buffers and, for a curvature map, their values per corner. */
+/**
+ * The faces drawn in an analysis: their buffers and, for a curvature map or a strain tint, their values per corner;
+ * none for faces without them, which an analysis that needs them cannot draw.
+ */
 export interface AnalysedFaces {
   readonly buffers: FaceBuffers;
-  readonly values: CornerValueBuffer;
+  readonly values: CornerValueBuffer | null;
 }
 
 /** The shading of the faces in analyses: a variant per kind, requested when an analysis of the kind is first shown. */
@@ -214,6 +217,7 @@ export class FaceAnalysisShading {
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
     if (hasCornerValues(analysis.kind)) {
+      check(faces.values !== null, 'the values of an analysis that needs them');
       faces.values.draw();
     } else {
       faces.buffers.faces.draw(gl.TRIANGLES);
