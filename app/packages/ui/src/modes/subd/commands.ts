@@ -9,7 +9,7 @@ import type { MessageKey } from '../../i18n/i18n';
 import type { IconName } from '../../icons';
 import { messageKey } from './keys';
 import { canAsk, QUERY_COMMANDS, selectBy, SIMILAR_COMMANDS } from './queries';
-import { applyTool, endTool, startTool, toolEnabled } from './tool-run';
+import { applyTool, endTool, finishWithTool, startTool, toolEnabled } from './tool-run';
 import { SUBD_TOOLS, TOOL_GROUPS, toolById } from './tool-registry';
 
 /** The open cage of the context, or none. */
@@ -189,7 +189,7 @@ const END_COMMANDS: readonly Command[] = [
     icon: 'ok',
     ...texts('finish'),
     enabled: (context) => openCage(context) !== null && isReady(context.state),
-    run: ({ app }) => void app.actions.finishSubd(),
+    run: ({ app }) => void finishWithTool(app),
   }),
   command({
     id: 'cancelSubd',

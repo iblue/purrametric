@@ -141,3 +141,21 @@ test('a SubD box has a face dragged, a loop inserted and an edge creased, is fin
   expect(finished.features.map((feature) => feature.type)).toEqual(['subd']);
   expect(finished.bodies).toBe(1);
 });
+
+test('a SubD box chosen and finished without applying it is a solid body', async ({ page, kernel }) => {
+  // As a user does it: the tool Box shows its preview, and Finish takes what the cage shows.
+  await startNewPart(page, appUrl(kernel));
+  await openSubdTab(page);
+  await choose(page, 'subd.box');
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('subd');
+  await expect.poll(async () => (await cage(page)).previewing).toBe(true);
+  await choose(page, 'finishSubd');
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+  await settled(page);
+  const finished = await snapshot(page);
+  expect(finished.features.map((feature) => [feature.type, feature.status])).toEqual([['subd', 'ok']]);
+  expect(finished.bodies).toBe(1);
+  expect(await page.evaluate(() => window.purrametric?.store.getState().views.Main.bodies[0]?.solid)).toBe(true);
+  // The kernel refused nothing: no notice of a request that failed.
+  expect(await page.evaluate(() => window.purrametric?.store.getState().notices.length)).toBe(0);
+});

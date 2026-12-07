@@ -127,6 +127,26 @@ export async function applyTool(app: App): Promise<void> {
   }
 }
 
+/**
+ * Finishes the cage with what it shows: the operations of a chosen tool whose preview is shown are applied first, as OK on
+ * the page of a feature applies its draft, so that a box clicked and finished is a box. A refused tool leaves the mode
+ * open with the refusal shown.
+ */
+export async function finishWithTool(app: App): Promise<void> {
+  const state = app.store.getState();
+  const open = state.subd;
+  const chosen = open === null ? null : activeTool(open);
+  const shown = open !== null && chosen !== null && chosen.tool.preview && chosen.state.armed;
+  if (shown && chosenOps(state, open) !== null) {
+    const result = await app.actions.editSubd(chosenOps(state, open) ?? []);
+    if (result.kind !== 'ok') {
+      return;
+    }
+    app.actions.setSubdTool(null);
+  }
+  await app.actions.finishSubd();
+}
+
 /** Ends the chosen tool and shows the cage as its history has it. */
 export async function endTool(app: App, ui: StoreApi<UiState>): Promise<void> {
   const open = app.store.getState().subd;
@@ -161,7 +181,8 @@ export function followPreview(app: App): () => void {
     asked = wanted;
     if (ops !== null) {
       void app.actions.previewSubd(ops);
-    } else if (before !== null || open?.previewing === true) {
+    } else if (open !== null && (before !== null || open.previewing)) {
+      // A closed cage took its preview with it: only an open one is asked to drop it.
       void app.actions.endSubdPreview();
     }
   };

@@ -1,0 +1,75 @@
+// Tests of finishing the cage while a tool is chosen: Finish commits what the cage shows, and a closed cage is asked
+// nothing more about its preview.
+import { describe, expect, it } from 'vitest';
+
+import { finishWithTool, followPreview, startTool } from './tool-run';
+import { toolById } from './tool-registry';
+import { openCage, type OpenCage } from './subd.fixture';
+
+/** The cage open on the kernel double, its preview following the chosen tool as the mode's controller has it. */
+async function following(): Promise<OpenCage & { readonly stop: () => void }> {
+  const context = await openCage();
+  return { ...context, stop: followPreview(context.app) };
+}
+
+/** Lets the requests the store sends without waiting go out and be answered: one turn of the task queue. */
+function settle(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+/** The types of the requests after the cage was opened, in order, without the autosaves of the part. */
+function sentAfterOpen(context: OpenCage): string[] {
+  const types = context.transport.requests.map((request) => request.body.type);
+  return types.slice(types.lastIndexOf('openSubd') + 1).filter((type) => type !== 'savePart');
+}
+
+describe('finishing the cage', () => {
+  it('applies the tool whose preview is shown, so that a box clicked and finished is a box', async () => {
+    const context = await following();
+    await startTool(context.app, context.ui, toolById('box'));
+    await settle();
+    expect(context.transport.requestsOf('previewSubd')).not.toHaveLength(0);
+    await finishWithTool(context.app);
+    await settle();
+    const sent = sentAfterOpen(context);
+    const edit = sent.lastIndexOf('editSubd');
+    expect(edit).toBeGreaterThan(-1);
+    expect(sent.indexOf('finishSubd')).toBeGreaterThan(edit);
+    expect(context.transport.requestsOf('editSubd').at(-1)?.ops[0]).toMatchObject({ type: 'box' });
+    expect(context.app.store.getState().subd).toBeNull();
+    context.stop();
+  });
+
+  it('asks the closed cage nothing more about its preview', async () => {
+    const context = await following();
+    await startTool(context.app, context.ui, toolById('box'));
+    await settle();
+    await finishWithTool(context.app);
+    await settle();
+    const sent = sentAfterOpen(context);
+    expect(sent.slice(sent.indexOf('finishSubd') + 1)).not.toContain('endSubdPreview');
+    context.stop();
+  });
+
+  it('finishes at once without a tool', async () => {
+    const context = await following();
+    await finishWithTool(context.app);
+    await settle();
+    expect(sentAfterOpen(context)).toEqual(['finishSubd']);
+    context.stop();
+  });
+
+  it('stays open with the refusal shown when the kernel refuses the tool', async () => {
+    const context = await following();
+    await startTool(context.app, context.ui, toolById('box'));
+    await settle();
+    context.kernel.refuse = { code: 'Cage.CountOutOfRange.LengthFaces', elements: [], numbers: [], names: [] };
+    await finishWithTool(context.app);
+    await settle();
+    expect(sentAfterOpen(context)).not.toContain('finishSubd');
+    expect(context.app.store.getState().subd).not.toBeNull();
+    context.stop();
+  });
+});
