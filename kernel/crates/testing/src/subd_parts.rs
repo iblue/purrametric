@@ -17,6 +17,8 @@
 //! | `semi-sharp-loop` | a grid of 6 × 4 faces with the edges of one row of sharpness 2 |
 //! | `boundary-vertex-with-three-faces` | three quads around a vertex of the boundary |
 //! | `corner-on-a-boundary-vertex` | a grid of 4 × 2 faces with a corner tag on a vertex of its boundary with two faces |
+//! | `corner-on-a-box-vertex` | a box of 3 × 3 × 3 faces with a corner tag on one of its vertices of three faces |
+//! | `corner-inside-a-grid` | a grid of 4 × 4 faces with a corner tag on the vertex in the middle |
 //! | `two-components` | a box and a rectangle apart |
 //! | `twisted-torus`, `pillow`, `crossed-vertices` | cages the conversion refuses: a torus whose last ring is turned, two quads on the same vertices, a flat grid with a vertex pulled across its neighbours |
 
@@ -72,7 +74,7 @@ const BUMP_WAVES: [f64; 2] = [0.9, 0.7];
 const SEMI_SHARPNESS: f32 = 2.0;
 
 /// The names of the cages of the part tests that build, in the order of the module comment.
-pub const SUBD_CASES: [&str; 16] = [
+pub const SUBD_CASES: [&str; 18] = [
     "box-1x1x1",
     "box-3x3x3",
     "box-3x3x3-per-cage-face",
@@ -88,6 +90,8 @@ pub const SUBD_CASES: [&str; 16] = [
     "semi-sharp-loop",
     "boundary-vertex-with-three-faces",
     "corner-on-a-boundary-vertex",
+    "corner-on-a-box-vertex",
+    "corner-inside-a-grid",
     "two-components",
 ];
 
@@ -142,6 +146,19 @@ pub fn subd_case(name: &str) -> Option<(Cage, SubdFaces)> {
             let cage = grid_cage(4, 2);
             let mut builder = CageBuilder::new(&cage);
             builder.set_corner(grid_vertex(&cage, 4, 2, 0), true);
+            merged(builder.finish().cage)
+        }
+        "corner-on-a-box-vertex" => {
+            let cage = box_cage([3, 3, 3]);
+            let vertex = cage.vertex_by_number(1).expect("a box has a first vertex");
+            let mut builder = CageBuilder::new(&cage);
+            builder.set_corner(vertex, true);
+            merged(builder.finish().cage)
+        }
+        "corner-inside-a-grid" => {
+            let cage = grid_cage(4, 4);
+            let mut builder = CageBuilder::new(&cage);
+            builder.set_corner(grid_vertex(&cage, 4, 2, 2), true);
             merged(builder.finish().cage)
         }
         "two-components" => merged(two_components_cage()),

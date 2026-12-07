@@ -181,6 +181,32 @@ fn a_corner_tag_on_a_boundary_vertex_with_two_faces_is_two_corner_frames_with_a_
 }
 
 #[test]
+fn a_corner_tag_on_a_vertex_without_a_sharp_edge_is_one_closed_fan_of_frames_whatever_the_valence() {
+    // The faces of the vertex run all the way around it: a ring of k frames with k spokes, and no cap even for k = 3,
+    // where a sector between two sharp edges has one.
+    for k in [3, 4, 5, 6] {
+        let ring = FanShape::corner_ring(k).expect("a corner ring");
+        let (layout, complex) = converted(&planar_fan(ring));
+        assert_eq!(layout.fans.iter().map(|fan| fan.shape).collect::<Vec<_>>(), vec![ring]);
+        let (_, caps, frames) = kinds(&complex);
+        assert_eq!((caps, frames), (0, k), "valence {k}");
+    }
+    // The same faces with the edge to the first neighbour sharp are a sector that starts and ends at that edge.
+    let ring = FanShape::corner_ring(4).expect("a corner ring");
+    let cage = planar_fan(ring);
+    let mut builder = CageBuilder::new(&cage);
+    let (centre, end) = (cage.vertex_by_number(1), cage.vertex_by_number(2));
+    let edge = builder
+        .edge_between(centre.expect("the centre"), end.expect("the first end"))
+        .expect("a spoke is an edge");
+    builder.set_sharpness(edge, Sharpness::Crease);
+    let (layout, complex) = converted(&builder.finish().cage);
+    assert_eq!(layout.fans[0].shape, FanShape::new(VertexKind::Corner, 4));
+    let (_, caps, frames) = kinds(&complex);
+    assert_eq!((caps, frames), (0, 4));
+}
+
+#[test]
 fn a_face_of_five_sides_has_a_cap_of_five_cells_at_its_face_point() {
     let cage = polygon(5);
     let (layout, complex) = converted(&cage);

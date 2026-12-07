@@ -86,7 +86,15 @@ impl Fans {
                 if regular {
                     continue;
                 }
-                let Some(shape) = FanShape::try_new(kind, count) else {
+                // The faces of a corner that run all the way around it with no sharp edge are one closed fan, whose
+                // spokes are all smooth edges of the cage; with a sharp edge the sector starts and ends at it.
+                let ring = kind.is_corner() && sector.closed && !cage.is_sharp_edge(sector.spokes[0]);
+                let shape = if ring {
+                    FanShape::corner_ring(count)
+                } else {
+                    FanShape::try_new(kind, count)
+                };
+                let Some(shape) = shape else {
                     return Err(SubdError::FanUnsupported {
                         vertex: topology.vertex_id(vertex),
                     });

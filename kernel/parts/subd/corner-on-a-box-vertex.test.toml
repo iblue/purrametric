@@ -1,0 +1,19 @@
+description = "A box of 3 x 3 x 3 faces with a corner tag on one of its vertices of three faces."
+
+# Checked by hand: the three faces of the vertex run all the way around it with no sharp edge, so the corner is one
+# closed fan of three corner frames (a sector between two sharp edges would have a cap instead), the three spokes sharp
+# at the vertex. The layout is that of the box without the tag, 3 x 3 blocks per face of the box (4 caps or frames, 4
+# strips and the middle): 54 Faces, 56 Vertices, 108 Edges, Euler 56 - 108 + 54 = 2. The surface passes through the
+# tagged vertex itself, so it lies outside the box without the tag there: a little more volume and area, and the
+# centre of mass moves a little toward the vertex at the origin.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 901.0212134186853
+area = 491.45788303795405
+centroid = [4.99439950815471, 4.99439950815471, 4.99439950815471]

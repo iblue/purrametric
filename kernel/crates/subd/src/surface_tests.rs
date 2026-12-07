@@ -13,7 +13,7 @@ use crate::test_support::{box_parameters, cube, grid, tagged};
 
 /// The complex of a cage, after the checks every complex passes: the edges lie on the sides of their faces, the vertices
 /// are the corners of the faces, the characteristic is that of the cage, and smooth edges are G1.
-fn checked(name: &str, cage: &Cage, option: SubdFaces) -> Complex {
+pub(crate) fn checked(name: &str, cage: &Cage, option: SubdFaces) -> Complex {
     cage.check().expect("the cage is valid");
     let layout = cage.layout(option).unwrap_or_else(|error| panic!("{name}: {error:?}"));
     let complex = layout

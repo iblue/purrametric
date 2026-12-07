@@ -175,12 +175,14 @@ fn shared_edges(state: &State) -> Vec<pm_topology::EdgeId> {
 #[test]
 fn faces_join_in_g1_at_every_smooth_edge_and_in_g2_between_rectangles() {
     // The box of three faces per direction (caps and rectangles), the sphere with poles of triangles (caps of two
-    // levels beside rectangles) and a grid with a crease around a rectangle (caps with sharp spokes): every edge the
-    // body marks smooth is G1, and where the faces on both sides are rectangles the curvatures agree as well.
+    // levels beside rectangles), a grid with a crease around a rectangle (caps with sharp spokes) and a box with a corner
+    // tag (frames whose spokes are sharp): every edge the body marks smooth is G1, and where the faces on both sides
+    // are rectangles the curvatures agree as well.
     for name in [
         "box-3x3x3",
         "sphere-with-poles-of-8-triangles",
         "crease-around-a-rectangle",
+        "corner-on-a-box-vertex",
     ] {
         let (cage, option) = subd_case(name).expect("a case");
         let layout = cage.layout(option).expect("a layout");

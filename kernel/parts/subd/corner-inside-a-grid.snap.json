@@ -1,0 +1,61 @@
+{
+  "test": "subd/corner-inside-a-grid",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 16,
+      "edges": 40,
+      "vertices": 25,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 106.89195426048109,
+      "centroid": [
+        5.0,
+        5.0,
+        0.2975614124289856
+      ],
+      "min": [
+        -0.000010000000000055512,
+        -0.000010000000000055512,
+        -1.661701340756213
+      ],
+      "max": [
+        10.00001,
+        10.00001,
+        2.256824165614184
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 11, Subd 1 / CageFace 5)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 11, Subd 1 / CageFace 9)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 14, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 14, Subd 1 / CageFace 7)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 16, Subd 1 / CageFace 9)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 18, Subd 1 / CageFace 10)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 18, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 19, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 11)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 7)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 1248,
+        "SurfaceEvaluations": 1216
+      }
+    }
+  ]
+}

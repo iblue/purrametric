@@ -28,7 +28,8 @@ pub enum SubdError {
     /// The cage has no face, and an operation needs a surface.
     Empty,
     /// The fan of a vertex has a number of cells that no cap covers: a smooth vertex or a dart with fewer than three
-    /// faces around it, or a corner with a closed ring of the largest valence.
+    /// faces around it, or a corner of the largest valence whose faces run around it from one sharp edge to the same
+    /// edge.
     FanUnsupported {
         /// The vertex.
         vertex: CageVertexId,
