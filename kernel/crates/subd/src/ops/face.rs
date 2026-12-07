@@ -52,7 +52,11 @@ pub struct FaceParameters {
 ///
 /// # Cost
 /// O(points) with the builder's cost per element, plus the check of the result.
-pub(crate) fn run(cage: &Cage, parameters: &FaceParameters, _context: &dyn GeometrySource) -> Result<Outcome, CageError> {
+pub(crate) fn run(
+    cage: &Cage,
+    parameters: &FaceParameters,
+    _context: &dyn GeometrySource,
+) -> Result<Outcome, CageError> {
     let points = &parameters.points;
     if !(3..=FACE_SIDES_MAX).contains(&points.len()) {
         return Err(CageError::CountOutOfRange(Parameter::Points));

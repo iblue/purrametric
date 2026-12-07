@@ -112,7 +112,11 @@ pub(crate) fn run(
                 let [origin, _] = topology.edge_ends(index);
                 // The ratio is counted from the first vertex of the edge, the splits from the origin of its first
                 // half-edge.
-                let parameter = if topology.vertex_id(origin) == first { ratio } else { 1.0 - ratio };
+                let parameter = if topology.vertex_id(origin) == first {
+                    ratio
+                } else {
+                    1.0 - ratio
+                };
                 let vertex = builder.add_vertex(EdgeSplits::point_on_edge(cage, index, parameter));
                 splits.insert(index, parameter, vertex);
                 vertex
@@ -138,8 +142,14 @@ pub(crate) fn run(
             return Err(CageError::NoCommonFace([points[k].element(), points[k + 1].element()]));
         };
         let (at_u, at_v) = (
-            corners.iter().position(|&c| c == pair[0]).expect("a corner of the face"),
-            corners.iter().position(|&c| c == pair[1]).expect("a corner of the face"),
+            corners
+                .iter()
+                .position(|&c| c == pair[0])
+                .expect("a corner of the face"),
+            corners
+                .iter()
+                .position(|&c| c == pair[1])
+                .expect("a corner of the face"),
         );
         let (low, high) = (at_u.min(at_v), at_u.max(at_v));
         let inner: Vec<CageVertexId> = corners[low..=high].to_vec();
@@ -147,7 +157,10 @@ pub(crate) fn run(
         let mut step = CageBuilder::new(&current);
         step.replace_face(topology.face_id(face), &outer);
         step.add_face(&inner);
-        cuts.push(step.edge_between(pair[0], pair[1]).expect("the cut joins the two points"));
+        cuts.push(
+            step.edge_between(pair[0], pair[1])
+                .expect("the cut joins the two points"),
+        );
         let built = step.finish();
         created.edges.extend(built.created.edges);
         created.faces.extend(built.created.faces);

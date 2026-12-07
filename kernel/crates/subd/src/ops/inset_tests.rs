@@ -5,7 +5,8 @@ use pm_numerics::Vec3;
 
 use crate::test_support::{cube, grid, grid_with};
 use crate::topology_test_support::{
-    apply, assert_untouched_kept, corners, counts, edge_between, euler, face, fingerprint, position, tag_between, vertex,
+    apply, assert_untouched_kept, corners, counts, edge_between, euler, face, fingerprint, position, tag_between,
+    vertex,
 };
 use crate::{
     Cage, CageBuilder, CageError, CageFaceId, CageOp, Element, Grouping, InsetAmount, InsetParameters, Parameter,
@@ -34,13 +35,20 @@ fn a_face_inset_by_a_distance_has_a_ring_of_quads_round_it() {
     assert_eq!(euler(cage), 1);
     assert_eq!(out.selection.faces, vec![middle], "the inner face stays selected");
     assert_eq!(corners(cage, 5), vec![17, 18, 20, 19]);
-    for (copy, at) in [(17, (1.25, 1.25)), (18, (1.75, 1.25)), (19, (1.25, 1.75)), (20, (1.75, 1.75))] {
+    for (copy, at) in [
+        (17, (1.25, 1.25)),
+        (18, (1.75, 1.25)),
+        (19, (1.25, 1.75)),
+        (20, (1.75, 1.75)),
+    ] {
         assert!(near(position(cage, copy), Vec3::new(at.0, at.1, 0.0)), "{copy}");
     }
     assert_untouched_kept(&sheet, cage, &[]);
     // Every face of the ring and the face inside still face up.
     for (id, _) in cage.faces() {
-        let normal = cage.face_normal(cage.topology().face_index(id).expect("a face")).expect("a normal");
+        let normal = cage
+            .face_normal(cage.topology().face_index(id).expect("a face"))
+            .expect("a normal");
         assert!(near(normal, Vec3::Z));
     }
 }
@@ -75,7 +83,12 @@ fn a_region_is_inset_from_its_boundary_and_leaves_its_inner_vertices_in_place() 
     assert_eq!(counts(cage), (33, 56, 24));
     assert_eq!(euler(cage), 1);
     // The corner (1, 1) moves along the diagonal, the middle of a side straight in, the vertex inside not at all.
-    let moved: Vec<Vec3> = out.created.vertices.iter().map(|&v| cage.vertex(v).position()).collect();
+    let moved: Vec<Vec3> = out
+        .created
+        .vertices
+        .iter()
+        .map(|&v| cage.vertex(v).position())
+        .collect();
     assert!(moved.iter().any(|&p| near(p, Vec3::new(1.25, 1.25, 0.0))));
     assert!(moved.iter().any(|&p| near(p, Vec3::new(2.0, 1.25, 0.0))));
     assert_eq!(position(cage, 13), position(&sheet, 13));
@@ -97,7 +110,11 @@ fn faces_inset_alone_each_have_their_own_ring() {
 #[test]
 fn an_open_sheet_and_a_closed_cage_are_inset_at_their_boundary_and_keep_their_volume() {
     let sheet = grid(1, 1, |_, _| 0.0);
-    let out = apply(&sheet, &inset(&[face(&sheet, 1)], Grouping::Region, InsetAmount::Distance(0.2))).expect("inset");
+    let out = apply(
+        &sheet,
+        &inset(&[face(&sheet, 1)], Grouping::Region, InsetAmount::Distance(0.2)),
+    )
+    .expect("inset");
     assert_eq!(counts(&out.cage), (8, 12, 5));
     assert_eq!(out.cage.topology().boundary_chains().len(), 1);
 
@@ -119,7 +136,11 @@ fn the_image_of_a_side_keeps_its_tag() {
     let mut builder = CageBuilder::new(&sheet);
     builder.set_sharpness(edge_between(&sheet, 6, 7).expect("an edge"), Sharpness::Crease);
     let tagged = builder.finish().cage;
-    let out = apply(&tagged, &inset(&[face(&tagged, 5)], Grouping::Region, InsetAmount::Distance(0.1))).expect("inset");
+    let out = apply(
+        &tagged,
+        &inset(&[face(&tagged, 5)], Grouping::Region, InsetAmount::Distance(0.1)),
+    )
+    .expect("inset");
     assert_eq!(tag_between(&out.cage, 17, 18), Sharpness::Crease);
     assert_eq!(tag_between(&out.cage, 6, 7), Sharpness::Crease);
     assert_eq!(tag_between(&out.cage, 6, 17), Sharpness::Smooth);
@@ -131,7 +152,11 @@ fn a_frozen_vertex_on_the_boundary_stays_and_its_copy_moves() {
     let mut builder = CageBuilder::new(&sheet);
     builder.set_frozen(vertex(&sheet, 6), true);
     let frozen = builder.finish().cage;
-    let out = apply(&frozen, &inset(&[face(&frozen, 5)], Grouping::Region, InsetAmount::Distance(0.25))).expect("inset");
+    let out = apply(
+        &frozen,
+        &inset(&[face(&frozen, 5)], Grouping::Region, InsetAmount::Distance(0.25)),
+    )
+    .expect("inset");
     assert_eq!(position(&out.cage, 6), position(&sheet, 6));
     assert!(near(position(&out.cage, 17), Vec3::new(1.25, 1.25, 0.0)));
 }
@@ -142,12 +167,22 @@ fn an_inset_that_would_turn_a_face_over_is_too_large() {
     let middle = face(&sheet, 5);
     for distance in [0.5, 0.75, 3.0] {
         assert_eq!(
-            apply(&sheet, &inset(&[middle], Grouping::Region, InsetAmount::Distance(distance))).err(),
+            apply(
+                &sheet,
+                &inset(&[middle], Grouping::Region, InsetAmount::Distance(distance))
+            )
+            .err(),
             Some(CageError::InsetTooLarge(middle)),
             "{distance}"
         );
     }
-    assert!(apply(&sheet, &inset(&[middle], Grouping::Region, InsetAmount::Distance(0.499))).is_ok());
+    assert!(
+        apply(
+            &sheet,
+            &inset(&[middle], Grouping::Region, InsetAmount::Distance(0.499))
+        )
+        .is_ok()
+    );
     // A region of two faces side by side can go in by less than the half of the shorter side of its boundary.
     let pair = [face(&sheet, 4), face(&sheet, 5)];
     assert!(apply(&sheet, &inset(&pair, Grouping::Region, InsetAmount::Distance(0.49))).is_ok());
@@ -165,7 +200,11 @@ fn a_boundary_that_turns_back_on_itself_has_no_inset() {
     let triangle = builder.add_face(&corners);
     let spike = builder.finish().cage;
     assert_eq!(
-        apply(&spike, &inset(&[triangle], Grouping::Region, InsetAmount::Distance(0.0001))).err(),
+        apply(
+            &spike,
+            &inset(&[triangle], Grouping::Region, InsetAmount::Distance(0.0001))
+        )
+        .err(),
         Some(CageError::InsetTooLarge(triangle))
     );
 }
@@ -202,12 +241,20 @@ fn the_parameters_of_an_inset_are_checked() {
     );
     let stranger = CageFaceId::from_index(900);
     assert_eq!(
-        apply(&sheet, &inset(&[stranger], Grouping::Region, InsetAmount::Distance(0.1))).err(),
+        apply(
+            &sheet,
+            &inset(&[stranger], Grouping::Region, InsetAmount::Distance(0.1))
+        )
+        .err(),
         Some(CageError::UnknownElement(Element::Face(stranger)))
     );
     for distance in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert_eq!(
-            apply(&sheet, &inset(&[middle], Grouping::Region, InsetAmount::Distance(distance))).err(),
+            apply(
+                &sheet,
+                &inset(&[middle], Grouping::Region, InsetAmount::Distance(distance))
+            )
+            .err(),
             Some(CageError::SizeNotPositive(Parameter::Distance)),
             "{distance}"
         );
@@ -243,7 +290,11 @@ fn the_parameters_of_an_inset_are_checked() {
 fn the_same_inset_gives_the_same_cage_and_the_input_stays() {
     let sheet = grid(3, 3, |i, j| (i + j) as f64 * 0.05);
     let before = fingerprint(&sheet);
-    let op = inset(&[face(&sheet, 5), face(&sheet, 6)], Grouping::Region, InsetAmount::Distance(0.2));
+    let op = inset(
+        &[face(&sheet, 5), face(&sheet, 6)],
+        Grouping::Region,
+        InsetAmount::Distance(0.2),
+    );
     let (a, b) = (apply(&sheet, &op).expect("inset"), apply(&sheet, &op).expect("inset"));
     assert_eq!(fingerprint(&a.cage), fingerprint(&b.cage));
     assert_eq!(fingerprint(&sheet), before);

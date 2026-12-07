@@ -86,7 +86,9 @@ fn resolve(cage: &Cage, side: &BridgeSide, anchors: [Element; 2]) -> Result<Reso
             }
             topology.boundary_path(&indices).map_err(|_| kinds)?;
             let closed = indices.len() >= 3
-                && topology.boundary_path(&[indices[indices.len() - 1], indices[0]]).is_ok();
+                && topology
+                    .boundary_path(&[indices[indices.len() - 1], indices[0]])
+                    .is_ok();
             // The faces beside the chain run from the first vertex to the second, or the other way.
             let along = topology.half_edge_between(indices[0], indices[1]).is_some();
             if !along {
@@ -184,7 +186,9 @@ pub(crate) fn run(
             })
             .collect()
     } else {
-        (0..n).map(|k| (first.vertices[k], second.vertices[n - 1 - k])).collect()
+        (0..n)
+            .map(|k| (first.vertices[k], second.vertices[n - 1 - k]))
+            .collect()
     };
 
     let mut builder = CageBuilder::new(cage);

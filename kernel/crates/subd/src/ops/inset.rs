@@ -106,8 +106,12 @@ fn unit_offsets(cage: &Cage, shell: &Shell) -> Result<BTreeMap<VertexIndex, Vec3
     let mut offsets = BTreeMap::new();
     for vertex in shell.rim() {
         let (arriving, leaving) = (
-            shell.arriving(vertex).expect("a vertex on the boundary has a boundary half-edge arriving"),
-            shell.leaving(vertex).expect("a vertex on the boundary has a boundary half-edge leaving"),
+            shell
+                .arriving(vertex)
+                .expect("a vertex on the boundary has a boundary half-edge arriving"),
+            shell
+                .leaving(vertex)
+                .expect("a vertex on the boundary has a boundary half-edge leaving"),
         );
         let inward = |h| {
             cage.inward_direction(h)
@@ -147,7 +151,11 @@ fn collapse_distance(cage: &Cage, shell: &Shell, unit: &BTreeMap<VertexIndex, Ve
         if classify(rate, ANGULAR_RESOLUTION) == Comparison::Less {
             let at = length / -rate;
             first = Some(first.map_or(at, |other| {
-                smaller_exact(at, other, "both are distances computed by the same formula; the smaller is the first event")
+                smaller_exact(
+                    at,
+                    other,
+                    "both are distances computed by the same formula; the smaller is the first event",
+                )
             }));
         }
     }
@@ -166,7 +174,8 @@ fn check_not_turned_over(
     distance: f64,
 ) -> Result<(), CageError> {
     let topology = cage.topology();
-    let moved = |vertex: VertexIndex| cage.position_at(vertex) + unit.get(&vertex).map_or(Vec3::ZERO, |&u| u * distance);
+    let moved =
+        |vertex: VertexIndex| cage.position_at(vertex) + unit.get(&vertex).map_or(Vec3::ZERO, |&u| u * distance);
     for &h in &shell.boundary {
         let (a, b) = (topology.origin(h), topology.target(h));
         let side = cage.position_at(b) - cage.position_at(a);

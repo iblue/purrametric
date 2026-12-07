@@ -149,7 +149,10 @@ pub(crate) fn run(
                 if points.contains_key(&(edge, beside.from)) {
                     continue;
                 }
-                let (origin, target) = (cage.position_at(topology.origin(beside.side)), cage.position_at(topology.target(beside.side)));
+                let (origin, target) = (
+                    cage.position_at(topology.origin(beside.side)),
+                    cage.position_at(topology.target(beside.side)),
+                );
                 let toward_other = if topology.origin(beside.side) == beside.from {
                     target - origin
                 } else {
@@ -176,7 +179,11 @@ pub(crate) fn run(
         let mut per_run = Vec::with_capacity(offset.runs.len());
         for run in &offset.runs {
             let at = offset.crossings(cage, run, ratio)?;
-            per_run.push(at.into_iter().map(|point| builder.add_vertex(point)).collect::<Vec<_>>());
+            per_run.push(
+                at.into_iter()
+                    .map(|point| builder.add_vertex(point))
+                    .collect::<Vec<_>>(),
+            );
         }
         crossings.push(per_run);
     }
@@ -193,8 +200,14 @@ pub(crate) fn run(
             let [before, after] = offset.beside(topology, run);
             let start = points[&(topology.edge(before.side), before.from)];
             let end = points[&(topology.edge(after.side), after.from)];
-            let first = ring.iter().position(|&c| c == corner(run.start)).expect("a corner of the face");
-            let last = ring.iter().position(|&c| c == corner(run.start + run.length)).expect("a corner of the face");
+            let first = ring
+                .iter()
+                .position(|&c| c == corner(run.start))
+                .expect("a corner of the face");
+            let last = ring
+                .iter()
+                .position(|&c| c == corner(run.start + run.length))
+                .expect("a corner of the face");
             let span = (last + ring.len() - first) % ring.len();
             let mut strip: Vec<CageVertexId> = (0..=span).map(|k| ring[(first + k) % ring.len()]).collect();
             inside.extend(strip.iter().copied());

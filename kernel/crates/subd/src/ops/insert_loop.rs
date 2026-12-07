@@ -166,9 +166,9 @@ pub(crate) fn run(
     let mut selection = Elements::default();
     for k in 0..ring.quads.len() {
         let next = (k + 1) % ring.edges.len();
-        for i in 0..loops {
+        for (&from, &to) in rows[k].iter().zip(&rows[next]) {
             let across = builder
-                .edge_between(rows[k][i], rows[next][i])
+                .edge_between(from, to)
                 .expect("the quads of the ring join the new vertices of its edges");
             selection.edges.push(across);
         }

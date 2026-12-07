@@ -224,9 +224,11 @@ pub(crate) fn run_edges(
     let mut selection = Elements::default();
     for &h in &boundary {
         let (a, b) = (image(topology.origin(h)), image(topology.target(h)));
-        selection
-            .edges
-            .push(builder.edge_between(a, b).expect("the wall holds the image of its edge"));
+        selection.edges.push(
+            builder
+                .edge_between(a, b)
+                .expect("the wall holds the image of its edge"),
+        );
     }
     Outcome::checked(builder.finish(), selection)
 }

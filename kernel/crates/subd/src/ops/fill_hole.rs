@@ -83,14 +83,19 @@ pub(crate) fn run(
                 return Err(CageError::CountOutOfRange(Parameter::LoopLength));
             }
             // The faces beside the loop run along it; the new face runs back.
-            let corners: Vec<CageVertexId> = std::iter::once(ring[0]).chain(ring[1..].iter().rev().copied()).collect();
+            let corners: Vec<CageVertexId> = std::iter::once(ring[0])
+                .chain(ring[1..].iter().rev().copied())
+                .collect();
             selection.faces.push(builder.add_face(&corners));
         }
         HoleFill::Fan => {
             if n > VALENCE_MAX {
                 return Err(CageError::CountOutOfRange(Parameter::LoopLength));
             }
-            let sum = chain.vertices.iter().fold(Vec3::ZERO, |sum, &v| sum + cage.position_at(v));
+            let sum = chain
+                .vertices
+                .iter()
+                .fold(Vec3::ZERO, |sum, &v| sum + cage.position_at(v));
             let centre = builder.add_vertex(sum * (1.0 / n as f64));
             for k in 0..n {
                 let (from, to) = (ring[k], ring[(k + 1) % n]);
@@ -100,7 +105,7 @@ pub(crate) fn run(
         HoleFill::Grid { a, corner } => {
             let a = a as usize;
             let half = n / 2;
-            if n % 2 != 0 || a < 1 || a >= half {
+            if !n.is_multiple_of(2) || a < 1 || a >= half {
                 return Err(CageError::GridCount(parameters.edge));
             }
             let b = half - a;
@@ -110,7 +115,12 @@ pub(crate) fn run(
             let grid = Grid::new(&mut builder, cage, &ring, a, b, corner as usize);
             for j in 0..b {
                 for i in 0..a {
-                    let corners = [grid.at(i, j), grid.at(i, j + 1), grid.at(i + 1, j + 1), grid.at(i + 1, j)];
+                    let corners = [
+                        grid.at(i, j),
+                        grid.at(i, j + 1),
+                        grid.at(i + 1, j + 1),
+                        grid.at(i + 1, j),
+                    ];
                     selection.faces.push(builder.add_face(&corners));
                 }
             }
@@ -132,14 +142,7 @@ impl Grid {
     ///
     /// # Preconditions
     /// The loop has 2 (`a` + `b`) vertices and `start` is a position in it.
-    fn new(
-        builder: &mut CageBuilder,
-        cage: &Cage,
-        ring: &[CageVertexId],
-        a: usize,
-        b: usize,
-        start: usize,
-    ) -> Grid {
+    fn new(builder: &mut CageBuilder, cage: &Cage, ring: &[CageVertexId], a: usize, b: usize, start: usize) -> Grid {
         let n = ring.len();
         let on_loop = |k: usize| ring[(start + k) % n];
         let position = |id: CageVertexId| cage.vertex(id).position();

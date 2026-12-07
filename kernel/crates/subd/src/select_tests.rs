@@ -86,7 +86,10 @@ fn a_loop_selects_its_edges_and_vertices_and_a_ring_its_edges() {
 fn a_face_loop_selects_the_quads_through_two_faces() {
     let cage = grid(3, 3, |_, _| 0.0);
     let lane = cage.select(&SelectQuery::FaceLoop([face(&cage, 3, 0, 1), face(&cage, 3, 1, 1)]));
-    assert_eq!(lane.faces, vec![face(&cage, 3, 0, 1), face(&cage, 3, 1, 1), face(&cage, 3, 2, 1)]);
+    assert_eq!(
+        lane.faces,
+        vec![face(&cage, 3, 0, 1), face(&cage, 3, 1, 1), face(&cage, 3, 2, 1)]
+    );
     assert!(lane.vertices.is_empty() && lane.edges.is_empty());
     // Faces that are no neighbours select nothing.
     let none = cage.select(&SelectQuery::FaceLoop([face(&cage, 3, 0, 0), face(&cage, 3, 2, 2)]));
@@ -102,13 +105,21 @@ fn handles_that_name_nothing_select_nothing() {
     let stranger_vertex = other.vertices().last().expect("a vertex").0;
     assert!(cage.select(&SelectQuery::Loop(stranger_edge)).is_empty());
     assert!(cage.select(&SelectQuery::Ring(stranger_edge)).is_empty());
-    assert!(cage
-        .select(&SelectQuery::FaceLoop([stranger_face, face(&cage, 2, 0, 0)]))
-        .is_empty());
-    assert!(cage
-        .select(&SelectQuery::Between([Element::Vertex(stranger_vertex), Element::Vertex(vertex(&cage, 2, 0, 0))]))
-        .is_empty());
-    assert!(cage.select(&SelectQuery::Grow(only_vertices(&[stranger_vertex]))).is_empty());
+    assert!(
+        cage.select(&SelectQuery::FaceLoop([stranger_face, face(&cage, 2, 0, 0)]))
+            .is_empty()
+    );
+    assert!(
+        cage.select(&SelectQuery::Between([
+            Element::Vertex(stranger_vertex),
+            Element::Vertex(vertex(&cage, 2, 0, 0))
+        ]))
+        .is_empty()
+    );
+    assert!(
+        cage.select(&SelectQuery::Grow(only_vertices(&[stranger_vertex])))
+            .is_empty()
+    );
 }
 
 #[test]
@@ -118,7 +129,10 @@ fn grow_widens_each_kind_by_one_ring_and_shrink_undoes_it() {
     let centre = vertex(&cage, 4, 2, 2);
     let grown = cage.select(&SelectQuery::Grow(only_vertices(&[centre])));
     assert_eq!(grown.vertices.len(), 5);
-    assert!(grown.edges.is_empty() && grown.faces.is_empty(), "only the kinds in the selection grow");
+    assert!(
+        grown.edges.is_empty() && grown.faces.is_empty(),
+        "only the kinds in the selection grow"
+    );
     // A face grows to the nine faces that share a vertex with it.
     let grown = cage.select(&SelectQuery::Grow(only_faces(&[face(&cage, 4, 1, 1)])));
     assert_eq!(grown.faces.len(), 9);
@@ -155,8 +169,14 @@ fn shrink_keeps_what_touches_only_selected_elements_of_its_kind() {
     // Edges and faces: a row of faces keeps the faces whose neighbours are all in the row.
     let row: Vec<_> = (0..4).map(|i| face(&cage, 4, i, 1)).collect();
     let none = cage.select(&SelectQuery::Shrink(only_faces(&row)));
-    assert!(none.faces.is_empty(), "every face of a row touches a face above or below that is not selected");
-    let block: Vec<_> = (0..4).flat_map(|i| (0..3).map(move |j| (i, j))).map(|(i, j)| face(&cage, 4, i, j)).collect();
+    assert!(
+        none.faces.is_empty(),
+        "every face of a row touches a face above or below that is not selected"
+    );
+    let block: Vec<_> = (0..4)
+        .flat_map(|i| (0..3).map(move |j| (i, j)))
+        .map(|(i, j)| face(&cage, 4, i, j))
+        .collect();
     let kept = cage.select(&SelectQuery::Shrink(only_faces(&block)));
     // Of three rows of four, the faces of the top row touch the fourth row, which is not selected; the border of the
     // cage has nothing beyond it.
@@ -211,9 +231,16 @@ fn between_faces_goes_through_shared_edges_and_between_edges_through_the_nearest
     // From the end (1, 0) to the end (2, 3): one step right, three up.
     assert_eq!(chain.edges.len(), 2 + 4);
     // A face and a vertex: the vertex path from the face's corners.
-    let mixed = cage.select(&SelectQuery::Between([Element::Face(a), Element::Vertex(vertex(&cage, 3, 3, 3))]));
+    let mixed = cage.select(&SelectQuery::Between([
+        Element::Face(a),
+        Element::Vertex(vertex(&cage, 3, 3, 3)),
+    ]));
     assert!(mixed.faces.contains(&a));
-    assert_eq!(mixed.edges.len(), 4, "from the corner (1, 1) of the face to (3, 3): four steps");
+    assert_eq!(
+        mixed.edges.len(),
+        4,
+        "from the corner (1, 1) of the face to (3, 3): four steps"
+    );
 }
 
 #[test]
@@ -256,10 +283,16 @@ fn linked_selects_whole_components() {
         .cage;
     let first = cage.vertex_by_number(1).expect("a vertex");
     let linked = cage.select(&SelectQuery::Linked(only_vertices(&[first])));
-    assert_eq!((linked.vertices.len(), linked.edges.len(), linked.faces.len()), (8, 12, 6));
+    assert_eq!(
+        (linked.vertices.len(), linked.edges.len(), linked.faces.len()),
+        (8, 12, 6)
+    );
     let second = cage.face_by_number(7).expect("a face");
     let linked = cage.select(&SelectQuery::Linked(only_faces(&[second])));
-    assert_eq!((linked.vertices.len(), linked.edges.len(), linked.faces.len()), (12, 20, 10));
+    assert_eq!(
+        (linked.vertices.len(), linked.edges.len(), linked.faces.len()),
+        (12, 20, 10)
+    );
     // One element of each: both components.
     let both = cage.select(&SelectQuery::Linked(Elements {
         vertices: vec![first],
@@ -287,7 +320,10 @@ fn similar_selects_creased_semi_sharp_boundary_edges_irregular_vertices_and_othe
     assert!(boundary.vertices.is_empty() && boundary.faces.is_empty());
 
     // A grid without tags has no irregular vertex and only quads.
-    assert!(cage.select(&SelectQuery::Similar(SimilarKind::IrregularVertices)).is_empty());
+    assert!(
+        cage.select(&SelectQuery::Similar(SimilarKind::IrregularVertices))
+            .is_empty()
+    );
     assert!(cage.select(&SelectQuery::Similar(SimilarKind::NonQuadFaces)).is_empty());
     // The semi-sharp edge makes its two ends irregular, with the tags as they are; the creased ones make darts or
     // creases: the crease (1,1)-(2,1) ends inside the sheet at both ends: two darts, and so does the other: four darts.
@@ -300,9 +336,17 @@ fn similar_selects_creased_semi_sharp_boundary_edges_irregular_vertices_and_othe
         assert!(irregular.vertices.contains(v), "{v:?}");
     }
     // The ends at the boundary of a crease reaching the boundary are creases, not darts.
-    let through = tagged(&cage, 3, &[((1, 0), (1, 1)), ((1, 1), (1, 2)), ((1, 2), (1, 3))], Sharpness::Crease);
+    let through = tagged(
+        &cage,
+        3,
+        &[((1, 0), (1, 1)), ((1, 1), (1, 2)), ((1, 2), (1, 3))],
+        Sharpness::Crease,
+    );
     let irregular = through.select(&SelectQuery::Similar(SimilarKind::IrregularVertices));
-    assert!(irregular.is_empty(), "a crease through the sheet from side to side has regular vertices: {irregular:?}");
+    assert!(
+        irregular.is_empty(),
+        "a crease through the sheet from side to side has regular vertices: {irregular:?}"
+    );
 }
 
 #[test]
@@ -366,5 +410,8 @@ fn all_and_invert_select_the_chosen_kinds() {
         selection: mixed,
         kinds: ElementKinds::ALL,
     });
-    assert_eq!((inverted.vertices.len(), inverted.edges.len(), inverted.faces.len()), (8, 12, 3));
+    assert_eq!(
+        (inverted.vertices.len(), inverted.edges.len(), inverted.faces.len()),
+        (8, 12, 3)
+    );
 }

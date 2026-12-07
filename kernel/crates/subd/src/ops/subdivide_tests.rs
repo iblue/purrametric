@@ -5,11 +5,12 @@ use pm_numerics::{Vec3, cos, sin};
 
 use crate::test_support::{box_parameters, cube, grid};
 use crate::topology_test_support::{
-    apply, assert_untouched_kept, corners, counts, edge_between, euler, face, fingerprint, position, tag_between, vertex,
+    apply, assert_untouched_kept, corners, counts, edge_between, euler, face, fingerprint, position, tag_between,
+    vertex,
 };
 use crate::{
-    Cage, CageBuilder, CageError, CageFaceId, CageOp, Element, Mesh, NoGeometry, SubdivideKind, SubdivideParameters,
-    Sharpness,
+    Cage, CageBuilder, CageError, CageFaceId, CageOp, Element, Mesh, NoGeometry, Sharpness, SubdivideKind,
+    SubdivideParameters,
 };
 
 fn subdivide(faces: &[CageFaceId], kind: SubdivideKind) -> CageOp {
@@ -56,7 +57,11 @@ fn assert_exact_is_a_refinement_step(cage: &Cage) {
     let once = mesh_of(cage).refine();
     assert_eq!(signature(&mesh_of(&out.cage)), signature(&once.mesh), "one step");
     let twice = once.mesh.refine();
-    assert_eq!(signature(&mesh_of(&out.cage).refine().mesh), signature(&twice.mesh), "two steps");
+    assert_eq!(
+        signature(&mesh_of(&out.cage).refine().mesh),
+        signature(&twice.mesh),
+        "two steps"
+    );
     assert_eq!(out.cage.check(), Ok(()));
     // Every face is a quad, every new vertex has three or four edges.
     for (_, f) in out.cage.faces() {
@@ -76,7 +81,12 @@ fn a_simple_subdivision_of_one_face_keeps_the_cage_and_gives_the_faces_beside_co
     assert_eq!(out.created.vertices.len(), 5);
     assert!(near(position(cage, 21), Vec3::new(1.5, 1.5, 0.0)));
     let middles: Vec<Vec3> = (17..=20).map(|n| position(cage, n)).collect();
-    for want in [Vec3::new(1.5, 1.0, 0.0), Vec3::new(2.0, 1.5, 0.0), Vec3::new(1.5, 2.0, 0.0), Vec3::new(1.0, 1.5, 0.0)] {
+    for want in [
+        Vec3::new(1.5, 1.0, 0.0),
+        Vec3::new(2.0, 1.5, 0.0),
+        Vec3::new(1.5, 2.0, 0.0),
+        Vec3::new(1.0, 1.5, 0.0),
+    ] {
         assert!(middles.iter().any(|&m| near(m, want)), "{want:?}");
     }
     assert_untouched_kept(&sheet, cage, &[]);
@@ -88,7 +98,9 @@ fn a_simple_subdivision_of_one_face_keeps_the_cage_and_gives_the_faces_beside_co
     assert_eq!(pentagons, 4);
     // The surface of the sheet is as flat as it was.
     for (id, _) in cage.faces() {
-        let normal = cage.face_normal(cage.topology().face_index(id).expect("a face")).expect("a normal");
+        let normal = cage
+            .face_normal(cage.topology().face_index(id).expect("a face"))
+            .expect("a normal");
         assert!(near(normal, Vec3::Z));
     }
 }
@@ -112,7 +124,10 @@ fn a_face_of_any_number_of_sides_becomes_as_many_quads() {
     let cage = builder.finish().cage;
     let out = apply(&cage, &subdivide(&[triangle], SubdivideKind::Simple)).expect("subdivide");
     assert_eq!(counts(&out.cage), (3 + 3 + 1, 3 + 3 + 3, 3));
-    assert!(near(position(&out.cage, 7), Vec3::new(1.0, 1.0, 0.0)), "the average of the corners");
+    assert!(
+        near(position(&out.cage, 7), Vec3::new(1.0, 1.0, 0.0)),
+        "the average of the corners"
+    );
     // A face of 32 sides, the most there is: its point has 32 edges, the most a vertex has.
     let mut builder = CageBuilder::new(&Cage::new());
     let ring: Vec<_> = (0..32)
@@ -207,7 +222,10 @@ fn an_exact_subdivision_keeps_the_numbers_of_the_old_vertices_and_numbers_the_ne
         assert!(near(position(&out.cage, 9 + k), refined.mesh.points()[8 + k as usize]));
     }
     for k in 0..6 {
-        assert!(near(position(&out.cage, 21 + k), refined.mesh.points()[20 + k as usize]));
+        assert!(near(
+            position(&out.cage, 21 + k),
+            refined.mesh.points()[20 + k as usize]
+        ));
     }
     // The first quad of a face has its number.
     for number in 1..=6 {
@@ -258,7 +276,10 @@ fn a_frozen_vertex_stays_also_when_an_exact_subdivision_would_move_it() {
 fn nothing_unknown_and_too_many_corners_are_refused() {
     let sheet = grid(3, 3, |_, _| 0.0);
     for kind in [SubdivideKind::Simple, SubdivideKind::Exact] {
-        assert_eq!(apply(&sheet, &subdivide(&[], kind)).err(), Some(CageError::EmptySelection));
+        assert_eq!(
+            apply(&sheet, &subdivide(&[], kind)).err(),
+            Some(CageError::EmptySelection)
+        );
         let stranger = CageFaceId::from_index(900);
         assert_eq!(
             apply(&sheet, &subdivide(&[stranger], kind)).err(),
@@ -292,7 +313,10 @@ fn the_same_subdivision_gives_the_same_cage_and_the_input_stays() {
     let before = fingerprint(&sheet);
     for kind in [SubdivideKind::Simple, SubdivideKind::Exact] {
         let op = subdivide(&all_faces(&sheet), kind);
-        let (a, b) = (apply(&sheet, &op).expect("subdivide"), apply(&sheet, &op).expect("subdivide"));
+        let (a, b) = (
+            apply(&sheet, &op).expect("subdivide"),
+            apply(&sheet, &op).expect("subdivide"),
+        );
         assert_eq!(fingerprint(&a.cage), fingerprint(&b.cage));
     }
     assert_eq!(fingerprint(&sheet), before);

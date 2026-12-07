@@ -56,7 +56,10 @@ fn one_side_of_one_edge_gets_a_strip_and_the_faces_beside_it_a_corner() {
     let cage = &out.cage;
     assert_eq!(counts(cage), (18, 27, 10));
     assert_eq!(euler(cage), 1);
-    assert_eq!(created_positions(&out), vec![Vec3::new(1.0, 0.5, 0.0), Vec3::new(2.0, 0.5, 0.0)]);
+    assert_eq!(
+        created_positions(&out),
+        vec![Vec3::new(1.0, 0.5, 0.0), Vec3::new(2.0, 0.5, 0.0)]
+    );
     assert_eq!(out.created.faces.len(), 1);
     assert_eq!(out.selection.edges.len(), 1);
     let new = out.selection.edges[0];
@@ -70,7 +73,9 @@ fn one_side_of_one_edge_gets_a_strip_and_the_faces_beside_it_a_corner() {
     assert_untouched_kept(&sheet, cage, &[]);
     // The strip is next to the edge: its area is half the face.
     let strip = out.created.faces[0];
-    let area = cage.face_area_vector(cage.topology().face_index(strip).expect("a face")).z;
+    let area = cage
+        .face_area_vector(cage.topology().face_index(strip).expect("a face"))
+        .z;
     assert!((area - 0.5).abs() < 1e-12);
 }
 
@@ -97,14 +102,21 @@ fn both_sides_of_an_edge_are_offset_and_a_boundary_edge_has_one() {
 fn a_chain_of_edges_has_one_new_vertex_on_the_side_two_faces_share_and_ends_with_a_face_of_five_sides() {
     let sheet = grid(3, 3, |_, _| 0.0);
     // The two edges along y = 1 on the left, offset into the two faces below them.
-    let edges = [edge_between(&sheet, 5, 6).expect("an edge"), edge_between(&sheet, 6, 7).expect("an edge")];
+    let edges = [
+        edge_between(&sheet, 5, 6).expect("an edge"),
+        edge_between(&sheet, 6, 7).expect("an edge"),
+    ];
     let below = [face(&sheet, 1), face(&sheet, 2)];
     let out = apply(&sheet, &offset(&edges, 0.25, OffsetSide::Faces(below.to_vec()))).expect("offset");
     let cage = &out.cage;
     // Three new vertices: one on the side the two faces share, one on the boundary at the left end, one at the right end.
     assert_eq!(
         created_positions(&out),
-        vec![Vec3::new(0.0, 0.75, 0.0), Vec3::new(1.0, 0.75, 0.0), Vec3::new(2.0, 0.75, 0.0)]
+        vec![
+            Vec3::new(0.0, 0.75, 0.0),
+            Vec3::new(1.0, 0.75, 0.0),
+            Vec3::new(2.0, 0.75, 0.0)
+        ]
     );
     assert_eq!(counts(cage), (19, 29, 11));
     assert_eq!(euler(cage), 1);
@@ -118,7 +130,10 @@ fn a_chain_of_edges_has_one_new_vertex_on_the_side_two_faces_share_and_ends_with
 fn a_chain_that_turns_a_corner_of_a_face_meets_at_the_crossing_of_its_new_edges() {
     let sheet = grid(3, 3, |_, _| 0.0);
     // The bottom and the right side of the middle face, offset into it.
-    let edges = [edge_between(&sheet, 6, 7).expect("an edge"), edge_between(&sheet, 7, 11).expect("an edge")];
+    let edges = [
+        edge_between(&sheet, 6, 7).expect("an edge"),
+        edge_between(&sheet, 7, 11).expect("an edge"),
+    ];
     let middle = face(&sheet, 5);
     let out = apply(&sheet, &offset(&edges, 0.25, OffsetSide::Faces(vec![middle]))).expect("offset");
     let cage = &out.cage;
@@ -134,7 +149,9 @@ fn a_chain_that_turns_a_corner_of_a_face_meets_at_the_crossing_of_its_new_edges(
     assert_eq!(faces_with(cage, 5), vec![4, 8]);
     assert_eq!(out.selection.edges.len(), 2);
     // The areas add up to the face: the remainder is 0.75 × 0.75.
-    let remainder = cage.face_area_vector(cage.topology().face_index(middle).expect("a face")).z;
+    let remainder = cage
+        .face_area_vector(cage.topology().face_index(middle).expect("a face"))
+        .z;
     assert!((remainder - 0.5625).abs() < 1e-12);
 }
 
@@ -142,7 +159,10 @@ fn a_chain_that_turns_a_corner_of_a_face_meets_at_the_crossing_of_its_new_edges(
 fn chosen_sides_that_are_not_in_a_row_are_offset_one_run_each() {
     let sheet = grid(3, 3, |_, _| 0.0);
     // The bottom and the top of the middle face.
-    let edges = [edge_between(&sheet, 6, 7).expect("an edge"), edge_between(&sheet, 10, 11).expect("an edge")];
+    let edges = [
+        edge_between(&sheet, 6, 7).expect("an edge"),
+        edge_between(&sheet, 10, 11).expect("an edge"),
+    ];
     let middle = face(&sheet, 5);
     let out = apply(&sheet, &offset(&edges, 0.25, OffsetSide::Faces(vec![middle]))).expect("offset");
     let cage = &out.cage;
@@ -150,7 +170,9 @@ fn chosen_sides_that_are_not_in_a_row_are_offset_one_run_each() {
     assert_eq!(euler(cage), 1);
     // The face is a strip at the bottom, a strip at the top and what lies between; the two faces beside it have six.
     assert_eq!(faces_with(cage, 6), vec![4, 6]);
-    let remainder = cage.face_area_vector(cage.topology().face_index(middle).expect("a face")).z;
+    let remainder = cage
+        .face_area_vector(cage.topology().face_index(middle).expect("a face"))
+        .z;
     assert!((remainder - 0.5).abs() < 1e-12);
     // At a half the two new edges would be one.
     assert!(matches!(
@@ -172,7 +194,11 @@ fn the_pieces_of_a_side_keep_its_tag_and_the_chosen_edge_is_not_changed() {
     builder.set_sharpness(edge_between(&sheet, 6, 7).expect("an edge"), Sharpness::Semi(2.0));
     let tagged = builder.finish().cage;
     let edge = edge_between(&tagged, 6, 7).expect("an edge");
-    let out = apply(&tagged, &offset(&[edge], 0.5, OffsetSide::Faces(vec![face(&tagged, 2)]))).expect("offset");
+    let out = apply(
+        &tagged,
+        &offset(&[edge], 0.5, OffsetSide::Faces(vec![face(&tagged, 2)])),
+    )
+    .expect("offset");
     let cage = &out.cage;
     let number_at = |x: f64| {
         out.created
@@ -219,7 +245,10 @@ fn a_face_with_every_side_chosen_or_new_edges_that_run_parallel_have_no_offset()
         (1, 1) => Vec3::new(2.0, 0.0, 0.0),
         _ => Vec3::new(1.0, 1.0, 0.0),
     });
-    let sides = [edge_between(&flat, 1, 2).expect("an edge"), edge_between(&flat, 2, 4).expect("an edge")];
+    let sides = [
+        edge_between(&flat, 1, 2).expect("an edge"),
+        edge_between(&flat, 2, 4).expect("an edge"),
+    ];
     let only = face(&flat, 1);
     assert_eq!(
         apply(&flat, &offset(&sides, 1e-7, OffsetSide::Faces(vec![only]))).err(),
@@ -265,7 +294,11 @@ fn the_parameters_are_checked() {
     let ring: Vec<_> = (0..32)
         .map(|k| {
             let angle = f64::from(k) * std::f64::consts::TAU / 32.0;
-            builder.add_vertex(Vec3::new(10.0 * pm_numerics::cos(angle), 10.0 * pm_numerics::sin(angle), 0.0))
+            builder.add_vertex(Vec3::new(
+                10.0 * pm_numerics::cos(angle),
+                10.0 * pm_numerics::sin(angle),
+                0.0,
+            ))
         })
         .collect();
     let polygon = builder.add_face(&ring);
@@ -287,7 +320,10 @@ fn the_parameters_are_checked() {
 fn the_same_offset_gives_the_same_cage_and_the_input_stays() {
     let sheet = grid(3, 3, |i, j| (i + j) as f64 * 0.1);
     let before = fingerprint(&sheet);
-    let edges = [edge_between(&sheet, 5, 6).expect("an edge"), edge_between(&sheet, 6, 7).expect("an edge")];
+    let edges = [
+        edge_between(&sheet, 5, 6).expect("an edge"),
+        edge_between(&sheet, 6, 7).expect("an edge"),
+    ];
     let op = offset(&edges, 0.3, OffsetSide::Both);
     let (a, b) = (apply(&sheet, &op).expect("offset"), apply(&sheet, &op).expect("offset"));
     assert_eq!(fingerprint(&a.cage), fingerprint(&b.cage));

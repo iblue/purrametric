@@ -663,7 +663,9 @@ impl CageTopology {
                 // a side without a neighbour in the region.
                 let mut next = self.next(h);
                 while !on_boundary(next) {
-                    let across = self.twin(next).expect("a side with a neighbour in the region has a twin");
+                    let across = self
+                        .twin(next)
+                        .expect("a side with a neighbour in the region has a twin");
                     next = self.next(across);
                 }
                 if next == first {

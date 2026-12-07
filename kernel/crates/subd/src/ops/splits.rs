@@ -184,7 +184,10 @@ mod tests {
     #[test]
     fn the_splits_of_an_edge_are_kept_in_order_along_it() {
         let cage = grid(1, 1, |_, _| 0.0);
-        let edge = cage.topology().edge_index(grid_edge(&cage, 1, (0, 0), (1, 0))).expect("an edge");
+        let edge = cage
+            .topology()
+            .edge_index(grid_edge(&cage, 1, (0, 0), (1, 0)))
+            .expect("an edge");
         let mut builder = CageBuilder::new(&cage);
         let (a, b, c) = (
             builder.add_vertex(Vec3::ZERO),
@@ -196,7 +199,11 @@ mod tests {
         splits.insert(edge, 0.2, b);
         splits.insert(edge, 0.2, c);
         let order: Vec<_> = splits.on_edge(edge).iter().map(|&(_, v)| v).collect();
-        assert_eq!(order, vec![b, c, a], "ascending, equal parameters in the order recorded");
+        assert_eq!(
+            order,
+            vec![b, c, a],
+            "ascending, equal parameters in the order recorded"
+        );
         assert!(splits.on_edge(crate::EdgeIndex::from_at(3)).is_empty());
         assert_eq!(splits.edges().collect::<Vec<_>>(), vec![edge]);
     }
@@ -206,7 +213,9 @@ mod tests {
         let cage = grid(2, 1, |_, _| 0.0);
         let topology = cage.topology();
         // The shared edge between the two quads, split twice. The first quad runs it upwards, the second downwards.
-        let shared = topology.edge_index(grid_edge(&cage, 2, (1, 0), (1, 1))).expect("an edge");
+        let shared = topology
+            .edge_index(grid_edge(&cage, 2, (1, 0), (1, 1)))
+            .expect("an edge");
         let mut builder = CageBuilder::new(&cage);
         let low = builder.add_vertex(Vec3::new(1.0, 0.25, 0.0));
         let high = builder.add_vertex(Vec3::new(1.0, 0.75, 0.0));
@@ -246,11 +255,17 @@ mod tests {
         let mut splits = EdgeSplits::new();
         splits.insert(shared, 0.5, middle);
         assert_eq!(EdgeSplits::point_on_edge(&cage, shared, 0.5), Vec3::new(1.0, 0.5, 0.0));
-        splits.insert_into_faces(&cage, &mut builder, &BTreeSet::new()).expect("a face with six corners");
+        splits
+            .insert_into_faces(&cage, &mut builder, &BTreeSet::new())
+            .expect("a face with six corners");
         splits.tag_pieces(&cage, &mut builder, |tag| tag);
         let (below, above) = (
-            builder.edge_between(grid_vertex(&cage, 2, 1, 0), middle).expect("a piece"),
-            builder.edge_between(middle, grid_vertex(&cage, 2, 1, 1)).expect("a piece"),
+            builder
+                .edge_between(grid_vertex(&cage, 2, 1, 0), middle)
+                .expect("a piece"),
+            builder
+                .edge_between(middle, grid_vertex(&cage, 2, 1, 1))
+                .expect("a piece"),
         );
         let result = builder.finish().cage;
         assert_eq!(result.edge(below).sharpness(), Sharpness::Semi(2.0));
@@ -263,7 +278,16 @@ mod tests {
         let mut splits = EdgeSplits::new();
         splits.insert(shared, 0.5, middle);
         let skip = BTreeSet::from([FaceIndex::from_at(0), FaceIndex::from_at(1)]);
-        splits.insert_into_faces(&cage, &mut builder, &skip).expect("nothing to insert");
-        assert_eq!(builder.cage().face(cage.topology().face_id(FaceIndex::from_at(0))).corners().len(), 4);
+        splits
+            .insert_into_faces(&cage, &mut builder, &skip)
+            .expect("nothing to insert");
+        assert_eq!(
+            builder
+                .cage()
+                .face(cage.topology().face_id(FaceIndex::from_at(0)))
+                .corners()
+                .len(),
+            4
+        );
     }
 }

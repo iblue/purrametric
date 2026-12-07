@@ -7,12 +7,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::VertexKind;
 use crate::cage::{Cage, Element, Elements};
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId, EdgeIndex, FaceIndex, VertexIndex};
 use crate::sharpness::Sharpness;
 use crate::topology::CageTopology;
 use crate::walk::QUAD_SIDES;
-use crate::VertexKind;
 
 /// Which kinds of elements a query is about: the kinds a click picks, several of which may be on.
 ///
@@ -196,7 +196,11 @@ impl Cage {
     /// The elements of a selection as dense indices; handles the cage does not hold are dropped.
     fn indexed(&self, topology: &CageTopology, selection: &Elements) -> Found {
         Found {
-            vertices: selection.vertices.iter().filter_map(|&v| topology.vertex_index(v)).collect(),
+            vertices: selection
+                .vertices
+                .iter()
+                .filter_map(|&v| topology.vertex_index(v))
+                .collect(),
             edges: selection.edges.iter().filter_map(|&e| topology.edge_index(e)).collect(),
             faces: selection.faces.iter().filter_map(|&f| topology.face_index(f)).collect(),
         }
@@ -210,17 +214,15 @@ impl Cage {
         vertices.sort_by_key(|&v| self.vertex(v).number());
         edges.sort_by_key(|&e| self.edge(e).number());
         faces.sort_by_key(|&f| self.face(f).number());
-        Elements {
-            vertices,
-            edges,
-            faces,
-        }
+        Elements { vertices, edges, faces }
     }
 
     /// Every element of the chosen kinds.
     fn everything(topology: &CageTopology, kinds: ElementKinds, found: &mut Found) {
         if kinds.vertices {
-            found.vertices.extend((0..topology.vertex_count()).map(VertexIndex::from_at));
+            found
+                .vertices
+                .extend((0..topology.vertex_count()).map(VertexIndex::from_at));
         }
         if kinds.edges {
             found.edges.extend((0..topology.edge_count()).map(EdgeIndex::from_at));
@@ -544,9 +546,7 @@ impl Cage {
             VertexKind::Smooth => sectors.iter().any(|sector| !sector.closed || sector.faces.len() != 4),
             VertexKind::Dart => true,
             VertexKind::Crease => sectors.iter().any(|sector| sector.faces.len() != 2),
-            VertexKind::Corner | VertexKind::AutomaticCorner => {
-                sectors.iter().any(|sector| sector.faces.len() != 1)
-            }
+            VertexKind::Corner | VertexKind::AutomaticCorner => sectors.iter().any(|sector| sector.faces.len() != 1),
         }
     }
 }

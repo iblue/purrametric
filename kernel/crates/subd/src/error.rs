@@ -184,6 +184,8 @@ pub enum CageError {
     ExactNeedsComponent(CageFaceId),
     /// A bevel is wider than the faces beside the edge allow.
     BevelTooLarge(CageEdgeId),
+    /// A chosen edge of a Bevel has one face: a bevel is made between two faces.
+    BevelBoundary(CageEdgeId),
     /// The two sides of a Bridge have different numbers of vertices.
     BridgeCounts {
         /// The number of vertices of the first side.
@@ -250,6 +252,7 @@ impl CageError {
             | CageError::RepeatedPoint(_)
             | CageError::ExactNeedsComponent(_)
             | CageError::BevelTooLarge(_)
+            | CageError::BevelBoundary(_)
             | CageError::BridgeCounts { .. }
             | CageError::BridgeKinds(_)
             | CageError::NotALoop(_)

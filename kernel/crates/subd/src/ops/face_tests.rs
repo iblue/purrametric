@@ -17,17 +17,17 @@ fn positions(points: &[Vec3]) -> Vec<FacePoint> {
 
 #[test]
 fn a_face_through_three_points_is_a_triangle_with_new_vertices() {
-    let applied = apply(
-        &Cage::new(),
-        &face_op(positions(&[Vec3::ZERO, Vec3::X, Vec3::Y])),
-    )
-    .expect("a triangle");
+    let applied = apply(&Cage::new(), &face_op(positions(&[Vec3::ZERO, Vec3::X, Vec3::Y]))).expect("a triangle");
     assert_eq!(counts(&applied.cage), (3, 3, 1));
     assert_eq!(applied.created.vertices.len(), 3);
     assert_eq!(applied.created.edges.len(), 3);
     assert_eq!(applied.created.faces.len(), 1);
     assert_eq!(applied.selection.faces, applied.created.faces);
-    assert_eq!(corners(&applied.cage, 1), vec![1, 2, 3], "the vertices are numbered in the order of the points");
+    assert_eq!(
+        corners(&applied.cage, 1),
+        vec![1, 2, 3],
+        "the vertices are numbered in the order of the points"
+    );
 }
 
 #[test]
@@ -68,11 +68,8 @@ fn a_face_that_closes_a_hole_keeps_the_orientation_and_the_volume() {
     let open = builder.finish().cage;
     assert_eq!(open.vertex_count(), 8);
     // The face as it was closes the cage; a face that runs the other way runs against its neighbours.
-    let applied = apply(
-        &open,
-        &face_op(loop_.iter().map(|&v| FacePoint::Vertex(v)).collect()),
-    )
-    .expect("the original face again");
+    let applied =
+        apply(&open, &face_op(loop_.iter().map(|&v| FacePoint::Vertex(v)).collect())).expect("the original face again");
     assert!(applied.cage.topology().is_component_closed(0));
     assert!((applied.cage.signed_volume() - cube.signed_volume()).abs() < 1e-12);
     let reversed: Vec<_> = loop_.iter().rev().map(|&v| FacePoint::Vertex(v)).collect();
@@ -96,7 +93,16 @@ fn a_third_face_on_an_edge_and_a_second_fan_at_a_vertex_are_not_manifold() {
     let Some(CageError::NotManifold(Element::Edge(edge))) = third else {
         panic!("{third:?}");
     };
-    assert_eq!(sheet.edge(edge).vertices().map(|v| sheet.vertex(v).number()).iter().copied().min(), Some(5));
+    assert_eq!(
+        sheet
+            .edge(edge)
+            .vertices()
+            .map(|v| sheet.vertex(v).number())
+            .iter()
+            .copied()
+            .min(),
+        Some(5)
+    );
     // A face that touches the middle vertex only, which is inside the surface.
     let pinch = apply(
         &sheet,
@@ -130,16 +136,30 @@ fn the_points_of_a_face_are_checked() {
     let stranger = CageVertexId::from_index(5000);
     let unknown = apply(
         &sheet,
-        &face_op(vec![FacePoint::Vertex(stranger), FacePoint::Vertex(a), FacePoint::Vertex(b)]),
+        &face_op(vec![
+            FacePoint::Vertex(stranger),
+            FacePoint::Vertex(a),
+            FacePoint::Vertex(b),
+        ]),
     )
     .err();
     assert_eq!(unknown, Some(CageError::UnknownElement(Element::Vertex(stranger))));
-    let nan = apply(&Cage::new(), &face_op(positions(&[Vec3::X, Vec3::Y, Vec3::new(f64::NAN, 0.0, 0.0)]))).err();
+    let nan = apply(
+        &Cage::new(),
+        &face_op(positions(&[Vec3::X, Vec3::Y, Vec3::new(f64::NAN, 0.0, 0.0)])),
+    )
+    .err();
     assert_eq!(nan, Some(CageError::NotFinite(Parameter::Points)));
-    let far = apply(&Cage::new(), &face_op(positions(&[Vec3::X, Vec3::Y, Vec3::new(1e9, 0.0, 0.0)]))).err();
+    let far = apply(
+        &Cage::new(),
+        &face_op(positions(&[Vec3::X, Vec3::Y, Vec3::new(1e9, 0.0, 0.0)])),
+    )
+    .err();
     assert!(matches!(far, Some(CageError::PositionOutsideModel(_))), "{far:?}");
     // The largest face is accepted.
-    let ring: Vec<Vec3> = (0..32).map(|k| Vec3::new(pm_numerics::cos(f64::from(k)), pm_numerics::sin(f64::from(k)), 0.0)).collect();
+    let ring: Vec<Vec3> = (0..32)
+        .map(|k| Vec3::new(pm_numerics::cos(f64::from(k)), pm_numerics::sin(f64::from(k)), 0.0))
+        .collect();
     assert!(apply(&Cage::new(), &face_op(positions(&ring))).is_ok());
 }
 

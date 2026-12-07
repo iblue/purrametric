@@ -930,7 +930,12 @@ mod tests {
 
     #[test]
     fn the_area_vector_of_a_polygon_is_its_normal_times_its_area() {
-        let square = [Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 3.0, 0.0), Vec3::new(0.0, 3.0, 0.0)];
+        let square = [
+            Vec3::ZERO,
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.0, 3.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.0),
+        ];
         assert_eq!(Vec3::area_vector(square), Vec3::new(0.0, 0.0, 6.0));
         // The other way round it faces the other way.
         assert_eq!(Vec3::area_vector(square.into_iter().rev()), Vec3::new(0.0, 0.0, -6.0));
@@ -952,7 +957,12 @@ mod tests {
 
     #[test]
     fn the_area_vector_of_a_skew_quadrilateral_is_half_the_cross_of_its_diagonals() {
-        let (a, b, c, d) = (Vec3::ZERO, Vec3::new(1.0, 0.0, 0.5), Vec3::new(1.0, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.5));
+        let (a, b, c, d) = (
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 0.5),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.5),
+        );
         let expected = (c - a).cross(d - b) * 0.5;
         assert!((Vec3::area_vector([a, b, c, d]) - expected).length() < 1e-15);
     }

@@ -42,7 +42,14 @@ fn a_loop_across_a_strip_of_quads_splits_each_quad_in_two() {
     assert_eq!(euler(cage), 1);
     let expected: Vec<Vec3> = (0..4).map(|i| Vec3::new(f64::from(i), 0.5, 0.0)).collect();
     assert_eq!(created_positions(&out), expected);
-    assert_eq!((out.created.vertices.len(), out.created.faces.len(), out.created.edges.len()), (4, 3, 11));
+    assert_eq!(
+        (
+            out.created.vertices.len(),
+            out.created.faces.len(),
+            out.created.edges.len()
+        ),
+        (4, 3, 11)
+    );
     // The new edges across the ring are the selection; they join new vertices and are smooth.
     assert_eq!(out.selection.edges.len(), 3);
     for &across in &out.selection.edges {
@@ -56,7 +63,9 @@ fn a_loop_across_a_strip_of_quads_splits_each_quad_in_two() {
         assert!(cage.face_by_number(number).is_some());
     }
     for (id, _) in cage.faces() {
-        let normal = cage.face_normal(cage.topology().face_index(id).expect("a face")).expect("a normal");
+        let normal = cage
+            .face_normal(cage.topology().face_index(id).expect("a face"))
+            .expect("a normal");
         assert!(near(normal, Vec3::Z));
     }
 }
@@ -71,7 +80,16 @@ fn several_loops_divide_the_edges_equally_and_a_ratio_counts_from_the_first_vert
     assert_eq!(counts(&two.cage).2, 9 + 6);
     let mut heights: Vec<f64> = created_positions(&two).iter().map(|p| p.y).collect();
     heights.sort_by(|a, b| a.total_cmp(b));
-    for (found, want) in heights.iter().zip([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0]) {
+    for (found, want) in heights.iter().zip([
+        1.0 / 3.0,
+        1.0 / 3.0,
+        1.0 / 3.0,
+        1.0 / 3.0,
+        2.0 / 3.0,
+        2.0 / 3.0,
+        2.0 / 3.0,
+        2.0 / 3.0,
+    ]) {
         assert!((found - want).abs() < 1e-12);
     }
     // The ratio is counted from the lower end of this edge.
@@ -82,10 +100,17 @@ fn several_loops_divide_the_edges_equally_and_a_ratio_counts_from_the_first_vert
     let upper_first = edge_between(&sheet, 5, 1).expect("an edge");
     assert_eq!(sheet.vertex(sheet.edge(upper_first).vertices()[0]).number(), 5);
     let from_above = apply(&sheet, &insert_loop(upper_first, 1, LoopSpacing::Around(0.25))).expect("a loop");
-    assert!(created_positions(&from_above).iter().all(|p| (p.y - 0.75).abs() < 1e-12));
+    assert!(
+        created_positions(&from_above)
+            .iter()
+            .all(|p| (p.y - 0.75).abs() < 1e-12)
+    );
     // Two loops about a quarter divide the stretch from the end to the middle in three.
     let about = apply(&sheet, &insert_loop(lower_first, 2, LoopSpacing::Around(0.25))).expect("loops");
-    let heights: BTreeSet64 = created_positions(&about).iter().map(|p| (p.y * 1e6).round() as i64).collect();
+    let heights: BTreeSet64 = created_positions(&about)
+        .iter()
+        .map(|p| (p.y * 1e6).round() as i64)
+        .collect();
     assert_eq!(heights.len(), 2);
     assert!(heights.contains(&((1.0 / 6.0 * 1e6_f64).round() as i64)));
     assert!(heights.contains(&((1.0 / 3.0 * 1e6_f64).round() as i64)));
@@ -96,7 +121,10 @@ type BTreeSet64 = std::collections::BTreeSet<i64>;
 #[test]
 fn a_ring_around_a_box_closes_and_keeps_the_volume() {
     let cube = Cage::new()
-        .apply(&CageOp::Box(box_parameters([1.0, 1.0, 1.0], [1, 1, 1])), &crate::NoGeometry)
+        .apply(
+            &CageOp::Box(box_parameters([1.0, 1.0, 1.0], [1, 1, 1])),
+            &crate::NoGeometry,
+        )
         .expect("a box")
         .cage;
     let vertical = cube
@@ -133,8 +161,16 @@ fn a_ring_that_ends_at_a_face_that_is_not_a_quad_gives_it_a_corner() {
     let cage = builder.finish().cage;
     let out = apply(&cage, &insert_loop(edge, 1, LoopSpacing::Equal)).expect("a loop");
     assert_eq!(counts(&out.cage), (7, 9, 3));
-    assert_eq!(out.cage.face(triangle).corners().len(), 4, "the triangle has the new vertex on its side");
-    assert!(created_positions(&out).iter().any(|&p| near(p, Vec3::new(1.0, 0.5, 0.0))));
+    assert_eq!(
+        out.cage.face(triangle).corners().len(),
+        4,
+        "the triangle has the new vertex on its side"
+    );
+    assert!(
+        created_positions(&out)
+            .iter()
+            .any(|&p| near(p, Vec3::new(1.0, 0.5, 0.0)))
+    );
     assert_eq!(euler(&out.cage), 1);
 }
 
@@ -174,7 +210,11 @@ fn the_halves_of_a_split_edge_keep_its_tag_and_the_new_edges_are_smooth() {
     assert_eq!(tag_between(cage, 3, at2), Sharpness::Semi(1.5));
     assert_eq!(tag_between(cage, at2, 7), Sharpness::Semi(1.5));
     assert_eq!(tag_between(cage, at1, at2), Sharpness::Smooth);
-    assert_eq!(tag_between(cage, 1, 2), Sharpness::Crease, "the edges along the ring are not split");
+    assert_eq!(
+        tag_between(cage, 1, 2),
+        Sharpness::Crease,
+        "the edges along the ring are not split"
+    );
 }
 
 #[test]
@@ -194,9 +234,15 @@ fn an_edge_without_a_quad_beside_it_has_no_ring_and_the_parameters_are_checked()
     let edge = edge_between(&sheet, 2, 5).expect("an edge");
     for (count, error) in [
         (0, CageError::CountOutOfRange(Parameter::Loops)),
-        (crate::FACES_PER_DIRECTION_MAX + 1, CageError::CountOutOfRange(Parameter::Loops)),
+        (
+            crate::FACES_PER_DIRECTION_MAX + 1,
+            CageError::CountOutOfRange(Parameter::Loops),
+        ),
     ] {
-        assert_eq!(apply(&sheet, &insert_loop(edge, count, LoopSpacing::Equal)).err(), Some(error));
+        assert_eq!(
+            apply(&sheet, &insert_loop(edge, count, LoopSpacing::Equal)).err(),
+            Some(error)
+        );
     }
     for ratio in [0.0, 1.0, -0.5, 1.5] {
         assert_eq!(
@@ -215,7 +261,13 @@ fn an_edge_without_a_quad_beside_it_has_no_ring_and_the_parameters_are_checked()
         Some(CageError::UnknownElement(Element::Edge(stranger)))
     );
     // The most loops there can be are accepted.
-    assert!(apply(&sheet, &insert_loop(edge, crate::FACES_PER_DIRECTION_MAX, LoopSpacing::Equal)).is_ok());
+    assert!(
+        apply(
+            &sheet,
+            &insert_loop(edge, crate::FACES_PER_DIRECTION_MAX, LoopSpacing::Equal)
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -258,7 +310,11 @@ fn a_frozen_vertex_on_the_ring_stays() {
 fn the_same_loop_gives_the_same_cage_and_the_input_stays() {
     let sheet = grid(3, 3, |i, j| (i * j) as f64 * 0.1);
     let before = fingerprint(&sheet);
-    let op = insert_loop(edge_between(&sheet, 6, 10).expect("an edge"), 2, LoopSpacing::Around(0.3));
+    let op = insert_loop(
+        edge_between(&sheet, 6, 10).expect("an edge"),
+        2,
+        LoopSpacing::Around(0.3),
+    );
     let (a, b) = (apply(&sheet, &op).expect("a loop"), apply(&sheet, &op).expect("a loop"));
     assert_eq!(fingerprint(&a.cage), fingerprint(&b.cage));
     assert_eq!(fingerprint(&sheet), before);

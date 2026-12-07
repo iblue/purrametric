@@ -116,7 +116,11 @@ impl Shell {
 ///
 /// # Errors
 /// [`CageError::NotManifold`] if the boundary of a region touches itself at a vertex.
-pub(crate) fn shells(topology: &CageTopology, faces: &[FaceIndex], grouping: Grouping) -> Result<Vec<Shell>, CageError> {
+pub(crate) fn shells(
+    topology: &CageTopology,
+    faces: &[FaceIndex],
+    grouping: Grouping,
+) -> Result<Vec<Shell>, CageError> {
     match grouping {
         Grouping::PerFace => faces.iter().map(|&face| Shell::new(topology, vec![face])).collect(),
         Grouping::Region => {

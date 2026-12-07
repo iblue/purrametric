@@ -110,10 +110,7 @@ pub(crate) fn run(
     }
     if let Some(refined) = &refined {
         // The vertices of the chosen components move to their points of the step.
-        let moving: BTreeSet<VertexIndex> = faces
-            .iter()
-            .flat_map(|&face| topology.face_vertices(face))
-            .collect();
+        let moving: BTreeSet<VertexIndex> = faces.iter().flat_map(|&face| topology.face_vertices(face)).collect();
         for vertex in moving {
             builder.set_position(topology.vertex_id(vertex), refined.mesh.points()[vertex.at()]);
         }
@@ -148,7 +145,9 @@ pub(crate) fn run(
 
 /// The average of vertices: the face point of a face, whose corners all weigh the same.
 fn average(cage: &Cage, corners: impl Iterator<Item = VertexIndex>) -> Vec3 {
-    let (sum, count) = corners.fold((Vec3::ZERO, 0usize), |(sum, count), v| (sum + cage.position_at(v), count + 1));
+    let (sum, count) = corners.fold((Vec3::ZERO, 0usize), |(sum, count), v| {
+        (sum + cage.position_at(v), count + 1)
+    });
     sum * (1.0 / count as f64)
 }
 

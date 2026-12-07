@@ -5,9 +5,7 @@ use pm_numerics::{Vec3, cos, sin};
 
 use crate::test_support::{cube, grid_edge, grid_with};
 use crate::topology_test_support::{apply, counts, euler, fingerprint, position};
-use crate::{
-    Cage, CageBuilder, CageEdgeId, CageError, CageOp, FaceIndex, FillHoleParameters, HoleFill, Parameter,
-};
+use crate::{Cage, CageBuilder, CageEdgeId, CageError, CageOp, FaceIndex, FillHoleParameters, HoleFill, Parameter};
 
 fn fill(edge: CageEdgeId, fill: HoleFill) -> CageOp {
     CageOp::FillHole(FillHoleParameters { edge, fill })
@@ -64,13 +62,19 @@ fn a_hole_is_closed_by_one_face_a_fan_or_a_grid() {
     assert_eq!(counts(&one.cage), (32, 48, 17));
     assert_eq!(one.created.faces.len(), 1);
     assert_eq!(one.selection.faces, one.created.faces);
-    assert!((upward_area(&one.cage) - full).abs() < 1e-12, "the face runs the right way and covers the hole");
+    assert!(
+        (upward_area(&one.cage) - full).abs() < 1e-12,
+        "the face runs the right way and covers the hole"
+    );
     assert_eq!(one.cage.topology().boundary_chains().len(), 1);
 
     let fan = apply(&sheet, &fill(edge, HoleFill::Fan)).expect("a fan");
     assert_eq!(fan.cage.face_count(), 16 + 12);
     assert_eq!(fan.cage.vertex_count(), 32 + 1);
-    assert!(near(position(&fan.cage, 37), Vec3::new(2.5, 2.5, 0.0)), "the average of the loop");
+    assert!(
+        near(position(&fan.cage, 37), Vec3::new(2.5, 2.5, 0.0)),
+        "the average of the loop"
+    );
     assert!((upward_area(&fan.cage) - full).abs() < 1e-12);
     assert_eq!(euler(&fan.cage), 1);
 
@@ -106,7 +110,11 @@ fn a_grid_over_a_loop_of_ten_has_two_by_three_quads_whichever_corner_it_starts_a
         .position(|&v| near(sheet.position_at(v), Vec3::new(1.0, 1.0, 0.0)))
         .expect("a vertex of the loop");
     let first = chain.vertices[(at + 2) % 10];
-    let a = if near(sheet.position_at(first), Vec3::new(1.0, 3.0, 0.0)) { 2 } else { 3 };
+    let a = if near(sheet.position_at(first), Vec3::new(1.0, 3.0, 0.0)) {
+        2
+    } else {
+        3
+    };
     let out = apply(&sheet, &fill(edge, HoleFill::Grid { a, corner: at as u32 })).expect("a grid");
     assert_eq!(out.cage.face_count(), sheet.face_count() + 6);
     assert_eq!(out.cage.vertex_count(), sheet.vertex_count() + 2);
@@ -145,13 +153,19 @@ fn filling_the_missing_face_of_a_cube_closes_it_with_the_volume_it_had() {
     let open = builder.finish().cage;
     let boundary = open
         .edges()
-        .find(|&(id, _)| open.topology().is_boundary_edge(open.topology().edge_index(id).expect("an edge")))
+        .find(|&(id, _)| {
+            open.topology()
+                .is_boundary_edge(open.topology().edge_index(id).expect("an edge"))
+        })
         .expect("a boundary edge")
         .0;
     for kind in [HoleFill::Face, HoleFill::Fan, HoleFill::Grid { a: 1, corner: 2 }] {
         let out = apply(&open, &fill(boundary, kind)).expect("a fill");
         assert!(out.cage.topology().is_component_closed(0), "{kind:?}");
-        assert!((out.cage.signed_volume() - cube.signed_volume()).abs() < 1e-12, "{kind:?}");
+        assert!(
+            (out.cage.signed_volume() - cube.signed_volume()).abs() < 1e-12,
+            "{kind:?}"
+        );
     }
 }
 
@@ -188,7 +202,10 @@ fn the_loop_is_the_boundary_of_the_cage_and_every_new_edge_is_smooth() {
 fn only_a_boundary_edge_is_on_a_loop_and_the_loop_must_fit_the_fill() {
     let sheet = grid_with_hole(5, 5, 1..4, 1..4, |_, _| 0.0);
     let interior = grid_edge(&sheet, 5, (0, 1), (1, 1));
-    assert_eq!(apply(&sheet, &fill(interior, HoleFill::Face)).err(), Some(CageError::NotALoop(interior)));
+    assert_eq!(
+        apply(&sheet, &fill(interior, HoleFill::Face)).err(),
+        Some(CageError::NotALoop(interior))
+    );
     let stranger = CageEdgeId::from_index(900);
     assert_eq!(
         apply(&sheet, &fill(stranger, HoleFill::Face)).err(),
@@ -239,6 +256,9 @@ fn the_same_fill_gives_the_same_cage_and_the_input_stays() {
     let before = fingerprint(&sheet);
     let op = fill(hole_edge(&sheet, 5, (1, 1), (2, 1)), HoleFill::Grid { a: 2, corner: 3 });
     let (a, b) = (apply(&sheet, &op), apply(&sheet, &op));
-    assert_eq!(fingerprint(&a.expect("a fill").cage), fingerprint(&b.expect("a fill").cage));
+    assert_eq!(
+        fingerprint(&a.expect("a fill").cage),
+        fingerprint(&b.expect("a fill").cage)
+    );
     assert_eq!(fingerprint(&sheet), before);
 }

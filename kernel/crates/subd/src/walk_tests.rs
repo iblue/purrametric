@@ -16,9 +16,7 @@ fn grid_point(cage: &Cage, nx: usize, i: usize, j: usize) -> VertexIndex {
 
 /// The dense index of the edge between two grid points.
 fn edge_between(cage: &Cage, nx: usize, a: (usize, usize), b: (usize, usize)) -> EdgeIndex {
-    cage.topology()
-        .edge_index(grid_edge(cage, nx, a, b))
-        .expect("an edge")
+    cage.topology().edge_index(grid_edge(cage, nx, a, b)).expect("an edge")
 }
 
 /// The dense index of the face of the grid point (i, j) of a grid of nx faces in a row: the face whose lower left
@@ -129,7 +127,10 @@ fn a_ring_around_a_box_closes() {
         .expect("the vertical edge");
     let ring = topology.edge_ring(edge, low);
     // Eight vertical edges around the lower belt of the box, and eight quads.
-    assert_eq!((ring.edges.len(), ring.quads.len(), ring.closed, ring.start), (8, 8, true, 0));
+    assert_eq!(
+        (ring.edges.len(), ring.quads.len(), ring.closed, ring.start),
+        (8, 8, true, 0)
+    );
     assert_eq!(ring.edges[0], edge);
     let belt: BTreeSet<_> = ring.edges.iter().copied().collect();
     assert_eq!(belt.len(), 8);
@@ -180,7 +181,10 @@ fn an_edge_without_a_quad_beside_it_is_a_ring_of_its_own() {
     let cage = builder.finish().cage;
     let topology = cage.topology();
     let ring = topology.edge_ring(EdgeIndex::from_at(0), topology.edge_ends(EdgeIndex::from_at(0))[1]);
-    assert_eq!((ring.edges.len(), ring.quads.len(), ring.closed, ring.start), (1, 0, false, 0));
+    assert_eq!(
+        (ring.edges.len(), ring.quads.len(), ring.closed, ring.start),
+        (1, 0, false, 0)
+    );
     assert_eq!(ring.sides[0][0], topology.edge_ends(EdgeIndex::from_at(0))[1]);
 }
 
@@ -199,8 +203,14 @@ fn the_loop_through_an_edge_of_a_grid_runs_to_the_boundary() {
     let walked = topology.edge_loop(edge_between(&cage, 4, (1, 2), (2, 2)));
     assert!(!walked.closed);
     assert_eq!((walked.vertices.len(), walked.edges.len()), (5, 4));
-    let xs: Vec<f64> = positions(&cage, topology, &walked.vertices).iter().map(|p| p.x).collect();
-    assert!(xs == [0.0, 1.0, 2.0, 3.0, 4.0] || xs == [4.0, 3.0, 2.0, 1.0, 0.0], "{xs:?}");
+    let xs: Vec<f64> = positions(&cage, topology, &walked.vertices)
+        .iter()
+        .map(|p| p.x)
+        .collect();
+    assert!(
+        xs == [0.0, 1.0, 2.0, 3.0, 4.0] || xs == [4.0, 3.0, 2.0, 1.0, 0.0],
+        "{xs:?}"
+    );
     // Edge k joins vertex k and k + 1.
     for (k, &edge) in walked.edges.iter().enumerate() {
         let mut ends = topology.edge_ends(edge);
@@ -252,7 +262,10 @@ fn a_loop_stops_at_a_vertex_of_another_valence() {
     let cage = a_box([1, 1, 1]);
     let topology = cage.topology();
     let walked = topology.edge_loop(EdgeIndex::from_at(0));
-    assert_eq!((walked.vertices.len(), walked.edges.len(), walked.closed), (2, 1, false));
+    assert_eq!(
+        (walked.vertices.len(), walked.edges.len(), walked.closed),
+        (2, 1, false)
+    );
 }
 
 #[test]
@@ -268,7 +281,11 @@ fn a_boundary_edge_goes_on_along_the_boundary_and_an_inner_edge_stops_there() {
     );
     // An inner edge to the boundary: its end on the boundary has three edges, and it stops.
     let inner = topology.edge_loop(edge_between(&cage, 2, (1, 0), (1, 1)));
-    assert_eq!(inner.edges.len(), 2, "the two inner edges of the column, which stop at the boundary");
+    assert_eq!(
+        inner.edges.len(),
+        2,
+        "the two inner edges of the column, which stop at the boundary"
+    );
     assert!(!inner.closed);
 }
 
@@ -312,12 +329,16 @@ fn the_face_loop_of_two_neighbours_is_the_row_of_quads_through_them() {
     let expected: BTreeSet<_> = (0..3).map(|j| grid_face(&cage, 3, 1, j)).collect();
     assert_eq!(column.iter().copied().collect::<BTreeSet<_>>(), expected);
     // Faces that share no edge have no loop.
-    assert!(topology
-        .face_loop(grid_face(&cage, 3, 0, 0), grid_face(&cage, 3, 2, 2))
-        .is_empty());
-    assert!(topology
-        .face_loop(grid_face(&cage, 3, 0, 0), grid_face(&cage, 3, 1, 1))
-        .is_empty());
+    assert!(
+        topology
+            .face_loop(grid_face(&cage, 3, 0, 0), grid_face(&cage, 3, 2, 2))
+            .is_empty()
+    );
+    assert!(
+        topology
+            .face_loop(grid_face(&cage, 3, 0, 0), grid_face(&cage, 3, 1, 1))
+            .is_empty()
+    );
 }
 
 #[test]
@@ -358,7 +379,9 @@ fn the_boundary_chain_of_a_sheet_is_a_closed_loop_in_the_direction_of_its_faces(
     assert_eq!(chain.edges[0], edge_between(&cage, 2, (1, 0), (2, 0)));
     for k in 0..8 {
         let (from, to) = (chain.vertices[k], chain.vertices[(k + 1) % 8]);
-        let half = topology.half_edge_between(from, to).expect("a face runs along the chain");
+        let half = topology
+            .half_edge_between(from, to)
+            .expect("a face runs along the chain");
         assert_eq!(topology.edge(half), chain.edges[k]);
         assert!(topology.twin(half).is_none());
     }
@@ -433,7 +456,11 @@ fn the_boundary_of_one_face_is_its_sides_in_its_order() {
 fn the_boundary_of_a_region_joins_the_sides_of_its_faces_and_leaves_out_the_inner_edges() {
     let cage = grid(3, 3, |_, _| 0.0);
     let topology = cage.topology();
-    let region = [grid_face(&cage, 3, 0, 0), grid_face(&cage, 3, 1, 0), grid_face(&cage, 3, 0, 1)];
+    let region = [
+        grid_face(&cage, 3, 0, 0),
+        grid_face(&cage, 3, 1, 0),
+        grid_face(&cage, 3, 0, 1),
+    ];
     let loops = topology.region_boundary(&region);
     assert_eq!(loops.len(), 1);
     // An L of three quads has eight sides on its boundary, and the same face twice in the list changes nothing.
@@ -448,10 +475,7 @@ fn the_boundary_of_a_region_joins_the_sides_of_its_faces_and_leaves_out_the_inne
 fn the_boundary_of_a_ring_of_faces_is_two_loops_and_of_a_whole_closed_cage_none() {
     let cage = grid(3, 3, |_, _| 0.0);
     let topology = cage.topology();
-    let ring: Vec<_> = (0..9)
-        .filter(|&k| k != 4)
-        .map(FaceIndex::from_at)
-        .collect();
+    let ring: Vec<_> = (0..9).filter(|&k| k != 4).map(FaceIndex::from_at).collect();
     let loops = topology.region_boundary(&ring);
     assert_eq!(loops.len(), 2);
     let sizes: BTreeSet<_> = loops.iter().map(|c| c.edges.len()).collect();
@@ -484,9 +508,15 @@ fn the_vertex_helpers_list_the_edges_and_faces_around_a_vertex() {
     let cage = grid(2, 2, |_, _| 0.0);
     let topology = cage.topology();
     let centre = grid_point(&cage, 2, 1, 1);
-    assert_eq!((topology.vertex_edges(centre).len(), topology.vertex_faces(centre).len()), (4, 4));
+    assert_eq!(
+        (topology.vertex_edges(centre).len(), topology.vertex_faces(centre).len()),
+        (4, 4)
+    );
     let side = grid_point(&cage, 2, 1, 0);
-    assert_eq!((topology.vertex_edges(side).len(), topology.vertex_faces(side).len()), (3, 2));
+    assert_eq!(
+        (topology.vertex_edges(side).len(), topology.vertex_faces(side).len()),
+        (3, 2)
+    );
     let (a, b) = (grid_point(&cage, 2, 0, 0), grid_point(&cage, 2, 1, 0));
     assert_eq!(topology.other_end(edge_between(&cage, 2, (0, 0), (1, 0)), a), b);
     assert!(topology.half_edge_between(a, b).is_some());
