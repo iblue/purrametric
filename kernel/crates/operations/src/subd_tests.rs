@@ -5,7 +5,7 @@ use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
 use pm_geometry::{CurveEval, Frame, PCurveEval, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, cos, sin};
 use pm_subd::{
     Anchor, BoxParameters, Cage, CageBuilder, CageOp, Complex, NoGeometry, Placement, PlaneParameters, Sharpness,
     SubdFaces,
@@ -56,7 +56,7 @@ fn tube_cage(around: usize, along: usize) -> Cage {
     for j in 0..=along {
         for i in 0..around {
             let angle = std::f64::consts::TAU * i as f64 / around as f64;
-            ids.push(builder.add_vertex(Vec3::new(angle.cos(), angle.sin(), j as f64)));
+            ids.push(builder.add_vertex(Vec3::new(cos(angle), sin(angle), j as f64)));
         }
     }
     for j in 0..along {
@@ -74,13 +74,13 @@ fn torus_cage(around: usize, along: usize) -> Cage {
     let mut ids = Vec::new();
     for j in 0..along {
         let tube_angle = std::f64::consts::TAU * j as f64 / along as f64;
-        let radius = 1.0 + 0.4 * tube_angle.cos();
+        let radius = 1.0 + 0.4 * cos(tube_angle);
         for i in 0..around {
             let angle = std::f64::consts::TAU * i as f64 / around as f64;
             ids.push(builder.add_vertex(Vec3::new(
-                radius * angle.cos(),
-                radius * angle.sin(),
-                0.4 * tube_angle.sin(),
+                radius * cos(angle),
+                radius * sin(angle),
+                0.4 * sin(tube_angle),
             )));
         }
     }
@@ -264,6 +264,30 @@ fn an_edge_is_smooth_unless_the_complex_makes_it_sharp() {
     let (world, bodies, complex) = build(&builder.finish().cage);
     assert_eq!(complex.faces().len(), 2);
     assert!(world.body(bodies[0]).edges().all(|e| !e.is_smooth()));
+}
+
+#[test]
+fn where_the_level_changes_a_side_is_several_edges_and_the_body_is_valid() {
+    // The edges of a row of sharpness 2 make the cells beside them of level 2 and the others of level 1: a face of the
+    // finer level ends beside a longer face of the coarser one, so the longer side has a vertex of the finer faces on it
+    // (a T-junction), which splits that side of the coarser face into several edges.
+    let cage = plane_cage([6.0, 4.0], [6, 4]);
+    let mut builder = CageBuilder::new(&cage);
+    for (id, edge) in cage.edges() {
+        let [a, b] = edge.vertices();
+        if (cage.vertex(a).position().y - 2.0).abs() < 1e-9 && (cage.vertex(b).position().y - 2.0).abs() < 1e-9 {
+            builder.set_sharpness(id, Sharpness::Semi(2.0));
+        }
+    }
+    let (world, bodies, complex) = build(&builder.finish().cage);
+    assert!(
+        complex
+            .faces()
+            .iter()
+            .any(|face| face.sides.iter().any(|side| side.len() > 1))
+    );
+    // The loop of a face with such a side has more than its four lanes.
+    assert!(world.body(bodies[0]).faces().any(|f| f.lanes().count() > 4));
 }
 
 #[test]

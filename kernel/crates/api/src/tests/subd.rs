@@ -309,7 +309,7 @@ fn a_vertex_with_too_many_edges_is_refused_with_the_vertex() {
     let ring: Vec<_> = (0..=40)
         .map(|k| {
             let angle = f64::from(k) * std::f64::consts::TAU / 40.0;
-            builder.add_vertex(Vec3::new(angle.cos(), angle.sin(), 0.0))
+            builder.add_vertex(Vec3::new(pm_numerics::cos(angle), pm_numerics::sin(angle), 0.0))
         })
         .collect();
     for k in 0..40 {

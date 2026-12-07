@@ -239,8 +239,8 @@ impl SubdFeature {
         }
         let feature = ctx.feature().clone();
         let refuse = |error: SubdError| FeatureError::Subd(self.failure(&feature, error));
-        let layout = cage.layout(self.faces).map_err(&refuse)?;
-        let complex = layout.surface(&cage.positions()).map_err(&refuse)?;
+        let layout = cage.layout(self.faces).map_err(refuse)?;
+        let complex = layout.surface(&cage.positions()).map_err(refuse)?;
         let creator = ctx.creator().clone();
         let face_name = |number: u32| {
             let id = cage

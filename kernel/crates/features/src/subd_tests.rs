@@ -68,21 +68,29 @@ fn last(part: &Part) -> &State {
     part.state_after(part.features().len() - 1).expect("computed")
 }
 
-/// The names of all faces, edges and vertices of the state.
-fn names(state: &State) -> (BTreeSet<Name>, BTreeSet<Name>, BTreeSet<Name>) {
+/// The names of all faces, edges and vertices of the state, each list sorted.
+fn names(state: &State) -> (Vec<Name>, Vec<Name>, Vec<Name>) {
     let world = state.world();
+    let sorted = |mut names: Vec<Name>| {
+        names.sort();
+        names
+    };
     (
-        world.faces().iter().map(|(_, f)| f.name().clone()).collect(),
-        world
-            .edges()
-            .iter()
-            .map(|(_, e)| e.name().expect("named").clone())
-            .collect(),
-        world
-            .vertices()
-            .iter()
-            .map(|(_, v)| v.name().expect("named").clone())
-            .collect(),
+        sorted(world.faces().iter().map(|(_, f)| f.name().clone()).collect()),
+        sorted(
+            world
+                .edges()
+                .iter()
+                .map(|(_, e)| e.name().expect("named").clone())
+                .collect(),
+        ),
+        sorted(
+            world
+                .vertices()
+                .iter()
+                .map(|(_, v)| v.name().expect("named").clone())
+                .collect(),
+        ),
     )
 }
 
@@ -163,9 +171,12 @@ fn an_edit_far_from_a_component_keeps_the_names_of_its_objects() {
         let world = state.world();
         let body = world.body(state.bodies()[0]);
         assert_eq!(body.kind(), BodyKind::Solid);
-        let faces: BTreeSet<Name> = body.faces().map(|f| f.name().clone()).collect();
-        let edges: BTreeSet<Name> = body.edges().filter_map(|e| e.name().cloned()).collect();
-        let vertices: BTreeSet<Name> = body.vertices().filter_map(|v| v.name().cloned()).collect();
+        let mut faces: Vec<Name> = body.faces().map(|f| f.name().clone()).collect();
+        let mut edges: Vec<Name> = body.edges().filter_map(|e| e.name().cloned()).collect();
+        let mut vertices: Vec<Name> = body.vertices().filter_map(|v| v.name().cloned()).collect();
+        faces.sort();
+        edges.sort();
+        vertices.sort();
         (faces, edges, vertices)
     };
     let mut part = new_part();

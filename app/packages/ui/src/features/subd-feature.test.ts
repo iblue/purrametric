@@ -38,10 +38,11 @@ describe('the Subd feature', () => {
       'error.Subd.FanUnsupported',
       'error.Subd.TwistedBand',
     ];
-    for (const key of keys) {
-      expect(isMessageKey(key), key).toBe(true);
+    const known = keys.filter(isMessageKey);
+    expect(known).toEqual(keys);
+    for (const key of known) {
       for (const locale of ['en', 'de'] as const) {
-        expect(DICTIONARIES[locale][key as keyof (typeof DICTIONARIES)['en']], `${locale} ${key}`).not.toBe('');
+        expect(DICTIONARIES[locale][key], `${locale} ${key}`).not.toBe('');
       }
     }
   });

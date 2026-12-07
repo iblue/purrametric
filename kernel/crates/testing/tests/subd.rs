@@ -108,7 +108,7 @@ fn the_expectations_of_every_part_test_are_those_of_a_fine_mesh_of_the_complex()
                     .next()
                     .unwrap_or_else(|| panic!("{name}: a centroid per solid"));
                 let at = measure.centroid.expect("a closed component has its centroid");
-                let size = measure.area.sqrt();
+                let size = pm_numerics::sqrt(measure.area);
                 assert!(
                     place.dist(at) < pm_testing::PLACE_TOLERANCE * size,
                     "{name}: centroid {place:?} against the mesh {at:?}"
