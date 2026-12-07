@@ -782,6 +782,76 @@ impl Vec3 {
         atan2(self.cross(other).length(), self.dot(other))
     }
 
+    /// The length of the closed polygon through `corners`: the sum of the lengths of its sides, the last joined to the
+    /// first.
+    ///
+    /// # Parameters
+    /// - `corners`: the corners of the polygon in order.
+    ///
+    /// # Returns
+    /// The perimeter; zero for fewer than two corners.
+    ///
+    /// # Cost
+    /// O(corners), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// let square = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+    /// assert_eq!(Vec3::perimeter(&square), 4.0);
+    /// ```
+    pub fn perimeter(corners: &[Vec3]) -> f64 {
+        if corners.len() < 2 {
+            return 0.0;
+        }
+        (0..corners.len())
+            .map(|k| corners[k].dist(corners[(k + 1) % corners.len()]))
+            .sum()
+    }
+
+    /// The area vector of the closed polygon through `corners`: half the sum of p × q over its sides p → q. Its
+    /// direction is the normal of the polygon (the one the corners run counter-clockwise about), its length the area;
+    /// for a polygon that is not planar it is the area of the polygon's projection onto the best-fitting direction
+    /// (the method of Newell), so it is defined for every closed polyline and independent of where the sum starts.
+    ///
+    /// # Parameters
+    /// - `corners`: the corners of the polygon in order; the last is joined to the first.
+    ///
+    /// # Returns
+    /// The area vector; zero for fewer than three corners and for a polygon that is folded flat.
+    ///
+    /// # Cost
+    /// O(corners), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The unit square in the plane z = 1 has area 1 and its normal is +z when it is run counter-clockwise.
+    /// let square = [
+    ///     Vec3::new(0.0, 0.0, 1.0),
+    ///     Vec3::new(1.0, 0.0, 1.0),
+    ///     Vec3::new(1.0, 1.0, 1.0),
+    ///     Vec3::new(0.0, 1.0, 1.0),
+    /// ];
+    /// assert_eq!(Vec3::area_vector(square), Vec3::new(0.0, 0.0, 1.0));
+    /// ```
+    pub fn area_vector(corners: impl IntoIterator<Item = Vec3>) -> Vec3 {
+        let mut corners = corners.into_iter();
+        let Some(first) = corners.next() else {
+            return Vec3::ZERO;
+        };
+        let mut sum = Vec3::ZERO;
+        let mut previous = first;
+        for corner in corners {
+            sum = sum + previous.cross(corner);
+            previous = corner;
+        }
+        sum = sum + previous.cross(first);
+        sum * HALF
+    }
+
     /// The angle of (x, y) from the x axis, counterclockwise about z, in (−π, π]; 0 for a vector along z. Applied
     /// to the local coordinates of a frame, the angle about its axis: the inverse of `Frame::radial`. The
     /// [`Vec2::azimuth`] of [`Vec3::xy`].
@@ -907,6 +977,9 @@ impl From<Vec3> for [f64; 3] {
     }
 }
 
+/// The factor of the area of a triangle: half the cross product of two of its sides.
+const HALF: f64 = 0.5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -923,6 +996,55 @@ mod tests {
     #[should_panic(expected = "the centroid of no point")]
     fn the_centroid_of_no_point_is_a_precondition_violation() {
         let _ = Vec3::centroid(std::iter::empty());
+    }
+
+    #[test]
+    fn the_area_vector_of_a_polygon_is_its_normal_times_its_area() {
+        let square = [
+            Vec3::ZERO,
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.0, 3.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.0),
+        ];
+        assert_eq!(Vec3::area_vector(square), Vec3::new(0.0, 0.0, 6.0));
+        // The other way round it faces the other way.
+        assert_eq!(Vec3::area_vector(square.into_iter().rev()), Vec3::new(0.0, 0.0, -6.0));
+        // The start of the sum does not matter, nor does the position of the plane.
+        let moved = [square[2], square[3], square[0], square[1]].map(|p| p + Vec3::new(5.0, -1.0, 4.0));
+        assert_eq!(Vec3::area_vector(moved), Vec3::new(0.0, 0.0, 6.0));
+        // A triangle is half the cross product of two of its sides.
+        let triangle = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        assert_eq!(Vec3::area_vector(triangle), Vec3::new(0.0, 0.0, 0.5));
+    }
+
+    #[test]
+    fn the_perimeter_of_a_polygon_closes_it() {
+        assert_eq!(Vec3::perimeter(&[]), 0.0);
+        assert_eq!(Vec3::perimeter(&[Vec3::X]), 0.0);
+        // Two corners are a segment run there and back.
+        assert_eq!(Vec3::perimeter(&[Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0)]), 10.0);
+        let triangle = [Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0), Vec3::new(3.0, 4.0, 0.0)];
+        assert_eq!(Vec3::perimeter(&triangle), 12.0);
+    }
+
+    #[test]
+    fn the_area_vector_of_less_than_three_corners_or_a_flat_fold_is_zero() {
+        assert_eq!(Vec3::area_vector([]), Vec3::ZERO);
+        assert_eq!(Vec3::area_vector([Vec3::X]), Vec3::ZERO);
+        assert_eq!(Vec3::area_vector([Vec3::X, Vec3::Y]), Vec3::ZERO);
+        assert_eq!(Vec3::area_vector([Vec3::ZERO, Vec3::X, Vec3::X * 2.0]), Vec3::ZERO);
+    }
+
+    #[test]
+    fn the_area_vector_of_a_skew_quadrilateral_is_half_the_cross_of_its_diagonals() {
+        let (a, b, c, d) = (
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 0.5),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.5),
+        );
+        let expected = (c - a).cross(d - b) * 0.5;
+        assert!((Vec3::area_vector([a, b, c, d]) - expected).length() < 1e-15);
     }
 
     #[test]

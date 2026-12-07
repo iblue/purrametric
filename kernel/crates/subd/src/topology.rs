@@ -520,22 +520,10 @@ impl CageTopology {
     /// assert_eq!(topology.edge_joining(index(c), index(a)), topology.edge_joining(index(a), index(c)));
     /// ```
     pub fn edge_joining(&self, a: VertexIndex, b: VertexIndex) -> Option<EdgeIndex> {
-        let mut last = None;
-        for h in self.fan(a) {
-            if self.target(h) == b {
-                return Some(self.edge(h));
-            }
-            last = Some(h);
-        }
-        // The last edge of an open fan arrives at the vertex: no outgoing half-edge runs along it.
-        let last = last?;
-        if self.is_boundary_vertex(a) {
-            let arriving = self.prev(last);
-            if self.origin(arriving) == b {
-                return Some(self.edge(arriving));
-            }
-        }
-        None
+        // An edge has a half-edge in at least one of its two directions; on a boundary only in one.
+        self.half_edge_between(a, b)
+            .or_else(|| self.half_edge_between(b, a))
+            .map(|h| self.edge(h))
     }
 
     /// The number of components: sets of faces connected through edges with two faces. They are numbered in the order

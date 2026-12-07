@@ -11,10 +11,12 @@
 //! of a primitive is a frame and an anchor.
 
 use pm_geometry::Frame;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Vec3, classify, compare_with_tolerance};
 
-use crate::cage::{Cage, Elements};
+use crate::builder::Built;
+use crate::cage::{Cage, Element, Elements};
 use crate::error::{CageError, Parameter};
+use crate::ids::{CageEdgeId, CageFaceId, CageVertexId, EdgeIndex, FaceIndex, VertexIndex};
 
 pub(crate) mod cuboid;
 pub(crate) mod plane;
@@ -44,6 +46,20 @@ pub(crate) mod support;
 pub(crate) mod transform;
 pub(crate) mod unweld;
 pub(crate) mod weld;
+// The tools that edit the topology (Face, Extrude, Inset, Insert Loop, Offset Edges, Insert Point, Subdivide, Bevel,
+// Bridge, Fill Hole) and what they share.
+pub(crate) mod bevel;
+pub(crate) mod bridge;
+pub(crate) mod extrude;
+pub(crate) mod face;
+pub(crate) mod fill_hole;
+pub(crate) mod insert_loop;
+pub(crate) mod insert_point;
+pub(crate) mod inset;
+pub(crate) mod offset_edges;
+pub(crate) mod region;
+pub(crate) mod splits;
+pub(crate) mod subdivide;
 
 /// The most faces a primitive has along one of its directions.
 ///
@@ -132,4 +148,128 @@ pub(crate) fn count(value: u32, which: Parameter) -> Result<usize, CageError> {
     } else {
         Err(CageError::CountOutOfRange(which))
     }
+}
+
+impl Outcome {
+    /// The outcome of an operation whose builder produced `built`, after the invariants of the cage are checked.
+    ///
+    /// What the user can cause by choosing elements, positions or numbers is found here and returned as an error that
+    /// names the element: an edge with a third face, a face that runs against its neighbour, a vertex whose faces are
+    /// no longer one fan, a face with too many corners, a valence that is too high, a position that is not finite or
+    /// lies outside the model space. The input cage is untouched in every case.
+    ///
+    /// # Parameters
+    /// - `built`: the cage the operation built and the elements it created.
+    /// - `selection`: the elements the tool leaves selected.
+    ///
+    /// # Errors
+    /// [`CageError::NotManifold`] for an edge with a third face, a vertex that is no fan or an edge without a face,
+    /// [`CageError::Orientation`] for two faces that run through an edge in the same direction, and the other
+    /// violations of [`Cage::check`] under their own names.
+    pub(crate) fn checked(built: Built, selection: Elements) -> Result<Outcome, CageError> {
+        built.cage.check().map_err(CageError::into_failure)?;
+        Ok(Outcome {
+            cage: built.cage,
+            created: built.created,
+            selection: tidy(selection),
+        })
+    }
+}
+
+/// The elements in ascending order of their handles, each once.
+pub(crate) fn tidy(mut elements: Elements) -> Elements {
+    elements.vertices.sort_unstable();
+    elements.vertices.dedup();
+    elements.edges.sort_unstable();
+    elements.edges.dedup();
+    elements.faces.sort_unstable();
+    elements.faces.dedup();
+    elements
+}
+
+/// The dense index of a vertex of the cage.
+///
+/// # Errors
+/// [`CageError::UnknownElement`] if the cage does not hold the vertex.
+pub(crate) fn vertex_index(cage: &Cage, vertex: CageVertexId) -> Result<VertexIndex, CageError> {
+    cage.topology()
+        .vertex_index(vertex)
+        .ok_or(CageError::UnknownElement(Element::Vertex(vertex)))
+}
+
+/// The dense index of an edge of the cage.
+///
+/// # Errors
+/// [`CageError::UnknownElement`] if the cage does not hold the edge.
+pub(crate) fn edge_index(cage: &Cage, edge: CageEdgeId) -> Result<EdgeIndex, CageError> {
+    cage.topology()
+        .edge_index(edge)
+        .ok_or(CageError::UnknownElement(Element::Edge(edge)))
+}
+
+/// The dense index of a face of the cage.
+///
+/// # Errors
+/// [`CageError::UnknownElement`] if the cage does not hold the face.
+pub(crate) fn face_index(cage: &Cage, face: CageFaceId) -> Result<FaceIndex, CageError> {
+    cage.topology()
+        .face_index(face)
+        .ok_or(CageError::UnknownElement(Element::Face(face)))
+}
+
+/// The dense indices of faces of the cage, in ascending order and without repeats.
+///
+/// # Errors
+/// [`CageError::EmptySelection`] for no face, [`CageError::UnknownElement`] for a face the cage does not hold.
+pub(crate) fn face_set(cage: &Cage, faces: &[CageFaceId]) -> Result<Vec<FaceIndex>, CageError> {
+    let mut set = faces
+        .iter()
+        .map(|&face| face_index(cage, face))
+        .collect::<Result<Vec<_>, _>>()?;
+    set.sort_unstable();
+    set.dedup();
+    if set.is_empty() {
+        return Err(CageError::EmptySelection);
+    }
+    Ok(set)
+}
+
+/// A distance that may have either sign, checked.
+///
+/// # Errors
+/// [`CageError::NotFinite`] with `which` if the value is not finite.
+pub(crate) fn finite(value: f64, which: Parameter) -> Result<f64, CageError> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(CageError::NotFinite(which))
+    }
+}
+
+/// A ratio strictly between 0 and 1, checked: the value is finite and further from both ends than the resolution of
+/// a parameter.
+///
+/// # Errors
+/// [`CageError::NotFinite`] for a value that is not finite, [`CageError::RatioOutOfRange`] with `which` otherwise.
+pub(crate) fn open_ratio(value: f64, which: Parameter) -> Result<f64, CageError> {
+    finite(value, which)?;
+    let above = compare_with_tolerance(value, 0.0, PARAMETER_RESOLUTION) == Comparison::Greater;
+    let below = compare_with_tolerance(value, 1.0, PARAMETER_RESOLUTION) == Comparison::Less;
+    if above && below {
+        Ok(value)
+    } else {
+        Err(CageError::RatioOutOfRange(which))
+    }
+}
+
+/// A direction as a unit vector, checked.
+///
+/// # Errors
+/// [`CageError::NotFinite`] with `which` for a component that is not finite, [`CageError::ZeroDirection`] for the zero
+/// vector.
+pub(crate) fn direction(value: Vec3, which: Parameter) -> Result<Vec3, CageError> {
+    if !value.is_finite() {
+        return Err(CageError::NotFinite(which));
+    }
+    value.normalized().ok_or(CageError::ZeroDirection)
 }

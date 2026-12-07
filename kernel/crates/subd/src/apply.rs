@@ -31,6 +31,18 @@ use crate::ops::straighten::{self, StraightenParameters};
 use crate::ops::transform::{self, TransformParameters};
 use crate::ops::unweld::{self, UnweldParameters};
 use crate::ops::weld::{self, WeldByDistanceParameters, WeldParameters};
+// The tools that edit the topology (Face, Extrude, Inset, Insert Loop, Offset Edges, Insert Point, Subdivide, Bevel,
+// Bridge, Fill Hole).
+use crate::ops::bevel::{self, BevelParameters};
+use crate::ops::bridge::{self, BridgeParameters};
+use crate::ops::extrude::{self, ExtrudeEdgesParameters, ExtrudeFacesParameters};
+use crate::ops::face::{self, FaceParameters};
+use crate::ops::fill_hole::{self, FillHoleParameters};
+use crate::ops::insert_loop::{self, InsertLoopParameters};
+use crate::ops::insert_point::{self, InsertPointParameters};
+use crate::ops::inset::{self, InsetParameters};
+use crate::ops::offset_edges::{self, OffsetEdgesParameters};
+use crate::ops::subdivide::{self, SubdivideParameters};
 use crate::source::GeometrySource;
 
 /// A tool: one variant per tool, with the parameters of the tool.
@@ -88,6 +100,29 @@ pub enum CageOp {
     Circularize(CircularizeParameters),
     /// Chosen coordinates of vertices are set to a value or their mean.
     SetPosition(SetPositionParameters),
+    // The tools that edit the topology.
+    /// One face through given vertices and new points.
+    Face(FaceParameters),
+    /// Faces pushed out, with new faces around them.
+    ExtrudeFaces(ExtrudeFacesParameters),
+    /// Boundary edges pushed out, with a quad per edge.
+    ExtrudeEdges(ExtrudeEdgesParameters),
+    /// A ring of faces inside the selected faces.
+    Inset(InsetParameters),
+    /// New edge loops across a ring of edges.
+    InsertLoop(InsertLoopParameters),
+    /// An edge between two points on the boundary of one face.
+    InsertPoint(InsertPointParameters),
+    /// Faces split as one refinement step splits them, keeping the cage or the surface.
+    Subdivide(SubdivideParameters),
+    /// Faces that close a boundary loop.
+    FillHole(FillHoleParameters),
+    /// Faces between two boundary chains or two sets of faces.
+    Bridge(BridgeParameters),
+    /// New edges beside selected edges.
+    OffsetEdges(OffsetEdgesParameters),
+    /// Selected edges replaced by a strip of faces.
+    Bevel(BevelParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -182,6 +217,17 @@ impl Cage {
             CageOp::Straighten(parameters) => straighten::run(self, parameters, context)?,
             CageOp::Circularize(parameters) => circularize::run(self, parameters, context)?,
             CageOp::SetPosition(parameters) => set_position::run(self, parameters, context)?,
+            CageOp::Face(parameters) => face::run(self, parameters, context)?,
+            CageOp::ExtrudeFaces(parameters) => extrude::run_faces(self, parameters, context)?,
+            CageOp::ExtrudeEdges(parameters) => extrude::run_edges(self, parameters, context)?,
+            CageOp::Inset(parameters) => inset::run(self, parameters, context)?,
+            CageOp::InsertLoop(parameters) => insert_loop::run(self, parameters, context)?,
+            CageOp::InsertPoint(parameters) => insert_point::run(self, parameters, context)?,
+            CageOp::Subdivide(parameters) => subdivide::run(self, parameters, context)?,
+            CageOp::FillHole(parameters) => fill_hole::run(self, parameters, context)?,
+            CageOp::Bridge(parameters) => bridge::run(self, parameters, context)?,
+            CageOp::OffsetEdges(parameters) => offset_edges::run(self, parameters, context)?,
+            CageOp::Bevel(parameters) => bevel::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {

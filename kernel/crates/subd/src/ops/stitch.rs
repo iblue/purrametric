@@ -60,7 +60,8 @@ pub struct StitchParameters {
 /// numbers of vertices; [`CageError::NotAChain`] if two consecutive vertices of a chain are not joined by an edge;
 /// [`CageError::NotBoundary`] if the edge between them has two faces; [`CageError::RepeatedVertex`] if a vertex is in
 /// two pairs or twice in a chain; [`CageError::NotManifold`] if the weld would not give a manifold surface (an edge
-/// with three faces, faces against each other: the chains face the same way).
+/// with three faces); [`CageError::Orientation`] if the chains face the same way, so that two faces would run through
+/// an edge the same way.
 ///
 /// # Cost
 /// O(n) for chains of n vertices, then the cost of the weld.

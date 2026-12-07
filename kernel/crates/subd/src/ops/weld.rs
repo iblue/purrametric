@@ -78,9 +78,9 @@ pub(crate) struct WeldGroup {
 /// - `groups`: the groups; no vertex is in two groups.
 ///
 /// # Errors
-/// [`CageError::NotManifold`] if the weld makes an edge with three faces or faces against each other, the faces
-/// around a survivor fall into several fans, or a face visits a survivor twice; [`CageError::ValenceTooHigh`] if a
-/// survivor gets too many edges.
+/// [`CageError::NotManifold`] if the weld makes an edge with three faces, the faces around a survivor fall into
+/// several fans, or a face visits a survivor twice; [`CageError::Orientation`] if it makes two faces run through an
+/// edge the same way; [`CageError::ValenceTooHigh`] if a survivor gets too many edges.
 pub(crate) fn weld_groups(cage: &Cage, groups: &[WeldGroup]) -> Result<Outcome, CageError> {
     let mut builder = CageBuilder::new(cage);
     let mut map = BTreeMap::new();

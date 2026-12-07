@@ -29,6 +29,20 @@
 //! valid cage with the elements the tool created and leaves selected ([`Applied`]), or an error that names the
 //! elements or the parameter at fault.
 //!
+//! The tools that edit the topology are [`CageOp::Face`], [`CageOp::ExtrudeFaces`], [`CageOp::ExtrudeEdges`],
+//! [`CageOp::Inset`], [`CageOp::InsertLoop`], [`CageOp::OffsetEdges`], [`CageOp::InsertPoint`], [`CageOp::Subdivide`],
+//! [`CageOp::Bevel`], [`CageOp::Bridge`] and [`CageOp::FillHole`]; each has a parameter type that says what it does, how
+//! lengths are measured and what it leaves selected.
+//!
+//! # Walking the cage and selecting
+//!
+//! [`CageTopology`] walks the cage: the edge ring ([`CageTopology::edge_ring`]), the edge loop
+//! ([`CageTopology::edge_loop`]), the face loop ([`CageTopology::face_loop`]), boundary chains
+//! ([`CageTopology::boundary_chain`], [`CageTopology::boundary_chains`]) and the boundary of a region of faces
+//! ([`CageTopology::region_boundary`]), each with its stop conditions. [`Cage::select`] answers the queries of the
+//! selection tools ([`SelectQuery`]): loops, rings, grow and shrink, the path between two elements, linked components,
+//! the sets of Select Similar, all and invert.
+//!
 //! # Refinement
 //!
 //! [`Mesh::refine`] is one step of the rules of Catmull and Clark with creases, generic over the point type
@@ -58,6 +72,11 @@ mod source;
 mod stencil;
 mod topology;
 
+// Walking the cage, the selection queries, and the measures of faces the tools that edit the topology use.
+mod measure;
+mod select;
+mod walk;
+
 #[cfg(test)]
 mod apply_tests;
 #[cfg(test)]
@@ -86,6 +105,8 @@ mod rules_tests;
 mod shape_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod topology_test_support;
 
 pub use apply::{Applied, CageOp};
 pub use builder::{Built, CageBuilder};
@@ -131,3 +152,17 @@ pub use ops::straighten::StraightenParameters;
 pub use ops::transform::TransformParameters;
 pub use ops::unweld::UnweldParameters;
 pub use ops::weld::{WeldByDistanceParameters, WeldParameters, WeldTarget};
+// The tools that edit the topology, the selection queries and the walks.
+pub use ops::bevel::BevelParameters;
+pub use ops::bridge::{BridgeParameters, BridgeSide};
+pub use ops::extrude::{EdgeDirection, ExtrudeDirection, ExtrudeEdgesParameters, ExtrudeFacesParameters};
+pub use ops::face::{FaceParameters, FacePoint};
+pub use ops::fill_hole::{FillHoleParameters, HoleFill};
+pub use ops::insert_loop::{InsertLoopParameters, LoopSpacing};
+pub use ops::insert_point::{CagePoint, InsertPointParameters};
+pub use ops::inset::{InsetAmount, InsetParameters};
+pub use ops::offset_edges::{OffsetEdgesParameters, OffsetSide};
+pub use ops::region::Grouping;
+pub use ops::subdivide::{SubdivideKind, SubdivideParameters};
+pub use select::{ElementKinds, SelectQuery, SimilarKind};
+pub use walk::{Chain, EdgeRing};

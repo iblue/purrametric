@@ -466,12 +466,12 @@ fn a_stitch_of_chains_that_pair_each_vertex_with_itself_changes_nothing() {
 }
 
 #[test]
-fn a_stitch_of_chains_that_face_the_same_way_is_no_manifold() {
+fn a_stitch_of_chains_that_face_the_same_way_runs_two_faces_through_an_edge_the_same_way() {
     // Two strips on top of each other, both facing up: their seams run the same way.
     let cage = apply(&sheet(1.0, 1.0, [1, 1]), plane_op(Vec3::ZERO, 1.0, 1.0, [1, 1])).cage;
     let (a, b, c, d) = (vertex(&cage, 1), vertex(&cage, 2), vertex(&cage, 5), vertex(&cage, 6));
     let error = fails(&cage, stitch(vec![a, b], vec![d, c], StitchPosition::First));
-    assert!(matches!(error, CageError::NotManifold(Element::Edge(_))), "{error:?}");
+    assert!(matches!(error, CageError::Orientation(_)), "{error:?}");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
