@@ -88,8 +88,8 @@ mod kinds;
 mod layout;
 mod limit;
 mod local;
-mod objective;
 mod obj;
+mod objective;
 mod ops;
 mod query;
 mod refine;
@@ -137,10 +137,11 @@ mod limit_tests;
 #[cfg(test)]
 mod limit_weights_tests;
 #[cfg(test)]
+mod obj_tests;
+#[cfg(test)]
 mod objective_survey;
 #[cfg(test)]
 mod objective_tests;
-mod obj_tests;
 #[cfg(test)]
 mod ops_shape_tests;
 #[cfg(test)]
@@ -160,15 +161,16 @@ mod shape_tests;
 #[cfg(test)]
 mod slice_tests;
 #[cfg(test)]
-mod symmetry_checks_tests;
-#[cfg(test)]
-mod symmetry_ops_tests;
-#[cfg(test)]
 mod surface_support;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(test)]
 mod survey_tests;
+#[cfg(test)]
+mod symmetry_checks_tests;
+#[cfg(test)]
+mod symmetry_ops_tests;
+#[cfg(test)]
 mod symmetry_tests;
 #[cfg(test)]
 mod test_support;
