@@ -2059,6 +2059,17 @@ export const en = {
   'subd.parameter.Planes': 'number of planes',
   'subd.parameter.Axis': 'axis',
   'subd.parameter.Count': 'count',
+  'subd.parameter.Profiles': 'profile curves',
+  'subd.parameter.Path': 'path',
+  'subd.parameter.Rail': 'rail',
+  'subd.parameter.Sections': 'sections',
+  'subd.parameter.Target': 'target curve',
+  'subd.parameter.Chain': 'chain of vertices',
+  'subd.parameter.Sides': 'sides of the face',
+  'subd.parameter.Angle': 'angle',
+  'subd.parameter.Mark': 'marked point',
+  'subd.parameter.Extent': 'extent',
+  'subd.parameter.FacesBetween': 'number of faces between the sections',
   'subd.error.Cage.FaceTooFewCorners': 'The face {e0} has fewer than three corners.',
   'subd.error.Cage.FaceTooManyCorners': 'The face {e0} has more corners than a face may have.',
   'subd.error.Cage.FaceRepeatsVertex': 'The face {e0} visits the vertex {e1} twice.',
@@ -2141,6 +2152,25 @@ export const en = {
   'subd.error.Cage.NoTarget': 'There is no target to pull the vertex {e0} to.',
   'subd.error.Cage.NotMappable': 'The {parameter} cannot be carried to the image the operation is given on.',
   'subd.error.Cage.SymmetricComponent': 'The component of the face {e0} has a symmetry: clear it first.',
+  'subd.error.Cage.CurveNotMeasurable':
+    'The length of the {parameter} could not be determined, so it cannot be divided into equal parts.',
+  'subd.error.Cage.CurveTooShort': 'The {parameter} is too short for its number of faces.',
+  'subd.error.Cage.SectionMismatch':
+    'The section {n0} does not match the others: it is open where another is closed, or has another number of corners.',
+  'subd.error.Cage.SectionsTouch':
+    'The section {n0} and the next pass through the same point, so no curve runs through them.',
+  'subd.error.Cage.CrossesAxis': 'A profile crosses the axis or touches it away from its ends.',
+  'subd.error.Cage.PathUnsupported': 'The {parameter} has no frame that carries a profile along it.',
+  'subd.error.Cage.RailDegenerate':
+    'The marked point lies on the path or the rail passes through the path, so the profile cannot follow the rail.',
+  'subd.error.Cage.ZeroVolume': 'The closed result encloses no volume.',
+  'subd.error.Cage.NotFourSided': 'The face {n0} does not have four sides that close.',
+  'subd.error.Cage.NotARow': 'The vertex {e0} has no row of quads beside the boundary.',
+  'subd.error.Cage.TargetEmpty': 'The target has no extent between the points nearest to the two ends of the chain.',
+  'subd.error.Cage.NoTangentPlane': 'The surface beside the target has no tangent plane near the vertex {e0}.',
+  'subd.error.Cage.TargetMismatch':
+    'The target does not fit the chain: a closed chain needs a closed target without corners.',
+  'subd.error.Cage.ShapeOutsideModel': 'The shape does not fit in the model space.',
   'subd.error.Surface.Fold':
     'The surface folds over itself at {elements}: move the vertices of these faces apart or smooth them.',
   'subd.error.Surface.Degenerate': 'The vertices of {elements} coincide, so the face has no extent.',

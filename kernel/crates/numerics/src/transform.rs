@@ -9,8 +9,8 @@
 //! measured and compared with its tolerance.
 
 use crate::accuracy::{ANGULAR_RESOLUTION, PARAMETER_RESOLUTION};
-use crate::compare::{Comparison, compare_with_tolerance};
-use crate::math::sin_cos;
+use crate::compare::{Comparison, classify, compare_with_tolerance};
+use crate::math::{atan2, sin_cos};
 use crate::matrix3::Mat3;
 use crate::vector::Vec3;
 
@@ -103,6 +103,51 @@ impl Transform {
         Transform::from_translation(-point)
             .then(&Transform::from_rotation(axis, angle))
             .then(&Transform::from_translation(point))
+    }
+
+    /// The rotation about `centre` by the smallest angle that turns the direction `from` to the direction `to`: about the
+    /// axis `from` × `to`. Where the two are parallel within [`ANGULAR_RESOLUTION`] (their cross product is shorter than
+    /// it) there is no such axis: the identity if they point the same way, a half turn about an axis across them if
+    /// they point against each other.
+    ///
+    /// # Parameters
+    /// - `centre`: the point that stays.
+    /// - `from`: the direction to turn.
+    /// - `to`: the direction it is turned to.
+    ///
+    /// # Preconditions
+    /// `from` and `to` are unit vectors.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// // The turn from x to y about the point (1, 0, 0) carries the point (2, 0, 0) to (1, 1, 0).
+    /// let turn = Transform::from_turn_between(Vec3::new(1.0, 0.0, 0.0), Vec3::X, Vec3::Y);
+    /// assert!(turn.apply_point(Vec3::new(2.0, 0.0, 0.0)).dist(Vec3::new(1.0, 1.0, 0.0)) < 1e-12);
+    /// assert!(turn.apply_vector(Vec3::X).dist(Vec3::Y) < 1e-12);
+    /// ```
+    pub fn from_turn_between(centre: Vec3, from: Vec3, to: Vec3) -> Transform {
+        assert!(
+            from.is_unit() && to.is_unit(),
+            "directions are turned as unit vectors, got {from:?} and {to:?}"
+        );
+        let axis = from.cross(to);
+        if let Some(unit) = axis.normalized()
+            && classify(axis.length(), ANGULAR_RESOLUTION) == Comparison::Greater
+        {
+            return Transform::from_rotation_about(centre, unit, atan2(axis.length(), from.dot(to)));
+        }
+        // Parallel: the dot product of two parallel unit vectors is ±1, far from zero.
+        match classify(from.dot(to), ANGULAR_RESOLUTION) {
+            Comparison::Greater => Transform::IDENTITY,
+            Comparison::Less | Comparison::Within => {
+                Transform::from_rotation_about(centre, from.any_perpendicular(), std::f64::consts::PI)
+            }
+        }
     }
 
     /// The uniform scaling by `factor` about the origin. A negative factor is a point reflection.
@@ -354,6 +399,32 @@ mod tests {
             assert!(t.power(k).apply_point(p).dist(by_steps) < 1e-13, "{k}");
             assert!(t.power(-k).apply_point(by_steps).dist(p) < 1e-13, "{k}");
         }
+    }
+
+    #[test]
+    fn a_turn_between_two_directions_is_the_smallest_rotation() {
+        let (from, to) = (Vec3::X, Vec3::new(1.0, 1.0, 1.0).normalized().expect("a direction"));
+        let centre = Vec3::new(0.5, -2.0, 1.0);
+        let turn = Transform::from_turn_between(centre, from, to);
+        assert!(turn.apply_vector(from).dist(to) < 1e-12);
+        assert!(turn.apply_point(centre).dist(centre) < 1e-15, "the centre stays");
+        // The axis is across both directions: a vector along it stays.
+        let axis = from.cross(to).normalized().expect("an axis");
+        assert!(turn.apply_vector(axis).dist(axis) < 1e-12);
+        assert!(turn.is_rigid());
+    }
+
+    #[test]
+    fn a_turn_between_parallel_directions_is_the_identity_and_between_opposite_ones_a_half_turn() {
+        let centre = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(
+            Transform::from_turn_between(centre, Vec3::Y, Vec3::Y),
+            Transform::IDENTITY
+        );
+        let half = Transform::from_turn_between(centre, Vec3::Y, -Vec3::Y);
+        assert!(half.apply_vector(Vec3::Y).dist(-Vec3::Y) < 1e-12);
+        assert!(half.apply_point(centre).dist(centre) < 1e-12);
+        assert!(half.is_rigid() && !half.is_mirror());
     }
 
     fn close(a: Vec3, b: Vec3) -> bool {

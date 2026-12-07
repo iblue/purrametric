@@ -59,7 +59,8 @@ impl Cage {
             SymmetryClass::MovesOnly => {
                 let mut transport = Transport::carrier(&view, named.first().copied(), images)?;
                 let carried = op.carried(&mut transport)?;
-                self.apply_on_domain(op, &carried, &view, context)
+                let seen = transport.seen(op, context);
+                self.apply_on_domain(op, &carried, &view, seen.as_ref().map_or(context, |s| s))
             }
             SymmetryClass::BuildsAndMoves | SymmetryClass::Carried => {
                 let expansion = self.expansion()?;
@@ -83,6 +84,7 @@ impl Cage {
             cage,
             created,
             selection,
+            deviation,
         } = self.run_operation(carried, context)?;
         let cage = self.restore_frozen(cage)?;
         let cage = self.keep_sites(cage, view)?;
@@ -93,7 +95,7 @@ impl Cage {
             &self.numbers.counters,
             Pairing::Fold,
         )?;
-        self.conclude(op, folded, created, selection, &|element| element)
+        self.conclude(op, folded, created, selection, deviation, &|element| element)
     }
 
     /// Runs the operation, carried into the frame of its first element, on the expanded cage and folds the result. An
@@ -108,6 +110,9 @@ impl Cage {
         let named = op.elements();
         let mut transport = Transport::carrier(expansion, named.first().copied(), images)?;
         let carried = op.carried(&mut transport)?;
+        // What the operation asks the targets sees them as the images of the vertices it places see them.
+        let seen = transport.seen(op, context);
+        let context = seen.as_ref().map_or(context, |s| s);
         let Some((build, motion)) = carried.displacement_parts()? else {
             return self.run_on_expansion(op, &carried, expansion, context);
         };
@@ -129,6 +134,7 @@ impl Cage {
             created: surviving(&moved.cage, built.created),
             selection: moved.selection,
             cage: moved.cage,
+            deviation: built.deviation,
         })
     }
 
@@ -146,6 +152,7 @@ impl Cage {
             cage,
             created,
             selection,
+            deviation,
         } = expanded
             .run_operation(carried, context)
             .map_err(|error| error.with_sources(&source))?;
@@ -160,7 +167,7 @@ impl Cage {
             Pairing::Fold,
         )
         .map_err(|error| error.with_sources(&source))?;
-        self.conclude(op, folded, created, selection, &source)
+        self.conclude(op, folded, created, selection, deviation, &source)
     }
 
     /// The result of an operation on the domain of this cage with the moved vertices kept on what they lay on.
@@ -229,6 +236,7 @@ impl Cage {
         folded: Cage,
         created: Elements,
         selection: Elements,
+        deviation: Option<f64>,
         source: &dyn Fn(Element) -> Element,
     ) -> Result<Applied, CageError> {
         let folded = self.restore_frozen(folded)?;
@@ -236,6 +244,6 @@ impl Cage {
         folded.check_symmetries().map_err(|error| error.with_sources(source))?;
         let created = surviving(&folded, created);
         let selection = surviving(&folded, selection);
-        self.finish(op, folded, created, selection)
+        self.finish(op, folded, created, selection, deviation)
     }
 }

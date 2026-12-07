@@ -35,8 +35,8 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use pm_numerics::{
-    Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact, composed,
-    is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
+    Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact,
+    compare_parameters, composed, is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::approximation::composed_bounds;
@@ -716,6 +716,68 @@ impl CurveChain {
                 })
                 .collect(),
         })
+    }
+
+    /// The part of the chain from the place `from` to the place `to`, going on in the direction of travel without wrapping
+    /// round a closed chain: its pieces from the one `from` lies on to the one `to` lies on, the first cut at `from` and
+    /// the last at `to`. A place is a piece of the chain and a parameter of its curve in the range of the piece.
+    ///
+    /// # Parameters
+    /// - `from`: where the part begins.
+    /// - `to`: where it ends.
+    ///
+    /// # Returns
+    /// The part as an open chain; empty if `to` lies before `from` in the direction of travel, or the two places
+    /// coincide (within the parameter resolution on one piece, or the end of a piece and the start of the next).
+    ///
+    /// # Preconditions
+    /// Both pieces are pieces of the chain and both parameters lie in the ranges of their pieces.
+    ///
+    /// # Cost
+    /// O(pieces), a clone of every curve of the part.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Two lines of length 2 and 3 end to end: the part from 1 on the first to 1 on the second has length 1 + 1.
+    /// let piece = |from: Vec3, direction: Vec3, length: f64| {
+    ///     ChainPiece::new(Curve::Line(Line::new(from, direction)), 0.0, length, false)
+    /// };
+    /// let chain = CurveChain::new(
+    ///     vec![piece(Vec3::ZERO, Vec3::X, 2.0), piece(Vec3::new(2.0, 0.0, 0.0), Vec3::Y, 3.0)],
+    ///     false,
+    /// );
+    /// let part = chain.portion((0, 1.0), (1, 1.0)).expect("the second place is after the first");
+    /// assert!((part.length().expect("a length") - 2.0).abs() < 1e-12);
+    /// assert!(chain.portion((1, 1.0), (0, 1.0)).is_none());
+    /// ```
+    pub fn portion(&self, from: (usize, f64), to: (usize, f64)) -> Option<CurveChain> {
+        let n = self.pieces.len();
+        assert!(
+            from.0 < n && to.0 < n,
+            "a place lies on a piece of the chain of {n} pieces"
+        );
+        // How far along its piece, in the direction of travel, a parameter of the curve lies.
+        let along = |piece: usize, t: f64| {
+            let p = &self.pieces[piece];
+            if p.reversed { p.t1 - t } else { t - p.t0 }
+        };
+        let (a, b) = (along(from.0, from.1), along(to.0, to.1));
+        if from.0 > to.0 || (from.0 == to.0 && compare_parameters(a, b) != Comparison::Less) {
+            return None;
+        }
+        let mut pieces = Vec::new();
+        for (i, p) in self.pieces.iter().enumerate().take(to.0 + 1).skip(from.0) {
+            let start = if i == from.0 { from.1 } else { p.start_parameter() };
+            let end = if i == to.0 { to.1 } else { p.end_parameter() };
+            let (lo, hi) = if p.reversed { (end, start) } else { (start, end) };
+            if !is_sliver(lo, hi) {
+                pieces.push(ChainPiece::new(p.curve.clone(), lo, hi, p.reversed));
+            }
+        }
+        (!pieces.is_empty()).then(|| CurveChain::new(pieces, false))
     }
 
     /// The same chain under the rigid motion `t`, the parameter kept: [`CurveChain::similar`] with the factor 1, which

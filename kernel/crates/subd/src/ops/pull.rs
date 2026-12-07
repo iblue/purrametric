@@ -112,13 +112,17 @@ pub(crate) fn run(
 ) -> Result<Outcome, CageError> {
     let offset = finite(parameters.offset, Parameter::Offset)?;
     let (chosen, free) = placed_vertices(cage, &parameters.vertices)?;
-    let target_of = |point: Vec3| context.nearest(point).map(|(foot, normal)| foot + normal * offset);
+    let target_of = |vertex: CageVertexId, point: Vec3| {
+        context
+            .nearest_for(vertex, point)
+            .map(|(foot, normal)| foot + normal * offset)
+    };
     let topology = cage.topology();
     let mut builder = CageBuilder::new(cage);
     match parameters.mode {
         PullMode::Cage => {
             for &vertex in &chosen {
-                let target = target_of(cage.vertex(vertex).position()).ok_or(CageError::NoTarget(vertex))?;
+                let target = target_of(vertex, cage.vertex(vertex).position()).ok_or(CageError::NoTarget(vertex))?;
                 builder.set_position(vertex, target);
             }
         }
@@ -128,8 +132,8 @@ pub(crate) fn run(
             let targets_at = |positions: &[Vec3]| -> Result<Vec<Vec3>, CageError> {
                 free.iter()
                     .map(|&vertex| {
-                        target_of(layout.limit_position(vertex, positions))
-                            .ok_or(CageError::NoTarget(topology.vertex_id(vertex)))
+                        let id = topology.vertex_id(vertex);
+                        target_of(id, layout.limit_position(vertex, positions)).ok_or(CageError::NoTarget(id))
                     })
                     .collect()
             };
