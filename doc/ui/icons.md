@@ -119,3 +119,5 @@ The drawing, including its strokes, stays within the range of about 1.5 to 22.5 
 **Own rules, no adopted icons.** Grid, projection, colors, widths and every drawing are our own work here. Foreign icons, screenshots or their coordinates never serve as a template, not even as a hidden reference, so that the set is not subject to a foreign license.
 
 **Fixed colors instead of theme variables for faces and states.** Only the accent (`A`) comes from the theme. The shades of the faces are tuned to the current accent blue; a second theme would need values of its own for them, which would then move into the theme as CSS variables.
+
+**Provisional icons.** The 55 icons of the SubD mode (`subd*` in `icons.tsx`) are drawn by the rules above and have been looked at on a contact sheet at 16, 26, 48 and 96 px, but the sign-off of step 7 is still open: until it is given they are provisional and may be redrawn without a deprecation. They share one family: an isometric quad grid in grey for what exists and in the accent for what the command makes.

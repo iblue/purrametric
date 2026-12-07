@@ -1055,6 +1055,599 @@ const BODIES = {
     `<path d="M8 10.5A4 4 0 0 1 16 10.5L16 15A4 4 0 0 1 8 15Z" fill="${ACCENT_LIGHT}" stroke="currentColor"/>` +
     `<path d="M12 10.5L12 18.9" stroke-width="1.2"/>` +
     `<path d="M8 12L4.5 12M8 16L5 17.8M16 12L19.5 12M16 16L19 17.8M8.6 8.4L6 6.5M15.4 8.4L18 6.5"/>`,
+  // The icons of the SubD mode: the cage as a quad grid in the isometric projection, grey where it exists and in the
+  // accent where the command makes or changes it; flat where the command works on points and lines alone.
+  subdBox:
+    `<path d="M12 -0.6L18.75 3.3L12 7.2L5.25 3.3Z" fill="${ACCENT_LIGHT}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.25 3.3L12 7.2L12 15L5.25 11.1Z" fill="${ACCENT_MID}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.75 3.3L12 7.2L12 15L18.75 11.1Z" fill="${ACCENT_DARK}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.38 1.35L8.62 5.25" fill="none" stroke="${INK}" stroke-width="0.6"/>` +
+    `<path d="M8.62 1.35L15.38 5.25" fill="none" stroke="${INK}" stroke-width="0.6"/>` +
+    `<path d="M5.25 7.2L12 11.1" fill="none" stroke="${INK}" stroke-width="0.6"/>` +
+    `<path d="M8.62 13.05L8.62 5.25" fill="none" stroke="${INK}" stroke-width="0.6"/>` +
+    `<path d="M15.38 13.05L15.38 5.25" fill="none" stroke="${INK}" stroke-width="0.6"/>` +
+    `<path d="M18.75 7.2L12 11.1" fill="none" stroke="${INK}" stroke-width="0.6"/>`,
+  subdPlane:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdFace:
+    `<path d="M10.65 11.42L19.21 14.8L13.35 18.7L4.79 15.32Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<circle cx="10.65" cy="11.42" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="19.21" cy="14.8" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="13.35" cy="18.7" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="4.79" cy="15.32" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdImport:
+    `<path d="M3.5 3L11 3L14 6L14 15L3.5 15Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M11 3L11 6L14 6" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M6 8.5L11.5 8.5" fill="none" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}"/>` +
+    `<path d="M6 11L11.5 11" fill="none" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}"/>` +
+    `<path d="M16.5 14.2L20.14 16.3L16.5 18.4L12.86 16.3Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M10 18.5L13.2 17.6" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path d="M11.41` +
+    ` 19.36L13.2 17.6L10.75 17.03" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  subdExtrude:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_MID}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${ACCENT_LIGHT}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L12 20L7.5 17.4Z" fill="${ACCENT_MID}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L12 14.8L12 20L16.5 17.4Z" fill="${ACCENT_DARK}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdInset:
+    `<path d="M12 10.12L20.11 14.8L12 19.48L3.89 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 13.24L14.7 14.8L12 16.36L9.3 14.8Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 10.12L12 13.24" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M20.11 14.8L14.7 14.8" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 19.48L12 16.36" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.89 14.8L9.3 14.8" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  subdInsertLoop:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L16.5 17.4" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L7.5 17.4" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="16.5" cy="12.2" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.5" cy="17.4" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdOffsetEdges:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L7.5 17.4" fill="none" stroke="${REFERENCE}" stroke-width="${ACTION}"/>` +
+    `<path d="M14.25 10.9L5.25 16.1" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.75 13.5L9.75 18.7" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  subdInsertPoint:
+    `<path d="M12 10.12L20.11 14.8L12 19.48L3.89 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.05 12.46L6.6 13.24" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="16.05" cy="12.46" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="6.6" cy="13.24" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdSubdivide:
+    `<path d="M12 10.12L20.11 14.8L12 19.48L3.89 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.05 12.46L7.95 17.14" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M7.95 12.46L16.05 17.14" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="14.8" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="16.05" cy="12.46" r="1.3" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.95" cy="17.14" r="1.3" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.95" cy="12.46" r="1.3" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="16.05" cy="17.14" r="1.3" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdBevel:
+    `<path d="M12 9L3.34 14L5.94 15.5L14.6 10.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.6 10.5L5.94 15.5L7.67 14.5L16.33 9.5Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.33 9.5L7.67 14.5L7.67 8.5L16.33 3.5Z" fill="${GREY_MID}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdBridge:
+    `<path d="M12 6L16.16 8.4L12 10.8L7.84 8.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.84 8.4L12 10.8L7.84 13.2L3.69 10.8Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.69 10.8L7.84 13.2L3.69 15.6L-0.47 13.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdFillHole:
+    `<path d="M12 7.4L15.46 9.4L12 11.4L8.54 9.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.54 9.4L12 11.4L8.54 13.4L5.07 11.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.46 9.4L18.93 11.4L15.46 13.4L12 11.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.07 11.4L8.54 13.4L5.07 15.4L1.61 13.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 11.4L15.46 13.4L12 15.4L8.54 13.4Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.93 11.4L22.39 13.4L18.93 15.4L15.46 13.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.54 13.4L12 15.4L8.54 17.4L5.07 15.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.46 13.4L18.93 15.4L15.46 17.4L12 15.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 15.4L15.46 17.4L12 19.4L8.54 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdWeld:
+    `<circle cx="5.5" cy="12" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="18.5" cy="12" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<path d="M8 12L10.2 12" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/><path d="M8` +
+    ` 13.21L10.2 12L8 10.79" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M16 12L13.8 12" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/><path d="M16` +
+    ` 10.79L13.8 12L16 13.21" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="12" r="2.4" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="12" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdWeldByDistance:
+    `<circle cx="12" cy="12" r="8.4" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<circle cx="8.6" cy="9.4" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="15.2" cy="10.2" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="10.6" cy="15.2" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="14.6" cy="15.4" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<path d="M8.6 9.4L11 11.4" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"/><path` +
+    ` d="M8.98 11.01L11 11.4L10.25 9.49" fill="none" stroke="${REFERENCE}"` +
+    ` stroke-width="${GUIDE_WIDTH}"/>` +
+    `<path d="M15.2 10.2L13 11.4" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"/><path` +
+    ` d="M14.11 9.67L13 11.4L15.05 11.41" fill="none" stroke="${REFERENCE}"` +
+    ` stroke-width="${GUIDE_WIDTH}"/>` +
+    `<circle cx="12" cy="12.6" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdStitch:
+    `<path d="M4 3.5L9 6L4 10L9 13L4 17L9 19.5" fill="none" stroke="${REFERENCE}"` +
+    ` stroke-width="${ACTION}"/>` +
+    `<path d="M20 3.5L15 6L20 10L15 13L20 17L15 19.5" fill="none" stroke="${REFERENCE}"` +
+    ` stroke-width="${ACTION}"/>` +
+    `<path d="M9 6L15 6" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M9 13L15 13" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M9 19.5L15 19.5" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  subdUnweld:
+    `<path d="M10 8.5L13.98 10.8L10 13.1L6.02 10.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.58 11.38L19.56 13.68L15.58 15.97L11.6 13.68Z" fill="${GREY_LIGHT}"` +
+    ` stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.98 10.8L10 13.1" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M15.58 11.38L11.6 13.68" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  subdDelete:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="none" stroke="${A}" stroke-width="${OUTLINE}"` +
+    ` stroke-dasharray="1.6 1.4"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.3 12.6L9.7 17" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M5.3 17L9.7 12.6" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  subdDissolve:
+    `<path d="M12 8L19.62 12.4L15.81 14.6L8.19 10.2Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.81 10.2L12 12.4" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<circle cx="15.81" cy="10.2" r="1.0" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="12" cy="12.4" r="1.0" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<path d="M12 14.8L15.81 17L12 19.2L8.19 17Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.81 17L19.62 19.2L15.81 21.4L12 19.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdCollapse:
+    `<path d="M4 12L20 12" fill="none" stroke="${REFERENCE}" stroke-width="${ACTION}"/>` +
+    `<circle cx="4" cy="12" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="20" cy="12" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<path d="M6.5 12L10.2 12" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path d="M8` +
+    ` 13.21L10.2 12L8 10.79" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.5 12L13.8 12" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path d="M16` +
+    ` 10.79L13.8 12L16 13.21" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="12" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdSpinEdge:
+    `<path d="M12 10.12L20.11 14.8L12 19.48L3.89 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 10.12L12 19.48" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M20.11 14.8L3.89 14.8" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="10.12" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="20.11" cy="14.8" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="12" cy="19.48" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="3.89" cy="14.8" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdDuplicate:
+    `<path d="M8.4 6.6L11.69 8.5L8.4 10.4L5.11 8.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.11 8.5L8.4 10.4L5.11 12.3L1.82 10.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M11.69 8.5L14.98 10.4L11.69 12.3L8.4 10.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.4 10.4L11.69 12.3L8.4 14.2L5.11 12.3Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15 11.6L18.29 13.5L15 15.4L11.71 13.5Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M11.71 13.5L15 15.4L11.71 17.3L8.42 15.4Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.29 13.5L21.58 15.4L18.29 17.3L15 15.4Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15 15.4L18.29 17.3L15 19.2L11.71 17.3Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdDetach:
+    `<path d="M10.4 9L14.21 11.2L10.4 13.4L6.59 11.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.59 11.2L10.4 13.4L6.59 15.6L2.78 13.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.21 11.2L18.02 13.4L14.21 15.6L10.4 13.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M10.4 9.44L14.21 11.64L10.4 13.84L6.59 11.64Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdSlice:
+    `<path d="M12 10.8L15.98 13.1L12 15.4L8.02 13.1Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.02 13.1L12 15.4L8.02 17.7L4.03 15.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.98 13.1L19.97 15.4L15.98 17.7L12 15.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 15.4L15.98 17.7L12 20L8.02 17.7Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.18 5.51L6.82 11.49L6.82 21.15L17.18 15.17Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}" fill-opacity="0.55"/>` +
+    `<path d="M15.98 13.1L8.02 17.7" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  subdSlide:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L16.5 17.4" fill="none" stroke="${REFERENCE}" stroke-width="${ACTION}"/>` +
+    `<path d="M13.35 10.38L18.98 13.63" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path` +
+    ` d="M16.47 13.58L18.98 13.63L17.68 11.48" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="16.5" cy="12.2" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdSmooth:
+    `<path d="M2.5 15.5L7 7.5L12 16L17 8L21.5 14" fill="none" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M2.5 15.5C6 8 9 8 12 12C15 16 18 15 21.5 11" fill="none" stroke="${A}"` +
+    ` stroke-width="${ACTION}"/>` +
+    `<circle cx="2.5" cy="15.5" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7" cy="7.5" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="12" cy="16" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="17" cy="8" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="21.5" cy="14" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdFlatten:
+    `<path d="M12 11.94L20.76 17L12 22.06L3.24 17Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}" fill-opacity="0.7"/>` +
+    `<path d="M12.4 7.57L12.4 14.47" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<circle cx="12.4" cy="7.57" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="12.4" cy="14.47" r="1.2" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<path d="M15.59 20.91L15.59 17.23" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<circle cx="15.59" cy="20.91" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="15.59" cy="17.23" r="1.2" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<path d="M10.01 12.63L10.01 18.15" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<circle cx="10.01" cy="12.63" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="10.01" cy="18.15" r="1.2" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdStraighten:
+    `<path d="M3 20L21 4" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M3 9L8 16L13 8L18 15L21 11" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="3" cy="9" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="8" cy="16" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="13" cy="8" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="18" cy="15" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="21" cy="11" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdCircularize:
+    `<circle cx="12" cy="12" r="7.8" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M12 4L19.5 9.2L17.8 18L7.6 18.6L4.2 9Z" fill="none" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="4" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="19.5" cy="9.2" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="17.8" cy="18" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.6" cy="18.6" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="4.2" cy="9" r="1.1" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdSetPosition:
+    `<path d="M4 19L20 19" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M4 19L4 4" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M14 19L14 9" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M4 9L14 9" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<circle cx="14" cy="9" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<path d="M14 14L14 10.4" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path d="M14.99` +
+    ` 12.2L14 10.4L13.01 12.2" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  subdCrease:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L7.5 17.4" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="16.5" cy="12.2" r="1.0" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.5" cy="17.4" r="1.0" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdUncrease:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L7.5 17.4" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M16.5 12.2L7.5 17.4" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="16.5" cy="12.2" r="1.0" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.5" cy="17.4" r="1.0" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdSharpness:
+    `<path d="M5 18L5 6" fill="none" stroke="${A}" stroke-width="0.9"/>` +
+    `<path d="M10 18L10 6" fill="none" stroke="${A}" stroke-width="1.8"/>` +
+    `<path d="M15 18L15 6" fill="none" stroke="${A}" stroke-width="2.7"/>` +
+    `<path d="M3 20.5L20 20.5" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.5 3.5L19.5 3.5" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"/><path` +
+    ` d="M17.7 4.49L19.5 3.5L17.7 2.51" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"/>`,
+  subdFreeze:
+    `<path d="M14.5 12L20.5 12" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18 12L19.91 10.9" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18 12L19.91 13.1" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.25 14.17L16.25 19.36" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M15 17.2L16.91 18.3" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M15 17.2L15 19.4" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M10.75 14.17L7.75 19.36" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9 17.2L9 19.4" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9 17.2L7.09 18.3" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.5 12L3.5 12" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M6 12L4.09 13.1" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M6 12L4.09 10.9" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M10.75 9.83L7.75 4.64" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9 6.8L7.09 5.7" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9 6.8L9 4.6" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.25 9.83L16.25 4.64" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M15 6.8L15 4.6" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M15 6.8L16.91 5.7" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="12" r="1.6" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdUnfreeze:
+    `<path d="M14.5 12L20.5 12" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M13.25 14.17L16.25 19.36" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M10.75 14.17L7.75 19.36" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M9.5 12L3.5 12" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M10.75 9.83L7.75 4.64" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M13.25 9.83L16.25 4.64" fill="none" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<circle cx="12" cy="12" r="1.9000000000000001" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdMirrorSymmetry:
+    `<path d="M12 10L15.98 12.3L8.02 16.9L4.03 14.6Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.98 12.3L19.97 14.6L12 19.2L8.02 16.9Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.18 5.17L6.82 11.15L6.82 19.89L17.18 13.91Z" fill="none" stroke="${REFERENCE}"` +
+    ` stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.5 1.7"/>`,
+  subdRadialSymmetry:
+    `<path d="M14.97 11.58L19.92 10.89L13.11 4.08L12.42 9.03Z" fill="${GREY_LIGHT}"` +
+    ` stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M11.58 9.03L10.89 4.08L4.08 10.89L9.03 11.58Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.03 12.42L4.08 13.11L10.89 19.92L11.58 14.97Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12.42 14.97L13.11 19.92L19.92 13.11L14.97 12.42Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="12" r="1.2" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdClearSymmetry:
+    `<path d="M12 10L15.98 12.3L8.02 16.9L4.03 14.6Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.98 12.3L19.97 14.6L12 19.2L8.02 16.9Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M9 11.6L15 17.6" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M9 17.6L15 11.6" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  subdVertices:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="9.6" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.5" cy="12.2" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="2.99" cy="14.8" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="16.5" cy="12.2" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="12" cy="14.8" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.5" cy="17.4" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="21.01" cy="14.8" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="16.5" cy="17.4" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="12" cy="20" r="1.3" fill="${INK}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="12" cy="14.8" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="16.5" cy="17.4" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdEdges:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L12 14.8" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M12 14.8L16.5 17.4" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  subdFaces:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdLoop:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L16.5 17.4" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  subdRing:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.25 10.9L18.75 13.5" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M9.75 13.5L14.25 16.1" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M5.25 16.1L9.75 18.7" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  subdGrow:
+    `<circle cx="12" cy="12" r="2.6" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="12" r="8" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M14.55 14.55L17.09 17.09" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path` +
+    ` d="M15.12 16.52L17.09 17.09L16.52 15.12" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.45 14.55L6.91 17.09" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path` +
+    ` d="M7.48 15.12L6.91 17.09L8.88 16.52" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.45 9.45L6.91 6.91" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path d="M8.88` +
+    ` 7.48L6.91 6.91L7.48 8.88" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.55 9.45L17.09 6.91" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path` +
+    ` d="M16.52 8.88L17.09 6.91L15.12 7.48" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  subdShrink:
+    `<circle cx="12" cy="12" r="8" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="12" r="2.6" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"` +
+    ` stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M17.09 17.09L14.69 14.69" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path` +
+    ` d="M16.66 15.26L14.69 14.69L15.26 16.66" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.91 17.09L9.31 14.69" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path` +
+    ` d="M8.74 16.66L9.31 14.69L7.34 15.26" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.91 6.91L9.31 9.31" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path d="M7.34` +
+    ` 8.74L9.31 9.31L8.74 7.34" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.09 6.91L14.69 9.31" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/><path` +
+    ` d="M15.26 7.34L14.69 9.31L16.66 8.74" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  subdBetween:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 9.6L16.5 12.2L12 14.8L16.5 17.4" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="9.6" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="16.5" cy="17.4" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdSimilar:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M7.5 17.4L12 20" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  subdAll:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="9.6" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.5" cy="12.2" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="2.99" cy="14.8" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="16.5" cy="12.2" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="12" cy="14.8" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="7.5" cy="17.4" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="21.01" cy="14.8" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="16.5" cy="17.4" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>` +
+    `<circle cx="12" cy="20" r="1.6" fill="${A}" stroke="${PAPER}" stroke-width="0.7"/>`,
+  subdInvert:
+    `<path d="M12 9.6L16.5 12.2L12 14.8L7.5 12.2Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.5 12.2L12 14.8L7.5 17.4L2.99 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.5 12.2L21.01 14.8L16.5 17.4L12 14.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 14.8L16.5 17.4L12 20L7.5 17.4Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdLinked:
+    `<path d="M7.4 5.6L11.04 7.7L7.4 9.8L3.76 7.7Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.8 9.4L17.44 11.5L13.8 13.6L10.16 11.5Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.4 13.6L11.04 15.7L7.4 17.8L3.76 15.7Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdDisplayBox:
+    `<path d="M12 -1L18.93 3L12 7L5.07 3Z" fill="${GREY_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.07 3L12 7L12 15L5.07 11Z" fill="${GREY_MID}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.93 3L12 7L12 15L18.93 11Z" fill="${GREY_DARK}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  subdDisplayBoth:
+    `<circle cx="12" cy="12" r="7.2" fill="${ACCENT_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="10.4" cy="10.2" r="3.4" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M12 -1L18.93 3L12 7L5.07 3Z" fill="none" stroke="${REFERENCE}" stroke-width="0.9"/>` +
+    `<path d="M5.07 3L12 7L12 15L5.07 11Z" fill="none" stroke="${REFERENCE}" stroke-width="0.9"/>` +
+    `<path d="M18.93 3L12 7L12 15L18.93 11Z" fill="none" stroke="${REFERENCE}" stroke-width="0.9"/>`,
+  subdDisplaySmooth:
+    `<circle cx="12" cy="12" r="7.8" fill="${ACCENT_DARK}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="11" cy="11" r="5.4" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<circle cx="10" cy="10" r="3" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<circle cx="12" cy="12" r="7.8" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  subdCheck:
+    `<path d="M11 6.4L14.81 8.6L11 10.8L7.19 8.6Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.19 8.6L11 10.8L7.19 13L3.38 10.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.81 8.6L18.62 10.8L14.81 13L11 10.8Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M11 10.8L14.81 13L11 15.2L7.19 13Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<circle cx="17.5" cy="16.5" r="4.4" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M20.6 19.6L22.6 21.6" fill="none" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M15.4 16.6L17 18L19.6 15.2" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  subdExport:
+    `<path d="M3.5 4L3.5 17L14.5 17L14.5 4" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.5 4L14.5 4" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M4 17L9 20L14 17" fill="none" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M10 11L21 11" fill="none" stroke="${A}" stroke-width="${ACTION}"/><path d="M18.4 12.43L21` +
+    ` 11L18.4 9.57" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
 } as const;
 
 /** The name of an icon. */
