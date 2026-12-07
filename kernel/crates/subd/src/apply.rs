@@ -52,6 +52,7 @@ use crate::ops::disc::{self, DiscParameters};
 use crate::ops::extrude_curves::{self, ExtrudeCurvesParameters};
 use crate::ops::interpolate::{self, InterpolateParameters};
 use crate::ops::loft::{self, LoftParameters};
+use crate::ops::match_chain::{self, MatchParameters};
 use crate::ops::pipe::{self, PipeParameters};
 use crate::ops::pull::{self, PullParameters};
 use crate::ops::quadball::{self, QuadballParameters};
@@ -184,6 +185,9 @@ pub enum CageOp {
     Pipe(PipeParameters),
     /// A surface through sections of curves, with rows between them, added as a component.
     Loft(LoftParameters),
+    /// A boundary chain placed so that the surface follows a target chain of curves, and with G1 leaves it tangent to the
+    /// surface beside it.
+    Match(MatchParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -427,6 +431,7 @@ impl Cage {
             CageOp::Sweep(parameters) => sweep::run(self, parameters, context)?,
             CageOp::Pipe(parameters) => pipe::run(self, parameters, context)?,
             CageOp::Loft(parameters) => loft::run(self, parameters, context)?,
+            CageOp::Match(parameters) => match_chain::run(self, parameters, context)?,
         })
     }
 

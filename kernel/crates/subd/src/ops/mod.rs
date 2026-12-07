@@ -299,6 +299,7 @@ pub(crate) mod slice;
 pub(crate) mod extrude_curves;
 pub(crate) mod lattice;
 pub(crate) mod loft;
+pub(crate) mod match_chain;
 pub(crate) mod pipe;
 pub(crate) mod revolve;
 pub(crate) mod sweep;

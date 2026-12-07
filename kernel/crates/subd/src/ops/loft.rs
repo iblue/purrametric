@@ -2,13 +2,12 @@
 
 use std::sync::Arc;
 
-use pm_geometric_algorithms::PreparedCurve;
 use pm_geometry::{CubicEnds, CurveChain, Frame, NurbsCurve, centripetal_nodes};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::cage::Cage;
 use crate::error::{CageError, Parameter};
-use crate::fit::{FittedChain, Strand, fit_chain, fit_chain_as, is_cyclic, run_count};
+use crate::fit::{FittedChain, Strand, fit_chain, fit_chain_as, is_cyclic, nearest_place, restarted_at, run_count};
 use crate::ops::lattice::{LatticeSpec, add_lattice};
 use crate::ops::round::{Blueprint, FACES_AROUND_MIN};
 use crate::ops::{Outcome, count};
@@ -62,26 +61,6 @@ pub struct LoftParameters {
     pub closed: bool,
 }
 
-/// The closed chain `chain` begun at its point nearest to `near`.
-///
-/// # Preconditions
-/// The chain is closed.
-fn restarted_near(chain: &CurveChain, near: Vec3) -> CurveChain {
-    let mut best: Option<(usize, f64, f64)> = None;
-    for (piece, p) in chain.pieces().iter().enumerate() {
-        let (parameter, distance) = PreparedCurve::new(&p.curve, p.t0, p.t1).project(near);
-        // The first of two pieces equally near is kept: only a strictly nearer one replaces it.
-        let nearer =
-            best.is_none_or(|(_, _, d)| compare_with_tolerance(distance, d, LINEAR_RESOLUTION) == Comparison::Less);
-        if nearer {
-            best = Some((piece, parameter, distance));
-        }
-    }
-    let (piece, parameter, _) = best.expect("a chain has a piece");
-    let (open, _) = chain.opened(Some((piece, parameter)));
-    CurveChain::new(open.pieces().to_vec(), true)
-}
-
 /// The sections fitted with the same division and the same start, in order.
 ///
 /// # Errors
@@ -97,7 +76,10 @@ fn fitted_sections(sections: &[CurveChain], faces: u32) -> Result<Vec<FittedChai
         }
         let previous = fitted[k - 1].samples[0].point;
         let chain = if section.is_closed() && is_cyclic(section) {
-            restarted_near(section, previous)
+            {
+                let (piece, parameter, _) = nearest_place(section, previous);
+                restarted_at(section, (piece, parameter))
+            }
         } else {
             section.clone()
         };

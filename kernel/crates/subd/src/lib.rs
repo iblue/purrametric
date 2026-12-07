@@ -221,7 +221,7 @@ pub use ops::{Anchor, FACES_PER_DIRECTION_MAX, Placement};
 pub use query::{Evaluation, Location};
 pub use refine::{FaceParent, Mesh, PointOrigin, Refined, Restricted};
 pub use sharpness::{EdgePointRule, FACE_SIDES_MAX, SHARPNESS_MAX, Sharpness, VALENCE_MAX};
-pub use source::{GeometrySource, NoGeometry};
+pub use source::{GeometrySource, NoGeometry, SeenSource};
 pub use stencil::{RefinePoint, Stencil};
 pub use subd_error::SubdError;
 pub use topology::{CageTopology, Fan, Sector};
@@ -297,6 +297,7 @@ pub use fit::{
 };
 pub use ops::extrude_curves::ExtrudeCurvesParameters;
 pub use ops::loft::LoftParameters;
+pub use ops::match_chain::{MatchContinuity, MatchParameters};
 pub use ops::pipe::{PipeEnd, PipeParameters};
 pub use ops::revolve::RevolveParameters;
 pub use ops::sweep::{SweepParameters, SweepRail};

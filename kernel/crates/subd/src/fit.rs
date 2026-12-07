@@ -23,9 +23,11 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
+use pm_geometric_algorithms::PreparedCurve;
 use pm_geometry::{ChainPiece, CurveChain, CurveEval, JointKind};
 use pm_numerics::{
     Cholesky, Comparison, LINEAR_RESOLUTION, SymmetricEnvelope, Vec3, clamp_exact, classify, compare_exact,
+    compare_with_tolerance,
 };
 
 use crate::error::{CageError, Parameter};
@@ -510,6 +512,54 @@ fn locate(pieces: &[ChainPiece], lengths: &[f64], arc: f64, which: Parameter) ->
     Ok((chosen, t, piece.curve.eval(t)))
 }
 
+/// The place of a chain nearest to a point: the piece, the parameter of its curve there and the distance.
+///
+/// Of two places equally near, within the linear resolution, the one on the earlier piece.
+///
+/// # Parameters
+/// - `chain`: the chain.
+/// - `point`: the point to measure from.
+///
+/// # Cost
+/// One projection of the point onto every piece.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+/// use pm_numerics::Vec3;
+/// use pm_subd::nearest_place;
+///
+/// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+/// let chain = CurveChain::new(vec![ChainPiece::new(line, 0.0, 4.0, false)], false);
+/// let (piece, parameter, distance) = nearest_place(&chain, Vec3::new(3.0, 2.0, 0.0));
+/// assert_eq!((piece, parameter, distance), (0, 3.0, 2.0));
+/// ```
+pub fn nearest_place(chain: &CurveChain, point: Vec3) -> (usize, f64, f64) {
+    let mut best: Option<(usize, f64, f64)> = None;
+    for (piece, p) in chain.pieces().iter().enumerate() {
+        let (parameter, distance) = PreparedCurve::new(&p.curve, p.t0, p.t1).project(point);
+        let nearer =
+            best.is_none_or(|(_, _, d)| compare_with_tolerance(distance, d, LINEAR_RESOLUTION) == Comparison::Less);
+        if nearer {
+            best = Some((piece, parameter, distance));
+        }
+    }
+    best.expect("a chain has a piece")
+}
+
+/// The closed chain begun at a place: the same loop, run from the place once round.
+///
+/// # Parameters
+/// - `chain`: a closed chain.
+/// - `place`: the piece and the parameter of its curve where the new chain begins.
+///
+/// # Preconditions
+/// The chain is closed; the place lies on it.
+pub fn restarted_at(chain: &CurveChain, place: (usize, f64)) -> CurveChain {
+    let (open, _) = chain.opened(Some(place));
+    CurveChain::new(open.pieces().to_vec(), true)
+}
+
 /// A chain of curves measured once, so that points at given shares of its arc length can be asked for: the point of a rail
 /// that corresponds to a point of a path.
 ///
@@ -575,7 +625,9 @@ impl ChainSampler {
 ///
 /// What holds exactly and what approximately: the limit point of every vertex is its sample (to rounding of the
 /// solve); between the samples the boundary or crease curve is the cubic spline through them, which departs from the
-/// curve by a fraction of the face size that falls with the fourth power of the number of faces.
+/// curve by a fraction of the face size that falls with the fourth power of the number of faces away from the ends of
+/// an open chain, and near an end, where the end point stands for a phantom point beyond it and so for curvature 0, with
+/// the square.
 ///
 /// # Parameters
 /// - `chain`: the curves, in the direction of travel; closed or open, as [`CurveChain`] says.

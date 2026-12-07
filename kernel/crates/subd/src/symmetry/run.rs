@@ -59,7 +59,8 @@ impl Cage {
             SymmetryClass::MovesOnly => {
                 let mut transport = Transport::carrier(&view, named.first().copied(), images)?;
                 let carried = op.carried(&mut transport)?;
-                self.apply_on_domain(op, &carried, &view, context)
+                let seen = transport.seen(op, context);
+                self.apply_on_domain(op, &carried, &view, seen.as_ref().map_or(context, |s| s))
             }
             SymmetryClass::BuildsAndMoves | SymmetryClass::Carried => {
                 let expansion = self.expansion()?;
@@ -109,6 +110,9 @@ impl Cage {
         let named = op.elements();
         let mut transport = Transport::carrier(expansion, named.first().copied(), images)?;
         let carried = op.carried(&mut transport)?;
+        // What the operation asks the targets sees them as the images of the vertices it places see them.
+        let seen = transport.seen(op, context);
+        let context = seen.as_ref().map_or(context, |s| s);
         let Some((build, motion)) = carried.displacement_parts()? else {
             return self.run_on_expansion(op, &carried, expansion, context);
         };

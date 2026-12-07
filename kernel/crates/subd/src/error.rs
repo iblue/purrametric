@@ -393,6 +393,8 @@ pub enum CageError {
     TargetEmpty,
     /// The surface beside the target gives no tangent plane at a point of the fitted chain.
     NoTangentPlane(CageVertexId),
+    /// A Match of a whole boundary loop needs a target that is a closed loop without kinks, and has none.
+    TargetMismatch,
     /// A place the shape of a tool is to pass through lies outside the model space or is not finite: the shape is too
     /// large or too far out.
     ShapeOutsideModel,
@@ -496,7 +498,8 @@ impl CageError {
             | CageError::NotARow(_)
             | CageError::TargetEmpty
             | CageError::NoTangentPlane(_)
-            | CageError::ShapeOutsideModel => None,
+            | CageError::ShapeOutsideModel
+            | CageError::TargetMismatch => None,
         }
     }
 }
