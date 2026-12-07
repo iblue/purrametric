@@ -12,7 +12,10 @@ use crate::ops::cuboid::{self, BoxParameters};
 use crate::ops::plane::{self, PlaneParameters};
 // The tools that edit the topology (Face, Extrude, Inset, Insert Loop, Offset Edges, Insert Point, Subdivide, Bevel,
 // Bridge, Fill Hole).
+use crate::ops::extrude::{self, ExtrudeEdgesParameters, ExtrudeFacesParameters};
 use crate::ops::face::{self, FaceParameters};
+use crate::ops::insert_loop::{self, InsertLoopParameters};
+use crate::ops::inset::{self, InsetParameters};
 use crate::source::GeometrySource;
 
 /// A tool: one variant per tool, with the parameters of the tool.
@@ -25,6 +28,14 @@ pub enum CageOp {
     // The tools that edit the topology.
     /// One face through given vertices and new points.
     Face(FaceParameters),
+    /// Faces pushed out, with new faces around them.
+    ExtrudeFaces(ExtrudeFacesParameters),
+    /// Boundary edges pushed out, with a quad per edge.
+    ExtrudeEdges(ExtrudeEdgesParameters),
+    /// A ring of faces inside the selected faces.
+    Inset(InsetParameters),
+    /// New edge loops across a ring of edges.
+    InsertLoop(InsertLoopParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -96,6 +107,10 @@ impl Cage {
             CageOp::Box(parameters) => cuboid::run(self, parameters, context)?,
             CageOp::Plane(parameters) => plane::run(self, parameters, context)?,
             CageOp::Face(parameters) => face::run(self, parameters, context)?,
+            CageOp::ExtrudeFaces(parameters) => extrude::run_faces(self, parameters, context)?,
+            CageOp::ExtrudeEdges(parameters) => extrude::run_edges(self, parameters, context)?,
+            CageOp::Inset(parameters) => inset::run(self, parameters, context)?,
+            CageOp::InsertLoop(parameters) => insert_loop::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {

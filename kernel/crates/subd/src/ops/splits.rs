@@ -10,8 +10,9 @@ use pm_numerics::{Vec3, compare_exact};
 
 use crate::builder::CageBuilder;
 use crate::cage::Cage;
+use crate::error::CageError;
 use crate::ids::{CageVertexId, EdgeIndex, FaceIndex};
-use crate::sharpness::Sharpness;
+use crate::sharpness::{FACE_SIDES_MAX, Sharpness};
 
 /// The new vertices on the edges of a cage, each list in order along its edge from the first end of the edge (the origin
 /// of its first half-edge in the topology of the cage).
@@ -101,14 +102,28 @@ impl EdgeSplits {
     /// - `cage`: the cage the splits are of.
     /// - `builder`: the builder to change the faces in.
     /// - `rebuilt`: the faces the tool has replaced itself, which already hold the new vertices.
-    pub(crate) fn insert_into_faces(&self, cage: &Cage, builder: &mut CageBuilder, rebuilt: &BTreeSet<FaceIndex>) {
+    ///
+    /// # Errors
+    /// [`CageError::FaceTooManyCorners`] naming the first face (in ascending order) that would get more than
+    /// [`FACE_SIDES_MAX`] corners; the builder is left as it was for that face and the faces after it.
+    pub(crate) fn insert_into_faces(
+        &self,
+        cage: &Cage,
+        builder: &mut CageBuilder,
+        rebuilt: &BTreeSet<FaceIndex>,
+    ) -> Result<(), CageError> {
         for face in self.faces(cage) {
             if rebuilt.contains(&face) {
                 continue;
             }
             let id = cage.topology().face_id(face);
-            builder.replace_face(id, &self.corners(cage, face));
+            let corners = self.corners(cage, face);
+            if corners.len() > FACE_SIDES_MAX {
+                return Err(CageError::FaceTooManyCorners(id));
+            }
+            builder.replace_face(id, &corners);
         }
+        Ok(())
     }
 
     /// Gives every piece of a split edge the tag of the edge.
@@ -229,7 +244,7 @@ mod tests {
         let mut splits = EdgeSplits::new();
         splits.insert(shared, 0.5, middle);
         assert_eq!(EdgeSplits::point_on_edge(&cage, shared, 0.5), Vec3::new(1.0, 0.5, 0.0));
-        splits.insert_into_faces(&cage, &mut builder, &BTreeSet::new());
+        splits.insert_into_faces(&cage, &mut builder, &BTreeSet::new()).expect("a face with six corners");
         splits.tag_pieces(&cage, &mut builder);
         let (below, above) = (
             builder.edge_between(grid_vertex(&cage, 2, 1, 0), middle).expect("a piece"),
@@ -246,7 +261,7 @@ mod tests {
         let mut splits = EdgeSplits::new();
         splits.insert(shared, 0.5, middle);
         let skip = BTreeSet::from([FaceIndex::from_at(0), FaceIndex::from_at(1)]);
-        splits.insert_into_faces(&cage, &mut builder, &skip);
+        splits.insert_into_faces(&cage, &mut builder, &skip).expect("nothing to insert");
         assert_eq!(builder.cage().face(cage.topology().face_id(FaceIndex::from_at(0))).corners().len(), 4);
     }
 }

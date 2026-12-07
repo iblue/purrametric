@@ -139,7 +139,7 @@ fn the_points_of_a_face_are_checked() {
     let far = apply(&Cage::new(), &face_op(positions(&[Vec3::X, Vec3::Y, Vec3::new(1e9, 0.0, 0.0)]))).err();
     assert!(matches!(far, Some(CageError::PositionOutsideModel(_))), "{far:?}");
     // The largest face is accepted.
-    let ring: Vec<Vec3> = (0..32).map(|k| Vec3::new(f64::from(k).cos(), f64::from(k).sin(), 0.0)).collect();
+    let ring: Vec<Vec3> = (0..32).map(|k| Vec3::new(pm_numerics::cos(f64::from(k)), pm_numerics::sin(f64::from(k)), 0.0)).collect();
     assert!(apply(&Cage::new(), &face_op(positions(&ring))).is_ok());
 }
 

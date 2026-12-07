@@ -23,7 +23,11 @@ pub(crate) mod plane;
 
 // The tools that edit the topology (Face, Extrude, Inset, Insert Loop, Offset Edges, Insert Point, Subdivide, Bevel,
 // Bridge, Fill Hole) and what they share.
+pub(crate) mod extrude;
 pub(crate) mod face;
+pub(crate) mod insert_loop;
+pub(crate) mod inset;
+pub(crate) mod region;
 pub(crate) mod splits;
 
 /// The most faces a primitive has along one of its directions.

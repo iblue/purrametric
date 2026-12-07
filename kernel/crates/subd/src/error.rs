@@ -43,6 +43,8 @@ pub enum Parameter {
     Distance,
     /// The width of a bevel, in millimetres.
     BevelWidth,
+    /// A direction an operation moves along.
+    Direction,
     /// A ratio along an edge or a face.
     Ratio,
     /// The number of segments of a bevel or a bridge.
