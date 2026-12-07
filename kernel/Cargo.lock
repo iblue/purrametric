@@ -478,6 +478,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-subd"
+version = "0.1.0"
+dependencies = [
+ "pm-arena",
+ "pm-cache",
+ "pm-errors",
+ "pm-geometric-algorithms",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-trace",
+]
+
+[[package]]
 name = "pm-testing"
 version = "0.1.0"
 dependencies = [
