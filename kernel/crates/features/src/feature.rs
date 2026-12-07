@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::Transform;
 
 use crate::boolean_feature::BooleanFeature;
 use crate::chamfer::ChamferFeature;
@@ -30,6 +31,7 @@ use crate::revolve::RevolveFeature;
 use crate::sketch_feature::{SketchFeature, SketchPlacement};
 use crate::split_line::SplitLineFeature;
 use crate::state::State;
+use crate::subd::SubdFeature;
 use crate::sweep_feature::SweepFeature;
 use crate::thicken::ThickenFeature;
 use crate::transform::TransformFeature;
@@ -131,6 +133,8 @@ pub enum Feature {
     Hollow(HollowFeature),
     /// The Faces of a Surface Sketch split along its curves.
     SplitLine(SplitLineFeature),
+    /// The bodies of the surface of a control cage.
+    Subd(SubdFeature),
 }
 
 impl Feature {
@@ -163,6 +167,7 @@ impl Feature {
             Feature::Transform(f) => f.header(),
             Feature::Hollow(f) => f.header(),
             Feature::SplitLine(f) => f.header(),
+            Feature::Subd(f) => f.header(),
         }
     }
 
@@ -204,6 +209,7 @@ impl Feature {
             Feature::Transform(_) => Token::Transform,
             Feature::Hollow(_) => Token::Hollow,
             Feature::SplitLine(_) => Token::SplitLine,
+            Feature::Subd(_) => Token::Subd,
         }
     }
 
@@ -241,6 +247,7 @@ impl Feature {
             Feature::Transform(f) => f.header_mut(),
             Feature::Hollow(f) => f.header_mut(),
             Feature::SplitLine(f) => f.header_mut(),
+            Feature::Subd(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -283,6 +290,7 @@ impl Feature {
             | Feature::Transform(_)
             | Feature::Hollow(_)
             | Feature::SplitLine(_)
+            | Feature::Subd(_)
             | Feature::Knit(_) => false,
         }
     }
@@ -346,6 +354,7 @@ impl Feature {
             Feature::Transform(f) => f.references(),
             Feature::Hollow(f) => f.references(),
             Feature::SplitLine(f) => f.references(),
+            Feature::Subd(f) => f.references(),
         }
     }
 
@@ -382,6 +391,7 @@ impl Feature {
             Feature::Transform(f) => f.set_reference(index, reference),
             Feature::Hollow(f) => f.set_reference(index, reference),
             Feature::SplitLine(f) => f.set_reference(index, reference),
+            Feature::Subd(f) => f.set_reference(index, reference),
         }
     }
 
@@ -471,7 +481,8 @@ impl Feature {
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Hollow(_)
-            | Feature::SplitLine(_) => None,
+            | Feature::SplitLine(_)
+            | Feature::Subd(_) => None,
         }
     }
 
@@ -507,6 +518,42 @@ impl Feature {
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Hollow(_)
+            | Feature::SplitLine(_)
+            | Feature::Subd(_) => {}
+        }
+    }
+
+    /// Carries what the feature holds in space by `motion`, a rigid motion or a reflection, for its copy: the cage of a
+    /// Subd feature moves ([`SubdFeature::moved`]). Every other feature places what it builds by a sketch, a face, an
+    /// edge or a body, which move with the state of the copy, so it holds nothing to carry.
+    pub(crate) fn carry(&mut self, motion: &Transform) {
+        match self {
+            Feature::Subd(f) => f.moved(motion),
+            Feature::Sketch(_)
+            | Feature::Extrude(_)
+            | Feature::Revolve(_)
+            | Feature::Sweep(_)
+            | Feature::Loft(_)
+            | Feature::Boolean(_)
+            | Feature::Fillet(_)
+            | Feature::Chamfer(_)
+            | Feature::Hole(_)
+            | Feature::Plane(_)
+            | Feature::Point(_)
+            | Feature::Helix(_)
+            | Feature::Mirror(_)
+            | Feature::Pattern(_)
+            | Feature::DeleteFace(_)
+            | Feature::DeleteBody(_)
+            | Feature::TrimSurface(_)
+            | Feature::ExtendSurface(_)
+            | Feature::OffsetSurface(_)
+            | Feature::PlanarSurface(_)
+            | Feature::MeowNurbs(_)
+            | Feature::Knit(_)
+            | Feature::Thicken(_)
+            | Feature::Transform(_)
+            | Feature::Hollow(_)
             | Feature::SplitLine(_) => {}
         }
     }
@@ -541,7 +588,8 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
-            | Feature::SplitLine(_) => Vec::new(),
+            | Feature::SplitLine(_)
+            | Feature::Subd(_) => Vec::new(),
         }
     }
 
@@ -625,7 +673,8 @@ impl Feature {
             Feature::PlanarSurface(f) => f.boundary().iter().collect(),
             Feature::MeowNurbs(f) => f.references(),
             Feature::SplitLine(f) => f.references(),
-            Feature::Boolean(_)
+            Feature::Subd(_)
+            | Feature::Boolean(_)
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
             | Feature::Plane(_)
@@ -695,6 +744,7 @@ impl Feature {
             Feature::Transform(f) => f.regenerate(ctx),
             Feature::Hollow(f) => f.regenerate(ctx),
             Feature::SplitLine(f) => f.regenerate(ctx),
+            Feature::Subd(f) => f.regenerate(ctx),
         }
     }
 
@@ -742,6 +792,7 @@ impl Feature {
             | Feature::Transform(_)
             | Feature::Hollow(_)
             | Feature::SplitLine(_)
+            | Feature::Subd(_)
             | Feature::Knit(_) => Ok(Vec::new()),
         }
     }

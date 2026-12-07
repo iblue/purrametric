@@ -1,0 +1,61 @@
+{
+  "test": "subd/crease-ending-in-a-grid",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 16,
+      "edges": 40,
+      "vertices": 25,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 236.48968175941764,
+      "centroid": [
+        7.500000000000001,
+        7.500000000000001,
+        0.04625261395345648
+      ],
+      "min": [
+        -0.000010000000000055512,
+        -0.000010000000000055512,
+        -2.164318937707271
+      ],
+      "max": [
+        15.000010000000001,
+        15.000010000000001,
+        2.256824165614184
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 19)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 26, Subd 1 / CageFace 16)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 26, Subd 1 / CageFace 22)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 29, Subd 1 / CageFace 19)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 32, Subd 1 / CageFace 21)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 32, Subd 1 / CageFace 22)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 33, Subd 1 / CageFace 22)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 4)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 4)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 25, Subd 1 / CageFace 15)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 25, Subd 1 / CageFace 16)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 25, Subd 1 / CageFace 21)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 25, Subd 1 / CageFace 22)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 1824,
+        "SurfaceEvaluations": 1792
+      }
+    }
+  ]
+}

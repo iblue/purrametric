@@ -1,0 +1,46 @@
+{
+  "test": "subd/tube",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 339.9791189964465,
+      "centroid": [
+        0.0,
+        0.0,
+        6.0
+      ],
+      "min": [
+        -4.511854635310913,
+        -4.511854635310913,
+        -0.000010000000000055512
+      ],
+      "max": [
+        4.511854635310913,
+        4.511854635310913,
+        12.00001
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 264,
+        "SurfaceEvaluations": 258
+      }
+    }
+  ]
+}

@@ -22,7 +22,7 @@ use pm_features::{
     PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
     PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
     ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature,
-    SketchPlacement, SplitLineFeature, State, SurfacePlacement, SweepFeature, ThickenFeature,
+    SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
     ThickenSide as KernelThickenSide, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
     ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
     TransformFeature, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
@@ -43,12 +43,13 @@ use pm_protocol::feature::{
     InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
     MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
     ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
-    ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
-    VariedNumber, Vary,
+    ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView, SubdFaces as WireSubdFaces, SurfaceOrigin,
+    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
+use pm_subd::{Cage, SubdFaces};
 use pm_topology::FaceId;
 
 use crate::errors::{Refusal, error_view, warning_view};
@@ -407,6 +408,12 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         },
         Feature::SplitLine(f) => FeatureSpec::SplitLine {
             sketch: Some(names.id(f.sketch().name())),
+        },
+        Feature::Subd(f) => FeatureSpec::Subd {
+            faces: match f.faces() {
+                SubdFaces::Merged => WireSubdFaces::Merged,
+                SubdFaces::PerCageFace => WireSubdFaces::PerCageFace,
+            },
         },
         Feature::TrimSurface(f) => FeatureSpec::TrimSurface {
             targets: f.targets().iter().map(|r| names.id(r.name())).collect(),
@@ -936,6 +943,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Transform { .. } => Token::Transform,
         FeatureSpec::Hollow { .. } => Token::Hollow,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
+        FeatureSpec::Subd { .. } => Token::Subd,
     }
 }
 
@@ -1340,6 +1348,19 @@ pub fn build_feature(
             name,
             awaited(*sketch, "a split line needs its sketch", input, names)?,
         ))),
+        FeatureSpec::Subd { faces } => {
+            // The cage is edited in the mode of the cage and not part of the spec: applying the spec to a Subd feature
+            // keeps its cage, and a new one has none.
+            let cage = match previous {
+                Some(Feature::Subd(f)) => f.cage().clone(),
+                _ => Arc::new(Cage::new()),
+            };
+            let faces = match faces {
+                WireSubdFaces::Merged => SubdFaces::Merged,
+                WireSubdFaces::PerCageFace => SubdFaces::PerCageFace,
+            };
+            Ok(Feature::Subd(SubdFeature::new(name, cage, faces)))
+        }
         FeatureSpec::Transform { bodies, motion, copy } => {
             let bodies = references(bodies, "a transform moves at least one body", input, names)?;
             let motion = kernel_motion(motion, input, names)?;
@@ -1942,6 +1963,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::DeleteFace { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
         Some(FeatureSpec::SplitLine { sketch }) => found.extend(sketch),
+        Some(FeatureSpec::Subd { .. }) => {}
         Some(FeatureSpec::Transform { bodies, motion, .. }) => {
             found.extend(bodies);
             found.extend(motion.names());

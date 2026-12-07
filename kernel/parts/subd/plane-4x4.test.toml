@@ -1,0 +1,14 @@
+description = "A rectangle of 10 mm with 4 x 4 faces: no irregular vertex."
+
+# Checked by hand: every vertex is regular (the boundary vertices have two faces, the corners one), so no cap and no cut
+# exist: one rectangle of 8 x 8 cells with its 4 sides and 4 corners. The area is that of the rectangle of the cage, 100,
+# since the cage is flat.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 100.00000000000003

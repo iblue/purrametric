@@ -20,7 +20,7 @@ use pm_exchange::StepWriteError;
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
     BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, HoleMeasure, LookError, OperationError,
-    OperationFailure, ParameterError, ReferenceError, ReorderError,
+    OperationFailure, ParameterError, ReferenceError, ReorderError, SubdFailure,
 };
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
@@ -114,6 +114,10 @@ impl Coded for FeatureError {
             FeatureError::Operation(failure) => failure.describe(data),
             FeatureError::Sketch(error) => error.describe(data),
             FeatureError::Check(failure) => failure.describe(data),
+            FeatureError::Subd(failure) => {
+                data.segment("Subd");
+                failure.describe(data);
+            }
             FeatureError::Internal(report) => report.describe(data),
             // The copy and the seed feature first, then the error of the seed feature there, so that the UI tells
             // where the error of the seed feature arose and words it as it words the error of any feature.
@@ -127,6 +131,28 @@ impl Coded for FeatureError {
                     None => data.segment("Image").objects([feature]),
                 };
                 error.describe(data);
+            }
+        }
+    }
+}
+
+impl Coded for SubdFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            SubdFailure::Fold { faces } => {
+                data.segment("Fold").objects(faces);
+            }
+            SubdFailure::Degenerate { faces } => {
+                data.segment("Degenerate").objects(faces);
+            }
+            SubdFailure::ZeroVolume { face } => {
+                data.segment("ZeroVolume").objects([face]);
+            }
+            SubdFailure::FanUnsupported { vertex } => {
+                data.segment("FanUnsupported").objects([vertex]);
+            }
+            SubdFailure::TwistedBand { faces } => {
+                data.segment("TwistedBand").objects(faces);
             }
         }
     }

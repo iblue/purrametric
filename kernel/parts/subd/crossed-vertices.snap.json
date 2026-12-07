@@ -1,0 +1,16 @@
+{
+  "test": "subd/crossed-vertices",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 0,
+    "name": "Subd 1",
+    "error": "Subd.Fold"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {}
+    }
+  ]
+}

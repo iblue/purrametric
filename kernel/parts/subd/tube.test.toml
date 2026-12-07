@@ -1,0 +1,14 @@
+description = "A tube of 8 faces around and 3 along, radius 5 and length 12, open at both ends."
+
+# Checked by hand: the vertices of the rim have two faces and all others four, so none is irregular: one rectangle,
+# periodic around the tube, with the two rims as ring Edges without Vertices: 1 Face, 2 Edges, 0 Vertices. A Face periodic
+# in one direction has two Loops of one ring Lane each.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 339.9791189964465

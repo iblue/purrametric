@@ -1,0 +1,57 @@
+{
+  "test": "subd/boundary-vertex-with-three-faces",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 12,
+      "edges": 32,
+      "vertices": 21,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 45.03499831662166,
+      "centroid": [
+        0.0,
+        3.5,
+        0.75
+      ],
+      "min": [
+        -6.062187826491071,
+        -0.000010000000000055512,
+        -0.000010000000000005783
+      ],
+      "max": [
+        6.062187826491071,
+        7.00001,
+        1.50001
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 5, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 7, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 1, Subd 1 / CageFace 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 608,
+        "SurfaceEvaluations": 576
+      }
+    }
+  ]
+}

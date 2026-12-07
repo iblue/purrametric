@@ -44,6 +44,7 @@ pub mod robust;
 mod runner;
 mod sketch_sources;
 mod step_round_trip;
+mod subd_parts;
 mod test;
 mod translator;
 
@@ -73,6 +74,7 @@ pub use step_round_trip::{
     BodyRoundTrip, FaceDifference, TestRoundTrip, step_round_trip, step_round_trip_report, step_round_trips,
     step_round_trips_agree,
 };
+pub use subd_parts::{MeshMeasure, SUBD_CASES, SUBD_REFUSED, mesh_measures, subd_case, subd_part_file};
 pub use test::{
     CountedKind, DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION,
     unmatched_filters,

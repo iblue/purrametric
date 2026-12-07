@@ -1,0 +1,19 @@
+description = "The box of three faces per direction with the option Per cage face: no face reaches across an edge of the cage."
+
+# Checked by hand: every edge of the cage is a cut, so a Face stays inside a quad of the cage. A corner quad (2 x 2 cells)
+# is the cap of its corner and 3 single cells, 4 Faces; a quad at a side of a face of the box is two rows of two cells (the
+# line one cell from the side of the box runs through it), 2 Faces; the middle quad is 1 Face of 2 x 2 cells. Per face of
+# the box 4 * 4 + 4 * 2 + 1 = 25, together 150 Faces, of which 24 are caps. The Vertices are the crossings of the lines at
+# 0, 1, 2, 4, 5 and 6 cells in both directions: 16 inside each face of the box (96), and 6 on each of the 12 edges of the
+# box, the corners counted once (72 - 16 = 56): 152. Euler: 152 - 300 + 150 = 2 gives the 300 Edges.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 150
+edges = 300
+vertices = 152
+genus = 0
+volume = 899.8040535712076
+area = 489.37155043137705
+centroid = [5.0, 5.0, 4.999999999999999]

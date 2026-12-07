@@ -22,6 +22,7 @@ pm-face-algorithms = { path = "../face-algorithms" }
 pm-operations = { path = "../operations" }
 pm-protocol = { path = "../protocol" }
 pm-sketch = { path = "../sketch" }
+pm-subd = { path = "../subd" }
 pm-topology = { path = "../topology" }
 pm-trace = { path = "../trace" }
 serde.workspace = true
