@@ -12,6 +12,7 @@ import type { NameTable } from './names';
 export type HeldMode =
   | { readonly kind: 'model' }
   | { readonly kind: 'sketch'; readonly feature: NameId }
+  | { readonly kind: 'subd'; readonly feature: NameId }
   | {
       readonly kind: 'editFeature';
       readonly spec: Spec;
@@ -57,6 +58,7 @@ function modeNames(mode: HeldMode, specs: SpecNames): NameId[] {
     case 'model':
       return [];
     case 'sketch':
+    case 'subd':
       return [mode.feature];
     case 'editFeature':
       return [...(mode.target === null ? [] : [mode.target]), ...specs.names(mode.spec)];
@@ -121,8 +123,8 @@ export function heldIds(held: Held, specs: SpecNames): NameId[] {
  */
 export function renamedHeld(held: Held, rename: (name: NameId) => NameId, specs: SpecNames): Held {
   const mode: HeldMode =
-    held.mode.kind === 'sketch'
-      ? { kind: 'sketch', feature: rename(held.mode.feature) }
+    held.mode.kind === 'sketch' || held.mode.kind === 'subd'
+      ? { kind: held.mode.kind, feature: rename(held.mode.feature) }
       : held.mode.kind === 'editFeature'
         ? {
             ...held.mode,

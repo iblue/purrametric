@@ -109,7 +109,7 @@
       }
     },
     {
-      "files": ["packages/store/**/*.test.ts"],
+      "files": ["packages/store/**/*.test.ts", "packages/store/**/*.fixture.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",

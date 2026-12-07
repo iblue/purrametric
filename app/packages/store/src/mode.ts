@@ -77,10 +77,14 @@ export interface FeatureDraft {
   readonly accepted: Spec | null;
 }
 
-/** The mode of the application. */
+/**
+ * The mode of the application. In `sketch` and `subd` the store holds the open sketch (`AppState.sketch`) or the open
+ * cage (`AppState.subd`) that the mode edits.
+ */
 export type Mode =
   | { readonly kind: 'model' }
   | { readonly kind: 'sketch'; readonly feature: NameId }
+  | { readonly kind: 'subd'; readonly feature: NameId }
   | { readonly kind: 'editFeature'; readonly draft: FeatureDraft };
 
 /** The mode at the start and after leaving a sketch or a page. */

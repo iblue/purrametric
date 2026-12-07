@@ -33,6 +33,8 @@ export {
   REFRESH_TAG,
   type SmoothNeighbours,
   type StepExport,
+  SUBD_PREVIEW_TAG,
+  type SubdOpResult,
 } from './app-store';
 export { type Font, type FontLibrary, memoryFonts } from './fonts';
 export { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
@@ -149,6 +151,36 @@ export {
   turned,
 } from './sketch-batch';
 export type { OpenFlat } from './surface-sketch';
+export {
+  ALL_KINDS,
+  applySubdView,
+  EDGE_FLAGS,
+  EMPTY_CAGE,
+  EMPTY_SUBD,
+  elementKey,
+  type HeldCage,
+  type HeldEdge,
+  type HeldFace,
+  type HeldMesh,
+  type HeldSubd,
+  type HeldVertex,
+  heldSelection,
+  holdsElement,
+  NO_FINDINGS,
+  selectedOfKind,
+  selectionOf,
+  type SubdDisplay,
+  type SubdSelection,
+  type SubdState,
+  type SubdToolChoice,
+  type SubdToolState,
+  type SubdValue,
+  SHARPNESS_MAX,
+  toggledElement,
+  VERTEX_FLAGS,
+  vertexKeysOf,
+  withElements,
+} from './subd';
 export {
   bodyOfFace,
   facesAndEdgesBesides,

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Revived } from './envelope';
 import type { FaceMesh } from './generated';
 import { composeView, EMPTY_VIEW, sendsMeshOf, viewChanges } from './model-views';
-import { change } from './testing';
+import { change, subdView } from './testing';
 
 /** A face mesh of one triangle with one edge. */
 function mesh(face: number, body: number): Revived<FaceMesh> {
@@ -133,5 +133,11 @@ describe('viewChanges', () => {
     const views = [change({ faces: [mesh(1, 9)] }), change({ kind: 'Base' })];
     expect(viewChanges({ type: 'views', views })).toBe(views);
     expect(viewChanges({ type: 'partFile', content: '' })).toEqual([]);
+  });
+
+  it('takes the views of the open cage and of its closing, which show what the cage is drawn among', () => {
+    const views = [change({ kind: 'Base' })];
+    expect(viewChanges({ type: 'subd', subd: subdView(), created: [], selection: [], views })).toBe(views);
+    expect(viewChanges({ type: 'subdClosed', part: null, views })).toBe(views);
   });
 });
