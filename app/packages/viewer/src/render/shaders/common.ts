@@ -14,6 +14,10 @@ export const ATTRIBUTE_SLOT = 5;
 export const ATTRIBUTE_SEGMENT_END = 6;
 /** The values of a face analysis at a corner (see `CornerValueBuffer`). */
 export const ATTRIBUTE_VALUES = 7;
+/** The colour of a line segment of its own, with alpha (see `SegmentBuffer`, layout `styled`). */
+export const ATTRIBUTE_SEGMENT_COLOR = 8;
+/** The width of a line segment of its own, in CSS pixels. */
+export const ATTRIBUTE_SEGMENT_WIDTH = 9;
 
 /**
  * The width of the textures that hold the slot states, in texels; a view with more slots uses more rows. WebGL2

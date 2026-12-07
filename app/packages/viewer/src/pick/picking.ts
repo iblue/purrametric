@@ -129,19 +129,24 @@ export function nearestMeshHit<M extends MeshShape>(
 }
 
 /**
- * Where along the ray a hit face is seen: at the hit, or for a cap of the section (the back of a face of a solid,
+ * Where along the ray a hit face is seen: at the hit `t`, or for a cap of the section (the back of a face of a solid,
  * which the ray reaches only through the cut) at the plane of the section, where the renderer draws the caps, so that
  * they hide what lies behind the plane from picking as they hide it from view.
  *
  * # Preconditions
  * The section's normal has unit length.
  */
-export function seenAt(hit: MeshHit<PickFace>, ray: Ray, section: Section | null): number {
-  if (section === null || !hit.back || !hit.mesh.solid) {
-    return hit.t;
+export function capDepth(t: number, back: boolean, solid: boolean, ray: Ray, section: Section | null): number {
+  if (section === null || !back || !solid) {
+    return t;
   }
-  const t = rayPlane(ray, scale(section.normal, section.offset), section.normal);
-  return t === null ? hit.t : Math.min(t, hit.t);
+  const plane = rayPlane(ray, scale(section.normal, section.offset), section.normal);
+  return plane === null ? t : Math.min(plane, t);
+}
+
+/** Where along the ray a hit face is seen: see [`capDepth`]. */
+export function seenAt(hit: MeshHit<PickFace>, ray: Ray, section: Section | null): number {
+  return capDepth(hit.t, hit.back, hit.mesh.solid, ray, section);
 }
 
 /** An object found near the pointer on screen, with its point nearest to the pointer. */
@@ -151,6 +156,47 @@ export interface ScreenHit<T> {
   readonly distance: number;
   /** The point of the object nearest to the pointer, world coordinates. */
   readonly point: Vec3;
+}
+
+/** Where a screen position lies against a segment: its distance in CSS pixels and the parameter of the nearest point. */
+export interface SegmentProbe {
+  distance: number;
+  /** In [0, 1] along the segment, from its first point to its second (orthographic: also in space). */
+  parameter: number;
+}
+
+/**
+ * Measures how far a screen position is from the segment between the points `from` and `to` (indices of points of the
+ * packed `x, y, z` array `positions`) on the screen, and where along the segment its nearest point lies; the result is
+ * written into `probe`.
+ *
+ * # Preconditions
+ * Both indices lie within `positions`.
+ *
+ * # Cost
+ * Constant, no allocation.
+ */
+export function probeSegment(
+  projection: ScreenProjection,
+  at: ScreenPoint,
+  positions: ArrayLike<number>,
+  from: number,
+  to: number,
+  probe: SegmentProbe,
+): void {
+  const ax = element(positions, from * 3);
+  const ay = element(positions, from * 3 + 1);
+  const az = element(positions, from * 3 + 2);
+  const bx = element(positions, to * 3);
+  const by = element(positions, to * 3 + 1);
+  const bz = element(positions, to * 3 + 2);
+  const sax = projection.x(ax, ay, az);
+  const say = projection.y(ax, ay, az);
+  const sbx = projection.x(bx, by, bz);
+  const sby = projection.y(bx, by, bz);
+  const s = segmentParameter(at.x, at.y, sax, say, sbx, sby);
+  probe.parameter = s;
+  probe.distance = Math.hypot(at.x - (sax + (sbx - sax) * s), at.y - (say + (sby - say) * s));
 }
 
 /**
@@ -167,27 +213,18 @@ export function nearestPolyline<P extends PolylineShape>(
   accept: (point: Vec3) => boolean,
 ): ScreenHit<P> | null {
   let best: ScreenHit<P> | null = null;
+  const probe: SegmentProbe = { distance: 0, parameter: 0 };
   for (const polyline of polylines) {
     const { points } = polyline;
     const count = points.length / 3;
     for (let i = 0; i + 1 < count; i++) {
-      const ax = element(points, i * 3);
-      const ay = element(points, i * 3 + 1);
-      const az = element(points, i * 3 + 2);
-      const bx = element(points, i * 3 + 3);
-      const by = element(points, i * 3 + 4);
-      const bz = element(points, i * 3 + 5);
-      const sax = projection.x(ax, ay, az);
-      const say = projection.y(ax, ay, az);
-      const sbx = projection.x(bx, by, bz);
-      const sby = projection.y(bx, by, bz);
-      const s = segmentParameter(at.x, at.y, sax, say, sbx, sby);
-      const distance = Math.hypot(at.x - (sax + (sbx - sax) * s), at.y - (say + (sby - say) * s));
+      probeSegment(projection, at, points, i, i + 1, probe);
+      const { distance, parameter } = probe;
       if (distance > radius || (best !== null && distance >= best.distance)) {
         continue;
       }
       // Orthographic: the screen parameter is the parameter along the segment in space.
-      const point = lerp(pointAt(points, i), pointAt(points, i + 1), s);
+      const point = lerp(pointAt(points, i), pointAt(points, i + 1), parameter);
       if (accept(point)) {
         best = { item: polyline, distance, point };
       }

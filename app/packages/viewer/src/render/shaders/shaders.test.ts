@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { analysisFragment, analysisVertex } from './analysis';
 import { featureDefines } from './looks';
+import { LINE_VERTEX, lineVertex, STYLED_LINE_VERTEX } from './line';
 import { faceVertex, surfaceFragment, SURFACE_FRAGMENT, SURFACE_VERTEX } from './surface';
 
 describe('featureDefines', () => {
@@ -40,5 +41,22 @@ describe('the shaders of the analyses', () => {
     expect(analysisVertex('strain')).toContain('aValues');
     expect(analysisFragment('strain')).toContain('uLargest');
     expect(analysisFragment('strain')).toContain('in vec3 vValues');
+  });
+});
+
+describe('lineVertex', () => {
+  it('takes the colour and the width of a segment from its record only in the variant with an own style', () => {
+    expect(lineVertex(true)).toBe(STYLED_LINE_VERTEX);
+    expect(STYLED_LINE_VERTEX).toContain('in vec4 aColor');
+    expect(STYLED_LINE_VERTEX).toContain('in float aWidth');
+    expect(LINE_VERTEX).not.toContain('aColor');
+    expect(LINE_VERTEX).not.toContain('aWidth');
+    expect(LINE_VERTEX).toContain('float width = uWidths[code] * uPixelRatio;');
+  });
+
+  it('draws a segment of its own style without alpha nowhere, and scales the style of all of them', () => {
+    expect(STYLED_LINE_VERTEX).toContain('aColor.a <= 0.0');
+    expect(STYLED_LINE_VERTEX).toContain('uStyleScale.x');
+    expect(STYLED_LINE_VERTEX).toContain('uStyleScale.y');
   });
 });

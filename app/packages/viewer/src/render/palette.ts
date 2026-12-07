@@ -3,6 +3,7 @@
 // Widths are in CSS pixels.
 import type { ArrowHeadShape, DisplayStyle, Emphasis, Rgba, Vec3 } from '../api';
 import { check } from '../bug';
+import { CAGE_VERTEX_CORNER, CAGE_VERTEX_FROZEN, CAGE_VERTEX_ON_PLANE } from '../cage-flags';
 import type { EmphasisTable } from '../emphasis';
 import { PACKED_COLOR_MAX, rgb } from './materials';
 
@@ -565,3 +566,118 @@ export const ANALYSIS_TINT_WEIGHT = 0.45;
 
 /** The opacity of the ghost of a change in an analysis where the model lies in front of it. */
 export const GHOST_ANALYSIS_BEHIND_OPACITY = 0.22;
+
+// The control cage of a SubD (see `CageData`): its lines and dots are scaffolding over or beside the surface, in
+// colours apart from the near-black edges of the model, the slate of sketches and the colours of emphasis. The edges
+// and dots of a cage carry their own colour and width when they are not emphasized (a style per kind of edge, a ring
+// per tag of a vertex); emphasized ones take the colours and widths of emphasis, as everything else does.
+
+/** The colour of a smooth edge of a cage: a muted slate blue, lighter than the model's edges so that the cage recedes. */
+export const CAGE_SMOOTH: Vec3 = rgb(0x5f6f8f);
+
+/** The colour of a semi-sharp edge at full sharpness: an orange; a lesser sharpness mixes it with `CAGE_SMOOTH`. */
+export const CAGE_SEMI_SHARP: Vec3 = rgb(0xf57c00);
+
+/** The colour of a crease: a strong magenta, apart from the orange of semi-sharp edges and the red of errors. */
+export const CAGE_CREASE: Vec3 = rgb(0xd0215f);
+
+/** The colour of a boundary edge of an open cage: a teal, apart from the others and from the green of what is offered. */
+export const CAGE_BOUNDARY: Vec3 = rgb(0x00897b);
+
+/** The width of a smooth edge of a cage, in CSS pixels: a little above a plain edge of the model, which it lies among. */
+export const CAGE_EDGE_WIDTH = 1.5;
+
+/**
+ * The width of the edges of a cage that are not smooth (creases, boundaries, semi-sharp ones at full sharpness), in
+ * CSS pixels: wider than smooth ones, still below the width of emphasis.
+ */
+export const CAGE_STRONG_EDGE_WIDTH = 2;
+
+/**
+ * The width of emphasized edges of a cage, in CSS pixels: wider than any plain edge of the cage, and wider than the
+ * emphasis of the model's edges, as the cage's edges lie close together.
+ */
+export const CAGE_EMPHASIZED_EDGE_WIDTH = 3;
+
+/**
+ * The widths of the edges of a cage by emphasis: the entries without emphasis are those that a segment's own width
+ * replaces, the others are the emphasized width.
+ */
+export const CAGE_EDGE_WIDTHS: EmphasisTable<number> = [
+  CAGE_EDGE_WIDTH,
+  CAGE_EDGE_WIDTH,
+  CAGE_EMPHASIZED_EDGE_WIDTH,
+  CAGE_EMPHASIZED_EDGE_WIDTH,
+  CAGE_EMPHASIZED_EDGE_WIDTH,
+  CAGE_EMPHASIZED_EDGE_WIDTH,
+];
+
+/** The factor on the opacity of an element of a cage that is the image of a symmetry: dimmed, but still found. */
+export const CAGE_IMAGE_OPACITY = 0.35;
+
+/** The diameter of the dot of a plain vertex of a cage, in CSS pixels. */
+export const CAGE_DOT_WIDTH = 5;
+
+/** The colour of the dot of a vertex: a dark slate, darker than the edges it joins. */
+export const CAGE_DOT: Vec3 = rgb(0x2f3b52);
+
+/**
+ * How far a ring that marks a tag of a vertex reaches beyond the next smaller dot on each side, in CSS pixels: wide
+ * enough to be seen as a ring at the smallest zoom, narrow enough that three rings stay below the width of an
+ * emphasized dot.
+ */
+export const CAGE_MARK_RING = 1.5;
+
+/** A tag of a vertex and the ring that marks it (see `CAGE_VERTEX_MARKS`). */
+export interface CageVertexMark {
+  /** The bit of the tag (see `CAGE_VERTEX_CORNER`). */
+  readonly flag: number;
+  readonly color: Vec3;
+  /** The diameter of the ring, in CSS pixels. */
+  readonly width: number;
+}
+
+/**
+ * The marks of the tags of a vertex, the outermost first: each tag draws its own ring around the dot, the largest ring
+ * outermost, so that a vertex with several tags shows each and no tag hides another. A plain dot is the innermost;
+ * every ring is two `CAGE_MARK_RING` (one on each side) wider than the next smaller one.
+ */
+export const CAGE_VERTEX_MARKS: readonly CageVertexMark[] = [
+  { flag: CAGE_VERTEX_ON_PLANE, color: rgb(0x1e88e5), width: CAGE_DOT_WIDTH + 6 * CAGE_MARK_RING },
+  { flag: CAGE_VERTEX_CORNER, color: CAGE_CREASE, width: CAGE_DOT_WIDTH + 4 * CAGE_MARK_RING },
+  { flag: CAGE_VERTEX_FROZEN, color: rgb(0x8d99a6), width: CAGE_DOT_WIDTH + 2 * CAGE_MARK_RING },
+];
+
+/**
+ * The diameter of an emphasized dot of a cage's vertex, in CSS pixels: twice the pick radius of a vertex, so that the
+ * dot shows what a click takes, and larger than the largest ring.
+ */
+export const CAGE_DOT_EMPHASIZED_WIDTH = 16;
+
+/** The widths of the dots of a cage by emphasis: as for the edges, a dot's own width replaces the plain ones. */
+export const CAGE_DOT_WIDTHS: EmphasisTable<number> = [
+  CAGE_DOT_WIDTH,
+  CAGE_DOT_WIDTH,
+  CAGE_DOT_EMPHASIZED_WIDTH,
+  CAGE_DOT_EMPHASIZED_WIDTH,
+  CAGE_DOT_EMPHASIZED_WIDTH,
+  CAGE_DOT_EMPHASIZED_WIDTH,
+];
+
+const [, , REGION_OFFERED, REGION_HOVER, REGION_SELECTED, REGION_ERROR] = REGION_FILL;
+
+/** No colour at all: a fill that does not show. */
+const CLEAR: Rgba = [0, 0, 0, 0];
+
+/**
+ * The fill of a face of a cage that is emphasized where the faces are not drawn (the displays that show the surface):
+ * as the fill of an emphasized sketch region, none without emphasis and for the dimmed images.
+ */
+export const CAGE_FACE_FILL: EmphasisTable<Rgba> = [
+  CLEAR,
+  CLEAR,
+  REGION_OFFERED,
+  REGION_HOVER,
+  REGION_SELECTED,
+  REGION_ERROR,
+];
