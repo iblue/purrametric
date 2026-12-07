@@ -29,12 +29,13 @@ use pm_protocol::model::ModelView;
 use pm_protocol::part::{FeatureEdit, ReplyBody};
 use pm_protocol::subd::{SubdElement, SubdExport, SubdMatchContinuity, SubdMatchView, SubdOp, SubdSelectQuery};
 use pm_protocol::{EnvelopeWriter, NameId};
-use pm_subd::{Applied, Cage, Element, Elements, MatchContinuity, SubdFaces};
+use pm_subd::{Applied, Cage, Element, Elements, Expansion, MatchContinuity, SubdFaces};
 
 use super::{RegenerationScope, SessionState, Step, regenerate};
 use crate::errors::Refusal;
 use crate::features::{Input, feature_at};
-use crate::subd::{ModelRefs, cage_operation, geometry_of, select_query, wire_elements};
+use crate::sketch::frame_view;
+use crate::subd::{ModelRefs, cage_operation, element_set, geometry_of, select_query, wire_elements};
 use crate::subd_errors::{Numbering, cage_error_view};
 use crate::subd_view::{ShownSubd, ViewParts, findings_view, subd_view};
 use crate::views::mesh_quality;
@@ -134,9 +135,11 @@ impl SessionState {
         let mut matches: Vec<SubdMatch> = from.matches.as_ref().clone();
         let mut created: Vec<SubdElement> = Vec::new();
         let mut selection: Vec<SubdElement> = Vec::new();
+        // What the operation before left selected, as handles of `cage`: what a Transform may name instead of elements.
+        let mut left: Option<Elements> = None;
         let mut deviation: Option<f64> = None;
         for op in ops {
-            let request = cage_operation(&cage, model, op)?;
+            let request = cage_operation(&cage, model, op, left.as_ref())?;
             let context = geometry_of(model, op)?;
             let applied: Applied = cage
                 .apply_images(&request.op, &request.images, context.as_ref())
@@ -144,6 +147,7 @@ impl SessionState {
             let numbering = Numbering::of_domain(&applied.cage);
             created.extend(listed(numbering, &applied.created));
             selection = listed(numbering, &applied.selection);
+            left = Some(applied.selection.clone());
             deviation = match (deviation, applied.deviation) {
                 (Some(a), Some(b)) => Some(larger_exact(
                     a,
@@ -403,31 +407,33 @@ impl SessionState {
     pub(super) fn select_subd(&mut self, query: &SubdSelectQuery) -> Result<ReplyBody, Refusal> {
         let open = self.open_cage()?;
         let cage = open.shown_cage();
-        let expansion = cage.expansion().unwrap_or_else(|error| {
-            Bug::raise(
-                pm_errors::BugKind::Check,
-                pm_trace::Module::Subd,
-                Vec::new(),
-                format!("the expansion of a shown cage failed: {error:?}"),
-            )
-        });
-        let numbering = if cage.symmetries().is_empty() {
-            Numbering::of_domain(cage)
-        } else {
-            Numbering::of_expansion(cage, &expansion)
-        };
-        let lookup = |element: &SubdElement| -> Option<Element> {
-            let source = match element.kind {
-                pm_protocol::subd::SubdKind::Vertex => Element::Vertex(cage.vertex_by_number(element.number)?),
-                pm_protocol::subd::SubdKind::Edge => Element::Edge(cage.edge_by_number(element.number)?),
-                pm_protocol::subd::SubdKind::Face => Element::Face(cage.face_by_number(element.number)?),
-            };
-            expansion.image(source, u32::from(element.image))
-        };
+        let expansion = shown_expansion(cage);
+        let numbering = shown_numbering(cage, &expansion);
+        let lookup = |element: &SubdElement| expanded_element(cage, &expansion, element);
         let query = select_query(&lookup, query).map_err(|mismatch| Refusal::Subd(mismatch.view()))?;
         let found: Elements = expansion.cage().select(&query);
         Ok(ReplyBody::SubdSelection {
             elements: wire_elements(numbering, &found),
+        })
+    }
+
+    /// The frame of the surface at a selection of the cage as shown: see [`Cage::selection_frame`].
+    ///
+    /// # Errors
+    /// [`Refusal::Subd`] for an element the shown cage does not have, for a selection without a vertex, and for a cage
+    /// without a surface.
+    pub(super) fn subd_frame(&mut self, elements: &[SubdElement]) -> Result<ReplyBody, Refusal> {
+        let open = self.open_cage()?;
+        let cage = open.shown_cage();
+        let expansion = shown_expansion(cage);
+        let lookup = |element: &SubdElement| expanded_element(cage, &expansion, element);
+        let selection = element_set(&lookup, elements).map_err(|mismatch| Refusal::Subd(mismatch.view()))?;
+        let frame = expansion
+            .cage()
+            .selection_frame(&selection)
+            .map_err(|error| Refusal::Subd(cage_error_view(&error, shown_numbering(cage, &expansion))))?;
+        Ok(ReplyBody::SubdFrame {
+            frame: frame_view(&frame),
         })
     }
 
@@ -446,20 +452,7 @@ impl SessionState {
     pub(super) fn export_subd(&mut self, what: SubdExport) -> Result<ReplyBody, Refusal> {
         let open = self.open_cage()?;
         let content = match what {
-            SubdExport::Cage => {
-                let cage = open.shown_cage();
-                cage.expansion()
-                    .unwrap_or_else(|error| {
-                        Bug::raise(
-                            pm_errors::BugKind::Check,
-                            pm_trace::Module::Subd,
-                            Vec::new(),
-                            format!("the expansion of a shown cage failed: {error:?}"),
-                        )
-                    })
-                    .cage()
-                    .to_obj()
-            }
+            SubdExport::Cage => shown_expansion(open.shown_cage()).cage().to_obj(),
             SubdExport::Surface => open
                 .shown
                 .meshes()
@@ -514,6 +507,40 @@ impl SessionState {
             views: vec![main],
         })
     }
+}
+
+/// The expansion of the cage as shown.
+///
+/// # Preconditions
+/// The cage is one the session holds, which expands (a bug otherwise).
+fn shown_expansion(cage: &Cage) -> Expansion {
+    cage.expansion().unwrap_or_else(|error| {
+        Bug::raise(
+            pm_errors::BugKind::Check,
+            pm_trace::Module::Subd,
+            Vec::new(),
+            format!("the expansion of a shown cage failed: {error:?}"),
+        )
+    })
+}
+
+/// How the elements of the expansion of the shown cage are numbered on the wire.
+fn shown_numbering<'a>(cage: &'a Cage, expansion: &'a Expansion) -> Numbering<'a> {
+    if cage.symmetries().is_empty() {
+        Numbering::of_domain(cage)
+    } else {
+        Numbering::of_expansion(cage, expansion)
+    }
+}
+
+/// The element of the expanded cage a wire element names: the image of its source.
+fn expanded_element(cage: &Cage, expansion: &Expansion, element: &SubdElement) -> Option<Element> {
+    let source = match element.kind {
+        pm_protocol::subd::SubdKind::Vertex => Element::Vertex(cage.vertex_by_number(element.number)?),
+        pm_protocol::subd::SubdKind::Edge => Element::Edge(cage.edge_by_number(element.number)?),
+        pm_protocol::subd::SubdKind::Face => Element::Face(cage.face_by_number(element.number)?),
+    };
+    expansion.image(source, u32::from(element.image))
 }
 
 /// The wire elements of a set the operation made, vertices first.

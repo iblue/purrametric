@@ -12,6 +12,7 @@ import type { NameId } from "./NameId";
 import type { NameNode } from "./NameNode";
 import type { NamedBody } from "./NamedBody";
 import type { SketchOp } from "./SketchOp";
+import type { SubdElement } from "./SubdElement";
 import type { SubdExport } from "./SubdExport";
 import type { SubdOp } from "./SubdOp";
 import type { SubdSelectQuery } from "./SubdSelectQuery";
@@ -154,7 +155,11 @@ ops: Array<SubdOp>, } | { "type": "endSubdPreview" } | { "type": "selectSubd",
 /**
  * The query.
  */
-query: SubdSelectQuery, } | { "type": "removeSubdMatch", 
+query: SubdSelectQuery, } | { "type": "subdFrame", 
+/**
+ * The selection; its vertices are the vertices of its elements. The first edge of the list gives the x axis.
+ */
+elements: Array<SubdElement>, } | { "type": "removeSubdMatch", 
 /**
  * The position of the match in [`crate::subd::SubdView::matches`].
  */

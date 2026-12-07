@@ -293,7 +293,7 @@ impl Cage {
     /// use pm_numerics::Vec3;
     /// use pm_subd::{
     ///     Anchor, BoxParameters, Cage, CageOp, Element, Elements, MirrorSymmetryParameters, Motion, NoGeometry,
-    ///     Placement, TransformParameters,
+    ///     Placement, TransformParameters, TransformSpace,
     /// };
     ///
     /// let boxed = BoxParameters {
@@ -316,6 +316,7 @@ impl Cage {
     ///     elements: Elements { vertices: vec![vertex], ..Elements::default() },
     ///     motion: up,
     ///     soft: None,
+    ///     space: TransformSpace::World,
     /// });
     /// assert_eq!(op.elements(), vec![Element::Vertex(vertex)]);
     /// let raised = half.apply_images(&op, &[0], &NoGeometry).expect("a move").cage;

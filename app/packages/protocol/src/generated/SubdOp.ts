@@ -16,6 +16,7 @@ import type { SubdLine } from "./SubdLine";
 import type { SubdLoopSpacing } from "./SubdLoopSpacing";
 import type { SubdMatchContinuity } from "./SubdMatchContinuity";
 import type { SubdMotion } from "./SubdMotion";
+import type { SubdMoved } from "./SubdMoved";
 import type { SubdOffsetSide } from "./SubdOffsetSide";
 import type { SubdPipeEnd } from "./SubdPipeEnd";
 import type { SubdPlacement } from "./SubdPlacement";
@@ -23,6 +24,7 @@ import type { SubdPullMode } from "./SubdPullMode";
 import type { SubdSliceKeep } from "./SubdSliceKeep";
 import type { SubdSlideTarget } from "./SubdSlideTarget";
 import type { SubdSoftSelection } from "./SubdSoftSelection";
+import type { SubdSpace } from "./SubdSpace";
 import type { SubdStitchPosition } from "./SubdStitchPosition";
 import type { SubdSubdivideKind } from "./SubdSubdivideKind";
 import type { SubdSweepRail } from "./SubdSweepRail";
@@ -184,7 +186,7 @@ vertices: Array<SubdElement>, } | { "type": "transform",
 /**
  * The elements: the vertices of the selection are moved.
  */
-elements: Array<SubdElement>, 
+elements: SubdMoved, 
 /**
  * The motion.
  */
@@ -192,7 +194,11 @@ motion: SubdMotion,
 /**
  * The vertices that follow softly, if any.
  */
-soft: SubdSoftSelection | null, } | { "type": "slide", 
+soft: SubdSoftSelection | null, 
+/**
+ * What the directions of the motion mean.
+ */
+space: SubdSpace, } | { "type": "slide", 
 /**
  * What slides.
  */

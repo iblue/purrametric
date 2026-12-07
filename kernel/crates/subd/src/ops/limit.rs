@@ -3,11 +3,15 @@
 
 use std::sync::Arc;
 
+use pm_numerics::Vec3;
+
 use crate::cage::{Cage, Element};
-use crate::complex::SubdFaces;
+use crate::complex::{Complex, SubdFaces};
 use crate::error::CageError;
+use crate::fans::sector_cells;
 use crate::ids::{CageFaceId, CageVertexId, VertexIndex};
 use crate::layout::Layout;
+use crate::ops::extrude::mean_direction;
 use crate::ops::support::{distinct, require_vertices};
 use crate::subd_error::SubdError;
 
@@ -73,4 +77,33 @@ pub(crate) fn placed_vertices(
         .map(|&vertex| topology.vertex_index(vertex).expect("the cage holds the vertex"))
         .collect();
     Ok((chosen, free))
+}
+
+/// The unit normal of the surface at a vertex, or nothing where the surface has no direction at all.
+///
+/// Where the surface has a normal at the vertex ([`Layout::limit_normal`]) that is it. Where it has none, the normal of
+/// each sector is the mean of the normals of its cells at the vertex, and the normal of the vertex the mean of those of its
+/// sectors; a mean that cancels has no direction.
+///
+/// # Preconditions
+/// `vertex` is a vertex of the cage the layout was built from, `complex` is the complex of the layout.
+///
+/// # Cost
+/// One evaluation of a surface per cell of the vertex.
+pub(crate) fn surface_normal(cage: &Cage, layout: &Layout, complex: &Complex, vertex: VertexIndex) -> Option<Vec3> {
+    if let Some(normal) = layout.limit_normal(complex, vertex) {
+        return Some(normal);
+    }
+    let topology = cage.topology();
+    let sectors = cage.sectors(vertex);
+    let mut sum = Vec3::ZERO;
+    for sector in &sectors {
+        let cells = sector_cells(topology, vertex, sector);
+        let mut sector_sum = Vec3::ZERO;
+        for &cell in &cells {
+            sector_sum = sector_sum + layout.cell_normal(complex, cell as usize)?;
+        }
+        sum = sum + mean_direction(sector_sum, cells.len())?;
+    }
+    mean_direction(sum, sectors.len())
 }

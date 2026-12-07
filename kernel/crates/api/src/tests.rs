@@ -34,6 +34,7 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 mod evaluate;
 mod subd;
 mod subd_codes;
+mod subd_frames;
 mod subd_session;
 mod subd_tools;
 mod subd_tools_cases;

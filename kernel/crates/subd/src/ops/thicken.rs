@@ -2,18 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, classify};
 
 use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
-use crate::complex::Complex;
 use crate::error::{CageError, Parameter};
-use crate::fans::sector_cells;
 use crate::ids::{CageFaceId, CageVertexId, VertexIndex};
-use crate::layout::Layout;
-use crate::ops::extrude::mean_direction;
 use crate::ops::flip::faces_of_components;
-use crate::ops::limit::{layout_of, no_surface};
+use crate::ops::limit::{layout_of, no_surface, surface_normal};
 use crate::ops::region::{WallRuns, add_walls, copy_tags};
 use crate::ops::support::require_faces;
 use crate::ops::{Outcome, finite};
@@ -24,9 +20,9 @@ use crate::source::GeometrySource;
 /// the original.
 ///
 /// For every component that one of the given faces belongs to, every vertex is copied to its position plus `distance`
-/// along the normal of the surface there ([`Layout::limit_normal`]; where the surface has several normals at the vertex
-/// (a corner whose sector is made of frames, a vertex of several sectors) the mean of the normals of its sectors, each the
-/// mean of the normals of its cells). The copy is a component of its own.
+/// along the normal of the surface there ([`Layout::limit_normal`](crate::Layout::limit_normal); where the surface has
+/// several normals at the vertex (a corner whose sector is made of frames, a vertex of several sectors) the mean of the
+/// normals of its sectors, each the mean of the normals of its cells). The copy is a component of its own.
 ///
 /// **Orientation.** With `with_sides` the two sheets bound a thickness, and the one farther along the normals (the copy
 /// for a positive distance, the original for a negative one) keeps the orientation of the original surface, so that its
@@ -77,35 +73,6 @@ pub struct ThickenParameters {
     pub both_sides: bool,
     /// Whether the boundary edges are joined by a wall of quads.
     pub with_sides: bool,
-}
-
-/// The unit normal of the surface at a vertex, or nothing where the surface has no direction at all.
-///
-/// Where the surface has a normal at the vertex ([`Layout::limit_normal`]) that is it. Where it has none, the normal of
-/// each sector is the mean of the normals of its cells at the vertex, and the normal of the vertex the mean of those of its
-/// sectors; a mean that cancels has no direction.
-///
-/// # Preconditions
-/// `vertex` is a vertex of the cage the layout was built from, `complex` is the complex of the layout.
-///
-/// # Cost
-/// One evaluation of a surface per cell of the vertex.
-fn normal_at(cage: &Cage, layout: &Layout, complex: &Complex, vertex: VertexIndex) -> Option<Vec3> {
-    if let Some(normal) = layout.limit_normal(complex, vertex) {
-        return Some(normal);
-    }
-    let topology = cage.topology();
-    let sectors = cage.sectors(vertex);
-    let mut sum = Vec3::ZERO;
-    for sector in &sectors {
-        let cells = sector_cells(topology, vertex, sector);
-        let mut sector_sum = Vec3::ZERO;
-        for &cell in &cells {
-            sector_sum = sector_sum + layout.cell_normal(complex, cell as usize)?;
-        }
-        sum = sum + mean_direction(sector_sum, cells.len())?;
-    }
-    mean_direction(sum, sectors.len())
 }
 
 /// Runs the tool Thicken. The faces of the copy are selected.
@@ -163,7 +130,7 @@ pub(crate) fn run(
     let mut copies: BTreeMap<VertexIndex, CageVertexId> = BTreeMap::new();
     for &vertex in &vertices {
         let index = topology.vertex_index(vertex).expect("the cage holds the vertex");
-        let normal = normal_at(cage, &layout, &complex, index).ok_or(CageError::NoNormal(vertex))?;
+        let normal = surface_normal(cage, &layout, &complex, index).ok_or(CageError::NoNormal(vertex))?;
         let original = cage.vertex(vertex);
         let copy = builder.add_vertex(original.position() + normal * above);
         builder.set_corner(copy, original.is_corner());

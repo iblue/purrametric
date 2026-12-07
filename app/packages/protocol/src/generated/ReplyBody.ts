@@ -9,6 +9,7 @@ import type { CurvatureMapView } from "./CurvatureMapView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
+import type { FrameView } from "./FrameView";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { MassPropertiesView } from "./MassPropertiesView";
@@ -158,7 +159,13 @@ views: Array<ModelView>, } | { "type": "subdSelection",
 /**
  * The elements found, each kind in ascending order of the numbers and images.
  */
-elements: Array<SubdElement>, } | { "type": "subdFindings", 
+elements: Array<SubdElement>, } | { "type": "subdFrame", 
+/**
+ * The frame: its origin the centre of the limit points of the selected vertices, its z axis the mean of the normals
+ * of the surface there (the z axis of the world where they cancel), its x axis along the first selected edge
+ * projected into the normal plane (the x axis of the world where there is none), y right-handed.
+ */
+frame: FrameView, } | { "type": "subdFindings", 
 /**
  * What Check finds.
  */

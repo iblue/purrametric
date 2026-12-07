@@ -29,9 +29,9 @@ use pm_protocol::sketch::FrameView;
 use pm_protocol::subd::{
     SubdAnchor, SubdBridgeSide, SubdCagePoint, SubdCaps, SubdCoordinate, SubdEdgeDirection, SubdElement,
     SubdExtrudeDirection, SubdFacePoint, SubdFalloff, SubdGrouping, SubdHoleFill, SubdInsetAmount, SubdKind, SubdKinds,
-    SubdLine, SubdLoopSpacing, SubdMatchContinuity, SubdMotion, SubdOffsetSide, SubdOp, SubdPipeEnd, SubdPlacement,
-    SubdPullMode, SubdReach, SubdSelectQuery, SubdSimilar, SubdSliceKeep, SubdSlideTarget, SubdSoftSelection,
-    SubdStitchPosition, SubdSubdivideKind, SubdSweepRail, SubdWeldTarget,
+    SubdLine, SubdLoopSpacing, SubdMatchContinuity, SubdMotion, SubdMoved, SubdOffsetSide, SubdOp, SubdPipeEnd,
+    SubdPlacement, SubdPullMode, SubdReach, SubdSelectQuery, SubdSimilar, SubdSliceKeep, SubdSlideTarget,
+    SubdSoftSelection, SubdSpace, SubdStitchPosition, SubdSubdivideKind, SubdSweepRail, SubdWeldTarget,
 };
 use pm_subd::{
     Anchor, BevelParameters, BoxParameters, BridgeParameters, BridgeSide, Cage, CageEdgeId, CageFaceId, CageOp,
@@ -47,8 +47,8 @@ use pm_subd::{
     Reach, RevolveParameters, SelectQuery, SetPositionParameters, SharpnessParameters, SimilarKind, SliceKeep,
     SliceParameters, SlideParameters, SlideTarget, SmoothParameters, SoftSelection, SphereParameters,
     SpinEdgeParameters, StitchParameters, StitchPosition, StraightenParameters, SubdivideKind, SubdivideParameters,
-    SweepParameters, SweepRail, ThickenParameters, TorusParameters, TransformParameters, UnweldParameters,
-    WeldByDistanceParameters, WeldParameters, WeldTarget,
+    SweepParameters, SweepRail, ThickenParameters, TorusParameters, TransformParameters, TransformSpace,
+    UnweldParameters, WeldByDistanceParameters, WeldParameters, WeldTarget,
 };
 
 use crate::errors::Refusal;
@@ -186,6 +186,10 @@ struct Converter<'a> {
     placeholders: bool,
     met: Vec<SubdElement>,
     kept: Option<SubdMatch>,
+    /// The elements the previous operation of the batch left selected, if there is one.
+    left: Option<&'a Elements>,
+    /// Whether the operation named the elements the previous one left: they are handles of the cage, not met.
+    used_left: bool,
 }
 
 /// The result of a conversion of a number, an element or a frame of the request.
@@ -242,6 +246,21 @@ impl<'a> Converter<'a> {
             return Ok(Vec::new());
         }
         self.model.face_sources(ids)
+    }
+
+    /// The elements the previous operation of the batch left selected; none in the pass that only finds the order, which
+    /// meets no element of them.
+    fn left(&mut self) -> Leaf<Elements> {
+        let left = self
+            .left
+            .filter(|elements| !elements.is_empty())
+            .ok_or(RequestMismatch::NothingLeft)?;
+        self.used_left = true;
+        Ok(if self.placeholders {
+            Elements::default()
+        } else {
+            left.clone()
+        })
     }
 
     fn vertex(&mut self, element: &SubdElement) -> Leaf<CageVertexId> {
@@ -520,10 +539,18 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
             elements,
             motion: m,
             soft: s,
+            space,
         } => CageOp::Transform(TransformParameters {
-            elements: converter.elements(elements)?,
+            elements: match elements {
+                SubdMoved::Elements { elements } => converter.elements(elements)?,
+                SubdMoved::Left => converter.left()?,
+            },
             motion: motion(m)?,
             soft: s.as_ref().map(soft).transpose()?,
+            space: match space {
+                SubdSpace::World => TransformSpace::World,
+                SubdSpace::Normal => TransformSpace::Normal,
+            },
         }),
         SubdOp::Slide { target, ratio } => CageOp::Slide(SlideParameters {
             target: match target {
@@ -918,6 +945,8 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
 /// - `model`: the state before the feature and the names of the session, where the curves, Faces and targets the
 ///   operation names are resolved.
 /// - `op`: the wire operation.
+/// - `left`: the elements the operation before this one in its batch left selected, as handles of `cage`; none for the
+///   first operation.
 ///
 /// # Returns
 /// The operation naming source handles, the images in the order the operation lists its elements, and the match the
@@ -926,14 +955,20 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
 /// # Errors
 /// [`Refusal::Subd`] with a [`RequestMismatch`] for an element the cage does not have or of the wrong kind, a number that
 /// is not finite, a frame without axes, a direction of length zero, the text of an OBJ file that makes no mesh, an
-/// associative Match whose chain names an image; [`Refusal::BadRequest`] for a name the session never gave;
+/// associative Match whose chain names an image, a Transform of the elements the previous operation left where it left
+/// none; [`Refusal::BadRequest`] for a name the session never gave;
 /// [`Refusal::Model`] for geometry of the model that cannot be had: a reference that does not resolve, curves that
 /// make no chain, a target without a Face beside it.
 ///
 /// # Cost
 /// Two conversions of the operation: O(elements named · log elements) and, for Import Mesh, the parse of the text;
 /// the resolution of the names once.
-pub fn cage_operation(cage: &Cage, model: ModelRefs<'_>, op: &SubdOp) -> Result<CageRequest, Refusal> {
+pub fn cage_operation(
+    cage: &Cage,
+    model: ModelRefs<'_>,
+    op: &SubdOp,
+    left: Option<&Elements>,
+) -> Result<CageRequest, Refusal> {
     // The order of the traversal: the placeholders in the order the operation lists them.
     let mut shadow = Converter {
         cage,
@@ -941,6 +976,8 @@ pub fn cage_operation(cage: &Cage, model: ModelRefs<'_>, op: &SubdOp) -> Result<
         placeholders: true,
         met: Vec::new(),
         kept: None,
+        left,
+        used_left: false,
     };
     let placeholder_op = convert(&mut shadow, op)?;
     let order: Vec<usize> = placeholder_op
@@ -958,9 +995,16 @@ pub fn cage_operation(cage: &Cage, model: ModelRefs<'_>, op: &SubdOp) -> Result<
         placeholders: false,
         met: Vec::new(),
         kept: None,
+        left,
+        used_left: false,
     };
     let op = convert(&mut converter, op)?;
-    let images = order.iter().map(|&k| u32::from(converter.met[k].image)).collect();
+    // The elements the previous operation left are of the domain: the image of each is 0.
+    let images = if converter.used_left {
+        vec![0; op.elements().len()]
+    } else {
+        order.iter().map(|&k| u32::from(converter.met[k].image)).collect()
+    };
     Ok(CageRequest {
         op,
         images,
@@ -975,6 +1019,29 @@ fn kinds(kinds: &SubdKinds) -> ElementKinds {
         edges: kinds.edges,
         faces: kinds.faces,
     }
+}
+
+/// The elements of a list of the wire, found by `lookup`, as a set by kind in the order of the list.
+///
+/// # Parameters
+/// - `lookup`: finds the handle of an element of the wire (its source and its image) in the cage the set is of.
+/// - `list`: the elements.
+///
+/// # Errors
+/// [`RequestMismatch::UnknownElement`] for an element `lookup` does not find.
+pub fn element_set(
+    lookup: &dyn Fn(&SubdElement) -> Option<Element>,
+    list: &[SubdElement],
+) -> Result<Elements, RequestMismatch> {
+    let mut elements = Elements::default();
+    for element in list {
+        match lookup(element).ok_or(RequestMismatch::UnknownElement(*element))? {
+            Element::Vertex(id) => elements.vertices.push(id),
+            Element::Edge(id) => elements.edges.push(id),
+            Element::Face(id) => elements.faces.push(id),
+        }
+    }
+    Ok(elements)
 }
 
 /// The query of the kernel for a query of the wire on the expanded cage `cage`, whose elements are numbered by source and
@@ -1006,17 +1073,7 @@ pub fn select_query(
             expected: SubdKind::Face,
         }),
     };
-    let set = |list: &[SubdElement]| -> Result<Elements, RequestMismatch> {
-        let mut elements = Elements::default();
-        for element in list {
-            match find(element)? {
-                Element::Vertex(id) => elements.vertices.push(id),
-                Element::Edge(id) => elements.edges.push(id),
-                Element::Face(id) => elements.faces.push(id),
-            }
-        }
-        Ok(elements)
-    };
+    let set = |list: &[SubdElement]| element_set(lookup, list);
     Ok(match query {
         SubdSelectQuery::Loop { edge: e } => SelectQuery::Loop(edge(e)?),
         SubdSelectQuery::Ring { edge: e } => SelectQuery::Ring(edge(e)?),

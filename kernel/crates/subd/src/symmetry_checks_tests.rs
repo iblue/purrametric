@@ -10,7 +10,7 @@ use crate::{
     BridgeParameters, BridgeSide, Cage, CageBuilder, CageError, CageOp, CageVertexId, Coordinate, DeleteParameters,
     Element, Elements, ExtrudeDirection, ExtrudeFacesParameters, Grouping, InsertLoopParameters, Invariant,
     LoopSpacing, MirrorSymmetryParameters, Motion, NoGeometry, Parameter, RadialSymmetryParameters,
-    SetPositionParameters, Site, StraightenParameters, Symmetry, SymmetryKind, TransformParameters,
+    SetPositionParameters, Site, StraightenParameters, Symmetry, SymmetryKind, TransformParameters, TransformSpace,
 };
 
 fn move_vertex(vertex: CageVertexId, offset: Vec3) -> CageOp {
@@ -21,6 +21,7 @@ fn move_vertex(vertex: CageVertexId, offset: Vec3) -> CageOp {
         },
         motion: Motion::Translation { offset },
         soft: None,
+        space: TransformSpace::World,
     })
 }
 

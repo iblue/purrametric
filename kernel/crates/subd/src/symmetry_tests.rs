@@ -11,7 +11,7 @@ use crate::test_support::box_parameters;
 use crate::{Anchor, Placement};
 use crate::{
     Cage, CageBuilder, CageError, CageFaceId, CageOp, CageVertexId, ClearSymmetryParameters, Element, Elements,
-    MirrorSymmetryParameters, Motion, NoGeometry, RadialSymmetryParameters, TransformParameters,
+    MirrorSymmetryParameters, Motion, NoGeometry, RadialSymmetryParameters, TransformParameters, TransformSpace,
 };
 
 /// The plane through `origin` with the normal `normal`.
@@ -114,6 +114,7 @@ pub(crate) fn transform_of(cage: &Cage, vertices: &[CageVertexId], motion: Motio
         },
         motion,
         soft: None,
+        space: TransformSpace::World,
     })
 }
 

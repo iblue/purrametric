@@ -233,6 +233,7 @@ fn mismatches() -> Vec<RequestMismatch> {
         RequestMismatch::ZeroDirection("direction"),
         RequestMismatch::Obj(ObjError::BadVertex { line: 1 }),
         RequestMismatch::AssociativeOnImage(element),
+        RequestMismatch::NothingLeft,
     ]
 }
 

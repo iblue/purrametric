@@ -13,6 +13,7 @@ use crate::{
     Cage, CageError, CageOp, CageVertexId, CircularizeParameters, Coordinate, CreaseParameters, Elements, Falloff,
     FlattenParameters, FreezeParameters, Motion, Parameter, Reach, SMOOTH_STEPS_MAX, SetPositionParameters,
     SlideParameters, SlideTarget, SmoothParameters, SoftSelection, StraightenParameters, TransformParameters,
+    TransformSpace,
 };
 
 fn vertex(cage: &Cage, number: u32) -> CageVertexId {
@@ -39,7 +40,12 @@ fn shift(by: Vec3) -> Motion {
 }
 
 fn transform(elements: Elements, motion: Motion, soft: Option<SoftSelection>) -> CageOp {
-    CageOp::Transform(TransformParameters { elements, motion, soft })
+    CageOp::Transform(TransformParameters {
+        elements,
+        motion,
+        soft,
+        space: TransformSpace::World,
+    })
 }
 
 fn soft(reach: Reach, falloff: Falloff) -> Option<SoftSelection> {

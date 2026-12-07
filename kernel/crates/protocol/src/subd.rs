@@ -85,6 +85,35 @@ pub struct SubdPlacement {
     pub anchor: SubdAnchor,
 }
 
+/// What the directions of a motion (the offset of a translation, the axis of a rotation, the axes of a scaling) mean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SubdSpace {
+    /// Vectors of the world; every other space with one set of axes for the whole selection (the view, the selection) is
+    /// turned into this one by the UI, from the frame of the selection the kernel reports.
+    World,
+    /// Coordinates in the frame of each vertex that moves: its limit point, the normal of the surface and the first edge
+    /// of the vertex. Every vertex moves by the motion in its own axes; a translation along z moves each along its normal.
+    Normal,
+}
+
+/// The elements a Transform moves: named, or the ones the operation before it in the batch left selected.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SubdMoved {
+    /// These elements, as the last view listed them.
+    Elements {
+        /// The elements.
+        elements: Vec<SubdElement>,
+    },
+    /// The elements the previous operation of the batch left selected (its `selection`), e.g. the faces an Extrude moved:
+    /// they do not exist before it runs. Refused with `Request.NothingLeft` as the first operation of a batch and after
+    /// an operation that leaves nothing selected.
+    Left,
+}
+
 /// A motion of the vertices of a tool.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -603,11 +632,13 @@ pub enum SubdOp {
     /// Elements are moved, turned and scaled by a motion.
     Transform {
         /// The elements: the vertices of the selection are moved.
-        elements: Vec<SubdElement>,
+        elements: SubdMoved,
         /// The motion.
         motion: SubdMotion,
         /// The vertices that follow softly, if any.
         soft: Option<SubdSoftSelection>,
+        /// What the directions of the motion mean.
+        space: SubdSpace,
     },
     /// Vertices move along the edges beside them.
     Slide {

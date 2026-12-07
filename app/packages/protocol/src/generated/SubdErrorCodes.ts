@@ -104,6 +104,7 @@ export const SUBD_ERROR_CODES: readonly string[] = [
   'Request.AssociativeOnImage',
   'Request.BadFrame.plane',
   'Request.NotFinite.offset',
+  'Request.NothingLeft',
   'Request.UnknownElement',
   'Request.WrongKind.Edge',
   'Request.WrongKind.Face',

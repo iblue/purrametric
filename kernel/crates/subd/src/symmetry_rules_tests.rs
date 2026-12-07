@@ -10,7 +10,7 @@ use crate::{
     Cage, CageBuilder, CageError, CageFaceId, CageOp, CageVertexId, CreaseParameters, DeleteParameters,
     DuplicateParameters, EdgeDirection, Element, Elements, ExtrudeDirection, ExtrudeEdgesParameters,
     ExtrudeFacesParameters, Grouping, MirrorParameters, MirrorSymmetryParameters, Motion, NoGeometry, Site,
-    SymmetryClass, TransformParameters,
+    SymmetryClass, TransformParameters, TransformSpace,
 };
 
 /// The operation that moves the vertices of `elements` by `motion`.
@@ -22,6 +22,7 @@ fn transform(vertices: &[CageVertexId], motion: Motion) -> CageOp {
         },
         motion,
         soft: None,
+        space: TransformSpace::World,
     })
 }
 

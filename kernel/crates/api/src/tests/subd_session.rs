@@ -11,7 +11,7 @@ use pm_protocol::part::{ReplyBody, ReplyResult};
 use pm_protocol::sketch::FrameView;
 use pm_protocol::subd::{
     SubdAnchor, SubdElement, SubdExport, SubdFaceKind, SubdGrouping, SubdKind, SubdKinds, SubdLoopSpacing, SubdMotion,
-    SubdOp, SubdPlacement, SubdSelectQuery, SubdSimilar, SubdView,
+    SubdMoved, SubdOp, SubdPlacement, SubdSelectQuery, SubdSimilar, SubdSpace, SubdView,
 };
 
 use super::*;
@@ -56,9 +56,10 @@ pub(super) fn box_op(faces: [u32; 3]) -> SubdOp {
 
 pub(super) fn translation(elements: Vec<SubdElement>, offset: [f64; 3]) -> SubdOp {
     SubdOp::Transform {
-        elements,
+        elements: SubdMoved::Elements { elements },
         motion: SubdMotion::Translation { offset },
         soft: None,
+        space: SubdSpace::World,
     }
 }
 
@@ -195,7 +196,7 @@ impl Held {
 
     /// True if both hold the same cage and the same surface, whatever ids the meshes of the surface are held under: the
     /// ids are the identity of a face for as long as the UI holds it, and a fresh view numbers them anew.
-    fn same_as(&self, other: &Held) -> bool {
+    pub(super) fn same_as(&self, other: &Held) -> bool {
         let meshes = |held: &Held| {
             let mut meshes: Vec<String> = held.surface.values().map(|mesh| format!("{mesh:?}")).collect();
             meshes.sort();
@@ -237,7 +238,7 @@ pub(super) struct Answer {
 
 impl Cage3 {
     /// A session with a Subd feature inserted (a draft, as the mode inserts it) and its cage opened.
-    fn open() -> Cage3 {
+    pub(super) fn open() -> Cage3 {
         let mut ui = Ui::new();
         ui.send(RequestBody::Hello {
             version: PROTOCOL_VERSION,
@@ -333,12 +334,12 @@ impl Cage3 {
 fn convert(cage: &pm_subd::Cage, op: &SubdOp) -> Result<crate::subd::CageRequest, pm_protocol::subd::SubdErrorView> {
     let state = pm_features::State::empty();
     let names = crate::names::NameTable::new();
-    crate::subd::cage_operation(cage, crate::subd::ModelRefs::new(&state, &names), op).map_err(
-        |refusal| match refusal {
+    crate::subd::cage_operation(cage, crate::subd::ModelRefs::new(&state, &names), op, None).map_err(|refusal| {
+        match refusal {
             crate::errors::Refusal::Subd(view) => view,
             other => panic!("an error of the cage, not {other:?}"),
-        },
-    )
+        }
+    })
 }
 
 fn dummy_view() -> SubdView {
@@ -771,13 +772,16 @@ fn the_image_of_every_element_follows_the_order_the_operation_lists_its_elements
     let on = |kind, number, image| SubdElement { kind, number, image };
     // The request names a face (image 2) before two vertices (images 5 and 7); the operation lists its vertices first.
     let op = SubdOp::Transform {
-        elements: vec![
-            on(SubdKind::Face, 1, 2),
-            on(SubdKind::Vertex, 3, 5),
-            on(SubdKind::Vertex, 1, 7),
-        ],
+        elements: SubdMoved::Elements {
+            elements: vec![
+                on(SubdKind::Face, 1, 2),
+                on(SubdKind::Vertex, 3, 5),
+                on(SubdKind::Vertex, 1, 7),
+            ],
+        },
         motion: SubdMotion::Translation { offset: [0.0; 3] },
         soft: None,
+        space: SubdSpace::World,
     };
     let request = convert(&cage, &op).expect("converts");
     assert_eq!(request.images, vec![5, 7, 2]);

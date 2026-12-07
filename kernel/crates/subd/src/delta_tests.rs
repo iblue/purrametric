@@ -5,7 +5,7 @@ use pm_numerics::Vec3;
 
 use crate::ops_test_support::apply;
 use crate::test_support::{box_parameters, grid, grid_vertex};
-use crate::{Cage, CageOp, Elements, Motion, TransformParameters};
+use crate::{Cage, CageOp, Elements, Motion, TransformParameters, TransformSpace};
 
 #[test]
 fn a_move_changes_the_moved_vertices_and_nothing_else() {
@@ -18,6 +18,7 @@ fn a_move_changes_the_moved_vertices_and_nothing_else() {
         },
         motion: Motion::Translation { offset: Vec3::Z },
         soft: None,
+        space: TransformSpace::World,
     });
     let after = apply(&before, op).cage;
     let changes = after.changes_since(&before).expect("versions of one cage");

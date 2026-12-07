@@ -9,8 +9,8 @@ use pm_naming::Name;
 use pm_protocol::subd::{
     SubdAnchor, SubdBridgeSide, SubdCagePoint, SubdCaps, SubdCoordinate, SubdEdgeDirection, SubdElement,
     SubdExtrudeDirection, SubdFacePoint, SubdGrouping, SubdHoleFill, SubdInsetAmount, SubdKind, SubdLine,
-    SubdLoopSpacing, SubdMatchContinuity, SubdMotion, SubdOffsetSide, SubdOp, SubdPipeEnd, SubdPlacement, SubdPullMode,
-    SubdSliceKeep, SubdSlideTarget, SubdStitchPosition, SubdSubdivideKind, SubdWeldTarget,
+    SubdLoopSpacing, SubdMatchContinuity, SubdMotion, SubdMoved, SubdOffsetSide, SubdOp, SubdPipeEnd, SubdPlacement,
+    SubdPullMode, SubdSliceKeep, SubdSlideTarget, SubdSpace, SubdStitchPosition, SubdSubdivideKind, SubdWeldTarget,
 };
 use pm_subd::{Cage, CageOp, NoGeometry};
 
@@ -171,9 +171,12 @@ fn every_wire_operation(loop_a: &[NameId], loop_b: &[NameId], face_name: NameId)
             vertices: vertices(&[1]),
         },
         SubdOp::Transform {
-            elements: vertices(&[1]),
+            elements: SubdMoved::Elements {
+                elements: vertices(&[1]),
+            },
             motion,
             soft: None,
+            space: SubdSpace::World,
         },
         SubdOp::Slide {
             target: SubdSlideTarget::Chain {
@@ -425,7 +428,7 @@ fn every_tool_of_the_kernel_has_a_wire_form_and_the_wire_form_maps_onto_it() {
     let wire = every_wire_operation(&loop_a, &loop_b, face_name);
     let mut tools = BTreeSet::new();
     for op in &wire {
-        let request = crate::subd::cage_operation(&cage, model_refs, op)
+        let request = crate::subd::cage_operation(&cage, model_refs, op, None)
             .unwrap_or_else(|refusal| panic!("{op:?} maps onto a tool, not {refusal:?}"));
         tools.insert(tool(&request.op));
         // The geometry an operation measures to is the model's, and an operation without any has none.

@@ -202,6 +202,13 @@ pub enum RequestBody {
         /// The query.
         query: SubdSelectQuery,
     },
+    /// The frame of the surface at a selection of the cage as shown (the preview if there is one): where the manipulator of
+    /// the spaces Selection and Normal stands and which way its axes point. Changes nothing. The reply is
+    /// [`ReplyBody::SubdFrame`].
+    SubdFrame {
+        /// The selection; its vertices are the vertices of its elements. The first edge of the list gives the x axis.
+        elements: Vec<SubdElement>,
+    },
     /// Remove an associative match of the open cage, as one step of its history. The reply is [`ReplyBody::Subd`].
     RemoveSubdMatch {
         /// The position of the match in [`crate::subd::SubdView::matches`].
@@ -629,6 +636,13 @@ pub enum ReplyBody {
     SubdSelection {
         /// The elements found, each kind in ascending order of the numbers and images.
         elements: Vec<SubdElement>,
+    },
+    /// The answer to [`RequestBody::SubdFrame`].
+    SubdFrame {
+        /// The frame: its origin the centre of the limit points of the selected vertices, its z axis the mean of the normals
+        /// of the surface there (the z axis of the world where they cancel), its x axis along the first selected edge
+        /// projected into the normal plane (the x axis of the world where there is none), y right-handed.
+        frame: FrameView,
     },
     /// The answer to [`RequestBody::CheckSubd`].
     SubdFindings {

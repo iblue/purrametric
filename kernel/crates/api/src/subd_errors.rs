@@ -378,6 +378,9 @@ pub enum RequestMismatch {
     /// An associative Match names an image of an element of a symmetric component: the feature keeps the numbers of the
     /// vertices of the chain, which are those of the fundamental domain.
     AssociativeOnImage(SubdElement),
+    /// An operation names the elements the previous operation of its batch left selected, and there is none (it is the
+    /// first of the batch, or the one before it left nothing selected).
+    NothingLeft,
 }
 
 impl RequestMismatch {
@@ -409,6 +412,7 @@ impl RequestMismatch {
                 vec![*element],
             ),
             RequestMismatch::AssociativeOnImage(element) => ("Request.AssociativeOnImage".to_string(), vec![*element]),
+            RequestMismatch::NothingLeft => ("Request.NothingLeft".to_string(), Vec::new()),
             RequestMismatch::NotFinite(field) => (format!("Request.NotFinite.{field}"), Vec::new()),
             RequestMismatch::BadFrame(field) => (format!("Request.BadFrame.{field}"), Vec::new()),
             RequestMismatch::ZeroDirection(field) => (format!("Request.ZeroDirection.{field}"), Vec::new()),

@@ -119,6 +119,7 @@ mod stencil;
 mod store;
 mod subd_error;
 mod surface;
+mod surface_frames;
 mod symmetry;
 mod topology;
 
@@ -202,6 +203,8 @@ mod shape_tests;
 #[cfg(test)]
 mod slice_tests;
 #[cfg(test)]
+mod surface_frames_tests;
+#[cfg(test)]
 mod surface_support;
 #[cfg(test)]
 mod surface_tests;
@@ -273,7 +276,7 @@ pub use ops::soft::{Falloff, Reach, SoftSelection};
 pub use ops::spin::SpinEdgeParameters;
 pub use ops::stitch::{StitchParameters, StitchPosition};
 pub use ops::straighten::StraightenParameters;
-pub use ops::transform::TransformParameters;
+pub use ops::transform::{TransformParameters, TransformSpace};
 pub use ops::unweld::UnweldParameters;
 pub use ops::weld::{WeldByDistanceParameters, WeldParameters, WeldTarget};
 // The tools that edit the topology, the selection queries and the walks.

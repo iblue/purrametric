@@ -78,7 +78,7 @@ use crate::ops::subdivide::SubdivideParameters;
 use crate::ops::sweep::{SweepParameters, SweepRail};
 use crate::ops::thicken::ThickenParameters;
 use crate::ops::torus::TorusParameters;
-use crate::ops::transform::TransformParameters;
+use crate::ops::transform::{TransformParameters, TransformSpace};
 use crate::ops::unweld::UnweldParameters;
 use crate::ops::weld::{WeldByDistanceParameters, WeldParameters};
 use crate::source::{GeometrySource, SeenSource};
@@ -458,6 +458,23 @@ impl<'a> Transport<'a> {
         }
     }
 
+    /// A motion given in coordinates ([`TransformSpace::Normal`]), carried: its points are carried and its coordinates,
+    /// factors and angle stay, since the frames they refer to are those of the sources.
+    pub(crate) fn motion_points(&self, motion: &Motion) -> Motion {
+        match *motion {
+            Motion::Translation { .. } => *motion,
+            Motion::Rotation { pivot, axis, angle } => Motion::Rotation {
+                pivot: self.point(pivot),
+                axis,
+                angle,
+            },
+            Motion::Scaling { frame, factors } => Motion::Scaling {
+                frame: Frame::from_axes(self.point(frame.origin()), frame.x(), frame.y(), frame.z()),
+                factors,
+            },
+        }
+    }
+
     /// The coordinates a Set Position sets, carried: the world axis of a coordinate becomes the axis the carry turns it
     /// to, with the sign of that turn, if the carry maps the axes of the world onto axes.
     ///
@@ -538,12 +555,13 @@ impl CageOp {
     /// # Examples
     /// ```
     /// use pm_numerics::Vec3;
-    /// use pm_subd::{CageOp, Elements, Motion, SymmetryClass, TransformParameters};
+    /// use pm_subd::{CageOp, Elements, Motion, SymmetryClass, TransformParameters, TransformSpace};
     ///
     /// let op = CageOp::Transform(TransformParameters {
     ///     elements: Elements::default(),
     ///     motion: Motion::Translation { offset: Vec3::X },
     ///     soft: None,
+    ///     space: TransformSpace::World,
     /// });
     /// assert_eq!(op.symmetry_class(), SymmetryClass::MovesOnly);
     /// ```
@@ -782,8 +800,12 @@ impl CageOp {
             }),
             CageOp::Transform(p) => CageOp::Transform(TransformParameters {
                 elements: t.element_set(&p.elements)?,
-                motion: t.motion(&p.motion),
+                motion: match p.space {
+                    TransformSpace::World => t.motion(&p.motion),
+                    TransformSpace::Normal => t.motion_points(&p.motion),
+                },
                 soft: p.soft,
+                space: p.space,
             }),
             CageOp::Slide(p) => CageOp::Slide(SlideParameters {
                 target: match &p.target {

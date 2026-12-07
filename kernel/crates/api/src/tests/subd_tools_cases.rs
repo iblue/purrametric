@@ -5,7 +5,8 @@
 use pm_protocol::error::RequestError;
 use pm_protocol::model::CurveKind;
 use pm_protocol::subd::{
-    SubdElement, SubdKind, SubdLine, SubdMatchContinuity, SubdMotion, SubdOp, SubdPipeEnd, SubdPullMode, SubdSweepRail,
+    SubdElement, SubdKind, SubdLine, SubdMatchContinuity, SubdMotion, SubdMoved, SubdOp, SubdPipeEnd, SubdPullMode,
+    SubdSpace, SubdSweepRail,
 };
 
 use super::subd_session::{Cage3, subd_error, translation, vertex};
@@ -48,11 +49,14 @@ fn interpolate_moves_the_cage_so_that_the_surface_passes_through_where_it_was_an
     let cage = &mut model.cage;
     cage.edit(vec![plane_at([0.0, 0.0, 0.0], 8.0, 8.0, [4, 4])]);
     cage.edit(vec![SubdOp::Transform {
-        elements: vec![vertex(13)],
+        elements: SubdMoved::Elements {
+            elements: vec![vertex(13)],
+        },
         motion: SubdMotion::Translation {
             offset: [0.0, 0.0, 3.0],
         },
         soft: None,
+        space: SubdSpace::World,
     }]);
     assert!((at(cage, 13)[2] - 3.0).abs() < 1e-5);
     cage.edit(vec![SubdOp::Interpolate {

@@ -17,7 +17,7 @@ use crate::error::CageError;
 use crate::ids::CageVertexId;
 use crate::ops::Outcome;
 use crate::ops::support::surviving;
-use crate::ops::transform::TransformParameters;
+use crate::ops::transform::{TransformParameters, TransformSpace};
 use crate::source::GeometrySource;
 use crate::symmetry::expand::{Pairing, pair_halves};
 use crate::symmetry::fold::fold;
@@ -128,6 +128,7 @@ impl Cage {
             },
             motion,
             soft: None,
+            space: TransformSpace::World,
         });
         let moved = built.cage.apply(&displace, context)?;
         Ok(Applied {
