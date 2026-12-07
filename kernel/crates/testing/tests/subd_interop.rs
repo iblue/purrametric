@@ -9,7 +9,7 @@
 //! the cell. The mesh is inscribed in the surface, so every estimate lies a little inside the true value.
 
 use pm_analysis::prelude::*;
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, atan2, sqrt, tan};
 use pm_subd::SubdFaces;
 use pm_testing::{
     PartTest, TestRunner, Timing, VOLUME_TOLERANCE, barrel_cage, interop_cases, interop_part_file, mesh_measures,
@@ -119,7 +119,7 @@ impl Columns {
     fn inside(&self, x: f64, y: f64) -> Vec<Interval> {
         let crossings = self.crossings(x, y);
         assert!(
-            crossings.len() % 2 == 0,
+            crossings.len().is_multiple_of(2),
             "a line crosses a closed mesh an even number of times"
         );
         crossings.chunks(2).map(|pair| (pair[0].0, pair[1].0)).collect()
@@ -192,7 +192,7 @@ fn tools() -> Vec<Tool> {
     let sphere = |x: f64, y: f64| {
         let rest = 3.5f64 * 3.5 - (x - 5.5) * (x - 5.5) - y * y;
         if rest > 0.0 {
-            vec![(1.0 - rest.sqrt(), 1.0 + rest.sqrt())]
+            vec![(1.0 - sqrt(rest), 1.0 + sqrt(rest))]
         } else {
             Vec::new()
         }
@@ -280,7 +280,7 @@ fn the_bore_of_the_hole_has_the_volume_of_a_cylinder_and_a_drill_point_below_the
         .expect("closed");
     let (radius, depth) = (1.2, 5.0);
     // The bore starts where its axis meets the top and ends in the cone of the drill point of 118° beyond its depth.
-    let tip = radius / (118.0f64.to_radians() / 2.0).tan();
+    let tip = radius / tan(118.0f64.to_radians() / 2.0);
     let expected = std::f64::consts::PI * radius * radius * (depth + tip / 3.0);
     let part = regenerated("interop/hole/pebble-from-a-sketch-above");
     assert_near(
@@ -381,7 +381,7 @@ fn the_barrel_knit_with_two_planar_surfaces_has_the_volume_its_mesh_and_two_disc
         .filter(|p| (p.z - 12.0).abs() < 1e-9)
         .copied()
         .collect();
-    ring.sort_by(|p, q| p.y.atan2(p.x).total_cmp(&q.y.atan2(q.x)));
+    ring.sort_by(|p, q| atan2(p.y, p.x).total_cmp(&atan2(q.y, q.x)));
     ring.dedup_by(|p, q| p.dist(*q) < 1e-9);
     let cap = 0.5
         * (0..ring.len())

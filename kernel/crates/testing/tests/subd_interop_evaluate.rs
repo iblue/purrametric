@@ -9,7 +9,7 @@ use interop_support::{assert_near, last, regenerated, volume};
 use pm_analysis::prelude::*;
 use pm_analysis::{ContinuityStatus, ContinuityTolerances, Element};
 use pm_geometry::{Continuity, CurveEval};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, acos, atan2, cos, sin};
 use pm_subd::SubdFaces;
 use pm_testing::{PLACE_TOLERANCE, VOLUME_TOLERANCE, mesh_measures, mesh_triangles, pebble_cage, saddle_cage};
 
@@ -36,7 +36,7 @@ fn closed_spline_area(ring: &[Vec3]) -> f64 {
         let [p0, p1, p2, p3] = [ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n], ring[(i + 2) % n]];
         for k in 0..SPLINE_SAMPLES {
             let t = (k as f64 + 0.5) / SPLINE_SAMPLES as f64;
-            let point = (p0 * (1.0 - t).powi(3)
+            let point = (p0 * ((1.0 - t) * (1.0 - t) * (1.0 - t))
                 + p1 * (3.0 * t * t * t - 6.0 * t * t + 4.0)
                 + p2 * (-3.0 * t * t * t + 3.0 * t * t + 3.0 * t + 1.0)
                 + p3 * (t * t * t))
@@ -59,7 +59,7 @@ fn ridge_ring() -> Vec<Vec3> {
         .map(|(_, v)| v.position())
         .filter(|p| (p.z - RIDGE).abs() < 1e-9)
         .collect();
-    ring.sort_by(|p, q| p.y.atan2(p.x).total_cmp(&q.y.atan2(q.x)));
+    ring.sort_by(|p, q| atan2(p.y, p.x).total_cmp(&atan2(q.y, q.x)));
     ring
 }
 
@@ -129,11 +129,7 @@ fn the_mass_properties_of_the_turned_pebble_and_of_a_row_of_pebbles_are_those_of
         .mass_properties(LINEAR_RESOLUTION)
         .expect("converges");
     let phi = 0.5f64;
-    let expected = Vec3::new(
-        c.x * phi.cos() + c.z * phi.sin(),
-        c.y,
-        -c.x * phi.sin() + c.z * phi.cos(),
-    );
+    let expected = Vec3::new(c.x * cos(phi) + c.z * sin(phi), c.y, -c.x * sin(phi) + c.z * cos(phi));
     assert!(
         mass.centroid.dist(expected) < PLACE_TOLERANCE * 10.0,
         "{:?} against {expected:?}",
@@ -205,7 +201,7 @@ fn the_gaussian_curvature_of_a_face_of_the_saddle_is_the_angle_defect_of_the_fin
                     (*q - *p).normalized().expect("an edge"),
                     (*r - *p).normalized().expect("an edge"),
                 );
-                angles += u.dot(v).clamp(-1.0, 1.0).acos();
+                angles += acos(u.dot(v).clamp(-1.0, 1.0));
                 area += 0.5 * (*q - *p).cross(*r - *p).length() / 3.0;
             }
         }
@@ -220,10 +216,10 @@ fn the_gaussian_curvature_of_a_face_of_the_saddle_is_the_angle_defect_of_the_fin
     let world = state.world();
     let mut found = None;
     for face in world.body(state.bodies()[0]).faces() {
-        if let Some((foot, curvature)) = face.curvature_near(corner) {
-            if foot.dist(corner) < 1e-3 {
-                found = Some(curvature);
-            }
+        if let Some((foot, curvature)) = face.curvature_near(corner)
+            && foot.dist(corner) < 1e-3
+        {
+            found = Some(curvature);
         }
     }
     let curvature = found.expect("the face under the point");
