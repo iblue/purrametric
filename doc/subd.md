@@ -528,10 +528,10 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 | Box, Plane, Disc, Cylinder, Cone, Sphere, Quadball, Torus | the grids of section 2.1. A Disc without a hole is a ring of quads around a centre grid of p × q quads with p + q half the faces around (an even number), which has vertices of three and four edges only. Caps of Cylinder and Cone are such discs, joined along a creased rim. A Cone with radius 0 ends in a fan of triangles at a corner vertex. Sphere: rings of quads between two fans of triangles. Quadball: the surface of a box of quads pushed onto the sphere by the map that balances the areas. The round primitives are built on their nominal shape and then solved (the limit solve below) so that the limit point of every vertex lies at its nominal place; between the limit points the surface is off the nominal shape by what a cubic spline through them is (measured at radius 10 with the default counts: 6 · 10⁻⁴ for a ring of 16, 3 · 10⁻² for a sphere of 16 × 8) |
 | Face | one face through the given vertices; a point that is no vertex becomes one. Fails with `NotManifold` if an edge would get a third face, `Orientation` if it would run against its neighbour |
 | Extrude Curves | the fitted chain and its copy moved by the vector, rows between them |
-| Revolve | the fitted chain turned in equal steps, each ring placed by the radius rule above; a point of the chain on the axis becomes one vertex with a fan of triangles; a full turn closes the rings |
-| Sweep | the fitted profile carried along the fitted path in the frame the Sweep feature uses for rigid profiles; with a second rail the profile is scaled and turned about the path so that its marked point stays on the rail |
+| Revolve | the fitted chain turned in equal steps, each ring placed by the radius rule above; a point of the chain on the axis becomes one vertex with a fan of triangles, smooth where the chain meets the axis at a right angle and a corner otherwise; a full turn closes the rings |
+| Sweep | the fitted profile carried along the fitted path in the frame the Sweep feature uses for rigid profiles; with a second rail the profile is scaled and turned about the path so that its marked point lies on the point of the rail at the same share of its length |
 | Loft | every section fitted with the same count, from corresponding start points (the first point of each chain as chosen; for closed sections the point nearest to the start of the previous section), rows between sections by fitting chains through corresponding points |
-| Pipe | a ring of the radius rule around the path at each of its fitted points, in the rotation-minimizing frame; ends open, closed by a disc, or by a half Quadball |
+| Pipe | a ring of the radius rule around the path at each of its fitted points, in the rotation-minimizing frame, mitred at kinks of the path; ends open, closed by a disc, or round: a disc of quads lifted onto a hemisphere (the rim of a half Quadball does not lie at equal angles, so it cannot continue the rings) |
 | From Faces | a grid of sample points on each four-sided Face (transfinite interpolation of its four sides in its parameter plane), then Interpolate so that the limit points are the samples; adjacent Faces share the vertices on their common Edge when their counts agree. Fails with `NotFourSided` |
 | Import Mesh | faces by index; fails with `NotManifold` or `NotOrientable` naming the faces; orientation made consistent per component from its first face; optionally edges whose two faces do not share vertex indices in the file become creases after welding |
 
@@ -575,7 +575,7 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 | Circularize | the best-fit plane and centre of the loop, the mean radius or the given one, the vertices at equal angles in the order of the loop, starting at the angle of the first |
 | Set Position | the chosen coordinates of each vertex set to the value, or to the mean of the selection |
 | Pull | Cage: each vertex to its nearest point on the targets plus the offset along their normal. Limit: the positions for which the limit points lie there: the targets are the nearest points to the present limit points, the positions follow by the limit solve below, and both are repeated until no target moves by more than the linear resolution. A vertex the targets give no point for fails the tool with `NoTarget` |
-| Match | G0: the chain is fitted to the target Curve (section 6.3, chain fitted to a Curve) between the points of the target nearest to its ends. G1 in addition: the next row of vertices inward is moved along the normals of the Face beside the target so that the derivative of the surface across the boundary lies in that Face's tangent plane at each fitted point (a tridiagonal system in the amounts). Associative: the match is stored in the feature and applied again when the feature regenerates |
+| Match | G0: the chain is fitted to the target Curve (section 6.3, chain fitted to a Curve) between the points of the target nearest to its ends; the largest distance of the fitted boundary from the target is returned with the outcome (for a circle of radius 10 it is 6 · 10⁻⁴ with 16 faces and falls sixteenfold per doubling). A closed chain needs a closed target without kinks. G1 in addition: the next row of vertices inward is moved along the normals of the Face beside the target so that the derivative of the surface across the boundary lies in that Face's tangent plane at each fitted point (a tridiagonal system in the amounts). Associative: the match is stored in the feature and applied again when the feature regenerates |
 | Interpolate | the positions for which the limit points of the chosen vertices are their present positions, all others fixed: the limit solve below, once |
 | Mirror | positions reflected, faces reversed |
 
@@ -612,7 +612,8 @@ pub enum SymmetryKind {
 - **Invariant 7** (section 4.3), checked by `Cage::check`: the anchor face exists and no component has two symmetries; every vertex lies inside the domain; those within the linear resolution of a bounding plane or of the axis lie exactly on it; no face is an image of a face of the domain or of itself; the two copies of a radial seam vertex are at the exact turn of each other and agree in their corner and frozen tags; the expanded cage is a valid cage (an edge on a bounding plane with two faces of the domain, or a valence above the limit after welding, is `SymmetryNotExpandable`).
 - **Numbers.** The images and what an operation makes on the expanded cage are numbered anew after the fold, from the counters of the cage the operation started from, so that the numbers are those of the operation on the domain alone.
 - **Names.** An element of the expanded cage that is the image of a source under the group element number g ≥ 1 is named as the copies of a pattern are: `Copy` of the source with the instance g as a second source.
-- **Conversion.** The surface is that of the expanded cage; nothing in section 5 knows symmetry.
+- **Conversion.** The surface is that of the expanded cage; nothing in section 5 knows symmetry. The Faces of an image are named as the copies of a pattern are: the name of the source with the instance g.
+- **Moving a cage.** `Cage::moved` moves every vertex by a similarity and carries the symmetries along: the planes and the axis are the images (a reflection reverses the axis of a radial symmetry, since it reverses the sense of a turn), a vertex on a plane, the axis or the first half-plane is put exactly onto it again, and the second copy of a seam vertex is the exact turn of its partner. The feature uses it for the copies of patterns and mirrors.
 - Mirror Symmetry and Radial Symmetry fold the component and store the group; a component that has a symmetry is expanded first, so whether the other side existed before does not matter. Clear Symmetry replaces the component by its expanded cage.
 
 | Case | Result |
@@ -719,59 +720,71 @@ The feature has no references besides its match targets, consumes nothing and cr
 
 ### 8.2 The file
 
-The cage as in section 4.5, the symmetries, the matches and the option, under the version of the part file. Opening checks the invariants of the cage.
+The cage as in section 4.5, the symmetries (per component the number of its anchor face and its group: the planes or the axis as origin and three axes, written as they are held, so that what lies exactly on a plane still does after a file), the matches and the option, under the version of the part file. A cage without symmetry writes none. Opening checks the invariants of the cage.
 
 ### 8.3 The open cage in the session
 
 ```rust
-struct OpenSubd { feature: Name, history: Arc<History<Cage>>, previewed: Option<Applied>, input: State, shown: ShownSubd }
+struct OpenSubd { feature: Name, draft: bool, history: Arc<History<Cage>>, previewed: Option<Cage>, input: State, faces: SubdFaces, chord: f64, shown: ShownSubd }
 ```
 
 - `History<T>` is the history of the open sketch made generic (states, current, revision, a depth of at most `HISTORY_DEPTH` steps); the sketch and the cage use the same type. It lives in the lowest crate both reach (`pm-arena`).
-- `previewed` is the result of the last preview on top of the current state; an edit or the end of the preview drops it.
+- `draft` is true if the feature had no cage when it was opened: the mode was started for it (the UI inserts the feature with an empty cage and opens it). Cancelling the cage removes a draft as a step of the history of the part; finishing keeps it.
+- `previewed` is the cage the last preview made on top of the current state; an edit, an undo, a redo or the end of the preview drops it.
+- `chord` is the chord the density of the meshes is chosen for; a request that changes the cage may give a new quality.
 - `input` is the state before the feature: what is drawn around the cage and what Pull, Match and the creation tools take geometry from.
-- `shown` remembers what the UI has (which elements and which surface Faces at which version), so that every answer is a difference.
+- `shown` remembers what the UI has (the version of the cage, and the surface: its layout, its complex, the positions it was made for, its meshes and the id of every face), so that every answer is a difference.
 - While a cage is open, requests that change the part are refused, as while a sketch is open.
 
 ### 8.4 Requests
 
 | Request | Effect | Answer |
 |---|---|---|
-| `OpenSubd { feature, quality }` | opens the cage of the feature | the whole `SubdView` |
-| `EditSubd { ops }` | applies the operations in order to the current state and pushes the result; all or none | the changed parts, `created`, `selection` |
+| `OpenSubd { feature, quality }` | opens the cage of the feature | the whole `SubdView`, and the base view |
+| `EditSubd { ops, quality }` | applies the operations in order to the current state and pushes the result; all or none (an empty list pushes nothing) | the changed parts, `created`, `selection` |
 | `PreviewSubd { ops }` | applies them to the current state without pushing; replaces an earlier preview | the changed parts against what is shown |
 | `EndSubdPreview` | drops the preview | the changed parts back |
 | `SelectSubd { query }` | a selection query (section 6.5) on the shown state | elements |
-| `UndoSubd`, `RedoSubd` | moves in the history | the changed parts |
+| `UndoSubd { quality }`, `RedoSubd { quality }` | moves in the history | the changed parts |
 | `CheckSubd` | the list of Check | findings with elements, counts |
-| `ExportSubdMesh { what }` | the cage or the shown surface mesh as OBJ text | bytes |
-| `FinishSubd { quality }` | writes the cage into the feature and regenerates the part | the reply of a changed part |
-| `CancelSubd` | drops the open cage; a feature created for it and never finished is removed | the reply of a part |
+| `ExportSubdMesh { what }` | the expanded cage or the shown surface mesh as OBJ text | the text (`SubdMesh`) |
+| `FinishSubd { quality }` | writes the cage into the feature and regenerates the part | `SubdClosed` with the changed part |
+| `CancelSubd { quality }` | drops the open cage; a draft feature is removed | `SubdClosed`, with the part if the feature was removed |
+
+A request that fails answers with `RequestError::Subd` (an operation that fails, an element the cage does not have, a number that is no number) or `WrongState` (`SubdOpen`, `SubdClosed`, `SubdCanUndo`, `SubdCanRedo`, `SubdSurface`), and leaves the session as it was. The session refuses a request that changes the part, opens a sketch or opens another cage while a cage is open.
 
 A drag is a sequence of `PreviewSubd` with one Transform, each from the state before the drag, followed by one `EditSubd` with the last. The queue of the client already drops previews that wait behind a newer one.
 
-`SubdOp` is the wire form of `CageOp`: the same variants, elements as `SubdElement`, geometry of other features as `NameId`s that `pm-api` resolves into the `GeometrySource`, Curves and Surfaces of section 6.6. Import Mesh carries the text of the file.
+`SubdOp` is the wire form of `CageOp`: the same variants, elements as `SubdElement`, geometry of other features as `NameId`s that `pm-api` resolves into the `GeometrySource` (`SurfaceTargets`: the nearest point of the chosen Faces and the Faces of chosen Bodies, with the normal of the Face there, from `AnalysisWorld::nearest_on_faces`; none where it is not single), Curves and Surfaces of section 6.6. Import Mesh carries the text of the file. An element is resolved by its number in the cage of the fundamental domains; the image of every element it names goes to `Cage::apply_images` in the order `CageOp::elements` lists them, which the mapping finds by converting the operation twice, the first time with a placeholder handle per element met. A new variant of `CageOp` is one arm in each exhaustive match of the mapping.
 
 ### 8.5 The view
 
 ```rust
 pub struct SubdElement { kind: SubdKind /* Vertex, Edge, Face */, number: u32, image: u16 }
 pub struct SubdView {
-    reset: bool,
-    vertices: SubdVertices,   // buffers: number, image, position, flags (corner, frozen, kind, on a symmetry plane)
-    edges: SubdEdges,         // buffers: number, image, the two vertices by index, sharpness, flags (boundary)
-    faces: SubdFaces,         // buffers: number, image, corner offsets, corners by index
+    feature: NameId, reset: bool,
+    vertices: SubdVertices,   // buffers: number, image, position, flags (corner, frozen, on a symmetry plane, kind)
+    edges: SubdEdges,         // buffers: number, image, the two vertices by number and image, sharpness, flags (crease, boundary)
+    faces: SubdCageFaces,     // buffers: number, image, corner offsets, corners by number and image
     removed: Vec<SubdElement>,
     surface: Vec<SubdSurfaceMesh>, removed_surface: Vec<u32>,
-    density: u32, can_undo: bool, can_redo: bool, findings: SubdCounts,
+    density: u32, can_undo: bool, can_redo: bool, previewing: bool,
+    findings: SubdCounts, error: Option<SubdErrorView>,
 }
-pub struct SubdSurfaceMesh { id: u32, key: [u32; 2], kind: SubdFaceKind, positions: F32Buffer, normals: F32Buffer, triangles: U32Buffer, cage_faces: U32Buffer }
+pub struct SubdSurfaceMesh { id: u32, key: [u32; 2], kind: SubdFaceKind, positions: F32Buffer, normals: F32Buffer, triangles: U32Buffer, cage_faces: U32Buffer, cage_face_images: U32Buffer }
 ```
 
 - Cage elements travel as numbers in buffers, not as `NameId`s. The rule of the protocol is that no id of the kernel crosses the wire; the numbers are the persistent numbers of the names, and `image` the group element of a symmetry. A name node per element would cost about a hundred bytes and a JSON object each, for up to 10⁵ elements per answer; a `NameId` is made only for what is referred to outside the mode.
-- A topology change sends the cage with `reset`; a change of positions or tags sends only the changed elements.
+- An edge and a face name their vertices by number and image, not by place in a buffer: a difference lists some of the elements only. The elements of the cage are the elements of the expanded cage; an element is identified by the number of its source and its image.
+- The cage is sent as a difference against the version the UI holds, from the arenas of the persistent cage (`Cage::changes_since`): the elements added or changed, those that are gone, and those whose derived flags can have changed with them (the kind of a vertex follows from the tags and the faces around it, the boundary flag of an edge from the faces beside it). `reset` is sent for the first view, for a cage with symmetric components (its images are numbered anew with every expansion, so every element is sent) and for a cage the arenas cannot compare with the one the UI holds. The surface is a difference of its own and is never reset.
+- The faces of the surface have ids that persist: a face keeps its id for as long as the surface has a face of the same cell and kind, across changes of topology and tags, and is sent only if its mesh differs; the faces of a cage whose layout is kept are compared by the node of their mesh.
+- The flags of a vertex are the bits `CORNER`, `FROZEN`, `ON_SYMMETRY` and its kind (smooth, dart, crease, corner, automatic corner) from bit `KIND_SHIFT` up; those of an edge `CREASE` and `BOUNDARY`; its sharpness is a number (0 for a smooth edge and a crease).
+- `findings` are the counts of Check (irregular vertices and the highest valence among them, faces that are no quads, boundary loops, automatic corners, sectors at a corner that are frames, whether the conversion is refused), recomputed when the tags or the topology change.
+- `error` is a `SubdErrorView`: the code (`Surface.<variant>`) with the elements and numbers of the error.
 - `surface` holds the meshes of the Faces of the complex that changed, `cage_faces` per triangle the cage face it lies on (for picking in the smooth display), `key` and `kind` for Show Patches.
 - When the cage cannot be converted, the answer carries the cage, the error with its elements and no surface change: the last surface stays in view, dimmed by the UI.
+- A face of the surface of a cage with symmetric components lies over the expanded cage; the mesh names the cage face of every triangle by the number of its source and its image.
+- The density is chosen for the chord of the quality at the opening and after every change that is kept; a preview keeps the density it has, raised to the lowest density its layout allows.
 
 ## 9. The UI
 
@@ -860,6 +873,18 @@ The layout is the largest item. It is dropped when the mode ends; a regeneration
 
 Part tests under `kernel/parts/perf` and unit benchmarks pin the targets: opening the large cage, a drag frame of 100 vertices, an Insert Loop on it, its conversion to a Body. They are budgets in the sense of the README: counters fail everywhere, times with `--perf`.
 
+### 10.5 Measured with the session (stage 5)
+
+A plane of 100 × 100 faces (10⁴ faces, 10⁴ vertices), through the requests of the session (`a_cage_of_ten_thousand_faces_costs_in_time_and_bytes` prints them; no assertion on a time), debug build with optimizations, one thread:
+
+| Request | Faces: Merged (the plane is one Face) | Faces: Per cage face (10⁴ Faces) |
+|---|---|---|
+| `OpenSubd` | 180 to 270 ms, 11.6 MB | 320 to 440 ms, 17.1 MB |
+| `PreviewSubd`, 100 neighbouring vertices moved | 145 to 185 ms, 10.3 MB | 15 to 23 ms, 0.64 MB (400 Faces) |
+| `EditSubd` with an Insert Loop | 200 to 210 ms, 10.4 MB | 320 ms, 0.69 MB (400 Faces) |
+
+The unit of the surface sent is a Face, so with `Merged` a regular grid is one rectangle: a move of one vertex of it re-meshes and sends the whole rectangle (open point 14).
+
 ## 11. Tests
 
 Every public function has unit tests for its normal case and the special cases its description names; every special case is tested against its general case. Beyond that:
@@ -939,6 +964,7 @@ Each is a measurement or a decision the stages will meet. None may be closed by 
 11. **A Face that meets itself along the cut of a shifted torus** (section 5.5) is refused by the STEP writer, which rejects every Face that runs through one of its Edges twice without its Surface closing there; that is the writer's documented limit, also for the twisted sweep of a ring, and is its to lift.
 13. **The partners of a radial seam are found by position.** The fold pairs a vertex on the second half-plane with the vertex on the first that lies at its turn, and two candidates at one place (a copy an operation just made at distance 0) are told apart by their order. A decision about topology should not rest on positions: the rule to build is that a seam vertex stores the number of its partner, set when the symmetry is established and carried by every operation that copies or splits a seam vertex.
 14. **Pull onto targets that do not share the symmetry.** Pull in limit mode is computed on the expanded cage, and every image is pulled to its own nearest point of the targets; that is the symmetric result only when the targets have the symmetry of the cage. The rule: under a symmetry the targets seen by an image are the images of the targets (the source of the geometry is carried by the group element of each image), so that an image is pulled to the image of its source's target.
+15. **The display unit is a Face.** A rectangle of many cells is one Face, so a move of one of its vertices re-meshes and sends the whole rectangle (10 MB for the plane of 10⁴ faces, section 10.5), while the same cage with the option "Per cage face" sends 400 small Faces for 100 moved vertices. A mesh per block of cells of a rectangle (the cells a vertex reaches, 16 per vertex at most) would send what moved; it is an optimization of the display, tested against the whole-Face mesh, and independent of the Body.
 12. **The cost of the regularity proof.** Building a `NurbsSurface` proves it regular, and that proof is about four fifths of the time of a conversion (90 of 114 ms on the large cage) and of every rebuilt Face in an update; moving 100 neighbouring vertices takes 4.5 ms, 100 scattered ones 70 ms. If drags of scattered selections need more, the display of a preview can be meshed from the nets without building Surfaces (the fold check then runs when the edit is committed), as an optimization tested against the general path.
 
 ## 14. Sources

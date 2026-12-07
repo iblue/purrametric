@@ -132,8 +132,7 @@ impl Layout {
                     == std::cmp::Ordering::Greater,
             "a positive chord tolerance"
         );
-        let top = self.levels.iter().copied().max().unwrap_or(1);
-        let least = 1u32 << (top - 1);
+        let least = self.least_density();
         let mut needed = least;
         for (patch, face) in self.patches.iter().zip(complex.faces()) {
             let bound = second_derivative_bound(face);
@@ -147,6 +146,34 @@ impl Layout {
             density /= 2;
         }
         density
+    }
+
+    /// The lowest density a mesh of this layout can have: 2^(top level − 1), so that a side of a cell of the highest
+    /// level has a segment.
+    ///
+    /// # Cost
+    /// O(cells).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// // The caps of a cube are cells of level 1: every side has a segment at density 1.
+    /// assert_eq!(layout.least_density(), 1);
+    /// ```
+    pub fn least_density(&self) -> u32 {
+        let top = self.levels.iter().copied().max().unwrap_or(1);
+        1u32 << (top - 1)
     }
 
     /// The number of triangles of the mesh at a density.
@@ -262,9 +289,8 @@ impl Layout {
     }
 
     fn check_density(&self, density: u32) {
-        let top = self.levels.iter().copied().max().unwrap_or(1);
         assert!(
-            density.is_power_of_two() && density >= 1 << (top - 1),
+            density.is_power_of_two() && density >= self.least_density(),
             "a density is a power of two of at least 2^(top level − 1), got {density}"
         );
     }

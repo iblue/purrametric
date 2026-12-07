@@ -663,3 +663,44 @@ fn a_continued_chain_that_runs_into_itself_ends_there_and_one_without_a_way_on_i
     // Nothing continues the item at either end.
     assert_eq!(continued_chain(7, |_: usize, _| None), vec![7]);
 }
+
+#[test]
+fn a_portion_runs_from_one_place_to_another_in_the_direction_of_travel() {
+    let chain = line_arc_line();
+    // From the middle of the first line (1 of 2) to the middle of the arc (π/4 of π/2): 1 + 3 π/4.
+    let part = chain
+        .portion((0, 1.0), (1, FRAC_PI_2 / 2.0))
+        .expect("the second place is after the first");
+    assert_eq!(part.pieces().len(), 2);
+    assert!((part.length().expect("a length") - (1.0 + 3.0 * FRAC_PI_2 / 2.0)).abs() < 1e-12);
+    assert!(part.eval(part.range().0).dist(Vec3::new(-1.0, 0.0, 0.0)) < 1e-12);
+    // Within one piece, and across the whole chain.
+    let inside = chain.portion((2, 0.5), (2, 1.5)).expect("a part of the last line");
+    assert!((inside.length().expect("a length") - 1.0).abs() < 1e-12);
+    let all = chain.portion((0, 0.0), (2, 2.0)).expect("the whole chain");
+    assert!((all.length().expect("a length") - chain.length().expect("a length")).abs() < 1e-12);
+}
+
+#[test]
+fn a_portion_of_a_reversed_piece_is_cut_in_the_direction_of_travel() {
+    let chain = line_arc_line().reversed();
+    // The reversed chain starts at the end of the last line (parameter 2 of the piece 0 of the reversed chain).
+    let part = chain
+        .portion((0, 1.0), (0, 0.5))
+        .expect("the second place is after the first");
+    assert!((part.length().expect("a length") - 0.5).abs() < 1e-12);
+    assert!(part.eval(part.range().0).dist(Vec3::new(3.0, 4.0, 0.0)) < 1e-12);
+    assert!(
+        chain.portion((0, 0.5), (0, 1.0)).is_none(),
+        "against the direction of travel"
+    );
+}
+
+#[test]
+fn a_portion_between_places_that_coincide_or_run_backwards_is_empty() {
+    let chain = line_arc_line();
+    assert!(chain.portion((1, 0.3), (1, 0.3)).is_none());
+    assert!(chain.portion((1, 0.5), (0, 1.0)).is_none());
+    // The end of a piece and the start of the next are one place: nothing lies between them.
+    assert!(chain.portion((0, 2.0), (1, 0.0)).is_none());
+}

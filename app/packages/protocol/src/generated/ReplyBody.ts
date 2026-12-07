@@ -21,6 +21,9 @@ import type { RequestError } from "./RequestError";
 import type { SeedParameterView } from "./SeedParameterView";
 import type { SketchView } from "./SketchView";
 import type { SnapPointView } from "./SnapPointView";
+import type { SubdElement } from "./SubdElement";
+import type { SubdFindingsView } from "./SubdFindingsView";
+import type { SubdView } from "./SubdView";
 import type { UnwrapStageView } from "./UnwrapStageView";
 
 /**
@@ -127,6 +130,43 @@ seedParameters: Array<SeedParameterView>, } | { "type": "sketch",
 sketch: SketchView, 
 /**
  * The changes of the views; after [`RequestBody::OpenSketch`] the base view of the sketch's feature.
+ */
+views: Array<ModelView>, } | { "type": "subd", 
+/**
+ * The cage and its surface, as a difference. Boxed, because it is far larger than the other variants.
+ */
+subd: SubdView, 
+/**
+ * The elements the operations of the request created; empty for a request without operations.
+ */
+created: Array<SubdElement>, 
+/**
+ * The elements the last tool of the request leaves selected, so that the next drag continues the tool.
+ */
+selection: Array<SubdElement>, 
+/**
+ * The changes of the views; after [`RequestBody::OpenSubd`] the base view of the feature, which shows what the
+ * cage is drawn among.
+ */
+views: Array<ModelView>, } | { "type": "subdSelection", 
+/**
+ * The elements found, each kind in ascending order of the numbers and images.
+ */
+elements: Array<SubdElement>, } | { "type": "subdFindings", 
+/**
+ * What Check finds.
+ */
+findings: SubdFindingsView, } | { "type": "subdMesh", 
+/**
+ * The text of the OBJ file. The UI saves it as it is.
+ */
+content: string, } | { "type": "subdClosed", 
+/**
+ * The part, if it changed.
+ */
+part: PartView | null, 
+/**
+ * The changes of the views.
  */
 views: Array<ModelView>, } | { "type": "views", 
 /**

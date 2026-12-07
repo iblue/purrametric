@@ -33,6 +33,7 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod evaluate;
 mod subd;
+mod subd_session;
 
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceLevel, monotonic_clock};
 

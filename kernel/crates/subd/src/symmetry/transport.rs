@@ -21,9 +21,9 @@
 //! counted from the first end of an edge are senses: a reflection reverses the sense of a rotation and of left and right,
 //! and the first end of the mapped edge may be the other end of its source.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use pm_geometry::{Frame, Line, Plane};
+use pm_geometry::{CurveChain, Frame, Line, Plane};
 use pm_numerics::{Mat3, Transform, Vec3, equal_exact};
 
 use crate::apply::CageOp;
@@ -45,6 +45,7 @@ use crate::ops::disc::DiscParameters;
 use crate::ops::dissolve::DissolveParameters;
 use crate::ops::duplicate::DuplicateParameters;
 use crate::ops::extrude::{EdgeDirection, ExtrudeDirection, ExtrudeEdgesParameters, ExtrudeFacesParameters};
+use crate::ops::extrude_curves::ExtrudeCurvesParameters;
 use crate::ops::face::{FaceParameters, FacePoint};
 use crate::ops::fill_hole::{FillHoleParameters, HoleFill};
 use crate::ops::flatten::FlattenParameters;
@@ -54,12 +55,16 @@ use crate::ops::insert_loop::{InsertLoopParameters, LoopSpacing};
 use crate::ops::insert_point::{CagePoint, InsertPointParameters};
 use crate::ops::inset::InsetParameters;
 use crate::ops::interpolate::InterpolateParameters;
+use crate::ops::loft::LoftParameters;
+use crate::ops::match_chain::MatchParameters;
 use crate::ops::mirror::MirrorParameters;
 use crate::ops::motion::Motion;
 use crate::ops::offset_edges::{OffsetEdgesParameters, OffsetSide};
+use crate::ops::pipe::PipeParameters;
 use crate::ops::plane::PlaneParameters;
 use crate::ops::pull::{PullMode, PullParameters};
 use crate::ops::quadball::QuadballParameters;
+use crate::ops::revolve::RevolveParameters;
 use crate::ops::set_position::{Coordinate, SetPositionParameters};
 use crate::ops::sharpness::SharpnessParameters;
 use crate::ops::slice::SliceParameters;
@@ -70,11 +75,13 @@ use crate::ops::spin::SpinEdgeParameters;
 use crate::ops::stitch::StitchParameters;
 use crate::ops::straighten::StraightenParameters;
 use crate::ops::subdivide::SubdivideParameters;
+use crate::ops::sweep::{SweepParameters, SweepRail};
 use crate::ops::thicken::ThickenParameters;
 use crate::ops::torus::TorusParameters;
 use crate::ops::transform::TransformParameters;
 use crate::ops::unweld::UnweldParameters;
 use crate::ops::weld::{WeldByDistanceParameters, WeldParameters};
+use crate::source::{GeometrySource, SeenSource};
 use crate::symmetry::Expansion;
 use crate::symmetry::manage::{ClearSymmetryParameters, MirrorSymmetryParameters, RadialSymmetryParameters};
 
@@ -343,6 +350,51 @@ impl<'a> Transport<'a> {
         Ok((carried, if flipped { 1.0 - ratio } else { ratio }))
     }
 
+    /// The targets of an operation that reads them, as the vertices it places see them: the targets carried into the frame
+    /// of the first element the operation names, and for the vertices that are images of a symmetric component the images
+    /// of those under their group element ([`SeenSource`]). Empty if the operation reads no targets, or the carry is the
+    /// identity and no vertex is an image: the source as it is then answers for every vertex.
+    ///
+    /// # Parameters
+    /// - `op`: the operation, as the caller gave it.
+    /// - `context`: the source of the targets in the model.
+    ///
+    /// # Cost
+    /// O(images) for the table of the group elements of the image vertices.
+    pub(crate) fn seen<'c>(&self, op: &CageOp, context: &'c dyn GeometrySource) -> Option<SeenSource<'c>> {
+        if !op.reads_targets() {
+            return None;
+        }
+        let Mode::Carry(expansion) = &self.mode else {
+            return None;
+        };
+        let mut by_vertex = BTreeMap::new();
+        if expansion.has_images() {
+            for &vertex in &expansion.images().vertices {
+                let (source, image) = expansion.source(Element::Vertex(vertex));
+                if let Some(group) = expansion.group_of(source) {
+                    by_vertex.insert(vertex, *group.transform(image));
+                }
+            }
+        }
+        let carried = !equal_exact(
+            &self.carry,
+            &Transform::IDENTITY,
+            "a carry that is no motion is the identity of the constructor, bit for bit",
+        );
+        (carried || !by_vertex.is_empty()).then(|| SeenSource::new(context, self.carry, by_vertex))
+    }
+
+    /// A chain of curves, carried.
+    pub(crate) fn chain(&self, chain: &CurveChain) -> CurveChain {
+        chain.transformed(&self.carry)
+    }
+
+    /// Chains of curves, carried.
+    pub(crate) fn chains(&self, chains: &[CurveChain]) -> Vec<CurveChain> {
+        chains.iter().map(|chain| self.chain(chain)).collect()
+    }
+
     /// A point, carried.
     pub(crate) fn point(&self, point: Vec3) -> Vec3 {
         self.carry.apply_point(point)
@@ -476,6 +528,11 @@ impl CageOp {
         transport.into_elements()
     }
 
+    /// True for the operations that ask the geometry source for targets: Pull and Match.
+    pub(crate) fn reads_targets(&self) -> bool {
+        matches!(self, CageOp::Pull(_) | CageOp::Match(_))
+    }
+
     /// How the operation treats the images of a symmetric component. See [`SymmetryClass`].
     ///
     /// # Examples
@@ -498,7 +555,8 @@ impl CageOp {
             | CageOp::Flatten(_)
             | CageOp::Straighten(_)
             | CageOp::Circularize(_)
-            | CageOp::SetPosition(_) => SymmetryClass::MovesOnly,
+            | CageOp::SetPosition(_)
+            | CageOp::Match(_) => SymmetryClass::MovesOnly,
             // Each vertex goes to the nearest point of the targets to its own position, which no other vertex enters.
             CageOp::Pull(p) if p.mode == PullMode::Cage => SymmetryClass::MovesOnly,
             CageOp::Duplicate(_) | CageOp::ExtrudeFaces(_) | CageOp::ExtrudeEdges(_) => SymmetryClass::BuildsAndMoves,
@@ -543,6 +601,13 @@ impl CageOp {
             | CageOp::Sphere(_)
             | CageOp::Quadball(_)
             | CageOp::Torus(_) => SymmetryClass::Carried,
+            // The tools that take Curves and Surfaces add a component of their own.
+            CageOp::ExtrudeCurves(_)
+            | CageOp::Revolve(_)
+            | CageOp::Sweep(_)
+            | CageOp::Pipe(_)
+            | CageOp::Loft(_)
+            | CageOp::FromFaces(_) => SymmetryClass::Carried,
         }
     }
 
@@ -614,7 +679,14 @@ impl CageOp {
             | CageOp::Cone(_)
             | CageOp::Sphere(_)
             | CageOp::Quadball(_)
-            | CageOp::Torus(_) => None,
+            | CageOp::Torus(_)
+            | CageOp::ExtrudeCurves(_)
+            | CageOp::Revolve(_)
+            | CageOp::Sweep(_)
+            | CageOp::Pipe(_)
+            | CageOp::Loft(_)
+            | CageOp::Match(_)
+            | CageOp::FromFaces(_) => None,
         })
     }
 
@@ -906,6 +978,43 @@ impl CageOp {
                 frame: t.frame(&p.frame),
                 ..*p
             }),
+            // The tools that take Curves and Surfaces name no element: what they add is geometry, carried.
+            CageOp::ExtrudeCurves(p) => CageOp::ExtrudeCurves(ExtrudeCurvesParameters {
+                curves: t.chains(&p.curves),
+                direction: t.vector(p.direction),
+                ..p.clone()
+            }),
+            CageOp::Revolve(p) => CageOp::Revolve(RevolveParameters {
+                curves: t.chains(&p.curves),
+                axis: t.line(&p.axis),
+                angle: t.sense(p.angle),
+                ..p.clone()
+            }),
+            CageOp::Sweep(p) => CageOp::Sweep(SweepParameters {
+                profiles: t.chains(&p.profiles),
+                path: t.chain(&p.path),
+                rail: p.rail.as_ref().map(|rail| SweepRail {
+                    chain: t.chain(&rail.chain),
+                    mark: t.point(rail.mark),
+                }),
+                faces: p.faces,
+            }),
+            CageOp::Pipe(p) => CageOp::Pipe(PipeParameters {
+                path: t.chain(&p.path),
+                ..p.clone()
+            }),
+            CageOp::Loft(p) => CageOp::Loft(LoftParameters {
+                sections: t.chains(&p.sections),
+                ..p.clone()
+            }),
+            // It names no element, so what it is carried by is the identity: the Faces stay as they are.
+            CageOp::FromFaces(p) => CageOp::FromFaces(p.clone()),
+            // The vertices of the chain are a structure: they stay the vertices they are, and the target is carried.
+            CageOp::Match(p) => CageOp::Match(MatchParameters {
+                chain: t.vertex_list(&p.chain)?,
+                target: t.chain(&p.target),
+                continuity: p.continuity,
+            }),
         })
     }
 }
@@ -1016,6 +1125,8 @@ impl CageError {
             CageError::Unreachable(v) => CageError::Unreachable(vertex(v)),
             CageError::PullDiverged(v) => CageError::PullDiverged(vertex(v)),
             CageError::NoTarget(v) => CageError::NoTarget(vertex(v)),
+            CageError::NotARow(v) => CageError::NotARow(vertex(v)),
+            CageError::NoTangentPlane(v) => CageError::NoTangentPlane(vertex(v)),
             error @ (CageError::SymmetryAnchorMissing(_)
             | CageError::SizeNotPositive(_)
             | CageError::CountOutOfRange(_)
@@ -1030,7 +1141,19 @@ impl CageError {
             | CageError::NoBoundary
             | CageError::BridgeCounts { .. }
             | CageError::PlanesNotPerpendicular
-            | CageError::NotMappable(_)) => error,
+            | CageError::NotMappable(_)
+            | CageError::CurveNotMeasurable(_)
+            | CageError::CurveTooShort(_)
+            | CageError::SectionMismatch(_)
+            | CageError::SectionsTouch(_)
+            | CageError::CrossesAxis
+            | CageError::PathUnsupported(_)
+            | CageError::RailDegenerate
+            | CageError::ZeroVolume
+            | CageError::NotFourSided(_)
+            | CageError::TargetEmpty
+            | CageError::ShapeOutsideModel
+            | CageError::TargetMismatch) => error,
         }
     }
 }

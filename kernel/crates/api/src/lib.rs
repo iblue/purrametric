@@ -27,6 +27,9 @@ pub mod measure;
 pub mod names;
 pub mod session;
 pub mod sketch;
+pub mod subd;
+pub mod subd_errors;
+pub mod subd_view;
 pub mod views;
 
 pub use pm_errors::{Bug, BugId};

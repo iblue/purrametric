@@ -87,5 +87,6 @@ pub(crate) fn run(
         cage: built.cage,
         created: built.created,
         selection,
+        deviation: None,
     })
 }

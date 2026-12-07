@@ -126,12 +126,14 @@ const PART_CHANGES: ReadonlySet<RequestBody['type']> = new Set([
   'redo',
   'finishSketch',
   'cancelSketch',
+  'finishSubd',
+  'cancelSubd',
 ]);
 
 /**
  * The part a successful reply carries when its request changed the part: the part to apply and to autosave. None for
  * a request that changes no part (e.g. a preview, whose part shows the draft) and for a reply without a part (a sketch
- * closed without a change).
+ * or a cage closed without a change).
  *
  * # Preconditions
  * `reply` answers a request of the type `request`.
@@ -140,7 +142,7 @@ export function changedPart(request: RequestBody['type'], reply: Revived<ReplyBo
   if (!PART_CHANGES.has(request)) {
     return null;
   }
-  return reply.type === 'part' || reply.type === 'sketchClosed' ? reply.part : null;
+  return reply.type === 'part' || reply.type === 'sketchClosed' || reply.type === 'subdClosed' ? reply.part : null;
 }
 
 /** A font for the texts of the parts. */

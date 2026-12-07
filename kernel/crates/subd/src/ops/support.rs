@@ -58,6 +58,7 @@ pub(crate) fn unchanged(cage: &Cage) -> Outcome {
         cage: cage.clone(),
         created: Elements::default(),
         selection: Elements::default(),
+        deviation: None,
     }
 }
 
@@ -80,6 +81,7 @@ pub(crate) fn checked(built: Built, selection: Elements) -> Result<Outcome, Cage
         cage: built.cage,
         created,
         selection,
+        deviation: None,
     })
 }
 
@@ -124,6 +126,7 @@ pub(crate) fn moved(cage: Cage, created: Elements, selection: Elements) -> Resul
         cage,
         created,
         selection,
+        deviation: None,
     })
 }
 

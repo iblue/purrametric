@@ -366,3 +366,123 @@ fn a_subdivided_cage_round_trips_with_the_numbers_its_faces_have_after_the_split
     };
     assert_eq!(feature.cage().content(), split.content());
 }
+
+/// A box of 4 × 2 × 2 faces centred on the origin, made symmetric at the plane x = 0.
+fn mirrored_box() -> Cage {
+    use pm_geometry::Plane;
+    use pm_subd::MirrorSymmetryParameters;
+    let op = CageOp::Box(BoxParameters {
+        placement: Placement {
+            frame: Frame::WORLD,
+            anchor: Anchor::Centre,
+        },
+        length: 4.0,
+        width: 4.0,
+        height: 4.0,
+        faces: [4, 2, 2],
+    });
+    let whole = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    let face = whole.faces().next().expect("a face").0;
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"));
+    let mirror = CageOp::MirrorSymmetry(MirrorSymmetryParameters {
+        faces: vec![face],
+        planes: vec![plane],
+    });
+    whole.apply(&mirror, &NoGeometry).expect("symmetric").cage
+}
+
+/// A plane of 4 × 4 faces centred on the origin, made symmetric about the z axis in four sectors.
+fn turned_plane() -> Cage {
+    use pm_subd::{PlaneParameters, RadialSymmetryParameters};
+    let op = CageOp::Plane(PlaneParameters {
+        placement: Placement {
+            frame: Frame::WORLD,
+            anchor: Anchor::Centre,
+        },
+        length: 4.0,
+        width: 4.0,
+        faces: [4, 4],
+    });
+    let whole = Cage::new().apply(&op, &NoGeometry).expect("a plane").cage;
+    let face = whole.faces().next().expect("a face").0;
+    let turn = CageOp::RadialSymmetry(RadialSymmetryParameters {
+        faces: vec![face],
+        axis: Frame::WORLD,
+        count: 4,
+    });
+    whole.apply(&turn, &NoGeometry).expect("symmetric").cage
+}
+
+#[test]
+fn the_symmetries_of_a_cage_survive_the_file_bit_for_bit_and_are_not_written_without_one() {
+    for cage in [mirrored_box(), turned_plane()] {
+        assert_eq!(cage.symmetries().len(), 1);
+        let content = saved(&part_of(cage.clone(), SubdFaces::Merged));
+        let read = opened(&content).expect("reads");
+        let Feature::Subd(feature) = &read.features[0] else {
+            panic!("a Subd feature")
+        };
+        assert_eq!(feature.cage().content(), cage.content(), "numbers, tags and symmetries");
+        assert_eq!(feature.cage().check(), Ok(()));
+        // The positions on the planes and the seam are exact after the file: the cage is valid and expands.
+        assert!(feature.cage().expansion().is_ok());
+        let again = crate::file::write_part(&Part::restore(
+            Arc::new(Count::default()),
+            read.features,
+            read.rollback,
+            read.counters,
+        ));
+        assert_eq!(again, content, "a file read and written again is the same file");
+    }
+    let json: serde_json::Value =
+        serde_json::from_str(&saved(&part_of(tagged_box(), SubdFaces::Merged))).expect("JSON");
+    assert!(json["features"][0]["cage"].get("symmetries").is_none());
+    let json: serde_json::Value =
+        serde_json::from_str(&saved(&part_of(mirrored_box(), SubdFaces::Merged))).expect("JSON");
+    assert_eq!(json["features"][0]["cage"]["symmetries"][0]["kind"]["type"], "mirror");
+}
+
+/// The file of a symmetric cage with `change` applied to the JSON of its cage, refused: the detail of the refusal.
+fn refused_symmetry(change: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut json: serde_json::Value =
+        serde_json::from_str(&saved(&part_of(mirrored_box(), SubdFaces::Merged))).expect("JSON");
+    change(&mut json["features"][0]["cage"]);
+    match opened(&json.to_string()) {
+        Err(Refusal::BadRequest(detail)) => detail,
+        Err(other) => panic!("a bad request, not {other:?}"),
+        Ok(_) => panic!("the file is refused"),
+    }
+}
+
+#[test]
+fn a_broken_symmetry_in_a_file_is_refused() {
+    // A symmetry whose anchor is no face of the cage.
+    let detail = refused_symmetry(|cage| cage["symmetries"][0]["component"] = 9999.into());
+    assert!(detail.contains("Symmetry"), "{detail}");
+    // A plane whose axes are no unit vectors at a right angle.
+    let detail =
+        refused_symmetry(|cage| cage["symmetries"][0]["kind"]["planes"][0]["z"] = serde_json::json!([2.0, 0.0, 0.0]));
+    assert!(detail.contains("axes"), "{detail}");
+    // More planes than three.
+    let detail = refused_symmetry(|cage| {
+        let plane = cage["symmetries"][0]["kind"]["planes"][0].clone();
+        cage["symmetries"][0]["kind"]["planes"] = serde_json::json!([plane, plane, plane, plane]);
+    });
+    assert!(detail.contains("symmetry") && detail.contains("Planes"), "{detail}");
+    // A vertex of the domain that lies outside it is named by its element.
+    let detail = refused_symmetry(|cage| {
+        let vertices = cage["vertices"].as_array_mut().expect("vertices");
+        let vertex = vertices
+            .iter_mut()
+            .find(|v| v["position"][0].as_f64().is_some_and(|x| x > 0.5))
+            .expect("a vertex of the domain");
+        vertex["position"][0] = (-0.7).into();
+    });
+    assert!(
+        detail.contains("Symmetry") && detail.contains("Subd 1 / CageVertex"),
+        "{detail}"
+    );
+    // A key the format does not know.
+    let detail = refused_symmetry(|cage| cage["symmetries"][0]["kind"]["type"] = "spiral".into());
+    assert!(detail.contains("not a part file"), "{detail}");
+}
