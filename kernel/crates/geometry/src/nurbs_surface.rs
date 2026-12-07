@@ -15,15 +15,41 @@
 //! data of the side as curves along it, for a rational surface over the common denominator w³ (degree 3q along the
 //! side); a corner of two extensions is a polynomial in (s, σ) with the derivatives at the corner as fixed vectors.
 //!
-//! **Regular range.** How far each side of the extension is surely regular, computed once and cached: per side the
-//! transition and the ray of each piece along it, with the normal m of the surface at the side in the middle of the
-//! piece. A piece is regular where m · c > 0 for every coefficient c of the numerator of its normal (then the normal
-//! lies within π/2 of m and does not vanish); otherwise it is halved in both directions down to
+//! **Regular range.** How far each continued side of the extension is surely regular, computed once and cached. Per
+//! side the transition and the ray of each piece along it are proven, with the normal m of the surface at the side in
+//! the middle of the piece. A piece is regular where m · c > 0 for every coefficient c of the numerator of its normal
+//! (then the normal lies within π/2 of m and does not vanish); otherwise it is halved in both directions down to
 //! [`REGULARITY_MAX_DEPTH`], and the side ends at the start of the first piece left unproven. The numerator of the
 //! normal of a ray is linear in its parameter σ, A + σ · C; with the coefficients of A and C, m · (A + σ · C) > 0 for
-//! every σ ≥ 0 if m · A > 0 and m · C does not fall, and otherwise up to σ = min(m · A) / max(−m · C). First the sides
-//! in u along the range of the knots in v, then the sides in v along the range in u already continued, corners
-//! included.
+//! every σ ≥ 0 if m · A > 0 and m · C does not fall, and otherwise up to σ = min(m · A) / max(−m · C).
+//!
+//! The domain is one box, so the reaches of the four sides are proven together: the box that reaches r_i beyond the
+//! range of the knots at side i is regular if the sides of one direction are regular along the range of the other
+//! direction as the box continues it, corners included, in either order of the two directions (it is proven where
+//! one of the two proofs holds, so that the result does not depend on which direction is called u). The reaches are
+//! chosen by one rule, not by the order of a proof: no side is given up for a place of the other direction that no
+//! operation near the surface reaches. The reach of a side is
+//!
+//! r_i = min(L_i, ρ · w_i)
+//!
+//! with L_i the reach of the side alone (proven along the range of the knots of the other direction, the cross of the
+//! extension), w_i the width of the range of the knots of its direction, and ρ, in widths, the largest for which the
+//! box of all r_i is regular. ρ is found by halving: from the widest reach a side has alone (from one width where no
+//! side ends) doubled while the box is regular, then halved between the largest regular and the smallest unproven ρ
+//! to a thousandth of ρ, as precisely as the proof places the end of a side ([`PROOF_PRECISION`]); the result is the
+//! largest ρ proven. A side that reaches its own end is proven up to it and not at it, so the box counts as regular
+//! where it is regular a thousandth inside that end. The cases:
+//!
+//! | The side | Its reach |
+//! |---|---|
+//! | in a periodic direction, or a pole | none: it is not continued |
+//! | every continued side alone, as far as it reaches, makes a regular box | L_i, which is unlimited for a ray that does not fold |
+//! | one side folds alone, at L_i | at most L_i: a side keeps its fold where the box allows it |
+//! | the box of the sides alone is not regular (a corner folds, or a ray of the other direction does) | ρ · w_i, ρ the largest widths of a regular box, or L_i where that is less |
+//! | not even a box of the least reach is regular | none |
+//!
+//! A reach of 1 / [`PARAMETER_RESOLUTION`] widths and more is where the width of the range of the knots is below the
+//! resolution of a parameter: the doubling ends there with the box proven.
 //!
 //! The sign of every such product is three-valued, against the angular resolution times the size of the numerator
 //! over the piece ([`side_of`]), so that the proof is the same for a surface and for its copy moved by a rigid motion,
@@ -35,7 +61,8 @@
 //!
 //! At a corner where both adjacent sides are unbounded, a piece unbounded along the side (a ray of the other direction
 //! reaching to infinity) is checked by the coefficients of its numerator, which is linear along the ray too: its base
-//! must be positive and its slope not fall against m; otherwise the side in v is not continued at all. The ray
+//! must be positive and its slope not fall against m; otherwise the side across reaches 0 along that piece, no box
+//! that reaches infinitely far in that direction is regular, and the search for ρ goes on with finite reaches. The ray
 //! itself is checked by the same linear test. Both are conservative and need no halving to infinity. Where the
 //! reach of a side ends at an apex, where the numerator vanishes along the whole line, that line is the end of the
 //! range along which the sides across are proven, and they end at the side.
@@ -46,9 +73,9 @@ use std::sync::Arc;
 
 use pm_cache::Cache;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
-    bernstein_product, binomial, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
-    larger_exact, part_bound, same_parameter, smaller_exact, smallest_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Range, Transform, UpperBound,
+    Vec2, Vec3, bernstein_product, binomial, classify, compare_exact, compare_parameters, compare_with_tolerance,
+    equal_exact, larger_exact, part_bound, same_parameter, smaller_exact, smallest_exact, total_order_key,
 };
 
 use crate::approximation::HigherDerivativeBounds;
@@ -71,6 +98,23 @@ use crate::surface_curve::SurfaceCurve;
 
 /// The places of a table of derivatives ∂u^i ∂v^j for i, j ≤ [`MAX_DERIVATIVE_ORDER`].
 const TABLE: usize = MAX_DERIVATIVE_ORDER + 1;
+
+/// The reach, in widths of the range of the knots, beyond which the box of the regular range is no longer searched for
+/// ([`NurbsSurface::regular_range`]): the reciprocal of the parameter resolution. At that distance the parameter
+/// resolution, relative to the parameter, is as wide as the range of the knots, so that the range holds nothing a
+/// parameter can place; the box proven up to it is taken as it is.
+const MOST_WIDTHS: f64 = 1.0 / PARAMETER_RESOLUTION;
+
+/// How precisely the proof places an end, as a share of the reach: a piece is halved [`REGULARITY_MAX_DEPTH`] times at
+/// most, so the end of a side that stops at a piece is known to a thousandth of it, and nothing in the box is asked
+/// closer than that. ρ is found to this share of itself; and a side that reaches its own end is asked for in the proof
+/// of a box this share inside it. The end of a side is where its proof stops (a fold, or the first piece left
+/// unproven), the corner next to it has numerators of the normal that tend to zero there, and a closer proof would be
+/// decided by the rounding of the arithmetic, which tells a surface from its moved copies.
+const PROOF_PRECISION: f64 = 1.0 / (1u64 << REGULARITY_MAX_DEPTH) as f64;
+
+/// What the proofs of one regular range keep: the reach of a side along a piece, by the side, its end and the piece.
+type ProofMemo = std::collections::BTreeMap<(usize, usize, (u8, usize), [i64; 4]), f64>;
 
 /// The places of a polynomial along a side over the common denominator w³: degree 3q, so 3 · [`MAX_NURBS_DEGREE`] + 1.
 const SIDE_CAPACITY: usize = 3 * MAX_NURBS_DEGREE + 1;
@@ -1163,167 +1207,259 @@ impl NurbsSurface {
         *self.regular.get_or_build(|| self.compute_regular_range())
     }
 
+    /// The regular range by the rule of the module: per continued side the smaller of its reach alone and ρ widths of
+    /// its direction, ρ the largest for which the box of all of them is regular.
+    ///
+    /// # Cost
+    /// The proofs of the four sides alone (at most four calls of [`NurbsSurface::side_length`]); where the box of those
+    /// is regular nothing more, otherwise the proof of a box per ρ tried, a few doublings and ten halvings, each proof
+    /// asking only the pieces it has not proven for this surface before.
     fn compute_regular_range(&self) -> RegularRange {
-        let mut length = [0.0; 4];
         let axes = self.axes();
-        // First the sides in u along the range of the knots in v.
-        let (vlo, vhi) = axes[1].range();
-        for end in [End::Min, End::Max] {
-            if axes[0].transition[end.index()].is_none() {
-                continue;
-            }
+        let mut memo = ProofMemo::new();
+        let widths = [0, 1].map(|d| {
+            let (lo, hi) = axes[d].range();
+            hi - lo
+        });
+        let mut alone = [0.0; 4];
+        for across in 0..2 {
+            let (lo, hi) = axes[1 - across].range();
             let mut along = Vec::new();
-            axes[1].intervals(vlo, vhi, 0.0, 0.0, &mut |p| along.push(p));
-            length[end.index()] = self.side_length(0, end, &along);
+            axes[1 - across].intervals(lo, hi, 0.0, 0.0, &mut |p| along.push(p));
+            for end in [End::Min, End::Max] {
+                let side = 2 * across + end.index();
+                if axes[across].transition[end.index()].is_some() {
+                    alone[side] = self.side_length(across, end, &along, &mut memo);
+                }
+            }
         }
-        // Then the sides in v along the range in u already continued, corners included.
-        let (ulo, uhi) = axes[0].range();
-        let (u0, u1) = if axes[0].knots.is_periodic() {
-            (ulo, uhi)
-        } else {
-            (ulo - length[0], uhi + length[1])
+        if self.box_is_regular(&alone, &alone, &mut memo) {
+            return RegularRange { length: alone };
+        }
+        let reach_at = |rho: f64| {
+            std::array::from_fn(|side| {
+                smaller_exact(
+                    alone[side],
+                    rho * widths[side / 2],
+                    "the reach of a side alone against ρ widths of its direction, the smaller of which it keeps; a tie is either",
+                )
+            })
         };
-        for end in [End::Min, End::Max] {
-            if axes[1].transition[end.index()].is_none() {
-                continue;
+        // The empty box is regular. ρ is searched from the widest reach a side has alone, or from one width where none
+        // ends: doubled while the box is regular, up to where the range of the knots is below the resolution of a
+        // parameter, then halved between the largest regular and the smallest unproven ρ as often as a piece is halved
+        // in a proof, to a thousandth of ρ.
+        let none = |r: f64| compare_parameters(r, 0.0) == Comparison::Within;
+        let mut unproven = (0..4)
+            .filter(|&side| alone[side].is_finite() && !none(alone[side]))
+            .map(|side| alone[side] / widths[side / 2])
+            .reduce(|a, b| {
+                larger_exact(
+                    a,
+                    b,
+                    "the reaches of the sides alone in widths, the largest of which the search starts from; a tie is either",
+                )
+            })
+            .unwrap_or(1.0);
+        let mut regular = 0.0;
+        while self.box_is_regular(&reach_at(unproven), &alone, &mut memo) {
+            regular = unproven;
+            unproven *= 2.0;
+            if compare_parameters(unproven, MOST_WIDTHS) == Comparison::Greater {
+                return RegularRange {
+                    length: reach_at(regular),
+                };
             }
-            let mut along = Vec::new();
-            axes[0].pieces(u0, u1, |p| along.push(p));
-            length[2 + end.index()] = self.side_length(1, end, &along);
         }
-        RegularRange { length }
+        while !same_parameter(regular, unproven)
+            && compare_with_tolerance(unproven, regular, regular * PROOF_PRECISION) == Comparison::Greater
+        {
+            let middle = (regular + unproven) / 2.0;
+            if self.box_is_regular(&reach_at(middle), &alone, &mut memo) {
+                regular = middle;
+            } else {
+                unproven = middle;
+            }
+        }
+        RegularRange {
+            length: reach_at(regular),
+        }
+    }
+
+    /// Whether the box that reaches `reach[i]` beyond the range of the knots at side i (in the order of
+    /// [`SurfaceSide`]) is proven regular: the sides of one direction along the range of the other as the box
+    /// continues it, corners included, in either order of the directions. `alone` holds the reaches of the sides
+    /// alone. A side that reaches its own end is proven up to that end and not at it (there the numerator of the
+    /// normal ends unproven, or vanishes in a fold), so the box is proven where it is proven a hair inside that end
+    /// ([`PROOF_PRECISION`]): the end is the supremum of what is proven.
+    ///
+    /// # Cost
+    /// One proof per continued side of the second direction, again for the other order where the first does not hold.
+    fn box_is_regular(&self, reach: &[f64; 4], alone: &[f64; 4], memo: &mut ProofMemo) -> bool {
+        let none = |r: f64| compare_parameters(r, 0.0) == Comparison::Within;
+        let proved: [f64; 4] = std::array::from_fn(|i| {
+            let at_its_end = alone[i].is_finite() && compare_parameters(reach[i], alone[i]) != Comparison::Less;
+            if at_its_end {
+                reach[i] * (1.0 - PROOF_PRECISION)
+            } else {
+                reach[i]
+            }
+        });
+        (0..2).any(|first| {
+            let axes = self.axes();
+            let (lo, hi) = axes[first].range();
+            let (from, to) = if axes[first].knots.is_periodic() {
+                (lo, hi)
+            } else {
+                (lo - proved[2 * first], hi + proved[2 * first + 1])
+            };
+            let mut along = Vec::new();
+            axes[first].pieces(from, to, |p| along.push(p));
+            [End::Min, End::Max].into_iter().all(|end| {
+                let asked = proved[2 * (1 - first) + end.index()];
+                // A side that is not continued, or reaches nothing, has nothing to prove.
+                none(asked)
+                    || compare_parameters(self.side_length(1 - first, end, &along, memo), asked) != Comparison::Less
+            })
+        })
     }
 
     /// How far the extension across one direction (`across` 0: in u) at `end` is regular along the pieces `along` of
-    /// the other direction, in s from the end of the range.
-    fn side_length(&self, across: usize, end: End, along: &[Piece]) -> f64 {
+    /// the other direction, in s from the end of the range: the least of the reaches along each piece, which depend on
+    /// the piece alone and are kept in `memo` for the next proof of the same surface.
+    fn side_length(&self, across: usize, end: End, along: &[Piece], memo: &mut ProofMemo) -> f64 {
+        let mut length = f64::INFINITY;
+        for piece in along {
+            let key = (
+                across,
+                end.index(),
+                match piece.kind {
+                    Kind::Interval(span) => (0, span),
+                    Kind::Transition(at) => (1, at.index()),
+                    Kind::Ray(at) => (2, at.index()),
+                },
+                [piece.lo, piece.hi, piece.turn, piece.shift].map(total_order_key),
+            );
+            let reach = *memo.entry(key).or_insert_with(|| self.piece_reach(across, end, piece));
+            length = smaller_exact(
+                length,
+                reach,
+                "reaches along the pieces of one side, the shortest of which bounds it; a tie changes nothing",
+            );
+        }
+        length
+    }
+
+    /// How far the extension across one direction at `end` is regular along one piece of the other direction, in s
+    /// from the end of the range; unlimited where the piece is proven everywhere.
+    fn piece_reach(&self, across: usize, end: End, piece: &Piece) -> f64 {
         let axes = self.axes();
         let axis = &axes[across];
         let e = axis.end(end);
         let l = axis.ell(end);
         let sigma = end.sign();
-        let mut length = f64::INFINITY;
-        for piece in along {
-            let bounded = piece.is_bounded();
-            let rep = piece.representative();
-            // The normal at the side, in the middle of the piece (at its finite end if it is unbounded).
-            let middle = if bounded {
-                (piece.lo + piece.hi) / 2.0
-            } else if piece.lo.is_finite() {
-                piece.lo
+        let bounded = piece.is_bounded();
+        let rep = piece.representative();
+        // The normal at the side, in the middle of the piece (at its finite end if it is unbounded).
+        let middle = if bounded {
+            (piece.lo + piece.hi) / 2.0
+        } else if piece.lo.is_finite() {
+            piece.lo
+        } else {
+            piece.hi
+        };
+        let at = |s: f64| {
+            if across == 0 {
+                (e + sigma * s, middle)
             } else {
-                piece.hi
-            };
-            let at = |s: f64| {
-                if across == 0 {
-                    (e + sigma * s, middle)
-                } else {
-                    (middle, e + sigma * s)
-                }
-            };
-            let (mu, mv) = at(0.0);
-            let m = self.normal(mu, mv);
-            let transition = Piece {
-                kind: Kind::Transition(end),
-                lo: smaller_exact(
-                    e,
-                    e + sigma * l,
-                    "ends of a transition in either order, ordered; a tie changes nothing",
-                ),
-                hi: larger_exact(
-                    e,
-                    e + sigma * l,
-                    "ends of a transition in either order, ordered; a tie changes nothing",
-                ),
-                turn: 0.0,
-                shift: 0.0,
-            };
-            let pair = |across_piece: &Piece| {
-                if across == 0 {
-                    (*across_piece, rep)
-                } else {
-                    (rep, *across_piece)
-                }
-            };
-            let (pu, pv) = pair(&transition);
-            let patch = self.patch(&pu, &pv);
-            let start = |patch: &Patch| {
-                let (a, b) = if across == 0 {
-                    (patch.region.min.x, patch.region.max.x)
-                } else {
-                    (patch.region.min.y, patch.region.max.y)
-                };
-                if end == End::Max { a - e } else { e - b }
-            };
-            if bounded {
-                if let Some(s) = self.unproven(&patch, m, &start) {
-                    length = smaller_exact(
-                        length,
-                        s,
-                        "reaches of one side, the shortest of which bounds it; a tie changes nothing",
-                    );
-                    continue;
-                }
-            } else if !self.linear_positive(&patch, m, 1 - across, piece) {
-                return 0.0;
+                (middle, e + sigma * s)
             }
-            // The ray, over one unit of s after the transition: linear in s.
-            let ray = Piece {
-                kind: Kind::Ray(end),
-                lo: smaller_exact(
-                    e + sigma * l,
-                    e + sigma * (l + 1.0),
-                    "ends of a ray in either order, ordered; a tie changes nothing",
-                ),
-                hi: larger_exact(
-                    e + sigma * l,
-                    e + sigma * (l + 1.0),
-                    "ends of a ray in either order, ordered; a tie changes nothing",
-                ),
-                turn: 0.0,
-                shift: 0.0,
+        };
+        let (mu, mv) = at(0.0);
+        let m = self.normal(mu, mv);
+        let transition = Piece {
+            kind: Kind::Transition(end),
+            lo: smaller_exact(
+                e,
+                e + sigma * l,
+                "ends of a transition in either order, ordered; a tie changes nothing",
+            ),
+            hi: larger_exact(
+                e,
+                e + sigma * l,
+                "ends of a transition in either order, ordered; a tie changes nothing",
+            ),
+            turn: 0.0,
+            shift: 0.0,
+        };
+        let pair = |across_piece: &Piece| {
+            if across == 0 {
+                (*across_piece, rep)
+            } else {
+                (rep, *across_piece)
+            }
+        };
+        let (pu, pv) = pair(&transition);
+        let patch = self.patch(&pu, &pv);
+        let start = |patch: &Patch| {
+            let (a, b) = if across == 0 {
+                (patch.region.min.x, patch.region.max.x)
+            } else {
+                (patch.region.min.y, patch.region.max.y)
             };
-            let (pu, pv) = pair(&ray);
-            let patch = self.patch(&pu, &pv);
-            if !bounded && !self.linear_positive(&patch, m, 1 - across, piece) {
-                return 0.0;
+            if end == End::Max { a - e } else { e - b }
+        };
+        if bounded {
+            if let Some(s) = self.unproven(&patch, m, &start) {
+                return s;
             }
-            let normals = self.normals(&patch);
-            let size = normals.size();
-            let ends = linear_ends(&normals, across, end);
-            if !ends.iter().all(|&(near, _)| proves_positive(near, m, size)) {
-                length = smaller_exact(
-                    length,
-                    l,
-                    "reaches of one side, the shortest of which bounds it; a tie changes nothing",
-                );
-                continue;
-            }
-            let lowest = smallest_exact(
-                ends.iter().map(|&(near, _)| near.dot(m)),
-                f64::INFINITY,
-                "coefficients of one ray, the lowest of which bounds it; a tie changes nothing",
-            );
-            let steepest = ends
-                .iter()
-                .filter_map(|&(near, far)| falls_along(near, far, m, size))
-                .reduce(|a, b| {
-                    larger_exact(
-                        a,
-                        b,
-                        "falls of the coefficients of one ray, the steepest of which bounds it; a tie changes nothing",
-                    )
-                });
-            // Only a falling ray folds, at a reach continuous in its fall.
-            if let Some(steepest) = steepest {
-                length = smaller_exact(
-                    length,
-                    l + lowest / steepest,
-                    "reaches of one side, the shortest of which bounds it; a tie changes nothing",
-                );
-            }
+        } else if !self.linear_positive(&patch, m, 1 - across, piece) {
+            return 0.0;
         }
-        length
+        // The ray, over one unit of s after the transition: linear in s.
+        let ray = Piece {
+            kind: Kind::Ray(end),
+            lo: smaller_exact(
+                e + sigma * l,
+                e + sigma * (l + 1.0),
+                "ends of a ray in either order, ordered; a tie changes nothing",
+            ),
+            hi: larger_exact(
+                e + sigma * l,
+                e + sigma * (l + 1.0),
+                "ends of a ray in either order, ordered; a tie changes nothing",
+            ),
+            turn: 0.0,
+            shift: 0.0,
+        };
+        let (pu, pv) = pair(&ray);
+        let patch = self.patch(&pu, &pv);
+        if !bounded && !self.linear_positive(&patch, m, 1 - across, piece) {
+            return 0.0;
+        }
+        let normals = self.normals(&patch);
+        let size = normals.size();
+        let ends = linear_ends(&normals, across, end);
+        if !ends.iter().all(|&(near, _)| proves_positive(near, m, size)) {
+            return l;
+        }
+        let lowest = smallest_exact(
+            ends.iter().map(|&(near, _)| near.dot(m)),
+            f64::INFINITY,
+            "coefficients of one ray, the lowest of which bounds it; a tie changes nothing",
+        );
+        let steepest = ends
+            .iter()
+            .filter_map(|&(near, far)| falls_along(near, far, m, size))
+            .reduce(|a, b| {
+                larger_exact(
+                    a,
+                    b,
+                    "falls of the coefficients of one ray, the steepest of which bounds it; a tie changes nothing",
+                )
+            });
+        // Only a falling ray folds, at a reach continuous in its fall.
+        steepest.map_or(f64::INFINITY, |steepest| l + lowest / steepest)
     }
 
     /// The start in s of the first piece of `patch` whose normal is not proven against m, halving in both directions

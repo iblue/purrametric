@@ -1,19 +1,16 @@
-description = "The pebble cut by the plane z = 1.5 and hollowed inside with walls of 0.8 mm, open at the planar Face of the cut. The offset fails at a Vertex where four Faces meet at the crease (two pairs joined by smooth Edges). The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+description = "The pebble cut by the plane z = 1.5 and hollowed inside with walls of 0.8 mm, open at the planar Face of the cut. The crease of the pebble has Vertices at which four Faces meet, two pairs joined by smooth Edges: the offset of each Face reaches its neighbours across the extension of the Surfaces of the cells beyond their smooth Edges. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
 
-# The expected failure is the documented VertexSplits of the offset (a vertex with four faces at which a new edge would have to arise); the two pairs of Faces at that Vertex
-# are tangent, so the new edge is no topological change: the limit is that of the rule of the vertex. The bodies are those before the failing feature.
-
-[fails]
-feature = "Hollow 1"
-error = "Operation.Offset.VertexSplits"
+# Checked: the mesh of the Faces of the Body, outer and inner, encloses 217.30 mm³ by a column integration (the kernel measures 217.45, the mesh is inscribed); every point of its Faces lies on the mesh of
+# the cage of the pebble (the outer walls) or 0.8 mm from it (the inner walls), within 0.01 mm, and none lies above the cut (the test the_hollow_pebble_is_closed_and_its_walls_lie_on_the_pebble_and_a_wall_thickness_inside_it).
+# The box of the Body reaches z = 1.845, above the cut: the box of a trimmed Surface is conservative.
 
 [[bodies]]
 name = "Subd 1 · Body(Subd 1 / CageFace 1)"
 shells = 1
-faces = 109
-edges = 228
-vertices = 121
+faces = 217
+edges = 476
+vertices = 262
 genus = 0
-volume = 593.5129312630814
-area = 416.7961114517823
-centroid = [0.0000005065064399019245, 0.0000025712536529593888, -0.9203585851904199]
+volume = 217.4484889956068
+area = 574.7432170246526
+centroid = [-0.0000030698363277419534, -0.00001196929805181025, -1.4661443854074834]

@@ -1,10 +1,7 @@
 {
   "test": "subd/interop/extend-surface/saddle-rim",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 1,
-    "name": "ExtendSurface 1",
-    "error": "Operation.Extend.SurfaceEnds"
+    "type": "built"
   },
   "bodies": [
     {
@@ -16,21 +13,21 @@
       "vertices": 63,
       "genus": 0,
       "volume": 0.0,
-      "area": 150.31542072136693,
+      "area": 205.88774874838265,
       "centroid": [
         0.0,
         0.0,
-        0.0
+        -8.881784197001252e-16
       ],
       "min": [
-        -6.00001,
-        -6.00001,
-        -2.2000100000000002
+        -7.0000100000000005,
+        -7.0000100000000005,
+        -2.9773654266786997
       ],
       "max": [
-        6.00001,
-        6.00001,
-        2.2000100000000002
+        7.0000100000000005,
+        7.0000100000000005,
+        2.977365426678698
       ],
       "faceNames": [
         "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
@@ -95,12 +92,13 @@
     {
       "feature": "ExtendSurface 1",
       "counters": {
-        "CurveEvaluations": 55,
-        "NewtonSolves": 12,
-        "NewtonSteps": 13,
-        "NotConverged": 7,
-        "QuadratureIntervals": 2,
-        "SurfaceEvaluations": 829
+        "CurveEvaluations": 5968,
+        "Fits": 28,
+        "LeafCopies": 49,
+        "NewtonSolves": 76,
+        "NewtonSteps": 88,
+        "QuadratureIntervals": 568,
+        "SurfaceEvaluations": 22500
       }
     }
   ]

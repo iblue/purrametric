@@ -1,5 +1,5 @@
-description = "Pieces of a chain changed their convexity after an earlier round, and their strips overlap: no bug. The round of r = 1.5 of edge 606 ends where edge 794, between two concave rounds of r = 1, continues it tangentially and runs out, which phase A leaves out of the chain; those rounds bend away from the ball and cap nothing (they were taken as caps, and the blend failed with Operation.Blend.Unclosed). The end fails with the reason why the chain does not go on."
+description = "Pieces of a chain changed their convexity after an earlier round, and their strips overlap: no bug. The round of r = 1.5 of edge 606 ends where edge 794, between two concave rounds of r = 1, continues it tangentially and runs out, which phase A leaves out of the chain; those rounds bend away from the ball and cap nothing (they were taken as caps, and the blend failed with Operation.Blend.Unclosed). At the end of the chain both contact curves of the round cross a smooth edge at one place, and the supports of both sides change there; the band of the blend on the two rounds folds shortly beyond it, where the ball does not fit between them (Operation.Blend.TooBig)."
 
 [fails]
 feature = "Fillet 2"
-error = "Operation.Blend.Unsupported.RunOut"
+error = "Operation.Blend.TooBig"

@@ -1,6 +1,6 @@
 # The reach of the extension of a NURBS Surface
 
-**Status: proposal of 2026-12-07, not signed off, nothing of it built.** Measured on `subd/integration` with prototypes that are not kept. It belongs to the rows Fillet, Chamfer, Hollow and Extend Surface of [subd-interop.md](subd-interop.md), to proposal S2 of the blend joint design and to the blend continuation design. The code is `NurbsSurface::compute_regular_range` in `kernel/crates/geometry/src/nurbs_surface.rs`; the rules of the domain it feeds (canonical, conservative) are in the module `domain` of the same crate.
+**Status: rule B was signed off on 2026-12-08 and is built; the findings and the variants below were measured on `subd/integration` on 2026-12-07 with prototypes that are not kept.** It belongs to the rows Fillet, Chamfer, Hollow and Extend Surface of [subd-interop.md](subd-interop.md), to proposal S2 of the blend joint design and to the blend continuation design. The code is `NurbsSurface::compute_regular_range` in `kernel/crates/geometry/src/nurbs_surface.rs`; the rules of the domain it feeds (canonical, conservative) are in the module `domain` of the same crate.
 
 ## Goal
 
@@ -57,10 +57,29 @@ Table of the cases of a side, the same for A and B:
 
 Rule B is the one that follows from the principle without a number. Rule A is B with ρ fixed; the measured effect of A at one width is in the table above.
 
-## What the rule does not solve
+## What the rule does not solve by itself
 
-With the reach fixed the round of the crease passes phases A to C and fails the check at the end of the feature: `Check.EdgeTooShort`, eight Edges of 9.556·10⁻⁵ mm, at four of the 24 Vertices of the crease (x = ±2.34, y = ±5.26). Each is the contact curve of a piece of the blend between two changes of support: on one side the contact curve crosses the smooth Edge 177 at t = 0.0085699, on the other it crosses 197 at t = 0.0086104, 4.05·10⁻⁵ of the parameter, 9.556·10⁻⁵ mm of the Edge, apart. The piece between them is shorter than the minimum size (10⁻⁴ mm, ten linear resolutions) and no object of its own: the rule "an object not surely longer than the minimum size is no object, two places that close are one" holds in phase A for the places of a run-out (the run-out design, consequence 3) and is not decided for the changes of support of phase B or for sewing (the blend joint design, open after the rule, point 1). The two changes would be one change at one cross section on which both sides change their support at once; `walk_beyond` changes one side at a time. That is a second decision, with its own table, and is not part of this proposal.
+With the reach fixed the round of the crease passed phases A to C and failed the check at the end of the feature: `Check.EdgeTooShort`, eight Edges of 9.556·10⁻⁵ mm, at four of the 24 Vertices of the crease (x = ±2.34, y = ±5.26). Each is the contact curve of a piece of the blend between two changes of support: on one side the contact curve crosses the smooth Edge 177 at t = 0.0085699, on the other it crosses 197 at t = 0.0086104, 4.05·10⁻⁵ of the parameter, 9.556·10⁻⁵ mm of the Edge, apart. The piece between them is shorter than the minimum size (10⁻⁴ mm, ten linear resolutions) and no object of its own: the rule "an object not surely longer than the minimum size is no object, two places that close are one" holds in phase A for the places of a run-out (the run-out design, consequence 3) and is not decided for the changes of support of phase B or for sewing (the blend joint design, open after the rule, point 1). The two changes would be one change at one cross section on which both sides change their support at once; `walk_beyond` changes one side at a time. That is a second decision, with its own table (proposal M of the blend joint design, built).
 
-## Not measured, open
+## Built
 
-With the cap of one width the Hollow builds; which corner points it then finds, and on which sides of which Surfaces, was not printed. The Hollow it builds (217 Faces, 217.45 mm³, valid by the check at the end of the feature) was not compared with an independent estimate. Rule B was not prototyped, and neither was the effect of any rule on the time of a part (the regular range is computed once per Surface; rule B asks the proof several times). The 18 part tests without a snapshot are not compared by the run. Open for the sign-off: A or B (C is excluded by the module `domain`), and for A the number of widths.
+`NurbsSurface::compute_regular_range` proves the sides alone along the range of the knots of the other direction, and then the box with r_i = min(L_i, ρ w_i) on every continued side, in either order of the directions; ρ is found from the widest reach a side has alone, doubled while the box is regular and halved to a thousandth of ρ, the precision with which the proof places the end of a side (`PROOF_PRECISION`). A side that reaches its own end is asked for a thousandth inside it, because the proof stops at the supremum of what it proves. The reach of a side along one piece of the other direction is kept for the next box of the same search. The case table of the sides is in the module comment of `nurbs_surface.rs`.
+
+**Measured.**
+
+| Surface | Regular range (UMin, UMax, VMin, VMax), in widths |
+|---|---|
+| the cell of the pebble (Face 78), before | ∞, 16.15, **0**, **0** |
+| the same cell, rule B | ∞, 16.148, ∞, ∞: only the side across the end of its net keeps the fold it has alone; the box is regular without a search |
+| a bilinear patch whose Jacobian 1 − (u + v) / 20 vanishes on a line across the corner of every box wider than 9 | 9, 9, 9, 9 to a thousandth: each of the sides UMax and VMax alone reaches 18, and the box of both is regular up to 9 widths |
+| a fan whose rays meet at 1 / a | the side across the rays keeps its fold at 1 / a − 1, the others are ∞ (the box of rays that do not fold) |
+
+The result is that of the copy moved by a rigid motion and that of the copy with its two directions exchanged, up to the rounding of the arithmetic (unit tests of `nurbs_surface_tests.rs`).
+
+**Cost** (`cost_tests.rs`, the cage of 10⁴ faces with 200 irregular Vertices, dev profile, one thread; printed, not asserted): the regular range of every surface takes 5.2 s for the 1350 merged surfaces and 7.9 s for the 15000 surfaces of the single cage faces, against 4.9 s and 10.5 s before; 750 of the 1350 and 1950 of the 15000 had a box of their sides alone that was not regular and needed the search for ρ, with 15 proofs of a box per search. The value is cached once per Surface, as before. In a part the larger domain costs where an operation searches the extension in vain: the Delete Face with Patch of the pebble, which fails with `DoesNotClose`, takes 460 ms against 150 ms, 173 ms of it in the corner points of its skin, with the same result.
+
+**The pebble.** The Fillet and the Chamfer of 0.4 mm on the whole crease, the Hollow of 0.8 mm of the cut pebble and the Extend Surface of the saddle rim build and agree with the estimates of [subd-interop.md](subd-interop.md): the Fillet and the Chamfer through proposal M of the blend joint design for the two changes of support 4·10⁻⁵ of the parameter apart, the Hollow and the Extend Surface with the reach alone.
+
+## Open
+
+The effect of rule B on the library of 445 parts and on the time of a whole part was not measured beyond the part tests of the repository.

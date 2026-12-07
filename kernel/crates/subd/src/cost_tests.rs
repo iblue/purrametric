@@ -100,6 +100,31 @@ fn measure(cage: &Cage, option: SubdFaces) {
         "  the checks of regularity of the surfaces alone: {:?}",
         started.elapsed()
     );
+    // The regular range of the extension of every surface, each computed once on a copy that has not been asked yet.
+    let copies: Vec<_> = complex
+        .faces()
+        .iter()
+        .map(|face| {
+            let surface = &face.surface;
+            pm_geometry::NurbsSurface::new(
+                surface.u_knots().clone(),
+                surface.v_knots().clone(),
+                surface.points().to_vec(),
+                Vec::new(),
+            )
+            .expect("regular")
+        })
+        .collect();
+    let started = Instant::now();
+    let limited = copies
+        .iter()
+        .filter(|surface| surface.regular_range().length.iter().any(|l| l.is_finite()))
+        .count();
+    println!(
+        "  the regular range of the extension of {} surfaces: {:?}, {limited} of them with a side that ends",
+        copies.len(),
+        started.elapsed()
+    );
 
     // The vertices are numbered box by box, so the first MOVED of them are one region of the cage: a drag.
     let mut random = SplitMix64::new(1);

@@ -913,6 +913,45 @@ impl TracedPiece {
         Ok(())
     }
 
+    /// Whether the part of the piece between the parameters `a` and `b` is not certainly longer than the minimum size:
+    /// one of its contact curves is not, its length between both against [`MIN_FEATURE_FACTOR`] times its tolerance,
+    /// three-valued with that tolerance (`Within` is not certainly longer). An Edge of the result, as the contact curve
+    /// of the part becomes, shorter than that is refused by the check of the Body. The chord between both points, a
+    /// lower bound of the length, decides where it is certainly longer; the length of the curve is asked only where
+    /// it is not, so that changes far apart cost two evaluations. A contact curve whose length does not converge
+    /// says nothing, and a side without a contact curve (a pole) has none to ask.
+    ///
+    /// # Preconditions
+    /// `a` and `b` lie in the range of the piece.
+    ///
+    /// # Cost
+    /// Two evaluations of a curve per side, and for a side whose chord is not certainly longer its length: closed form
+    /// on a line and a circle, a quadrature on a fit.
+    pub fn is_within_minimum_size(&self, a: f64, b: f64) -> bool {
+        let (lo, hi) = (
+            smaller_exact(
+                a,
+                b,
+                "the ends of a part in either order, ordered for its length; a tie changes nothing",
+            ),
+            larger_exact(
+                a,
+                b,
+                "the ends of a part in either order, ordered for its length; a tie changes nothing",
+            ),
+        );
+        self.contacts.iter().flatten().any(|contact| {
+            let tol = contact.tolerance();
+            let minimum = MIN_FEATURE_FACTOR * tol;
+            let not_certainly_longer = |length: f64| match compare_with_tolerance(length, minimum, tol) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+            not_certainly_longer(contact.curve.eval(lo).dist(contact.curve.eval(hi)))
+                && contact.curve.length(lo, hi).is_ok_and(not_certainly_longer)
+        })
+    }
+
     /// The contact curve `side`.
     ///
     /// # Preconditions
@@ -4242,7 +4281,9 @@ fn beyond_joints(
 /// to find that none follows, keeps that answer for its turn ([`Beyond::last`]).
 ///
 /// The change a piece is split at first bounds the part where its supports hold ([`first_change`]): the part kept
-/// carries the supports of the piece, and the walk beyond finds the further changes on the blends it rolls on.
+/// carries the supports of the piece, and the walk beyond finds the further changes on the blends it rolls on. The
+/// changes that follow it within the minimum size, each of the one before, change their sides at its cross section and
+/// are walked beyond with it ([`changes_at_one_cross_section`]).
 ///
 /// Returns the edge along which a ball sent there by the table of overflows does not get on, if one is met, with the
 /// failure of that ball; the pieces are then to be traced again ([`Attempt::NoRoll`]).
@@ -4345,12 +4386,13 @@ fn change_supports(
         }
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
+        let group = changes_at_one_cross_section(piece, &changes, change, towards(upper));
         let walked = Trace::span(Span::BlendWalkBeyond, Module::Operations, || {
             walk_beyond(
                 world,
                 (options, chains),
                 (piece, joined),
-                (change, upper),
+                (&group, upper),
                 bounded,
                 along,
             )
@@ -4726,7 +4768,7 @@ fn rounds_between(
             comes_back: None,
         };
         let joined = joined_supports(world, traced, ends[i]);
-        let walked = walk_beyond(world, rules, (piece, joined), (change, k == 1), bounded, along)?;
+        let walked = walk_beyond(world, rules, (piece, joined), (&[change], k == 1), bounded, along)?;
         let Ok([mut between]) = <[TracedPiece; 1]>::try_from(walked.pieces) else {
             continue;
         };
@@ -4836,11 +4878,13 @@ fn rounds_between(
     Ok(crease_mitres)
 }
 
-/// The pieces of `piece` beyond its change of support `change`, from the change to the end of its range away from
+/// The pieces of `piece` beyond its change of support `group`, from the change to the end of its range away from
 /// the old support (towards growing u if `upper`), in that order. Each rolls on its own blend ([`Surface::blend`]
 /// with `on_supports` false, started at the cross section where the piece before it ends, with the full radius, since
 /// the edge does not lie on the new support); the first on the face beyond the smooth edge, with the support on the
-/// other side kept.
+/// other side kept. A group of changes ([`changes_at_one_cross_section`]) is one change at the cross section of its
+/// first: the first piece rolls on the supports every change of the group gives its side, and none is built between
+/// them. The same holds for the group that a later change begins in the walk.
 ///
 /// Where a blend has no cross section before the end of the range, its contact curve has to leave its support before
 /// over another smooth edge, back onto the face it came from or on to a third one: the contact curve of a round along
@@ -4848,6 +4892,10 @@ fn rounds_between(
 /// back. Beyond that edge the ball on the continuation of the support has nothing to touch, and its blend may well
 /// end there, where the supports part and the ball no longer fits between them. The piece then ends at the nearest
 /// such crossing, and the walk goes on from there as from the first change, until a blend reaches the end of the range.
+///
+/// # Preconditions
+/// `group` is not empty; its first change is the change the piece is split at, the others follow it in the order of the
+/// walk, each within the minimum size of the one before, and plain ([`Change::is_plain`]) where there are others.
 ///
 /// # Errors
 /// [`BlendError::TooBig`] where a blend has no cross section on the edge and its contact curve does not leave its
@@ -4867,10 +4915,13 @@ fn walk_beyond(
     world: &World,
     rules: (&BlendOptions, &[Chain]),
     (piece, joined): (&TracedPiece, JoinedSupports),
-    (change, upper): (Change, bool),
+    (group, upper): (&[Change], bool),
     bounded: &mut BTreeMap<(EdgeId, usize), DomainLimit>,
     along: &Continuations,
 ) -> Result<Beyond, BlendError> {
+    let (&change, with) = group
+        .split_first()
+        .expect("a walk beyond begins at a change of support");
     let chain = &rules.1[piece.chain];
     // Every part of the walk is joined behind it to a part of the same edge, and ahead of it reaches towards the end of
     // the piece away from the change, joined to what the piece is joined to there.
@@ -4887,10 +4938,14 @@ fn walk_beyond(
     let mut supports = piece.supports;
     let mut rolls_on = piece.rolls_on;
     let mut at = change;
+    // The changes that follow `at` at the same cross section.
+    let mut with: Vec<Change> = with.to_vec();
     let mut kept_seed = support_place(world, piece, 1 - change.side, change.t, along);
     loop {
-        supports[at.side] = at.beyond;
-        rolls_on[at.side] = at.rolls_on;
+        for c in std::iter::once(&at).chain(&with) {
+            supports[c.side] = c.beyond;
+            rolls_on[c.side] = c.rolls_on;
+        }
         let support = |side: usize| match rolls_on[side] {
             Some(edge) => BlendSupport::Curve(Arc::new(
                 cliff_support(world, supports[side], edge, along).expect("a rolled piece has a supported cliff curve"),
@@ -4901,13 +4956,15 @@ fn walk_beyond(
             }
         };
         let mut seeds = [Vec2::ZERO; 2];
-        seeds[at.side] = at.uv_beyond;
         seeds[1 - at.side] = kept_seed;
+        for c in std::iter::once(&at).chain(&with) {
+            seeds[c.side] = c.uv_beyond;
+        }
         // From the change to `t`, in the order of u.
         let toward = |t: f64| if upper { (at.t, t) } else { (t, at.t) };
         // The side away from the old support, as the comparison of parameters answers it: a place within the
         // parameter resolution of another lies at it, not beyond it.
-        let ahead = if upper { Comparison::Greater } else { Comparison::Less };
+        let ahead = towards(upper);
         // Every piece of the walk lies within the range of the piece from the change to its end, which its window
         // holds.
         let range_end = if upper { piece.range.1 } else { piece.range.0 };
@@ -4969,6 +5026,7 @@ fn walk_beyond(
                 rolls_on: None,
                 comes_back: None,
             };
+            with.clear();
             continue;
         }
         // A ball on a cliff edge ends where it leaves the edge ([`cliff_end`]), before anything past that counts, and
@@ -4979,13 +5037,17 @@ fn walk_beyond(
             let found = reaches_towards(at.t, target, piece.width).find_map(|end| {
                 let part = rolled_part(piece, blend(toward(end)).ok()?, toward(end), supports, rolls_on).ok()?;
                 let asked = changes(world, rules, (&part, part_joined), false, along).ok()?;
-                next_change(&asked, at.t, leaving, ahead).map(|next| (part, next))
+                let next = next_change(&asked, at.t, leaving, ahead)?;
+                let group = changes_at_one_cross_section(&part, &asked.changes, next, ahead);
+                Some((part, group))
             });
-            if let Some((part, next)) = found {
+            if let Some((part, group)) = found {
+                let next = group[0];
                 let rolled = rolled_piece(piece, part.blended, toward(next.t), supports, rolls_on)?;
                 kept_seed = support_place(world, &rolled, 1 - next.side, next.t, along);
                 out.push(rolled);
                 at = next;
+                with = group[1..].to_vec();
                 continue;
             }
         }
@@ -5099,10 +5161,12 @@ fn walk_beyond(
                 runs_out: None,
             });
         };
+        let group = changes_at_one_cross_section(&reaching, &asked.changes, next, ahead);
         let rolled = rolled_piece(piece, reaching.blended, toward(next.t), supports, rolls_on)?;
         kept_seed = support_place(world, &rolled, 1 - next.side, next.t, along);
         out.push(rolled);
         at = next;
+        with = group[1..].to_vec();
     }
 }
 
@@ -5537,6 +5601,69 @@ fn reaches_towards(from: f64, target: f64, first: f64) -> impl Iterator<Item = f
     reaches
         .map(move |d| from + (target - from) * (d / span))
         .chain(std::iter::once(target))
+}
+
+/// The side of a parameter, as the comparison of parameters answers it, that a walk beyond a change goes to: towards
+/// growing u if `upper`. A place within the parameter resolution of another lies at it, not beyond it.
+fn towards(upper: bool) -> Comparison {
+    if upper { Comparison::Greater } else { Comparison::Less }
+}
+
+/// The changes that change the supports of `piece` at the cross section of `first`, `first` the first of them, in the
+/// order of the walk away from the part the piece keeps, `ahead` its direction (`Greater` towards growing u): a change
+/// of `changes`, the changes of support of `piece`, of the kind of `first` joins the group of the change before it if
+/// the part of the piece between them is not certainly longer than the minimum size
+/// ([`TracedPiece::is_within_minimum_size`]), one at the same parameter included. The group is one change: each side
+/// takes the support of the last change of the group on it, no part is built between the changes ([`walk_beyond`]).
+/// Only plain changes form a group ([`Change::is_plain`]): where `first` is none, or the next change is none, the group
+/// ends there.
+///
+/// # Preconditions
+/// `ahead` is [`Comparison::Less`] or [`Comparison::Greater`]; the changes lie in the range of `piece`, whose contact
+/// curves are asked over the part between two of them.
+///
+/// # Cost
+/// A length of a contact curve per side and candidate, a few candidates at most: a contact curve crosses few smooth
+/// edges within the minimum size.
+fn changes_at_one_cross_section(
+    piece: &TracedPiece,
+    changes: &[Change],
+    first: Change,
+    ahead: Comparison,
+) -> Vec<Change> {
+    let mut group = vec![first];
+    if !first.is_plain() {
+        return group;
+    }
+    let mut from = first.t;
+    loop {
+        // The nearest change beyond the last of the group, in the order of the walk: a change at the same parameter
+        // lies at it, not behind it.
+        let next = changes
+            .iter()
+            .filter(|c| {
+                c.kind == first.kind
+                    && c.is_plain()
+                    && !group.contains(c)
+                    && compare_parameters(c.t, from) != ahead.reverse()
+            })
+            .min_by(|a, b| {
+                compare_exact(
+                    (a.t - from).abs(),
+                    (b.t - from).abs(),
+                    "distances in u from the last change of the group, the nearest of which is the next; a tie is the \
+                     same place",
+                )
+            });
+        let Some(&next) = next else {
+            return group;
+        };
+        if !piece.is_within_minimum_size(from, next.t) {
+            return group;
+        }
+        group.push(next);
+        from = next.t;
+    }
 }
 
 /// The change of `asked` nearest to the change at `from` on the side `ahead` of it, of the kind `leaving`.
@@ -6223,7 +6350,7 @@ struct Changes {
 }
 
 /// Where a contact curve of a piece crosses a smooth edge of its support.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Change {
     /// The side of the contact curve.
     side: usize,
@@ -6242,6 +6369,14 @@ struct Change {
     /// of the same edge by the same contact curve has it: the parameter, and the parameters of the place on the
     /// support.
     comes_back: Option<(f64, Vec2)>,
+}
+
+impl Change {
+    /// Whether the change is a plain crossing of a smooth edge: the ball neither rolls on a cliff edge beyond it nor
+    /// returns over one. Only plain changes form a group ([`changes_at_one_cross_section`]).
+    fn is_plain(&self) -> bool {
+        self.rolls_on.is_none() && self.comes_back.is_none()
+    }
 }
 
 /// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with
@@ -12542,15 +12677,15 @@ mod tests {
     use pm_geometry::{
         BlendSection, Curve, CurveEval, DomainLimit, Law, Line2, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval,
     };
-    use pm_numerics::{Box2, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
+    use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3};
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
     use super::{
         BlendError, BlendSurfaceError, BlendUnsupported, Builder, Change, Containment, Continuations, CornerOn,
         Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, beyond_vertex,
-        blend_of_edge, cap_reach, change_place, cliff_support, crosses_chain_square, end_beyond, end_widths,
-        first_change, in_a_point, is_own_end, left_along_edge, meets_the_extension, on_edge_within, support_change,
-        surface_failure, trace, uncapped_failure,
+        blend_of_edge, cap_reach, change_place, changes_at_one_cross_section, cliff_support, crosses_chain_square,
+        end_beyond, end_widths, first_change, in_a_point, is_own_end, left_along_edge, meets_the_extension,
+        on_edge_within, support_change, surface_failure, trace, uncapped_failure,
     };
     use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::blend::sheet::AcrossTheData;
@@ -13334,6 +13469,145 @@ mod tests {
             change(1, 10.0, Transition::Leaving),
         ];
         assert_eq!(first(&crossed), Some((1, 10.0)));
+    }
+
+    /// The part of the round of the cube edge between two parameters is within the minimum size where one of its
+    /// contact curves, straight lines along the edge, is not certainly longer than ten times its tolerance: the three
+    /// values of the comparison and a part of no length.
+    #[test]
+    fn a_part_of_a_piece_is_within_the_minimum_size_where_its_contact_curve_is_not_certainly_longer() {
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let u = (piece.range.0 + piece.range.1) / 2.0;
+        let tol = piece.contact(0).tolerance();
+        let minimum = MIN_FEATURE_FACTOR * tol;
+        // The contact curves are lines of the speed 1 along x: a length is a difference of parameters.
+        for (apart, within) in [
+            (0.0, true),
+            (0.2 * minimum, true),
+            (minimum - 0.5 * tol, true),
+            (minimum, true),
+            (minimum + 0.5 * tol, true),
+            (minimum + 2.0 * tol, false),
+            (2.0 * minimum, false),
+            (1.0, false),
+        ] {
+            assert_eq!(piece.is_within_minimum_size(u, u + apart), within, "up: {apart}");
+            assert_eq!(piece.is_within_minimum_size(u + apart, u), within, "down: {apart}");
+        }
+    }
+
+    /// The changes of a piece, all entering its support going up, on both sides; the faces beyond only matter by
+    /// their identity.
+    fn entering_changes(beyond: pm_topology::FaceId, places: &[(usize, f64)]) -> Vec<Change> {
+        places
+            .iter()
+            .map(|&(side, t)| Change {
+                rolls_on: None,
+                comes_back: None,
+                side,
+                t,
+                kind: Transition::Entering,
+                beyond,
+                uv_beyond: Vec2::ZERO,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_changes_within_the_minimum_size_of_each_other_form_a_group_in_the_order_of_the_walk() {
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let beyond = piece.supports[0];
+        let u = (piece.range.0 + piece.range.1) / 2.0;
+        let minimum = MIN_FEATURE_FACTOR * piece.contact(0).tolerance();
+        let places = |group: &[Change]| group.iter().map(|c| (c.side, c.t)).collect::<Vec<_>>();
+        let down = Comparison::Less;
+        let up = Comparison::Greater;
+        // A walk down from the highest entering change: the next one on the other side, closer than the minimum size.
+        let changes = entering_changes(beyond, &[(1, u), (0, u - 0.3 * minimum)]);
+        assert_eq!(
+            places(&changes_at_one_cross_section(piece, &changes, changes[0], down)),
+            [(1, u), (0, u - 0.3 * minimum)],
+            "both sides change at once"
+        );
+        // The same change on the same side: the side takes the last of them.
+        let changes = entering_changes(beyond, &[(0, u), (0, u - 0.3 * minimum)]);
+        assert_eq!(
+            places(&changes_at_one_cross_section(piece, &changes, changes[0], down)),
+            [(0, u), (0, u - 0.3 * minimum)],
+            "one side twice"
+        );
+        // At the same parameter: the group at the distance zero, whichever of the two comes first.
+        let changes = entering_changes(beyond, &[(1, u), (0, u)]);
+        assert_eq!(
+            places(&changes_at_one_cross_section(piece, &changes, changes[0], down)),
+            [(1, u), (0, u)]
+        );
+        assert_eq!(
+            places(&changes_at_one_cross_section(piece, &changes, changes[1], down)),
+            [(0, u), (1, u)]
+        );
+        // Certainly farther than the minimum size: one change of its own, as before.
+        let changes = entering_changes(beyond, &[(1, u), (0, u - 3.0 * minimum)]);
+        assert_eq!(
+            places(&changes_at_one_cross_section(piece, &changes, changes[0], down)),
+            [(1, u)]
+        );
+        // A change behind the first, in the other direction of the walk, is not part of its group.
+        let changes = entering_changes(beyond, &[(1, u), (0, u - 0.3 * minimum)]);
+        assert_eq!(
+            places(&changes_at_one_cross_section(piece, &changes, changes[0], up)),
+            [(1, u)],
+            "behind the first"
+        );
+        // Each part between two changes is within the minimum size, though the last lies farther from the first.
+        let step = 0.7 * minimum;
+        let changes = entering_changes(
+            beyond,
+            &[(1, u), (0, u - step), (1, u - 2.0 * step), (0, u - 3.0 * step)],
+        );
+        assert_eq!(
+            places(&changes_at_one_cross_section(piece, &changes, changes[0], down)).len(),
+            4,
+            "the chain of changes each within the minimum size of the one before"
+        );
+        // An exact tie of the distances of two candidates picks either; a gap of one part ends the chain.
+        let changes = entering_changes(beyond, &[(1, u), (0, u - step), (1, u - step - 3.0 * minimum)]);
+        assert_eq!(
+            places(&changes_at_one_cross_section(piece, &changes, changes[0], down)),
+            [(1, u), (0, u - step)],
+            "a part certainly longer than the minimum size ends the group"
+        );
+    }
+
+    #[test]
+    fn a_change_of_the_other_kind_or_one_the_ball_rolls_beyond_is_never_in_a_group() {
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let beyond = piece.supports[0];
+        let u = (piece.range.0 + piece.range.1) / 2.0;
+        let minimum = MIN_FEATURE_FACTOR * piece.contact(0).tolerance();
+        let down = Comparison::Less;
+        let near = u - 0.3 * minimum;
+        let base = entering_changes(beyond, &[(1, u), (0, near)]);
+        let group = |changes: &[Change]| changes_at_one_cross_section(piece, changes, changes[0], down).len();
+        assert_eq!(group(&base), 2);
+        // The other kind: the part between an entering and a leaving change holds both supports, no change of one.
+        let mut other_kind = base.clone();
+        other_kind[1].kind = Transition::Leaving;
+        assert_eq!(group(&other_kind), 1);
+        // A ball that rolls on a cliff edge beyond the first, or the next one, or returns over it, walks on its own.
+        let edge = piece.edge;
+        let mut first_rolls = base.clone();
+        first_rolls[0].rolls_on = Some(edge);
+        assert_eq!(group(&first_rolls), 1);
+        let mut next_rolls = base.clone();
+        next_rolls[1].rolls_on = Some(edge);
+        assert_eq!(group(&next_rolls), 1);
+        let mut returns = base;
+        returns[1].comes_back = Some((near, Vec2::ZERO));
+        assert_eq!(group(&returns), 1);
     }
 
     /// The kink of the sides of [`kinked_prism`] at their shared edge, in rad: far below what a sharp edge has, like
