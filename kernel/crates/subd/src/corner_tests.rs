@@ -14,7 +14,7 @@ use crate::fan::FanShape;
 use crate::ids::CageVertexId;
 use crate::kinds::VertexKind;
 use crate::sharpness::Sharpness;
-use crate::surface_support::{planar_fan, sphere, torus};
+use crate::surface_support::{jittered, planar_fan, sphere, torus};
 use crate::surface_tests::checked;
 use crate::test_support::{cube, grid, grid_vertex};
 
@@ -129,6 +129,21 @@ fn converts(name: &str, cage: &Cage, vertex: CageVertexId, cells: usize, outer_s
 }
 
 #[test]
+fn the_rectangles_around_a_corner_ring_are_exact_pieces_of_the_limit_surface() {
+    // The frames are not the limit surface, but every regular cell beside them is: the rows beyond the spokes come from
+    // the neighbouring cells.
+    let plane = jittered(&grid(6, 6, |i, j| 0.2 * ((i + 2 * j) % 3) as f64), 0.1, 31);
+    let middle = grid_vertex(&plane, 6, 3, 3);
+    crate::exact_tests::exact_on("grid with a corner", &cornered(&plane, middle));
+    let ring = jittered(&torus(8, 6, 3.0, 1.0), 0.03, 32);
+    let vertex = ring.vertices().next().expect("a vertex").0;
+    crate::exact_tests::exact_on("torus with a corner", &cornered(&ring, vertex));
+    let ball = jittered(&sphere(6, RINGS, RADIUS), 0.05, 33);
+    let pole = ball.vertex_by_number(1).expect("the north pole");
+    crate::exact_tests::exact_on("sphere with a corner at a pole", &cornered(&ball, pole));
+}
+
+#[test]
 fn a_corner_tag_on_a_vertex_of_a_cube_makes_three_frames_in_a_closed_cage() {
     let cage = cube();
     let vertex = cage.vertices().next().expect("a vertex").0;
@@ -202,7 +217,7 @@ fn a_corner_tag_where_one_crease_ends_has_a_frame_for_every_face_around_the_whol
 
 #[test]
 fn a_corner_ring_is_a_fan_of_the_cage_without_a_cap() {
-    for k in [3, 4, 5, 6, 9] {
+    for k in [3, 4, 5, 6, 9, 12, crate::sharpness::VALENCE_MAX] {
         let fan = FanShape::corner_ring(k).expect("a corner ring");
         let cage = planar_fan(fan);
         let centre = cage.vertex_by_number(1).expect("the centre");
