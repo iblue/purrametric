@@ -234,7 +234,7 @@ A cage is a polygonal mesh: vertices with positions, edges between two vertices,
 
 A boundary edge (one face) behaves as `Crease` whatever its tag; the tag is kept and applies again once the edge has two faces.
 
-`SHARPNESS_MAX` = 4: each unit of sharpness halves the radius of the rounded crease and doubles the number of knot lines a cell beside it needs in each direction (section 5.3); at 4 the radius is a sixteenth of the face width and a cell has 16 × 16 pieces, beyond that the crease is sharp to the eye and costs 4 times more per unit. The UI shows s as a percentage, s / `SHARPNESS_MAX`.
+`SHARPNESS_MAX` = 4: each unit of sharpness halves the radius of the rounded crease and doubles the number of knot lines a cell beside it needs in each direction (section 5.3); at 4 the radius is a sixteenth of the face width and a cage face beside the crease has 16 × 16 pieces, beyond that the crease is sharp to the eye and costs 4 times more per unit. The UI shows s as a percentage, s / `SHARPNESS_MAX`.
 
 ### 4.2 The kind of a vertex
 
@@ -337,7 +337,7 @@ Every other sector is irregular, and so is every sector of a dart. Around a regu
 
 **Rule: the surface is built from cells. A cell is a quad of the cage refined to some level ≥ 1; a cell at an irregular sector of one of its corners is a cap cell, every other cell is a regular cell. A cell is refined further exactly until this holds:**
 
-1. **Polynomial:** no edge at a corner of the cell has finite sharpness left. A cell of level 1 whose 12 edges at its corners carry at most the sharpness s (as inherited at level 1) is split into the uniform grid of level 1 + ⌈s⌉.
+1. **Polynomial:** no edge at a corner of the cell has finite sharpness left. A cell of level 1 whose 12 edges at its corners carry at most the sharpness s on the cage is split into the uniform grid of level max(1, ⌈s⌉).
 2. **Isolated:** a cap cell has exactly one irregular corner, its three other corners are regular, and the eight vertices around each of those are present at its level. Level 1 achieves this for a cage of quads; a cell of level 1 with two irregular corners (the face point of a face that is not a quad, next to an irregular cage vertex: the pole of a sphere) is split once more.
 3. **One level per fan:** all cap cells of one sector have the same level, the highest any of them needs by 1 and 2. The remaining children of the split cells of the fan are regular cells of that level.
 
@@ -351,9 +351,10 @@ A regular cell at level ℓ has a 4 × 4 net of level-ℓ points (with phantom p
 | a quad at a smooth vertex of valence 5 | 1 cap cell and 3 regular cells of level 1 |
 | a triangle | 3 cells of level 1, all cap cells of its face point (valence 3) if its vertices are regular |
 | a triangle of the fan at the pole of a sphere | level 2: the pole and the face point each get cap cells of level 2, the rest are regular cells of level 2 |
-| a quad beside an edge of sharpness 2.5 | level 4: 4 × 64 regular cells |
+| a quad beside an edge of sharpness 2.5 | level 3: 4 × 16 regular cells |
 | a quad at a dart whose crease has sharpness ∞ | cap cell at the dart, level 1 |
 | the six quads of a cube | 24 cap cells of level 1 and no regular cell: the surface is caps only, which is valid (section 13, point 2) |
+| a triangle with a boundary or creased side | the cap cells of its face point have outer sides on the sharp edge: their nets take phantom points beyond those sides |
 
 ### 5.4 Caps
 
@@ -467,13 +468,13 @@ The layout is cached in the cage beside its `CageTopology`, keyed by the version
 | a regular grid of quads, open | one rectangle, bicubic, its boundary the cubic splines of the boundary vertices; the corners of the grid are corners |
 | a tube of quads | one Face periodic in one direction with two ring Edges |
 | a torus of quads | one Face periodic in both directions, without Edges |
-| a cube (8 vertices of valence 3) | 24 cap cells of level 1 in 8 caps, 36 Edges (24 spokes, 12 between caps) |
+| a cube (8 vertices of valence 3) | 24 cap cells of level 1 in 8 caps, 48 Edges (24 spokes, 24 between caps), 26 Vertices |
 | a box of 3 × 3 × 3 faces | 8 caps of 3 cap cells; rectangles between them |
 | a sphere with poles of 12 triangles | per pole one cap of 12 cells and 12 caps of 3 cells (the face points of the triangles), all of level 2; rectangles elsewhere |
 | a creased edge loop on a grid | the crease is a chain of sharp Edges; rectangles end at it on both sides |
 | a creased rectangle of edges on a grid | its four turning vertices are automatic corners: inside one regular cell each, outside a cap of three cells with c = 0 |
 | a crease that ends inside a grid | a dart: a cap of four cells of which the crease spoke is sharp |
-| an edge loop of sharpness 2 on a grid | no sharp Edge; the cells beside the loop are of level 3 and form bands of 8 cells width, each one rectangle per run |
+| an edge loop of sharpness 2 on a grid | no sharp Edge; the cells beside the loop are of level 2 and form bands of 2 cells width on each side, each one rectangle per run |
 | a boundary vertex with three faces | a cap of three cells, open, φ = π / 3 |
 | a corner tag on a boundary vertex with two faces | two corner frames, the edge between them sharp at the vertex |
 | a face of five sides among quads | its face point is a smooth vertex of valence 5: a cap of five cells of level 1 |
@@ -672,6 +673,8 @@ Bicubic and biquintic NURBS Faces without trims, cubic and quintic NURBS Edges (
 | `Degenerate` | a cell has no extent: cage vertices of one face coincide within the linear resolution |
 | `ZeroVolume` | section 7.1 |
 | `Empty` | the cage has no face (the feature then builds nothing and does not fail; this error is for an operation that needs a surface) |
+| `FanUnsupported` | a vertex inside the surface has two edges: no fan of the tables of 5.4 exists for it. The operations remove such vertices (section 6.2); an imported mesh can have them |
+| `TwistedBand` | a group of cells closes on itself with a shift (a tube whose rings of quads run as a helix): section 13, point 11 |
 
 The surface cutting through itself is not detected by the conversion: it costs an intersection of every Face with every other. It is found by the first feature that meets it, as for any self-intersecting sweep or loft.
 
@@ -913,6 +916,8 @@ Each is a measurement or a decision the stages will meet. None may be closed by 
 7. **Match and Knit:** a matched boundary follows its target within what the count of its vertices allows. Whether Knit then joins the sheet to the target's Body depends on that distance against the largest local tolerance; the Match tool reports the distance, and the test of 11.1 fixes a count that knits.
 9. **The tessellation of the finished Body** runs through the general path of the kernel, per Face a constrained triangulation, although every SubD Face is a rectangle. If Finish on the large cage misses its budget because of it, a rectangle path in the tessellation (an optimization tested against the general path) is the answer.
 10. **G1 Match to more than the first row** and G2 matching are not planned.
+11. **Bands that close with a shift.** A group of regular cells that closes on itself after a shift along the closing direction is no periodic tensor-product surface. The conversion refuses such a cage with `TwistedBand` today. The rule to build: such a band is cut along the line of cell edges across it that passes the edge with the smallest key, which makes it a rectangle whose two cut sides meet each other with the shift (an Edge with both Lanes in one Face, which the topology allows).
+12. **The cost of the regularity proof.** Building a `NurbsSurface` proves it regular, and that proof is about four fifths of the time of a conversion (90 of 114 ms on the large cage) and of every rebuilt Face in an update; moving 100 neighbouring vertices takes 4.5 ms, 100 scattered ones 70 ms. If drags of scattered selections need more, the display of a preview can be meshed from the nets without building Surfaces (the fold check then runs when the edit is committed), as an optimization tested against the general path.
 
 ## 14. Sources
 
