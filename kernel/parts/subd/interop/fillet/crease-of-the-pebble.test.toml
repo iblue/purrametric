@@ -1,18 +1,15 @@
-description = "A fillet of radius 0.4 mm on an Edge of the crease of the pebble with the Edges that continue it: it fails like the chamfer, where both supports of the chain change across smooth Edges. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+description = "A fillet of radius 0.4 mm on an Edge of the crease of the pebble with the Edges that continue it, the whole loop of 24 Edges. At four of its Vertices two smooth Edges of the cells end, and the contact curves of the round cross them 4·10⁻⁵ of the parameter apart on the two sides, within the minimum size of each other: the supports of both sides change at one cross section. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
 
-# The expected failure is the documented limit of the blend (proposal S2); a single Edge without propagation fails with NoCap at the same Vertex. The bodies are those before the failing feature.
-
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.TooBig"
+# Checked: where the Faces of the crease turn by φ, a round of radius r removes r² (tan(φ/2) − φ/2) of cross section per length. Along the loop of 45.32 mm, with the turning φ
+# from the Faces of the Edges before the feature, that is 0.16836 mm³; the kernel removes 0.16840 (the test the_round_and_the_chamfer_of_the_crease_remove_the_cross_section_along_the_loop).
 
 [[bodies]]
 name = "Subd 1 · Body(Subd 1 / CageFace 1)"
 shells = 1
-faces = 168
-edges = 336
-vertices = 170
+faces = 228
+edges = 492
+vertices = 266
 genus = 0
-volume = 778.1355796000162
-area = 460.6370746522368
-centroid = [0.000668827593936311, 0.005737284031777906, -0.13106320678702268]
+volume = 777.9671781205325
+area = 459.7640922689743
+centroid = [0.0006689723706838226, 0.0057385259437280805, -0.1308389943649044]

@@ -9,7 +9,9 @@
 //! the cell. The mesh is inscribed in the surface, so every estimate lies a little inside the true value.
 
 use pm_analysis::prelude::*;
-use pm_numerics::{Vec3, atan2, sqrt, tan};
+use pm_geometry::{CurveEval, PCurveEval};
+use pm_numerics::{Vec3, atan2, sin, sqrt, tan};
+use pm_oriented_geometry::prelude::*;
 use pm_subd::SubdFaces;
 use pm_testing::{
     PartTest, TestRunner, Timing, VOLUME_TOLERANCE, barrel_cage, interop_cases, interop_part_file, mesh_measures,
@@ -491,4 +493,245 @@ fn the_solids_of_the_interoperation_parts_come_back_from_step() {
     let results = step_round_trips(&runner, &filters, None).expect("the tests exist");
     let report = step_round_trip_report(&results);
     assert!(step_round_trips_agree(&results), "{report}");
+}
+
+/// The radius of the fillet and the width of the chamfer along the crease of the cases, in mm.
+const CREASE_BLEND: f64 = 0.4;
+
+/// The intervals of the composite Simpson rule along an Edge of the crease: its turning changes slowly, over a few mm.
+const SIMPSON_INTERVALS: usize = 64;
+
+/// The relative tolerance of what a feature on the crease removes against the area of its cross section times the length
+/// of the loop: the estimate takes the Faces beside the crease as planes across it, the measured volume bends the
+/// cross section with them, by the relative order of their curvature times the radius, a few thousandths here.
+const CROSS_SECTION_TOLERANCE: f64 = 1e-2;
+
+/// The integral over the sharp Edges of the Body number `body` of the state after the feature `at` of `f(φ)`, with φ the
+/// turning of the Faces at the place on the Edge: the angle between their normals out of the material, 0 where they
+/// continue each other. Composite Simpson rule per Edge in its parameter.
+fn along_the_sharp_edges(part: &pm_features::Part, at: usize, body: usize, f: impl Fn(f64) -> f64) -> f64 {
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let mut total = 0.0;
+    for edge in world.body(state.bodies()[body]).edges().filter(|e| !e.is_smooth()) {
+        let (t0, t1) = (edge.t0(), edge.t1());
+        let h = (t1 - t0) / SIMPSON_INTERVALS as f64;
+        let mut sum = 0.0;
+        for k in 0..=SIMPSON_INTERVALS {
+            let t = t0 + h * k as f64;
+            let weight = if k == 0 || k == SIMPSON_INTERVALS {
+                1.0
+            } else if k % 2 == 1 {
+                4.0
+            } else {
+                2.0
+            };
+            let normals: Vec<Vec3> = edge
+                .lanes()
+                .map(|lane| lane.face().normal(lane.pcurve().eval(t)))
+                .collect();
+            assert_eq!(normals.len(), 2, "an Edge of a solid has two Faces");
+            sum += weight * f(normals[0].angle(normals[1])) * edge.curve().derivative(t).length();
+        }
+        total += sum * h / 3.0;
+    }
+    total
+}
+
+#[test]
+fn the_round_and_the_chamfer_of_the_crease_remove_the_cross_section_along_the_loop() {
+    // Where the Faces of a convex edge turn by φ, a round of radius r removes r² (tan(φ/2) − φ/2) of cross section
+    // per length, and the chamfer of the same ball, whose contact curves lie r tan(φ/2) from the Edge on each Face,
+    // the triangle of the two legs and the angle π − φ between them, ½ r² tan²(φ/2) sin φ.
+    let r = CREASE_BLEND;
+    for (case, section) in [
+        (
+            "interop/fillet/crease-of-the-pebble",
+            Box::new(move |phi: f64| r * r * (tan(phi / 2.0) - phi / 2.0)) as Box<dyn Fn(f64) -> f64>,
+        ),
+        (
+            "interop/chamfer/crease-of-the-pebble",
+            Box::new(move |phi: f64| 0.5 * r * r * tan(phi / 2.0) * tan(phi / 2.0) * sin(phi)),
+        ),
+    ] {
+        let part = regenerated(case);
+        let removed = volume_after(&part, 0, 0) - volume_after(&part, 1, 0);
+        let estimate = along_the_sharp_edges(&part, 0, 0, section);
+        assert!(removed > 0.0, "{case}: a convex crease loses material");
+        assert_near(case, removed, estimate, CROSS_SECTION_TOLERANCE);
+    }
+}
+
+/// The thickness of the walls of the hollow pebble of the case, in mm.
+const WALL: f64 = 0.8;
+
+/// The height of the plane that cuts the pebble before it is hollowed open at the cut, in mm.
+const CUT_HEIGHT: f64 = 1.5;
+
+/// The deviation of the mesh of a Face of the Body from its surface that the meshes of the checks ask for, in mm.
+const MESH_CHORD: f64 = 0.005;
+
+/// The largest angle between the normals of neighbouring points of those meshes, in rad.
+const MESH_ANGLE: f64 = 0.1;
+
+/// The relative tolerance of the volume of a Body against the column integration of its own mesh: the mesh is inscribed
+/// in the surface, so the integration lies below the volume by about the chord of the mesh times its area.
+const MESH_VOLUME_TOLERANCE: f64 = 3e-3;
+
+/// How far a point of a wall may lie from the distance it should have from the surface of the pebble, in mm: the mesh of
+/// the pebble is inscribed in its limit surface, a few thousandths of a mm below it on its curved Faces.
+const OFFSET_TOLERANCE: f64 = 1e-2;
+
+/// The distance within which the triangles of the mesh of the pebble are searched for a point of a wall, in mm: more
+/// than the wall and the tolerance, with the margin of a bucket.
+const SEARCH_REACH: f64 = 1.0;
+
+/// The distance of `p` from the triangle `[a, b, c]`: that of its nearest point, by the regions of the plane of the
+/// triangle (the corners, the sides and the inside).
+fn distance_to_triangle(p: Vec3, [a, b, c]: Triangle) -> f64 {
+    let (ab, ac, ap) = (b - a, c - a, p - a);
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return ap.length();
+    }
+    let bp = p - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return bp.length();
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return (p - (a + ab * (d1 / (d1 - d3)))).length();
+    }
+    let cp = p - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return cp.length();
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return (p - (a + ac * (d2 / (d2 - d6)))).length();
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return (p - (b + (c - b) * w)).length();
+    }
+    let scale = 1.0 / (va + vb + vc);
+    (p - (a + ab * (vb * scale) + ac * (vc * scale))).length()
+}
+
+impl Columns {
+    /// The distance of `p` from the mesh, among the triangles whose places in the plane xy lie within
+    /// [`SEARCH_REACH`] of it; infinite where there are none.
+    fn distance_from(&self, p: Vec3) -> f64 {
+        let at = |value: f64, k: usize| (value - self.lower[k]) / self.bucket[k];
+        let bucket = |value: f64, k: usize| (at(value, k).max(0.0) as usize).min(BUCKETS - 1);
+        let mut nearest = f64::INFINITY;
+        for i in bucket(p.x - SEARCH_REACH, 0)..=bucket(p.x + SEARCH_REACH, 0) {
+            for j in bucket(p.y - SEARCH_REACH, 1)..=bucket(p.y + SEARCH_REACH, 1) {
+                for &k in &self.buckets[j * BUCKETS + i] {
+                    nearest = nearest.min(distance_to_triangle(p, self.triangles[k]));
+                }
+            }
+        }
+        nearest
+    }
+}
+
+#[test]
+fn the_hollow_pebble_is_closed_and_its_walls_lie_on_the_pebble_and_a_wall_thickness_inside_it() {
+    let part = regenerated("interop/hollow/pebble-open-at-a-cut");
+    let state = last(&part);
+    let world = state.world();
+    let quality = pm_analysis::MeshQuality::new(MESH_CHORD, MESH_ANGLE);
+    let (mut triangles, mut points) = (Vec::new(), Vec::new());
+    for face in world.body(state.bodies()[0]).faces() {
+        let mesh = face.mesh(quality);
+        assert!(mesh.complete, "the mesh of every Face meets its quality");
+        points.extend(mesh.points.iter().copied());
+        triangles.extend(
+            mesh.triangles
+                .chunks(3)
+                .map(|t| [t[0], t[1], t[2]].map(|k| mesh.points[k as usize])),
+        );
+    }
+    // The volume of the Body against the column integration of the mesh of its own Faces, outer and inner.
+    let own = Columns::new(triangles);
+    let region = ([-7.5, 7.5], [-5.5, 5.5]);
+    assert_near(
+        "the volume of the hollow pebble",
+        integrate(region, |x, y| length(&own.inside(x, y))),
+        volume(&part, 0),
+        MESH_VOLUME_TOLERANCE,
+    );
+    // The body is open at the cut and does not reach above it.
+    let top = points.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        (top - CUT_HEIGHT).abs() < OFFSET_TOLERANCE,
+        "the highest point of the walls: {top}"
+    );
+    // Every point of a Face lies on the surface of the pebble (the outer walls) or a wall thickness inside it (the inner
+    // walls), by the mesh of the cage the generator and the kernel do not share.
+    let pebble = columns_of(&pebble_cage());
+    let (mut outer, mut inner) = (0, 0);
+    for p in points {
+        let distance = pebble.distance_from(p);
+        if distance < OFFSET_TOLERANCE {
+            outer += 1;
+        } else if (distance - WALL).abs() < OFFSET_TOLERANCE {
+            inner += 1;
+        } else {
+            panic!("the point {p:?} of a wall lies {distance} from the pebble, not 0 and not {WALL}");
+        }
+    }
+    assert!(
+        outer > 0 && inner > 0,
+        "walls on both: {outer} outer and {inner} inner points"
+    );
+}
+
+/// The length of the extension of the saddle at its rim, in mm, along the surface.
+const EXTENSION: f64 = 1.0;
+
+/// The half width of the saddle sheet in x and y, in mm.
+const SADDLE_HALF: f64 = 6.0;
+
+/// The height of the saddle at its corners, in mm.
+const SADDLE_RISE: f64 = 2.2;
+
+/// The relative tolerance of the area of the extension against its strip along the rim and the squares at the corners,
+/// which take the extension as a band of the width of its length across a straight rim: the surface bends away across
+/// the band, which the estimate leaves out, a hundredth of the band.
+const EXTENSION_TOLERANCE: f64 = 3e-2;
+
+#[test]
+fn the_extension_of_the_saddle_adds_a_band_of_its_length_along_the_rim_and_a_square_at_each_corner() {
+    // The sheet is a saddle z = c · x · y, c = SADDLE_RISE / SADDLE_HALF²: its rim is four straight lines, each
+    // sloping by SADDLE_RISE / SADDLE_HALF along its length, and the band along it has the width of the extension
+    // across it. The corner is a square of that length in the directions of the sheet, of the area of the parallelogram
+    // of its tangents there.
+    let part = regenerated("interop/extend-surface/saddle-rim");
+    let (before, after) = (
+        {
+            let state = part.state_after(0).expect("computed");
+            state
+                .world()
+                .body(state.bodies()[0])
+                .area(pm_numerics::LINEAR_RESOLUTION)
+                .expect("converges")
+        },
+        area(&part, 0),
+    );
+    let slope = SADDLE_RISE / SADDLE_HALF;
+    let side = 2.0 * SADDLE_HALF * sqrt(1.0 + slope * slope);
+    // The tangents at a corner (1, 0, slope) and (0, 1, slope): their cross product has the length √(1 + 2 slope²).
+    let corner = sqrt(1.0 + 2.0 * slope * slope) / (1.0 + slope * slope);
+    let estimate = 4.0 * side * EXTENSION + 4.0 * corner * EXTENSION * EXTENSION;
+    assert_near(
+        "the area the extension adds",
+        after - before,
+        estimate,
+        EXTENSION_TOLERANCE,
+    );
 }

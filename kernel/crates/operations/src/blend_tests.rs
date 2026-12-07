@@ -6598,6 +6598,113 @@ fn a_ball_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edges
     }
 }
 
+/// The slope per unit of height at which the front split of [`parallelepiped_cut_beside_a_vertex`] leans, and the
+/// slope per unit of y at which its top split leans, both towards the end of the edge (x grows).
+const TOP_LEAN: f64 = 0.5;
+
+/// A parallelepiped of 10 (its base the square [0, 10]², sheared by `bx` in x over the height 10) cut by a plane
+/// through the vertex V of its top front edge, whose two halves are united and not merged: the top and the front
+/// are each two faces of one plane with a smooth edge between them, both from V. The top edge splits at V into two
+/// edges. The contact curves of a round of radius `r` of the half beyond V cross the smooth edges at the distance
+/// `r` · [`TOP_LEAN`] from V on the top, and `apart` before or after that on the front. The body and the two halves
+/// of the top front edge, in the order of x.
+fn parallelepiped_cut_beside_a_vertex(world: &mut World, r: f64, apart: f64) -> (BodyId, [EdgeId; 2]) {
+    let front_lean = TOP_LEAN - apart / r;
+    let shear = Vec3::new(-10.0 * front_lean, 0.0, 10.0);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let prism = |world: &mut World, n: u32, corners: &[(f64, f64)]| {
+        let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+        let count = points.len();
+        let loops = [ProfileLoop {
+            segments: (0..count)
+                .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
+                .collect(),
+            corners: points.clone(),
+        }];
+        boolean_tests::extruded_along(world, n, frame, &loops, shear)
+    };
+    // The cut runs from (5, 0) to (10, 10) in the base, a slope of 1 / TOP_LEAN in y per x.
+    let behind = prism(world, 1, &[(0.0, 0.0), (5.0, 0.0), (10.0, 10.0), (0.0, 10.0)]);
+    let beyond = prism(world, 2, &[(5.0, 0.0), (10.0, 0.0), (10.0, 10.0)]);
+    world
+        .boolean(behind, &[beyond], BoolOp::Unite)
+        .expect("the halves share their cut");
+    name_all(world);
+    let mut halves: Vec<(f64, EdgeId)> = world
+        .body(behind)
+        .edges()
+        .filter(|e| {
+            e.vertices()
+                .all(|v| v.point().y.abs() < 1e-9 && (v.point().z - 10.0).abs() < 1e-9)
+        })
+        .map(|e| (e.vertices().map(|v| v.point().x).sum::<f64>(), e.id()))
+        .collect();
+    halves.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let ids: Vec<EdgeId> = halves.into_iter().map(|(_, e)| e).collect();
+    (behind, [ids[0], ids[1]])
+}
+
+#[test]
+fn the_changes_of_both_sides_within_the_minimum_size_are_one_change_and_give_the_body_of_changes_apart() {
+    // The contact curves of the round of r = 1 of the half of the edge beyond V cross the smooth edges of the top and
+    // of the front `apart` from each other along the edge, and the support of each side changes there. Where the
+    // crossings lie within the minimum size of each other (10⁻⁴ mm for the linear resolution), the part of the round
+    // between them is no part of its own: both sides change at once, and the body has no edge shorter than the
+    // minimum size. The cut does not change the body: the round of the parallelepiped has its volume and its centre
+    // however the top and the front are split (the shear that moves the crossings is taken off the centroid), so the
+    // crossings certainly farther apart than the minimum size (one side at a time, with a part between them) give
+    // the general case.
+    let r = 1.0;
+    let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+    // The cross section of the round of an edge of 10 between two planes at a right angle, of the quarter cylinder.
+    let expected = 1000.0 - (1.0 - PI / 4.0) * r * r * 10.0;
+    let built = |apart: f64| {
+        let mut world = World::new();
+        let (body, halves) = parallelepiped_cut_beside_a_vertex(&mut world, r, apart);
+        fillet(&mut world, body, &[(halves.to_vec(), r)]).expect("the round of both halves of the edge");
+        assert_valid_with_volume(&mut world, body, expected);
+        let shortest = world
+            .body(body)
+            .edges()
+            .map(|e| e.curve().length(e.t0(), e.t1()).expect("an edge has a length"))
+            .fold(f64::INFINITY, |least, length| least.min(length));
+        // The body is sheared in x by its height, the more the closer the crossings lie: the centroid of the body
+        // before the shear, which is the same for every cut.
+        let centroid = world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .centroid;
+        let unsheared = Vec3::new(centroid.x + (TOP_LEAN - apart / r) * centroid.z, centroid.y, centroid.z);
+        (world.body(body).faces().count(), shortest, unsheared)
+    };
+    let (general_faces, general_shortest, general) = built(0.01);
+    assert_eq!(general_faces, 13, "the part between the changes is a piece of its own");
+    assert!(
+        general_shortest > minimum,
+        "the part is longer than the minimum size: {general_shortest}"
+    );
+    for apart in [5e-5, -5e-5, 0.0] {
+        let (faces, shortest, centroid) = built(apart);
+        assert_eq!(faces, 12, "apart by {apart}: no part between the changes");
+        assert!(
+            shortest > minimum,
+            "apart by {apart}: no edge shorter than the minimum size, got {shortest}"
+        );
+        assert!(
+            centroid.dist(general) < 1e-6,
+            "apart by {apart}: the centroid {centroid:?} against {general:?}"
+        );
+    }
+    // A hair above the minimum size, certainly longer by the tolerance: a part of its own, as in the general case.
+    let (faces, _, centroid) = built(minimum + 3.0 * LINEAR_RESOLUTION);
+    assert_eq!(
+        faces, 13,
+        "farther apart than the minimum size by more than a tolerance"
+    );
+    assert!(centroid.dist(general) < 1e-6, "{centroid:?} against {general:?}");
+}
+
 /// A plate 10 by 10 and 2 thick with a gable roof 6 long on it, a triangle of the width of the plate with its apex
 /// over the side y = 10 of the plate: the body and the ridge, from (0, 10, 2) to (0, 10, 8). The top of the plate
 /// shows as two triangles beside the roof, which meet in the point where the ridge ends.

@@ -292,14 +292,6 @@ part = "fillet/round-of-an-arc-foot-rolling-over-a-rim-round-through-a-vertex"
 stops = [[1.0, "Built"], [0.5, "Operation.Blend.Unsupported.Support"]]
 
 [[case]]
-id = "unsupported-runout"
-title = "Runout"
-group = "error"
-why = "The edge that continues the chain tangentially runs out between two rounds that bend away from the ball: the chain cannot go on along it, and nothing caps its end."
-part = "bugs/a-later-round-whose-pieces-changed-their-convexity"
-stops = [[1.5, "Operation.Blend.Unsupported.RunOut"]]
-
-[[case]]
 id = "no-cap"
 title = "No face caps the end of a round"
 group = "error"
@@ -354,6 +346,10 @@ group = "error"
 why = "A ball runs out where its supports become tangent, a chord there has no depth: the chamfer of the edge between two crossed cylinders fails."
 part = "chamfer/tangent-end-of-two-crossed-cylinders"
 stops = [[1.0, "Operation.Blend.CannotRunOut"]]
+
+[[uncovered]]
+error = "Operation.Blend.Unsupported.RunOut"
+reason = "Needs a chain that goes on along an edge that runs out between two rounds that bend away from the ball, whose ball still fits the supports it changes to: the later round of the part that showed it (its pieces changed their convexity) changes the supports of both sides at one place at the end of its chain, and its ball of 1.1 and more does not fit between the two rounds beyond (TooBig); no other model in the parts reaches it."
 
 [[uncovered]]
 error = "Operation.Blend.ConsumesBody"
