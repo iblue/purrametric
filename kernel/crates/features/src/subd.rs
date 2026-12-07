@@ -9,7 +9,7 @@
 //! | one component with a boundary | a sheet |
 //! | several components | a body per component |
 //!
-//! The feature has no references, consumes nothing and creates only new bodies. It is mirrored, patterned and
+//! The feature has references only in its stored matches ([`SubdMatch`]), consumes nothing and creates only new bodies. It is mirrored, patterned and
 //! transformed as a body. Regenerated anew in the copy of a pattern or the image of a mirror it holds the cage moved by
 //! the motion of the copy, with the faces of the cage reversed under a reflection ([`SubdFeature::moved`]).
 
@@ -20,13 +20,17 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::Transform;
 use pm_operations::SubdCell;
 use pm_operations::prelude::*;
-use pm_subd::{Cage, Element, Expansion, SubdError, SubdFaces};
+use pm_subd::{
+    Cage, CageError, CageOp, Element, Expansion, MatchContinuity, MatchParameters, NoGeometry, SubdError, SubdFaces,
+};
 use pm_trace::Module;
 
 use crate::CopyOf;
 use crate::error::{FeatureError, OperationKind};
 use crate::feature::FeatureHeader;
+use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
+use crate::subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
 
 /// Why the cage of a Subd feature does not convert into bodies: [`SubdError`] with the elements of the cage as names
 /// (`Subd 1 / Face 12`).
@@ -57,6 +61,57 @@ pub enum SubdFailure {
         /// The vertex of the cage.
         vertex: Name,
     },
+    /// More than two of the curves a tool of the cage takes end at one point. The curves whose ends meet there, sorted.
+    NotAChain {
+        /// The curves, as the sketches and bodies name them.
+        curves: Vec<Name>,
+    },
+    /// A tool of the cage takes one chain of curves and the curves chosen make none or several. The first curve of each
+    /// chain.
+    NotOneChain {
+        /// The first curve of each chain.
+        chains: Vec<Name>,
+    },
+    /// A Match with G1 asks for the surface beside its target, and the target is no Edge with exactly one Face (a curve of
+    /// a sketch, an Edge between two Faces).
+    NoFaceBeside {
+        /// The target.
+        target: Name,
+    },
+    /// Vertices of the chain of a stored Match are no longer in the cage.
+    MatchChainGone {
+        /// The position of the Match among the stored ones.
+        index: usize,
+        /// The vertices of its chain that the cage no longer has, by the names they had.
+        vertices: Vec<Name>,
+    },
+    /// A stored Match failed on the cage.
+    Match {
+        /// The position of the Match among the stored ones.
+        index: usize,
+        /// Why the tool failed.
+        error: CageError,
+        /// The elements of the cage the error names.
+        elements: Vec<Name>,
+    },
+}
+
+/// A Match the feature keeps and applies again whenever it regenerates, so that the boundary of the cage follows its
+/// target: the chain of vertices as they were numbered, the references to the curves of the target, and the continuity.
+///
+/// Invariant: `target` has at least one reference, each resolved with [`Need::Many`] to curves of sketches, edges or
+/// pieces of either ([`SUBD_CURVE_KINDS`]). Established by whoever stores it: the session when the cage is finished.
+///
+/// # Cost
+/// A number per vertex of the chain and a pointer per reference.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubdMatch {
+    /// The numbers of the vertices of the chain, in order.
+    pub chain: Vec<u32>,
+    /// The references to the curves of the target.
+    pub target: Vec<Reference>,
+    /// Whether the surface only follows the target or leaves it tangent to the surface beside it.
+    pub continuity: MatchContinuity,
 }
 
 /// A control cage converted into bodies.
@@ -73,6 +128,7 @@ pub struct SubdFeature {
     header: FeatureHeader,
     cage: Arc<Cage>,
     faces: SubdFaces,
+    matches: Vec<SubdMatch>,
 }
 
 impl SubdFeature {
@@ -104,6 +160,20 @@ impl SubdFeature {
             header: FeatureHeader::new(name),
             cage,
             faces,
+            matches: Vec::new(),
+        }
+    }
+
+    /// The matches the feature applies to its cage when it regenerates, in the order they are applied.
+    pub fn matches(&self) -> &[SubdMatch] {
+        &self.matches
+    }
+
+    /// The same feature with other matches.
+    pub fn with_matches(&self, matches: Vec<SubdMatch>) -> SubdFeature {
+        SubdFeature {
+            matches,
+            ..self.clone()
         }
     }
 
@@ -140,17 +210,25 @@ impl SubdFeature {
         SubdFeature { cage, ..self.clone() }
     }
 
-    /// The references of the feature: none.
+    /// The references of the feature: the targets of its matches, those of the first match first.
     pub fn references(&self) -> Vec<&Reference> {
-        Vec::new()
+        self.matches.iter().flat_map(|m| &m.target).collect()
     }
 
-    /// Replaces reference number `index`: the feature has none.
+    /// Replaces reference number `index` in the order of [`SubdFeature::references`], when it is refreshed.
     ///
     /// # Preconditions
-    /// Never called: a Subd feature has no references.
-    pub(crate) fn set_reference(&mut self, index: usize, _reference: Reference) {
-        panic!("the Subd feature has no reference at {index}");
+    /// `index` is below the number of references.
+    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
+        let mut rest = index;
+        for stored in &mut self.matches {
+            if rest < stored.target.len() {
+                stored.target[rest] = reference;
+                return;
+            }
+            rest -= stored.target.len();
+        }
+        panic!("the Subd feature has no reference at {index} beyond its matches");
     }
 
     /// The feature with its cage moved by `motion`, a rigid motion or a reflection ([`Cage::moved`]): the position of
@@ -220,11 +298,12 @@ impl SubdFeature {
             return Ok(());
         }
         let feature = ctx.feature().clone();
-        let expansion = self.expansion();
+        let matched = self.matched(ctx)?;
+        let expansion = Self::expansion(&matched);
         // The surface is that of the expanded cage; a cage without symmetry is its own and keeps its layout.
-        let cage: &Cage = expansion.as_ref().map_or(&*self.cage, |expansion| expansion.cage());
-        let element_name = |element: Element| self.element_name(&feature, expansion.as_ref(), element);
-        let refuse = |error: SubdError| FeatureError::Subd(self.failure(&element_name, error));
+        let cage: &Cage = expansion.as_ref().map_or(&matched, |expansion| expansion.cage());
+        let element_name = |element: Element| Self::element_name(&matched, &feature, expansion.as_ref(), element);
+        let refuse = |error: SubdError| FeatureError::Subd(Self::failure(&element_name, error));
         let layout = cage.layout(self.faces).map_err(refuse)?;
         let complex = layout.surface(&cage.positions()).map_err(refuse)?;
         let creator = ctx.creator().clone();
@@ -261,15 +340,82 @@ impl SubdFeature {
         Ok(())
     }
 
-    /// The expansion of the cage if it has symmetric components: the cage the surface is made of.
+    /// The cage with the stored matches applied, in the order stored (step 1 of [`SubdFeature::regenerate`]).
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a target that does not resolve; [`SubdFailure::MatchChainGone`] for a chain
+    /// with vertices the cage no longer has; the failures of [`State::curve_chain`] and [`State::faces_beside`] for the
+    /// target; [`SubdFailure::Match`] where the tool fails.
+    ///
+    /// # Cost
+    /// The resolution of the targets and the tool of every match; none for a feature without matches.
+    fn matched(&self, ctx: &mut Regeneration<'_>) -> Result<Cage, FeatureError> {
+        let mut cage = Cage::clone(&self.cage);
+        let mut next_reference = 0;
+        for (index, stored) in self.matches.iter().enumerate() {
+            let mut hits: Vec<Located> = Vec::new();
+            for _ in &stored.target {
+                for hit in ctx.resolve_among(next_reference, &SUBD_CURVE_KINDS, Need::Many)?.hits {
+                    if !hits.contains(&hit) {
+                        hits.push(hit);
+                    }
+                }
+                next_reference += 1;
+            }
+            let missing: Vec<Name> = stored
+                .chain
+                .iter()
+                .filter(|&&number| cage.vertex_by_number(number).is_none())
+                .map(|&number| Name::numbered(Some(ctx.feature().clone()), Token::CageVertex, number))
+                .collect();
+            if !missing.is_empty() {
+                return Err(FeatureError::Subd(SubdFailure::MatchChainGone {
+                    index,
+                    vertices: missing,
+                }));
+            }
+            let chain = stored
+                .chain
+                .iter()
+                .map(|&number| cage.vertex_by_number(number).expect("the chain was checked above"))
+                .collect();
+            let input = ctx.input();
+            let parameters = MatchParameters {
+                chain,
+                target: input.curve_chain(&hits)?.chain,
+                continuity: stored.continuity,
+            };
+            let applied = match stored.continuity {
+                MatchContinuity::G0 => cage.apply(&CageOp::Match(parameters), &NoGeometry),
+                MatchContinuity::G1 => {
+                    let beside = input.faces_beside(&hits)?;
+                    cage.apply(&CageOp::Match(parameters), &SurfaceTargets::of_faces(input, beside))
+                }
+            };
+            cage = match applied {
+                Ok(applied) => applied.cage,
+                Err(error) => {
+                    let elements = error
+                        .elements()
+                        .into_iter()
+                        .map(|element| cage.name_of(ctx.feature(), element))
+                        .collect();
+                    return Err(FeatureError::Subd(SubdFailure::Match { index, error, elements }));
+                }
+            };
+        }
+        Ok(cage)
+    }
+
+    /// The expansion of `cage` if it has symmetric components: the cage the surface is made of.
     ///
     /// # Preconditions
     /// The cage meets its invariants, the symmetric ones included, so that it expands.
-    fn expansion(&self) -> Option<Expansion> {
-        if self.cage.symmetries().is_empty() {
+    fn expansion(cage: &Cage) -> Option<Expansion> {
+        if cage.symmetries().is_empty() {
             return None;
         }
-        match self.cage.expansion() {
+        match cage.expansion() {
             Ok(expansion) => Some(expansion),
             Err(error) => Bug::raise(
                 BugKind::Check,
@@ -283,12 +429,12 @@ impl SubdFeature {
     /// The name of an element of the cage the surface is made of (the expanded cage), in the feature `feature`: the name
     /// of its source in the cage, and for an image of it under the element `g` of the symmetry group other than the
     /// first the copy of that name with the instance `g`, as the copies of a pattern are named.
-    fn element_name(&self, feature: &Name, expansion: Option<&Expansion>, element: Element) -> Name {
+    fn element_name(cage: &Cage, feature: &Name, expansion: Option<&Expansion>, element: Element) -> Name {
         let Some(expansion) = expansion else {
-            return self.cage.name_of(feature, element);
+            return cage.name_of(feature, element);
         };
         let (source, image) = expansion.source(element);
-        let name = self.cage.name_of(feature, source);
+        let name = cage.name_of(feature, source);
         if image == 0 {
             return name;
         }
@@ -301,7 +447,7 @@ impl SubdFeature {
     }
 
     /// The error of the conversion with the elements of the cage the surface is made of as names, by `name_of`.
-    fn failure(&self, name_of: &dyn Fn(Element) -> Name, error: SubdError) -> SubdFailure {
+    fn failure(name_of: &dyn Fn(Element) -> Name, error: SubdError) -> SubdFailure {
         let faces = |ids: Vec<pm_subd::CageFaceId>| -> Vec<Name> {
             ids.into_iter().map(|id| name_of(Element::Face(id))).collect()
         };

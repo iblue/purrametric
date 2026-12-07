@@ -22,18 +22,19 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_arena::History;
 use pm_errors::Bug;
-use pm_features::{Feature, Part, State, SubdFeature};
+use pm_features::{Feature, Part, State, SubdFeature, SubdMatch};
 use pm_naming::Name;
+use pm_numerics::larger_exact;
 use pm_protocol::model::ModelView;
 use pm_protocol::part::{FeatureEdit, ReplyBody};
-use pm_protocol::subd::{SubdElement, SubdExport, SubdOp, SubdSelectQuery};
+use pm_protocol::subd::{SubdElement, SubdExport, SubdMatchContinuity, SubdMatchView, SubdOp, SubdSelectQuery};
 use pm_protocol::{EnvelopeWriter, NameId};
-use pm_subd::{Applied, Cage, Element, Elements, GeometrySource, NoGeometry, SubdFaces};
+use pm_subd::{Applied, Cage, Element, Elements, MatchContinuity, SubdFaces};
 
 use super::{RegenerationScope, SessionState, Step, regenerate};
 use crate::errors::Refusal;
 use crate::features::{Input, feature_at};
-use crate::subd::{SurfaceTargets, cage_operation, select_query, target_name_list, target_names, wire_elements};
+use crate::subd::{ModelRefs, cage_operation, geometry_of, select_query, wire_elements};
 use crate::subd_errors::{Numbering, cage_error_view};
 use crate::subd_view::{ShownSubd, ViewParts, findings_view, subd_view};
 use crate::views::mesh_quality;
@@ -48,8 +49,8 @@ pub(super) struct OpenSubd {
     feature: Name,
     /// Whether the feature had no cage when it was opened: the mode was started for it, and cancelling removes it.
     draft: bool,
-    history: Arc<History<Cage>>,
-    previewed: Option<Cage>,
+    history: Arc<History<Draft>>,
+    previewed: Option<Draft>,
     /// The state before the feature: what is drawn around the cage and what the tools take geometry from.
     input: State,
     faces: SubdFaces,
@@ -58,18 +59,47 @@ pub(super) struct OpenSubd {
     shown: ShownSubd,
 }
 
+/// What each state of the history of the open cage holds: the cage and the matches the feature keeps with it. An undo
+/// takes back a match recorded by the edit it undoes, as it takes back its cage.
+///
+/// Invariant: none beyond those of its parts; the chains of the matches name vertices of the cage as they were numbered
+/// when the match was recorded, and a later edit may remove them (the feature then fails with `MatchChainGone`).
+///
+/// # Cost
+/// A cage (O(1) to clone) and a shared list of matches.
+#[derive(Clone)]
+pub(super) struct Draft {
+    cage: Cage,
+    matches: Arc<Vec<SubdMatch>>,
+}
+
 impl OpenSubd {
-    /// The cage the UI sees: the previewed one, or the current state of the history.
-    fn shown_cage(&self) -> &Cage {
+    /// The state the UI sees: the previewed one, or the current state of the history.
+    fn shown(&self) -> &Draft {
         self.previewed.as_ref().unwrap_or_else(|| self.history.current())
+    }
+
+    /// The cage the UI sees.
+    fn shown_cage(&self) -> &Cage {
+        &self.shown().cage
     }
 }
 
-/// What a batch of operations made of a cage: the cage, and what the operations created and left selected.
-struct Batch {
-    cage: Cage,
+/// What a request made: the elements it created and left selected, and the largest deviation it measured.
+#[derive(Default)]
+struct Made {
     created: Vec<SubdElement>,
     selection: Vec<SubdElement>,
+    deviation: Option<f64>,
+}
+
+/// What a batch of operations made of the open state: the state, what the operations created and left selected, and the
+/// largest deviation one of them measured.
+struct Batch {
+    draft: Draft,
+    created: Vec<SubdElement>,
+    selection: Vec<SubdElement>,
+    deviation: Option<f64>,
 }
 
 impl SessionState {
@@ -90,47 +120,69 @@ impl SessionState {
         self.subd.as_mut().ok_or(Refusal::WrongState("SubdOpen"))
     }
 
-    /// The geometry the operation takes from other features: its targets in the state before the feature.
-    ///
-    /// # Errors
-    /// [`Refusal::BadRequest`] for a target that is no Face or Body of that state.
-    fn geometry_for(&self, op: &SubdOp, input: &State) -> Result<Box<dyn GeometrySource>, Refusal> {
-        let targets = target_names(op);
-        if targets.is_empty() {
-            return Ok(Box::new(NoGeometry));
-        }
-        let names = target_name_list(&targets, &self.names)?;
-        Ok(Box::new(SurfaceTargets::new(input, &names)?))
-    }
-
-    /// The operations applied in order to the cage `from`: the cage after them, the elements they created that still
-    /// exist and the elements the last of them leaves selected.
+    /// The operations applied in order to the state `from`: the state after them, the elements they created that still
+    /// exist, the elements the last of them leaves selected, the largest deviation one of them measured, and the matches
+    /// the associative Matches among them add to the list the state holds.
     ///
     /// # Errors
     /// [`Refusal::Subd`] for an element the cage does not have, a number that is no number, the failure of an operation
-    /// with the elements it names; the cage the open history holds is not changed.
-    fn apply_batch(&self, from: &Cage, input: &State, ops: &[SubdOp]) -> Result<Batch, Refusal> {
-        let mut cage = from.clone();
+    /// with the elements it names; [`Refusal::Model`] for geometry of the model that cannot be had; the state the open
+    /// history holds is not changed.
+    fn apply_batch(&self, from: &Draft, input: &State, ops: &[SubdOp]) -> Result<Batch, Refusal> {
+        let model = ModelRefs::new(input, &self.names);
+        let mut cage = from.cage.clone();
+        let mut matches: Vec<SubdMatch> = from.matches.as_ref().clone();
         let mut created: Vec<SubdElement> = Vec::new();
         let mut selection: Vec<SubdElement> = Vec::new();
+        let mut deviation: Option<f64> = None;
         for op in ops {
-            let request = cage_operation(&cage, op).map_err(|mismatch| Refusal::Subd(mismatch.view()))?;
-            let context = self.geometry_for(op, input)?;
+            let request = cage_operation(&cage, model, op)?;
+            let context = geometry_of(model, op)?;
             let applied: Applied = cage
                 .apply_images(&request.op, &request.images, context.as_ref())
                 .map_err(|error| Refusal::Subd(cage_error_view(&error, Numbering::of_domain(&cage))))?;
             let numbering = Numbering::of_domain(&applied.cage);
             created.extend(listed(numbering, &applied.created));
             selection = listed(numbering, &applied.selection);
+            deviation = match (deviation, applied.deviation) {
+                (Some(a), Some(b)) => Some(larger_exact(
+                    a,
+                    b,
+                    "distances measured by two matches, the largest is reported",
+                )),
+                (a, b) => a.or(b),
+            };
+            matches.extend(request.kept);
             cage = applied.cage;
         }
         // What a later operation removed again is not created.
         created.retain(|element| exists(&cage, element));
         Ok(Batch {
-            cage,
+            draft: Draft {
+                cage,
+                matches: Arc::new(matches),
+            },
             created,
             selection,
+            deviation,
         })
+    }
+
+    /// The matches of a state as the UI lists them.
+    fn match_views(&mut self, matches: &[SubdMatch]) -> Vec<SubdMatchView> {
+        matches
+            .iter()
+            .map(|stored| SubdMatchView {
+                chain: stored.chain.clone(),
+                target: self
+                    .names
+                    .ids(&stored.target.iter().map(|r| r.name().clone()).collect::<Vec<_>>()),
+                continuity: match stored.continuity {
+                    MatchContinuity::G0 => SubdMatchContinuity::G0,
+                    MatchContinuity::G1 => SubdMatchContinuity::G1,
+                },
+            })
+            .collect()
     }
 
     /// The view of the open cage and the elements the last request created and selected, as the reply of a request that
@@ -138,24 +190,30 @@ impl SessionState {
     ///
     /// # Parameters
     /// - `commit`: whether the change is kept, so that the density of the meshes is chosen anew.
-    /// - `created`, `selection`: what the operations of the request made and left selected.
+    /// - `made`: what the operations of the request made, left selected and measured.
     /// - `views`: the changes of the model views to send along.
-    fn subd_body(
-        &mut self,
-        commit: bool,
-        created: Vec<SubdElement>,
-        selection: Vec<SubdElement>,
-        views: Vec<ModelView>,
-        writer: &mut EnvelopeWriter,
-    ) -> ReplyBody {
+    fn subd_body(&mut self, commit: bool, made: Made, views: Vec<ModelView>, writer: &mut EnvelopeWriter) -> ReplyBody {
+        let Made {
+            created,
+            selection,
+            deviation,
+        } = made;
         let feature = {
             let open = self.subd.as_ref().expect("a cage is open");
             self.names.id(&open.feature)
         };
+        let matches = {
+            let shown = self.subd.as_ref().expect("a cage is open").shown().matches.clone();
+            self.match_views(&shown)
+        };
         let open = self.subd.as_mut().expect("a cage is open");
         let parts = ViewParts {
             feature,
-            cage: open.previewed.as_ref().unwrap_or_else(|| open.history.current()),
+            matches,
+            cage: open
+                .previewed
+                .as_ref()
+                .map_or_else(|| &open.history.current().cage, |draft| &draft.cage),
             option: open.faces,
             chord: open.chord,
             commit,
@@ -168,6 +226,7 @@ impl SessionState {
             subd: Box::new(subd),
             created,
             selection,
+            deviation,
             views,
         }
     }
@@ -194,7 +253,10 @@ impl SessionState {
         self.subd = Some(OpenSubd {
             feature: subd.header().name().clone(),
             draft: subd.cage().is_empty(),
-            history: Arc::new(History::new(Cage::clone(subd.cage()))),
+            history: Arc::new(History::new(Draft {
+                cage: Cage::clone(subd.cage()),
+                matches: Arc::new(subd.matches().to_vec()),
+            })),
             previewed: None,
             input: base.clone(),
             faces: subd.faces(),
@@ -209,7 +271,7 @@ impl SessionState {
             &mut self.names,
             writer,
         );
-        Ok(self.subd_body(true, Vec::new(), Vec::new(), vec![base], writer))
+        Ok(self.subd_body(true, Made::default(), vec![base], writer))
     }
 
     /// Applies a batch to the current state of the history and pushes the result as one step; none if the batch is empty.
@@ -227,9 +289,10 @@ impl SessionState {
         let (from, input) = (open.history.current().clone(), open.input.clone());
         let batch = if ops.is_empty() {
             Batch {
-                cage: from,
+                draft: from,
                 created: Vec::new(),
                 selection: Vec::new(),
+                deviation: None,
             }
         } else {
             self.apply_batch(&from, &input, ops)?
@@ -239,10 +302,15 @@ impl SessionState {
             open.chord = chord;
         }
         if !ops.is_empty() {
-            Arc::make_mut(&mut open.history).push(batch.cage);
+            Arc::make_mut(&mut open.history).push(batch.draft);
         }
         open.previewed = None;
-        Ok(self.subd_body(true, batch.created, batch.selection, Vec::new(), writer))
+        let made = Made {
+            created: batch.created,
+            selection: batch.selection,
+            deviation: batch.deviation,
+        };
+        Ok(self.subd_body(true, made, Vec::new(), writer))
     }
 
     /// Shows a batch applied to the current state without a step of the history.
@@ -253,14 +321,51 @@ impl SessionState {
         let open = self.open_cage()?;
         let (from, input) = (open.history.current().clone(), open.input.clone());
         let batch = self.apply_batch(&from, &input, ops)?;
-        self.open_cage()?.previewed = Some(batch.cage);
-        Ok(self.subd_body(false, batch.created, batch.selection, Vec::new(), writer))
+        self.open_cage()?.previewed = Some(batch.draft);
+        let made = Made {
+            created: batch.created,
+            selection: batch.selection,
+            deviation: batch.deviation,
+        };
+        Ok(self.subd_body(false, made, Vec::new(), writer))
     }
 
     /// Drops the preview: the cage as its history has it is shown again.
     pub(super) fn end_subd_preview(&mut self, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         self.open_cage()?.previewed = None;
-        Ok(self.subd_body(false, Vec::new(), Vec::new(), Vec::new(), writer))
+        Ok(self.subd_body(false, Made::default(), Vec::new(), writer))
+    }
+
+    /// Removes an associative match of the open cage as one step of its history: the cage stays as it is and the
+    /// feature no longer applies the match when it regenerates.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for a position beyond the matches the current state holds.
+    pub(super) fn remove_subd_match(
+        &mut self,
+        index: u32,
+        quality: Option<pm_protocol::model::MeshQualityView>,
+        writer: &mut EnvelopeWriter,
+    ) -> Result<ReplyBody, Refusal> {
+        let chord = quality.map(|q| mesh_quality(Some(q))).transpose()?.map(|q| q.chord());
+        let open = self.open_cage()?;
+        let mut draft = open.history.current().clone();
+        let at = index as usize;
+        if at >= draft.matches.len() {
+            return Err(Refusal::BadRequest(format!(
+                "the open cage has {} matches, none at {index}",
+                draft.matches.len()
+            )));
+        }
+        let mut matches = draft.matches.as_ref().clone();
+        matches.remove(at);
+        draft.matches = Arc::new(matches);
+        if let Some(chord) = chord {
+            open.chord = chord;
+        }
+        Arc::make_mut(&mut open.history).push(draft);
+        open.previewed = None;
+        Ok(self.subd_body(true, Made::default(), Vec::new(), writer))
     }
 
     /// Moves in the history of the cage: back, or forward.
@@ -288,7 +393,7 @@ impl SessionState {
         if !moved {
             return Err(Refusal::WrongState(if back { "SubdCanUndo" } else { "SubdCanRedo" }));
         }
-        Ok(self.subd_body(true, Vec::new(), Vec::new(), Vec::new(), writer))
+        Ok(self.subd_body(true, Made::default(), Vec::new(), writer))
     }
 
     /// The elements a query finds in the cage as shown.
@@ -439,7 +544,8 @@ fn subd_feature(part: &Part, at: usize) -> Result<&SubdFeature, Refusal> {
     }
 }
 
-/// A clone of `part` whose feature of the open cage has the cage as the history has it now, not regenerated.
+/// A clone of `part` whose feature of the open cage has the cage and the matches as the history has them now, not
+/// regenerated.
 ///
 /// # Preconditions
 /// The feature of `open` is a `Subd` feature of `part`: the part does not change while a cage is open.
@@ -451,7 +557,11 @@ pub(super) fn with_open_cage(part: &Part, open: &OpenSubd) -> Part {
     let Feature::Subd(old) = &part.features()[at] else {
         panic!("the feature of the open cage is a Subd feature");
     };
-    let feature = Feature::Subd(old.with_cage(Arc::new(open.history.current().clone())));
+    let draft = open.history.current();
+    let feature = Feature::Subd(
+        old.with_cage(Arc::new(draft.cage.clone()))
+            .with_matches(draft.matches.as_ref().clone()),
+    );
     part.replace(at, feature);
     part
 }

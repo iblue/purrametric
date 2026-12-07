@@ -154,7 +154,16 @@ ops: Array<SubdOp>, } | { "type": "endSubdPreview" } | { "type": "selectSubd",
 /**
  * The query.
  */
-query: SubdSelectQuery, } | { "type": "undoSubd", 
+query: SubdSelectQuery, } | { "type": "removeSubdMatch", 
+/**
+ * The position of the match in [`crate::subd::SubdView::matches`].
+ */
+index: number, 
+/**
+ * The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+ * that gave one.
+ */
+quality: MeshQualityView | null, } | { "type": "undoSubd", 
 /**
  * The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
  * that gave one.

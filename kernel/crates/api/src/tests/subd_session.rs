@@ -316,6 +316,19 @@ impl Cage3 {
     }
 }
 
+/// An operation of the wire converted for a cage, against a model that has nothing in it; the error is the one the
+/// cage itself caused, as the wire shows it.
+fn convert(cage: &pm_subd::Cage, op: &SubdOp) -> Result<crate::subd::CageRequest, pm_protocol::subd::SubdErrorView> {
+    let state = pm_features::State::empty();
+    let names = crate::names::NameTable::new();
+    crate::subd::cage_operation(cage, crate::subd::ModelRefs::new(&state, &names), op).map_err(
+        |refusal| match refusal {
+            crate::errors::Refusal::Subd(view) => view,
+            other => panic!("an error of the cage, not {other:?}"),
+        },
+    )
+}
+
 fn dummy_view() -> SubdView {
     // Replaced by the first answer; a view of an empty cage.
     let mut writer = pm_protocol::EnvelopeWriter::new();
@@ -360,6 +373,7 @@ fn dummy_view() -> SubdView {
             refused: false,
         },
         error: None,
+        matches: Vec::new(),
     }
 }
 
@@ -753,7 +767,7 @@ fn the_image_of_every_element_follows_the_order_the_operation_lists_its_elements
         motion: SubdMotion::Translation { offset: [0.0; 3] },
         soft: None,
     };
-    let request = crate::subd::cage_operation(&cage, &op).expect("converts");
+    let request = convert(&cage, &op).expect("converts");
     assert_eq!(request.images, vec![5, 7, 2]);
     let listed = request.op.elements();
     assert_eq!(listed.len(), 3);
@@ -767,17 +781,9 @@ fn the_image_of_every_element_follows_the_order_the_operation_lists_its_elements
         ],
         target: pm_protocol::subd::SubdWeldTarget::First,
     };
-    assert_eq!(
-        crate::subd::cage_operation(&cage, &twice).expect("converts").images,
-        vec![0, 1, 3]
-    );
+    assert_eq!(convert(&cage, &twice).expect("converts").images, vec![0, 1, 3]);
     // An operation that names nothing has no image.
-    assert!(
-        crate::subd::cage_operation(&cage, &box_op([1, 1, 1]))
-            .expect("converts")
-            .images
-            .is_empty()
-    );
+    assert!(convert(&cage, &box_op([1, 1, 1])).expect("converts").images.is_empty());
 }
 
 #[test]
@@ -786,10 +792,7 @@ fn a_number_that_is_not_finite_never_reaches_the_kernel() {
     let cage = pm_subd::Cage::new();
     let nan = translation(vec![vertex(1)], [f64::NAN, 0.0, 0.0]);
     assert_eq!(
-        crate::subd::cage_operation(&cage, &nan)
-            .expect_err("not finite")
-            .view()
-            .code,
+        convert(&cage, &nan).expect_err("not finite").code,
         "Request.NotFinite.offset"
     );
     let flat = SubdOp::Flatten {
@@ -800,10 +803,7 @@ fn a_number_that_is_not_finite_never_reaches_the_kernel() {
         }),
     };
     assert_eq!(
-        crate::subd::cage_operation(&cage, &flat)
-            .expect_err("no axis")
-            .view()
-            .code,
+        convert(&cage, &flat).expect_err("no axis").code,
         "Request.BadFrame.plane"
     );
     let line = SubdOp::Straighten {
@@ -814,10 +814,7 @@ fn a_number_that_is_not_finite_never_reaches_the_kernel() {
         }),
     };
     assert_eq!(
-        crate::subd::cage_operation(&cage, &line)
-            .expect_err("no direction")
-            .view()
-            .code,
+        convert(&cage, &line).expect_err("no direction").code,
         "Request.ZeroDirection.direction"
     );
 }
@@ -1139,7 +1136,7 @@ fn the_targets_of_a_pull_give_the_nearest_point_and_the_normal_of_a_planar_and_o
     let world = state.world();
     let body = world.body(state.bodies()[0]);
     let body_name = body.name().clone();
-    let targets = crate::subd::SurfaceTargets::new(state, &[body_name]).expect("a body is a target");
+    let targets = pm_features::SurfaceTargets::new(state, &[body_name]).expect("a body is a target");
     // Above the end face at y = 10: the nearest point is straight below, the normal points along +y.
     let (point, normal) = targets
         .nearest(Vec3::new(3.0, 15.0, 1.0))
@@ -1164,14 +1161,14 @@ fn the_targets_of_a_pull_give_the_nearest_point_and_the_normal_of_a_planar_and_o
         .expect("the end face is nearest");
     assert!(point.coincides(Vec3::new(0.0, 0.0, 0.0), 1e-6), "{point:?}");
     // A name that is no face or body is no target.
-    assert!(crate::subd::SurfaceTargets::new(state, &[Name::numbered(None, pm_naming::Token::Subd, 7)]).is_err());
+    assert!(pm_features::SurfaceTargets::new(state, &[Name::numbered(None, pm_naming::Token::Subd, 7)]).is_err());
     // The same for a planar face of a block.
     let mut ui = Ui::new();
     block(&mut ui, 10.0);
     let part = state_of(&mut ui);
     let state = part.current();
     let faces: Vec<Name> = state.world().faces().iter().map(|(_, f)| f.name().clone()).collect();
-    let all = crate::subd::SurfaceTargets::new(state, &faces).expect("faces are targets");
+    let all = pm_features::SurfaceTargets::new(state, &faces).expect("faces are targets");
     let (point, normal) = all.nearest(Vec3::new(5.0, 5.0, 30.0)).expect("a nearest point");
     assert!(point.coincides(Vec3::new(5.0, 5.0, 10.0), 1e-6), "{point:?}");
     assert!(normal.coincides(Vec3::Z, 1e-6), "{normal:?}");

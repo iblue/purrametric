@@ -36,7 +36,7 @@ use pm_features::{
     MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
     PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature,
-    SketchPlacement, SplitLineFeature, SubdFeature, SweepFeature, ThickenFeature, ThickenSide, Thread,
+    SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, Thread,
     ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature,
     TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
@@ -56,7 +56,8 @@ use pm_sketch::{
     PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy, ValueConstraint as V,
 };
 use pm_subd::{
-    Cage, CageContent, EdgeContent, FaceContent, Sharpness, SubdFaces, Symmetry, SymmetryKind, VertexContent,
+    Cage, CageContent, EdgeContent, FaceContent, MatchContinuity, Sharpness, SubdFaces, Symmetry, SymmetryKind,
+    VertexContent,
 };
 use serde::{Deserialize, Serialize};
 
@@ -639,6 +640,10 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "SubdFacesFile::is_merged")]
         faces: SubdFacesFile,
         cage: CageFile,
+        /// The matches the feature applies to its cage when it regenerates; none for a feature without, which is not
+        /// written.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        matches: Vec<SubdMatchFile>,
     },
     Hole {
         name: NameIndex,
@@ -979,6 +984,24 @@ impl SubdFacesFile {
     fn is_merged(&self) -> bool {
         matches!(self, SubdFacesFile::Merged)
     }
+}
+
+/// A Match a Subd feature keeps: the numbers of the vertices of its chain, the references to the curves of its target and
+/// its continuity.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SubdMatchFile {
+    chain: Vec<u32>,
+    target: Vec<ReferenceFile>,
+    continuity: SubdMatchContinuityFile,
+}
+
+/// How the surface of a cage continues from a matched chain.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SubdMatchContinuityFile {
+    G0,
+    G1,
 }
 
 /// The cage of a Subd feature: every element with its number, and the next number of each kind, so that a number is
@@ -3045,6 +3068,18 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 SubdFaces::PerCageFace => SubdFacesFile::PerCageFace,
             },
             cage: cage_file(&f.cage().content()),
+            matches: f
+                .matches()
+                .iter()
+                .map(|m| SubdMatchFile {
+                    chain: m.chain.clone(),
+                    target: m.target.iter().map(|r| reference(r, table)).collect(),
+                    continuity: match m.continuity {
+                        MatchContinuity::G0 => SubdMatchContinuityFile::G0,
+                        MatchContinuity::G1 => SubdMatchContinuityFile::G1,
+                    },
+                })
+                .collect(),
         },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
@@ -4919,14 +4954,39 @@ impl NameReader<'_> {
             FeatureFile::SplitLine { name, sketch, .. } => {
                 Feature::SplitLine(SplitLineFeature::new(self.at(*name)?, self.reference(sketch)?))
             }
-            FeatureFile::Subd { name, faces, cage, .. } => {
+            FeatureFile::Subd {
+                name,
+                faces,
+                cage,
+                matches,
+                ..
+            } => {
                 let name = self.at(*name)?;
                 let faces = match faces {
                     SubdFacesFile::Merged => SubdFaces::Merged,
                     SubdFacesFile::PerCageFace => SubdFaces::PerCageFace,
                 };
                 let cage = read_cage(&name, cage)?;
-                Feature::Subd(SubdFeature::new(name, Arc::new(cage), faces))
+                let matches = matches
+                    .iter()
+                    .map(|m| {
+                        if m.chain.len() < 2 || m.target.is_empty() {
+                            return Err(Refusal::BadRequest(format!(
+                                "a match of {} needs a chain of two vertices and a target",
+                                name.to_text()
+                            )));
+                        }
+                        Ok(SubdMatch {
+                            chain: m.chain.clone(),
+                            target: m.target.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
+                            continuity: match m.continuity {
+                                SubdMatchContinuityFile::G0 => MatchContinuity::G0,
+                                SubdMatchContinuityFile::G1 => MatchContinuity::G1,
+                            },
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Refusal>>()?;
+                Feature::Subd(SubdFeature::new(name, Arc::new(cage), faces).with_matches(matches))
             }
             FeatureFile::Hole {
                 name,

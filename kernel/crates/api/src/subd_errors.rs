@@ -10,8 +10,7 @@
 
 use pm_protocol::subd::{SubdElement, SubdErrorView, SubdKind};
 use pm_subd::{
-    Cage, CageEdgeId, CageError, CageFaceId, CageVertexId, Element, ElementKind, Expansion, ObjError, Parameter,
-    SubdError,
+    Cage, CageError, CageFaceId, CageVertexId, Element, ElementKind, Expansion, ObjError, Parameter, SubdError,
 };
 
 /// How the elements of a cage are numbered for the wire: by the number of their source in the cage the UI holds, and
@@ -105,10 +104,6 @@ impl<'a> Builder<'a> {
         self.element(Element::Vertex(id))
     }
 
-    fn edge(self, id: CageEdgeId) -> Builder<'a> {
-        self.element(Element::Edge(id))
-    }
-
     fn face(self, id: CageFaceId) -> Builder<'a> {
         self.element(Element::Face(id))
     }
@@ -126,6 +121,7 @@ impl<'a> Builder<'a> {
         SubdErrorView {
             code: self.code,
             elements: self.elements,
+            names: Vec::new(),
             numbers: self.numbers,
         }
     }
@@ -183,6 +179,103 @@ fn parameter(parameter: Parameter) -> &'static str {
     }
 }
 
+/// The path of the code of an error of the cage: the variant, and the parameter it is about where there is one. The one
+/// place a variant of [`CageError`] gets its code; the code of the error on the wire is `Cage.<variant>[.<parameter>]`.
+pub fn cage_error_code(error: &CageError) -> (&'static str, Option<&'static str>) {
+    match *error {
+        CageError::FaceTooFewCorners { .. } => ("FaceTooFewCorners", None),
+        CageError::FaceTooManyCorners { .. } => ("FaceTooManyCorners", None),
+        CageError::FaceRepeatsVertex { .. } => ("FaceRepeatsVertex", None),
+        CageError::FaceVertexMissing { .. } => ("FaceVertexMissing", None),
+        CageError::FaceSideWithoutEdge { .. } => ("FaceSideWithoutEdge", None),
+        CageError::EdgeEndsEqual { .. } => ("EdgeEndsEqual", None),
+        CageError::EdgeVertexMissing { .. } => ("EdgeVertexMissing", None),
+        CageError::DuplicateEdge { .. } => ("DuplicateEdge", None),
+        CageError::EdgeWithoutFaces { .. } => ("EdgeWithoutFaces", None),
+        CageError::EdgeTooManyFaces { .. } => ("EdgeTooManyFaces", None),
+        CageError::VertexIsolated { .. } => ("VertexIsolated", None),
+        CageError::VertexNotAFan { .. } => ("VertexNotAFan", None),
+        CageError::EdgeNotOriented { .. } => ("EdgeNotOriented", None),
+        CageError::ValenceTooHigh { .. } => ("ValenceTooHigh", None),
+        CageError::PositionNotFinite { .. } => ("PositionNotFinite", None),
+        CageError::PositionOutsideModel { .. } => ("PositionOutsideModel", None),
+        CageError::SharpnessOutOfRange { .. } => ("SharpnessOutOfRange", None),
+        CageError::Frozen { .. } => ("Frozen", None),
+        CageError::SizeNotPositive(which) => ("SizeNotPositive", Some(parameter(which))),
+        CageError::CountOutOfRange(which) => ("CountOutOfRange", Some(parameter(which))),
+        CageError::ValueOutOfRange(which) => ("ValueOutOfRange", Some(parameter(which))),
+        CageError::TooFewElements { .. } => ("TooFewElements", None),
+        CageError::NotManifold { .. } => ("NotManifold", None),
+        CageError::StitchCounts { .. } => ("StitchCounts", None),
+        CageError::RepeatedVertex { .. } => ("RepeatedVertex", None),
+        CageError::NotAChain { .. } => ("NotAChain", None),
+        CageError::NotBoundary { .. } => ("NotBoundary", None),
+        CageError::NotInner { .. } => ("NotInner", None),
+        CageError::NotSeparated { .. } => ("NotSeparated", None),
+        CageError::WouldPinch { .. } => ("WouldPinch", None),
+        CageError::NoCrossingEdge { .. } => ("NoCrossingEdge", None),
+        CageError::VertexNotOnEdge { .. } => ("VertexNotOnEdge", None),
+        CageError::DegenerateFit { .. } => ("DegenerateFit", None),
+        CageError::UnknownElement { .. } => ("UnknownElement", None),
+        CageError::EmptySelection { .. } => ("EmptySelection", None),
+        CageError::NotFinite(which) => ("NotFinite", Some(parameter(which))),
+        CageError::RatioOutOfRange(which) => ("RatioOutOfRange", Some(parameter(which))),
+        CageError::ZeroDirection { .. } => ("ZeroDirection", None),
+        CageError::NoNormal { .. } => ("NoNormal", None),
+        CageError::NoSurface { .. } => ("NoSurface", None),
+        CageError::Unreachable { .. } => ("Unreachable", None),
+        CageError::PullDiverged { .. } => ("PullDiverged", None),
+        CageError::NoTarget { .. } => ("NoTarget", None),
+        CageError::FaceWithoutNormal { .. } => ("FaceWithoutNormal", None),
+        CageError::Orientation { .. } => ("Orientation", None),
+        CageError::NoBoundary { .. } => ("NoBoundary", None),
+        CageError::InsetTooLarge { .. } => ("InsetTooLarge", None),
+        CageError::NoRing { .. } => ("NoRing", None),
+        CageError::RingCrossesItself { .. } => ("RingCrossesItself", None),
+        CageError::NoFaceBeside { .. } => ("NoFaceBeside", None),
+        CageError::OffsetFace { .. } => ("OffsetFace", None),
+        CageError::OffsetTooLarge { .. } => ("OffsetTooLarge", None),
+        CageError::NoCommonFace { .. } => ("NoCommonFace", None),
+        CageError::SameEdge { .. } => ("SameEdge", None),
+        CageError::RepeatedPoint { .. } => ("RepeatedPoint", None),
+        CageError::ExactNeedsComponent { .. } => ("ExactNeedsComponent", None),
+        CageError::BevelTooLarge { .. } => ("BevelTooLarge", None),
+        CageError::BevelBoundary { .. } => ("BevelBoundary", None),
+        CageError::BridgeCounts { .. } => ("BridgeCounts", None),
+        CageError::BridgeKinds { .. } => ("BridgeKinds", None),
+        CageError::NotALoop { .. } => ("NotALoop", None),
+        CageError::GridCount { .. } => ("GridCount", None),
+        CageError::SymmetryAnchorMissing { .. } => ("SymmetryAnchorMissing", None),
+        CageError::SymmetryOverlap { .. } => ("SymmetryOverlap", None),
+        CageError::SymmetryVertexOutside { .. } => ("SymmetryVertexOutside", None),
+        CageError::SymmetryVertexOffPlane { .. } => ("SymmetryVertexOffPlane", None),
+        CageError::SymmetryFaceInPlane { .. } => ("SymmetryFaceInPlane", None),
+        CageError::SymmetryBroken { .. } => ("SymmetryBroken", None),
+        CageError::SymmetryNotExpandable { .. } => ("SymmetryNotExpandable", None),
+        CageError::PlanesNotPerpendicular { .. } => ("PlanesNotPerpendicular", None),
+        CageError::SymmetryConflict { .. } => ("SymmetryConflict", None),
+        CageError::NothingKept { .. } => ("NothingKept", None),
+        CageError::NoSymmetry { .. } => ("NoSymmetry", None),
+        CageError::NoSuchImage { .. } => ("NoSuchImage", None),
+        CageError::NotMappable(which) => ("NotMappable", Some(parameter(which))),
+        CageError::SymmetricComponent { .. } => ("SymmetricComponent", None),
+        CageError::CurveNotMeasurable(which) => ("CurveNotMeasurable", Some(parameter(which))),
+        CageError::CurveTooShort(which) => ("CurveTooShort", Some(parameter(which))),
+        CageError::SectionMismatch { .. } => ("SectionMismatch", None),
+        CageError::SectionsTouch { .. } => ("SectionsTouch", None),
+        CageError::CrossesAxis { .. } => ("CrossesAxis", None),
+        CageError::PathUnsupported(which) => ("PathUnsupported", Some(parameter(which))),
+        CageError::RailDegenerate { .. } => ("RailDegenerate", None),
+        CageError::ZeroVolume { .. } => ("ZeroVolume", None),
+        CageError::NotFourSided { .. } => ("NotFourSided", None),
+        CageError::NotARow { .. } => ("NotARow", None),
+        CageError::TargetEmpty { .. } => ("TargetEmpty", None),
+        CageError::NoTangentPlane { .. } => ("NoTangentPlane", None),
+        CageError::TargetMismatch { .. } => ("TargetMismatch", None),
+        CageError::ShapeOutsideModel { .. } => ("ShapeOutsideModel", None),
+    }
+}
+
 /// The wire form of an error of the cage: the failure of an operation or a violated invariant.
 ///
 /// # Parameters
@@ -192,101 +285,18 @@ fn parameter(parameter: Parameter) -> &'static str {
 /// # Cost
 /// O(elements named · log).
 pub fn cage_error_view(error: &CageError, numbering: Numbering<'_>) -> SubdErrorView {
-    let new = |variant: &str| Builder::new(numbering, &["Cage", variant]);
-    let parametric = |variant: &str, which: Parameter| new(variant).segment(parameter(which));
-    match *error {
-        CageError::FaceTooFewCorners(face) => new("FaceTooFewCorners").face(face),
-        CageError::FaceTooManyCorners(face) => new("FaceTooManyCorners").face(face),
-        CageError::FaceRepeatsVertex { face, vertex } => new("FaceRepeatsVertex").face(face).vertex(vertex),
-        CageError::FaceVertexMissing { face, vertex } => new("FaceVertexMissing").face(face).vertex(vertex),
-        CageError::FaceSideWithoutEdge { face, side } => new("FaceSideWithoutEdge").face(face).count(side),
-        CageError::EdgeEndsEqual(edge) => new("EdgeEndsEqual").edge(edge),
-        CageError::EdgeVertexMissing { edge, vertex } => new("EdgeVertexMissing").edge(edge).vertex(vertex),
-        CageError::DuplicateEdge { edge, other } => new("DuplicateEdge").edge(edge).edge(other),
-        CageError::EdgeWithoutFaces(edge) => new("EdgeWithoutFaces").edge(edge),
-        CageError::EdgeTooManyFaces(edge) => new("EdgeTooManyFaces").edge(edge),
-        CageError::VertexIsolated(vertex) => new("VertexIsolated").vertex(vertex),
-        CageError::VertexNotAFan(vertex) => new("VertexNotAFan").vertex(vertex),
-        CageError::EdgeNotOriented(edge) => new("EdgeNotOriented").edge(edge),
-        CageError::ValenceTooHigh(vertex) => new("ValenceTooHigh").vertex(vertex),
-        CageError::PositionNotFinite(vertex) => new("PositionNotFinite").vertex(vertex),
-        CageError::PositionOutsideModel(vertex) => new("PositionOutsideModel").vertex(vertex),
-        CageError::SharpnessOutOfRange(edge) => new("SharpnessOutOfRange").edge(edge),
-        CageError::Frozen(vertex) => new("Frozen").vertex(vertex),
-        CageError::SizeNotPositive(which) => parametric("SizeNotPositive", which),
-        CageError::CountOutOfRange(which) => parametric("CountOutOfRange", which),
-        CageError::ValueOutOfRange(which) => parametric("ValueOutOfRange", which),
-        CageError::TooFewElements { needed } => new("TooFewElements").count(needed),
-        CageError::NotManifold(element) => new("NotManifold").element(element),
-        CageError::StitchCounts { first, second } => new("StitchCounts").count(first).count(second),
-        CageError::RepeatedVertex(vertex) => new("RepeatedVertex").vertex(vertex),
-        CageError::NotAChain { from, to } => new("NotAChain").vertex(from).vertex(to),
-        CageError::NotBoundary(edge) => new("NotBoundary").edge(edge),
-        CageError::NotInner(edge) => new("NotInner").edge(edge),
-        CageError::NotSeparated(edge) => new("NotSeparated").edge(edge),
-        CageError::WouldPinch(vertex) => new("WouldPinch").vertex(vertex),
-        CageError::NoCrossingEdge(vertex) => new("NoCrossingEdge").vertex(vertex),
-        CageError::VertexNotOnEdge { vertex, edge } => new("VertexNotOnEdge").vertex(vertex).edge(edge),
-        CageError::DegenerateFit => new("DegenerateFit"),
-        CageError::UnknownElement(element) => new("UnknownElement").element(element),
-        CageError::EmptySelection => new("EmptySelection"),
-        CageError::NotFinite(which) => parametric("NotFinite", which),
-        CageError::RatioOutOfRange(which) => parametric("RatioOutOfRange", which),
-        CageError::ZeroDirection => new("ZeroDirection"),
-        CageError::NoNormal(vertex) => new("NoNormal").vertex(vertex),
-        CageError::NoSurface(element) => new("NoSurface").element(element),
-        CageError::Unreachable(vertex) => new("Unreachable").vertex(vertex),
-        CageError::PullDiverged(vertex) => new("PullDiverged").vertex(vertex),
-        CageError::NoTarget(vertex) => new("NoTarget").vertex(vertex),
-        CageError::FaceWithoutNormal(face) => new("FaceWithoutNormal").face(face),
-        CageError::Orientation(edge) => new("Orientation").edge(edge),
-        CageError::NoBoundary => new("NoBoundary"),
-        CageError::InsetTooLarge(face) => new("InsetTooLarge").face(face),
-        CageError::NoRing(edge) => new("NoRing").edge(edge),
-        CageError::RingCrossesItself(face) => new("RingCrossesItself").face(face),
-        CageError::NoFaceBeside(edge) => new("NoFaceBeside").edge(edge),
-        CageError::OffsetFace(face) => new("OffsetFace").face(face),
-        CageError::OffsetTooLarge(edge) => new("OffsetTooLarge").edge(edge),
-        CageError::NoCommonFace([first, second]) => new("NoCommonFace").element(first).element(second),
-        CageError::SameEdge(edge) => new("SameEdge").edge(edge),
-        CageError::RepeatedPoint(element) => new("RepeatedPoint").element(element),
-        CageError::ExactNeedsComponent(face) => new("ExactNeedsComponent").face(face),
-        CageError::BevelTooLarge(edge) => new("BevelTooLarge").edge(edge),
-        CageError::BevelBoundary(edge) => new("BevelBoundary").edge(edge),
-        CageError::BridgeCounts { first, second } => new("BridgeCounts").count(first).count(second),
-        CageError::BridgeKinds([first, second]) => new("BridgeKinds").element(first).element(second),
-        CageError::NotALoop(edge) => new("NotALoop").edge(edge),
-        CageError::GridCount(edge) => new("GridCount").edge(edge),
-        CageError::SymmetryAnchorMissing(number) => new("SymmetryAnchorMissing").number(f64::from(number)),
-        CageError::SymmetryOverlap(face) => new("SymmetryOverlap").face(face),
-        CageError::SymmetryVertexOutside(vertex) => new("SymmetryVertexOutside").vertex(vertex),
-        CageError::SymmetryVertexOffPlane(vertex) => new("SymmetryVertexOffPlane").vertex(vertex),
-        CageError::SymmetryFaceInPlane(face) => new("SymmetryFaceInPlane").face(face),
-        CageError::SymmetryBroken(vertex) => new("SymmetryBroken").vertex(vertex),
-        CageError::SymmetryNotExpandable(element) => new("SymmetryNotExpandable").element(element),
-        CageError::PlanesNotPerpendicular => new("PlanesNotPerpendicular"),
-        CageError::SymmetryConflict(face) => new("SymmetryConflict").face(face),
-        CageError::NothingKept(face) => new("NothingKept").face(face),
-        CageError::NoSymmetry(face) => new("NoSymmetry").face(face),
-        CageError::NoSuchImage(element) => new("NoSuchImage").element(element),
-        CageError::NotMappable(which) => parametric("NotMappable", which),
-        CageError::SymmetricComponent(face) => new("SymmetricComponent").face(face),
-        CageError::CurveNotMeasurable(which) => parametric("CurveNotMeasurable", which),
-        CageError::CurveTooShort(which) => parametric("CurveTooShort", which),
-        CageError::SectionMismatch(section) => new("SectionMismatch").count(section),
-        CageError::SectionsTouch(section) => new("SectionsTouch").count(section),
-        CageError::CrossesAxis => new("CrossesAxis"),
-        CageError::PathUnsupported(which) => parametric("PathUnsupported", which),
-        CageError::RailDegenerate => new("RailDegenerate"),
-        CageError::ZeroVolume => new("ZeroVolume"),
-        CageError::NotFourSided(face) => new("NotFourSided").count(face),
-        CageError::NotARow(vertex) => new("NotARow").vertex(vertex),
-        CageError::TargetEmpty => new("TargetEmpty"),
-        CageError::NoTangentPlane(vertex) => new("NoTangentPlane").vertex(vertex),
-        CageError::TargetMismatch => new("TargetMismatch"),
-        CageError::ShapeOutsideModel => new("ShapeOutsideModel"),
+    let (variant, which) = cage_error_code(error);
+    let mut builder = Builder::new(numbering, &["Cage", variant]);
+    if let Some(which) = which {
+        builder = builder.segment(which);
     }
-    .finish()
+    for element in error.elements() {
+        builder = builder.element(element);
+    }
+    for number in error.numbers() {
+        builder = builder.number(number);
+    }
+    builder.finish()
 }
 
 /// The wire form of why a cage cannot be converted into a surface.
@@ -337,6 +347,7 @@ pub fn obj_error_view(error: &ObjError) -> SubdErrorView {
             return SubdErrorView {
                 code: format!("Obj.Invalid.{variant}"),
                 elements: Vec::new(),
+                names: Vec::new(),
                 numbers: inner.numbers,
             };
         }
@@ -364,6 +375,9 @@ pub enum RequestMismatch {
     ZeroDirection(&'static str),
     /// The text of an OBJ file of the request makes no mesh.
     Obj(ObjError),
+    /// An associative Match names an image of an element of a symmetric component: the feature keeps the numbers of the
+    /// vertices of the chain, which are those of the fundamental domain.
+    AssociativeOnImage(SubdElement),
 }
 
 impl RequestMismatch {
@@ -394,6 +408,7 @@ impl RequestMismatch {
                 ),
                 vec![*element],
             ),
+            RequestMismatch::AssociativeOnImage(element) => ("Request.AssociativeOnImage".to_string(), vec![*element]),
             RequestMismatch::NotFinite(field) => (format!("Request.NotFinite.{field}"), Vec::new()),
             RequestMismatch::BadFrame(field) => (format!("Request.BadFrame.{field}"), Vec::new()),
             RequestMismatch::ZeroDirection(field) => (format!("Request.ZeroDirection.{field}"), Vec::new()),
@@ -401,6 +416,7 @@ impl RequestMismatch {
         SubdErrorView {
             code,
             elements,
+            names: Vec::new(),
             numbers: Vec::new(),
         }
     }

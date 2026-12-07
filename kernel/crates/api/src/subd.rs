@@ -10,40 +10,50 @@
 //! placeholders is the permutation from the order of the conversion to the order of the traversal. A new variant of
 //! [`CageOp`] is one arm in each of the exhaustive matches of this module.
 //!
+//! **Geometry of other features.** A tool that takes curves, Faces or targets is given them as names ([`NameId`]). The
+//! feature layer resolves them in the state before the feature ([`ModelRefs`]): the names become references, the
+//! references the objects they hit, the curves chains ([`State::curve_chains`]), the Faces their Surfaces with the four
+//! chains of their sides, the targets of a Pull and of a Match with G1 a [`GeometrySource`] ([`geometry_of`]). A
+//! refusal is the error of the feature layer with the names at fault.
+//!
 //! **Numbers.** Every number of the wire is finite, a frame has axes, a direction a length: otherwise the request is
 //! refused with [`RequestMismatch`] before the kernel sees it.
 
-use std::collections::BTreeSet;
-
-use pm_analysis::AnalysisWorld;
 use pm_arena::Id;
-use pm_features::{Located, State};
-use pm_geometry::{Frame, Line, Plane};
-use pm_naming::Name;
+use pm_features::{FeatureError, Need, SUBD_CURVE_KINDS, State, SubdMatch, SurfaceTargets};
+use pm_geometry::{Curve, CurveChain, Frame, Line, Plane};
+use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::Vec3;
+use pm_protocol::NameId;
 use pm_protocol::sketch::FrameView;
 use pm_protocol::subd::{
-    SubdAnchor, SubdBridgeSide, SubdCagePoint, SubdCoordinate, SubdEdgeDirection, SubdElement, SubdExtrudeDirection,
-    SubdFacePoint, SubdFalloff, SubdGrouping, SubdHoleFill, SubdInsetAmount, SubdKind, SubdKinds, SubdLoopSpacing,
-    SubdMotion, SubdOffsetSide, SubdOp, SubdPlacement, SubdReach, SubdSelectQuery, SubdSimilar, SubdSliceKeep,
-    SubdSlideTarget, SubdSoftSelection, SubdStitchPosition, SubdSubdivideKind, SubdWeldTarget,
+    SubdAnchor, SubdBridgeSide, SubdCagePoint, SubdCaps, SubdCoordinate, SubdEdgeDirection, SubdElement,
+    SubdExtrudeDirection, SubdFacePoint, SubdFalloff, SubdGrouping, SubdHoleFill, SubdInsetAmount, SubdKind, SubdKinds,
+    SubdLine, SubdLoopSpacing, SubdMatchContinuity, SubdMotion, SubdOffsetSide, SubdOp, SubdPipeEnd, SubdPlacement,
+    SubdPullMode, SubdReach, SubdSelectQuery, SubdSimilar, SubdSliceKeep, SubdSlideTarget, SubdSoftSelection,
+    SubdStitchPosition, SubdSubdivideKind, SubdSweepRail, SubdWeldTarget,
 };
 use pm_subd::{
     Anchor, BevelParameters, BoxParameters, BridgeParameters, BridgeSide, Cage, CageEdgeId, CageFaceId, CageOp,
-    CagePoint, CageVertexId, CircularizeParameters, ClearSymmetryParameters, CollapseParameters, Coordinate,
-    CreaseParameters, DeleteParameters, DetachParameters, DissolveParameters, DuplicateParameters, EdgeDirection,
-    Element, ElementKinds, Elements, ExtrudeDirection, ExtrudeEdgesParameters, ExtrudeFacesParameters, FaceParameters,
-    FacePoint, Falloff, FillHoleParameters, FlattenParameters, FlipParameters, FreezeParameters, GeometrySource,
-    Grouping, HoleFill, InsertLoopParameters, InsertPointParameters, InsetAmount, InsetParameters, LoopSpacing,
-    MirrorParameters, MirrorSymmetryParameters, Motion, ObjMesh, ObjOptions, OffsetEdgesParameters, OffsetSide,
-    Placement, PlaneParameters, RadialSymmetryParameters, Reach, SelectQuery, SetPositionParameters,
-    SharpnessParameters, SimilarKind, SliceKeep, SliceParameters, SlideParameters, SlideTarget, SmoothParameters,
-    SoftSelection, SpinEdgeParameters, StitchParameters, StitchPosition, StraightenParameters, SubdivideKind,
-    SubdivideParameters, TransformParameters, UnweldParameters, WeldByDistanceParameters, WeldParameters, WeldTarget,
+    CagePoint, CageVertexId, Caps, CircularizeParameters, ClearSymmetryParameters, CollapseParameters, ConeParameters,
+    Coordinate, CreaseParameters, CylinderParameters, DeleteParameters, DetachParameters, DiscParameters,
+    DissolveParameters, DuplicateParameters, EdgeDirection, Element, ElementKinds, Elements, ExtrudeCurvesParameters,
+    ExtrudeDirection, ExtrudeEdgesParameters, ExtrudeFacesParameters, FaceParameters, FacePoint, Falloff,
+    FillHoleParameters, FlattenParameters, FlipParameters, FreezeParameters, FromFacesParameters, GeometrySource,
+    Grouping, HoleFill, InsertLoopParameters, InsertPointParameters, InsetAmount, InsetParameters,
+    InterpolateParameters, LoftParameters, LoopSpacing, MatchContinuity, MatchParameters, MirrorParameters,
+    MirrorSymmetryParameters, Motion, NoGeometry, ObjMesh, ObjOptions, OffsetEdgesParameters, OffsetSide, PipeEnd,
+    PipeParameters, Placement, PlaneParameters, PullMode, PullParameters, QuadballParameters, RadialSymmetryParameters,
+    Reach, RevolveParameters, SelectQuery, SetPositionParameters, SharpnessParameters, SimilarKind, SliceKeep,
+    SliceParameters, SlideParameters, SlideTarget, SmoothParameters, SoftSelection, SphereParameters,
+    SpinEdgeParameters, StitchParameters, StitchPosition, StraightenParameters, SubdivideKind, SubdivideParameters,
+    SweepParameters, SweepRail, ThickenParameters, TorusParameters, TransformParameters, UnweldParameters,
+    WeldByDistanceParameters, WeldParameters, WeldTarget,
 };
-use pm_topology::FaceId;
 
 use crate::errors::Refusal;
+use crate::names::NameTable;
+use crate::sketch::known;
 use crate::subd_errors::{Numbering, RequestMismatch};
 
 /// A wire operation as the kernel runs it: the operation with the source handles of its elements, and the image of each
@@ -57,6 +67,113 @@ pub struct CageRequest {
     pub op: CageOp,
     /// For each element `op.elements()` lists, in that order, the image of it that is meant.
     pub images: Vec<u32>,
+    /// The match the operation asks the feature to keep (an associative Match); none for every other operation.
+    pub kept: Option<SubdMatch>,
+}
+
+/// The model the geometry of a request is taken from: the state before the feature and the names the session gave.
+///
+/// Every name a request carries is resolved here, in the state before the feature, by the feature layer
+/// ([`State::resolve_all`]): the same functions that resolve the references of a stored Match when the feature
+/// regenerates.
+///
+/// # Cost
+/// Two references; resolving costs what [`State::resolve_all`] costs per name.
+#[derive(Clone, Copy)]
+pub struct ModelRefs<'a> {
+    state: &'a State,
+    names: &'a NameTable,
+}
+
+impl<'a> ModelRefs<'a> {
+    /// The model of `state`, whose objects the requests name by the numbers of `names`.
+    pub fn new(state: &'a State, names: &'a NameTable) -> ModelRefs<'a> {
+        ModelRefs { state, names }
+    }
+
+    /// The names of the numbers.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for a number the session never gave.
+    fn name_list(&self, ids: &[NameId]) -> Result<Vec<Name>, Refusal> {
+        ids.iter().map(|&id| known(id, self.names)).collect()
+    }
+
+    /// The references to the objects the numbers name.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for a number the session never gave; [`Refusal::Model`] with
+    /// [`pm_features::ReferenceError::Lost`] for a name no object of the state carries.
+    pub fn references(&self, ids: &[NameId]) -> Result<Vec<Reference>, Refusal> {
+        Ok(self.state.references_to(&self.name_list(ids)?)?)
+    }
+
+    /// The curves of the objects the numbers name, joined into chains.
+    ///
+    /// # Errors
+    /// As [`ModelRefs::references`]; [`Refusal::Model`] with the errors of [`State::resolve_all`] and
+    /// [`State::curve_chains`].
+    pub fn chains(&self, ids: &[NameId]) -> Result<Vec<CurveChain>, Refusal> {
+        let hits = self
+            .state
+            .resolve_all(&self.references(ids)?, &SUBD_CURVE_KINDS, Need::Many)?;
+        Ok(self.state.curve_chains(&hits)?.into_iter().map(|c| c.chain).collect())
+    }
+
+    /// The one chain the curves of the objects the numbers name join into.
+    ///
+    /// # Errors
+    /// As [`ModelRefs::chains`]; [`Refusal::Model`] with `Subd.NotOneChain` for curves that make none or several.
+    pub fn chain(&self, ids: &[NameId]) -> Result<CurveChain, Refusal> {
+        let hits = self
+            .state
+            .resolve_all(&self.references(ids)?, &SUBD_CURVE_KINDS, Need::Many)?;
+        Ok(self.state.curve_chain(&hits)?.chain)
+    }
+
+    /// The Faces the numbers name, as the sources of From Faces.
+    ///
+    /// # Errors
+    /// As [`ModelRefs::references`]; [`Refusal::Model`] with the errors of [`State::resolve_all`], also for a name that is
+    /// no Face.
+    pub fn face_sources(&self, ids: &[NameId]) -> Result<Vec<pm_subd::FaceSource>, Refusal> {
+        let hits = self
+            .state
+            .resolve_all(&self.references(ids)?, &[EntityKind::Face], Need::Many)?;
+        Ok(self.state.face_sources(&hits))
+    }
+
+    /// The surface beside the target of a Match with G1: the Faces beside the Edges the numbers name.
+    ///
+    /// # Errors
+    /// As [`ModelRefs::chains`]; `Subd.NoFaceBeside` for a target that is no Edge with one Face.
+    fn surface_beside(&self, ids: &[NameId]) -> Result<SurfaceTargets, Refusal> {
+        let hits = self
+            .state
+            .resolve_all(&self.references(ids)?, &SUBD_CURVE_KINDS, Need::Many)?;
+        Ok(SurfaceTargets::of_faces(self.state, self.state.faces_beside(&hits)?))
+    }
+
+    /// The Faces and Bodies the numbers name, as the targets of a Pull.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for a number the session never gave; [`Refusal::Model`] with `Reference.Lost` for a name
+    /// no object carries and `Reference.WrongKind` for an object that is no Face or Body.
+    fn surface_targets(&self, ids: &[NameId]) -> Result<SurfaceTargets, Refusal> {
+        Ok(SurfaceTargets::new(self.state, &self.name_list(ids)?)?)
+    }
+}
+
+impl From<FeatureError> for Refusal {
+    fn from(error: FeatureError) -> Refusal {
+        Refusal::Model(error)
+    }
+}
+
+impl From<RequestMismatch> for Refusal {
+    fn from(mismatch: RequestMismatch) -> Refusal {
+        Refusal::Subd(mismatch.view())
+    }
 }
 
 /// The conversion of one operation: what is met, and whether the handles are placeholders.
@@ -65,16 +182,21 @@ pub struct CageRequest {
 /// handle returned for the k-th of them has the index k and the cage is not consulted.
 struct Converter<'a> {
     cage: &'a Cage,
+    model: ModelRefs<'a>,
     placeholders: bool,
     met: Vec<SubdElement>,
+    kept: Option<SubdMatch>,
 }
 
-/// The result of a conversion.
-type Converted<T> = Result<T, RequestMismatch>;
+/// The result of a conversion of a number, an element or a frame of the request.
+type Leaf<T> = Result<T, RequestMismatch>;
+
+/// The result of the conversion of an operation: also a refusal of the model.
+type Converted<T> = Result<T, Refusal>;
 
 impl<'a> Converter<'a> {
     /// The handle for the next element met: its index in `met` as a placeholder, or the handle of the cage.
-    fn resolve(&mut self, element: &SubdElement, kind: SubdKind) -> Converted<u32> {
+    fn resolve(&mut self, element: &SubdElement, kind: SubdKind) -> Leaf<u32> {
         if element.kind != kind {
             return Err(RequestMismatch::WrongKind {
                 element: *element,
@@ -94,32 +216,60 @@ impl<'a> Converter<'a> {
         found.ok_or(RequestMismatch::UnknownElement(*element))
     }
 
-    fn vertex(&mut self, element: &SubdElement) -> Converted<CageVertexId> {
+    /// The chains of the curves the numbers name; none in the pass that only finds the order of the elements.
+    fn chains(&self, ids: &[NameId]) -> Converted<Vec<CurveChain>> {
+        if self.placeholders {
+            return Ok(Vec::new());
+        }
+        self.model.chains(ids)
+    }
+
+    /// The one chain of the curves the numbers name; a unit segment in the pass that only finds the order.
+    fn chain(&self, ids: &[NameId]) -> Converted<CurveChain> {
+        if self.placeholders {
+            return Ok(CurveChain::single(
+                Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+                0.0,
+                1.0,
+            ));
+        }
+        self.model.chain(ids)
+    }
+
+    /// The Faces the numbers name; none in the pass that only finds the order.
+    fn face_sources(&self, ids: &[NameId]) -> Converted<Vec<pm_subd::FaceSource>> {
+        if self.placeholders {
+            return Ok(Vec::new());
+        }
+        self.model.face_sources(ids)
+    }
+
+    fn vertex(&mut self, element: &SubdElement) -> Leaf<CageVertexId> {
         self.resolve(element, SubdKind::Vertex).map(CageVertexId::from_index)
     }
 
-    fn edge(&mut self, element: &SubdElement) -> Converted<CageEdgeId> {
+    fn edge(&mut self, element: &SubdElement) -> Leaf<CageEdgeId> {
         self.resolve(element, SubdKind::Edge).map(CageEdgeId::from_index)
     }
 
-    fn face(&mut self, element: &SubdElement) -> Converted<CageFaceId> {
+    fn face(&mut self, element: &SubdElement) -> Leaf<CageFaceId> {
         self.resolve(element, SubdKind::Face).map(CageFaceId::from_index)
     }
 
-    fn vertices(&mut self, list: &[SubdElement]) -> Converted<Vec<CageVertexId>> {
+    fn vertices(&mut self, list: &[SubdElement]) -> Leaf<Vec<CageVertexId>> {
         list.iter().map(|e| self.vertex(e)).collect()
     }
 
-    fn edges(&mut self, list: &[SubdElement]) -> Converted<Vec<CageEdgeId>> {
+    fn edges(&mut self, list: &[SubdElement]) -> Leaf<Vec<CageEdgeId>> {
         list.iter().map(|e| self.edge(e)).collect()
     }
 
-    fn faces(&mut self, list: &[SubdElement]) -> Converted<Vec<CageFaceId>> {
+    fn faces(&mut self, list: &[SubdElement]) -> Leaf<Vec<CageFaceId>> {
         list.iter().map(|e| self.face(e)).collect()
     }
 
     /// A set of elements of any kind, by kind, each kind in the order of the list.
-    fn elements(&mut self, list: &[SubdElement]) -> Converted<Elements> {
+    fn elements(&mut self, list: &[SubdElement]) -> Leaf<Elements> {
         let mut elements = Elements::default();
         for element in list {
             match element.kind {
@@ -133,7 +283,7 @@ impl<'a> Converter<'a> {
 }
 
 /// A number of the request that must be finite.
-fn finite(value: f64, field: &'static str) -> Converted<f64> {
+fn finite(value: f64, field: &'static str) -> Leaf<f64> {
     if value.is_finite() {
         Ok(value)
     } else {
@@ -142,7 +292,7 @@ fn finite(value: f64, field: &'static str) -> Converted<f64> {
 }
 
 /// A point or a vector of the request: finite.
-fn vector(value: [f64; 3], field: &'static str) -> Converted<Vec3> {
+fn vector(value: [f64; 3], field: &'static str) -> Leaf<Vec3> {
     if value.iter().all(|c| c.is_finite()) {
         Ok(Vec3::from(value))
     } else {
@@ -151,7 +301,7 @@ fn vector(value: [f64; 3], field: &'static str) -> Converted<Vec3> {
 }
 
 /// A direction of the request: finite and not zero. The kernel normalizes where it needs a unit vector.
-fn direction(value: [f64; 3], field: &'static str) -> Converted<Vec3> {
+fn direction(value: [f64; 3], field: &'static str) -> Leaf<Vec3> {
     let vector = vector(value, field)?;
     match vector.normalized() {
         Some(_) => Ok(vector),
@@ -160,7 +310,7 @@ fn direction(value: [f64; 3], field: &'static str) -> Converted<Vec3> {
 }
 
 /// The frame of the request: finite, with a z axis of length above zero and an x axis that is not along it.
-fn frame(view: &FrameView, field: &'static str) -> Converted<Frame> {
+fn frame(view: &FrameView, field: &'static str) -> Leaf<Frame> {
     let origin = vector(view.origin, field)?;
     let x = vector(view.x, field)?;
     let z = direction(view.z, field).map_err(|error| match error {
@@ -171,11 +321,11 @@ fn frame(view: &FrameView, field: &'static str) -> Converted<Frame> {
 }
 
 /// The plane of the request: the plane z = 0 of its frame.
-fn plane(view: &FrameView, field: &'static str) -> Converted<Plane> {
+fn plane(view: &FrameView, field: &'static str) -> Leaf<Plane> {
     frame(view, field).map(Plane::new)
 }
 
-fn placement(placement: &SubdPlacement) -> Converted<Placement> {
+fn placement(placement: &SubdPlacement) -> Leaf<Placement> {
     Ok(Placement {
         frame: frame(&placement.frame, "placement")?,
         anchor: match placement.anchor {
@@ -185,7 +335,7 @@ fn placement(placement: &SubdPlacement) -> Converted<Placement> {
     })
 }
 
-fn motion(motion: &SubdMotion) -> Converted<Motion> {
+fn motion(motion: &SubdMotion) -> Leaf<Motion> {
     Ok(match motion {
         SubdMotion::Translation { offset } => Motion::Translation {
             offset: vector(*offset, "offset")?,
@@ -206,7 +356,7 @@ fn motion(motion: &SubdMotion) -> Converted<Motion> {
     })
 }
 
-fn soft(soft: &SubdSoftSelection) -> Converted<SoftSelection> {
+fn soft(soft: &SubdSoftSelection) -> Leaf<SoftSelection> {
     Ok(SoftSelection {
         reach: match soft.reach {
             SubdReach::Length { value } => Reach::Length(finite(value, "reach")?),
@@ -220,6 +370,37 @@ fn soft(soft: &SubdSoftSelection) -> Converted<SoftSelection> {
     })
 }
 
+/// The axis of a revolution: a point and a unit direction.
+fn axis_line(line: &SubdLine) -> Leaf<Line> {
+    let origin = vector(line.origin, "origin")?;
+    let direction = direction(line.direction, "direction")?
+        .normalized()
+        .expect("a direction of the request has a length");
+    Ok(Line::new(origin, direction))
+}
+
+fn caps(caps: &SubdCaps) -> Caps {
+    Caps {
+        bottom: caps.bottom,
+        top: caps.top,
+    }
+}
+
+fn pipe_end(end: SubdPipeEnd) -> PipeEnd {
+    match end {
+        SubdPipeEnd::Open => PipeEnd::Open,
+        SubdPipeEnd::Flat => PipeEnd::Flat,
+        SubdPipeEnd::Round => PipeEnd::Round,
+    }
+}
+
+fn match_continuity(continuity: SubdMatchContinuity) -> MatchContinuity {
+    match continuity {
+        SubdMatchContinuity::G0 => MatchContinuity::G0,
+        SubdMatchContinuity::G1 => MatchContinuity::G1,
+    }
+}
+
 fn grouping(grouping: SubdGrouping) -> Grouping {
     match grouping {
         SubdGrouping::Region => Grouping::Region,
@@ -227,7 +408,7 @@ fn grouping(grouping: SubdGrouping) -> Grouping {
     }
 }
 
-fn bridge_side(converter: &mut Converter<'_>, side: &SubdBridgeSide) -> Converted<BridgeSide> {
+fn bridge_side(converter: &mut Converter<'_>, side: &SubdBridgeSide) -> Leaf<BridgeSide> {
     Ok(match side {
         SubdBridgeSide::Chain { vertices } => BridgeSide::Chain(converter.vertices(vertices)?),
         SubdBridgeSide::Faces { faces } => BridgeSide::Faces(converter.faces(faces)?),
@@ -369,16 +550,7 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
         }),
         SubdOp::Straighten { vertices, line } => CageOp::Straighten(StraightenParameters {
             vertices: converter.vertices(vertices)?,
-            line: line
-                .as_ref()
-                .map(|line| {
-                    let origin = vector(line.origin, "origin")?;
-                    let direction = direction(line.direction, "direction")?
-                        .normalized()
-                        .expect("a direction of the request has a length");
-                    Ok(Line::new(origin, direction))
-                })
-                .transpose()?,
+            line: line.as_ref().map(axis_line).transpose()?,
         }),
         SubdOp::Circularize { loop_vertices, radius } => CageOp::Circularize(CircularizeParameters {
             loop_vertices: converter.vertices(loop_vertices)?,
@@ -407,7 +579,7 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
                         SubdFacePoint::Position { position } => FacePoint::Position(vector(*position, "position")?),
                     })
                 })
-                .collect::<Converted<Vec<_>>>()?,
+                .collect::<Leaf<Vec<_>>>()?,
         }),
         SubdOp::ExtrudeFaces {
             faces,
@@ -469,7 +641,7 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
                         },
                     })
                 })
-                .collect::<Converted<Vec<_>>>()?,
+                .collect::<Leaf<Vec<_>>>()?,
         }),
         SubdOp::Subdivide { faces, kind } => CageOp::Subdivide(SubdivideParameters {
             faces: converter.faces(faces)?,
@@ -520,10 +692,7 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
         }),
         SubdOp::MirrorSymmetry { faces, planes } => CageOp::MirrorSymmetry(MirrorSymmetryParameters {
             faces: converter.faces(faces)?,
-            planes: planes
-                .iter()
-                .map(|p| plane(p, "planes"))
-                .collect::<Converted<Vec<_>>>()?,
+            planes: planes.iter().map(|p| plane(p, "planes")).collect::<Leaf<Vec<_>>>()?,
         }),
         SubdOp::RadialSymmetry { faces, axis, count } => CageOp::RadialSymmetry(RadialSymmetryParameters {
             faces: converter.faces(faces)?,
@@ -542,9 +711,202 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
             };
             match ObjMesh::parse(text, &options) {
                 Ok(mesh) => CageOp::ImportMesh(mesh),
-                Err(error) => return Err(RequestMismatch::Obj(error)),
+                Err(error) => return Err(RequestMismatch::Obj(error).into()),
             }
         }
+        SubdOp::Disc {
+            frame: view,
+            radius,
+            inner_radius,
+            faces_around,
+            rings,
+        } => CageOp::Disc(DiscParameters {
+            frame: frame(view, "frame")?,
+            radius: finite(*radius, "radius")?,
+            inner_radius: finite(*inner_radius, "innerRadius")?,
+            faces_around: *faces_around,
+            rings: *rings,
+        }),
+        SubdOp::Cylinder {
+            frame: view,
+            radius,
+            height,
+            faces,
+            caps: c,
+            cap_rings,
+        } => CageOp::Cylinder(CylinderParameters {
+            frame: frame(view, "frame")?,
+            radius: finite(*radius, "radius")?,
+            height: finite(*height, "height")?,
+            faces: *faces,
+            caps: caps(c),
+            cap_rings: *cap_rings,
+        }),
+        SubdOp::Cone {
+            frame: view,
+            radii,
+            height,
+            faces,
+            caps: c,
+            cap_rings,
+        } => CageOp::Cone(ConeParameters {
+            frame: frame(view, "frame")?,
+            radii: [finite(radii[0], "radii")?, finite(radii[1], "radii")?],
+            height: finite(*height, "height")?,
+            faces: *faces,
+            caps: caps(c),
+            cap_rings: *cap_rings,
+        }),
+        SubdOp::Sphere {
+            frame: view,
+            radius,
+            faces,
+        } => CageOp::Sphere(SphereParameters {
+            frame: frame(view, "frame")?,
+            radius: finite(*radius, "radius")?,
+            faces: *faces,
+        }),
+        SubdOp::Quadball {
+            frame: view,
+            radius,
+            faces,
+        } => CageOp::Quadball(QuadballParameters {
+            frame: frame(view, "frame")?,
+            radius: finite(*radius, "radius")?,
+            faces: *faces,
+        }),
+        SubdOp::Torus {
+            frame: view,
+            major_radius,
+            minor_radius,
+            faces,
+        } => CageOp::Torus(TorusParameters {
+            frame: frame(view, "frame")?,
+            major_radius: finite(*major_radius, "majorRadius")?,
+            minor_radius: finite(*minor_radius, "minorRadius")?,
+            faces: *faces,
+        }),
+        SubdOp::Interpolate { vertices } => CageOp::Interpolate(InterpolateParameters {
+            vertices: converter.vertices(vertices)?,
+        }),
+        SubdOp::Pull {
+            vertices,
+            mode,
+            offset,
+            targets: _,
+        } => CageOp::Pull(PullParameters {
+            vertices: converter.vertices(vertices)?,
+            mode: match mode {
+                SubdPullMode::Cage => PullMode::Cage,
+                SubdPullMode::Limit => PullMode::Limit,
+            },
+            offset: finite(*offset, "offset")?,
+        }),
+        SubdOp::Thicken {
+            faces,
+            distance,
+            both_sides,
+            with_sides,
+        } => CageOp::Thicken(ThickenParameters {
+            faces: converter.faces(faces)?,
+            distance: finite(*distance, "distance")?,
+            both_sides: *both_sides,
+            with_sides: *with_sides,
+        }),
+        SubdOp::ExtrudeCurves {
+            curves,
+            direction: along,
+            distance,
+            faces,
+        } => CageOp::ExtrudeCurves(ExtrudeCurvesParameters {
+            curves: converter.chains(curves)?,
+            direction: direction(*along, "direction")?,
+            distance: finite(*distance, "distance")?,
+            faces: *faces,
+        }),
+        SubdOp::Revolve {
+            curves,
+            axis,
+            angle,
+            faces,
+        } => CageOp::Revolve(RevolveParameters {
+            curves: converter.chains(curves)?,
+            axis: axis_line(axis)?,
+            angle: finite(*angle, "angle")?,
+            faces: *faces,
+        }),
+        SubdOp::Sweep {
+            profiles,
+            path,
+            rail,
+            faces,
+        } => CageOp::Sweep(SweepParameters {
+            profiles: converter.chains(profiles)?,
+            path: converter.chain(path)?,
+            rail: rail
+                .as_ref()
+                .map(|SubdSweepRail { curves, mark }| -> Converted<SweepRail> {
+                    Ok(SweepRail {
+                        chain: converter.chain(curves)?,
+                        mark: vector(*mark, "mark")?,
+                    })
+                })
+                .transpose()?,
+            faces: *faces,
+        }),
+        SubdOp::Pipe {
+            path,
+            radius,
+            faces,
+            ends,
+            cap_rings,
+        } => CageOp::Pipe(PipeParameters {
+            path: converter.chain(path)?,
+            radius: finite(*radius, "radius")?,
+            faces: *faces,
+            ends: [pipe_end(ends[0]), pipe_end(ends[1])],
+            cap_rings: *cap_rings,
+        }),
+        SubdOp::Loft {
+            sections,
+            faces,
+            closed,
+        } => CageOp::Loft(LoftParameters {
+            sections: sections
+                .iter()
+                .map(|section| converter.chain(section))
+                .collect::<Converted<Vec<_>>>()?,
+            faces: *faces,
+            closed: *closed,
+        }),
+        SubdOp::Match {
+            chain,
+            target,
+            continuity,
+            associative,
+        } => {
+            let vertices = converter.vertices(chain)?;
+            let continuity = match_continuity(*continuity);
+            if *associative && !converter.placeholders {
+                if let Some(on_image) = chain.iter().find(|element| element.image != 0) {
+                    return Err(RequestMismatch::AssociativeOnImage(*on_image).into());
+                }
+                converter.kept = Some(SubdMatch {
+                    chain: chain.iter().map(|element| element.number).collect(),
+                    target: converter.model.references(target)?,
+                    continuity,
+                });
+            }
+            CageOp::Match(MatchParameters {
+                chain: vertices,
+                target: converter.chain(target)?,
+                continuity,
+            })
+        }
+        SubdOp::FromFaces { faces, counts } => CageOp::FromFaces(FromFacesParameters {
+            faces: converter.face_sources(faces)?,
+            counts: *counts,
+        }),
     })
 }
 
@@ -553,23 +915,32 @@ fn convert(converter: &mut Converter<'_>, op: &SubdOp) -> Converted<CageOp> {
 /// # Parameters
 /// - `cage`: the cage of the fundamental domains the operation is applied to: the numbers of the elements are resolved
 ///   in it.
+/// - `model`: the state before the feature and the names of the session, where the curves, Faces and targets the
+///   operation names are resolved.
 /// - `op`: the wire operation.
 ///
 /// # Returns
-/// The operation naming source handles, and the images in the order the operation lists its elements.
+/// The operation naming source handles, the images in the order the operation lists its elements, and the match the
+/// operation asks the feature to keep.
 ///
 /// # Errors
-/// [`RequestMismatch`] for an element the cage does not have or of the wrong kind, a number that is not finite, a frame
-/// without axes, a direction of length zero, or the text of an OBJ file that makes no mesh.
+/// [`Refusal::Subd`] with a [`RequestMismatch`] for an element the cage does not have or of the wrong kind, a number that
+/// is not finite, a frame without axes, a direction of length zero, the text of an OBJ file that makes no mesh, an
+/// associative Match whose chain names an image; [`Refusal::BadRequest`] for a name the session never gave;
+/// [`Refusal::Model`] for geometry of the model that cannot be had: a reference that does not resolve, curves that
+/// make no chain, a target without a Face beside it.
 ///
 /// # Cost
-/// Two conversions of the operation: O(elements named · log elements) and, for Import Mesh, the parse of the text.
-pub fn cage_operation(cage: &Cage, op: &SubdOp) -> Result<CageRequest, RequestMismatch> {
+/// Two conversions of the operation: O(elements named · log elements) and, for Import Mesh, the parse of the text;
+/// the resolution of the names once.
+pub fn cage_operation(cage: &Cage, model: ModelRefs<'_>, op: &SubdOp) -> Result<CageRequest, Refusal> {
     // The order of the traversal: the placeholders in the order the operation lists them.
     let mut shadow = Converter {
         cage,
+        model,
         placeholders: true,
         met: Vec::new(),
+        kept: None,
     };
     let placeholder_op = convert(&mut shadow, op)?;
     let order: Vec<usize> = placeholder_op
@@ -583,12 +954,18 @@ pub fn cage_operation(cage: &Cage, op: &SubdOp) -> Result<CageRequest, RequestMi
         .collect();
     let mut converter = Converter {
         cage,
+        model,
         placeholders: false,
         met: Vec::new(),
+        kept: None,
     };
     let op = convert(&mut converter, op)?;
     let images = order.iter().map(|&k| u32::from(converter.met[k].image)).collect();
-    Ok(CageRequest { op, images })
+    Ok(CageRequest {
+        op,
+        images,
+        kept: converter.kept,
+    })
 }
 
 /// The kinds of a query of the wire.
@@ -663,71 +1040,30 @@ pub fn select_query(
     })
 }
 
-/// The targets of a Pull as the kernel's operation asks for them: the nearest point of Faces and Bodies of a state and
-/// the normal of the Face there, from the certified distance.
-///
-/// Invariant: every face of `faces` is a Face of the world of `state`. Established by [`SurfaceTargets::new`].
-///
-/// # Cost
-/// A clone of the state (O(1)), the Faces of the targets.
-pub struct SurfaceTargets {
-    state: State,
-    faces: Vec<FaceId>,
-}
-
-impl SurfaceTargets {
-    /// The targets named by `targets`: the Faces among them, and the Faces of the Bodies among them.
-    ///
-    /// # Parameters
-    /// - `state`: the state before the feature, which the targets lie in.
-    /// - `targets`: the names of Faces and Bodies.
-    ///
-    /// # Errors
-    /// [`Refusal::BadRequest`] for a name that is no Face or Body of the state.
-    pub fn new(state: &State, targets: &[Name]) -> Result<SurfaceTargets, Refusal> {
-        let mut faces: BTreeSet<FaceId> = BTreeSet::new();
-        for name in targets {
-            match state.locate(name) {
-                Some(Located::Face(face)) => {
-                    faces.insert(face);
-                }
-                Some(Located::Body(body)) => {
-                    faces.extend(state.world().body(body).faces().map(|face| face.id()));
-                }
-                _ => {
-                    return Err(Refusal::BadRequest(format!(
-                        "{} is no face or body of the state before the feature",
-                        name.to_text()
-                    )));
-                }
-            }
-        }
-        Ok(SurfaceTargets {
-            state: state.clone(),
-            faces: faces.into_iter().collect(),
-        })
-    }
-}
-
-impl GeometrySource for SurfaceTargets {
-    /// The nearest point of the targets to `point` and the unit normal of the Face there, out of its material
-    /// ([`AnalysisWorld::nearest_on_faces`]); nothing where the nearest point is not single.
-    fn nearest(&self, point: Vec3) -> Option<(Vec3, Vec3)> {
-        self.state
-            .world()
-            .nearest_on_faces(point, &self.faces)
-            .map(|nearest| (nearest.point, nearest.normal))
-    }
-}
-
-/// The names of the targets of an operation: none of the operations there are takes targets yet. The match is
-/// exhaustive, so an operation that takes targets is one arm here.
+/// The geometry of the model an operation measures against: the Faces and Bodies a Pull moves its vertices onto, and for a
+/// Match with G1 the Faces beside its target. Every other operation takes none. The match is exhaustive, so an operation
+/// that takes geometry of the model is one arm here.
 ///
 /// # Parameters
+/// - `model`: the state before the feature and the names of the session.
 /// - `op`: the operation of the wire.
-pub fn target_names(op: &SubdOp) -> Vec<pm_protocol::NameId> {
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave; [`Refusal::Model`] for a name that is no Face or Body, a
+/// reference that does not resolve, a target of a Match with G1 that has no single Face beside it.
+pub fn geometry_of(model: ModelRefs<'_>, op: &SubdOp) -> Result<Box<dyn GeometrySource>, Refusal> {
     match op {
-        SubdOp::Box { .. }
+        SubdOp::Pull { targets, .. } => Ok(Box::new(model.surface_targets(targets)?)),
+        SubdOp::Match {
+            target,
+            continuity: SubdMatchContinuity::G1,
+            ..
+        } => Ok(Box::new(model.surface_beside(target)?)),
+        SubdOp::Match {
+            continuity: SubdMatchContinuity::G0,
+            ..
+        }
+        | SubdOp::Box { .. }
         | SubdOp::Plane { .. }
         | SubdOp::Weld { .. }
         | SubdOp::WeldByDistance { .. }
@@ -768,7 +1104,21 @@ pub fn target_names(op: &SubdOp) -> Vec<pm_protocol::NameId> {
         | SubdOp::MirrorSymmetry { .. }
         | SubdOp::RadialSymmetry { .. }
         | SubdOp::ClearSymmetry { .. }
-        | SubdOp::ImportMesh { .. } => Vec::new(),
+        | SubdOp::ImportMesh { .. }
+        | SubdOp::Disc { .. }
+        | SubdOp::Cylinder { .. }
+        | SubdOp::Cone { .. }
+        | SubdOp::Sphere { .. }
+        | SubdOp::Quadball { .. }
+        | SubdOp::Torus { .. }
+        | SubdOp::Interpolate { .. }
+        | SubdOp::Thicken { .. }
+        | SubdOp::ExtrudeCurves { .. }
+        | SubdOp::Revolve { .. }
+        | SubdOp::Sweep { .. }
+        | SubdOp::Pipe { .. }
+        | SubdOp::Loft { .. }
+        | SubdOp::FromFaces { .. } => Ok(Box::new(NoGeometry)),
     }
 }
 
@@ -786,16 +1136,4 @@ pub fn wire_elements(numbering: Numbering<'_>, elements: &Elements) -> Vec<SubdE
             .chain(elements.edges.iter().map(|&id| Element::Edge(id)))
             .chain(elements.faces.iter().map(|&id| Element::Face(id))),
     )
-}
-
-/// The Faces and Bodies a Pull would measure to: the names the UI chose, as the kernel's names.
-///
-/// # Parameters
-/// - `ids`: the targets as the UI numbered them.
-/// - `names`: the session's names.
-///
-/// # Errors
-/// [`Refusal::BadRequest`] for a number the session did not give.
-pub fn target_name_list(ids: &[pm_protocol::NameId], names: &crate::names::NameTable) -> Result<Vec<Name>, Refusal> {
-    ids.iter().map(|&id| crate::sketch::known(id, names)).collect()
 }

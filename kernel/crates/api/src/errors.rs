@@ -152,6 +152,30 @@ impl Coded for SubdFailure {
             SubdFailure::FanUnsupported { vertex } => {
                 data.segment("FanUnsupported").objects([vertex]);
             }
+            SubdFailure::NotAChain { curves } => {
+                data.segment("NotAChain").objects(curves);
+            }
+            SubdFailure::NotOneChain { chains } => {
+                data.segment("NotOneChain").objects(chains);
+            }
+            SubdFailure::NoFaceBeside { target } => {
+                data.segment("NoFaceBeside").objects([target]);
+            }
+            SubdFailure::MatchChainGone { index, vertices } => {
+                data.segment("MatchChainGone").objects(vertices).index(*index);
+            }
+            SubdFailure::Match { index, error, elements } => {
+                data.segment("Match");
+                let (variant, parameter) = crate::subd_errors::cage_error_code(error);
+                data.segment(variant);
+                if let Some(parameter) = parameter {
+                    data.segment(parameter);
+                }
+                data.objects(elements).index(*index);
+                for number in error.numbers() {
+                    data.number(number);
+                }
+            }
         }
     }
 }
@@ -1195,6 +1219,10 @@ pub enum Refusal {
     /// `Cage.<variant>`, `Obj.<variant>` or `Request.<variant>` ([`crate::subd_errors`]), with the elements it names;
     /// the elements of the cage are no names, so the error is already in its wire form.
     Subd(SubdErrorView),
+    /// Geometry a tool of the open cage takes from the model cannot be had: a reference that does not resolve, curves
+    /// that make no chain, a target without a Face beside it. Its code is the code of the error as a feature would report
+    /// it ([`FeatureError`]), with the objects at fault.
+    Model(FeatureError),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -1270,6 +1298,9 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
             error: error_view(error, names),
         },
         Refusal::Subd(error) => RequestError::Subd { error: error.clone() },
+        Refusal::Model(error) => RequestError::Refused {
+            error: error_view(error, names),
+        },
     }
 }
 

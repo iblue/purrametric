@@ -401,6 +401,146 @@ pub enum CageError {
 }
 
 impl CageError {
+    /// The elements the error names, in the order of the fields of the variant: what a message says the error is about.
+    ///
+    /// # Returns
+    /// The elements of the cage the failed operation ran on (or that was checked); none for an error about a
+    /// parameter or about the cage as a whole.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageError, CageOp, Element, NoGeometry, Placement};
+    /// use pm_geometry::Frame;
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0, width: 1.0, height: 1.0, faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let vertex = cage.vertices().next().expect("a vertex").0;
+    /// assert_eq!(CageError::Frozen(vertex).elements(), vec![Element::Vertex(vertex)]);
+    /// assert!(CageError::EmptySelection.elements().is_empty());
+    /// ```
+    pub fn elements(&self) -> Vec<Element> {
+        let (v, e, f) = (Element::Vertex, Element::Edge, Element::Face);
+        match *self {
+            CageError::FaceTooFewCorners(face)
+            | CageError::FaceTooManyCorners(face)
+            | CageError::FaceSideWithoutEdge { face, .. }
+            | CageError::FaceWithoutNormal(face)
+            | CageError::InsetTooLarge(face)
+            | CageError::RingCrossesItself(face)
+            | CageError::OffsetFace(face)
+            | CageError::ExactNeedsComponent(face)
+            | CageError::SymmetryOverlap(face)
+            | CageError::SymmetryFaceInPlane(face)
+            | CageError::SymmetryConflict(face)
+            | CageError::NothingKept(face)
+            | CageError::NoSymmetry(face)
+            | CageError::SymmetricComponent(face) => vec![f(face)],
+            CageError::FaceRepeatsVertex { face, vertex } | CageError::FaceVertexMissing { face, vertex } => {
+                vec![f(face), v(vertex)]
+            }
+            CageError::EdgeEndsEqual(edge)
+            | CageError::EdgeWithoutFaces(edge)
+            | CageError::EdgeTooManyFaces(edge)
+            | CageError::EdgeNotOriented(edge)
+            | CageError::SharpnessOutOfRange(edge)
+            | CageError::NotBoundary(edge)
+            | CageError::NotInner(edge)
+            | CageError::NotSeparated(edge)
+            | CageError::Orientation(edge)
+            | CageError::NoRing(edge)
+            | CageError::NoFaceBeside(edge)
+            | CageError::OffsetTooLarge(edge)
+            | CageError::SameEdge(edge)
+            | CageError::BevelTooLarge(edge)
+            | CageError::BevelBoundary(edge)
+            | CageError::NotALoop(edge)
+            | CageError::GridCount(edge) => vec![e(edge)],
+            CageError::EdgeVertexMissing { edge, vertex } => vec![e(edge), v(vertex)],
+            CageError::VertexNotOnEdge { vertex, edge } => vec![v(vertex), e(edge)],
+            CageError::DuplicateEdge { edge, other } => vec![e(edge), e(other)],
+            CageError::VertexIsolated(vertex)
+            | CageError::VertexNotAFan(vertex)
+            | CageError::ValenceTooHigh(vertex)
+            | CageError::PositionNotFinite(vertex)
+            | CageError::PositionOutsideModel(vertex)
+            | CageError::Frozen(vertex)
+            | CageError::RepeatedVertex(vertex)
+            | CageError::WouldPinch(vertex)
+            | CageError::NoCrossingEdge(vertex)
+            | CageError::NoNormal(vertex)
+            | CageError::Unreachable(vertex)
+            | CageError::PullDiverged(vertex)
+            | CageError::NoTarget(vertex)
+            | CageError::SymmetryVertexOutside(vertex)
+            | CageError::SymmetryVertexOffPlane(vertex)
+            | CageError::SymmetryBroken(vertex)
+            | CageError::NotARow(vertex)
+            | CageError::NoTangentPlane(vertex) => vec![v(vertex)],
+            CageError::NotAChain { from, to } => vec![v(from), v(to)],
+            CageError::NotManifold(element)
+            | CageError::UnknownElement(element)
+            | CageError::RepeatedPoint(element)
+            | CageError::NoSurface(element)
+            | CageError::SymmetryNotExpandable(element)
+            | CageError::NoSuchImage(element) => vec![element],
+            CageError::NoCommonFace(pair) | CageError::BridgeKinds(pair) => pair.to_vec(),
+            CageError::SizeNotPositive(_)
+            | CageError::CountOutOfRange(_)
+            | CageError::ValueOutOfRange(_)
+            | CageError::TooFewElements { .. }
+            | CageError::StitchCounts { .. }
+            | CageError::DegenerateFit
+            | CageError::EmptySelection
+            | CageError::NotFinite(_)
+            | CageError::RatioOutOfRange(_)
+            | CageError::ZeroDirection
+            | CageError::NoBoundary
+            | CageError::BridgeCounts { .. }
+            | CageError::SymmetryAnchorMissing(_)
+            | CageError::PlanesNotPerpendicular
+            | CageError::NotMappable(_)
+            | CageError::CurveNotMeasurable(_)
+            | CageError::CurveTooShort(_)
+            | CageError::SectionMismatch(_)
+            | CageError::SectionsTouch(_)
+            | CageError::CrossesAxis
+            | CageError::PathUnsupported(_)
+            | CageError::RailDegenerate
+            | CageError::ZeroVolume
+            | CageError::NotFourSided(_)
+            | CageError::TargetEmpty
+            | CageError::TargetMismatch
+            | CageError::ShapeOutsideModel => Vec::new(),
+        }
+    }
+
+    /// The numbers the error carries, in the order of the fields of the variant: counts, positions in a list, the number
+    /// of a face.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::CageError;
+    ///
+    /// assert_eq!(CageError::StitchCounts { first: 3, second: 4 }.numbers(), vec![3.0, 4.0]);
+    /// assert!(CageError::ZeroDirection.numbers().is_empty());
+    /// ```
+    pub fn numbers(&self) -> Vec<f64> {
+        match *self {
+            CageError::FaceSideWithoutEdge { side, .. } => vec![side as f64],
+            CageError::TooFewElements { needed } => vec![needed as f64],
+            CageError::StitchCounts { first, second } | CageError::BridgeCounts { first, second } => {
+                vec![first as f64, second as f64]
+            }
+            CageError::SymmetryAnchorMissing(number) => vec![f64::from(number)],
+            CageError::SectionMismatch(at) | CageError::SectionsTouch(at) | CageError::NotFourSided(at) => {
+                vec![at as f64]
+            }
+            _ => Vec::new(),
+        }
+    }
     /// The invariant the error reports a violation of; empty for the failures of an operation.
     ///
     /// # Examples

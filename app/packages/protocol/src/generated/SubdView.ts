@@ -5,6 +5,7 @@ import type { SubdCounts } from "./SubdCounts";
 import type { SubdEdges } from "./SubdEdges";
 import type { SubdElement } from "./SubdElement";
 import type { SubdErrorView } from "./SubdErrorView";
+import type { SubdMatchView } from "./SubdMatchView";
 import type { SubdSurfaceMesh } from "./SubdSurfaceMesh";
 import type { SubdVertices } from "./SubdVertices";
 
@@ -80,4 +81,9 @@ findings: SubdCounts,
 /**
  * Why the cage cannot be converted into a surface; none if it can.
  */
-error: SubdErrorView | null, };
+error: SubdErrorView | null, 
+/**
+ * The associative matches of the open cage, in the order they are applied: those the feature held and those
+ * recorded since. The first is number 0 for `RemoveSubdMatch`.
+ */
+matches: Array<SubdMatchView>, };

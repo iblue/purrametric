@@ -145,6 +145,12 @@ created: Array<SubdElement>,
  */
 selection: Array<SubdElement>, 
 /**
+ * The largest distance, in mm, between the surface of the cage and the geometry a tool of the request put it
+ * on: measured by Match between the boundary curve of the surface and the target; none if no operation of the
+ * request measured one.
+ */
+deviation: number | null, 
+/**
  * The changes of the views; after [`RequestBody::OpenSubd`] the base view of the feature, which shows what the
  * cage is drawn among.
  */

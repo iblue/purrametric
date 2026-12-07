@@ -16,8 +16,12 @@
 //!   [`FrameView`] (a plane is the plane z = 0 of its frame, its normal the z axis).
 //! - **An answer is a difference.** [`SubdView`] lists the elements that are new or changed and those that are gone;
 //!   `reset` says that the UI drops everything it holds of the cage first.
-//! - **Errors are codes with data** ([`SubdErrorView`]): the path of the variant, the elements it names and the
-//!   numbers it carries. The kernel sends no text.
+//! - **Geometry of other features is referred to by name.** The curves of a tool that takes curves are lists of
+//!   [`crate::NameId`]s of curves of sketches, edges and pieces of either; Faces and the targets of a Pull and a Match
+//!   likewise. The kernel resolves them in the state before the feature, joins the curves into chains by the rule of
+//!   the boundaries of planar faces, and refuses with a code and the names at fault.
+//! - **Errors are codes with data** ([`SubdErrorView`]): the path of the variant, the elements it names, the names of
+//!   the objects of the model it names and the numbers it carries. The kernel sends no text.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -399,6 +403,64 @@ pub enum SubdSliceKeep {
     Back,
 }
 
+/// Which ends of a cylinder or a cone are closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SubdCaps {
+    /// Whether the end at the base is closed by a disc.
+    pub bottom: bool,
+    /// Whether the end at the height is closed by a disc.
+    pub top: bool,
+}
+
+/// What of a vertex lies on the target after a Pull.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SubdPullMode {
+    /// The vertex itself.
+    Cage,
+    /// The limit point of the vertex.
+    Limit,
+}
+
+/// How an end of a Pipe is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SubdPipeEnd {
+    /// Left open.
+    Open,
+    /// Closed by a flat disc.
+    Flat,
+    /// Closed by a hemisphere.
+    Round,
+}
+
+/// How the surface continues from a matched chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SubdMatchContinuity {
+    /// The boundary curve of the surface follows the target.
+    G0,
+    /// In addition the surface leaves the chain tangent to the surface beside the target.
+    G1,
+}
+
+/// The second rail of a Sweep.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SubdSweepRail {
+    /// The curves of the rail, which must make one chain, in its direction of travel from the point that corresponds to
+    /// the start of the path.
+    pub curves: Vec<NameId>,
+    /// The point of the model space where the profile lies at the start of the path that stays on the rail, in mm.
+    pub mark: [f64; 3],
+}
+
 /// An operation on the open cage: the wire form of one tool, with the parameters of the tool. A batch of operations
 /// is applied in order, all or none.
 ///
@@ -717,6 +779,179 @@ pub enum SubdOp {
         /// Whether edges whose faces share no vertex index in the file become creases.
         creases_at_unwelded_edges: bool,
     },
+    /// An open disc of quads: a grid in the middle or a hole, rings around it, added as a component.
+    Disc {
+        /// The plane of the disc and its centre: the disc lies in the x and y directions of the frame.
+        frame: FrameView,
+        /// The radius of the outer circle, in mm.
+        radius: f64,
+        /// The radius of the hole, in mm; 0 for a disc without a hole.
+        inner_radius: f64,
+        /// The number of faces around.
+        faces_around: u32,
+        /// The number of rings of quads between the middle and the outer circle.
+        rings: u32,
+    },
+    /// A tube of quads, its ends open or capped, added as a component.
+    Cylinder {
+        /// The axis (z) and the centre of the base.
+        frame: FrameView,
+        /// The radius, in mm.
+        radius: f64,
+        /// The height, in mm.
+        height: f64,
+        /// The faces around the axis and along it.
+        faces: [u32; 2],
+        /// The ends that are closed.
+        caps: SubdCaps,
+        /// The number of rings of quads of a cap.
+        cap_rings: u32,
+    },
+    /// A cone or a truncated cone of quads, its ends open or capped, added as a component.
+    Cone {
+        /// The axis (z) and the centre of the base.
+        frame: FrameView,
+        /// The radii at the base and at the height, in mm; one of them may be 0.
+        radii: [f64; 2],
+        /// The height, in mm.
+        height: f64,
+        /// The faces around the axis and along it.
+        faces: [u32; 2],
+        /// The ends that are closed.
+        caps: SubdCaps,
+        /// The number of rings of quads of a cap.
+        cap_rings: u32,
+    },
+    /// A sphere with a fan of triangles at each pole, added as a component.
+    Sphere {
+        /// The centre and the axis (z) through the poles.
+        frame: FrameView,
+        /// The radius, in mm.
+        radius: f64,
+        /// The faces around the axis and from pole to pole.
+        faces: [u32; 2],
+    },
+    /// A sphere of quads only, a cube pushed onto the sphere, added as a component.
+    Quadball {
+        /// The centre of the ball; the faces of the cube are perpendicular to the axes of the frame.
+        frame: FrameView,
+        /// The radius, in mm.
+        radius: f64,
+        /// The faces per side of the cube.
+        faces: u32,
+    },
+    /// A closed torus of quads, added as a component.
+    Torus {
+        /// The centre and the axis (z) of the torus.
+        frame: FrameView,
+        /// The radius of the circle the tube is centred on, in mm.
+        major_radius: f64,
+        /// The radius of the tube, in mm.
+        minor_radius: f64,
+        /// The faces around the axis and around the tube.
+        faces: [u32; 2],
+    },
+    /// The cage changed so that the surface passes through the present positions of vertices.
+    Interpolate {
+        /// The vertices.
+        vertices: Vec<SubdElement>,
+    },
+    /// Vertices moved onto the targets, as cage points or so that their limit points lie there.
+    Pull {
+        /// The vertices.
+        vertices: Vec<SubdElement>,
+        /// Whether the vertex or its limit point is put on the target.
+        mode: SubdPullMode,
+        /// The distance from the target along its normal, in mm; negative against it.
+        offset: f64,
+        /// The Faces and Bodies to pull onto.
+        targets: Vec<NameId>,
+    },
+    /// A copy of components along the normal of their surface, reversed, joined to the original.
+    Thicken {
+        /// A face of each component.
+        faces: Vec<SubdElement>,
+        /// The distance of the copy, in mm.
+        distance: f64,
+        /// Whether the thickness is shared between the two sides.
+        both_sides: bool,
+        /// Whether the boundary edges are joined by a wall of quads.
+        with_sides: bool,
+    },
+    /// A strip of quads along curves moved by a vector, added as components.
+    ExtrudeCurves {
+        /// The curves of sketches, edges and pieces of either; each chain they join into is a component.
+        curves: Vec<NameId>,
+        /// The direction of the motion; not zero.
+        direction: [f64; 3],
+        /// The distance, in mm.
+        distance: f64,
+        /// The faces along the curves and along the direction.
+        faces: [u32; 2],
+    },
+    /// Chains of curves turned about an axis in equal steps, added as components.
+    Revolve {
+        /// The curves; each chain they join into is a component.
+        curves: Vec<NameId>,
+        /// The axis.
+        axis: SubdLine,
+        /// The angle, in rad; a full turn closes the cage.
+        angle: f64,
+        /// The faces along the curves and around the axis.
+        faces: [u32; 2],
+    },
+    /// Profiles carried along a path, optionally scaled and turned to keep a point on a second rail, added as components.
+    Sweep {
+        /// The curves of the profiles; each chain they join into is a component.
+        profiles: Vec<NameId>,
+        /// The curves of the path, which must make one chain.
+        path: Vec<NameId>,
+        /// The second rail, if any.
+        rail: Option<SubdSweepRail>,
+        /// The faces along the profile and along the path.
+        faces: [u32; 2],
+    },
+    /// A tube of quads around a path, its ends open, flat or round, added as a component.
+    Pipe {
+        /// The curves of the path, which must make one chain.
+        path: Vec<NameId>,
+        /// The radius, in mm.
+        radius: f64,
+        /// The faces around and along the path.
+        faces: [u32; 2],
+        /// How the start and the end of the path are closed.
+        ends: [SubdPipeEnd; 2],
+        /// The number of rings of quads of a cap.
+        cap_rings: u32,
+    },
+    /// A surface through sections of curves, with rows between them, added as a component.
+    Loft {
+        /// The sections, in order; the curves of each must make one chain.
+        sections: Vec<Vec<NameId>>,
+        /// The faces along each section and between the sections.
+        faces: [u32; 2],
+        /// Whether the last section is joined to the first.
+        closed: bool,
+    },
+    /// A boundary chain placed so that the surface follows a target chain of curves, and with G1 leaves it tangent to the
+    /// surface beside it.
+    Match {
+        /// The vertices of the chain in order.
+        chain: Vec<SubdElement>,
+        /// The curves of the target, which must make one chain. For G1 each is an edge with exactly one Face.
+        target: Vec<NameId>,
+        /// How the surface continues from the chain.
+        continuity: SubdMatchContinuity,
+        /// Whether the match is kept in the feature and applied again whenever it regenerates.
+        associative: bool,
+    },
+    /// A cage whose surface follows four-sided Faces of other features, added as components.
+    FromFaces {
+        /// The Faces.
+        faces: Vec<NameId>,
+        /// The faces along the first and third sides of each Face, and along the second and fourth.
+        counts: [u32; 2],
+    },
 }
 
 /// The kinds of element a selection query reaches.
@@ -999,8 +1234,24 @@ pub struct SubdErrorView {
     pub code: String,
     /// The elements the error names, in the order of the fields of the variant.
     pub elements: Vec<SubdElement>,
+    /// The objects of the model the error names (curves, Edges, Faces, Bodies chosen as geometry of a tool), in the order
+    /// of the fields of the variant.
+    pub names: Vec<NameId>,
     /// The numbers the variant carries (counts, lines of a file), in the order of its fields.
     pub numbers: Vec<f64>,
+}
+
+/// A Match the feature keeps: what the UI shows of it and removes it by.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SubdMatchView {
+    /// The numbers of the vertices of its chain, in order.
+    pub chain: Vec<u32>,
+    /// The curves of its target.
+    pub target: Vec<NameId>,
+    /// How the surface continues from the chain.
+    pub continuity: SubdMatchContinuity,
 }
 
 /// The cage as the UI shows it, and what the last change of it was: the answer to every request that changes the open
@@ -1049,6 +1300,9 @@ pub struct SubdView {
     pub findings: SubdCounts,
     /// Why the cage cannot be converted into a surface; none if it can.
     pub error: Option<SubdErrorView>,
+    /// The associative matches of the open cage, in the order they are applied: those the feature held and those
+    /// recorded since. The first is number 0 for `RemoveSubdMatch`.
+    pub matches: Vec<SubdMatchView>,
 }
 
 /// A vertex of the cage where the surface is not a regular spline.
@@ -1193,11 +1447,38 @@ mod tests {
         let error = SubdErrorView {
             code: "Surface.Fold".to_string(),
             elements: vec![element(SubdKind::Face, 4, 1)],
+            names: vec![NameId(9)],
             numbers: vec![2.0],
         };
         assert_eq!(
             round_trip(&error),
-            r#"{"code":"Surface.Fold","elements":[{"kind":"face","number":4,"image":1}],"numbers":[2.0]}"#
+            r#"{"code":"Surface.Fold","elements":[{"kind":"face","number":4,"image":1}],"names":[9],"numbers":[2.0]}"#
+        );
+    }
+
+    #[test]
+    fn a_tool_that_takes_curves_names_them_and_a_match_says_whether_it_is_kept() {
+        let op = SubdOp::Match {
+            chain: vec![element(SubdKind::Vertex, 1, 0), element(SubdKind::Vertex, 2, 0)],
+            target: vec![NameId(4), NameId(5)],
+            continuity: SubdMatchContinuity::G1,
+            associative: true,
+        };
+        assert_eq!(
+            round_trip(&op),
+            concat!(
+                r#"{"type":"match","chain":[{"kind":"vertex","number":1,"image":0},"#,
+                r#"{"kind":"vertex","number":2,"image":0}],"target":[4,5],"continuity":"g1","associative":true}"#
+            )
+        );
+        let loft = SubdOp::Loft {
+            sections: vec![vec![NameId(1)], vec![NameId(2), NameId(3)]],
+            faces: [8, 4],
+            closed: false,
+        };
+        assert_eq!(
+            round_trip(&loft),
+            r#"{"type":"loft","sections":[[1],[2,3]],"faces":[8,4],"closed":false}"#
         );
     }
 

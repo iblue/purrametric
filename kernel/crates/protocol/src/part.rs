@@ -202,6 +202,14 @@ pub enum RequestBody {
         /// The query.
         query: SubdSelectQuery,
     },
+    /// Remove an associative match of the open cage, as one step of its history. The reply is [`ReplyBody::Subd`].
+    RemoveSubdMatch {
+        /// The position of the match in [`crate::subd::SubdView::matches`].
+        index: u32,
+        /// The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
+        /// that gave one.
+        quality: Option<MeshQualityView>,
+    },
     /// Go back one step in the open cage's history.
     UndoSubd {
         /// The quality the density of the meshes is chosen for from now on; none keeps the quality of the last request
@@ -609,6 +617,10 @@ pub enum ReplyBody {
         created: Vec<SubdElement>,
         /// The elements the last tool of the request leaves selected, so that the next drag continues the tool.
         selection: Vec<SubdElement>,
+        /// The largest distance, in mm, between the surface of the cage and the geometry a tool of the request put it
+        /// on: measured by Match between the boundary curve of the surface and the target; none if no operation of the
+        /// request measured one.
+        deviation: Option<f64>,
         /// The changes of the views; after [`RequestBody::OpenSubd`] the base view of the feature, which shows what the
         /// cage is drawn among.
         views: Vec<ModelView>,

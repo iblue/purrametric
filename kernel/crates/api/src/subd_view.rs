@@ -28,7 +28,7 @@ use pm_errors::{Bug, BugKind};
 use pm_numerics::{Vec3, equal_exact};
 use pm_protocol::subd::{
     SubdCageFaces, SubdCornerFrame, SubdCounts, SubdEdges, SubdElement, SubdErrorView, SubdFaceKind, SubdFindingsView,
-    SubdIrregularVertex, SubdSurfaceMesh, SubdVertices, SubdView, edge_flags, vertex_flags,
+    SubdIrregularVertex, SubdMatchView, SubdSurfaceMesh, SubdVertices, SubdView, edge_flags, vertex_flags,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_subd::{
@@ -104,6 +104,8 @@ pub struct ViewParts<'a> {
     pub can_redo: bool,
     /// Whether the cage is a preview.
     pub previewing: bool,
+    /// The associative matches of the cage, as the UI lists them.
+    pub matches: Vec<SubdMatchView>,
 }
 
 /// The elements of the shown cage, listed.
@@ -138,6 +140,7 @@ pub fn subd_view(shown: &mut ShownSubd, parts: ViewParts<'_>, writer: &mut Envel
         can_undo,
         can_redo,
         previewing,
+        matches,
     } = parts;
     // A cage without symmetry is its own expansion, and keeps the layout it is given.
     let symmetric = !cage.symmetries().is_empty();
@@ -190,6 +193,7 @@ pub fn subd_view(shown: &mut ShownSubd, parts: ViewParts<'_>, writer: &mut Envel
         previewing,
         findings: wire_counts(counts),
         error,
+        matches,
     }
 }
 

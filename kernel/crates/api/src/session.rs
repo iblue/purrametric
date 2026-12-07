@@ -494,6 +494,7 @@ impl SessionState {
             RequestBody::PreviewSubd { ops } => self.preview_subd(ops, writer),
             RequestBody::EndSubdPreview => self.end_subd_preview(writer),
             RequestBody::SelectSubd { query } => self.select_subd(query),
+            RequestBody::RemoveSubdMatch { index, quality } => self.remove_subd_match(*index, *quality, writer),
             RequestBody::UndoSubd { quality } => self.step_subd(true, *quality, writer),
             RequestBody::RedoSubd { quality } => self.step_subd(false, *quality, writer),
             RequestBody::CheckSubd => self.check_subd(),

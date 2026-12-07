@@ -17,7 +17,7 @@ use crate::ops::{Outcome, count};
 use crate::source::GeometrySource;
 
 /// The number of sides of a Face the tool takes.
-const SIDES: usize = 4;
+pub const FROM_FACES_SIDES: usize = 4;
 
 /// A piece of a side of a Face: a range of a curve in the parameter plane of its Surface, run in a direction.
 ///
@@ -109,7 +109,7 @@ struct Grid {
     /// `points[row][column]`: the first direction runs along the columns.
     points: Vec<Vec<Vec3>>,
     /// The loop of the Face as places of the grid (row, column), the first side first.
-    boundary: [Vec<(usize, usize)>; SIDES],
+    boundary: [Vec<(usize, usize)>; FROM_FACES_SIDES],
     /// Whether the faces of the lattice are turned round to face as the Face does.
     reversed: bool,
 }
@@ -180,7 +180,7 @@ fn parameter_point(side: &Side, fitted: &FittedChain, k: usize) -> Vec2 {
 /// smooth chain, a loop that does not close or has no area in the parameter plane; the errors of
 /// [`fit_chain`](crate::fit_chain) with [`Parameter::Sides`].
 fn grid_of(face: usize, source: &FaceSource, counts: [usize; 2]) -> Result<Grid, CageError> {
-    if source.sides.len() != SIDES {
+    if source.sides.len() != FROM_FACES_SIDES {
         return Err(CageError::NotFourSided(face));
     }
     let sides: Vec<Side> = source
@@ -188,10 +188,10 @@ fn grid_of(face: usize, source: &FaceSource, counts: [usize; 2]) -> Result<Grid,
         .iter()
         .map(|pieces| side_of(face, &source.surface, pieces))
         .collect::<Result<_, _>>()?;
-    for k in 0..SIDES {
+    for k in 0..FROM_FACES_SIDES {
         let (end, start) = (
             sides[k].chain.pieces().last().expect("a side has a piece").end(),
-            sides[(k + 1) % SIDES].chain.pieces()[0].start(),
+            sides[(k + 1) % FROM_FACES_SIDES].chain.pieces()[0].start(),
         );
         if !end.coincides(start, LINEAR_RESOLUTION) || run_count(&sides[k].chain) != 1 {
             return Err(CageError::NotFourSided(face));
@@ -210,7 +210,7 @@ fn grid_of(face: usize, source: &FaceSource, counts: [usize; 2]) -> Result<Grid,
         })
         .collect::<Result<_, _>>()?;
     // The points of the four sides in the parameter plane, in the order round the Face.
-    let planar: Vec<Vec<Vec2>> = (0..SIDES)
+    let planar: Vec<Vec<Vec2>> = (0..FROM_FACES_SIDES)
         .map(|k| {
             (0..fitted[k].samples.len())
                 .map(|i| parameter_point(&sides[k], &fitted[k], i))

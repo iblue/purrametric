@@ -325,7 +325,7 @@ pub use fit::{
     restarted_at, run_count,
 };
 pub use ops::extrude_curves::ExtrudeCurvesParameters;
-pub use ops::from_faces::{FaceSource, FromFacesParameters, SidePiece};
+pub use ops::from_faces::{FROM_FACES_SIDES, FaceSource, FromFacesParameters, SidePiece};
 pub use ops::loft::LoftParameters;
 pub use ops::match_chain::{MatchContinuity, MatchParameters};
 pub use ops::pipe::{PipeEnd, PipeParameters};
