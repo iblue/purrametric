@@ -858,6 +858,17 @@ export interface Viewer {
   /** Chooses what of the cage is shown (see `CageDisplay`); `both` until chosen. */
   setCageDisplay(display: CageDisplay): void;
   /**
+   * Shows the surface of the cage faded as the faces of the model are when they recede, or at full strength again:
+   * the last surface that could be made, while the cage cannot be converted. At full strength until set.
+   *
+   * # Preconditions
+   * A cage or a surface was set before, or this creates the buffers of the cage layer.
+   *
+   * # Cost
+   * One upload of the one state of the surface.
+   */
+  setSubdSurfaceDimmed(dimmed: boolean): void;
+  /**
    * Emphasizes elements of the cage, by id; the emphasis of an earlier call goes. Ids that are no element of the cage
    * are ignored, also when a cage with them is set later.
    *
@@ -936,6 +947,12 @@ export interface Viewer {
    * the viewer. A state that is no camera (a number that is not finite, an orientation of length 0) is ignored.
    */
   setCamera(camera: CameraState): void;
+  /**
+   * Tells the viewer where the UI takes a press of the left button with Alt itself: there, Alt with the left button does
+   * not move the view, and the press reaches the UI as any press does. None, as it is until set, leaves Alt with the left
+   * button moving the view everywhere (but where the view selector is shown).
+   */
+  setAltPressTaken(taken: ((at: ScreenPoint) => boolean) | null): void;
   /** Orbits, pans and zooms with pointer and wheel input on the canvas, until disposed. */
   enableNavigation(): void;
   /**

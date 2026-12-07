@@ -16,7 +16,7 @@ import {
   entryFor,
   resolveEmphasis,
 } from './emphasis';
-import { CLICK_TOLERANCE_PX, dragZoomFactor, gestureFor, staysClick, wheelZoomFactor } from './navigation';
+import { CLICK_TOLERANCE_PX, dragZoomFactor, gestureFor, Navigation, staysClick, wheelZoomFactor } from './navigation';
 import { paintPlaneLabels, paintTriad, type PlaneLabelContext, projectForOverlay, type TriadContext } from './overlay';
 import {
   DEBUG_ARROW_HEAD_ANGLE,
@@ -347,5 +347,51 @@ describe('arrowHead', () => {
 
   it('gives no head to an arrow without length on screen', () => {
     expect(arrowHead({ x: 5, y: 5 }, { x: 5, y: 5 })).toBeNull();
+  });
+});
+
+describe('Navigation with Alt', () => {
+  /** An element that records its listeners, and a pointer press on it with Alt at a position. */
+  function pressedWithAlt(altNavigates: (at: ScreenPoint) => boolean): boolean {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const element = {
+      addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
+      getBoundingClientRect: () => ({ left: 0, top: 0 }),
+      setPointerCapture: () => {},
+    };
+    let moved = false;
+    const target = {
+      orbit: () => {
+        moved = true;
+      },
+      pan: () => {},
+      zoomAt: () => {},
+      center: () => ({ x: 0, y: 0 }),
+      altNavigates,
+    };
+    // The element has what the navigation asks of it; the tests of the gestures below drive its listeners directly.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    new Navigation(element as unknown as HTMLElement, target);
+    const press = {
+      button: 0,
+      altKey: true,
+      ctrlKey: false,
+      shiftKey: false,
+      pointerType: 'mouse',
+      pointerId: 1,
+      clientX: 10,
+      clientY: 10,
+      preventDefault: () => {},
+    };
+    listeners.get('pointerdown')?.(press);
+    listeners.get('pointermove')?.({ ...press, clientX: 30, clientY: 30 });
+    return moved;
+  }
+
+  it('moves the view where the UI does not take the press, and leaves the press to the UI where it does', () => {
+    expect(pressedWithAlt(() => true)).toBe(true);
+    expect(pressedWithAlt(() => false)).toBe(false);
+    expect(pressedWithAlt((at) => at.x < 5)).toBe(false);
+    expect(pressedWithAlt((at) => at.x > 5)).toBe(true);
   });
 });

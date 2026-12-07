@@ -205,6 +205,8 @@ class ViewerImpl implements Viewer {
   private navigation: Navigation | null = null;
   /** The view selector while it is shown. */
   private selector: ShownViewSelector | null = null;
+  /** Where the UI takes a press with Alt itself, or none. */
+  private altPressTaken: ((at: ScreenPoint) => boolean) | null = null;
   private frameRequest: number | null = null;
 
   /**
@@ -374,6 +376,11 @@ class ViewerImpl implements Viewer {
   setCageDisplay(display: CageDisplay): void {
     this.scene.cage.display = display;
     this.cageBuffers?.setDisplay(display);
+    this.requestRender();
+  }
+
+  setSubdSurfaceDimmed(dimmed: boolean): void {
+    this.cageGpu().setSurfaceDimmed(dimmed);
     this.requestRender();
   }
 
@@ -574,6 +581,10 @@ class ViewerImpl implements Viewer {
     }
   }
 
+  setAltPressTaken(taken: ((at: ScreenPoint) => boolean) | null): void {
+    this.altPressTaken = taken;
+  }
+
   enableNavigation(): void {
     if (this.navigation !== null) {
       return;
@@ -590,7 +601,7 @@ class ViewerImpl implements Viewer {
         this.setPose(zoomAt(this.currentPose(), this.viewport, at, factor));
       },
       center: () => ({ x: this.viewport.width / 2, y: this.viewport.height / 2 }),
-      altNavigates: () => this.selector === null,
+      altNavigates: (at) => this.selector === null && !(this.altPressTaken?.(at) ?? false),
     });
   }
 

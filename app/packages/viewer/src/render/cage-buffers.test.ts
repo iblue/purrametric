@@ -239,6 +239,22 @@ describe('CageBuffers: the displays', () => {
   });
 });
 
+describe('CageBuffers: the dimmed surface', () => {
+  it('writes the one state of the surface when it is dimmed or shown at full strength again, and only then', () => {
+    const { fake, buffers, model } = setup();
+    buffers.loadCage(model);
+    buffers.loadSurface(surface(), null);
+    const writes = () => fake.calls.filter((call) => call === 'texImage2D').length;
+    const before = writes();
+    buffers.setSurfaceDimmed(true);
+    expect(writes()).toBe(before + 1);
+    buffers.setSurfaceDimmed(true);
+    expect(writes()).toBe(before + 1);
+    buffers.setSurfaceDimmed(false);
+    expect(writes()).toBe(before + 2);
+  });
+});
+
 describe('CageBuffers: the emphasis', () => {
   it('gives the elements their codes by id, the hover over the selection, and others none', () => {
     const { buffers, model } = setup();
