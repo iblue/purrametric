@@ -19,11 +19,12 @@
 //! deviates by amounts that grow with the size of a face against the curvature, and the tests measure them for the counts
 //! they use.
 
+use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometry::Frame;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin, sqrt};
+use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin, sqrt};
 use pm_trace::Module;
 
 use crate::builder::CageBuilder;
@@ -33,6 +34,10 @@ use crate::ids::VertexIndex;
 use crate::ops::limit::layout_of;
 use crate::ops::{FACES_PER_DIRECTION_MAX, Outcome};
 use crate::sharpness::{Sharpness, VALENCE_MAX};
+
+/// Six times the volume of a tetrahedron is the triple product of its edges from one corner: the divisor that turns the
+/// sum of triple products into a volume.
+const SIX: f64 = 6.0;
 
 /// The fewest faces around an axis: a ring of two faces would have two edges between the same two vertices.
 pub const FACES_AROUND_MIN: u32 = 3;
@@ -83,6 +88,7 @@ pub struct Caps {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Blueprint {
     nominal: Vec<Vec3>,
+    start: Vec<Vec3>,
     faces: Vec<Vec<usize>>,
     creases: Vec<[usize; 2]>,
     corners: Vec<usize>,
@@ -94,9 +100,18 @@ impl Blueprint {
         Blueprint::default()
     }
 
-    /// Adds a vertex whose limit point is to lie at `nominal`, and returns its index.
+    /// Adds a vertex whose limit point is to lie at `nominal`, and returns its index. The solve of its position starts
+    /// at the nominal place.
     pub(crate) fn vertex(&mut self, nominal: Vec3) -> usize {
+        self.vertex_from(nominal, nominal)
+    }
+
+    /// Adds a vertex whose limit point is to lie at `nominal`, with the solve of its position starting at `start`, and
+    /// returns its index. Where the cage points that put the limit points at the nominal places are known in part (the
+    /// tensor products of fitted chains), they are the start, and the solve changes only what is not known.
+    pub(crate) fn vertex_from(&mut self, nominal: Vec3, start: Vec3) -> usize {
         self.nominal.push(nominal);
+        self.start.push(start);
         self.nominal.len() - 1
     }
 
@@ -115,17 +130,87 @@ impl Blueprint {
         self.corners.push(vertex);
     }
 
+    /// Makes every closed component face outward: a component whose faces enclose a negative volume is turned inside
+    /// out.
+    ///
+    /// A component is the faces that share vertices; it is closed if every edge of its faces has two faces. Its volume is
+    /// that of the polyhedron of its nominal places, the sum of the signed tetrahedra of its faces fanned from their first
+    /// vertex against the origin ([`Cage::signed_volume`] does the same for a cage). An open component keeps its
+    /// orientation, which is the tool's to decide.
+    ///
+    /// # Errors
+    /// [`CageError::ZeroVolume`] for a closed component whose volume is no more than the linear resolution times its
+    /// area: a shell that thin has no outside.
+    pub(crate) fn face_outward(&mut self) -> Result<(), CageError> {
+        let mut parent: Vec<usize> = (0..self.nominal.len()).collect();
+        fn root(parent: &mut [usize], mut v: usize) -> usize {
+            while parent[v] != v {
+                parent[v] = parent[parent[v]];
+                v = parent[v];
+            }
+            v
+        }
+        for face in &self.faces {
+            let first = root(&mut parent, face[0]);
+            for &v in &face[1..] {
+                let other = root(&mut parent, v);
+                parent[other] = first;
+            }
+        }
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (f, face) in self.faces.iter().enumerate() {
+            groups.entry(root(&mut parent, face[0])).or_default().push(f);
+        }
+        for faces in groups.values() {
+            let mut sides: BTreeMap<[usize; 2], usize> = BTreeMap::new();
+            for &f in faces {
+                let corners = &self.faces[f];
+                for (k, &a) in corners.iter().enumerate() {
+                    let b = corners[(k + 1) % corners.len()];
+                    *sides.entry([a.min(b), a.max(b)]).or_default() += 1;
+                }
+            }
+            if sides.values().any(|&n| n != 2) {
+                continue;
+            }
+            let (mut six_volume, mut area) = (0.0, 0.0);
+            for &f in faces {
+                let at: Vec<Vec3> = self.faces[f].iter().map(|&v| self.nominal[v]).collect();
+                for pair in at[1..].windows(2) {
+                    six_volume += at[0].dot(pair[0].cross(pair[1]));
+                }
+                area += Vec3::area_vector(at).length();
+            }
+            match classify(six_volume / SIX, LINEAR_RESOLUTION * area) {
+                Comparison::Within => return Err(CageError::ZeroVolume),
+                Comparison::Greater => {}
+                Comparison::Less => {
+                    for &f in faces {
+                        self.faces[f].reverse();
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The positions of the vertices for which their limit points lie at their nominal places.
     ///
-    /// The shapes are made so that the cage of a blueprint has a surface and that every nominal place can be reached at every
-    /// count the tools accept (the tests run it at the largest of them); a blueprint for which it does not is a bug of the shape, not an
-    /// error of the user, and is raised as one.
+    /// The shapes are made so that the cage of a blueprint has a surface and that every nominal place can be reached at
+    /// every count the tools accept (the tests run it at the largest of them); a blueprint for which it does not is a bug
+    /// of the shape, not an error of the user, and is raised as one, unless a nominal place lies outside the model space
+    /// or is not finite, where the solve cannot bring the limit points to the places within the linear resolution: that is
+    /// the error of the user it stands for.
+    ///
+    /// # Errors
+    /// [`CageError::ShapeOutsideModel`] if the solve fails and a nominal place is not finite or lies outside the model
+    /// space.
     ///
     /// # Cost
     /// The layout of the shape and one least-squares solve over its vertices.
-    fn solved(&self) -> Vec<Vec3> {
+    fn solved(&self) -> Result<Vec<Vec3>, CageError> {
         let mut builder = CageBuilder::new(&Cage::new());
-        let ids: Vec<_> = self.nominal.iter().map(|&p| builder.add_vertex(p)).collect();
+        let ids: Vec<_> = self.start.iter().map(|&p| builder.add_vertex(p)).collect();
         for face in &self.faces {
             let corners: Vec<_> = face.iter().map(|&v| ids[v]).collect();
             builder.add_face(&corners);
@@ -140,7 +225,11 @@ impl Blueprint {
             builder.set_corner(ids[vertex], true);
         }
         let scratch = builder.finish().cage;
-        let failed = |error: CageError| -> ! {
+        let space = Box3::model_space();
+        let failed = |error: CageError| -> CageError {
+            if self.nominal.iter().any(|&p| !p.is_finite() || !space.contains(p)) {
+                return CageError::ShapeOutsideModel;
+            }
             Bug::raise(
                 BugKind::Check,
                 Module::Subd,
@@ -148,7 +237,7 @@ impl Blueprint {
                 format!("the places of the vertices of a round primitive cannot be solved: {error:?}"),
             )
         };
-        let layout = layout_of(&scratch).unwrap_or_else(|error| failed(error));
+        let layout = layout_of(&scratch).map_err(failed)?;
         let topology = scratch.topology();
         let unknowns: Vec<VertexIndex> = ids
             .iter()
@@ -156,8 +245,8 @@ impl Blueprint {
             .collect();
         let solution = layout
             .solve_limit_points(&scratch.positions(), &unknowns, &self.nominal)
-            .unwrap_or_else(|error| failed(error));
-        unknowns.iter().map(|vertex| solution.positions[vertex.at()]).collect()
+            .map_err(failed)?;
+        Ok(unknowns.iter().map(|vertex| solution.positions[vertex.at()]).collect())
     }
 
     /// Adds the shape to a cage as a component of its own, placed in a frame, with its limit points at the nominal places.
@@ -168,10 +257,11 @@ impl Blueprint {
     ///   round so that they still face outward.
     ///
     /// # Errors
-    /// The violations of [`Cage::check`] the positions can cause: [`CageError::PositionOutsideModel`] for a vertex outside
-    /// the model space.
+    /// [`CageError::ShapeOutsideModel`] if the places cannot be solved and a nominal place is not finite or lies outside
+    /// the model space; the violations of [`Cage::check`] the positions can cause: [`CageError::PositionOutsideModel`] for
+    /// a vertex outside the model space.
     pub(crate) fn place(&self, cage: &Cage, frame: &Frame) -> Result<Outcome, CageError> {
-        let positions = self.solved();
+        let positions = self.solved()?;
         let mut builder = CageBuilder::new(cage);
         let ids: Vec<_> = positions.iter().map(|&p| builder.add_vertex(frame.global(p))).collect();
         let mut selection = Elements::default();
@@ -347,6 +437,8 @@ enum Middle {
 /// - `shape`: the radius, the hole, the rings, the height, the facing, the faces around and the phase.
 /// - `rim`: the vertices of the outer ring if they exist (the rim of a tube), in the order of the ring; the disc then
 ///   makes no vertices for its outer ring but uses these.
+/// - `lift`: where each nominal place of a new vertex goes from the plane of the disc: the identity for a flat disc, a
+///   rigid motion for a disc at the end of a pipe, the map onto a hemisphere for a round cap.
 ///
 /// # Returns
 /// The vertices of the outer ring, in the order of the ring.
@@ -354,7 +446,12 @@ enum Middle {
 /// # Preconditions
 /// Without a hole `shape.around` is even and at least 4 and `shape.phase` is [`grid_phase`]; a hole is smaller than the
 /// radius; a rim has `shape.around` vertices at the nominal places of the outer ring.
-pub(crate) fn add_disc(blueprint: &mut Blueprint, shape: &DiscShape, rim: Option<&[usize]>) -> Vec<usize> {
+pub(crate) fn add_disc(
+    blueprint: &mut Blueprint,
+    shape: &DiscShape,
+    rim: Option<&[usize]>,
+    lift: &dyn Fn(Vec3) -> Vec3,
+) -> Vec<usize> {
     let DiscShape {
         radius,
         hole,
@@ -369,7 +466,7 @@ pub(crate) fn add_disc(blueprint: &mut Blueprint, shape: &DiscShape, rim: Option
     // The innermost ring: the outline of the grid with the places it has in the plane, or the circle of the hole.
     let (mut previous, middle): (Vec<usize>, Middle) = match hole {
         Some(hole) => (
-            (0..around).map(|k| blueprint.vertex(circle(k, hole))).collect(),
+            (0..around).map(|k| blueprint.vertex(lift(circle(k, hole)))).collect(),
             Middle::Hole(hole),
         ),
         None => {
@@ -391,11 +488,11 @@ pub(crate) fn add_disc(blueprint: &mut Blueprint, shape: &DiscShape, rim: Option
             order.extend((1..p).map(|a| (a, 0)));
             let mut lattice = vec![usize::MAX; (p + 1) * (q + 1)];
             for &(a, b) in &order {
-                lattice[a * (q + 1) + b] = blueprint.vertex(place(a, b));
+                lattice[a * (q + 1) + b] = blueprint.vertex(lift(place(a, b)));
             }
             for a in 1..p {
                 for b in 1..q {
-                    lattice[a * (q + 1) + b] = blueprint.vertex(place(a, b));
+                    lattice[a * (q + 1) + b] = blueprint.vertex(lift(place(a, b)));
                 }
             }
             for a in 0..p {
@@ -418,7 +515,7 @@ pub(crate) fn add_disc(blueprint: &mut Blueprint, shape: &DiscShape, rim: Option
                         Middle::Grid(points) => points[k] + (circle(k, radius) - points[k]) * t,
                         Middle::Hole(hole) => circle(k, hole + (radius - hole) * t),
                     };
-                    blueprint.vertex(at)
+                    blueprint.vertex(lift(at))
                 })
                 .collect(),
         };
@@ -532,7 +629,7 @@ pub(crate) fn add_capped_tube(blueprint: &mut Blueprint, rows: &[Row], around: u
             around,
             phase,
         };
-        add_disc(blueprint, &shape, Some(rim));
+        add_disc(blueprint, &shape, Some(rim), &|p| p);
         for k in 0..around {
             blueprint.crease(rim[k], rim[(k + 1) % around]);
         }

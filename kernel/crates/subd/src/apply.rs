@@ -49,10 +49,14 @@ use crate::ops::subdivide::{self, SubdivideParameters};
 use crate::ops::cone::{self, ConeParameters};
 use crate::ops::cylinder::{self, CylinderParameters};
 use crate::ops::disc::{self, DiscParameters};
+use crate::ops::extrude_curves::{self, ExtrudeCurvesParameters};
 use crate::ops::interpolate::{self, InterpolateParameters};
+use crate::ops::pipe::{self, PipeParameters};
 use crate::ops::pull::{self, PullParameters};
 use crate::ops::quadball::{self, QuadballParameters};
+use crate::ops::revolve::{self, RevolveParameters};
 use crate::ops::sphere::{self, SphereParameters};
+use crate::ops::sweep::{self, SweepParameters};
 use crate::ops::thicken::{self, ThickenParameters};
 use crate::ops::torus::{self, TorusParameters};
 use crate::source::GeometrySource;
@@ -168,6 +172,15 @@ pub enum CageOp {
     ClearSymmetry(ClearSymmetryParameters),
     /// The faces of an OBJ file are added as components.
     ImportMesh(ObjMesh),
+    // The tools that take Curves and Surfaces of other features.
+    /// A strip of quads along chains of curves moved by a vector, added as components.
+    ExtrudeCurves(ExtrudeCurvesParameters),
+    /// Chains of curves turned about an axis in equal steps, added as components.
+    Revolve(RevolveParameters),
+    /// Profiles carried along a path, optionally scaled and turned to keep a point on a second rail, added as components.
+    Sweep(SweepParameters),
+    /// A tube of quads around a path, its ends open, flat or round, added as a component.
+    Pipe(PipeParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -179,6 +192,9 @@ pub struct Applied {
     pub created: Elements,
     /// The elements the tool leaves selected, so that the next drag continues the tool.
     pub selection: Elements,
+    /// The largest distance between the surface of the new cage and the geometry the operation put it on, in millimetres:
+    /// measured by Match between the boundary curve of the surface and the target; empty for every other operation.
+    pub deviation: Option<f64>,
 }
 
 impl Cage {
@@ -318,9 +334,10 @@ impl Cage {
             cage,
             created,
             selection,
+            deviation,
         } = self.run_operation(op, context)?;
         let cage = self.restore_frozen(cage)?;
-        self.finish(op, cage, created, selection)
+        self.finish(op, cage, created, selection, deviation)
     }
 
     /// The cage after the check that an operation left it valid; a violation is a bug of the operation.
@@ -330,6 +347,7 @@ impl Cage {
         cage: Cage,
         created: Elements,
         selection: Elements,
+        deviation: Option<f64>,
     ) -> Result<Applied, CageError> {
         if let Err(violation) = cage.check() {
             Bug::raise(
@@ -343,6 +361,7 @@ impl Cage {
             cage,
             created,
             selection,
+            deviation,
         })
     }
 
@@ -400,6 +419,10 @@ impl Cage {
             CageOp::RadialSymmetry(parameters) => manage::run_radial(self, parameters, context)?,
             CageOp::ClearSymmetry(parameters) => manage::run_clear(self, parameters, context)?,
             CageOp::ImportMesh(mesh) => obj::run(self, mesh, context)?,
+            CageOp::ExtrudeCurves(parameters) => extrude_curves::run(self, parameters, context)?,
+            CageOp::Revolve(parameters) => revolve::run(self, parameters, context)?,
+            CageOp::Sweep(parameters) => sweep::run(self, parameters, context)?,
+            CageOp::Pipe(parameters) => pipe::run(self, parameters, context)?,
         })
     }
 

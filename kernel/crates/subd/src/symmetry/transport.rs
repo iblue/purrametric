@@ -23,7 +23,7 @@
 
 use std::collections::BTreeSet;
 
-use pm_geometry::{Frame, Line, Plane};
+use pm_geometry::{CurveChain, Frame, Line, Plane};
 use pm_numerics::{Mat3, Transform, Vec3, equal_exact};
 
 use crate::apply::CageOp;
@@ -45,6 +45,7 @@ use crate::ops::disc::DiscParameters;
 use crate::ops::dissolve::DissolveParameters;
 use crate::ops::duplicate::DuplicateParameters;
 use crate::ops::extrude::{EdgeDirection, ExtrudeDirection, ExtrudeEdgesParameters, ExtrudeFacesParameters};
+use crate::ops::extrude_curves::ExtrudeCurvesParameters;
 use crate::ops::face::{FaceParameters, FacePoint};
 use crate::ops::fill_hole::{FillHoleParameters, HoleFill};
 use crate::ops::flatten::FlattenParameters;
@@ -57,9 +58,11 @@ use crate::ops::interpolate::InterpolateParameters;
 use crate::ops::mirror::MirrorParameters;
 use crate::ops::motion::Motion;
 use crate::ops::offset_edges::{OffsetEdgesParameters, OffsetSide};
+use crate::ops::pipe::PipeParameters;
 use crate::ops::plane::PlaneParameters;
 use crate::ops::pull::{PullMode, PullParameters};
 use crate::ops::quadball::QuadballParameters;
+use crate::ops::revolve::RevolveParameters;
 use crate::ops::set_position::{Coordinate, SetPositionParameters};
 use crate::ops::sharpness::SharpnessParameters;
 use crate::ops::slice::SliceParameters;
@@ -70,6 +73,7 @@ use crate::ops::spin::SpinEdgeParameters;
 use crate::ops::stitch::StitchParameters;
 use crate::ops::straighten::StraightenParameters;
 use crate::ops::subdivide::SubdivideParameters;
+use crate::ops::sweep::{SweepParameters, SweepRail};
 use crate::ops::thicken::ThickenParameters;
 use crate::ops::torus::TorusParameters;
 use crate::ops::transform::TransformParameters;
@@ -343,6 +347,16 @@ impl<'a> Transport<'a> {
         Ok((carried, if flipped { 1.0 - ratio } else { ratio }))
     }
 
+    /// A chain of curves, carried.
+    pub(crate) fn chain(&self, chain: &CurveChain) -> CurveChain {
+        chain.transformed(&self.carry)
+    }
+
+    /// Chains of curves, carried.
+    pub(crate) fn chains(&self, chains: &[CurveChain]) -> Vec<CurveChain> {
+        chains.iter().map(|chain| self.chain(chain)).collect()
+    }
+
     /// A point, carried.
     pub(crate) fn point(&self, point: Vec3) -> Vec3 {
         self.carry.apply_point(point)
@@ -543,6 +557,10 @@ impl CageOp {
             | CageOp::Sphere(_)
             | CageOp::Quadball(_)
             | CageOp::Torus(_) => SymmetryClass::Carried,
+            // The tools that take Curves and Surfaces add a component of their own.
+            CageOp::ExtrudeCurves(_) | CageOp::Revolve(_) | CageOp::Sweep(_) | CageOp::Pipe(_) => {
+                SymmetryClass::Carried
+            }
         }
     }
 
@@ -614,7 +632,11 @@ impl CageOp {
             | CageOp::Cone(_)
             | CageOp::Sphere(_)
             | CageOp::Quadball(_)
-            | CageOp::Torus(_) => None,
+            | CageOp::Torus(_)
+            | CageOp::ExtrudeCurves(_)
+            | CageOp::Revolve(_)
+            | CageOp::Sweep(_)
+            | CageOp::Pipe(_) => None,
         })
     }
 
@@ -906,6 +928,31 @@ impl CageOp {
                 frame: t.frame(&p.frame),
                 ..*p
             }),
+            // The tools that take Curves and Surfaces name no element: what they add is geometry, carried.
+            CageOp::ExtrudeCurves(p) => CageOp::ExtrudeCurves(ExtrudeCurvesParameters {
+                curves: t.chains(&p.curves),
+                direction: t.vector(p.direction),
+                ..p.clone()
+            }),
+            CageOp::Revolve(p) => CageOp::Revolve(RevolveParameters {
+                curves: t.chains(&p.curves),
+                axis: t.line(&p.axis),
+                angle: t.sense(p.angle),
+                ..p.clone()
+            }),
+            CageOp::Sweep(p) => CageOp::Sweep(SweepParameters {
+                profiles: t.chains(&p.profiles),
+                path: t.chain(&p.path),
+                rail: p.rail.as_ref().map(|rail| SweepRail {
+                    chain: t.chain(&rail.chain),
+                    mark: t.point(rail.mark),
+                }),
+                faces: p.faces,
+            }),
+            CageOp::Pipe(p) => CageOp::Pipe(PipeParameters {
+                path: t.chain(&p.path),
+                ..p.clone()
+            }),
         })
     }
 }
@@ -1042,7 +1089,8 @@ impl CageError {
             | CageError::RailDegenerate
             | CageError::ZeroVolume
             | CageError::NotFourSided(_)
-            | CageError::TargetEmpty) => error,
+            | CageError::TargetEmpty
+            | CageError::ShapeOutsideModel) => error,
         }
     }
 }

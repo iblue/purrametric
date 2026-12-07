@@ -393,6 +393,9 @@ pub enum CageError {
     TargetEmpty,
     /// The surface beside the target gives no tangent plane at a point of the fitted chain.
     NoTangentPlane(CageVertexId),
+    /// A place the shape of a tool is to pass through lies outside the model space or is not finite: the shape is too
+    /// large or too far out.
+    ShapeOutsideModel,
 }
 
 impl CageError {
@@ -492,7 +495,8 @@ impl CageError {
             | CageError::NotFourSided(_)
             | CageError::NotARow(_)
             | CageError::TargetEmpty
-            | CageError::NoTangentPlane(_) => None,
+            | CageError::NoTangentPlane(_)
+            | CageError::ShapeOutsideModel => None,
         }
     }
 }

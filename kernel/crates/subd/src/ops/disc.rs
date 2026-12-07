@@ -93,7 +93,7 @@ pub(crate) fn run(
         around,
         phase,
     };
-    add_disc(&mut blueprint, &shape, None);
+    add_disc(&mut blueprint, &shape, None, &|p| p);
     blueprint.place(cage, &parameters.frame)
 }
 

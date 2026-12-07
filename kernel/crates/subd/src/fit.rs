@@ -507,6 +507,60 @@ fn locate(pieces: &[ChainPiece], lengths: &[f64], arc: f64, which: Parameter) ->
     Ok((chosen, t, piece.curve.eval(t)))
 }
 
+/// A chain of curves measured once, so that points at given shares of its arc length can be asked for: the point of a rail
+/// that corresponds to a point of a path.
+///
+/// Invariant: `lengths` are the lengths of the pieces of `chain`, each above 0. Established by [`ChainSampler::new`].
+///
+/// # Cost
+/// The chain and a length per piece.
+#[derive(Clone, Debug)]
+pub struct ChainSampler {
+    chain: CurveChain,
+    lengths: Vec<f64>,
+    which: Parameter,
+}
+
+impl ChainSampler {
+    /// The sampler of a chain.
+    ///
+    /// # Parameters
+    /// - `chain`: the chain, closed or open.
+    /// - `which`: the parameter the chain is, for the errors.
+    ///
+    /// # Errors
+    /// [`CageError::CurveNotMeasurable`] with `which` if a length does not converge; [`CageError::CurveTooShort`] if the
+    /// chain is no longer than the linear resolution.
+    pub fn new(chain: &CurveChain, which: Parameter) -> Result<ChainSampler, CageError> {
+        let lengths = piece_lengths(chain.pieces(), which)?;
+        if classify(lengths.iter().sum(), LINEAR_RESOLUTION) != Comparison::Greater {
+            return Err(CageError::CurveTooShort(which));
+        }
+        Ok(ChainSampler {
+            chain: chain.clone(),
+            lengths,
+            which,
+        })
+    }
+
+    /// The point of the chain at the share `share` of its arc length from its start, in its direction of travel.
+    ///
+    /// # Parameters
+    /// - `share`: from 0 (the start) to 1 (the end).
+    ///
+    /// # Errors
+    /// [`CageError::CurveNotMeasurable`] where the search for the parameter does not converge.
+    ///
+    /// # Cost
+    /// One search for the parameter: a closed form on a line and a circle, a few dozen lengths otherwise.
+    pub fn at(&self, share: f64) -> Result<Vec3, CageError> {
+        let total: f64 = self.lengths.iter().sum();
+        let share = clamp_exact(share, 0.0, 1.0, "a share of a chain, rounded a little beyond its ends");
+        let (_, _, point) = locate(self.chain.pieces(), &self.lengths, share * total, self.which)?;
+        Ok(point)
+    }
+}
+
 /// A chain of curves fitted: the samples at equal fractions of its arc length between its kinks, in `faces` faces, and
 /// the cage points whose cubic B-spline passes through them.
 ///

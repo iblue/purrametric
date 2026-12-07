@@ -53,6 +53,7 @@ mod blend_folds;
 mod blend_surface;
 mod blend_trace;
 mod carried;
+mod chain_carriage;
 mod chart;
 mod circle;
 mod circle2;
@@ -147,6 +148,7 @@ pub use blend_surface::{
 };
 pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 pub use carried::CarriedParameters;
+pub use chain_carriage::{CARRIAGE_CONE_HALF_ANGLE_MAX, CarriageError, ChainCarriage};
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
 pub use circle2::Circle2;

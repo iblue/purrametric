@@ -117,3 +117,51 @@ pub(crate) fn spline_point(points: &[Vec3], closed: bool, i: usize, s: f64) -> V
 pub(crate) fn radius_of(point: Vec3) -> f64 {
     sqrt(point.x * point.x + point.y * point.y)
 }
+
+/// How many points of every sharp edge of the complex the tests measure: the ends, and 127 between.
+const EDGE_SAMPLES: usize = 129;
+
+/// The result of an operation that must succeed, with the invariants of the cage and the conversion of its surface checked.
+pub(crate) fn built(cage: &crate::Cage, op: crate::CageOp) -> crate::Applied {
+    let applied = match cage.apply(&op, &crate::NoGeometry) {
+        Ok(applied) => applied,
+        Err(error) => panic!("the operation {op:?} failed: {error:?}"),
+    };
+    assert_eq!(applied.cage.check(), Ok(()), "{op:?}");
+    let layout = applied
+        .cage
+        .layout(crate::SubdFaces::Merged)
+        .expect("the cage has a layout");
+    layout
+        .surface(&applied.cage.positions())
+        .expect("the cage has a surface");
+    applied
+}
+
+/// The limit point of every vertex of a cage, by the dense index of the vertex.
+pub(crate) fn limits(cage: &crate::Cage) -> Vec<Vec3> {
+    crate::ops_surface_tests::limit_points(cage)
+}
+
+/// The points of the sharp edges of the surface of a cage (its boundaries and creases): [`EDGE_SAMPLES`] on each edge of
+/// the complex.
+pub(crate) fn sharp_edge_points(cage: &crate::Cage) -> Vec<Vec3> {
+    let layout = cage.layout(crate::SubdFaces::Merged).expect("the cage has a layout");
+    let complex = layout.surface(&cage.positions()).expect("the cage has a surface");
+    let mut points = Vec::new();
+    for edge in complex.edges().iter().filter(|e| e.sharp) {
+        for k in 0..EDGE_SAMPLES {
+            let t = edge.range.at_fraction(k as f64 / (EDGE_SAMPLES - 1) as f64);
+            points.push(pm_geometry::CurveEval::eval(&edge.curve, t));
+        }
+    }
+    points
+}
+
+/// The largest distance of a point of `points` from the nearest of the chains.
+pub(crate) fn farthest_from(points: &[Vec3], chains: &[CurveChain]) -> f64 {
+    points
+        .iter()
+        .map(|&p| chains.iter().map(|c| distance_to(c, p)).fold(f64::INFINITY, f64::min))
+        .fold(0.0, f64::max)
+}

@@ -90,6 +90,9 @@ pub(crate) struct Outcome {
     pub created: Elements,
     /// The elements the tool leaves selected, so that the next drag continues the tool.
     pub selection: Elements,
+    /// The largest distance between the surface of the new cage and the geometry the operation put it on, in millimetres:
+    /// filled by the operations that place the surface on geometry of another feature (Match), empty for every other.
+    pub deviation: Option<f64>,
 }
 
 /// Where the base rectangle of a primitive lies relative to the origin of its frame.
@@ -186,6 +189,7 @@ impl Outcome {
             cage: built.cage,
             created: built.created,
             selection: tidy(selection),
+            deviation: None,
         })
     }
 }
@@ -290,3 +294,10 @@ pub(crate) fn direction(value: Vec3, which: Parameter) -> Result<Vec3, CageError
 
 // Slice.
 pub(crate) mod slice;
+
+// The tools that take Curves and Surfaces of other features, and what they share.
+pub(crate) mod extrude_curves;
+pub(crate) mod lattice;
+pub(crate) mod pipe;
+pub(crate) mod revolve;
+pub(crate) mod sweep;

@@ -83,6 +83,7 @@ impl Cage {
             cage,
             created,
             selection,
+            deviation,
         } = self.run_operation(carried, context)?;
         let cage = self.restore_frozen(cage)?;
         let cage = self.keep_sites(cage, view)?;
@@ -93,7 +94,7 @@ impl Cage {
             &self.numbers.counters,
             Pairing::Fold,
         )?;
-        self.conclude(op, folded, created, selection, &|element| element)
+        self.conclude(op, folded, created, selection, deviation, &|element| element)
     }
 
     /// Runs the operation, carried into the frame of its first element, on the expanded cage and folds the result. An
@@ -129,6 +130,7 @@ impl Cage {
             created: surviving(&moved.cage, built.created),
             selection: moved.selection,
             cage: moved.cage,
+            deviation: built.deviation,
         })
     }
 
@@ -146,6 +148,7 @@ impl Cage {
             cage,
             created,
             selection,
+            deviation,
         } = expanded
             .run_operation(carried, context)
             .map_err(|error| error.with_sources(&source))?;
@@ -160,7 +163,7 @@ impl Cage {
             Pairing::Fold,
         )
         .map_err(|error| error.with_sources(&source))?;
-        self.conclude(op, folded, created, selection, &source)
+        self.conclude(op, folded, created, selection, deviation, &source)
     }
 
     /// The result of an operation on the domain of this cage with the moved vertices kept on what they lay on.
@@ -229,6 +232,7 @@ impl Cage {
         folded: Cage,
         created: Elements,
         selection: Elements,
+        deviation: Option<f64>,
         source: &dyn Fn(Element) -> Element,
     ) -> Result<Applied, CageError> {
         let folded = self.restore_frozen(folded)?;
@@ -236,6 +240,6 @@ impl Cage {
         folded.check_symmetries().map_err(|error| error.with_sources(source))?;
         let created = surviving(&folded, created);
         let selection = surviving(&folded, selection);
-        self.finish(op, folded, created, selection)
+        self.finish(op, folded, created, selection, deviation)
     }
 }
