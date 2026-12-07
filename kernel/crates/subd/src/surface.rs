@@ -152,7 +152,9 @@ impl Layout {
     /// The surface of one face for the points of the store.
     fn face_surface(&self, patch: usize, points: &[Vec3], caps: &mut Caps<'_>) -> Result<NurbsSurface, SubdError> {
         let result = match &self.patches[patch].geometry {
-            Geometry::Rectangle { size, periodic, net } => {
+            Geometry::Rectangle {
+                size, periodic, net, ..
+            } => {
                 let net: Vec<Vec3> = net.iter().map(|&p| points[p as usize]).collect();
                 rectangle_surface(&net, *size, *periodic)
             }

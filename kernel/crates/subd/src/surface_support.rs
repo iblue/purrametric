@@ -10,8 +10,10 @@ use std::f64::consts::TAU;
 use crate::builder::CageBuilder;
 use crate::cage::Cage;
 use crate::complex::{Complex, FaceKind};
+use crate::fan::FanShape;
 use crate::ids::{CageEdgeId, CageVertexId};
 use crate::joints::LISTING_REVERSED;
+use crate::limit::generic_fan;
 use crate::refine::Mesh;
 use crate::sharpness::Sharpness;
 
@@ -234,11 +236,15 @@ pub(crate) fn regular_limit_points(mesh: &Mesh<Vec3>) -> Vec<Vec3> {
             .collect();
         let faces = faces_at[v].len();
         if mesh.is_corner(v) || sharp.len() >= 3 {
-            if faces == 1 || mesh.is_corner(v) {
-                limits.push(points[v]);
-            }
+            limits.push(points[v]);
         } else if sharp.len() == 2 {
-            if faces == 2 {
+            // A crease through the vertex with two faces on each side (valence 4, the sharp edges opposite) or one face
+            // pair at the boundary (valence 3).
+            let adjacent = faces_at[v].iter().any(|&f| {
+                mesh.face_edges(f).contains(&(sharp[0] as u32)) && mesh.face_edges(f).contains(&(sharp[1] as u32))
+            });
+            let regular = (edges_at[v].len() == 4 && faces == 4 && !adjacent) || (edges_at[v].len() == 3 && faces == 2);
+            if regular {
                 limits.push((points[other(sharp[0], v)] + points[v] * 4.0 + points[other(sharp[1], v)]) * (1.0 / 6.0));
             }
         } else if sharp.is_empty() && faces == 4 && edges_at[v].len() == 4 {
@@ -416,3 +422,46 @@ pub(crate) fn kinds(complex: &Complex) -> (usize, usize, usize) {
 
 /// A hundredth of the linear resolution: how far an edge and the sides of its faces may be apart.
 pub(crate) const EDGE_TOLERANCE: f64 = LINEAR_RESOLUTION / 100.0;
+
+/// The cage of the fan of a shape laid flat in the plane z = 0: V at the origin, the ends of the spokes on the unit circle
+/// at equal angles over the whole turn of a closed fan, over a half turn of a crease or corner sector (a quarter turn
+/// for one cell), and the points of the cells beyond them.
+pub(crate) fn planar_fan(fan: FanShape) -> Cage {
+    let (cage, ids) = generic_fan(fan);
+    let cells = fan.cells();
+    let spokes = fan.spokes();
+    let total = if fan.is_closed() {
+        TAU
+    } else if cells == 1 {
+        std::f64::consts::FRAC_PI_2
+    } else {
+        std::f64::consts::PI
+    };
+    let angle = |k: usize| total * k as f64 / cells as f64;
+    let mut builder = CageBuilder::new(&cage);
+    builder.set_position(ids[0], Vec3::ZERO);
+    for k in 0..spokes {
+        builder.set_position(ids[1 + k], Vec3::new(cos(angle(k)), sin(angle(k)), 0.0));
+    }
+    for k in 0..cells {
+        let middle = (angle(k) + angle(k + 1)) / 2.0;
+        builder.set_position(
+            ids[1 + spokes + k],
+            Vec3::new(1.5 * cos(middle), 1.5 * sin(middle), 0.0),
+        );
+    }
+    builder.finish().cage
+}
+
+/// The cage of a single polygon with `sides` sides, laid flat on the unit circle.
+pub(crate) fn polygon(sides: usize) -> Cage {
+    let mut builder = CageBuilder::new(&Cage::new());
+    let corners: Vec<CageVertexId> = (0..sides)
+        .map(|k| {
+            let angle = TAU * k as f64 / sides as f64;
+            builder.add_vertex(Vec3::new(cos(angle), sin(angle), 0.0))
+        })
+        .collect();
+    builder.add_face(&corners);
+    builder.finish().cage
+}

@@ -79,33 +79,9 @@ impl LimitWeights {
 
     /// The weights of `fan`: the left eigenvector of the refinement matrix of the generic fan for the eigenvalue 1.
     fn build(fan: FanShape) -> LimitWeights {
-        let (cage, vertex_ids) = generic_fan(fan);
-        let mesh = Mesh::from_cage(&cage, |_, rank| Stencil::unit(rank));
-        let vertices = mesh.point_count();
-        let edges = mesh.edge_count();
+        let rows = refinement_rows(fan);
+        let size = rows.len();
         let spokes = fan.spokes();
-        let cells = fan.cells();
-        let size = 1 + spokes + cells;
-        assert_eq!(
-            vertices, size,
-            "the generic fan has V, the end of every spoke and a point per cell"
-        );
-        debug_assert_eq!(vertex_ids.len(), size);
-        let refined = mesh.refine();
-        let points = refined.mesh.points();
-
-        // The rows of the refinement matrix: V′, then the edge point of every spoke, then the face point of every cell.
-        let spoke_edge = |spoke: usize| {
-            (0..edges)
-                .find(|&e| {
-                    let ends = mesh.edge_ends(e);
-                    ends.contains(&0) && ends.contains(&(1 + spoke))
-                })
-                .expect("a spoke of the generic fan is an edge")
-        };
-        let mut rows: Vec<&Stencil> = vec![&points[0]];
-        rows.extend((0..spokes).map(|spoke| &points[vertices + spoke_edge(spoke)]));
-        rows.extend((0..cells).map(|cell| &points[vertices + edges + cell]));
 
         // λ M = λ and Σ λ = 1, as the least-squares solution of ((Mᵀ − I); 1ᵀ) λ = (0; 1). The system is consistent, so
         // the solution is exact up to rounding, and the eigenvalue 1 is simple, so the solution is unique.
@@ -205,12 +181,46 @@ impl LimitWeights {
     }
 }
 
+/// The rows of the refinement matrix of a fan: the stencils of V′, of the edge point of every spoke and of the face point
+/// of every cell, over the vertices V, the ends of the spokes and the points of the cells of the generic fan, in this
+/// order.
+///
+/// # Cost
+/// One step of the refinement of the generic fan on unit stencils.
+pub(crate) fn refinement_rows(fan: FanShape) -> Vec<Stencil> {
+    let (cage, vertex_ids) = generic_fan(fan);
+    let mesh = Mesh::from_cage(&cage, |_, rank| Stencil::unit(rank));
+    let vertices = mesh.point_count();
+    let edges = mesh.edge_count();
+    let (spokes, cells) = (fan.spokes(), fan.cells());
+    assert_eq!(
+        vertices,
+        1 + spokes + cells,
+        "the generic fan has V, the end of every spoke and a point per cell"
+    );
+    debug_assert_eq!(vertex_ids.len(), vertices);
+    let refined = mesh.refine();
+    let points = refined.mesh.points();
+    let spoke_edge = |spoke: usize| {
+        (0..edges)
+            .find(|&e| {
+                let ends = mesh.edge_ends(e);
+                ends.contains(&0) && ends.contains(&(1 + spoke))
+            })
+            .expect("a spoke of the generic fan is an edge")
+    };
+    let mut rows = vec![points[0].clone()];
+    rows.extend((0..spokes).map(|spoke| points[vertices + spoke_edge(spoke)].clone()));
+    rows.extend((0..cells).map(|cell| points[vertices + edges + cell].clone()));
+    rows
+}
+
 /// The cage of the generic fan of a shape and its vertices in the order V, the ends of the spokes, the points of the
 /// cells: k quads (V, aᵢ, dᵢ, aᵢ₊₁), the last one closing the cycle for a closed fan. A dart has its first spoke tagged
 /// as a crease, a corner has the corner tag; the sharp spokes of an open fan are its boundary edges.
 ///
 /// The positions are placeholders: only the stencils of the refinement of this cage are read.
-fn generic_fan(fan: FanShape) -> (Cage, Vec<CageVertexId>) {
+pub(crate) fn generic_fan(fan: FanShape) -> (Cage, Vec<CageVertexId>) {
     let mut builder = CageBuilder::new(&Cage::new());
     let spokes = fan.spokes();
     let cells = fan.cells();

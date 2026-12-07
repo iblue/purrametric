@@ -15,14 +15,18 @@
 //! point reads the vertices of its face. This is computed, per point, with every refinement, and the cells check that
 //! every point they use is exact.
 //!
-//! **The margin.** Level 1 is exact everywhere. At level 2 the inexact points are those on the boundary of the part: its
-//! vertices that lie on an artificial edge. At each further level the inexact set grows by the points that read an
-//! inexact point, one ring of faces of the previous level, half a face of level 1 at level 3, a quarter at level 4, and so
-//! on: in all the inexact points stay within one face of level 1 of the boundary of the part. The points a cell of level ℓ
-//! ≥ 2 uses lie within one face of level ℓ of the cell, at most half a face of level 1, so a part that reaches two
-//! faces of level 1 beyond the cells that need it ([`MARGIN`]) has exact points everywhere the cells look, with a face of
-//! level 1 to spare.
+//! **The margin.** The points a cell of level ℓ ≥ 2 reads lie within one face of level ℓ of the cell, at most 2^(1−ℓ) of a
+//! face of level 1 beyond it. Each of them is exact if the points of the previous level that its rule reads are, and
+//! those lie within one face of level ℓ − 1 of it (the vertices of the faces around a vertex, the vertices of the two faces
+//! of an edge); and so down to level 1, whose points are exact everywhere. A chain of such dependencies thus moves by at
+//! most one face of each level from 2 to ℓ, in all at most 1 − 2^(1−ℓ) of the width of a face of level 1 beyond the cell:
+//! less than one. It leaves the face of level 1 the cell lies in only into a face that touches it, and it cannot cross
+//! such a face to the next ring, which takes the whole width: that is at least 2 faces of level 2, and the chain has
+//! 2 − 2^(2−ℓ) of them at most. A part that holds the faces of level 1 that touch the cells that need the next level
+//! ([`MARGIN`] = 1 ring) therefore has exact points everywhere the cells look. With no margin the checks of the cells
+//! fail, which the tests show.
 
+use crate::cage::Cage;
 use crate::refine::{Mesh, PointOrigin, Refined};
 use crate::sites::Sites;
 use crate::stencil::Stencil;
@@ -33,9 +37,9 @@ pub(crate) const ABSENT: u32 = u32::MAX;
 /// The bits of a path that one level takes: the corner of the parent is one of four.
 pub(crate) const PATH_BITS: u32 = 2;
 
-/// The rings of faces of level 1 the part of a level reaches beyond the cells that need the next level: see the
-/// module description for why two are enough.
-pub(crate) const MARGIN: usize = 2;
+/// The rings of faces of level 1 the part of a level reaches beyond the cells that need the next level: see the module
+/// description for why one is enough.
+pub(crate) const MARGIN: usize = 1;
 
 /// Lists per element of one kind of the elements of another: for every vertex its faces, or its edges.
 ///
@@ -159,7 +163,6 @@ impl Level {
             .collect();
         let part = self.mesh.restricted(&faces);
         let refined = part.mesh.refine();
-        let part_points = part.mesh.point_count();
         let part_edges = part.mesh.edge_count();
         let around_faces = faces_at(&part.mesh);
         let around_edges = edges_at(&part.mesh);
@@ -173,16 +176,16 @@ impl Level {
         let all_exact = |face: usize| part.mesh.face_vertices(face).iter().all(|&v| exact_in[v as usize]);
 
         let mut exact = Vec::with_capacity(refined.mesh.point_count());
-        for v in 0..part_points {
+        for (v, &point_exact) in exact_in.iter().enumerate() {
             exact.push(
-                exact_in[v]
+                point_exact
                     && around_edges.of(v).iter().all(|&e| !lost[e as usize])
                     && around_faces.of(v).iter().all(|&f| all_exact(f as usize)),
             );
         }
-        for e in 0..part_edges {
+        for (e, &edge_lost) in lost.iter().enumerate() {
             let (first, second) = part.mesh.edge_faces(e);
-            exact.push(!lost[e] && all_exact(first) && second.is_none_or(all_exact));
+            exact.push(!edge_lost && all_exact(first) && second.is_none_or(all_exact));
         }
         for f in 0..part.mesh.face_count() {
             exact.push(all_exact(f));
@@ -299,4 +302,31 @@ pub(crate) fn grown(first: &Level, marked: &[bool], rings: usize) -> Vec<bool> {
         set = next;
     }
     set
+}
+
+/// The levels of a cage: the first refinement of the whole cage and, up to the highest level any cell needs, the parts
+/// around the cells that need the next level.
+///
+/// # Parameters
+/// - `cage`: the cage.
+/// - `levels`: the level of every cell of level 1 ([`crate::fans::cell_levels`]).
+///
+/// # Returns
+/// The level meshes, the first at index 0, and the sites of their points.
+///
+/// # Cost
+/// O(corners · valence) for the first level, and for every further level the part around the cells that need it.
+pub(crate) fn level_stack(cage: &Cage, levels: &[u8]) -> (Vec<Level>, Sites) {
+    let top = levels.iter().copied().max().expect("a cage with a face has a cell") as usize;
+    let refined = Mesh::from_cage(cage, |_, rank| Stencil::unit(rank)).refine();
+    let first = Level::first(refined, cage.topology().edge_count());
+    let mut sites = Sites::new(first.mesh.point_count());
+    let mut stack = vec![first];
+    for l in 1..top {
+        let marked: Vec<bool> = levels.iter().map(|&v| v as usize > l).collect();
+        let keep = grown(&stack[0], &marked, MARGIN);
+        let next = stack[l - 1].refined(&keep, &mut sites);
+        stack.push(next);
+    }
+    (stack, sites)
 }

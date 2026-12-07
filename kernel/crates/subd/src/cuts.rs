@@ -57,16 +57,29 @@ pub(crate) struct Rectangle {
 /// # Cost
 /// O(edges): every edge is pushed at most once and looks at the four edges at each of its ends.
 pub(crate) fn cuts(level: &Level, regular: &[bool], per_cage_face: bool) -> Vec<bool> {
+    cuts_visiting(level, regular, per_cage_face, 0..level.mesh.edge_count())
+}
+
+/// The cuts of a level, visiting the edges in the order given: the same set for every order, which the tests check.
+///
+/// # Parameters
+/// - `order`: every edge of the mesh once, in the order the closure starts from them.
+pub(crate) fn cuts_visiting(
+    level: &Level,
+    regular: &[bool],
+    per_cage_face: bool,
+    order: impl Iterator<Item = usize>,
+) -> Vec<bool> {
     let mesh = &level.mesh;
     let edges = mesh.edge_count();
     let mut cut = vec![false; edges];
     let mut pending = Vec::new();
-    for (e, flag) in cut.iter_mut().enumerate() {
+    for e in order {
         let (first, second) = mesh.edge_faces(e);
         let both_regular = regular[first] && second.is_some_and(|f| regular[f]);
         let sharp = matches!(mesh.edge_sharpness(e), Sharpness::Crease);
-        *flag = !both_regular || sharp || (per_cage_face && level.on_cage_edge[e]);
-        if *flag {
+        cut[e] = !both_regular || sharp || (per_cage_face && level.on_cage_edge[e]);
+        if cut[e] {
             pending.push(e as u32);
         }
     }

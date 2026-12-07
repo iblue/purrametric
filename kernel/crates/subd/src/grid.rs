@@ -291,19 +291,24 @@ pub(crate) fn fan_cells<P>(mesh: &Mesh<P>, first: Quad, count: usize) -> Vec<Qua
     cells
 }
 
-/// The points around the centre of a fan, as the indices of the points of a mesh, in the order
-/// [`FanPoints`](crate::FanPoints) has them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The points around the centre of a fan, in the order [`FanPoints`](crate::FanPoints) has them: the centre, a point of
+/// the mesh, and the others as points of the mesh or, beyond a sharp outer side of a cell, as phantom points.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FanIds {
     /// The centre V.
     pub(crate) vertex: u32,
     /// The end of every spoke and the point beyond it.
-    pub(crate) spokes: Vec<[u32; 2]>,
+    pub(crate) spokes: Vec<[Combo; 2]>,
     /// The four points (1, 1), (2, 1), (1, 2) and (2, 2) of every cell.
-    pub(crate) cells: Vec<[u32; 4]>,
+    pub(crate) cells: Vec<[Combo; 4]>,
 }
 
 /// The points of a fan whose cells are given, around the origin of the first cell.
+///
+/// The two outer sides of a cell, those that do not touch the centre, lead to the neighbours across them, which give the
+/// points beyond. Where an outer side is sharp, which it is for the cells around the face point of a face that lies at a
+/// crease or the boundary of the cage, the points beyond are the phantom points 2 P₁ − P₀, as for the net of a regular
+/// cell.
 ///
 /// # Parameters
 /// - `mesh`: the mesh.
@@ -312,8 +317,8 @@ pub(crate) struct FanIds {
 ///   lies around a closed ring with a corner the last spoke is the first once more.
 ///
 /// # Preconditions
-/// The sides of the cells that do not touch the centre are not sharp, and their neighbours exist: the corners other than
-/// the centre are regular. A bug otherwise.
+/// The neighbours across the outer sides that are not sharp exist: the corners other than the centre are regular. A bug
+/// otherwise.
 ///
 /// # Cost
 /// O(k), 4 neighbours crossed per cell.
@@ -321,23 +326,45 @@ pub(crate) fn fan_ids<P>(mesh: &Mesh<P>, cells: &[Quad], spokes: usize) -> FanId
     let need = |quad: Option<Quad>| quad.expect("the corners of a cap cell other than its centre are regular");
     let mut ids = FanIds {
         vertex: cells[0].corners(mesh)[0],
-        spokes: vec![[0; 2]; spokes],
+        spokes: vec![[Combo::point(0); 2]; spokes],
         cells: Vec::with_capacity(cells.len()),
     };
     for (i, &cell) in cells.iter().enumerate() {
         let c = cell.corners(mesh);
-        let right = need(cell.across(mesh, Side::Right));
-        let top = need(cell.across(mesh, Side::Top));
-        let diagonal = need(right.across(mesh, Side::Top));
-        ids.spokes[i] = [c[1], right.corners(mesh)[1]];
-        ids.cells.push([
-            c[2],
-            right.corners(mesh)[2],
-            top.corners(mesh)[2],
-            diagonal.corners(mesh)[2],
-        ]);
+        let [centre, first, diagonal, next] = c.map(Combo::point);
+        let (right_sharp, top_sharp) = (
+            is_sharp(mesh, cell.edge(mesh, Side::Right)),
+            is_sharp(mesh, cell.edge(mesh, Side::Top)),
+        );
+        let right = (!right_sharp).then(|| need(cell.across(mesh, Side::Right)));
+        let top = (!top_sharp).then(|| need(cell.across(mesh, Side::Top)));
+        // The points at (2, 0), (2, 1), (1, 2) and (0, 2) of the chart of the cell.
+        let (second, p21) = match right {
+            Some(quad) => {
+                let beyond = quad.corners(mesh);
+                (Combo::point(beyond[1]), Combo::point(beyond[2]))
+            }
+            None => (Combo::reflection(&first, &centre), Combo::reflection(&diagonal, &next)),
+        };
+        let (p12, next_second) = match top {
+            Some(quad) => {
+                let beyond = quad.corners(mesh);
+                (Combo::point(beyond[2]), Combo::point(beyond[3]))
+            }
+            None => (Combo::reflection(&diagonal, &first), Combo::reflection(&next, &centre)),
+        };
+        let p22 = if right_sharp {
+            Combo::reflection(&p12, &next_second)
+        } else if top_sharp {
+            Combo::reflection(&p21, &second)
+        } else {
+            let across = need(need(right).across(mesh, Side::Top));
+            Combo::point(across.corners(mesh)[2])
+        };
+        ids.spokes[i] = [first, second];
+        ids.cells.push([diagonal, p21, p12, p22]);
         if i + 1 == cells.len() && spokes > cells.len() {
-            ids.spokes[i + 1] = [c[3], top.corners(mesh)[3]];
+            ids.spokes[i + 1] = [next, next_second];
         }
     }
     ids

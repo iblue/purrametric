@@ -15,7 +15,7 @@
 //!    ([`crate::cuts`]); the control net of a rectangle is read off the neighbours of its cells ([`crate::grid`]).
 //! 4. The vertices, the edges and the sides of the faces ([`crate::joints`]).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::ops::Range as IndexRange;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -31,10 +31,8 @@ use crate::grid::{Combo, Quad, Side, fan_cells, fan_ids, regular_net};
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId, FaceIndex, HalfEdgeIndex, VertexIndex};
 use crate::joints::{Boundary, Chain, joints};
 use crate::limit::LimitWeights;
-use crate::local::{ABSENT, Level, Lists, MARGIN, grown};
-use crate::refine::Mesh;
+use crate::local::{ABSENT, Level, Lists, level_stack};
 use crate::sharpness::Sharpness;
-use crate::sites::Sites;
 use crate::stencil::{RefinePoint, Stencil};
 use crate::store::PointStore;
 use crate::subd_error::SubdError;
@@ -145,7 +143,6 @@ impl CageData {
 #[derive(Clone, Debug)]
 pub(crate) struct FanData {
     pub(crate) shape: FanShape,
-    pub(crate) vertex: CapVertex,
     pub(crate) centre: u32,
     pub(crate) limit: u32,
     pub(crate) spokes: Vec<[u32; 2]>,
@@ -162,6 +159,8 @@ pub(crate) enum Geometry {
         size: [usize; 2],
         periodic: [bool; 2],
         net: Vec<u32>,
+        /// The dense index of the face of the cage every cell lies in, cell (i, j) at i · n + j.
+        faces: Vec<u32>,
     },
     /// Cell `cell` of the cap of fan `fan`.
     Cell { fan: u32, cell: u32 },
@@ -219,7 +218,7 @@ pub struct Layout {
     pub(crate) vertices: Vec<crate::joints::VertexSpec>,
     pub(crate) components: Vec<IndexRange<usize>>,
     pub(crate) inverse: Inverse,
-    pub(crate) locator: HashMap<(u32, u32), CellEntry>,
+    pub(crate) locator: BTreeMap<(u32, u32), CellEntry>,
 }
 
 /// A face with its boundary while the layout is built.
@@ -264,22 +263,11 @@ impl Layout {
         if cage.is_empty() {
             return Err(SubdError::Empty);
         }
-        let topology = cage.topology();
         let fans = Fans::new(cage)?;
         let data = CageData::new(cage, &fans);
         let levels = cell_levels(cage, &fans);
         let top = levels.iter().copied().max().expect("a cage with a face has a cell") as usize;
-
-        let refined = Mesh::from_cage(cage, |_, rank| Stencil::unit(rank)).refine();
-        let first = Level::first(refined, topology.edge_count());
-        let mut sites = Sites::new(first.mesh.point_count());
-        let mut stack = vec![first];
-        for l in 1..top {
-            let marked: Vec<bool> = levels.iter().map(|&v| v as usize > l).collect();
-            let keep = grown(&stack[0], &marked, MARGIN);
-            let next = stack[l - 1].refined(&keep, &mut sites);
-            stack.push(next);
-        }
+        let (stack, sites) = level_stack(cage, &levels);
 
         let mut build = Build {
             data: &data,
@@ -306,10 +294,10 @@ impl Layout {
         } = build;
 
         // The faces in order: by component, then key, rectangles before caps, then the cells of a cap in order.
-        pending.sort_by(|a, b| a.order.cmp(&b.order));
+        pending.sort_by_key(|item| item.order);
         let mut patches = Vec::with_capacity(pending.len());
         let mut boundaries = Vec::with_capacity(pending.len());
-        let mut locator = HashMap::new();
+        let mut locator = BTreeMap::new();
         for (index, item) in pending.into_iter().enumerate() {
             if let Geometry::Cell { fan, cell } = item.patch.geometry {
                 fan_data[fan as usize].patches[cell as usize] = index as u32;
@@ -493,16 +481,23 @@ impl<'a> Build<'a> {
         let spokes: Vec<[u32; 2]> = ids
             .spokes
             .iter()
-            .map(|s| [self.point(level_number, s[0]), self.point(level_number, s[1])])
+            .map(|s| [self.combo(level_number, &s[0]), self.combo(level_number, &s[1])])
             .collect();
         let cells: Vec<[u32; 4]> = ids
             .cells
             .iter()
-            .map(|c| std::array::from_fn(|k| self.point(level_number, c[k])))
+            .map(|c| std::array::from_fn(|k| self.combo(level_number, &c[k])))
             .collect();
         let points = level.mesh.points();
-        let first_spokes: Vec<Stencil> = ids.spokes.iter().map(|s| points[s[0] as usize].clone()).collect();
-        let diagonals: Vec<Stencil> = ids.cells.iter().map(|c| points[c[0] as usize].clone()).collect();
+        let of_point = |combo: &Combo| {
+            points[combo
+                .as_point()
+                .expect("the end of a spoke and the point across a cell are points of the mesh")
+                as usize]
+                .clone()
+        };
+        let first_spokes: Vec<Stencil> = ids.spokes.iter().map(|s| of_point(&s[0])).collect();
+        let diagonals: Vec<Stencil> = ids.cells.iter().map(|c| of_point(&c[0])).collect();
         let limit = LimitWeights::of(spec.shape).combine(&points[ids.vertex as usize], &first_spokes, &diagonals);
         let limit = self.store.push(&limit);
 
@@ -557,7 +552,6 @@ impl<'a> Build<'a> {
         }
         self.fan_data.push(FanData {
             shape,
-            vertex: spec.vertex,
             centre: vertex,
             limit,
             spokes,
@@ -682,6 +676,10 @@ impl<'a> Build<'a> {
         let mut cage_faces: Vec<u32> = roots.iter().map(|&r| data.cell_face[r as usize]).collect();
         cage_faces.sort_unstable();
         cage_faces.dedup();
+        let mut faces = vec![0u32; m * n];
+        for cell in &rectangle.cells {
+            faces[cell.i * n + cell.j] = data.cell_face[level.root[cell.quad.face as usize] as usize];
+        }
         let cells = rectangle
             .cells
             .iter()
@@ -709,6 +707,7 @@ impl<'a> Build<'a> {
                     size: rectangle.size,
                     periodic: rectangle.periodic,
                     net,
+                    faces,
                 },
                 key,
                 kind: FaceKind::Rectangle,

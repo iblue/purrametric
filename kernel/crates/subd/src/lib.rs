@@ -62,6 +62,7 @@ mod cap;
 mod check;
 mod complex;
 mod cuts;
+mod display;
 mod error;
 mod fan;
 mod fans;
@@ -97,11 +98,19 @@ mod cage_tests;
 #[cfg(test)]
 mod cap_tests;
 #[cfg(test)]
+mod exact_tests;
+#[cfg(test)]
 mod fan_test_support;
+#[cfg(test)]
+mod fans_tests;
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod limit_tests;
+#[cfg(test)]
+mod limit_weights_tests;
 #[cfg(test)]
 mod ops_shape_tests;
 #[cfg(test)]
@@ -130,6 +139,7 @@ pub use builder::{Built, CageBuilder};
 pub use cage::{Cage, CageEdge, CageFace, CageVertex, Element, ElementKind, Elements};
 pub use cap::{Cap, CapTable, FrameEntry};
 pub use complex::{CapVertex, CellKey, Complex, ComplexEdge, ComplexFace, Component, FaceKind, SideEdge, SubdFaces};
+pub use display::{FaceMesh, SUBD_DENSITY_MAX, SUBD_TRIANGLES_MAX, SurfaceMesh};
 pub use error::{CageError, Invariant, Parameter};
 pub use fan::{CORNER_CAP_CELLS, FanShape};
 pub use frame::{
