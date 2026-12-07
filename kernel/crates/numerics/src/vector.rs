@@ -560,6 +560,34 @@ impl Vec3 {
         classify(self.dist(other), tol) == Comparison::Within
     }
 
+    /// The centroid of points, each of the same weight: their sum in the order given, divided by their number.
+    ///
+    /// # Parameters
+    /// - `points`: the points, in model units.
+    ///
+    /// # Preconditions
+    /// At least one point; the points are finite.
+    ///
+    /// # Cost
+    /// O(n), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// let centre = Vec3::centroid([Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0), Vec3::new(2.0, 3.0, 0.0)]);
+    /// assert_eq!(centre, Vec3::new(2.0, 1.0, 0.0));
+    /// ```
+    pub fn centroid(points: impl IntoIterator<Item = Vec3>) -> Vec3 {
+        let (mut sum, mut count) = (Vec3::ZERO, 0_usize);
+        for point in points {
+            sum = sum + point;
+            count += 1;
+        }
+        assert!(count > 0, "the centroid of no point is undefined");
+        sum * (1.0 / count as f64)
+    }
+
     /// The parameter s ∈ [0, 1] of the point a + s·(b − a) of the segment from `a` to `b` nearest to `self`: the foot
     /// on its line, clamped to the segment where it lies beyond an end; 0 if the segment has no length.
     ///
@@ -882,6 +910,20 @@ impl From<Vec3> for [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_centroid_of_one_point_is_that_point_and_of_several_their_mean() {
+        let p = Vec3::new(0.1, -2.5, 7.0);
+        assert_eq!(Vec3::centroid([p]), p);
+        let square = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+        assert_eq!(Vec3::centroid(square), Vec3::new(0.5, 0.5, 0.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "the centroid of no point")]
+    fn the_centroid_of_no_point_is_a_precondition_violation() {
+        let _ = Vec3::centroid(std::iter::empty());
+    }
 
     #[test]
     fn the_nearest_points_of_skew_lines_are_joined_across_both_and_crossing_lines_meet() {

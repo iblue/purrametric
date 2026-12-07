@@ -2,7 +2,11 @@
 //! least and most, e.g. the normal of the plane that fits points along curves best in least squares (the points
 //! weighted by the length each stands for).
 
-use crate::{Mat3, Vec3};
+use crate::{Comparison, LINEAR_RESOLUTION, Mat3, Vec3, compare_with_tolerance, sqrt};
+
+/// The factor between the resolution of a spread and that of the distance it is the mean square of: a spread is σ², so
+/// a distance known to the linear resolution δ makes it known to 2 σ δ (the derivative of σ²).
+const SPREAD_RESOLUTION_FACTOR: f64 = 2.0;
 
 /// The scatter of weighted points: their weighted centre and the eigen decomposition of their weighted second moment
 /// about it, divided by the sum of the weights.
@@ -77,11 +81,137 @@ impl Scatter {
         let (spreads, axes) = Mat3::from_rows(row(0), row(1), row(2)).symmetric_eigen();
         Scatter { centre, spreads, axes }
     }
+
+    /// The normal of the plane that fits the points best in least squares, if the points decide it: the direction of
+    /// the least spread, when its spread is smaller than that of the next direction by more than the resolution of a
+    /// spread ([`Scatter::spread_differs`]). Empty for points that coincide, lie on a line (every plane through the
+    /// line fits as well) or spread equally in all directions.
+    ///
+    /// # Returns
+    /// The unit normal, in the sense of [`Scatter::axes`]`[0]`; the plane passes through [`Scatter::centre`].
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Scatter, Vec3};
+    ///
+    /// let square = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)].map(|(x, y)| (Vec3::new(x, y, 5.0), 1.0));
+    /// let normal = Scatter::of(square).plane_normal().expect("four points of a plane");
+    /// assert!(normal.cross(Vec3::Z).length() < 1e-12);
+    ///
+    /// // Points on a line fit every plane through it.
+    /// let line = [0.0, 1.0, 2.0].map(|x| (Vec3::new(x, 0.0, 0.0), 1.0));
+    /// assert_eq!(Scatter::of(line).plane_normal(), None);
+    /// ```
+    pub fn plane_normal(&self) -> Option<Vec3> {
+        Scatter::spread_differs(self.spreads[0], self.spreads[1]).then_some(self.axes[0])
+    }
+
+    /// The direction of the line that fits the points best in least squares, if the points decide it: the direction of
+    /// the greatest spread, when its spread exceeds that of the next direction by more than the resolution of a
+    /// spread ([`Scatter::spread_differs`]). Empty for points that coincide or spread equally in two directions (a
+    /// circle, a square: no direction is the line).
+    ///
+    /// # Returns
+    /// The unit direction, in the sense of [`Scatter::axes`]`[2]`; the line passes through [`Scatter::centre`].
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Scatter, Vec3};
+    ///
+    /// let rod = [0.0, 1.0, 2.0, 3.0].map(|x| (Vec3::new(x, 1.0, 1.0), 1.0));
+    /// let direction = Scatter::of(rod).line_direction().expect("points of a line");
+    /// assert!(direction.cross(Vec3::X).length() < 1e-12);
+    ///
+    /// // The corners of a square spread equally along both diagonals and both sides.
+    /// let square = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)].map(|(x, y)| (Vec3::new(x, y, 0.0), 1.0));
+    /// assert_eq!(Scatter::of(square).line_direction(), None);
+    /// ```
+    pub fn line_direction(&self) -> Option<Vec3> {
+        Scatter::spread_differs(self.spreads[1], self.spreads[2]).then_some(self.axes[2])
+    }
+
+    /// True if the spread `high` exceeds the spread `low` by more than the resolution of a spread. A spread is the mean
+    /// square σ² of a distance, so a distance known to [`LINEAR_RESOLUTION`] δ makes it known to 2 σ δ, at the σ of
+    /// `high`.
+    ///
+    /// # Parameters
+    /// - `low`: the smaller spread, in mm².
+    /// - `high`: the larger spread, in mm²; at least 0.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Scatter;
+    ///
+    /// // 1 mm² against 0: far above the resolution. Two spreads that differ by a millionth of a square millimetre at
+    /// // a σ of 1 mm are equal for the fit.
+    /// assert!(Scatter::spread_differs(0.0, 1.0));
+    /// assert!(!Scatter::spread_differs(1.0, 1.0 + 1e-9));
+    /// ```
+    pub fn spread_differs(low: f64, high: f64) -> bool {
+        let tolerance = SPREAD_RESOLUTION_FACTOR * sqrt(high.abs()) * LINEAR_RESOLUTION;
+        compare_with_tolerance(high, low, tolerance) == Comparison::Greater
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plane_is_decided_by_points_that_spread_in_two_directions_only() {
+        let tilted = |x: f64, y: f64| (Vec3::new(x, y, 0.5 * x + 1.0), 1.0);
+        let points = [(0.0, 0.0), (3.0, 0.0), (3.0, 2.0), (0.0, 2.0), (1.0, 1.0)].map(|(x, y)| tilted(x, y));
+        let normal = Scatter::of(points).plane_normal().expect("points of one plane");
+        assert!(
+            normal
+                .cross(Vec3::new(-0.5, 0.0, 1.0).normalized().expect("a direction"))
+                .length()
+                < 1e-12
+        );
+        // One point, a line, a ball: no plane.
+        assert_eq!(Scatter::of([(Vec3::new(1.0, 1.0, 1.0), 1.0)]).plane_normal(), None);
+        let line = (0..5).map(|k| (Vec3::new(f64::from(k), 2.0, 0.0), 1.0));
+        assert_eq!(Scatter::of(line).plane_normal(), None);
+        let cube = [
+            (0, 0, 0),
+            (1, 0, 0),
+            (0, 1, 0),
+            (0, 0, 1),
+            (1, 1, 0),
+            (1, 0, 1),
+            (0, 1, 1),
+            (1, 1, 1),
+        ]
+        .map(|(x, y, z)| Vec3::new(f64::from(x), f64::from(y), f64::from(z)));
+        assert_eq!(Scatter::of(cube.map(|p| (p, 1.0))).plane_normal(), None);
+    }
+
+    #[test]
+    fn a_line_is_decided_by_the_one_direction_of_greatest_spread() {
+        let along = Vec3::new(1.0, 2.0, 2.0) * (1.0 / 3.0);
+        let rod = (0..5).map(|k| (Vec3::new(1.0, 1.0, 1.0) + along * f64::from(k), 1.0));
+        let direction = Scatter::of(rod).line_direction().expect("points of a line");
+        assert!(direction.cross(along).length() < 1e-12);
+        // A slightly thick rod still has its direction.
+        let thick = [(0.0, 0.0), (4.0, 0.1), (8.0, -0.1), (12.0, 0.0)].map(|(x, y)| (Vec3::new(x, y, 0.0), 1.0));
+        assert!(Scatter::of(thick).line_direction().is_some());
+        // Coinciding points, and points spread equally in a plane: no line.
+        assert_eq!(
+            Scatter::of([(Vec3::new(1.0, 1.0, 1.0), 1.0), (Vec3::new(1.0, 1.0, 1.0), 1.0)]).line_direction(),
+            None
+        );
+        let ring = [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y].map(|p| (p, 1.0));
+        assert_eq!(Scatter::of(ring).line_direction(), None);
+    }
 
     #[test]
     fn points_on_a_tilted_line_spread_along_it_alone() {
