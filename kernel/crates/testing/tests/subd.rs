@@ -266,10 +266,12 @@ fn a_solid_of_every_family_comes_back_from_step() {
 }
 
 #[test]
-fn the_step_writer_refuses_a_face_that_meets_itself_along_the_cut_of_a_torus_with_a_shift() {
+fn the_step_writer_cuts_a_face_that_meets_itself_along_the_cut_of_a_torus_with_a_shift_in_two() {
     // The one face of such a torus is a tube whose two ring sides are one edge: the surface written for it is not closed
     // across that edge, which the standard has only for a seam where the written surface closes on itself. The writer
-    // refuses the face rather than write it wrong.
+    // writes the two faces its parameter rectangle falls into on either side of the line along its middle, each on its
+    // half of the surface, with the edge of the line; the kernel reads them back as two faces, an edge and a vertex
+    // more, over the same solid.
     let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(processors());
     let filters = [
         "subd/twisted-torus".to_string(),
@@ -277,11 +279,14 @@ fn the_step_writer_refuses_a_face_that_meets_itself_along_the_cut_of_a_torus_wit
     ];
     let results = step_round_trips(&runner, &filters, None).expect("the tests exist");
     assert_eq!(results.len(), filters.len());
+    let report = step_round_trip_report(&results);
+    assert!(step_round_trips_agree(&results), "{report}");
     for (name, result) in results {
         match result {
-            TestRoundTrip::Failed(why, surfaces) => {
-                assert!(why.contains("Seam"), "{name}: {why}");
-                assert_eq!(surfaces.get("Nurbs"), Some(&1), "{name}");
+            TestRoundTrip::Compared(bodies, _) => {
+                assert_eq!(bodies.len(), 1, "{name}");
+                assert_eq!(bodies[0].cut_faces, 1, "{name}");
+                assert_eq!(bodies[0].surfaces.get("Nurbs"), Some(&1), "{name}");
             }
             other => panic!("{name}: {other:?}"),
         }

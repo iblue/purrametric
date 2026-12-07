@@ -62,6 +62,7 @@ use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, fade};
 use crate::nurbs_axis::{Axis, End, Kind, Piece, Place};
+use crate::nurbs_piece::clamped_polygons;
 use crate::pcurve::PCurve;
 use crate::piece_memo::PieceMemo;
 use crate::singularity::{Singularity, SingularityKind, across, canonical, lines_in, poles_in, seams_in};
@@ -345,6 +346,86 @@ impl NurbsSurface {
     /// True if the surface has weights.
     pub fn is_rational(&self) -> bool {
         !self.weights.is_empty()
+    }
+
+    /// The surface over [lo, hi] of the direction `axis` and the whole range of the other as a surface of its own,
+    /// clamped at lo and hi: the same points at the same parameters ([`crate::Nurbs::piece`] of every line of control
+    /// points along `axis`), e.g. the half of a band on one side of a line that is a piece of a face of its own. The
+    /// other direction is kept as it is, periodic where it is.
+    ///
+    /// # Parameters
+    /// - `axis`: the direction restricted.
+    /// - `lo`: the start of the range.
+    /// - `hi`: the end of the range.
+    ///
+    /// # Returns
+    /// The restriction, open in `axis`.
+    ///
+    /// # Preconditions
+    /// lo < hi, both finite, further apart than the parameter resolution; for an open direction the range lies in the
+    /// range of its knots within the parameter resolution, for a periodic one it spans at most one period.
+    ///
+    /// # Errors
+    /// [`NurbsError::Singular`] where the restriction cannot be proven regular (as [`NurbsSurface::new`] checks it).
+    ///
+    /// # Cost
+    /// The restriction of every line of control points along `axis` ([`crate::Nurbs::piece`]) and the check of the
+    /// regularity of the new surface.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NurbsSurface, ParameterAxis, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The bilinear patch (u, v, u · v) over [0, 2]²: the half of it over u in [0.5, 1.5] is the same surface there.
+    /// let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 2.0, 2.0], false).expect("knots"));
+    /// let corner = |u: f64, v: f64| Vec3::new(u, v, u * v);
+    /// let points = vec![corner(0.0, 0.0), corner(0.0, 2.0), corner(2.0, 0.0), corner(2.0, 2.0)];
+    /// let patch = NurbsSurface::new(Arc::clone(&knots), knots, points, Vec::new()).expect("a patch");
+    /// let half = patch.restricted(ParameterAxis::U, 0.5, 1.5).expect("regular");
+    /// assert!(half.eval(0.7, 1.3).dist(patch.eval(0.7, 1.3)) < 1e-12);
+    /// let (u0, u1) = half.u_knots().range();
+    /// assert!((u0 - 0.5).abs() < 1e-12 && (u1 - 1.5).abs() < 1e-12);
+    /// let (v0, v1) = half.v_knots().range();
+    /// assert!(v0.abs() < 1e-12 && (v1 - 2.0).abs() < 1e-12);
+    /// ```
+    pub fn restricted(&self, axis: ParameterAxis, lo: f64, hi: f64) -> Result<NurbsSurface, NurbsError> {
+        let (along, across) = match axis {
+            ParameterAxis::U => (&self.u_knots, &self.v_knots),
+            ParameterAxis::V => (&self.v_knots, &self.u_knots),
+        };
+        let lines = across.count();
+        let clamped = clamped_polygons(along, (lo, hi), lines, |line, i| {
+            let (pi, pj) = match axis {
+                ParameterAxis::U => (i, line as isize),
+                ParameterAxis::V => (line as isize, i),
+            };
+            (self.homogeneous(pi, pj), self.weight(pi, pj))
+        });
+        let restricted = Arc::new(KnotVector::new(along.degree(), clamped.knots, false)?);
+        let along_count = clamped.lines[0].len();
+        // The control points row by row, u the outer index.
+        let at = |i: usize, j: usize| match axis {
+            ParameterAxis::U => clamped.lines[j][i],
+            ParameterAxis::V => clamped.lines[i][j],
+        };
+        let (nu, nv) = match axis {
+            ParameterAxis::U => (along_count, lines),
+            ParameterAxis::V => (lines, along_count),
+        };
+        let cells = (0..nu).flat_map(|i| (0..nv).map(move |j| (i, j)));
+        let points = cells.clone().map(|(i, j)| at(i, j).0 * (1.0 / at(i, j).1)).collect();
+        let weights = if self.is_rational() {
+            cells.map(|(i, j)| at(i, j).1).collect()
+        } else {
+            Vec::new()
+        };
+        match axis {
+            ParameterAxis::U => NurbsSurface::new(restricted, Arc::clone(&self.v_knots), points, weights),
+            ParameterAxis::V => NurbsSurface::new(Arc::clone(&self.u_knots), restricted, points, weights),
+        }
     }
 
     /// The range of the knots in u and in v: the part of the surface its control points define, without the

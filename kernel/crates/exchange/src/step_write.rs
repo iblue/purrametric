@@ -16,9 +16,25 @@
 //!   is written with the parameter of the kernel's). A closed edge has its one vertex at both ends, as the standard
 //!   writes it, also on a B-spline that closes without a period (the import takes such an edge over the whole range
 //!   of the curve); a ring (an edge without vertices) gets a vertex at its start, so that it reads back as a closed
-//!   edge with one vertex more than the body has. An edge a face runs through twice (a seam) is written twice in its
-//!   `EDGE_LOOP`, as the standard has a seam, where it closes the written surface; a seam where the surface meets
-//!   itself otherwise (the side of a closed profile swept with a twist) is refused ([`StepWriteError::Seam`]).
+//!   edge with one vertex more than the body has. An edge a face runs through twice (a seam) is written twice, as the
+//!   standard has a seam, where it closes the written surface: at the same parameter, up to whole periods, or the
+//!   whole width of the range of its knots apart ([`closes_across`]).
+//! - **A face that meets itself:** a face that runs through one of its edges twice where its written surface does not
+//!   close is no manifold face of the standard: a reader takes every edge used twice for a closure of the surface, and
+//!   an edge in two bounds of one face that does not close is a face meeting itself, with a lane at a parameter at which
+//!   the other lane is not. The face of a torus of a cage whose rings close with a shift, cut along a line of cell edges
+//!   into a band periodic along the line with both rims one ring edge, and the sides of a closed profile swept around a
+//!   ring with a twist that turns each side onto its neighbour, are such faces. They are written as the two pieces their
+//!   parameter rectangle falls into when cut along a line of the direction in which the surface closes, through the
+//!   middle of the stretch across it that no loop reaches into ([`SeamCut`]): each piece has the loops of its side, which
+//!   hold one lane of the edge each, and the new edge, the line itself, a closed curve of the written surface, which the
+//!   pieces run through in opposite directions. Each piece has its own half of the written surface, the surface
+//!   restricted to the range of the face on its side of the line ([`SeamCut::halves`]), so that the edge the face ran
+//!   through twice lies on one rim of each half, where a reader looks for it; the new edge is a ring
+//!   edge with a vertex at the start of the range of the face, one `EDGE_CURVE` more than the solid has, and
+//!   [`WrittenStep::cut_faces`] names the faces cut. A face whose written surface is periodic in neither direction or
+//!   in both, whose loops reach into each other across every line, or whose pieces do not close along the line, is
+//!   refused ([`StepWriteError::Seam`]).
 //! - **Check:** every face as written is checked against the kernel's ([`Writer::check`]): its surface is fitted over
 //!   the range of its layout, the copy of the parameter plane in which its loops bound it together; every lane lies
 //!   inside the patch written; the gap between every written edge and the written surfaces of its faces is measured,
@@ -54,14 +70,15 @@ use pm_geometry::{
     ParameterAxis, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_parameters,
+    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, compare_exact, compare_parameters,
     compare_with_tolerance, equal_exact, exceeds_local_tolerance, larger_exact, larger_tolerance, largest_tolerance,
-    parameter_resolution_at, parameter_step, part_bounds, same_parameter,
+    parameter_resolution_at, parameter_step, part_bounds, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::UvLayout;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, ShellRef, VertexId, VertexRef, World,
+    BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LoopRef, ShellRef, VertexId, VertexRef,
+    World,
 };
 
 use crate::part21::{Instance, Parameter, Part21};
@@ -92,8 +109,10 @@ pub enum StepWriteError {
     /// The edge as written lies farther from the surface written for one of its faces than the largest local
     /// tolerance allows a file to state.
     Gap(EdgeId),
-    /// The face runs through one of its edges twice at places that do not close its written surface (the side of a
-    /// closed profile swept with a twist that turns it onto its neighbour), which the writer refuses rather than
+    /// The face runs through one of its edges twice at places that do not close its written surface and cannot be
+    /// written as the two pieces it is cut into along a line of the direction in which the surface closes (see the
+    /// module): its surface is periodic in neither direction or in both, its loops reach into each other across every
+    /// such line, its pieces do not close along it, or the surface has no line there. The writer refuses it rather than
     /// writing a seam a reader takes for a closure of the surface.
     Seam(FaceId),
 }
@@ -198,6 +217,9 @@ pub struct WrittenStep {
     /// for the places between those of the measurement, and the largest distance of the end of a written edge from its
     /// vertex.
     pub uncertainty: f64,
+    /// The faces written as two pieces ([`SeamCut`]), in the order they were written: each is two faces of the file
+    /// and one edge more than the solid has, with a vertex.
+    pub cut_faces: Vec<FaceId>,
 }
 
 /// Writes the solids `bodies` of `world` as the text of a STEP file (AP214) with `header`, in millimetres.
@@ -216,7 +238,8 @@ pub struct WrittenStep {
 /// # Errors
 /// [`StepWriteError::NoSolid`] for no body, [`StepWriteError::NotSolid`] for a sheet, [`StepWriteError::Surface`]
 /// and [`StepWriteError::Curve`] where a fit does not converge, [`StepWriteError::Seam`] for a face that runs through
-/// an edge twice, [`StepWriteError::Region`] where a face leaves its written patch and [`StepWriteError::Gap`] where an
+/// an edge twice without its surface closing there and cannot be cut ([`SeamCut`]),
+/// [`StepWriteError::Region`] where a face leaves its written patch and [`StepWriteError::Gap`] where an
 /// edge lies farther from its written surface than a tolerance may be.
 ///
 /// # Cost
@@ -287,6 +310,7 @@ pub fn write_step(
         deviation: 0.0,
         gap: LargestGap::NONE,
         vertex_gap: LargestGap::NONE,
+        cut_faces: Vec::new(),
     };
     let mut items = Vec::with_capacity(bodies.len() + 1);
     for b in bodies {
@@ -312,6 +336,7 @@ pub fn write_step(
         fitted_faces: writer.fitted_faces,
         fitted_edges: writer.fitted_edges,
         deviation: writer.deviation,
+        cut_faces: writer.cut_faces,
         uncertainty,
     })
 }
@@ -435,6 +460,211 @@ fn closes_across(surface: &Surface, a: Vec2, b: Vec2, reach: f64) -> bool {
     closes(offset.x, widths.x, d.at(1, 0).length()) && closes(offset.y, widths.y, d.at(0, 1).length())
 }
 
+/// Whether every edge a face runs through twice closes the surface written for it, as the standard has a seam
+/// ([`closes_across`]), among the loops of one piece (`piece_of` per loop of the face, in their order): the places of
+/// the middles of the lanes of the edge in the layout of the face, one lane of the piece against the next.
+///
+/// # Cost
+/// One evaluation of the curve in the parameter plane per lane, and one of the first derivatives of the surface per
+/// lane that follows another of its edge.
+fn seams_close(face: FaceRef<'_>, layout: &UvLayout, written: &Surface, piece_of: &[usize]) -> bool {
+    let mut first: BTreeMap<(usize, EdgeId), Vec2> = BTreeMap::new();
+    for ((lp, &shift), &piece) in face.loops().zip(&layout.shifts).zip(piece_of) {
+        for lane in lp.lanes() {
+            let edge = lane.edge();
+            let middle = lane.pcurve().eval((edge.t0() + edge.t1()) / 2.0) + shift;
+            match first.get(&(piece, edge.id())) {
+                Some(&before) if !closes_across(written, before, middle, 2.0 * edge.tolerance()) => return false,
+                Some(_) => {}
+                None => {
+                    first.insert((piece, edge.id()), middle);
+                }
+            }
+        }
+    }
+    true
+}
+
+/// How a face that runs through an edge twice without its surface closing there is cut into two pieces (see the
+/// module): along a line of the direction in which the written surface is periodic, in the middle of the widest stretch
+/// across it that no loop of the face reaches into. The two lanes of the edge lie in different pieces, each of which
+/// has the loops of its side and the one new edge, the line itself, a closed curve of the written surface.
+///
+/// Invariant: `piece_of` has an entry, 0 or 1, for every loop of the face, in the order of its loops, and both pieces
+/// have a loop; no loop reaches across the line; the surface is periodic along `along` and not across it. Established
+/// by [`seam_cut`].
+#[derive(Clone, Debug, PartialEq)]
+struct SeamCut {
+    /// The direction of the line: the one in which the written surface is periodic.
+    along: ParameterAxis,
+    /// The parameter of the line across that direction.
+    at: f64,
+    /// Where the new edge starts along the line: the start of the range of the face there.
+    start: f64,
+    /// The piece of every loop: 0 on the side of the smaller parameter across the line, 1 on the other.
+    piece_of: Vec<usize>,
+    /// Whether the loop of the new edge runs along the rising parameter of the line, per piece: against the sum of the
+    /// windings of its other loops along the line, so that the pieces close.
+    runs_along: [bool; 2],
+}
+
+impl SeamCut {
+    /// The two halves of the written surface, one per piece: the surface restricted across the line to the range of the
+    /// face on each side of it ([`NurbsSurface::restricted`]), the same points at the same parameters, periodic along
+    /// the line as it was. Each piece has its own half, so that the edge the face runs through twice, which lies on
+    /// both rims of the range of the face, lies on one rim of each half, where a reader finds it.
+    ///
+    /// # Errors
+    /// [`StepWriteError::Seam`] where the written surface is no B-spline (a surface written as its entity has no
+    /// halves) or a half cannot be proven regular.
+    ///
+    /// # Cost
+    /// The restriction of the control points along the line, twice.
+    fn halves(
+        &self,
+        face: FaceRef<'_>,
+        layout: &UvLayout,
+        written: &Surface,
+    ) -> Result<[NurbsSurface; 2], StepWriteError> {
+        let fail = || StepWriteError::Seam(face.id());
+        let Surface::Nurbs(nurbs) = written else {
+            return Err(fail());
+        };
+        let across = self.along.other();
+        let ((lo, hi), (k0, k1)) = match across {
+            ParameterAxis::U => ((layout.range.min.x, layout.range.max.x), nurbs.u_knots().range()),
+            ParameterAxis::V => ((layout.range.min.y, layout.range.max.y), nurbs.v_knots().range()),
+        };
+        // The range of the face lies within the knots up to the parameter resolution ([`within_knots`]).
+        let lo = larger_exact(
+            lo,
+            k0,
+            "the start of the face against the start of the knots, both parameters",
+        );
+        let hi = smaller_exact(
+            hi,
+            k1,
+            "the end of the face against the end of the knots, both parameters",
+        );
+        let half = |from: f64, to: f64| nurbs.restricted(across, from, to).map_err(|_| fail());
+        Ok([half(lo, self.at)?, half(self.at, hi)?])
+    }
+}
+
+/// The cut of `face` where it runs through an edge twice without the surface `written` closing there ([`SeamCut`]);
+/// none where every seam closes.
+///
+/// # Parameters
+/// - `face`: the face.
+/// - `layout`: its layout in the parameter plane.
+/// - `written`: the surface written for it, with the kernel's parameters.
+///
+/// # Errors
+/// [`StepWriteError::Seam`] where the written surface is periodic in neither direction or in both (the direction of
+/// the line is open), where no stretch across the line is free of loops (every loop reaches into every other's), where
+/// the pieces do not close along the line (the windings of a piece along it add up to nothing) and where the surface
+/// has no line there.
+///
+/// # Cost
+/// A box of every lane of the face and the check of its seams.
+fn seam_cut(face: FaceRef<'_>, layout: &UvLayout, written: &Surface) -> Result<Option<SeamCut>, StepWriteError> {
+    let loops: Vec<LoopRef<'_>> = face.loops().collect();
+    if seams_close(face, layout, written, &vec![0; loops.len()]) {
+        return Ok(None);
+    }
+    let fail = || StepWriteError::Seam(face.id());
+    let along = match written.periods() {
+        (None, Some(_)) => ParameterAxis::V,
+        (Some(_), None) => ParameterAxis::U,
+        (None, None) | (Some(_), Some(_)) => return Err(fail()),
+    };
+    let across = along.other();
+    let coordinate = |p: Vec2, axis: ParameterAxis| match axis {
+        ParameterAxis::U => p.x,
+        ParameterAxis::V => p.y,
+    };
+    // Where each loop reaches across the line, and the loops by it, the lowest first.
+    let reach: Vec<Range> = loops
+        .iter()
+        .zip(&layout.shifts)
+        .map(|(lp, &shift)| {
+            let ends = lp.lanes().flat_map(|lane| {
+                let b = lane.pcurve().bounding_box(lane.edge().t0(), lane.edge().t1());
+                [coordinate(b.min + shift, across), coordinate(b.max + shift, across)]
+            });
+            Range::hull(ends).expect("a loop has a lane")
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..loops.len()).collect();
+    order.sort_by(|&a, &b| {
+        compare_exact(
+            reach[a].lo(),
+            reach[b].lo(),
+            "where loops begin across the line, sorted exactly: a tolerance would not be transitive",
+        )
+    });
+    // The widest stretch between the loops before it and those after it.
+    let mut widest: Option<(f64, f64)> = None;
+    let mut covered = f64::NEG_INFINITY;
+    for (k, &i) in order.iter().enumerate() {
+        if k > 0 && compare_parameters(reach[i].lo(), covered) == Comparison::Greater {
+            let width = reach[i].lo() - covered;
+            let better = widest.is_none_or(|(w, _)| {
+                compare_exact(
+                    width,
+                    w,
+                    "widths of the stretches between loops, the widest of which holds the cut",
+                ) == Ordering::Greater
+            });
+            if better {
+                widest = Some((width, (covered + reach[i].lo()) / 2.0));
+            }
+        }
+        covered = larger_exact(
+            covered,
+            reach[i].hi(),
+            "where the loops so far end across the line; a tie changes nothing",
+        );
+    }
+    let (_, at) = widest.ok_or_else(fail)?;
+    let piece_of: Vec<usize> = reach
+        .iter()
+        .map(
+            |r| match compare_exact(r.hi(), at, "the end of a loop against the line: none reaches across it") {
+                Ordering::Less => 0,
+                Ordering::Equal | Ordering::Greater => 1,
+            },
+        )
+        .collect();
+    // The new edge closes each piece along the line: against what its loops wind.
+    let mut runs_along = [false; 2];
+    for (side, runs) in runs_along.iter_mut().enumerate() {
+        let winding: i32 = loops
+            .iter()
+            .zip(&piece_of)
+            .filter(|&(_, &piece)| piece == side)
+            .map(|(lp, _)| {
+                let (u, v) = lp.winding();
+                match along {
+                    ParameterAxis::U => u,
+                    ParameterAxis::V => v,
+                }
+            })
+            .sum();
+        if winding == 0 {
+            return Err(fail());
+        }
+        *runs = winding < 0;
+    }
+    Ok(Some(SeamCut {
+        along,
+        at,
+        start: coordinate(layout.range.min, along),
+        piece_of,
+        runs_along,
+    }))
+}
+
 /// Whether the range [lo, hi] of an edge or a face lies within the range of the knots of a direction: a periodic
 /// direction holds every range, an open one its own, up to the parameter that a step of the linear resolution in
 /// space takes at `speed`, the largest speed of the spline at the ends of its knots in that direction (at least the
@@ -501,6 +731,8 @@ struct Writer {
     gap: LargestGap,
     /// The largest distance of the end of a written edge from its vertex ([`Writer::check`]).
     vertex_gap: LargestGap,
+    /// The faces written as two pieces.
+    cut_faces: Vec<FaceId>,
 }
 
 impl Writer {
@@ -529,7 +761,7 @@ impl Writer {
     }
 
     /// An `AXIS2_PLACEMENT_3D` at the origin of `frame` with its z and x axes, right-handed as STEP has it: for a
-    /// mirrored frame the y axis turns around (see [`Writer::surface`] on what that does to the normal).
+    /// mirrored frame the y axis turns around (see [`Writer::planned_surface`] on what that does to the normal).
     fn placement(&mut self, frame: &Frame) -> u64 {
         let origin = self.point(frame.origin());
         let z = self.direction(frame.z());
@@ -573,60 +805,144 @@ impl Writer {
     fn shell(&mut self, shell: ShellRef<'_>, void: bool) -> Result<u64, StepWriteError> {
         let mut faces = Vec::new();
         for face in shell.faces() {
-            faces.push(self.face(face, void)?);
+            faces.extend(self.faces(face, void)?);
         }
         Ok(self.add("CLOSED_SHELL", vec![text(""), references(faces)]))
     }
 
-    /// An `ADVANCED_FACE`: its loops as bounds, its surface and the sense of its normal against it; turned for a void.
-    fn face(&mut self, face: FaceRef<'_>, void: bool) -> Result<u64, StepWriteError> {
+    /// The `ADVANCED_FACE` of a face: its loops as bounds, its surface and the sense of its normal against it; turned
+    /// for a void. One face, or the two pieces it is cut into where it runs through an edge twice without its written
+    /// surface closing there (see the module and [`SeamCut`]): each piece has its half of the surface, the loops of its
+    /// side of the cut and the one new edge, which the two pieces run through in opposite directions.
+    ///
+    /// # Errors
+    /// Those of [`Writer::edge`], [`Writer::planned_surface`], [`seam_cut`], [`SeamCut::halves`], [`Writer::check`] and
+    /// [`Writer::ring_edge`].
+    fn faces(&mut self, face: FaceRef<'_>, void: bool) -> Result<Vec<u64>, StepWriteError> {
         let mut bounds = Vec::new();
         for lp in face.loops() {
             let mut oriented = Vec::new();
             for lane in lp.lanes() {
                 let edge = self.edge(lane.edge())?;
                 let along = lane.direction() == Direction::Along;
-                oriented.push(self.add(
-                    "ORIENTED_EDGE",
-                    vec![
-                        text(""),
-                        Parameter::Derived,
-                        Parameter::Derived,
-                        Parameter::Reference(edge),
-                        flag(along),
-                    ],
-                ));
+                oriented.push(self.oriented_edge(edge, along));
             }
-            let edge_loop = self.add("EDGE_LOOP", vec![text(""), references(oriented)]);
-            bounds.push(self.add(
-                "FACE_BOUND",
-                vec![text(""), Parameter::Reference(edge_loop), flag(!void)],
-            ));
+            bounds.push(self.bound(oriented, void));
         }
         let layout = face.uv_layout();
-        let (surface, agrees, written) = self.surface(face, layout.range)?;
-        self.check(face, &layout, &written)?;
-        if bounds.is_empty() {
-            // A face that is a whole closed surface: a vertex loop at each of its singular points, which bound nothing
-            // and close it there; without one, at a point of it.
-            for point in whole_face_points(face.surface()) {
-                let point = self.point(point);
-                let vertex = self.add("VERTEX_POINT", vec![text(""), Parameter::Reference(point)]);
-                let vertex_loop = self.add("VERTEX_LOOP", vec![text(""), Parameter::Reference(vertex)]);
-                bounds.push(self.add(
-                    "FACE_BOUND",
-                    vec![text(""), Parameter::Reference(vertex_loop), flag(true)],
-                ));
+        let (written, agrees) = self.planned_surface(face, layout.range)?;
+        let cut = seam_cut(face, &layout, &written)?;
+        let piece_of: Vec<usize> = match &cut {
+            None => vec![0; bounds.len()],
+            Some(cut) => cut.piece_of.clone(),
+        };
+        self.check(face, &layout, &written, &piece_of)?;
+        // The bounds and the surface of every piece: the face itself, or its two halves.
+        let pieces: Vec<(Vec<u64>, u64)> = match cut {
+            None => {
+                let surface = self.surface_instance(&written);
+                if bounds.is_empty() {
+                    // A face that is a whole closed surface: a vertex loop at each of its singular points, which bound
+                    // nothing and close it there; without one, at a point of it.
+                    for point in whole_face_points(face.surface()) {
+                        let point = self.point(point);
+                        let vertex = self.add("VERTEX_POINT", vec![text(""), Parameter::Reference(point)]);
+                        let vertex_loop = self.add("VERTEX_LOOP", vec![text(""), Parameter::Reference(vertex)]);
+                        bounds.push(self.add(
+                            "FACE_BOUND",
+                            vec![text(""), Parameter::Reference(vertex_loop), flag(true)],
+                        ));
+                    }
+                }
+                vec![(bounds, surface)]
             }
-        }
+            Some(cut) => {
+                self.cut_faces.push(face.id());
+                let halves = cut.halves(face, &layout, &written)?;
+                let edge = self.ring_edge(face, &written, &cut)?;
+                let mut pieces = Vec::with_capacity(2);
+                for (side, half) in halves.iter().enumerate() {
+                    let mut piece: Vec<u64> = bounds
+                        .iter()
+                        .zip(&cut.piece_of)
+                        .filter(|&(_, &s)| s == side)
+                        .map(|(&bound, _)| bound)
+                        .collect();
+                    let oriented = self.oriented_edge(edge, cut.runs_along[side]);
+                    piece.push(self.bound(vec![oriented], void));
+                    pieces.push((piece, self.nurbs_surface(half)));
+                }
+                pieces
+            }
+        };
         let same_sense = ((face.facing() == Facing::Outward) == agrees) != void;
-        Ok(self.add(
-            "ADVANCED_FACE",
+        Ok(pieces
+            .into_iter()
+            .map(|(bounds, surface)| {
+                self.add(
+                    "ADVANCED_FACE",
+                    vec![
+                        text(""),
+                        references(bounds),
+                        Parameter::Reference(surface),
+                        flag(same_sense),
+                    ],
+                )
+            })
+            .collect())
+    }
+
+    /// An `ORIENTED_EDGE` of the `EDGE_CURVE` `edge`, along it or against it.
+    fn oriented_edge(&mut self, edge: u64, along: bool) -> u64 {
+        self.add(
+            "ORIENTED_EDGE",
             vec![
                 text(""),
-                references(bounds),
-                Parameter::Reference(surface),
-                flag(same_sense),
+                Parameter::Derived,
+                Parameter::Derived,
+                Parameter::Reference(edge),
+                flag(along),
+            ],
+        )
+    }
+
+    /// A `FACE_BOUND` of the `EDGE_LOOP` of `oriented` edges, a bound of the face itself (of a void turned).
+    fn bound(&mut self, oriented: Vec<u64>, void: bool) -> u64 {
+        let edge_loop = self.add("EDGE_LOOP", vec![text(""), references(oriented)]);
+        self.add(
+            "FACE_BOUND",
+            vec![text(""), Parameter::Reference(edge_loop), flag(!void)],
+        )
+    }
+
+    /// The `EDGE_CURVE` of the new edge of a face cut by `cut` ([`SeamCut`]): the line of the cut on the written surface
+    /// `written` as the closed curve it is, from a vertex at its start to the same vertex, one period of the surface
+    /// along the line from the start of the range of the face.
+    ///
+    /// # Errors
+    /// [`StepWriteError::Seam`] where the surface has no such line or it is no curve with a form in the file (a
+    /// B-spline that does not wind).
+    fn ring_edge(&mut self, face: FaceRef<'_>, written: &Surface, cut: &SeamCut) -> Result<u64, StepWriteError> {
+        let fail = StepWriteError::Seam(face.id());
+        let line = written.parameter_line(cut.along, cut.at).ok_or_else(|| fail.clone())?;
+        let (start, period) = (cut.start, line.period().ok_or_else(|| fail.clone())?);
+        let Curve::Nurbs(nurbs) = &line else {
+            return Err(fail);
+        };
+        if !(winds_not(nurbs) && within_knots(nurbs.knots(), start, start + period, end_speed(nurbs))) {
+            return Err(fail);
+        }
+        let point = self.point(line.eval(start));
+        let vertex = self.add("VERTEX_POINT", vec![text(""), Parameter::Reference(point)]);
+        let curve = self.nurbs_curve(nurbs);
+        Ok(self.add(
+            "EDGE_CURVE",
+            vec![
+                text(""),
+                Parameter::Reference(vertex),
+                Parameter::Reference(vertex),
+                Parameter::Reference(curve),
+                flag(true),
             ],
         ))
     }
@@ -638,7 +954,15 @@ impl Writer {
     /// of each kind is a gap of the file ([`Writer::gap`], [`Writer::vertex_gap`]), from which its uncertainty
     /// follows.
     ///
-    /// An edge the face runs through twice (a seam) must close the written surface: see [`closes_across`].
+    /// An edge the face runs through twice (a seam) must close the written surface within its piece: see
+    /// [`seams_close`].
+    ///
+    /// # Parameters
+    /// - `face`: the face.
+    /// - `layout`: its layout in the parameter plane.
+    /// - `written`: the surface written for it.
+    /// - `piece_of`: the piece of every loop of the face, in its order (0 for all of them where the face is written
+    ///   whole): the seams of one piece only are checked.
     ///
     /// # Errors
     /// [`StepWriteError::Region`] if a lane leaves the patch written for its face, [`StepWriteError::Seam`] if a seam
@@ -647,7 +971,16 @@ impl Writer {
     /// # Cost
     /// Per lane [`CHECK_PLACES_PER_SPAN`] evaluations per span of the curve, of the curve in the parameter plane and of
     /// the surface.
-    fn check(&mut self, face: FaceRef<'_>, layout: &UvLayout, written: &Surface) -> Result<(), StepWriteError> {
+    fn check(
+        &mut self,
+        face: FaceRef<'_>,
+        layout: &UvLayout,
+        written: &Surface,
+        piece_of: &[usize],
+    ) -> Result<(), StepWriteError> {
+        if !seams_close(face, layout, written, piece_of) {
+            return Err(StepWriteError::Seam(face.id()));
+        }
         let patch = match written {
             Surface::Nurbs(nurbs) => Some((Arc::clone(nurbs), written.defined_speeds())),
             _ => None,
@@ -658,7 +991,6 @@ impl Writer {
                     && within_knots(nurbs.v_knots(), uv.y, uv.y, speeds.y)
             })
         };
-        let mut seams: BTreeMap<EdgeId, Vec2> = BTreeMap::new();
         for (lp, &shift) in face.loops().zip(&layout.shifts) {
             for lane in lp.lanes() {
                 let edge = lane.edge();
@@ -668,14 +1000,6 @@ impl Writer {
                     .expect("every edge of a face is written before its check")
                     .clone();
                 let (t0, t1) = (edge.t0(), edge.t1());
-                let middle = lane.pcurve().eval((t0 + t1) / 2.0) + shift;
-                if let Some(&first) = seams.get(&edge.id()) {
-                    if !closes_across(written, first, middle, 2.0 * edge.tolerance()) {
-                        return Err(StepWriteError::Seam(face.id()));
-                    }
-                } else {
-                    seams.insert(edge.id(), middle);
-                }
                 let spans = curve.spans(t0, t1);
                 for span in spans.windows(2) {
                     for t in part_bounds(span[0], span[1], CHECK_PLACES_PER_SPAN) {
@@ -820,8 +1144,8 @@ impl Writer {
         ]))
     }
 
-    /// The surface of a face and whether its normal as STEP defines it is the kernel's: exact where it has a form,
-    /// fitted over the region of the face otherwise.
+    /// The surface to write for a face and whether its normal as STEP defines it is the kernel's: exact where it has a
+    /// form, fitted over the region of the face otherwise. Nothing is written yet ([`Writer::surface_instance`]).
     ///
     /// The analytic surfaces are placed by the right-handed frame with the kernel's origin, z and x axes. On a
     /// cylinder, a cone, a sphere and a torus the kernel's normal is σ times the outward normal of the formula of a
@@ -831,65 +1155,33 @@ impl Writer {
     /// exact or fitted, have the kernel's parameters and so its normal S_u × S_v.
     ///
     /// # Returns
-    /// The instance of the surface, whether its normal is the kernel's, and the surface as written, with the kernel's
-    /// parameters: the kernel's own where it is written exactly, the B-spline otherwise.
-    fn surface(&mut self, face: FaceRef<'_>, region: Box2) -> Result<(u64, bool, Surface), StepWriteError> {
+    /// The surface as written, with the kernel's parameters: the kernel's own where it is written exactly, the
+    /// B-spline otherwise (a plane, a cylinder, a cone, a sphere, a torus or a B-spline), and whether its normal is the
+    /// kernel's.
+    ///
+    /// # Errors
+    /// [`StepWriteError::Surface`] where the fit of the surface does not converge.
+    fn planned_surface(&mut self, face: FaceRef<'_>, region: Box2) -> Result<(Surface, bool), StepWriteError> {
         let outward = |frame: &Frame| compare_exact(frame.sigma(), 0.0, "σ is ±1") == Ordering::Greater;
         let same = face.surface().clone();
         let exact = match face.surface() {
-            Surface::Plane(plane) => {
-                let placement = self.placement(plane.frame());
-                Some((
-                    self.add("PLANE", vec![text(""), Parameter::Reference(placement)]),
-                    true,
-                    same,
-                ))
-            }
-            Surface::Cylinder(cylinder) => {
-                let placement = self.placement(cylinder.frame());
-                let entity = vec![text(""), Parameter::Reference(placement), real(cylinder.radius())];
-                Some((self.add("CYLINDRICAL_SURFACE", entity), outward(cylinder.frame()), same))
-            }
-            Surface::Cone(cone) => {
-                let placement = self.placement(cone.frame());
-                let entity = vec![
-                    text(""),
-                    Parameter::Reference(placement),
-                    real(cone.radius()),
-                    real(cone.half_angle()),
-                ];
-                Some((self.add("CONICAL_SURFACE", entity), outward(cone.frame()), same))
-            }
-            Surface::Sphere(sphere) => {
-                let placement = self.placement(sphere.frame());
-                let entity = vec![text(""), Parameter::Reference(placement), real(sphere.radius())];
-                Some((self.add("SPHERICAL_SURFACE", entity), outward(sphere.frame()), same))
-            }
+            Surface::Plane(_) => Some((same, true)),
+            Surface::Cylinder(cylinder) => Some((same, outward(cylinder.frame()))),
+            Surface::Cone(cone) => Some((same, outward(cone.frame()))),
+            Surface::Sphere(sphere) => Some((same, outward(sphere.frame()))),
             Surface::Torus(torus) => {
-                let placement = self.placement(torus.frame());
-                let (major, minor) = (torus.major(), torus.minor());
-                let lemon = compare_exact(major, 0.0, "the sign of a major radius as stored: a lemon is negative")
-                    == Ordering::Less;
-                let entity = if !torus.is_spindle() {
-                    let parameters = vec![text(""), Parameter::Reference(placement), real(major), real(minor)];
-                    self.add("TOROIDAL_SURFACE", parameters)
-                } else {
-                    let parameters = vec![
-                        text(""),
-                        Parameter::Reference(placement),
-                        real(major.abs()),
-                        real(minor),
-                        flag(!lemon),
-                    ];
-                    self.add("DEGENERATE_TOROIDAL_SURFACE", parameters)
-                };
-                Some((entity, outward(torus.frame()) != lemon, same))
+                let lemon = compare_exact(
+                    torus.major(),
+                    0.0,
+                    "the sign of a major radius as stored: a lemon is negative",
+                ) == Ordering::Less;
+                Some((same, outward(torus.frame()) != lemon))
             }
             Surface::Nurbs(nurbs) => {
                 let speeds = face.surface().defined_speeds();
                 let inside = within_knots(nurbs.u_knots(), region.min.x, region.max.x, speeds.x)
                     && within_knots(nurbs.v_knots(), region.min.y, region.max.y, speeds.y);
-                inside.then(|| (self.nurbs_surface(nurbs), true, face.surface().clone()))
+                inside.then_some((same, true))
             }
             Surface::Extrusion(extrusion) => {
                 // In v as far as the face reaches, the extrusion has no end there; in u within the profile's knots.
@@ -900,7 +1192,7 @@ impl Writer {
                 extrusion
                     .nurbs_between(region.min.y, region.max.y)
                     .filter(|nurbs| within_knots(nurbs.u_knots(), region.min.x, region.max.x, speed))
-                    .map(|nurbs| (self.nurbs_surface(&nurbs), true, Surface::Nurbs(Arc::new(nurbs))))
+                    .map(|nurbs| (Surface::Nurbs(Arc::new(nurbs)), true))
             }
             Surface::Blend(_)
             | Surface::Sweep(_)
@@ -919,7 +1211,67 @@ impl Writer {
             .map_err(|_| StepWriteError::Surface(face.id()))?;
         self.fitted_faces += 1;
         self.fitted(deviation);
-        Ok((self.nurbs_surface(&fitted), true, Surface::Nurbs(Arc::new(fitted))))
+        Ok((Surface::Nurbs(Arc::new(fitted)), true))
+    }
+
+    /// The instance of a surface to write ([`Writer::planned_surface`]).
+    ///
+    /// # Preconditions
+    /// `surface` is a plane, a cylinder, a cone, a sphere, a torus or a B-spline: what a plan gives.
+    fn surface_instance(&mut self, surface: &Surface) -> u64 {
+        match surface {
+            Surface::Plane(plane) => {
+                let placement = self.placement(plane.frame());
+                self.add("PLANE", vec![text(""), Parameter::Reference(placement)])
+            }
+            Surface::Cylinder(cylinder) => {
+                let placement = self.placement(cylinder.frame());
+                let entity = vec![text(""), Parameter::Reference(placement), real(cylinder.radius())];
+                self.add("CYLINDRICAL_SURFACE", entity)
+            }
+            Surface::Cone(cone) => {
+                let placement = self.placement(cone.frame());
+                let entity = vec![
+                    text(""),
+                    Parameter::Reference(placement),
+                    real(cone.radius()),
+                    real(cone.half_angle()),
+                ];
+                self.add("CONICAL_SURFACE", entity)
+            }
+            Surface::Sphere(sphere) => {
+                let placement = self.placement(sphere.frame());
+                let entity = vec![text(""), Parameter::Reference(placement), real(sphere.radius())];
+                self.add("SPHERICAL_SURFACE", entity)
+            }
+            Surface::Torus(torus) => {
+                let placement = self.placement(torus.frame());
+                let (major, minor) = (torus.major(), torus.minor());
+                let lemon = compare_exact(major, 0.0, "the sign of a major radius as stored: a lemon is negative")
+                    == Ordering::Less;
+                if !torus.is_spindle() {
+                    let parameters = vec![text(""), Parameter::Reference(placement), real(major), real(minor)];
+                    self.add("TOROIDAL_SURFACE", parameters)
+                } else {
+                    let parameters = vec![
+                        text(""),
+                        Parameter::Reference(placement),
+                        real(major.abs()),
+                        real(minor),
+                        flag(!lemon),
+                    ];
+                    self.add("DEGENERATE_TOROIDAL_SURFACE", parameters)
+                }
+            }
+            Surface::Nurbs(nurbs) => self.nurbs_surface(nurbs),
+            Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_)
+            | Surface::Straight(_) => unreachable!("a planned surface is analytic or a B-spline"),
+        }
     }
 
     /// A NURBS surface as a `B_SPLINE_SURFACE_WITH_KNOTS`, rational as the complex instance with
