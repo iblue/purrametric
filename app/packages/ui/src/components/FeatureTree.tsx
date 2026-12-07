@@ -14,7 +14,7 @@ import { hoveredRows } from '@purrametric/store';
 import { Fragment, type PointerEvent, type ReactNode, useMemo, useRef, useState } from 'react';
 
 import { SEPARATOR } from '../commands/command';
-import { FEATURE_MENU, PLANE_MENU } from '../commands/registry';
+import { featureMenu, PLANE_MENU } from '../commands/registry';
 import { useAppState, useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../context';
 import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../features/registry';
 import { pickIntoDraft } from '../features/pages';
@@ -354,8 +354,8 @@ export function FeatureTree() {
               // A plane feature is also its plane: its menu offers what a plane's does before the feature commands.
               const target = feature.spec.type === 'plane' ? ({ kind: 'plane', name: feature.name } as const) : null;
               const placed = target === null ? [] : placementCommands(app.store.getState(), target);
-              const commands =
-                target === null ? FEATURE_MENU : [...placed, SEPARATOR, ...PLANE_MENU, SEPARATOR, ...FEATURE_MENU];
+              const own = featureMenu(feature.spec.type);
+              const commands = target === null ? own : [...placed, SEPARATOR, ...PLANE_MENU, SEPARATOR, ...own];
               ui.setState({ menu: { at, commands, target } });
             }
           }}

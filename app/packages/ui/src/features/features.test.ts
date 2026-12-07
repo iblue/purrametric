@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ariaKeyShortcuts, matches, shortcutText } from '../commands/command';
 import { SEPARATOR } from '../commands/command';
-import { COMMAND_TABS, COMMANDS, commandById, FEATURE_MENU } from '../commands/registry';
+import { COMMAND_TABS, COMMANDS, commandById, featureMenu } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
 import {
   DEFAULT_OFFSET,
@@ -446,7 +446,6 @@ describe('the commands', () => {
         }
       }
       for (const id of module.treeMenu) {
-        expect(FEATURE_MENU).toContain(id);
         expect(commandById(id).id).toBe(id);
       }
     }
@@ -2565,5 +2564,30 @@ describe('the transform feature', () => {
       bodies: [109],
       motion: { type: 'between', from: { type: 'on', reference: 112 }, to: { type: 'on', reference: 113 } },
     });
+  });
+});
+
+describe('the context menu of a feature in the tree', () => {
+  it('offers what every feature has and the commands of its own kind, never those of another kind', () => {
+    const modules = Object.values(FEATURES);
+    for (const module of modules) {
+      const menu = featureMenu(module.kind);
+      expect(menu).toEqual(expect.arrayContaining(['editFeature', 'suppress', 'deleteFeature']));
+      expect(menu).toEqual(expect.arrayContaining([...module.treeMenu]));
+      const foreign = modules.flatMap((other) => other.treeMenu).filter((entry) => !module.treeMenu.includes(entry));
+      for (const entry of foreign) {
+        expect(menu).not.toContain(entry);
+      }
+    }
+    // A SubD feature: its own command, and nothing of sketches, planes, points or helices.
+    expect(featureMenu('subd')).toEqual([
+      'editFeature',
+      'editSubd',
+      'suppress',
+      'unsuppress',
+      'rollbackHere',
+      'rollbackToEnd',
+      'deleteFeature',
+    ]);
   });
 });

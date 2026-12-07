@@ -203,9 +203,6 @@ export const FEATURE_TOOLBAR: readonly string[] = toolbarOn('features');
 /** The commands of the Surfaces tab of the command toolbar: those of the features that work with sheets. */
 export const SURFACE_TOOLBAR: readonly string[] = toolbarOn('surfaces');
 
-/** The commands the features add to the context menu of a feature in the tree. */
-export const FEATURE_TREE_MENU: readonly string[] = MODULES.flatMap((module) => module.treeMenu);
-
 /**
  * The commands that start a feature placed on `on`, e.g. a sketch or a construction plane on a base plane, a planar
  * face or a construction plane, in the order of the modules; none if no feature is placed on it.

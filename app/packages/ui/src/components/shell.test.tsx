@@ -270,7 +270,7 @@ describe('Shell', () => {
   it('hides a sketch from its context menu, which offers it for sketches only', async () => {
     const { transport } = renderShell();
     fireEvent.contextMenu(await row(feature('Extrude', 1)));
-    expect(menuItem('command.hideSketch').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('menuitem', { name: t('command.hideSketch') })).toBeNull();
     fireEvent.contextMenu(await row(feature('Sketch', 1)));
     expect(menuItem('command.showSketch').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(menuItem('command.hideSketch'));
@@ -284,7 +284,7 @@ describe('Shell', () => {
   it('hides a construction plane from its context menu, which offers the commands of planes only', async () => {
     const { transport } = renderShell();
     fireEvent.contextMenu(await row(feature('Plane', 1)));
-    expect(menuItem('command.hideSketch').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('menuitem', { name: t('command.hideSketch') })).toBeNull();
     expect(menuItem('command.showPlane').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(menuItem('command.hidePlane'));
     await waitFor(() =>

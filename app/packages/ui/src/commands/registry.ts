@@ -6,13 +6,8 @@ import { type AppState, basePlanesOf, isReady, type Op, selectedFeature, viewObj
 import type { DisplayStyle } from '@purrametric/viewer/api';
 
 import { addIntoDraft, draftComplete } from '../features/pages';
-import {
-  FEATURE_COMMANDS,
-  FEATURE_TOOLBAR,
-  FEATURE_TREE_MENU,
-  openFeaturePage,
-  SURFACE_TOOLBAR,
-} from '../features/registry';
+import type { FeatureKind } from '../features/feature-module';
+import { FEATURE_COMMANDS, FEATURE_TOOLBAR, FEATURES, openFeaturePage, SURFACE_TOOLBAR } from '../features/registry';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import {
@@ -1122,16 +1117,24 @@ export const TITLE_COMMANDS: readonly string[] = [
   'bugReport',
 ];
 
-/** The commands of the context menu of a feature in the tree. */
-export const FEATURE_MENU: readonly string[] = [
-  'editFeature',
-  ...FEATURE_TREE_MENU,
-  'suppress',
-  'unsuppress',
-  'rollbackHere',
-  'rollbackToEnd',
-  'deleteFeature',
-];
+/**
+ * The commands of the context menu of a feature of the kind `kind` in the tree: those every feature has, and among them
+ * those of its own kind only (e.g. Edit Sketch for a sketch, Edit SubD for a SubD), never those of other kinds.
+ *
+ * # Preconditions
+ * None.
+ */
+export function featureMenu(kind: FeatureKind): readonly string[] {
+  return [
+    'editFeature',
+    ...FEATURES[kind].treeMenu,
+    'suppress',
+    'unsuppress',
+    'rollbackHere',
+    'rollbackToEnd',
+    'deleteFeature',
+  ];
+}
 
 /**
  * The commands that act on a plane (a base plane or a construction plane) in a context menu, after those that place a
