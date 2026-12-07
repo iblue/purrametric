@@ -295,6 +295,7 @@ dependencies = [
  "pm-operations",
  "pm-protocol",
  "pm-sketch",
+ "pm-subd",
  "pm-topology",
  "pm-trace",
  "serde",
@@ -366,6 +367,7 @@ dependencies = [
  "pm-operations",
  "pm-oriented-geometry",
  "pm-sketch",
+ "pm-subd",
  "pm-topology",
  "pm-trace",
 ]
@@ -431,6 +433,7 @@ dependencies = [
  "pm-naming",
  "pm-numerics",
  "pm-oriented-geometry",
+ "pm-subd",
  "pm-topology",
  "pm-trace",
 ]
@@ -478,6 +481,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-subd"
+version = "0.1.0"
+dependencies = [
+ "pm-arena",
+ "pm-cache",
+ "pm-errors",
+ "pm-geometric-algorithms",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-trace",
+]
+
+[[package]]
 name = "pm-testing"
 version = "0.1.0"
 dependencies = [
@@ -497,6 +514,7 @@ dependencies = [
  "pm-oriented-geometry",
  "pm-protocol",
  "pm-sketch",
+ "pm-subd",
  "pm-topology",
  "pm-trace",
  "serde",

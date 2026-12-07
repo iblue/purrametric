@@ -1,7 +1,8 @@
 //! The round trip of the part tests through STEP: the solids of every part test that builds, written as a STEP file
 //! ([`write_step`]) and read back by the reader of the kernel ([`read_step`]), compared body by body with the solids
 //! they were: as many shells, faces and edges, the vertices and one more per ring (a STEP edge has vertices, a ring
-//! none), and the volume, the area and the centroid within the tolerances the file and the measurement leave open
+//! none), where the writer cut a face in two pieces ([`pm_exchange::WrittenStep::cut_faces`]) one more face, one more
+//! edge and one more vertex for each, and the volume, the area and the centroid within the tolerances the file and the measurement leave open
 //! ([`BodyRoundTrip`]), and face by face in the order of the file the number of loops and lanes and the area
 //! ([`FaceDifference`]), so that a face over the wrong part of its surface fails even where a neighbour makes up for
 //! it in the totals. The body read back passes the full check of the kernel, its edges on its surfaces among it. A body that does not come back is a finding about the writer, the reader or the import, listed
@@ -18,7 +19,7 @@ use pm_analysis::prelude::*;
 use pm_exchange::{StepBody, StepHeader, read_step, write_step};
 use pm_geometry::CurveEval;
 use pm_numerics::{Comparison, Transform, Vec3, compare_with_tolerance, larger_exact};
-use pm_topology::{BodyId, BodyKind, BodyRef, EdgeRef, FaceRef, World};
+use pm_topology::{BodyId, BodyKind, BodyRef, EdgeRef, FaceId, FaceRef, World};
 
 use crate::library::{panic_text, reference_name};
 use crate::parallel::in_parallel;
@@ -46,6 +47,9 @@ pub struct BodyRoundTrip {
     /// The faces written exactly, the faces and the edges fitted, the largest deviation of a fit and the uncertainty of
     /// the file.
     pub written: (usize, usize, usize, f64, f64),
+    /// The faces of the body the writer cut in two pieces ([`pm_exchange::WrittenStep::cut_faces`]): each comes back as
+    /// two faces and one edge more, with a vertex.
+    pub cut_faces: usize,
     /// The counts that differ: what, as many as before, as many as read back.
     pub counts: Vec<(&'static str, usize, usize)>,
     /// The volume before and read back.
@@ -160,17 +164,30 @@ fn face_differences(
     after: BodyRef<'_>,
     size: f64,
     uncertainty: f64,
+    cut: &[FaceId],
 ) -> Result<Vec<FaceDifference>, String> {
     let mut differences = Vec::new();
-    let (a_faces, b_faces) = (
-        before.shells().flat_map(|s| s.faces()),
-        after.shells().flat_map(|s| s.faces()),
-    );
-    for (index, (a, b)) in a_faces.zip(b_faces).enumerate() {
+    let mut b_faces = after.shells().flat_map(|s| s.faces());
+    for (index, a) in before.shells().flat_map(|s| s.faces()).enumerate() {
+        // A face the writer cut comes back as its two pieces, in the order of the file: each with the loop of the new
+        // edge, one loop and one lane more, and the areas of both making up its own.
+        let (pieces, new) = if cut.contains(&a.id()) { (2, 2) } else { (1, 0) };
+        let back: Vec<FaceRef<'_>> = b_faces.by_ref().take(pieces).collect();
+        if back.len() != pieces {
+            break;
+        }
         let surface = a.surface().variant_name();
         let counts = [
-            ("loops", a.loops().count(), b.loops().count()),
-            ("lanes", a.lanes().count(), b.lanes().count()),
+            (
+                "loops",
+                a.loops().count() + new,
+                back.iter().map(|b| b.loops().count()).sum::<usize>(),
+            ),
+            (
+                "lanes",
+                a.lanes().count() + new,
+                back.iter().map(|b| b.lanes().count()).sum::<usize>(),
+            ),
         ];
         for (what, x, y) in counts {
             if x != y {
@@ -184,7 +201,8 @@ fn face_differences(
             }
         }
         let area = |f: FaceRef<'_>| f.area().map_err(|e| format!("the area of a face ({e:?})"));
-        let (x, y) = (area(a)?, area(b)?);
+        let x = area(a)?;
+        let y = back.iter().try_fold(0.0, |sum, &b| area(b).map(|part| sum + part))?;
         let allowed = larger_exact(
             AREA_TOLERANCE * x,
             2.0 * MASS_TARGET * size * size,
@@ -231,12 +249,22 @@ fn compared(world: &World, solids: &[BodyId], out: Option<&Path>) -> Result<Vec<
     for (&a, &b) in solids.iter().zip(&back) {
         let (before, after) = (world.body(a), read.body(b));
         let rings = before.edges().filter(|e| e.is_ring()).count();
+        // A face the writer cut in two pieces comes back as two faces with one edge more, a ring with its vertex.
+        let cuts = written
+            .cut_faces
+            .iter()
+            .filter(|&&f| before.faces().any(|g| g.id() == f))
+            .count();
         let mut counts = Vec::new();
         for (what, x, y) in [
             ("shells", before.shells().count(), after.shells().count()),
-            ("faces", before.faces().count(), after.faces().count()),
-            ("edges", before.edges().count(), after.edges().count()),
-            ("vertices", before.vertices().count() + rings, after.vertices().count()),
+            ("faces", before.faces().count() + cuts, after.faces().count()),
+            ("edges", before.edges().count() + cuts, after.edges().count()),
+            (
+                "vertices",
+                before.vertices().count() + rings + cuts,
+                after.vertices().count(),
+            ),
         ] {
             if x != y {
                 counts.push((what, x, y));
@@ -254,7 +282,7 @@ fn compared(world: &World, solids: &[BodyId], out: Option<&Path>) -> Result<Vec<
             ) + 2.0 * edge_length(before.edges())? * written.uncertainty,
             written.uncertainty + measurement * size,
         );
-        let faces = face_differences(before, after, size, written.uncertainty)?;
+        let faces = face_differences(before, after, size, written.uncertainty, &written.cut_faces)?;
         result.push(BodyRoundTrip {
             name: before.name().to_text(),
             surfaces: surface_kinds([before]),
@@ -265,6 +293,7 @@ fn compared(world: &World, solids: &[BodyId], out: Option<&Path>) -> Result<Vec<
                 written.deviation,
                 written.uncertainty,
             ),
+            cut_faces: cuts,
             counts,
             volume: (v0, v1),
             area: (a0, a1),
@@ -345,6 +374,7 @@ pub fn step_round_trips(
 pub fn step_round_trip_report(results: &[(String, TestRoundTrip)]) -> String {
     let mut out = String::new();
     let (mut built, mut solids, mut agreeing, mut sheets, mut fitted_faces, mut fitted_edges) = (0, 0, 0, 0, 0, 0);
+    let mut cut = 0;
     let (mut deviation, mut uncertainty): (f64, f64) = (0.0, 0.0);
     let mut findings = String::new();
     let larger = |a: f64, b: f64| larger_exact(a, b, "figures of a run, the largest of which it reports");
@@ -366,6 +396,7 @@ pub fn step_round_trip_report(results: &[(String, TestRoundTrip)]) -> String {
                     solids += 1;
                     fitted_faces += b.written.1;
                     fitted_edges += b.written.2;
+                    cut += b.cut_faces;
                     deviation = larger(deviation, b.written.3);
                     uncertainty = larger(uncertainty, b.written.4);
                     if b.agrees() {
@@ -399,8 +430,8 @@ pub fn step_round_trip_report(results: &[(String, TestRoundTrip)]) -> String {
     writeln!(
         out,
         "{} tests, {built} built; {solids} solids written and read back, {agreeing} agree; {sheets} sheets left out; \
-         {fitted_faces} faces and {fitted_edges} edges fitted, largest deviation of a fit {deviation:.3e} mm, largest \
-         uncertainty {uncertainty:.3e} mm",
+         {fitted_faces} faces and {fitted_edges} edges fitted, {cut} faces written as two pieces, largest deviation of \
+         a fit {deviation:.3e} mm, largest uncertainty {uncertainty:.3e} mm",
         results.len()
     )
     .expect("a string");
@@ -427,6 +458,7 @@ mod tests {
             name: "Extrude 1 · Body()".to_string(),
             surfaces: BTreeMap::from([("Plane", 6)]),
             written: (6, 0, 0, 0.0, 1e-5),
+            cut_faces: 0,
             counts,
             volume: (10.0, after.0),
             area: (30.0, after.1),
@@ -474,9 +506,9 @@ mod tests {
         let a = read_step(text.as_bytes(), &mut world, reference_name).expect("read")[0];
         let b = read_step(large.as_bytes(), &mut world, reference_name).expect("read")[0];
         let size = world.body(a).bounding_box(&Transform::IDENTITY).diagonal();
-        let same = face_differences(world.body(a), world.body(a), size, 1e-5).expect("measured");
+        let same = face_differences(world.body(a), world.body(a), size, 1e-5, &[]).expect("measured");
         assert!(same.is_empty(), "{same:?}");
-        let larger = face_differences(world.body(a), world.body(b), size, 1e-5).expect("measured");
+        let larger = face_differences(world.body(a), world.body(b), size, 1e-5, &[]).expect("measured");
         assert_eq!(larger.len(), 4, "{larger:?}");
         for d in &larger {
             assert_eq!(d.what, "area");

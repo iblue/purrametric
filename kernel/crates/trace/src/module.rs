@@ -28,6 +28,8 @@ pub enum Module {
     Topology,
     /// The sketch and its solver.
     Sketch,
+    /// The subdivision cage, its operations and its surface.
+    Subd,
     /// Algorithms on curves and surfaces: intersections, projections.
     GeometricAlgorithms,
     /// Curves and surfaces.
@@ -61,6 +63,7 @@ impl Module {
             Module::OrientedGeometry => "OrientedGeometry",
             Module::Topology => "Topology",
             Module::Sketch => "Sketch",
+            Module::Subd => "Subd",
             Module::GeometricAlgorithms => "GeometricAlgorithms",
             Module::Geometry => "Geometry",
             Module::Arena => "Arena",

@@ -20,7 +20,7 @@ use pm_exchange::StepWriteError;
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
     BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, HoleMeasure, LookError, OperationError,
-    OperationFailure, ParameterError, ReferenceError, ReorderError,
+    OperationFailure, ParameterError, ReferenceError, ReorderError, SubdFailure,
 };
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
@@ -31,6 +31,7 @@ use pm_operations::{
     ProfileError, SkinError, SweepEnd, SweepError, ThickenError,
 };
 use pm_protocol::error::RequestError;
+use pm_protocol::subd::SubdErrorView;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, SketchError, ValueRange};
 use pm_topology::ImageError;
@@ -114,6 +115,10 @@ impl Coded for FeatureError {
             FeatureError::Operation(failure) => failure.describe(data),
             FeatureError::Sketch(error) => error.describe(data),
             FeatureError::Check(failure) => failure.describe(data),
+            FeatureError::Subd(failure) => {
+                data.segment("Subd");
+                failure.describe(data);
+            }
             FeatureError::Internal(report) => report.describe(data),
             // The copy and the seed feature first, then the error of the seed feature there, so that the UI tells
             // where the error of the seed feature arose and words it as it words the error of any feature.
@@ -127,6 +132,49 @@ impl Coded for FeatureError {
                     None => data.segment("Image").objects([feature]),
                 };
                 error.describe(data);
+            }
+        }
+    }
+}
+
+impl Coded for SubdFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            SubdFailure::Fold { faces } => {
+                data.segment("Fold").objects(faces);
+            }
+            SubdFailure::Degenerate { faces } => {
+                data.segment("Degenerate").objects(faces);
+            }
+            SubdFailure::ZeroVolume { face } => {
+                data.segment("ZeroVolume").objects([face]);
+            }
+            SubdFailure::FanUnsupported { vertex } => {
+                data.segment("FanUnsupported").objects([vertex]);
+            }
+            SubdFailure::NotAChain { curves } => {
+                data.segment("NotAChain").objects(curves);
+            }
+            SubdFailure::NotOneChain { chains } => {
+                data.segment("NotOneChain").objects(chains);
+            }
+            SubdFailure::NoFaceBeside { target } => {
+                data.segment("NoFaceBeside").objects([target]);
+            }
+            SubdFailure::MatchChainGone { index, vertices } => {
+                data.segment("MatchChainGone").objects(vertices).index(*index);
+            }
+            SubdFailure::Match { index, error, elements } => {
+                data.segment("Match");
+                let (variant, parameter) = crate::subd_errors::cage_error_code(error);
+                data.segment(variant);
+                if let Some(parameter) = parameter {
+                    data.segment(parameter);
+                }
+                data.objects(elements).index(*index);
+                for number in error.numbers() {
+                    data.number(number);
+                }
             }
         }
     }
@@ -1167,6 +1215,14 @@ pub enum Refusal {
     /// (`Font.Missing`, `Font.Unsupported`, `Font.Malformed`, `Font.TooLarge` with the largest size in bytes,
     /// `Font.TooComplex`, `Font.Taken`, `Font.RightToLeft` with the code point of the character).
     Font(FontError),
+    /// A request on the open cage names something the cage does not have or an operation on it fails. Its code is
+    /// `Cage.<variant>`, `Obj.<variant>` or `Request.<variant>` ([`crate::subd_errors`]), with the elements it names;
+    /// the elements of the cage are no names, so the error is already in its wire form.
+    Subd(SubdErrorView),
+    /// Geometry a tool of the open cage takes from the model cannot be had: a reference that does not resolve, curves
+    /// that make no chain, a target without a Face beside it. Its code is the code of the error as a feature would report
+    /// it ([`FeatureError`]), with the objects at fault.
+    Model(FeatureError),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -1239,6 +1295,10 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
             error: error_view(&Unexported(error, object.as_ref()), names),
         },
         Refusal::Font(error) => RequestError::Refused {
+            error: error_view(error, names),
+        },
+        Refusal::Subd(error) => RequestError::Subd { error: error.clone() },
+        Refusal::Model(error) => RequestError::Refused {
             error: error_view(error, names),
         },
     }

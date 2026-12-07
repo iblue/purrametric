@@ -1,5 +1,6 @@
 //! Persistent containers with versions that share their unchanged parts: the [`Arena`], which stores every object of
-//! one kind under an ID, and the [`PersistentMap`].
+//! one kind under an ID, and the [`PersistentMap`]; the [`History`] of an edited value, whose states share; and the
+//! [`SmallList`], a short list that lives inside the object that owns it.
 //!
 //! Requirements they meet:
 //!
@@ -17,12 +18,16 @@
 
 mod arena;
 mod cow;
+mod history;
 mod id;
 mod map;
+mod small;
 
 pub use arena::{Arena, ArenaChange, BRANCH_BITS, BRANCH_WIDTH, ID_REBUILD_THRESHOLD, LEAF_BITS, LEAF_WIDTH};
+pub use history::{HISTORY_DEPTH, History};
 pub use id::Id;
 pub use map::{MAP_BITS, PersistentMap};
+pub use small::SmallList;
 
 #[cfg(test)]
 mod arena_tests;

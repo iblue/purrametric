@@ -1,0 +1,16 @@
+description = "The pebble cut by the plane z = 1.5 and hollowed inside with walls of 0.8 mm, open at the planar Face of the cut. The crease of the pebble has Vertices at which four Faces meet, two pairs joined by smooth Edges: the offset of each Face reaches its neighbours across the extension of the Surfaces of the cells beyond their smooth Edges. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: the mesh of the Faces of the Body, outer and inner, encloses 217.30 mm³ by a column integration (the kernel measures 217.45, the mesh is inscribed); every point of its Faces lies on the mesh of
+# the cage of the pebble (the outer walls) or 0.8 mm from it (the inner walls), within 0.01 mm, and none lies above the cut (the test the_hollow_pebble_is_closed_and_its_walls_lie_on_the_pebble_and_a_wall_thickness_inside_it).
+# The box of the Body reaches z = 1.845, above the cut: the box of a trimmed Surface is conservative.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 217
+edges = 476
+vertices = 262
+genus = 0
+volume = 217.4484889956068
+area = 574.7432170246526
+centroid = [-0.0000030698363277419534, -0.00001196929805181025, -1.4661443854074834]

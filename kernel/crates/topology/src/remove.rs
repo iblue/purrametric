@@ -3,8 +3,8 @@
 
 use crate::LOOP_LANES_INLINE;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, VertexId};
-use crate::small::SmallList;
 use crate::world::{World, local_invariant};
+use pm_arena::SmallList;
 
 impl World {
     /// Removes the body in cascade: the faces of its shells with [`World::remove_face`] in the order of their IDs,

@@ -1,0 +1,14 @@
+description = "The pebble united with a cylinder of radius 1 mm and 4 mm long whose cap lies across the four Faces the conversion makes of the middle Face of the flat bottom of the pebble, with its centre beside the Vertex at the middle of the Face and the start of its circle inside one of the four Faces: a boss under the bottom, joined across the four Faces, the arc of the circle in the Face of its start in two sections, one on each side of the start. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: V = V(pebble) + V(cylinder) = 778.1356 + π · 1² · 4 = 778.1356 + 12.5664 = 790.7020, the area 485.7698 and the counts those of the cylinder about the Vertex at the middle (the circle is cut by the Edges between the four Faces into four arcs, the two sections in the Face of its start being one arc across the start); the centre of mass is that one moved by the cylinder's 12.5664 mm³ at (0.5, 0.3): (0.000658 + 0.5 · 12.5664 / 790.7020, 0.005646 + 0.3 · 12.5664 / 790.7020) = (0.00861, 0.01042) (crates/testing/tests/subd_interop.rs).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 170
+edges = 341
+vertices = 173
+genus = 0
+volume = 790.7019502222972
+area = 485.7698158967974
+centroid = [0.008604536580094442, 0.010413906298562087, -0.21638998454726988]

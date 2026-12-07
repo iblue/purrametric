@@ -1,7 +1,7 @@
-import { PROTOCOL_VERSION } from '@purrametric/protocol';
+import { PROTOCOL_VERSION, SUBD_ERROR_CODES, SUBD_FEATURE_CODES, SUBD_PARAMETERS } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { errorMessage, noticeMessage, requestErrorMessage, warningMessage } from './errors';
+import { errorMessage, noticeMessage, requestErrorMessage, subdErrorMessage, warningMessage } from './errors';
 import {
   DEFAULT_LOCALE,
   DICTIONARIES,
@@ -68,6 +68,14 @@ describe('the dictionaries', () => {
     const tokens = ['Sketch', 'Extrude', 'Fillet', 'Point', 'Line', 'Circle', 'Arc', 'Region', 'Side', 'Start', 'End'];
     for (const token of [...tokens, 'StartEdge', 'EndEdge', 'SideEdge', 'Body', 'SketchPoint', 'Constraint']) {
       expect(Object.hasOwn(DICTIONARIES.en, `token.${token}`)).toBe(true);
+    }
+  });
+
+  it('have a text in both languages for the tokens of the names a SubD creates', () => {
+    for (const locale of LOCALES) {
+      for (const token of ['Subd', 'CageVertex', 'CageEdge', 'CageFace', 'Patch', 'VertexCap', 'FaceCap']) {
+        expect([locale, token, Object.hasOwn(DICTIONARIES[locale], `token.${token}`)]).toEqual([locale, token, true]);
+      }
     }
   });
 });
@@ -530,6 +538,224 @@ describe('pluralKey', () => {
     for (const locale of LOCALES) {
       expect(DICTIONARIES[locale]['sketch.flat.faces.one']).toContain('{count}');
       expect(DICTIONARIES[locale]['sketch.flat.faces.other']).toContain('{count}');
+    }
+  });
+});
+
+describe('subdErrorMessage', () => {
+  const edge = { kind: 'edge' as const, number: 7, image: 0 };
+  const image = { kind: 'face' as const, number: 12, image: 2 };
+
+  it('words an operation that failed with its elements, in both languages', () => {
+    const error = { code: 'Cage.NotBoundary', elements: [edge], names: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', error))).toBe('The edge edge 7 is not on the boundary of the cage.');
+    expect(messageText(subdErrorMessage('de', error))).toContain('Kante 7');
+  });
+
+  it('names the image of an element that is not the first', () => {
+    const error = { code: 'Cage.NoRing', elements: [image], names: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', error))).toContain('face 12, image 2');
+  });
+
+  it('says which parameter an operation is about by the third segment of the code', () => {
+    const error = { code: 'Cage.SizeNotPositive.Length', elements: [], names: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', error))).toBe('The length must be a positive number.');
+    expect(messageText(subdErrorMessage('de', error))).toBe('Länge muss eine positive Zahl sein.');
+  });
+
+  it('lists the faces a surface cannot be made over', () => {
+    const error = { code: 'Surface.Degenerate', elements: [image, { ...image, number: 13 }], names: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', error))).toContain('face 12, image 2, face 13, image 2');
+  });
+
+  it('words a mesh file and the cage error inside it', () => {
+    expect(
+      messageText(subdErrorMessage('en', { code: 'Obj.IndexOutOfRange', elements: [], names: [], numbers: [3, 9] })),
+    ).toBe('Line 3 names the vertex 9, which the file does not have.');
+    const invalid = { code: 'Obj.Invalid.SizeNotPositive.Width', elements: [], names: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', invalid))).toBe(
+      'The faces of the file make no valid cage: The width must be a positive number.',
+    );
+  });
+
+  it('words a request that names what the cage does not have, and a field of it', () => {
+    const wrong = {
+      code: 'Request.WrongKind.Edge',
+      elements: [{ ...edge, kind: 'vertex' as const }],
+      names: [],
+      numbers: [],
+    };
+    expect(messageText(subdErrorMessage('en', wrong))).toContain('is no edge');
+    const nan = { code: 'Request.NotFinite.offset', elements: [], names: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', nan))).toBe('The number offset is not finite.');
+  });
+
+  it('shows a general text with the code for a code without a text, and a request error carries it', () => {
+    const unknown = { code: 'Cage.FromTheFuture', elements: [], names: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', unknown))).toBe('The cage reports Cage.FromTheFuture.');
+    const request = {
+      type: 'subd' as const,
+      error: { code: 'Request.UnknownElement', elements: [edge], names: [], numbers: [] },
+    };
+    expect(messageText(requestErrorMessage('en', request, nameOf))).toBe('The cage has no element edge 7.');
+  });
+});
+
+describe('the codes of the open cage', () => {
+  it('has a text for every code the kernel can send in a view or a refusal, and both languages hold the same keys', () => {
+    expect(Object.keys(DICTIONARIES.de).toSorted()).toEqual(ENGLISH);
+    const missing = SUBD_ERROR_CODES.filter((code) => {
+      const [family = '', variant = ''] = code.split('.');
+      return !isMessageKey(`subd.error.${family}.${variant}`);
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it('names every parameter an error of the cage can be about, and every kind of element', () => {
+    const missing = SUBD_PARAMETERS.filter((parameter) => !isMessageKey(`subd.parameter.${parameter}`));
+    expect(missing).toEqual([]);
+    for (const kind of ['Vertex', 'Edge', 'Face']) {
+      expect(isMessageKey(`subd.kind.${kind}`)).toBe(true);
+    }
+  });
+
+  it('has a text for every failure of a feature of the cage', () => {
+    const missing = SUBD_FEATURE_CODES.filter((code) => {
+      // A stored match that fails on the cage is worded by the text of the failure and the text of the error of the cage.
+      const key = code.startsWith('Subd.Match.') ? 'error.Subd.Match' : `error.${code}`;
+      return !isMessageKey(key);
+    });
+    expect(missing).toEqual([]);
+    const failed = { code: 'Subd.Match.NotBoundary', objects: [], numbers: [2], position: null };
+    for (const locale of LOCALES) {
+      expect(messageText(errorMessage(locale, failed, nameOf))).toContain('2');
+    }
+  });
+});
+
+describe('the texts of the errors of the open cage', () => {
+  /** The codes the kernel gives: the variants of its errors of the cage, of the conversion and of an OBJ file, and the mismatches of a request. */
+  const CODES = [
+    'Cage.CurveNotMeasurable',
+    'Cage.CurveTooShort',
+    'Cage.SectionMismatch',
+    'Cage.SectionsTouch',
+    'Cage.CrossesAxis',
+    'Cage.PathUnsupported',
+    'Cage.RailDegenerate',
+    'Cage.ZeroVolume',
+    'Cage.NotFourSided',
+    'Cage.NotARow',
+    'Cage.TargetEmpty',
+    'Cage.NoTangentPlane',
+    'Cage.TargetMismatch',
+    'Cage.ShapeOutsideModel',
+    'Cage.FaceTooFewCorners',
+    'Cage.FaceTooManyCorners',
+    'Cage.FaceRepeatsVertex',
+    'Cage.FaceVertexMissing',
+    'Cage.FaceSideWithoutEdge',
+    'Cage.EdgeEndsEqual',
+    'Cage.EdgeVertexMissing',
+    'Cage.DuplicateEdge',
+    'Cage.EdgeWithoutFaces',
+    'Cage.EdgeTooManyFaces',
+    'Cage.VertexIsolated',
+    'Cage.VertexNotAFan',
+    'Cage.EdgeNotOriented',
+    'Cage.ValenceTooHigh',
+    'Cage.PositionNotFinite',
+    'Cage.PositionOutsideModel',
+    'Cage.SharpnessOutOfRange',
+    'Cage.Frozen',
+    'Cage.SizeNotPositive',
+    'Cage.CountOutOfRange',
+    'Cage.ValueOutOfRange',
+    'Cage.TooFewElements',
+    'Cage.NotManifold',
+    'Cage.StitchCounts',
+    'Cage.RepeatedVertex',
+    'Cage.NotAChain',
+    'Cage.NotBoundary',
+    'Cage.NotInner',
+    'Cage.NotSeparated',
+    'Cage.WouldPinch',
+    'Cage.NoCrossingEdge',
+    'Cage.VertexNotOnEdge',
+    'Cage.DegenerateFit',
+    'Cage.UnknownElement',
+    'Cage.EmptySelection',
+    'Cage.NotFinite',
+    'Cage.RatioOutOfRange',
+    'Cage.ZeroDirection',
+    'Cage.NoNormal',
+    'Cage.FaceWithoutNormal',
+    'Cage.Orientation',
+    'Cage.NoBoundary',
+    'Cage.InsetTooLarge',
+    'Cage.NoRing',
+    'Cage.RingCrossesItself',
+    'Cage.NoFaceBeside',
+    'Cage.OffsetFace',
+    'Cage.OffsetTooLarge',
+    'Cage.NoCommonFace',
+    'Cage.SameEdge',
+    'Cage.RepeatedPoint',
+    'Cage.ExactNeedsComponent',
+    'Cage.BevelTooLarge',
+    'Cage.BevelBoundary',
+    'Cage.BridgeCounts',
+    'Cage.BridgeKinds',
+    'Cage.NotALoop',
+    'Cage.GridCount',
+    'Cage.NoSurface',
+    'Cage.Unreachable',
+    'Cage.PullDiverged',
+    'Cage.NoTarget',
+    'Cage.SymmetryAnchorMissing',
+    'Cage.SymmetryOverlap',
+    'Cage.SymmetryVertexOutside',
+    'Cage.SymmetryVertexOffPlane',
+    'Cage.SymmetryFaceInPlane',
+    'Cage.SymmetryBroken',
+    'Cage.SymmetryNotExpandable',
+    'Cage.PlanesNotPerpendicular',
+    'Cage.SymmetryConflict',
+    'Cage.NothingKept',
+    'Cage.NoSymmetry',
+    'Cage.NoSuchImage',
+    'Cage.NotMappable',
+    'Cage.SymmetricComponent',
+    'Surface.Fold',
+    'Surface.Degenerate',
+    'Surface.ZeroVolume',
+    'Surface.Empty',
+    'Surface.FanUnsupported',
+    'Obj.BadVertex',
+    'Obj.BadFace',
+    'Obj.FaceTooSmall',
+    'Obj.FaceTooLarge',
+    'Obj.FaceRepeatsVertex',
+    'Obj.IndexOutOfRange',
+    'Obj.NotManifold',
+    'Obj.NotOrientable',
+    'Obj.Invalid',
+    'Request.UnknownElement',
+    'Request.WrongKind.Vertex',
+    'Request.NotFinite.distance',
+    'Request.BadFrame.frame',
+    'Request.ZeroDirection.direction',
+  ];
+
+  it('has a text in both languages for every code, and none falls back to the general one', () => {
+    for (const locale of ['en', 'de'] as const) {
+      const unknown = messageText(
+        subdErrorMessage(locale, { code: 'Unknown.Code', elements: [], names: [], numbers: [] }),
+      );
+      for (const code of CODES) {
+        const text = messageText(subdErrorMessage(locale, { code, elements: [], names: [], numbers: [] }));
+        expect(text, `${locale} ${code}`).not.toBe(unknown);
+      }
     }
   });
 });

@@ -20,7 +20,10 @@ use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Direction, FaceId, F
 
 use crate::prelude::*;
 use crate::tests::segment;
-use crate::{BoolOp, BooleanError, BooleanResult, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+use crate::{
+    BoolOp, BooleanError, BooleanResult, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ProfileLoop,
+    ProfileSegment, SweepCell, SweepEnd,
+};
 
 /// The relative target of the volumes.
 const VOLUME_TARGET: f64 = 1e-9;
@@ -1255,6 +1258,125 @@ fn a_sheet_across_a_sheet_trims_it_on_either_side() {
     }
 }
 
+/// The four sides of the cube of edge 10 at the origin as a sheet: the cube without its bottom and its top.
+fn cube_sides(world: &mut World) -> BodyId {
+    let solid = cube(world);
+    let ends: Vec<FaceId> = world
+        .body(solid)
+        .faces()
+        .filter(|f| {
+            let b = f.space_box();
+            (b.max.z - b.min.z).abs() < 1e-9
+        })
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(ends.len(), 2);
+    assert_eq!(world.delete_faces(&ends), vec![solid]);
+    solid
+}
+
+/// The distance of the plane of the cuts of [`cube_sides`] from the plane through two of its edges, in mm: large
+/// against the linear resolution, so that the cuts cross the faces.
+const OFF_THE_EDGES: f64 = 0.01;
+
+/// The frame of the plane x − y = d · √2, `d` from the plane through the edges of [`cube_sides`] at (0, 0) and (10, 10);
+/// its normal points to the side of larger x − y, its x axis along the diagonal, its y axis along z.
+fn diagonal_frame(d: f64) -> Frame {
+    let normal = Vec3::new(1.0, -1.0, 0.0).normalized().expect("nonzero");
+    Frame::new(normal * d, normal, Vec3::new(1.0, 1.0, 0.0)).expect("not parallel")
+}
+
+#[test]
+fn a_sheet_tool_through_edges_of_a_sheet_parts_the_faces_at_them_as_one_beside_them_does() {
+    // The four sides of the cube of edge 10 and a plane that contains two of their edges, the vertical ones at (0, 0)
+    // and (10, 10), with two sides on either side of it. In front of the plane lie the sides y = 0 and x = 10. At the
+    // distance d the plane cuts the other two sides, a strip of each, and the area in front falls by 20 · √2 · d, a
+    // line in d: the plane through the edges takes the middle of the strips.
+    let strips = 20.0 * sqrt(2.0) * OFF_THE_EDGES;
+    for (op, sign) in [(BoolOp::Subtract, -1.0), (BoolOp::Intersect, 1.0)] {
+        let mut world = World::new();
+        let target = cube_sides(&mut world);
+        let tool = sheet_in(&mut world, 2, diagonal_frame(0.0), 60.0);
+        let result = run_sheets(&mut world, target, &[tool], op, &[200.0]);
+        assert_eq!(result.bodies, vec![target], "the target keeps its ID");
+        assert_eq!(
+            world.body(target).faces().count(),
+            2,
+            "the two sides on one side of the plane"
+        );
+        let boundary = world.body(target).edges().filter(|e| e.lanes().count() == 1).count();
+        assert_eq!(
+            boundary, 6,
+            "the edges at the plane are boundary now, the other two edges are not"
+        );
+        for d in [-OFF_THE_EDGES, OFF_THE_EDGES] {
+            let mut world = World::new();
+            let target = cube_sides(&mut world);
+            let tool = sheet_in(&mut world, 2, diagonal_frame(d), 60.0);
+            run_sheets(
+                &mut world,
+                target,
+                &[tool],
+                op,
+                &[200.0 + sign * (d / OFF_THE_EDGES) * strips],
+            );
+        }
+    }
+}
+
+/// A box of 20 mm along the normal of `frame` from its plane, over a rectangle of 40 × 20 mm whose middle lies on the
+/// origin of the frame, its short side along the y axis of the frame.
+fn box_on(world: &mut World, n: u32, frame: Frame) -> BodyId {
+    let (long, short) = (20.0, 10.0);
+    let at = |x: f64, y: f64| frame.origin() + frame.x() * x + frame.y() * y;
+    let c = [
+        at(-long, -short),
+        at(long, -short),
+        at(long, short + 10.0),
+        at(-long, short + 10.0),
+    ];
+    let loops = [ProfileLoop {
+        segments: (0..4).map(|i| segment(c[i], c[(i + 1) % 4], i as u32 + 1)).collect(),
+        corners: c.to_vec(),
+    }];
+    extruded_from(world, n, frame, &loops, 20.0)
+}
+
+#[test]
+fn a_solid_tool_with_a_face_through_edges_of_a_sheet_parts_the_faces_at_them_as_one_beside_them_does() {
+    // The same sides and a box whose face lies in the plane through two of their edges, the box on the side of larger
+    // x − y: outside it lie the other two sides, inside it the sides y = 0 and x = 10, and at the distance d from the
+    // plane the face of the box cuts a strip of each of the other two.
+    let strips = 20.0 * sqrt(2.0) * OFF_THE_EDGES;
+    for (op, sign) in [(BoolOp::Subtract, 1.0), (BoolOp::Intersect, -1.0)] {
+        for d in [-OFF_THE_EDGES, 0.0, OFF_THE_EDGES] {
+            let mut world = World::new();
+            let target = cube_sides(&mut world);
+            let tool = box_on(&mut world, 2, diagonal_frame(d));
+            run_sheets(
+                &mut world,
+                target,
+                &[tool],
+                op,
+                &[200.0 + sign * (d / OFF_THE_EDGES) * strips],
+            );
+        }
+    }
+}
+
+#[test]
+fn a_plane_through_the_seam_of_a_tube_parts_it_in_two_halves() {
+    // The seam of a tube is an edge in the interior of its one face; the plane through the axis that contains it cuts
+    // the face along it and along the line opposite.
+    for op in [BoolOp::Subtract, BoolOp::Intersect] {
+        let mut world = World::new();
+        let target = tube(&mut world, 1, 5.0, 0.0, 10.0);
+        let frame = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel");
+        let tool = sheet_in(&mut world, 2, frame, 60.0);
+        run_sheets(&mut world, target, &[tool], op, &[TAU * 5.0 * 10.0 / 2.0]);
+    }
+}
+
 #[test]
 fn a_tube_through_a_sheet_cuts_a_hole_or_keeps_the_disc() {
     // The cut closes in the face: the square of side 30 at z = 0 and the side of a cylinder of radius 5 through it.
@@ -2340,5 +2462,151 @@ fn a_prism_whose_slanted_side_meets_a_wall_next_to_its_apex_edge_on_the_wall_uni
         let behind = 24.0 * 0.5 / (0.5 + delta);
         let volume = 20.0 * 25.0 * 40.0 + 25.5 * 24.0 / 2.0 * 42.0 - 0.5 * behind / 2.0 * 40.0;
         run(&mut world, block, &[prism], BoolOp::Unite, &[volume]);
+    }
+}
+
+/// The cube of edge 10 at the origin as an import describes it, with its bottom, the plane z = 0, in two Faces side by
+/// side that meet in the Edge from (5, 0, 0) to (5, 10, 0): a box with a split bottom, which no operation of the
+/// kernel merges again, as a Body made of several Faces on one plane (a SubD solid with a flat bottom, an imported
+/// part) is.
+fn cube_with_a_split_bottom(world: &mut World) -> BodyId {
+    use Direction::{Against, Along};
+    let corner = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    // The bottom A B C D E F around, the top A′ C′ D′ F′ above A, C, D and F.
+    let vertices = vec![
+        corner(0.0, 0.0, 0.0),
+        corner(5.0, 0.0, 0.0),
+        corner(10.0, 0.0, 0.0),
+        corner(10.0, 10.0, 0.0),
+        corner(5.0, 10.0, 0.0),
+        corner(0.0, 10.0, 0.0),
+        corner(0.0, 0.0, 10.0),
+        corner(10.0, 0.0, 10.0),
+        corner(10.0, 10.0, 10.0),
+        corner(0.0, 10.0, 10.0),
+    ];
+    // AB, BC, CD, DE, EF, FA, the split BE, then AA′, CC′, DD′, FF′ and the top A′C′, C′D′, D′F′, F′A′.
+    let ends = [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 4),
+        (4, 5),
+        (5, 0),
+        (1, 4),
+        (0, 6),
+        (2, 7),
+        (3, 8),
+        (5, 9),
+        (6, 7),
+        (7, 8),
+        (8, 9),
+        (9, 6),
+    ];
+    let edges = ends
+        .iter()
+        .map(|&(start, end)| BoundaryEdge {
+            curve: Curve::Line(Line::new(
+                vertices[start],
+                (vertices[end] - vertices[start]).normalized().expect("apart"),
+            )),
+            start,
+            end,
+        })
+        .collect();
+    let face = |origin: Vec3, normal: Vec3, x: Vec3, lanes: Vec<(usize, Direction)>| BoundaryFace {
+        surface: Surface::Plane(Plane::new(Frame::new(origin, normal, x).expect("not parallel"))),
+        facing: Facing::Outward,
+        loops: vec![lanes],
+        points: Vec::new(),
+    };
+    let top = corner(0.0, 0.0, 10.0);
+    let faces = vec![
+        face(
+            Vec3::ZERO,
+            -Vec3::Z,
+            Vec3::X,
+            vec![(5, Against), (4, Against), (6, Against), (0, Against)],
+        ),
+        face(
+            Vec3::ZERO,
+            -Vec3::Z,
+            Vec3::X,
+            vec![(6, Along), (3, Against), (2, Against), (1, Against)],
+        ),
+        face(
+            top,
+            Vec3::Z,
+            Vec3::X,
+            vec![(11, Along), (12, Along), (13, Along), (14, Along)],
+        ),
+        face(
+            Vec3::ZERO,
+            -Vec3::Y,
+            Vec3::X,
+            vec![(0, Along), (1, Along), (8, Along), (11, Against), (7, Against)],
+        ),
+        face(
+            corner(10.0, 0.0, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            vec![(2, Along), (9, Along), (12, Against), (8, Against)],
+        ),
+        face(
+            corner(0.0, 10.0, 0.0),
+            Vec3::Y,
+            Vec3::X,
+            vec![(3, Along), (4, Along), (10, Along), (13, Against), (9, Against)],
+        ),
+        face(
+            Vec3::ZERO,
+            -Vec3::X,
+            Vec3::Y,
+            vec![(5, Along), (7, Along), (14, Against), (10, Against)],
+        ),
+    ];
+    let spec = BoundarySpec {
+        vertices,
+        edges,
+        solids: vec![BoundarySolid { shells: vec![faces] }],
+        sheets: Vec::new(),
+    };
+    let named = |cell: crate::ImportCell| {
+        let (kind, n) = match cell {
+            crate::ImportCell::Body(i) => (Token::Body, i),
+            crate::ImportCell::Face(i) => (Token::Face, i),
+            crate::ImportCell::Edge(i) => (Token::Line, i),
+            crate::ImportCell::Vertex(i) => (Token::Point, i),
+        };
+        Some(Name::numbered(None, kind, n as u32 + 1))
+    };
+    world.import_bodies(&spec, named).expect("a cube")[0]
+}
+
+#[test]
+fn a_cylinder_whose_cap_lies_across_two_coplanar_faces_of_the_bottom_adds_or_takes_its_volume() {
+    // The analytic counterpart of the circle of a cap across the four Faces of the flat bottom of a SubD solid. The cap
+    // of a column of radius 2 lies in the plane of the bottom across the Edge between its two Faces: a circle that lies
+    // on the plane over its whole range, with each Face holding its part of it. United the column is a boss under the
+    // bottom, subtracted a blind bore from it. The centre of the circle is on the Edge, as the circle meets both Faces
+    // alike, or beside it, as the seam of the circle lies in one Face.
+    for (x, y) in [(5.0, 5.0), (4.0, 5.0), (6.5, 3.0)] {
+        let (r, h) = (2.0, 3.0);
+        let of_column = PI * r * r * h;
+        let mut world = World::new();
+        let cube = cube_with_a_split_bottom(&mut world);
+        let boss = column(&mut world, 2, x, y, r, -h, h);
+        let united = run(&mut world, cube, &[boss], BoolOp::Unite, &[1000.0 + of_column]);
+        assert_eq!(united.bodies, vec![cube], "({x}, {y})");
+        assert_eq!(
+            united.overlaps,
+            vec![false],
+            "({x}, {y}): a boss under the bottom shares no volume"
+        );
+        let mut world = World::new();
+        let cube = cube_with_a_split_bottom(&mut world);
+        let bore = column(&mut world, 2, x, y, r, 0.0, h);
+        let cut = run(&mut world, cube, &[bore], BoolOp::Subtract, &[1000.0 - of_column]);
+        assert_eq!(cut.bodies, vec![cube], "({x}, {y})");
     }
 }

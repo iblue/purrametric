@@ -1,0 +1,19 @@
+description = "A prism of radius 5 and length 12 with a triangle at each end and three quads around."
+
+# Checked by hand: the 6 vertices have valence 3 and the two face points valence 3, so every cell is of level 2 (a cell of
+# a triangle has two irregular corners, and a fan has one level): 6 vertex caps of 3 cells and 2 face point caps of 3 cells,
+# 24 caps. A triangle is 12 cells of level 2, 6 caps and 6 single Faces: 12 with both caps and rectangles. A quad is 16
+# cells: 4 caps, and of the 12 regular cells the 4 along the triangle are single (the spokes of the face point caps run
+# on through the quad) and the other 8 form 4 pairs: 12 Faces per quad, 36 with all three. Together 24 + 36 = 60 (24 caps,
+# 36 rectangles). Euler: 62 - 120 + 60 = 2; the Vertices and Edges were not counted by hand.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 60
+edges = 120
+vertices = 62
+genus = 0
+volume = 88.02511312791512
+area = 106.89709828095366
+centroid = [-0.0000000000000005134781488891349, 0.00000000000000029669991416138163, 6.0]

@@ -9,6 +9,7 @@ import type { CurvatureMapView } from "./CurvatureMapView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
+import type { FrameView } from "./FrameView";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { MassPropertiesView } from "./MassPropertiesView";
@@ -21,6 +22,9 @@ import type { RequestError } from "./RequestError";
 import type { SeedParameterView } from "./SeedParameterView";
 import type { SketchView } from "./SketchView";
 import type { SnapPointView } from "./SnapPointView";
+import type { SubdElement } from "./SubdElement";
+import type { SubdFindingsView } from "./SubdFindingsView";
+import type { SubdView } from "./SubdView";
 import type { UnwrapStageView } from "./UnwrapStageView";
 
 /**
@@ -127,6 +131,55 @@ seedParameters: Array<SeedParameterView>, } | { "type": "sketch",
 sketch: SketchView, 
 /**
  * The changes of the views; after [`RequestBody::OpenSketch`] the base view of the sketch's feature.
+ */
+views: Array<ModelView>, } | { "type": "subd", 
+/**
+ * The cage and its surface, as a difference. Boxed, because it is far larger than the other variants.
+ */
+subd: SubdView, 
+/**
+ * The elements the operations of the request created; empty for a request without operations.
+ */
+created: Array<SubdElement>, 
+/**
+ * The elements the last tool of the request leaves selected, so that the next drag continues the tool.
+ */
+selection: Array<SubdElement>, 
+/**
+ * The largest distance, in mm, between the surface of the cage and the geometry a tool of the request put it
+ * on: measured by Match between the boundary curve of the surface and the target; none if no operation of the
+ * request measured one.
+ */
+deviation: number | null, 
+/**
+ * The changes of the views; after [`RequestBody::OpenSubd`] the base view of the feature, which shows what the
+ * cage is drawn among.
+ */
+views: Array<ModelView>, } | { "type": "subdSelection", 
+/**
+ * The elements found, each kind in ascending order of the numbers and images.
+ */
+elements: Array<SubdElement>, } | { "type": "subdFrame", 
+/**
+ * The frame: its origin the centre of the limit points of the selected vertices, its z axis the mean of the normals
+ * of the surface there (the z axis of the world where they cancel), its x axis along the first selected edge
+ * projected into the normal plane (the x axis of the world where there is none), y right-handed.
+ */
+frame: FrameView, } | { "type": "subdFindings", 
+/**
+ * What Check finds.
+ */
+findings: SubdFindingsView, } | { "type": "subdMesh", 
+/**
+ * The text of the OBJ file. The UI saves it as it is.
+ */
+content: string, } | { "type": "subdClosed", 
+/**
+ * The part, if it changed.
+ */
+part: PartView | null, 
+/**
+ * The changes of the views.
  */
 views: Array<ModelView>, } | { "type": "views", 
 /**

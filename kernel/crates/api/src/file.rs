@@ -36,24 +36,28 @@ use pm_features::{
     MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
     PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature,
-    SketchPlacement, SplitLineFeature, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, Thread,
+    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
-use pm_geometry::{CarriedParameters, Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve};
+use pm_geometry::{CarriedParameters, Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve, Plane};
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
     RegionSide, SplitGroup, Token,
 };
-use pm_numerics::{Box3, Motion2, Vec2, Vec3, compare_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, Box3, Motion2, Vec2, Vec3, compare_exact};
 use pm_operations::Propagation;
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
     ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
     FixedCurveEntity, FixedPlaneEntity, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity,
     PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy, ValueConstraint as V,
+};
+use pm_subd::{
+    Cage, CageContent, EdgeContent, FaceContent, MatchContinuity, Sharpness, SubdFaces, Symmetry, SymmetryKind,
+    VertexContent,
 };
 use serde::{Deserialize, Serialize};
 
@@ -630,6 +634,17 @@ enum FeatureFile {
         suppressed: bool,
         sketch: ReferenceFile,
     },
+    Subd {
+        name: NameIndex,
+        suppressed: bool,
+        #[serde(default, skip_serializing_if = "SubdFacesFile::is_merged")]
+        faces: SubdFacesFile,
+        cage: CageFile,
+        /// The matches the feature applies to its cage when it regenerates; none for a feature without, which is not
+        /// written.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        matches: Vec<SubdMatchFile>,
+    },
     Hole {
         name: NameIndex,
         suppressed: bool,
@@ -953,6 +968,167 @@ enum BooleanFile {
 struct MeowPieceFile {
     piece: ReferenceFile,
     continuity: ContinuityFile,
+}
+
+/// Whether the rectangles of cells of a Subd feature may reach across the edges of its cage.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SubdFacesFile {
+    #[default]
+    Merged,
+    PerCageFace,
+}
+
+impl SubdFacesFile {
+    /// True for the default, which is not written.
+    fn is_merged(&self) -> bool {
+        matches!(self, SubdFacesFile::Merged)
+    }
+}
+
+/// A Match a Subd feature keeps: the numbers of the vertices of its chain, the references to the curves of its target and
+/// its continuity.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SubdMatchFile {
+    chain: Vec<u32>,
+    target: Vec<ReferenceFile>,
+    continuity: SubdMatchContinuityFile,
+}
+
+/// How the surface of a cage continues from a matched chain.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SubdMatchContinuityFile {
+    G0,
+    G1,
+}
+
+/// The cage of a Subd feature: every element with its number, and the next number of each kind, so that a number is
+/// never given twice, also not after elements were removed.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CageFile {
+    vertices: Vec<CageVertexFile>,
+    edges: Vec<CageEdgeFile>,
+    faces: Vec<CageFaceFile>,
+    next_vertex: u32,
+    next_edge: u32,
+    next_face: u32,
+    /// The symmetries of the components of the cage; none for a cage without any, which is not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    symmetries: Vec<CageSymmetryFile>,
+}
+
+/// The symmetry of one component of a cage: the number of its anchor face and its group.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CageSymmetryFile {
+    component: u32,
+    kind: SymmetryKindFile,
+}
+
+/// The group and the fundamental domain of a symmetry.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum SymmetryKindFile {
+    /// One to three mutually perpendicular planes, the normal of each pointing into the domain.
+    Mirror { planes: Vec<AxesFile> },
+    /// A turn about an axis by 2π / `count`: the frame whose z axis is the axis and whose x axis points along the first
+    /// bounding half-plane.
+    Radial { axis: AxesFile, count: u32 },
+}
+
+/// A frame as its origin and its three axes, written as they are held, so that what lies exactly on a plane of a
+/// symmetry still does after a file.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AxesFile {
+    origin: [f64; 3],
+    x: [f64; 3],
+    y: [f64; 3],
+    z: [f64; 3],
+}
+
+impl AxesFile {
+    /// The file form of a frame.
+    fn of(frame: &Frame) -> AxesFile {
+        AxesFile {
+            origin: frame.origin().into(),
+            x: frame.x().into(),
+            y: frame.y().into(),
+            z: frame.z().into(),
+        }
+    }
+
+    /// The frame with exactly these axes.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for numbers that are not finite, axes that are no unit vectors or not at a right angle.
+    fn frame(&self) -> Result<Frame, Refusal> {
+        let [origin, x, y, z] = [self.origin, self.x, self.y, self.z].map(Vec3::from);
+        let unit = |v: &Vec3| v.is_finite() && v.is_unit();
+        let right = |a: &Vec3, b: &Vec3| a.is_perpendicular_within(*b, 1.0, ANGULAR_RESOLUTION);
+        if !(origin.is_finite() && unit(&x) && unit(&y) && unit(&z) && right(&x, &y) && right(&y, &z) && right(&z, &x))
+        {
+            return Err(Refusal::BadRequest(
+                "a frame of a symmetry of a cage has axes that are no unit vectors at a right angle".to_string(),
+            ));
+        }
+        Ok(Frame::from_axes(origin, x, y, z))
+    }
+}
+
+/// A vertex of a cage.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CageVertexFile {
+    number: u32,
+    position: [f64; 3],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    corner: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    frozen: bool,
+}
+
+/// An edge of a cage with its two vertices by number and its tag.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CageEdgeFile {
+    number: u32,
+    vertices: [u32; 2],
+    #[serde(default, skip_serializing_if = "SharpnessFile::is_smooth")]
+    sharpness: SharpnessFile,
+}
+
+/// A face of a cage with its vertices by number, in order.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CageFaceFile {
+    number: u32,
+    vertices: Vec<u32>,
+}
+
+/// The tag of an edge of a cage.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SharpnessFile {
+    #[default]
+    Smooth,
+    Semi(f32),
+    Crease,
+}
+
+impl SharpnessFile {
+    /// True for the default, which is not written.
+    fn is_smooth(&self) -> bool {
+        matches!(self, SharpnessFile::Smooth)
+    }
 }
 
 /// A level of geometric continuity.
@@ -2886,6 +3062,27 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             suppressed: f.header().is_suppressed(),
             sketch: reference(f.sketch(), table),
         },
+        Feature::Subd(f) => FeatureFile::Subd {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            faces: match f.faces() {
+                SubdFaces::Merged => SubdFacesFile::Merged,
+                SubdFaces::PerCageFace => SubdFacesFile::PerCageFace,
+            },
+            cage: cage_file(&f.cage().content()),
+            matches: f
+                .matches()
+                .iter()
+                .map(|m| SubdMatchFile {
+                    chain: m.chain.clone(),
+                    target: m.target.iter().map(|r| reference(r, table)).collect(),
+                    continuity: match m.continuity {
+                        MatchContinuity::G0 => SubdMatchContinuityFile::G0,
+                        MatchContinuity::G1 => SubdMatchContinuityFile::G1,
+                    },
+                })
+                .collect(),
+        },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -3068,6 +3265,161 @@ fn axis_file(choice: &AxisChoice, table: &mut NameWriter) -> AxisChoiceFile {
             dimension: table.name(dimension),
         },
     }
+}
+
+/// The file form of the content of a cage: its elements by number in ascending order.
+fn cage_file(content: &CageContent) -> CageFile {
+    CageFile {
+        vertices: content
+            .vertices
+            .iter()
+            .map(|v| CageVertexFile {
+                number: v.number,
+                position: v.position.into(),
+                corner: v.corner,
+                frozen: v.frozen,
+            })
+            .collect(),
+        edges: content
+            .edges
+            .iter()
+            .map(|e| CageEdgeFile {
+                number: e.number,
+                vertices: e.vertices,
+                sharpness: match e.sharpness {
+                    Sharpness::Smooth => SharpnessFile::Smooth,
+                    Sharpness::Semi(s) => SharpnessFile::Semi(s),
+                    Sharpness::Crease => SharpnessFile::Crease,
+                },
+            })
+            .collect(),
+        faces: content
+            .faces
+            .iter()
+            .map(|f| CageFaceFile {
+                number: f.number,
+                vertices: f.vertices.clone(),
+            })
+            .collect(),
+        next_vertex: content.next[0],
+        next_edge: content.next[1],
+        next_face: content.next[2],
+        symmetries: content
+            .symmetries
+            .iter()
+            .map(|symmetry| CageSymmetryFile {
+                component: symmetry.component(),
+                kind: match symmetry.kind() {
+                    SymmetryKind::Mirror { planes } => SymmetryKindFile::Mirror {
+                        planes: planes.iter().map(|plane| AxesFile::of(plane.frame())).collect(),
+                    },
+                    SymmetryKind::Radial { axis, count } => SymmetryKindFile::Radial {
+                        axis: AxesFile::of(axis),
+                        count: *count,
+                    },
+                },
+            })
+            .collect(),
+    }
+}
+
+/// The cage of the Subd feature `feature` from its file form, checked: every invariant of a cage holds, and a file that
+/// violates one is refused with the element that violates it, named as in the feature (`Subd 1 / Face 12`).
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number given twice or not below the next number of its kind, a vertex an edge or a
+/// face names that is not in the file, and every violation of the invariants of a cage ([`Cage::check`]).
+fn read_cage(feature: &Name, file: &CageFile) -> Result<Cage, Refusal> {
+    use pm_subd::{ContentError, Element, ElementKind};
+    let element =
+        |kind: ElementKind, number: u32| Name::numbered(Some(feature.clone()), kind.token(), number).to_text();
+    let content = CageContent {
+        vertices: file
+            .vertices
+            .iter()
+            .map(|v| VertexContent {
+                number: v.number,
+                position: Vec3::from(v.position),
+                corner: v.corner,
+                frozen: v.frozen,
+            })
+            .collect(),
+        edges: file
+            .edges
+            .iter()
+            .map(|e| EdgeContent {
+                number: e.number,
+                vertices: e.vertices,
+                sharpness: match e.sharpness {
+                    SharpnessFile::Smooth => Sharpness::Smooth,
+                    SharpnessFile::Semi(s) => Sharpness::Semi(s),
+                    SharpnessFile::Crease => Sharpness::Crease,
+                },
+            })
+            .collect(),
+        faces: file
+            .faces
+            .iter()
+            .map(|f| FaceContent {
+                number: f.number,
+                vertices: f.vertices.clone(),
+            })
+            .collect(),
+        next: [file.next_vertex, file.next_edge, file.next_face],
+        symmetries: file
+            .symmetries
+            .iter()
+            .map(|symmetry| {
+                let bad = |error: pm_subd::CageError| {
+                    Refusal::BadRequest(format!(
+                        "the symmetry of the cage of {} is not valid: {error:?}",
+                        feature.to_text()
+                    ))
+                };
+                let kind = match &symmetry.kind {
+                    SymmetryKindFile::Mirror { planes } => {
+                        let planes = planes
+                            .iter()
+                            .map(|axes| axes.frame().map(Plane::new))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        SymmetryKind::mirror(&planes).map_err(bad)?
+                    }
+                    SymmetryKindFile::Radial { axis, count } => {
+                        SymmetryKind::radial(axis.frame()?, *count).map_err(bad)?
+                    }
+                };
+                Ok(Symmetry::new(symmetry.component, kind))
+            })
+            .collect::<Result<Vec<_>, Refusal>>()?,
+    };
+    let cage = Cage::from_content(&content).map_err(|error| {
+        Refusal::BadRequest(match error {
+            ContentError::DuplicateNumber { kind, number } => {
+                format!("the cage of {} has {} twice", feature.to_text(), element(kind, number))
+            }
+            ContentError::NumberNotBelowNext { kind, number } => format!(
+                "the cage of {} has {}, whose number is not below the next number of its kind",
+                feature.to_text(),
+                element(kind, number)
+            ),
+            ContentError::VertexMissing { kind, number, vertex } => format!(
+                "the cage of {}: {} names {}, which the cage does not have",
+                feature.to_text(),
+                element(kind, number),
+                element(ElementKind::Vertex, vertex)
+            ),
+        })
+    })?;
+    cage.check().map_err(|error| {
+        let at = error.element().map(|e: Element| cage.name_of(feature, e).to_text());
+        Refusal::BadRequest(format!(
+            "the cage of {} violates {:?} at {}",
+            feature.to_text(),
+            error.invariant(),
+            at.unwrap_or_else(|| "no element".to_string())
+        ))
+    })?;
+    Ok(cage)
 }
 
 /// The file form of the choice of a plane.
@@ -4604,6 +4956,40 @@ impl NameReader<'_> {
             FeatureFile::SplitLine { name, sketch, .. } => {
                 Feature::SplitLine(SplitLineFeature::new(self.at(*name)?, self.reference(sketch)?))
             }
+            FeatureFile::Subd {
+                name,
+                faces,
+                cage,
+                matches,
+                ..
+            } => {
+                let name = self.at(*name)?;
+                let faces = match faces {
+                    SubdFacesFile::Merged => SubdFaces::Merged,
+                    SubdFacesFile::PerCageFace => SubdFaces::PerCageFace,
+                };
+                let cage = read_cage(&name, cage)?;
+                let matches = matches
+                    .iter()
+                    .map(|m| {
+                        if m.chain.len() < 2 || m.target.is_empty() {
+                            return Err(Refusal::BadRequest(format!(
+                                "a match of {} needs a chain of two vertices and a target",
+                                name.to_text()
+                            )));
+                        }
+                        Ok(SubdMatch {
+                            chain: m.chain.clone(),
+                            target: m.target.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
+                            continuity: match m.continuity {
+                                SubdMatchContinuityFile::G0 => MatchContinuity::G0,
+                                SubdMatchContinuityFile::G1 => MatchContinuity::G1,
+                            },
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Refusal>>()?;
+                Feature::Subd(SubdFeature::new(name, Arc::new(cage), faces).with_matches(matches))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -4676,6 +5062,7 @@ impl NameReader<'_> {
         | FeatureFile::Thicken { suppressed, .. }
         | FeatureFile::Hollow { suppressed, .. }
         | FeatureFile::SplitLine { suppressed, .. }
+        | FeatureFile::Subd { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

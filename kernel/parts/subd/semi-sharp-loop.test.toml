@@ -1,0 +1,14 @@
+description = "A grid of 6 x 4 faces with the six edges of its middle row of sharpness 2."
+
+# Not counted by hand: the cells beside the edges of sharpness 2 are of level 2 and the others of level 1, and the
+# rectangles of each level are cut by the change of level and by the lines that run on from it; the counts below are the
+# kernel's (48 Faces, 123 Edges, 76 Vertices; Euler for the disc: 76 - 123 + 48 = 1). No Edge is sharp.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 48
+edges = 123
+vertices = 76
+genus = 0
+area = 158.7612860705384

@@ -1,0 +1,46 @@
+{
+  "test": "subd/twisted-torus",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": true,
+      "shells": 1,
+      "faces": 1,
+      "edges": 1,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 795.3971100569316,
+      "area": 673.5936602124505,
+      "centroid": [
+        1.366495219725743e-16,
+        3.625482629834862e-16,
+        -2.4471473964190115e-16
+      ],
+      "min": [
+        -9.474793289003248,
+        -9.474793289003248,
+        -2.4898330358802614
+      ],
+      "max": [
+        9.474793289003248,
+        9.474793289003248,
+        2.4898330358802614
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 1541,
+        "SurfaceEvaluations": 1538
+      }
+    }
+  ]
+}

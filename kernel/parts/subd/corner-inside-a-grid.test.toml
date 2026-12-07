@@ -1,0 +1,17 @@
+description = "A grid of 4 x 4 faces with a corner tag on the vertex in the middle: four faces meet there."
+
+# Checked by hand: the four faces of the vertex run all the way around it with no sharp edge: one closed fan of four
+# corner frames (the cells of level 1 at the vertex, of 8 x 8 cells in all, the frames at the places 3 to 5 of both
+# directions), the four spokes sharp at the vertex. The sides of the frames run straight on across the grid, in the
+# lines at 3, 4 and 5 cells (of 8) in both directions, which with the border cut it into 4 x 4 blocks: 4 frames and 12
+# rectangles, 16 Faces. The Vertices are the 5 x 5 crossings, 25, the Edges 5 lines of 4 segments in each direction:
+# 40. Euler for the disc: 25 - 40 + 16 = 1.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 16
+edges = 40
+vertices = 25
+genus = 0
+area = 106.89195426048109

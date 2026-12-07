@@ -66,6 +66,8 @@ mod seed;
 mod sketch_feature;
 mod split_line;
 mod state;
+mod subd;
+mod subd_geometry;
 mod surface_laid;
 mod surface_placement;
 mod surface_regions;
@@ -121,6 +123,8 @@ pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
 pub use split_line::SplitLineFeature;
 pub use state::{CurveEntry, PlacedCurve, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
+pub use subd::{SubdFailure, SubdFeature, SubdMatch};
+pub use subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces, LaidRegion};
 pub use surface_placement::{ImagePiece, PlacedFace, SmoothNeighbours, SurfacePlacement};
 pub use surface_regions::{SurfaceRegion, SurfaceRegions};
@@ -198,6 +202,8 @@ mod seed_tests;
 mod spline_tests;
 #[cfg(test)]
 mod split_line_tests;
+#[cfg(test)]
+mod subd_tests;
 #[cfg(test)]
 mod surface_extrude_tests;
 #[cfg(test)]

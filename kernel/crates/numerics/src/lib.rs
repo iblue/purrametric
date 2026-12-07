@@ -47,6 +47,7 @@ mod bound;
 mod box_tree;
 mod boxes;
 mod compare;
+mod conjugate;
 #[cfg(test)]
 mod enclosure_tests;
 mod exact;
@@ -88,9 +89,10 @@ pub use antiderivative::Antiderivative;
 pub use band::{BAND_MAX_PARTS, Band, BandBounds, BandError, BandPart, Verdict};
 pub use bernstein::{
     BERNSTEIN_BOUND_CAPACITY, BERNSTEIN_BOUND_HALVINGS, BERNSTEIN_CAPACITY, BernsteinBound, InnerProductSpace,
-    VectorSpace, bernstein_product, bernstein_product_of, bernstein_product_over, bernstein_split_left,
-    bernstein_split_right, bernstein_to_power, bernstein_value_and_slope, bernstein_within, binomial, power_derivative,
-    power_derivatives, power_to_bernstein,
+    VectorSpace, bernstein_derivative_gram, bernstein_elevate, bernstein_elevation_matrix, bernstein_gram,
+    bernstein_product, bernstein_product_of, bernstein_product_over, bernstein_split_left, bernstein_split_right,
+    bernstein_to_power, bernstein_value_and_slope, bernstein_within, binomial, power_derivative, power_derivatives,
+    power_to_bernstein,
 };
 pub use bound::{LowerBound, UpperBound};
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
@@ -99,6 +101,7 @@ pub use compare::{
     Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, equal_exact, first_of_least,
     larger_exact, largest_exact, least_ordered_assignment, nearest_approaches, smaller_exact, smallest_exact,
 };
+pub use conjugate::{CgSolution, ConjugateGradient};
 pub use extremum::{EXTREMUM_MAX_STEPS, Extremum};
 pub use graphs::bridges;
 pub use hasher::{SplitMix64, StableHasher};

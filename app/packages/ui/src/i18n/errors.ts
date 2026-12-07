@@ -3,7 +3,15 @@
 // `{rest}` all of them after the first (e.g. the curves of a guide after the sketch it misses), `{n0}`, `{n1}`, … the
 // numbers. An object stands in the message as a piece of its own, by the label the caller gives it, so that the page
 // can show it as a reference to the object.
-import { PROTOCOL_VERSION, type NameId, type Revived, type ErrorView, type RequestError } from '@purrametric/protocol';
+import {
+  PROTOCOL_VERSION,
+  type NameId,
+  type Revived,
+  type ErrorView,
+  type RequestError,
+  type SubdElement,
+  type SubdErrorView,
+} from '@purrametric/protocol';
 import type { NoticeMessage } from '@purrametric/store';
 
 import {
@@ -14,6 +22,7 @@ import {
   type Message,
   type MessagePart,
   type MessageValues,
+  messageText,
   translateMessage,
 } from './i18n';
 
@@ -48,6 +57,9 @@ const WRAPPERS: Readonly<
   Image: { key: 'error.Image', objects: 1, numbers: 0 },
 };
 
+/** The start of the code of a stored match that failed on the cage: the rest is the code of the error of the cage. */
+const STORED_MATCH_FAILURE = 'Subd.Match.';
+
 /**
  * The message of an error of the kernel, by its code; a code without a text shows a general text with the code. A code
  * that wraps the error of a seed feature in a copy (`WRAPPERS`) says where it arose and then words the error itself.
@@ -56,6 +68,16 @@ const WRAPPERS: Readonly<
  * None.
  */
 export function errorMessage(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): Message {
+  if (error.code.startsWith(STORED_MATCH_FAILURE)) {
+    // The tool of a stored match failed on the cage: the number of the match first, then those of the error of the cage.
+    const reason = subdErrorMessage(locale, {
+      code: `Cage.${error.code.slice(STORED_MATCH_FAILURE.length)}`,
+      elements: [],
+      names: [],
+      numbers: error.numbers.slice(1),
+    });
+    return translateMessage(locale, 'error.Subd.Match', { ...errorValues(locale, error, nameOf), reason });
+  }
   const [first, ...rest] = error.code.split('.');
   const wrapper = first === undefined ? undefined : WRAPPERS[first];
   if (wrapper !== undefined && rest.length > 0) {
@@ -77,6 +99,55 @@ export function errorMessage(locale: Locale, error: Revived<ErrorView>, nameOf: 
   }
   const key = `error.${error.code}`;
   return translateMessage(locale, isMessageKey(key) ? key : 'error.unknownCode', errorValues(locale, error, nameOf));
+}
+
+/** What a message calls an element of the open cage: its kind and number, and its image if it is not the first. */
+function subdElementText(locale: Locale, element: Revived<SubdElement>): string {
+  const own = translateMessage(locale, `subd.element.${element.kind}`, { number: element.number });
+  if (element.image === 0) {
+    return messageText(own);
+  }
+  return messageText(translateMessage(locale, 'subd.element.image', { element: own, image: element.image }));
+}
+
+/**
+ * The message of an error of the open cage (an operation that failed, a request that names what the cage does not
+ * have, a cage that cannot be converted, an OBJ file that makes no cage), by its code `<family>.<variant>[.<parameter>]`.
+ * The elements are `{e0}`, `{e1}`, … and `{elements}`, the numbers `{n0}`, … and `{lines}`, the parameter an operation
+ * is about `{parameter}` (its own text for an operation, the name of the field for a request). An OBJ file whose faces
+ * make no valid cage wraps the error of the cage: `Obj.Invalid.<variant of the cage>`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function subdErrorMessage(locale: Locale, error: Revived<SubdErrorView>): Message {
+  const [family = '', variant = '', ...rest] = error.code.split('.');
+  const elements = error.elements.map((element) => subdElementText(locale, element));
+  const values: Record<string, string | number | Message> = {
+    code: error.code,
+    elements: elements.join(', '),
+    lines: error.numbers.join(', '),
+  };
+  elements.forEach((text, i) => {
+    values[`e${i}`] = text;
+  });
+  error.numbers.forEach((value, i) => {
+    values[`n${i}`] = value;
+  });
+  const parameter = rest.join('.');
+  if (family === 'Obj' && variant === 'Invalid') {
+    values['reason'] = subdErrorMessage(locale, { ...error, code: `Cage.${parameter}`, elements: [] });
+  } else if (family === 'Cage') {
+    const own = `subd.parameter.${parameter}`;
+    values['parameter'] = isMessageKey(own) ? translateMessage(locale, own) : parameter;
+  } else if (family === 'Request' && variant === 'WrongKind') {
+    const own = `subd.kind.${parameter}`;
+    values['kind'] = isMessageKey(own) ? translateMessage(locale, own) : parameter;
+  } else {
+    values['parameter'] = parameter;
+  }
+  const key = `subd.error.${family}.${variant}`;
+  return translateMessage(locale, isMessageKey(key) ? key : 'subd.error.unknownCode', values);
 }
 
 /**
@@ -122,6 +193,8 @@ export function requestErrorMessage(locale: Locale, error: Revived<RequestError>
     case 'refused':
     case 'sketch':
       return errorMessage(locale, error.error, nameOf);
+    case 'subd':
+      return subdErrorMessage(locale, error.error);
     case 'sessionLost':
       return translateMessage(locale, 'requestError.sessionLost');
     case 'internal':

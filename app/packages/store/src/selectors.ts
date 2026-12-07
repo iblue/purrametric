@@ -51,7 +51,7 @@ export function activeView(mode: Mode): ViewKind {
   if (mode.kind === 'editFeature') {
     return mode.draft.reference;
   }
-  if (mode.kind === 'sketch') {
+  if (mode.kind === 'sketch' || mode.kind === 'subd') {
     return 'Base';
   }
   return 'Main';
@@ -89,6 +89,7 @@ export function markedErrors(
       );
     }
     case 'sketch':
+    case 'subd':
       return [];
   }
 }

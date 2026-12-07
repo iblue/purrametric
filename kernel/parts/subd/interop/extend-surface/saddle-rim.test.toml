@@ -1,0 +1,13 @@
+description = "The whole rim of the saddle extended by 1 mm along its surface. The extension of a NURBS beyond its knots is proved regular over a box whose sides reach as far as the whole box allows, and the Face grows by a band along each Edge of the rim and a square at each corner. The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# Checked: the rim is four straight lines of 12.78 mm along the surface, so the band of 1 mm adds 51.13 mm² and each corner a square of about 0.99 mm²: 55.10 mm²; the kernel adds 55.57 (the test
+# the_extension_of_the_saddle_adds_a_band_of_its_length_along_the_rim_and_a_square_at_each_corner).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 48
+edges = 110
+vertices = 63
+genus = 0
+area = 205.88774874838265

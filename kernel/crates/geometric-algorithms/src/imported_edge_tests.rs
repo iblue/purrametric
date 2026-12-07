@@ -944,20 +944,30 @@ fn a_strip_narrower_than_the_zone_of_its_touch_is_decided_by_the_crest_along_its
     assert_eq!((touches, crossings), (5, 2));
 }
 
+/// The v extent within which an undecided region of a pair of the round lies at its side v = 0, in the parameter of the
+/// round: the zone of the touch of the round with the cylinder there is 8·10⁻⁵ wide.
+const REGION_AT_THE_SIDE: f64 = 1e-4;
+
+/// The most undecided regions of the pair whose region is a strip of a round along its side.
+const MOST_REGIONS_AT_THE_SIDE: usize = 4;
+
 /// The pair whose region is a strip of a round along its side, 1.4 zones of its touch with the cylinder wide, where
-/// the surface of the round has no continuation beyond that side: a ribbon about the crest along the side would lie
-/// half beyond the surface. Its band is decided over ribbons cut to the surface. Where the side stays within the
-/// tolerance of the cylinder and crosses it four times on the way, the touch along it is one branch; where the least
-/// gap crosses zero, a branch crosses the strip; a crossing of two branches that the surfaces only come near (the
-/// least gap stays 0.75 tolerances above zero) and a branch whose end at the crest is not reached are undecided
-/// regions. Before, no crest was decided there and the subdivision ran to its limit: a second, nine regions.
+/// the surface of the round continues beyond that side without a fold: a ribbon about the crest along the side lies
+/// half on the continuation. Its band is decided over ribbons that reach onto it. Where the side stays within the
+/// tolerance of the cylinder and crosses it four times on the way, the touch along it is decided by its crest: one long
+/// touch and a short one about each of two crossings; where the least gap crosses zero, a branch crosses the strip; a
+/// crossing of two branches that the surfaces only come near (the least gap stays 0.75 tolerances above zero) and a
+/// branch whose end at the crest is not reached are undecided regions, at the side.
 #[test]
-fn a_touch_along_a_side_beyond_which_the_surface_has_no_continuation_is_decided_from_within() {
+fn a_touch_along_a_side_of_a_round_that_continues_is_decided_with_the_undecided_regions_at_its_rim() {
     let (a, b, region, hints, tol) = within_the_knots(pair_00459992());
     asked(within_the_knots(pair_00459992()), "00459992");
     let x = a.intersect(&b, &region, &hints, tol).expect("answered");
     assert!(
-        x.uncertain.len() <= 2 && x.uncertain.iter().all(|u| u.reason == crate::UncertainReason::Tracing),
+        x.uncertain.len() <= MOST_REGIONS_AT_THE_SIDE
+            && x.uncertain
+                .iter()
+                .all(|u| u.reason == crate::UncertainReason::Tracing && u.uv_b.max.y < REGION_AT_THE_SIDE),
         "{:?}",
         x.uncertain
     );
@@ -966,11 +976,26 @@ fn a_touch_along_a_side_beyond_which_the_surface_has_no_continuation_is_decided_
         .iter()
         .filter(|r| r.contact == crate::Contact::Tangential)
         .collect();
-    let [touch] = touches[..] else {
-        panic!("one touch along the side, got {}", touches.len());
-    };
-    let (from, to) = (touch.pcurve_b.eval(touch.t0), touch.pcurve_b.eval(touch.t1));
-    assert!((from.x.min(to.x) - 0.002044).abs() < 1e-5 && (from.x.max(to.x) - 0.004598).abs() < 1e-5);
-    assert!(from.y.abs() < 1e-9 && to.y.abs() < 1e-9, "along the side v = 0");
-    assert_eq!(x.branches.len() - 1, 8, "the branches across the strip");
+    let places: Vec<(f64, f64, f64)> = touches
+        .iter()
+        .map(|touch| {
+            let (from, to) = (touch.pcurve_b.eval(touch.t0), touch.pcurve_b.eval(touch.t1));
+            (from.x.min(to.x), from.x.max(to.x), from.y.abs().max(to.y.abs()))
+        })
+        .collect();
+    assert!(
+        places.iter().all(|&(_, _, y)| y < 1e-9),
+        "every touch runs along the side v = 0: {places:?}"
+    );
+    let long: Vec<_> = places
+        .iter()
+        .filter(|&&(lo, hi, _)| (lo - 0.002044).abs() < 1e-5 && (hi - 0.004598).abs() < 1e-5)
+        .collect();
+    assert_eq!(long.len(), 1, "the long touch along the side, once: {places:?}");
+    assert_eq!(
+        touches.len(),
+        3,
+        "one long touch and one about each of two crossings: {places:?}"
+    );
+    assert_eq!(x.branches.len() - touches.len(), 10, "the branches across the strip");
 }

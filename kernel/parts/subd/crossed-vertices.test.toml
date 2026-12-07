@@ -1,0 +1,7 @@
+description = "A flat grid of 4 x 4 faces with one vertex of its middle row pulled to the other side of its neighbours."
+
+# The surface turns over there and its normal vanishes along the fold: the conversion fails with Fold.
+
+[fails]
+feature = "Subd 1"
+error = "Subd.Fold"

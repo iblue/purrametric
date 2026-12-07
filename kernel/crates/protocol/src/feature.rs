@@ -341,6 +341,23 @@ pub enum FeatureSpec {
         /// The Surface Sketch. None while a draft awaits it.
         sketch: Option<NameId>,
     },
+    /// The bodies of the surface of a control cage: a solid where the cage closes, a sheet where it has a boundary. The
+    /// cage is edited separately in the mode of the cage; applying the spec to an existing Subd feature keeps its
+    /// cage, and a Subd feature inserted with this spec has an empty cage and creates no body.
+    Subd {
+        /// Whether a face of the result may reach across the edges of the cage.
+        faces: SubdFaces,
+    },
+}
+
+/// Whether the faces of the bodies of a Subd feature may reach across the edges of its cage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SubdFaces {
+    /// A face may continue across an edge of the cage where its cells continue each other.
+    Merged,
+    /// An edge of the cage is always the boundary of a face: no face reaches across it.
+    PerCageFace,
 }
 
 /// How a transform moves its bodies.

@@ -1,0 +1,53 @@
+{
+  "test": "subd/corner-on-a-boundary-vertex",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 8,
+      "edges": 22,
+      "vertices": 15,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 53.124429175178214,
+      "centroid": [
+        5.0,
+        2.4999999999999996,
+        1.0207765982901502
+      ],
+      "min": [
+        -0.000010000000000055512,
+        -0.000010000000000310567,
+        -0.3270739604735338
+      ],
+      "max": [
+        10.00001,
+        5.00001,
+        2.3686271570538344
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 9, Subd 1 / CageFace 3)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 3, Subd 1 / CageFace 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 632,
+        "SurfaceEvaluations": 608
+      }
+    }
+  ]
+}

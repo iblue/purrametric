@@ -38,6 +38,12 @@ import {
 } from '@purrametric/store';
 import type {
   AnalysisMarks,
+  CageBoxHits,
+  CageChanges,
+  CageData,
+  CageDisplay,
+  CageEmphasis,
+  CageHit,
   CameraState,
   DisplayStyle,
   EmphasisSet,
@@ -49,8 +55,10 @@ import type {
   FaceHit,
   PickHit,
   ScreenPoint,
+  ScreenRectangle,
   Section,
   StandardView,
+  SubdSurfaceMesh,
   Viewer,
   ViewSelector,
 } from '@purrametric/viewer/api';
@@ -389,6 +397,20 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'stepFile', content: `ISO-10303-21; ${body.product}` } };
     case 'addFont':
       return { kind: 'ok', body: { type: 'fontAdded' } };
+    case 'openSubd':
+    case 'editSubd':
+    case 'previewSubd':
+    case 'endSubdPreview':
+    case 'selectSubd':
+    case 'subdFrame':
+    case 'removeSubdMatch':
+    case 'undoSubd':
+    case 'redoSubd':
+    case 'checkSubd':
+    case 'exportSubdMesh':
+    case 'finishSubd':
+    case 'cancelSubd':
+      return { kind: 'failed', error: { type: 'unsupported', code: 'Subd' } };
     case 'resync':
       return { kind: 'ok', body: { type: 'resynced', names: body.names } };
     case 'captureBug':
@@ -758,6 +780,59 @@ export class ViewerDouble implements Viewer {
   analysis: FaceAnalysis | null = null;
   setFaceAnalysis(analysis: FaceAnalysis | null): void {
     this.analysis = analysis;
+  }
+  /** The cage and its display, emphasis and surface, as the last calls of `setCage` and its companions left them. */
+  cage: CageData | null = null;
+  cageDisplay: CageDisplay = 'both';
+  cageEmphasis: CageEmphasis | null = null;
+  subdSurface: readonly SubdSurfaceMesh[] | null = null;
+  /** The changes `updateCage` was given, in order. */
+  readonly cageChanges: CageChanges[] = [];
+  /** The meshes and the ids `updateSubdSurface` was given, in order. */
+  readonly surfaceChanges: { readonly changed: readonly SubdSurfaceMesh[]; readonly removed: readonly number[] }[] = [];
+  /** Whether the surface is dimmed, as the last call of `setSubdSurfaceDimmed` left it. */
+  surfaceDimmed = false;
+  /** What `pickCage` finds wherever it is asked, and what `pickCageBox` finds. */
+  cageHit: CageHit | null = null;
+  cageBox: CageBoxHits = { vertices: [], edges: [], faces: [] };
+  /** The rectangles `pickCageBox` was asked about, with the kinds and whether only what is visible counts. */
+  readonly boxes: {
+    readonly rectangle: ScreenRectangle;
+    readonly kinds: readonly string[];
+    readonly visibleOnly: boolean;
+  }[] = [];
+  /** Where the UI takes a press with Alt itself, as the last call of `setAltPressTaken` left it. */
+  altPressTaken: ((at: ScreenPoint) => boolean) | null = null;
+  setCage(cage: CageData | null): void {
+    this.cage = cage;
+  }
+  updateCage(changes: CageChanges): void {
+    this.cageChanges.push(changes);
+  }
+  setSubdSurface(meshes: readonly SubdSurfaceMesh[] | null): void {
+    this.subdSurface = meshes;
+  }
+  updateSubdSurface(changed: readonly SubdSurfaceMesh[], removed: readonly number[]): void {
+    this.surfaceChanges.push({ changed, removed });
+  }
+  setSubdSurfaceDimmed(dimmed: boolean): void {
+    this.surfaceDimmed = dimmed;
+  }
+  setCageDisplay(display: CageDisplay): void {
+    this.cageDisplay = display;
+  }
+  setCageEmphasis(emphasis: CageEmphasis): void {
+    this.cageEmphasis = emphasis;
+  }
+  pickCage(): CageHit | null {
+    return this.cageHit;
+  }
+  pickCageBox(rectangle: ScreenRectangle, kinds: readonly string[], visibleOnly: boolean): CageBoxHits {
+    this.boxes.push({ rectangle, kinds, visibleOnly });
+    return this.cageBox;
+  }
+  setAltPressTaken(taken: ((at: ScreenPoint) => boolean) | null): void {
+    this.altPressTaken = taken;
   }
   /** The marks of the analyses, as the last call of `setAnalysisMarks` left them. */
   marks: AnalysisMarks | null = null;

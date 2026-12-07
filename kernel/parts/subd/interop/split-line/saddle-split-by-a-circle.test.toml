@@ -1,0 +1,12 @@
+description = "The Surface Sketch with the circle of radius 0.5 mm splits the two Faces it lies across; the two pieces inside are deleted. The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# Checked: the sheet loses the area of the disc, π · 0.5² = 0.785 mm² (150.32 to 149.53 found).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 48
+edges = 113
+vertices = 65
+genus = 0
+area = 149.53021547892288

@@ -2599,11 +2599,11 @@ mod tests {
     }
 
     #[test]
-    fn a_curve_along_an_end_that_does_not_continue_is_laid_on_that_end_without_a_search() {
-        // The rim at the end in v of the strip, moved 10⁻⁷ beyond it, where the surface has no points: the feet of its
-        // points lie beyond the domain. Their places are those on the rim where Newton ends held, the nearest points
-        // within the domain, found as the feet of the same rim moved 10⁻⁷ inside, the general case: no Newton fails,
-        // and no search over the domain is asked beyond those of the general case.
+    fn a_curve_just_beyond_an_end_the_surface_continues_over_is_laid_on_the_continuation_without_a_search() {
+        // The extension of the strip along v reaches 9.3 widths beyond its knots: the rim at the end in v of the strip,
+        // moved 10⁻⁷ beyond it, has its feet on the continuation, 10⁻⁷ beyond the end in space. Their places are those
+        // of the same rim moved 10⁻⁷ inside, the general case, mirrored at the end: no Newton fails, and no search
+        // over the domain is asked beyond those of the general case.
         let surface = ruled_strip();
         let Surface::Nurbs(strip) = &surface else {
             unreachable!("a NURBS")
@@ -2637,10 +2637,12 @@ mod tests {
         let (_, end) = STRIP_ENDS;
         for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
             let (on, within) = (beyond.eval(t), inside.eval(t));
-            assert!(same_parameter(on.y, end), "on the rim at {t}: {on:?}");
             assert!(
-                within.y < end && (on.x - within.x).abs() < 1e-9,
-                "at {t}: {on:?} against {within:?}"
+                on.y > end
+                    && within.y < end
+                    && ((on.y - end) - (end - within.y)).abs() < 1e-12
+                    && (on.x - within.x).abs() < 1e-9,
+                "at {t}: {on:?} against {within:?}, the end {end}"
             );
         }
     }

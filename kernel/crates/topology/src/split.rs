@@ -19,9 +19,9 @@ use pm_numerics::{Comparison, compare_exact, compare_parameters};
 
 use crate::ids::{EdgeId, FaceId, LaneId, LoopId, VertexId};
 use crate::objects::{Direction, Face, Lane, Loop};
-use crate::small::SmallList;
 use crate::spec::{LaneSpec, LoopSpec};
 use crate::world::{World, local_invariant};
+use pm_arena::SmallList;
 
 impl World {
     /// Splits the edge at t at `vertex`, which the caller created or chose (the topology does not evaluate curve(t)).

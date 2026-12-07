@@ -15,8 +15,8 @@ use pm_numerics::{Comparison, compare_parameters};
 
 use crate::LOOP_LANES_INLINE;
 use crate::ids::{EdgeId, FaceId, LaneId, VertexId};
-use crate::small::SmallList;
 use crate::world::{World, local_invariant, local_tol};
+use pm_arena::SmallList;
 
 impl World {
     /// Replaces `remove` by `keep` in all its edges and removes it. An edge between the two becomes a closed edge at

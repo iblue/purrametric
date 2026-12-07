@@ -1,17 +1,18 @@
-// The command toolbar: a bar of command buttons under tabs. The sketch tab comes forward while a sketch is open, and
-// the tab of features the user worked on returns when it closes; the debug tab is there where a debugger of the
-// kernel is.
+// The command toolbar: a bar of command buttons under tabs. The tab of a mode (the sketch tab for a sketch, the SubD tab
+// for a cage) comes forward while the mode is open, and the tab of features the user worked on returns when it ends; the
+// debug tab is there where a debugger of the kernel is.
 import { useEffect, useRef } from 'react';
 
 import { SEPARATOR } from '../commands/command';
 import { COMMAND_TABS } from '../commands/registry';
 import { useAppState, useUi, useUiContext } from '../context';
+import { MODES } from '../modes/registry';
 import { type CommandTab, withCommandTab } from '../ui-store';
 import { CommandButton } from './CommandButton';
 import { useCommandContext } from './use-commands';
 
 /** The tabs without a debugger. */
-const TABS: readonly CommandTab[] = ['features', 'surfaces', 'sketch', 'evaluate'];
+const TABS: readonly CommandTab[] = ['features', 'surfaces', 'subd', 'sketch', 'evaluate'];
 
 /** The tabs with a debugger. */
 const DEBUG_TABS: readonly CommandTab[] = [...TABS, 'debug'];
@@ -21,21 +22,21 @@ export function CommandToolbar() {
   const context = useCommandContext();
   const { ui, debugger: debug } = useUiContext();
   const { t, uiState } = context;
-  const sketching = useAppState((state) => state.mode.kind === 'sketch');
-  // The tab follows a sketch that opens or closes, but not the first render, which keeps the tab the page had before a
-  // reload, nor the sketch that opens again after it, which was open with that tab. The flag is read in the render in
-  // which the sketch opens, before the 3D view takes it as consumed.
-  const restoringSketch = useUi((state) => state.restoring?.sketch === true);
-  const sketchingBefore = useRef(sketching);
+  const modeTab = useAppState((state) => MODES[state.mode.kind].tab);
+  // The tab follows a mode that opens or ends, but not the first render, which keeps the tab the page had before a
+  // reload, nor the mode that opens again after it, which was open with that tab. The flag is read in the render in
+  // which the mode opens, before it is taken as consumed.
+  const restoringMode = useUi((state) => state.restoring?.tabbed === true);
+  const modeTabBefore = useRef(modeTab);
   useEffect(() => {
-    if (sketchingBefore.current === sketching) {
+    if (modeTabBefore.current === modeTab) {
       return;
     }
-    sketchingBefore.current = sketching;
-    if (!restoringSketch) {
-      ui.setState(withCommandTab(sketching ? 'sketch' : ui.getState().featureTab));
+    modeTabBefore.current = modeTab;
+    if (!restoringMode) {
+      ui.setState(withCommandTab(modeTab ?? ui.getState().featureTab));
     }
-  }, [sketching, restoringSketch, ui]);
+  }, [modeTab, restoringMode, ui]);
   const tab = uiState.commandTab;
   return (
     <nav className="cmdmgr">

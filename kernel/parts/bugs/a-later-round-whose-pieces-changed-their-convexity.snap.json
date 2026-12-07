@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 5,
     "name": "Fillet 2",
-    "error": "Operation.Blend.Unsupported.RunOut"
+    "error": "Operation.Blend.TooBig"
   },
   "bodies": [
     {
@@ -173,20 +173,20 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "BlendSections": 2407,
-        "Classifications": 645,
-        "CurveEvaluations": 22652,
+        "BlendSections": 2119,
+        "Classifications": 501,
+        "CurveEvaluations": 18531,
         "CurveSurfaceIntersections": 182,
         "Fits": 13,
-        "IsolationParts": 3764,
+        "IsolationParts": 3404,
         "LeafCopies": 144,
-        "NewtonSolves": 5220,
-        "NewtonSteps": 6131,
-        "NotConverged": 98,
-        "Projections": 2735,
-        "RootSteps": 1927,
-        "SurfaceEvaluations": 64563,
-        "SurfaceIntersections": 44
+        "NewtonSolves": 4648,
+        "NewtonSteps": 5665,
+        "NotConverged": 90,
+        "Projections": 2523,
+        "RootSteps": 1911,
+        "SurfaceEvaluations": 61459,
+        "SurfaceIntersections": 42
       }
     }
   ]

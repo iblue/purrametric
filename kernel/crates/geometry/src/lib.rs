@@ -53,6 +53,7 @@ mod blend_folds;
 mod blend_surface;
 mod blend_trace;
 mod carried;
+mod chain_carriage;
 mod chart;
 mod circle;
 mod circle2;
@@ -131,7 +132,9 @@ pub mod test_support;
 
 pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};
 pub use approximation::{Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds};
-pub use bernstein::{PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment};
+pub use bernstein::{
+    PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment, UNIFORM_CUBIC_BEZIER_WEIGHTS, uniform_cubic_bezier,
+};
 pub use blend::{
     BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, MIN_CHORD_WIDTH, NormalSide,
     Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
@@ -145,6 +148,7 @@ pub use blend_surface::{
 };
 pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 pub use carried::CarriedParameters;
+pub use chain_carriage::{CARRIAGE_CONE_HALF_ANGLE_MAX, CarriageError, ChainCarriage};
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
 pub use circle2::Circle2;

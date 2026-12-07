@@ -317,6 +317,20 @@ class FakeKernel {
       case 'undoSketch':
       case 'redoSketch':
         return { kind: 'failed', error: { type: 'wrongState', code: 'History' } };
+      case 'openSubd':
+      case 'editSubd':
+      case 'previewSubd':
+      case 'endSubdPreview':
+      case 'selectSubd':
+      case 'subdFrame':
+      case 'removeSubdMatch':
+      case 'undoSubd':
+      case 'redoSubd':
+      case 'checkSubd':
+      case 'exportSubdMesh':
+      case 'finishSubd':
+      case 'cancelSubd':
+        return { kind: 'failed', error: { type: 'unsupported', code: 'Subd' } };
       case 'measure':
       case 'direction':
       case 'continuity':

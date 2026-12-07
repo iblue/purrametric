@@ -25,6 +25,15 @@ use crate::vector::Vec2;
 /// regular system of that size has pivots far above it.
 const PIVOT_ROUNDING_MARGIN: f64 = 64.0;
 
+/// The most sweeps of the method of Jacobi ([`Matrix::symmetric_eigenvalues`]): it converges quadratically, in about ten
+/// sweeps for the matrices of a few hundred rows the kernel solves; 50 is far beyond that and only ends a matrix that
+/// does not converge, which only NaN entries make.
+const JACOBI_SWEEPS_MAX: usize = 50;
+
+/// The size, in units of the rounding of `f64` times the norm of the matrix, below which the entries off the diagonal
+/// are no longer rotated away ([`Matrix::symmetric_eigenvalues`]): two units, the rounding of one sum of squares.
+const JACOBI_TOLERANCE: f64 = 2.0;
+
 /// A pivot at most this times the largest pivot (or diagonal entry) counts as zero: the system is singular within the
 /// rounding of `f64`.
 pub const SINGULAR_PIVOT: f64 = PIVOT_ROUNDING_MARGIN * f64::EPSILON;
@@ -185,6 +194,89 @@ impl Matrix {
         Vector::from_values((0..self.rows).map(|i| dot(self.row(i), v.values())).collect())
     }
 
+    /// The product with the matrix `other`, each entry summed in the order of the inner index.
+    ///
+    /// # Parameters
+    /// - `other`: the right factor; its number of rows is the number of columns of `self`.
+    ///
+    /// # Returns
+    /// The matrix with `self.rows()` rows and `other.columns()` columns.
+    ///
+    /// # Preconditions
+    /// `self.columns() == other.rows()`.
+    ///
+    /// # Cost
+    /// O(rows · columns · other.columns()), one allocation of the result; the loops run along the rows of both
+    /// factors.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// let a = Matrix::from_rows(2, 2, vec![1.0, 2.0, 3.0, 4.0]);
+    /// let b = Matrix::from_rows(2, 1, vec![1.0, -1.0]);
+    /// // (1 − 2, 3 − 4): the product of a 2×2 matrix with a column.
+    /// assert_eq!(a.times(&b).values(), &[-1.0, -1.0]);
+    /// ```
+    pub fn times(&self, other: &Matrix) -> Matrix {
+        assert_eq!(
+            self.columns, other.rows,
+            "a matrix with {} columns times one with {} rows",
+            self.columns, other.rows
+        );
+        let mut product = Matrix::zeros(self.rows, other.columns);
+        for i in 0..self.rows {
+            for k in 0..self.columns {
+                let factor = self.values[i * self.columns + k];
+                let row = &other.values[k * other.columns..(k + 1) * other.columns];
+                for (entry, &value) in product.values[i * other.columns..(i + 1) * other.columns]
+                    .iter_mut()
+                    .zip(row)
+                {
+                    *entry += factor * value;
+                }
+            }
+        }
+        product
+    }
+
+    /// The entrywise sum of the matrix and `other`, and with `factor` the sum with `factor` times `other`.
+    ///
+    /// # Parameters
+    /// - `other`: the second summand, of the size of `self`.
+    /// - `factor`: the weight of `other`; 1 for the sum, −1 for the difference.
+    ///
+    /// # Preconditions
+    /// Both matrices have the same numbers of rows and columns.
+    ///
+    /// # Cost
+    /// O(rows · columns), one allocation of the result.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// let a = Matrix::from_rows(1, 2, vec![1.0, 2.0]);
+    /// let b = Matrix::from_rows(1, 2, vec![10.0, 20.0]);
+    /// assert_eq!(a.plus(&b, 1.0).values(), &[11.0, 22.0]);
+    /// assert_eq!(a.plus(&b, -1.0).values(), &[-9.0, -18.0]);
+    /// ```
+    pub fn plus(&self, other: &Matrix, factor: f64) -> Matrix {
+        assert!(
+            self.rows == other.rows && self.columns == other.columns,
+            "the sum of a {}×{} matrix and a {}×{} matrix",
+            self.rows,
+            self.columns,
+            other.rows,
+            other.columns
+        );
+        let mut sum = self.clone();
+        for (entry, &value) in sum.values.iter_mut().zip(&other.values) {
+            *entry += factor * value;
+        }
+        sum
+    }
+
     /// The Cholesky decomposition A = L·Lᵀ of a symmetric, positive definite matrix.
     ///
     /// Only the envelope of the lower triangle is factored: row i of L has no entry left of the first entry of row i
@@ -285,6 +377,128 @@ impl Matrix {
             rank += 1;
         }
         dependent
+    }
+
+    /// An orthonormal basis of the null space of the matrix: the vectors x with A·x = 0, as the columns of a matrix
+    /// of n rows and n − r columns, r the rank. It is the trailing columns of the orthogonal factor of the QR
+    /// decomposition of Aᵀ, whose first r columns span the range of Aᵀ, the row space of A, so the others are
+    /// orthogonal to every row of A. Unlike [`QR::null_space`], whose basis solves with the triangular factor and is not
+    /// orthonormal, the basis does not amplify the rounding of a problem posed in it: the reduced normal equations
+    /// of a constrained fit have the condition number of the fit and not that of the basis too.
+    ///
+    /// The rank is decided as [`QR::solve`] does: a diagonal entry of R of Aᵀ at most [`SINGULAR_PIVOT`] times the
+    /// largest counts as zero.
+    ///
+    /// # Returns
+    /// The matrix with n rows and n − r columns, `NᵀN` the identity; no columns if the matrix has full column rank.
+    ///
+    /// # Cost
+    /// O(n · m · min(n, m)) for the decomposition and O(n² · (n − r)) for the basis; two allocations of the size of
+    /// the matrix and one of the result.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // The plane x + y + z = 0 has two orthonormal vectors in it.
+    /// let a = Matrix::from_rows(1, 3, vec![1.0, 1.0, 1.0]);
+    /// let null = a.orthonormal_null_space();
+    /// assert_eq!((null.rows(), null.columns()), (3, 2));
+    /// let x: f64 = (0..3).map(|i| null[(i, 0)]).sum();
+    /// assert!(x.abs() < 1e-15);
+    /// ```
+    pub fn orthonormal_null_space(&self) -> Matrix {
+        let n = self.columns;
+        let qr = self.transposed().qr();
+        let rank = qr.rank(SINGULAR_PIVOT * qr.largest_pivot());
+        let mut basis = Matrix::zeros(n, n - rank);
+        for free in 0..n - rank {
+            let column = qr.q_column(rank + free);
+            for i in 0..n {
+                basis[(i, free)] = column[i];
+            }
+        }
+        basis
+    }
+
+    /// The eigenvalues of the symmetric matrix, ascending, by the cyclic method of Jacobi: every pair of off-diagonal
+    /// entries above the diagonal is rotated to zero in turn, sweep after sweep, until the entries off the diagonal
+    /// are below the rounding of the matrix. The rotations are orthogonal, so the eigenvalues are those of the matrix,
+    /// each to within about a hundred units of the rounding times the largest magnitude of an eigenvalue: a small
+    /// eigenvalue is found to that absolute accuracy, not to its own size.
+    ///
+    /// # Returns
+    /// The n eigenvalues, smallest first, with multiplicity.
+    ///
+    /// # Preconditions
+    /// The matrix is square and symmetric (only the lower triangle is read), without NaN.
+    ///
+    /// # Cost
+    /// O(n³) per sweep, about ten sweeps; one copy of the matrix.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // [[2, 1], [1, 2]] has the eigenvalues 1 and 3.
+    /// let a = Matrix::from_rows(2, 2, vec![2.0, 1.0, 1.0, 2.0]);
+    /// let eigenvalues = a.symmetric_eigenvalues();
+    /// assert!((eigenvalues[0] - 1.0).abs() < 1e-14 && (eigenvalues[1] - 3.0).abs() < 1e-14);
+    /// ```
+    pub fn symmetric_eigenvalues(&self) -> Vec<f64> {
+        assert_eq!(
+            self.rows, self.columns,
+            "the eigenvalues of a symmetric matrix need a square matrix"
+        );
+        let n = self.rows;
+        let mut a = Matrix::zeros(n, n);
+        for i in 0..n {
+            for j in 0..=i {
+                a[(i, j)] = self[(i, j)];
+                a[(j, i)] = self[(i, j)];
+            }
+        }
+        let scale = sqrt((0..n).fold(0.0, |sum, i| (0..n).fold(sum, |sum, j| sum + a[(i, j)] * a[(i, j)])));
+        for _ in 0..JACOBI_SWEEPS_MAX {
+            let off = sqrt((0..n).fold(0.0, |sum, p| (p + 1..n).fold(sum, |sum, q| sum + a[(p, q)] * a[(p, q)])));
+            // Twice the rounding of the matrix: below it the rotations only churn the rounding.
+            if off <= JACOBI_TOLERANCE * f64::EPSILON * scale {
+                break;
+            }
+            for p in 0..n {
+                for q in p + 1..n {
+                    let apq = a[(p, q)];
+                    if apq == 0.0 {
+                        continue;
+                    }
+                    // The rotation that zeroes the entry (p, q): tan θ = t, the root of t² + 2 t cot 2θ − 1 = 0 of
+                    // the smaller magnitude.
+                    let theta = (a[(q, q)] - a[(p, p)]) / (2.0 * apq);
+                    let root = sqrt(theta * theta + 1.0);
+                    let t = if theta >= 0.0 {
+                        1.0 / (theta + root)
+                    } else {
+                        -1.0 / (root - theta)
+                    };
+                    let c = 1.0 / sqrt(t * t + 1.0);
+                    let s = t * c;
+                    a[(p, p)] -= t * apq;
+                    a[(q, q)] += t * apq;
+                    a[(p, q)] = 0.0;
+                    a[(q, p)] = 0.0;
+                    for r in (0..n).filter(|&r| r != p && r != q) {
+                        let (arp, arq) = (a[(r, p)], a[(r, q)]);
+                        a[(r, p)] = c * arp - s * arq;
+                        a[(p, r)] = a[(r, p)];
+                        a[(r, q)] = s * arp + c * arq;
+                        a[(q, r)] = a[(r, q)];
+                    }
+                }
+            }
+        }
+        let mut eigenvalues: Vec<f64> = (0..n).map(|i| a[(i, i)]).collect();
+        eigenvalues.sort_by(|x, y| compare_exact(*x, *y, "eigenvalues of one matrix: an order of numbers"));
+        eigenvalues
     }
 
     /// The largest Euclidean norm of a column, 0 for a matrix without columns or rows: the magnitude of the first
@@ -710,6 +924,51 @@ impl QR {
         if self.tau.is_empty() { 0.0 } else { self.r[(0, 0)].abs() }
     }
 
+    /// Column `j` of the orthogonal factor Q: Q·eⱼ, with A·P = Q·R. The columns of Q are orthonormal; the first
+    /// r = [`QR::rank`] of them span the range of A, the others its orthogonal complement.
+    ///
+    /// # Parameters
+    /// - `j`: the index of the column, below the number of rows of A.
+    ///
+    /// # Returns
+    /// A unit vector with one entry per row of A.
+    ///
+    /// # Cost
+    /// O(m · min(m, n)), one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // The columns of Q of a 2×2 matrix are a basis of the plane turned: orthonormal.
+    /// let qr = Matrix::from_rows(2, 2, vec![3.0, 1.0, 4.0, 2.0]).qr();
+    /// let (a, b) = (qr.q_column(0), qr.q_column(1));
+    /// assert!((a.values()[0] * b.values()[0] + a.values()[1] * b.values()[1]).abs() < 1e-15);
+    /// assert!((a.values().iter().map(|x| x * x).sum::<f64>() - 1.0).abs() < 1e-15);
+    /// ```
+    pub fn q_column(&self, j: usize) -> Vector {
+        let m = self.r.rows;
+        assert!(j < m, "column {j} of an orthogonal matrix of order {m}");
+        let mut y = vec![0.0; m];
+        y[j] = 1.0;
+        // Q = H₀ H₁ … H_{s−1}: the reflections act in the reverse of the order in which `solve` applies them to b.
+        for (k, &tau) in self.tau.iter().enumerate().rev() {
+            if tau == 0.0 {
+                continue;
+            }
+            let mut s = y[k];
+            for i in k + 1..m {
+                s += self.r[(i, k)] * y[i];
+            }
+            s *= tau;
+            y[k] -= s;
+            for i in k + 1..m {
+                y[i] -= s * self.r[(i, k)];
+            }
+        }
+        Vector::from_values(y)
+    }
+
     /// The least-squares solution x of min |A·x − b|. Diagonal entries of R at most [`SINGULAR_PIVOT`] times the
     /// largest count as zero; their components of x in the pivoted order are 0 (the basic solution).
     ///
@@ -1045,6 +1304,27 @@ mod tests {
     }
 
     #[test]
+    fn the_product_of_matrices_is_the_product_of_the_maps() {
+        let a = Matrix::from_rows(2, 3, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        let b = Matrix::from_rows(3, 2, vec![1.0, 0.0, 0.0, 1.0, -1.0, 2.0]);
+        let ab = a.times(&b);
+        assert_eq!((ab.rows(), ab.columns()), (2, 2));
+        assert_eq!(ab.values(), &[-2.0, 8.0, -2.0, 17.0]);
+        // The map of a vector through both factors is the map through the product.
+        let x = Vector::from_values(vec![0.5, -2.0]);
+        assert_eq!(ab.mul_vector(&x).values(), a.mul_vector(&b.mul_vector(&x)).values());
+        // The identity is neutral on both sides.
+        assert_eq!(Matrix::identity(2).times(&ab), ab);
+        assert_eq!(ab.times(&Matrix::identity(2)), ab);
+    }
+
+    #[test]
+    #[should_panic(expected = "columns times one with")]
+    fn the_product_of_matrices_of_other_sizes_is_a_bug() {
+        Matrix::zeros(2, 3).times(&Matrix::zeros(2, 3));
+    }
+
+    #[test]
     #[should_panic(expected = "entries")]
     fn wrong_number_of_entries_is_a_bug() {
         Matrix::from_rows(2, 2, vec![1.0]);
@@ -1112,6 +1392,159 @@ mod tests {
             let v = Vector::from_values((0..3).map(|i| null[(i, j)]).collect());
             assert!(a.mul_vector(&v).max_abs() <= 1e-14);
         }
+    }
+
+    #[test]
+    fn the_sum_of_matrices_adds_entry_by_entry_with_the_factor() {
+        let a = Matrix::from_rows(2, 2, vec![1.0, 2.0, 3.0, 4.0]);
+        let b = Matrix::from_rows(2, 2, vec![4.0, 3.0, 2.0, 1.0]);
+        assert_eq!(a.plus(&b, 1.0).values(), &[5.0, 5.0, 5.0, 5.0]);
+        assert_eq!(a.plus(&b, -2.0).values(), &[-7.0, -4.0, -1.0, 2.0]);
+        assert_eq!(a.plus(&Matrix::zeros(2, 2), 3.0), a);
+    }
+
+    #[test]
+    #[should_panic(expected = "the sum of a 2×2 matrix and a 2×1 matrix")]
+    fn the_sum_of_matrices_of_different_sizes_is_a_bug() {
+        Matrix::zeros(2, 2).plus(&Matrix::zeros(2, 1), 1.0);
+    }
+
+    #[test]
+    fn the_eigenvalues_of_a_diagonal_matrix_are_its_entries_in_order() {
+        let a = Matrix::from_rows(3, 3, vec![5.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 3.0]);
+        assert_eq!(a.symmetric_eigenvalues(), vec![-2.0, 3.0, 5.0]);
+        assert_eq!(Matrix::identity(4).symmetric_eigenvalues(), vec![1.0; 4]);
+        assert!(Matrix::zeros(0, 0).symmetric_eigenvalues().is_empty());
+    }
+
+    #[test]
+    fn the_eigenvalues_of_a_symmetric_2x2_matrix_are_those_of_its_closed_form() {
+        for (a, b, c) in [(3.0, 1.0, -2.0), (1.0, -4.0, 1.0), (-2.0, 0.5, -7.0), (5.0, 2.0, 5.0)] {
+            let e = SymmetricEigen2::new(a, b, c);
+            let found = Matrix::from_rows(2, 2, vec![a, b, b, c]).symmetric_eigenvalues();
+            assert!((found[0] - e.smaller()).abs() < 1e-13, "{a} {b} {c}");
+            assert!((found[1] - e.larger()).abs() < 1e-13, "{a} {b} {c}");
+        }
+    }
+
+    #[test]
+    fn the_eigenvalues_of_a_rotated_diagonal_matrix_are_the_diagonal_and_the_trace_is_kept() {
+        // A = Rᵀ D R with D = diag(1, 10⁻⁶, 4, 250) and R the product of three rotations: the small eigenvalue is found
+        // to the accuracy of the largest.
+        let d = [1.0, 1e-6, 4.0, 250.0];
+        let (c1, s1, c2, s2) = (0.6, 0.8, 5.0 / 13.0, 12.0 / 13.0);
+        let mut r = Matrix::identity(4);
+        let mut turn = |i: usize, j: usize, c: f64, s: f64| {
+            let mut g = Matrix::identity(4);
+            g[(i, i)] = c;
+            g[(j, j)] = c;
+            g[(i, j)] = -s;
+            g[(j, i)] = s;
+            r = g.times(&r);
+        };
+        turn(0, 1, c1, s1);
+        turn(1, 3, c2, s2);
+        turn(0, 2, c1, s1);
+        let mut diagonal = Matrix::zeros(4, 4);
+        for i in 0..4 {
+            diagonal[(i, i)] = d[i];
+        }
+        let a = r.transposed().times(&diagonal.times(&r));
+        let found = a.symmetric_eigenvalues();
+        let mut expected = d.to_vec();
+        expected.sort_by(f64::total_cmp);
+        for (f, e) in found.iter().zip(&expected) {
+            assert!((f - e).abs() < 1e-13 * 250.0, "{f} against {e}");
+        }
+        let trace: f64 = (0..4).map(|i| a[(i, i)]).sum();
+        assert!((found.iter().sum::<f64>() - trace).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_eigenvalues_of_a_rank_deficient_positive_matrix_hold_the_zeros() {
+        // vvᵀ for v = (1, 2, 3) has the eigenvalues 0, 0 and 14.
+        let v = [1.0, 2.0, 3.0];
+        let mut a = Matrix::zeros(3, 3);
+        for i in 0..3 {
+            for j in 0..3 {
+                a[(i, j)] = v[i] * v[j];
+            }
+        }
+        let found = a.symmetric_eigenvalues();
+        assert!(found[0].abs() < 1e-14 && found[1].abs() < 1e-14);
+        assert!((found[2] - 14.0).abs() < 1e-13);
+    }
+
+    #[test]
+    fn the_columns_of_q_are_orthonormal_and_the_first_ones_span_the_range() {
+        // Rank 2: the third column is the sum of the first two.
+        let a = Matrix::from_rows(4, 3, vec![1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 2.0, 1.0, 3.0, 1.0, -1.0, 0.0]);
+        let qr = a.qr();
+        let rank = qr.rank(1e-12);
+        assert_eq!(rank, 2);
+        let q: Vec<Vector> = (0..4).map(|j| qr.q_column(j)).collect();
+        for i in 0..4 {
+            for j in 0..4 {
+                let dot: f64 = (0..4).map(|k| q[i][k] * q[j][k]).sum();
+                assert!((dot - if i == j { 1.0 } else { 0.0 }).abs() < 1e-14, "({i}, {j})");
+            }
+        }
+        // Every column of A lies in the span of the first `rank` columns of Q.
+        for column in 0..3 {
+            let mut rest: Vec<f64> = (0..4).map(|i| a[(i, column)]).collect();
+            for basis in &q[..rank] {
+                let dot: f64 = (0..4).map(|k| basis[k] * rest[k]).sum();
+                for k in 0..4 {
+                    rest[k] -= dot * basis[k];
+                }
+            }
+            assert!(max_abs(&rest) < 1e-14, "column {column}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "orthogonal matrix of order")]
+    fn a_column_of_q_beyond_its_order_is_a_bug() {
+        Matrix::identity(2).qr().q_column(2);
+    }
+
+    #[test]
+    fn the_orthonormal_null_space_is_orthonormal_and_in_the_null_space() {
+        // Three rows, one of them the sum of the other two: rank 2 in 5 unknowns, so a null space of dimension 3.
+        let a = Matrix::from_rows(
+            3,
+            5,
+            vec![
+                1.0, 2.0, 0.0, -1.0, 3.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 3.0, 1.0, 0.0, 3.0,
+            ],
+        );
+        let null = a.orthonormal_null_space();
+        assert_eq!((null.rows(), null.columns()), (5, 3));
+        let gram = null.transposed().times(&null);
+        for i in 0..3 {
+            for j in 0..3 {
+                assert!((gram[(i, j)] - if i == j { 1.0 } else { 0.0 }).abs() < 1e-14);
+            }
+        }
+        let product = a.times(&null);
+        assert!(max_abs(product.values()) < 1e-14);
+        // It spans the same space as the other basis: the basis of `QR::null_space` lies in it.
+        let qr = a.qr();
+        let other = qr.null_space(SINGULAR_PIVOT * qr.largest_pivot());
+        assert_eq!(other.columns(), null.columns());
+        let projected = null.times(&null.transposed().times(&other));
+        for i in 0..5 {
+            for j in 0..3 {
+                assert!((projected[(i, j)] - other[(i, j)]).abs() < 1e-13);
+            }
+        }
+    }
+
+    #[test]
+    fn the_orthonormal_null_space_has_no_columns_for_full_column_rank_and_all_for_zero() {
+        let full = Matrix::from_rows(3, 2, vec![1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        assert_eq!(full.orthonormal_null_space().columns(), 0);
+        assert_eq!(Matrix::zeros(2, 3).orthonormal_null_space(), Matrix::identity(3));
     }
 
     #[test]

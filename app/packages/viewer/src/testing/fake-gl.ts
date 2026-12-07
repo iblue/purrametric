@@ -29,6 +29,18 @@ export interface FakeDraw {
   readonly fragment: string;
   /** The width and height of the viewport set last; none before the first `viewport`. */
   readonly viewport: readonly [number, number] | null;
+  /** The number of vertices drawn, or of instances for an instanced draw. */
+  readonly count: number;
+}
+
+/** A write into a buffer or a texture of the fake context. */
+export interface FakeUpload {
+  /** The method that wrote: `bufferData` (new storage), `bufferSubData`, `copyBufferSubData`, `texSubImage2D`. */
+  readonly method: 'bufferData' | 'bufferSubData' | 'copyBufferSubData' | 'texSubImage2D';
+  /** The first byte written (for a texture: the first row). */
+  readonly offset: number;
+  /** The number of bytes written (for a texture: the number of rows). */
+  readonly size: number;
 }
 
 /** The fake context and what it recorded. */
@@ -40,6 +52,8 @@ export interface FakeGl {
   readonly used: string[];
   /** Every draw call in order: the fragment source of the current program and the size of the viewport then. */
   readonly drawn: FakeDraw[];
+  /** Every write into a buffer or texture in order: what it wrote and where. */
+  readonly uploads: FakeUpload[];
   /** The answers to the queries; may be replaced between frames. */
   options: FakeGlOptions;
 }
@@ -65,11 +79,11 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
     return value;
   };
   const parallel = { COMPLETION_STATUS_KHR: constant('COMPLETION_STATUS_KHR') };
-  const fake: Omit<FakeGl, 'gl'> = { calls: [], used: [], drawn: [], options };
+  const fake: Omit<FakeGl, 'gl'> = { calls: [], used: [], drawn: [], uploads: [], options };
   let current = '';
   let viewport: readonly [number, number] | null = null;
-  const draw = (): void => {
-    fake.drawn.push({ fragment: current, viewport });
+  const draw = (count: number): void => {
+    fake.drawn.push({ fragment: current, viewport, count });
   };
   const methods: Record<string, (...args: never[]) => unknown> = {
     getExtension: (name: string) => {
@@ -108,10 +122,30 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
     viewport: (_x: number, _y: number, width: number, height: number) => {
       viewport = [width, height];
     },
-    drawArrays: draw,
-    drawElements: draw,
-    drawArraysInstanced: draw,
-    drawElementsInstanced: draw,
+    bufferData: (_target: number, data: number | ArrayBufferView) => {
+      fake.uploads.push({ method: 'bufferData', offset: 0, size: typeof data === 'number' ? data : data.byteLength });
+    },
+    bufferSubData: (_target: number, offset: number, data: ArrayBufferView) => {
+      fake.uploads.push({ method: 'bufferSubData', offset, size: data.byteLength });
+    },
+    copyBufferSubData: (_read: number, _write: number, _from: number, to: number, size: number) => {
+      fake.uploads.push({ method: 'copyBufferSubData', offset: to, size });
+    },
+    texSubImage2D: (_target: number, _level: number, _x: number, row: number, _width: number, rows: number) => {
+      fake.uploads.push({ method: 'texSubImage2D', offset: row, size: rows });
+    },
+    drawArrays: (_mode: number, _first: number, count: number) => {
+      draw(count);
+    },
+    drawElements: (_mode: number, count: number) => {
+      draw(count);
+    },
+    drawArraysInstanced: (_mode: number, _first: number, _count: number, instances: number) => {
+      draw(instances);
+    },
+    drawElementsInstanced: (_mode: number, _count: number, _type: number, _offset: number, instances: number) => {
+      draw(instances);
+    },
     checkFramebufferStatus: () => constant('FRAMEBUFFER_COMPLETE'),
     // The GPU of the fake is done at once: every fence has passed when it is asked.
     fenceSync: () => ({}),

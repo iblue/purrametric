@@ -8,8 +8,8 @@ use pm_naming::Name;
 use pm_numerics::Vec3;
 
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
-use crate::small::SmallList;
 use crate::{BODY_SHELLS_INLINE, FACE_LOOPS_INLINE, LOOP_LANES_INLINE, VERTEX_EDGES_INLINE};
+use pm_arena::SmallList;
 
 /// Whether a body bounds material.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

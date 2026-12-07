@@ -7,7 +7,8 @@
 //!
 //! 1. **A sketch a seed feature uses moves**: the copy sees it with its frame moved ([`State::move_sketch`]), and with
 //!    it everything the sketch places in space (profile, path, points, the normal as a direction, a line as an axis).
-//!    Under a reflection the feature is also taken into the mirror image ([`Feature::reflect`]).
+//!    Under a reflection the feature is also taken into the mirror image ([`Feature::reflect`]). What a feature holds in
+//!    space itself, the cage of a Subd feature, is carried by the motion ([`Feature::carry`]).
 //! 2. **An object an earlier seed feature created is replaced by its copy**: a reference to it names its copy
 //!    ([`CopyOf::mapped`]), e.g. the edge of an extrusion a fillet rounds.
 //! 3. **Everything else stays and is resolved again for each copy**: an end at a face, a vertex or a body, up to
@@ -214,8 +215,8 @@ impl Seed {
 }
 
 /// Whether `feature` has something that moves with a copy: it changes bodies (no sketch, no construction plane, point or
-/// curve), and
-/// one of its references names an object of a sketch (rule 1) or an object of one of `before`, the seed features
+/// curve), and it holds content in space itself that the copy carries ([`Feature::carry`]: the cage of a Subd feature),
+/// or one of its references names an object of a sketch (rule 1) or an object of one of `before`, the seed features
 /// before it (rule 2).
 fn moves(input: &State, feature: &Feature, before: &[&Feature]) -> bool {
     if matches!(
@@ -223,6 +224,9 @@ fn moves(input: &State, feature: &Feature, before: &[&Feature]) -> bool {
         Feature::Sketch(_) | Feature::Plane(_) | Feature::Point(_) | Feature::Helix(_)
     ) {
         return false;
+    }
+    if matches!(feature, Feature::Subd(_)) {
+        return true;
     }
     feature.references().iter().any(|reference| {
         let name = reference.name();
@@ -542,6 +546,7 @@ fn copy_features(
         if motion.is_mirror() {
             feature.reflect();
         }
+        feature.carry(motion);
         for (_, number, value) in values.iter().filter(|(name, _, _)| name == seed.name()) {
             if let VariedNumber::Parameter(parameter) = number {
                 *feature

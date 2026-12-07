@@ -10,6 +10,7 @@ use crate::frame::Frame;
 use crate::knots::KnotVector;
 use crate::line::Line;
 use crate::nurbs::NurbsCurve;
+use crate::nurbs_surface::NurbsSurface;
 use crate::sweep_surface::{SweepSurface, Twist};
 use crate::test_support::*;
 use crate::{CurveEval, DomainLimit, PCurveEval};
@@ -142,6 +143,41 @@ fn box_cone_and_extents_contain_the_region() {
         &offset(extruded_circle(2.0), 0.5),
         Box2::new(Vec2::new(0.2, -1.0), Vec2::new(1.3, 2.0)),
     );
+}
+
+/// A bicubic patch over [0, 1]² of 4 × 4 control points on a gentle bump, a body's face as a subdivision cage makes it.
+fn bump() -> Surface {
+    let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+    let points = (0..4)
+        .flat_map(|i| (0..4).map(move |j| Vec3::new(i as f64, j as f64, 0.3 * ((i + 2 * j) % 3) as f64)))
+        .collect();
+    Surface::Nurbs(Arc::new(
+        NurbsSurface::new(Arc::clone(&knots), knots, points, Vec::new()).expect("a regular bump"),
+    ))
+}
+
+#[test]
+fn the_box_of_an_offset_over_a_line_of_the_parameter_plane_is_that_of_the_line_moved() {
+    // The edges of a face run along such lines, and the boxes of the curves on the offset of a patch are those of this
+    // surface over them: grown by the distance times the spread of the normals along the line, a fraction of it, and
+    // not by the distance to every side, which would make the diagonal grow by 2 √3 times the distance.
+    let base = bump();
+    for distance in [0.5, -2.0] {
+        let o = offset(base.clone(), distance);
+        for line in [
+            Box2::new(Vec2::new(0.0, 0.2), Vec2::new(0.0, 0.4)),
+            Box2::new(Vec2::new(0.3, 1.0), Vec2::new(0.35, 1.0)),
+            Box2::new(Vec2::new(0.6, 0.1), Vec2::new(0.6, 0.15)),
+        ] {
+            check_surface_bounds(&o, line);
+            let (grown, plain) = (o.bounding_box(line), base.bounding_box(line));
+            let (width, reach) = (grown.diagonal() - plain.diagonal(), distance.abs());
+            assert!(
+                width < reach,
+                "over {line:?} at {distance}: the box grew by {width}, against the distance {reach}"
+            );
+        }
+    }
 }
 
 #[test]

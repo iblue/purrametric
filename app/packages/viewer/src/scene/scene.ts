@@ -15,6 +15,7 @@ import type { ResolvedEmphasis } from '../emphasis';
 import { codeOf, resolveEmphasis } from '../emphasis';
 import type { Bounds } from '../math/bounds';
 import { boundsCenter, boundsCorners, BoundsBuilder } from '../math/bounds';
+import { CageScene } from './cage-scene';
 import type { PlaneOwner, PlaneShape } from './plane-shapes';
 import { basePlaneShape, constructionPlaneShape, planeCorners, planeHalfSize } from './plane-shapes';
 import type { DebugGeometry } from './debug-geometry';
@@ -84,6 +85,8 @@ export class Scene {
   private materialsShown = true;
   private lookRevisionNumber = 0;
   private lookTableCache: LookTable | null = null;
+  /** The control cage of a SubD and its surface. */
+  readonly cage = new CageScene();
 
   /**
    * Shows the composed model views; see `ViewState.set`.
@@ -422,12 +425,13 @@ export class Scene {
     ];
   }
 
-  /** The box around what the active view and the debug values show, or none if both are empty. */
+  /** The box around what the active view, the debug values and the cage show, or none if all are empty. */
   private modelBounds(): Bounds | null {
     const builder = new BoundsBuilder();
     builder.addBounds(this.activeGeometry().bounds);
     builder.addBounds(this.ghostGeometry()?.bounds ?? null);
     builder.addBounds(this.debugGeometry?.bounds ?? null);
+    builder.addBounds(this.cage.bounds);
     return builder.build();
   }
 

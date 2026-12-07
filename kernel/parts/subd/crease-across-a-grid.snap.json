@@ -1,0 +1,47 @@
+{
+  "test": "subd/crease-across-a-grid",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 7,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 158.7626743089204,
+      "centroid": [
+        7.500000000000001,
+        5.0,
+        0.03402093604171763
+      ],
+      "min": [
+        -0.000010000000000055512,
+        -0.000010000000000055512,
+        -2.188782293530749
+      ],
+      "max": [
+        15.000010000000001,
+        10.00001,
+        2.256824165614184
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 15, Subd 1 / CageFace 13)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 548,
+        "SurfaceEvaluations": 536
+      }
+    }
+  ]
+}

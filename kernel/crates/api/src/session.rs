@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
+use pm_arena::HISTORY_DEPTH;
 use pm_errors::Bug;
 use pm_features::{
     BugSink, Feature, FeatureFailure, KERNEL_VERSION, LaidFaces, Located, Part, SketchFeature, SketchPlace, State,
@@ -43,6 +44,9 @@ use crate::sketch::{
 use crate::views::{ViewCache, mesh_quality};
 use pm_font::FontSet;
 
+mod subd;
+use subd::OpenSubd;
+
 /// Whether an edit regenerates the whole rollback range or stops immediately after the feature being edited.
 #[derive(Clone, Copy)]
 enum RegenerationScope {
@@ -53,12 +57,6 @@ enum RegenerationScope {
 /// The number of the reply to a request whose number cannot be read: the UI numbers its requests from 1, so 0
 /// answers none of them, and the UI treats the reply as a broken exchange.
 pub const UNKNOWN_REQUEST_ID: u32 = 0;
-
-/// How many steps the history of the part keeps besides the current one. A step shares everything unchanged with
-/// its neighbours, so it costs what the edit changed (one regenerated feature and the states after it); a hundred
-/// steps reach back further than a user undoes in practice, as in common CAD systems, while a long session does not
-/// accumulate the states of every edit.
-pub const HISTORY_DEPTH: usize = 100;
 
 /// What the transport gives the session: where reproduction files go and the version of the build.
 ///
@@ -211,6 +209,8 @@ impl OpenSketch {
 struct SessionState {
     history: History,
     sketch: Option<OpenSketch>,
+    /// The cage open for editing; never while a sketch is open.
+    subd: Option<OpenSubd>,
     names: NameTable,
     main: ViewCache,
     preview: ViewCache,
@@ -247,6 +247,7 @@ impl Session {
             state: SessionState {
                 history: History::new(Step { part, failure: None }),
                 sketch: None,
+                subd: None,
                 names: NameTable::new(),
                 main: ViewCache::new(ViewKind::Main),
                 preview: ViewCache::new(ViewKind::Preview),
@@ -399,6 +400,7 @@ impl SessionState {
             RequestBody::NewPart { quality } => {
                 let quality = mesh_quality(*quality)?;
                 self.sketch = None;
+                self.subd = None;
                 self.history = History::new(Step {
                     part: new_part(config),
                     failure: None,
@@ -425,6 +427,7 @@ impl SessionState {
                 part.replace_appearance(opened.appearance);
                 let failure = regenerate(&mut part);
                 self.sketch = None;
+                self.subd = None;
                 self.history = History::new(Step { part, failure });
                 Ok(self.part_changed(quality, writer))
             }
@@ -480,9 +483,25 @@ impl SessionState {
                 Ok(self.refreshed(quality, writer))
             }
             RequestBody::OpenSketch { feature, quality } => {
+                if self.subd.is_some() {
+                    return Err(Refusal::WrongState("SubdClosed"));
+                }
                 let quality = mesh_quality(*quality)?;
                 self.open_sketch(*feature, quality, writer)
             }
+            RequestBody::OpenSubd { feature, quality } => self.open_subd(*feature, *quality, writer),
+            RequestBody::EditSubd { ops, quality } => self.edit_subd(ops, *quality, writer),
+            RequestBody::PreviewSubd { ops } => self.preview_subd(ops, writer),
+            RequestBody::EndSubdPreview => self.end_subd_preview(writer),
+            RequestBody::SelectSubd { query } => self.select_subd(query),
+            RequestBody::SubdFrame { elements } => self.subd_frame(elements),
+            RequestBody::RemoveSubdMatch { index, quality } => self.remove_subd_match(*index, *quality, writer),
+            RequestBody::UndoSubd { quality } => self.step_subd(true, *quality, writer),
+            RequestBody::RedoSubd { quality } => self.step_subd(false, *quality, writer),
+            RequestBody::CheckSubd => self.check_subd(),
+            RequestBody::ExportSubdMesh { what } => self.export_subd(*what),
+            RequestBody::FinishSubd { quality } => self.finish_subd(*quality, writer),
+            RequestBody::CancelSubd { quality } => self.cancel_subd(*quality, writer),
             RequestBody::EditSketch { ops } => {
                 let (sketch, created) = self.edited_sketch(ops)?;
                 let open = self.open()?;
@@ -791,12 +810,9 @@ impl SessionState {
         }
     }
 
-    /// Refuses a change of the part while a sketch is open: the sketch belongs to a feature of the part.
+    /// Refuses a change of the part while a sketch or a cage is open: they belong to a feature of the part.
     fn closed(&self) -> Result<(), Refusal> {
-        match self.sketch {
-            Some(_) => Err(Refusal::WrongState("SketchClosed")),
-            None => Ok(()),
-        }
+        self.modes_closed()
     }
 
     /// The open sketch.

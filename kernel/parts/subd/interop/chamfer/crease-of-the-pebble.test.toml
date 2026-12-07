@@ -1,0 +1,16 @@
+description = "A chamfer of width 0.4 mm on an Edge of the crease of the pebble with the Edges that continue it, the whole loop of 24 Edges. At four of its Vertices two smooth Edges of the cells end, and the contact curves of the chamfer cross them 4·10⁻⁵ of the parameter apart on the two sides, within the minimum size of each other: the supports of both sides change at one cross section. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: the contact curves of the chamfer are those of a ball of the radius 0.4, so they lie r tan(φ/2) from the Edge on each Face where the Faces turn by φ, and the chamfer removes the triangle
+# of these two legs, ½ r² tan²(φ/2) sin φ of cross section per length. Along the loop of 45.32 mm that is 0.47066 mm³; the kernel removes 0.47033 (the test
+# the_round_and_the_chamfer_of_the_crease_remove_the_cross_section_along_the_loop).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 228
+edges = 492
+vertices = 266
+genus = 0
+volume = 777.6652529315323
+area = 459.3202209854477
+centroid = [0.0006692320963290964, 0.005740753901738961, -0.13043665833685142]

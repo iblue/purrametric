@@ -1,0 +1,141 @@
+{
+  "test": "subd/interop/meownurbs/saddle-hole-filled-g2",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 47,
+      "edges": 110,
+      "vertices": 63,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 147.85123479854576,
+      "centroid": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "min": [
+        -6.00001,
+        -6.00001,
+        -2.2000100000000002
+      ],
+      "max": [
+        6.00001,
+        6.00001,
+        2.2000100000000002
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 11, Subd 1 / CageFace 5)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 11, Subd 1 / CageFace 9)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 14, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 14, Subd 1 / CageFace 7)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 16, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 16, Subd 1 / CageFace 9)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 10)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 9)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 19, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 19, Subd 1 / CageFace 15)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 21, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 14)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 23, Subd 1 / CageFace 14)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 23, Subd 1 / CageFace 15)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 24, Subd 1 / CageFace 15)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 5)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 6)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 7)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 9, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 9, Subd 1 / CageFace 7)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 9)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 11)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 7)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 11)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 14)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 15)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 6)"
+      ]
+    },
+    {
+      "name": "MeowNurbs 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 2.464185552988238,
+      "centroid": [
+        -2.3052343627091276,
+        3.612083356322212,
+        -0.5285920134901644
+      ],
+      "min": [
+        -3.083343332644596,
+        2.734573310462604,
+        -0.8231002888815402
+      ],
+      "max": [
+        -1.5271253927736594,
+        4.48959340218182,
+        -0.23408373809878863
+      ],
+      "faceNames": [
+        "MeowNurbs 1 · Face(Edge(Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 10), Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14)), Edge(Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 13), Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14)), Edge(Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14), Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 14)), Edge(Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14), Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 14)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 2776,
+        "SurfaceEvaluations": 2720
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 60,
+        "LeafCopies": 7,
+        "SurfaceEvaluations": 60
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 2852,
+        "Fits": 4,
+        "NewtonSolves": 165,
+        "NewtonSteps": 205,
+        "Projections": 20,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 2196
+      }
+    }
+  ]
+}

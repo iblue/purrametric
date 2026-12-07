@@ -1,0 +1,24 @@
+description = "The box of one face per direction and a rectangle beside it: two components, converted independently."
+
+# Checked by hand: the Bodies are those of the two cages alone: the cube of caps (24 Faces, 48 Edges, 26 Vertices) and
+# the rectangle (1, 4, 4), named after the smallest face of each component.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 24
+edges = 48
+vertices = 26
+genus = 0
+volume = 327.42612848500704
+area = 229.88336683804104
+centroid = [5.0, 4.999999999999999, 5.0]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 7)"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 100.00000000000007

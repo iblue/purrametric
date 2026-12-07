@@ -3,7 +3,8 @@
 // or coloured by an analysis (faces of different bodies that lie on each other in stripes of both, see `FaceOverlap`),
 // the depth of the caps of a section moved to its plane, the base planes, its regions, the ghost of an unapplied
 // change, the sides of its triangles, its edges, the marks of analyses, the debug values, and the sketch curves on top;
-// then the swatches of looks asked for, offscreen. A section cuts what belongs to the model in every pass. The faces of
+// the control cage of a SubD (its faces shaded as those of the model, or its surface in their place; its edges and
+// dots as lines of their own style, faint where faces lie in front), then the swatches of looks asked for, offscreen. A section cuts what belongs to the model in every pass. The faces of
 // cosmetic threads, shaded and in the ghost, show the relief of the thread (see the thread relief of the shaders). The
 // display style decides about faces and edges: shaded with edges draws both, shaded with edges and triangles also the
 // sides of the triangles under the edges, shaded only the emphasized edges, a wireframe no faces (nor their shadow and
@@ -26,15 +27,17 @@ import type { EmphasisTable } from '../emphasis';
 import type { Bounds } from '../math/bounds';
 import { boundsDiagonal } from '../math/bounds';
 import type { Mat4 } from '../math/mat4';
+import type { AnalysisUniforms } from './face-analysis';
 import { FaceAnalysisShading } from './face-analysis';
 import type { FaceBuffers, ShadingView } from './face-shading';
 import { FaceShading } from './face-shading';
 import { ProgramCache } from './gl/program';
-import type { ProgramRequest } from './gl/program';
+import type { Program, ProgramRequest } from './gl/program';
 import { bindTexture, drawFullscreen } from './gl/resources';
 import type { DebugBuffers } from './debug-buffers';
 import type { MarkBuffers } from './mark-buffers';
-import type { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
+import type { SegmentBuffer, SlotStateTexture, TriangleSource } from './gpu-buffers';
+import type { CageBuffers, ShadedSet } from './cage-buffers';
 import type { LookTable } from './looks';
 import type { SectionPlane } from '../scene/section';
 import { NO_SECTION, sectionPlane } from '../scene/section';
@@ -47,6 +50,9 @@ import {
   BASE_PLANE_BORDER,
   BASE_PLANE_BORDER_WIDTHS,
   BASE_PLANE_FILL,
+  CAGE_DOT_WIDTHS,
+  CAGE_EDGE_WIDTHS,
+  CAGE_FACE_FILL,
   DEBUG_ON_MODEL_DOT_WIDTH,
   DEBUG_ON_MODEL_STROKE_WIDTH,
   DEBUG_OPACITY_BEHIND,
@@ -73,7 +79,8 @@ import {
 } from './palette';
 import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BACKGROUND_FRAGMENT, FLAT_FRAGMENT, FLAT_VERTEX } from './shaders/flat';
-import { LINE_FRAGMENT, LINE_VERTEX } from './shaders/line';
+import { hasCornerValues } from './shaders/analysis';
+import { LINE_FRAGMENT, LINE_VERTEX, STYLED_LINE_VERTEX } from './shaders/line';
 import { GHOST_FRAGMENT, GHOST_VERTEX, TRANSLUCENT_FRAGMENT, TRANSLUCENT_VERTEX } from './shaders/surface';
 import { UNIT_SLOT_STATES, UNIT_THREADS, unbindTextures } from './texture-units';
 import type { PlaneBuffers, ViewBuffers } from './view-buffers';
@@ -117,6 +124,8 @@ export interface FrameInput {
   readonly debug: DebugBuffers | null;
   /** The marks of the analyses, or none. */
   readonly marks: MarkBuffers | null;
+  /** The control cage of a SubD and its surface, or none. */
+  readonly cage: CageBuffers | null;
   /** The looks the slot states of the faces refer to. */
   readonly looks: LookTable;
   /** The section the model is cut by (with a unit normal), or none. */
@@ -127,7 +136,7 @@ export interface FrameInput {
   readonly lighting: Lighting;
 }
 
-/** The model's faces as a frame drew them, whose depth the frame restores after the ghost. */
+/** Faces as a frame drew them (the model's, the cage's, the surface's), whose depth the frame restores after the ghost. */
 interface DrawnModel {
   readonly buffers: FaceBuffers;
   /** The depth of the nearest glass the shading drew, or none (see `FaceShading.draw`). */
@@ -147,12 +156,22 @@ function uniformTable<T>(entry: T): EmphasisTable<T> {
 /** How a pass of lines meets the depth: hidden by faces, over everything, or over everything by emphasis. */
 type LineDepth = 'scene' | 'over' | 'layered';
 
-/** A table of colours and one of widths, packed for the line program, and the dashes in CSS pixels (zero: solid). */
+/**
+ * A table of colours and one of widths, packed for the line program, the dashes in CSS pixels (zero: solid), and the
+ * factors on the alpha and on the width of every segment (see `lineVertex`; no effect on the lines of the model).
+ */
 interface LineStyle {
   readonly colors: Float32Array<ArrayBuffer>;
   readonly widths: Float32Array<ArrayBuffer>;
   readonly dash: readonly [number, number];
+  readonly scale: readonly [number, number];
 }
+
+/** Segments neither fainter nor thinner. */
+const FULL: readonly [number, number] = [1, 1];
+
+/** Segments of a cage where faces lie in front: as the faint marks of the analyses, fainter and thinner. */
+const BEHIND: readonly [number, number] = [MARK_BEHIND_OPACITY, MARK_BEHIND_WIDTH_SHARE];
 
 /** No dashes: a solid line. */
 const SOLID: readonly [number, number] = [0, 0];
@@ -162,8 +181,9 @@ function lineStyle(
   colors: EmphasisTable<Rgba>,
   widths: EmphasisTable<number>,
   dash: readonly [number, number] = SOLID,
+  scale: readonly [number, number] = FULL,
 ): LineStyle {
-  return { colors: packColors(colors), widths: new Float32Array(widths), dash };
+  return { colors: packColors(colors), widths: new Float32Array(widths), dash, scale };
 }
 
 /** The style of the marks of an analysis, or of them where faces lie in front (fainter and thinner). */
@@ -204,7 +224,8 @@ type LineUniforms =
   | 'uPull'
   | 'uLayered'
   | 'uSection'
-  | 'uDash';
+  | 'uDash'
+  | 'uStyleScale';
 
 const LINE_UNIFORMS: readonly LineUniforms[] = [
   'uViewProjection',
@@ -217,6 +238,7 @@ const LINE_UNIFORMS: readonly LineUniforms[] = [
   'uLayered',
   'uSection',
   'uDash',
+  'uStyleScale',
 ];
 
 type GhostUniforms =
@@ -247,6 +269,8 @@ export class Renderer {
   private readonly ghost: ProgramRequest<GhostUniforms>;
   private readonly flat: ProgramRequest<FlatUniforms>;
   private readonly line: ProgramRequest<LineUniforms>;
+  /** The line program for segments that carry their own colour and width (the lines of a cage). */
+  private readonly styledLine: ProgramRequest<LineUniforms>;
   /**
    * The edges' style; its widths are those of the display style (see `edgeWidths`) scaled for the model's size on
    * screen in every frame.
@@ -261,6 +285,14 @@ export class Renderer {
   private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
   private readonly ghostEdgeStyle = lineStyle(uniformTable(GHOST_EDGE), uniformTable(GHOST_EDGE_WIDTH));
   private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
+  /** The edges of a cage: the emphasized ones from the tables, the others in their own style. */
+  private readonly cageEdgeStyle = lineStyle(EDGE_COLORS, CAGE_EDGE_WIDTHS);
+  private readonly cageEdgeBehindStyle = lineStyle(EDGE_COLORS, CAGE_EDGE_WIDTHS, SOLID, BEHIND);
+  private readonly cageDotStyle = lineStyle(EDGE_COLORS, CAGE_DOT_WIDTHS);
+  private readonly cageDotBehindStyle = lineStyle(EDGE_COLORS, CAGE_DOT_WIDTHS, SOLID, BEHIND);
+  private readonly cageFaceColors = packColors(CAGE_FACE_FILL);
+  /** The faces the frame in progress has drawn, kept between frames so that a frame allocates no list. */
+  private readonly drawnFaces: DrawnModel[] = [];
   private readonly planeFillColors = packColors(BASE_PLANE_FILL);
   private readonly regionColors = packColors(REGION_FILL);
 
@@ -285,6 +317,11 @@ export class Renderer {
       uniforms: ['uTop', 'uBottom', 'uHeight'],
     });
     this.line = programs.request({ vertex: LINE_VERTEX, fragment: LINE_FRAGMENT, uniforms: LINE_UNIFORMS });
+    this.styledLine = programs.request({
+      vertex: STYLED_LINE_VERTEX,
+      fragment: LINE_FRAGMENT,
+      uniforms: LINE_UNIFORMS,
+    });
     this.flat = programs.request({
       vertex: FLAT_VERTEX,
       fragment: FLAT_FRAGMENT,
@@ -388,7 +425,8 @@ export class Renderer {
     // An analysis replaces the shading once its variant is ready; until then the faces keep their looks.
     const analysis = frame.analysis;
     const analysisProgram = analysis === null ? null : this.analysis.program(analysis);
-    let model: DrawnModel | null = null;
+    const models = this.drawnFaces;
+    models.length = 0;
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
       let nearGlass: WebGLTexture | null = null;
       if (analysis !== null && analysisProgram !== null) {
@@ -399,7 +437,12 @@ export class Renderer {
         nearGlass = this.faces.draw(shading, active.buffers, active.faceBounds, frame.lighting);
       }
       this.faces.capSection(shading, active.buffers, nearGlass);
-      model = { buffers: active.buffers, nearGlass };
+      models.push({ buffers: active.buffers, nearGlass });
+    }
+    if (shaded && frame.cage !== null) {
+      for (const set of frame.cage.shaded) {
+        models.push(this.drawFaceSet(set, shading, analysis, analysisProgram, frame.lighting));
+      }
     }
 
     gl.enable(gl.BLEND);
@@ -436,7 +479,7 @@ export class Renderer {
           lines,
         );
       } else {
-        this.drawGhost(frame.ghost, model, shading, lines);
+        this.drawGhost(frame.ghost, models, shading, lines);
       }
     }
     if (active !== null) {
@@ -459,6 +502,9 @@ export class Renderer {
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.depthMask(false);
       }
+    }
+    if (frame.cage !== null) {
+      this.drawCage(frame.cage, lines, shaded);
     }
     for (const buffers of frame.references) {
       gl.disable(gl.DEPTH_TEST);
@@ -496,9 +542,9 @@ export class Renderer {
    *
    * # Cost
    * Two draws of the ghost's faces, one of its edges, and the restored depth of the model's faces (`model`, none in a
-   * wireframe; see `FaceShading.restoreDepth`).
+   * wireframe; see `FaceShading.restoreDepth`), and those of the cage's faces or surface.
    */
-  private drawGhost(ghost: ViewBuffers, model: DrawnModel | null, shading: ShadingView, lines: LineFrame): void {
+  private drawGhost(ghost: ViewBuffers, models: readonly DrawnModel[], shading: ShadingView, lines: LineFrame): void {
     const gl = this.gl;
     const view = shading.view;
     gl.depthMask(true);
@@ -507,7 +553,7 @@ export class Renderer {
     const g = this.ghost.program;
     if (g === null) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
-      this.restoreModelDepth(model, shading);
+      this.restoreModelDepth(models, shading);
       return;
     }
     gl.useProgram(g.handle);
@@ -526,7 +572,7 @@ export class Renderer {
     this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'scene');
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
-    this.restoreModelDepth(model, shading);
+    this.restoreModelDepth(models, shading);
   }
 
   /**
@@ -551,21 +597,21 @@ export class Renderer {
   }
 
   /**
-   * Writes the depth of the model's faces as the frame drew them (none in a wireframe) into a cleared depth buffer,
-   * and turns depth writes off again.
+   * Writes the depth of the faces as the frame drew them (the model's, the cage's, the surface's; none in a
+   * wireframe) into a cleared depth buffer, and turns depth writes off again.
    *
    * # Preconditions
    * Depth writes are on.
    */
-  private restoreModelDepth(model: DrawnModel | null, shading: ShadingView): void {
-    if (model !== null) {
+  private restoreModelDepth(models: readonly DrawnModel[], shading: ShadingView): void {
+    for (const model of models) {
       this.faces.restoreDepth(shading, model.buffers, model.nearGlass);
     }
     this.gl.depthMask(false);
   }
 
   /** Writes only the depth of triangles (corner records); nothing while the program is being compiled. */
-  private drawDepth(faces: VertexBuffer, view: Mat4, lines: LineFrame): void {
+  private drawDepth(faces: TriangleSource, view: Mat4, lines: LineFrame): void {
     const gl = this.gl;
     const t = this.translucent.program;
     if (t === null) {
@@ -582,7 +628,7 @@ export class Renderer {
 
   /** Flat-coloured triangles, coloured by their slots' emphasis from `colors`, cut by the section if `cut`. */
   private drawFlat(
-    buffer: VertexBuffer,
+    buffer: TriangleSource,
     states: SlotStateTexture,
     colors: Float32Array<ArrayBuffer>,
     frame: LineFrame,
@@ -618,12 +664,13 @@ export class Renderer {
     frame: LineFrame,
     depth: LineDepth,
     cut = true,
+    program: ProgramRequest<LineUniforms> = this.line,
   ): void {
     if (buffer.count === 0) {
       return;
     }
     const gl = this.gl;
-    const l = this.line.program;
+    const l = program.program;
     if (l === null) {
       return;
     }
@@ -637,6 +684,7 @@ export class Renderer {
     gl.uniform1i(l.uniforms.uLayered, depth === 'layered' ? 1 : 0);
     gl.uniform4fv(l.uniforms.uSection, cut ? frame.lineSection : NO_SECTION);
     gl.uniform2f(l.uniforms.uDash, style.dash[0] * frame.pixelRatio, style.dash[1] * frame.pixelRatio);
+    gl.uniform2f(l.uniforms.uStyleScale, style.scale[0], style.scale[1]);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, states.texture);
     gl.uniform1i(l.uniforms.uSlotStates, UNIT_SLOT_STATES);
     if (depth === 'over') {
@@ -645,6 +693,71 @@ export class Renderer {
     buffer.draw();
     gl.enable(gl.DEPTH_TEST);
     unbindTextures(gl, [[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
+  }
+
+  /**
+   * The faces of the cage or the pieces of its surface (see `CageBuffers.shaded`), shaded as the faces of the model are,
+   * or in the zebra or draft analysis if one is shown (a curvature map and a strain tint need values per corner that
+   * these faces do not have: they keep their look), with the caps of a section.
+   *
+   * # Cost
+   * As for the faces of the model: three draws (shadow, occlusion, shading), with a section more; the shadow and the
+   * occlusion are those of this set alone.
+   */
+  private drawFaceSet(
+    set: ShadedSet,
+    shading: ShadingView,
+    analysis: FaceAnalysis | null,
+    analysisProgram: Program<AnalysisUniforms> | null,
+    lighting: Lighting,
+  ): DrawnModel {
+    let nearGlass: WebGLTexture | null = null;
+    if (analysis !== null && analysisProgram !== null && !hasCornerValues(analysis.kind)) {
+      const overlap = this.faces.findOverlap(shading, set.faces);
+      this.analysis.draw(analysisProgram, analysis, shading, { buffers: set.faces, values: null }, 1, overlap);
+    } else {
+      nearGlass = this.faces.draw(shading, set.faces, set.bounds, lighting);
+    }
+    this.faces.capSection(shading, set.faces, nearGlass);
+    return { buffers: set.faces, nearGlass };
+  }
+
+  /**
+   * The control cage of a SubD over what the frame drew: the cage's faces translucent where they are emphasized and not
+   * drawn shaded (see `CageBuffers.fillsFaces`), then its edges and its dots. Where faces lie in front of them they are
+   * drawn first fainter and thinner over everything, then in full where nothing lies in front; in a wireframe, which
+   * has no faces, in full over everything.
+   *
+   * # Preconditions
+   * Blending is on and depth writes are off, as they are in this part of a frame.
+   *
+   * # Cost
+   * One draw of the faces for the fill, two draws each of the edges and of the dots (one in a wireframe).
+   */
+  private drawCage(cage: CageBuffers, lines: LineFrame, shaded: boolean): void {
+    if (shaded && cage.fillsFaces) {
+      this.drawFlat(cage.faces, cage.states, this.cageFaceColors, lines, true);
+    }
+    if (!cage.hasCage) {
+      return;
+    }
+    this.drawCageLines(cage.edges, cage.states, this.cageEdgeStyle, this.cageEdgeBehindStyle, lines, shaded);
+    this.drawCageLines(cage.dots, cage.states, this.cageDotStyle, this.cageDotBehindStyle, lines, shaded);
+  }
+
+  /** Lines of a cage in their own style: faint over everything first if faces hide some (`shaded`), then in full. */
+  private drawCageLines(
+    buffer: SegmentBuffer,
+    states: SlotStateTexture,
+    style: LineStyle,
+    behind: LineStyle,
+    lines: LineFrame,
+    shaded: boolean,
+  ): void {
+    if (shaded) {
+      this.drawLines(buffer, states, behind, lines, 'over', true, this.styledLine);
+    }
+    this.drawLines(buffer, states, style, lines, shaded ? 'scene' : 'over', true, this.styledLine);
   }
 
   /**
@@ -692,7 +805,7 @@ export class Renderer {
    * front of them, then with `behind` everywhere, so that what lies behind the model shows fainter.
    */
   private drawTranslucent(
-    faces: VertexBuffer,
+    faces: TriangleSource,
     color: Vec3,
     front: number,
     behind: number,

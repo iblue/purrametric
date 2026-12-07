@@ -60,10 +60,17 @@ export type ModelPickKind =
   | 'curve';
 
 /**
- * The kinds of objects the viewer can pick: objects of the model, the base planes, the origin of the world, and the
- * shapes of debug values.
+ * The kinds of elements of a SubD control cage the viewer can pick (see [`Viewer.pickCage`]): a vertex, an edge or a
+ * face of the cage, each named by the id the caller gave it.
  */
-export type PickKind = ModelPickKind | 'basePlane' | 'origin' | 'debug';
+export type CagePickKind = 'cageVertex' | 'cageEdge' | 'cageFace';
+
+/**
+ * The kinds of objects the viewer can pick: objects of the model, the base planes, the origin of the world, the shapes
+ * of debug values, and the elements of a cage. The elements of a cage are found only by `pickCage` and `pickCageBox`,
+ * which answer in ids of the caller's (see [`CageHit`]), not in the names of the model; `pick` takes no cage kind.
+ */
+export type PickKind = ModelPickKind | 'basePlane' | 'origin' | 'debug' | CagePickKind;
 
 /** What lies under the pointer. */
 export type PickHit = ModelHit | BasePlaneHit | OriginHit | DebugHit;
@@ -482,6 +489,140 @@ export interface OverlayContext {
   readonly pixel: number;
 }
 
+/**
+ * The vertices of a cage. Invariant (the caller establishes it; the viewer checks it and throws `ViewerBug`
+ * otherwise): `ids` holds one id per vertex, all different; `positions` three coordinates per vertex, in millimetres;
+ * `flags` one byte per vertex, made of the bits `CAGE_VERTEX_CORNER`, `CAGE_VERTEX_FROZEN`, `CAGE_VERTEX_ON_PLANE`
+ * and `CAGE_IMAGE`.
+ */
+export interface CageVertices {
+  /** An opaque number per vertex that the caller chose; the viewer returns it in hits and takes it in emphasis. */
+  readonly ids: Uint32Array;
+  readonly positions: Float32Array;
+  readonly flags: Uint8Array;
+}
+
+/**
+ * The edges of a cage. Invariant: one entry per edge in each array (two vertex indices in `vertices`), the indices
+ * below the number of vertices, the ids all different; `kinds` holds `CAGE_EDGE_SMOOTH`, `CAGE_EDGE_SEMI_SHARP`,
+ * `CAGE_EDGE_CREASE` or `CAGE_EDGE_BOUNDARY`; `sharpness` lies in [0, 1] (clamped otherwise) and tints a semi-sharp
+ * edge; `flags` holds `CAGE_IMAGE` for an edge that is the image of a symmetry.
+ */
+export interface CageEdges {
+  readonly ids: Uint32Array;
+  readonly vertices: Uint32Array;
+  readonly kinds: Uint8Array;
+  readonly sharpness: Float32Array;
+  readonly flags: Uint8Array;
+}
+
+/**
+ * The faces of a cage: polygons of at least three corners, given counter-clockwise as seen from outside. Invariant:
+ * `offsets` holds one entry more than there are faces, starts at 0, never decreases and ends at the length of
+ * `corners`; face `f` has the corners `corners[offsets[f] … offsets[f + 1] − 1]` (indices of vertices), at least
+ * three; the ids are all different; `flags` holds `CAGE_IMAGE` for a face that is the image of a symmetry.
+ */
+export interface CageFaces {
+  readonly ids: Uint32Array;
+  readonly offsets: Uint32Array;
+  readonly corners: Uint32Array;
+  readonly flags: Uint8Array;
+}
+
+/**
+ * A SubD control cage as the viewer shows it: its vertices, edges and faces. The viewer holds the arrays it is given
+ * (the topology) and copies those that `updateCage` changes (positions, tags); the caller must not change an array
+ * after handing it over. Ids are chosen by the caller, one space per kind of element.
+ */
+export interface CageData {
+  readonly vertices: CageVertices;
+  readonly edges: CageEdges;
+  readonly faces: CageFaces;
+}
+
+/**
+ * What changes in a cage without changing its topology: new positions of some vertices, new tags of some vertices,
+ * edges and faces, each by index (not id). Anything topological replaces the whole cage (`setCage`).
+ */
+export interface CageChanges {
+  readonly moved?: {
+    readonly indices: Uint32Array;
+    /** Three coordinates per index. */
+    readonly positions: Float32Array;
+  };
+  readonly vertexFlags?: { readonly indices: Uint32Array; readonly flags: Uint8Array };
+  readonly edgeTags?: {
+    readonly indices: Uint32Array;
+    readonly kinds: Uint8Array;
+    readonly sharpness: Float32Array;
+    readonly flags: Uint8Array;
+  };
+  readonly faceFlags?: { readonly indices: Uint32Array; readonly flags: Uint8Array };
+}
+
+/**
+ * The mesh of one piece of the surface of a cage (the kernel's Face of the complex): points with normals and
+ * triangles, counter-clockwise seen from outside, and for every triangle the index of the cage face it lies on.
+ * Invariant: `normals` as long as `positions` (three floats per point), three indices per triangle, each below the
+ * number of points, one entry of `cageFaces` per triangle (the index of a face of the cage); `id` is the caller's
+ * number of the piece, different for every piece shown. The viewer holds the arrays it is given (it picks in them);
+ * the caller must not change them afterwards.
+ */
+export interface SubdSurfaceMesh {
+  readonly id: number;
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly triangles: Uint32Array;
+  readonly cageFaces: Uint32Array;
+}
+
+/**
+ * What of a cage and its surface is shown. `box`: the cage with flat faces, lines and dots, no surface. `both`: the
+ * surface, with the cage's lines and dots over it; the cage's faces are not drawn but picked. `smooth`: the surface
+ * alone; lines and dots show only where they are emphasized.
+ */
+export type CageDisplay = 'box' | 'both' | 'smooth';
+
+/** Elements of a cage, by their ids, for emphasis. */
+export interface CageElementSet {
+  readonly vertices: ReadonlySet<number>;
+  readonly edges: ReadonlySet<number>;
+  readonly faces: ReadonlySet<number>;
+}
+
+/** The emphasis of a cage's elements: selected and hovered ones; an element in both shows as hovered. */
+export interface CageEmphasis {
+  readonly selected: CageElementSet;
+  readonly hovered: CageElementSet;
+}
+
+/** An element of a cage under the pointer. */
+export interface CageHit {
+  readonly kind: CagePickKind;
+  /** The id the caller gave the element. */
+  readonly id: number;
+  /**
+   * The point hit, in world coordinates: the position of a vertex, the point of an edge nearest to the pointer on the
+   * screen, the point of a face under the pointer.
+   */
+  readonly point: Vec3;
+}
+
+/** A rectangle on the canvas in CSS pixels. Invariant: `left` ≤ `right` and `top` ≤ `bottom`. */
+export interface ScreenRectangle {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+/** The ids of the elements of a cage in a rectangle (see [`Viewer.pickCageBox`]), by kind; empty for a kind not asked. */
+export interface CageBoxHits {
+  readonly vertices: readonly number[];
+  readonly edges: readonly number[];
+  readonly faces: readonly number[];
+}
+
 /** The 3D view. One instance per canvas. */
 export interface Viewer {
   /**
@@ -662,6 +803,101 @@ export interface Viewer {
    * pickable as 'debug', or hides them with an empty list. Fits and orbits take them into account.
    */
   setDebug(values: readonly ShownDebugValue[]): void;
+  /**
+   * Shows a SubD control cage (see `CageData`), or removes it with none; the emphasis and the display set before stay.
+   * Replaces everything of an earlier cage; for a change that keeps the topology use `updateCage`.
+   *
+   * # Preconditions
+   * The arrays are consistent (see `CageData`).
+   *
+   * # Errors
+   * Throws `ViewerBug` for an inconsistent cage; the cage shown before stays.
+   *
+   * # Cost
+   * O(n) for n elements: one upload of 52 bytes per edge, 208 per vertex (its dot and one ring per tag) and 84 per
+   * triangle of the faces.
+   */
+  setCage(cage: CageData | null): void;
+  /**
+   * Changes positions and tags of the cage shown, by index: only the records of the vertices, edges and faces that
+   * depend on them are written to the GPU.
+   *
+   * # Preconditions
+   * A cage is shown; the indices lie within it.
+   *
+   * # Errors
+   * Throws `ViewerBug` otherwise; nothing changes then.
+   *
+   * # Cost
+   * O(m · d) for m changed vertices of valence d, with one upload per record.
+   */
+  updateCage(changes: CageChanges): void;
+  /**
+   * Shows the surface of the cage as meshes (see `SubdSurfaceMesh`) in the looks of faces, or removes it with none.
+   * The analyses zebra and draft colour it as they colour the faces of the model; a curvature map and a strain tint
+   * need values per point that the surface does not have, so it keeps its look there.
+   *
+   * # Errors
+   * Throws `ViewerBug` for an inconsistent mesh or two meshes with one id; the surface shown before stays.
+   *
+   * # Cost
+   * O(t) for t triangles: one upload of 72 bytes per triangle.
+   */
+  setSubdSurface(meshes: readonly SubdSurfaceMesh[] | null): void;
+  /**
+   * Replaces the meshes with the ids of `changed` (new ones are added) and removes those of `removedIds`; the others
+   * stay. A mesh of the same size is overwritten in place.
+   *
+   * # Errors
+   * Throws `ViewerBug` for an inconsistent mesh or a removed id that is not shown; nothing changes then.
+   *
+   * # Cost
+   * O(t) for the t triangles of the changed meshes.
+   */
+  updateSubdSurface(changed: readonly SubdSurfaceMesh[], removedIds: readonly number[]): void;
+  /** Chooses what of the cage is shown (see `CageDisplay`); `both` until chosen. */
+  setCageDisplay(display: CageDisplay): void;
+  /**
+   * Shows the surface of the cage faded as the faces of the model are when they recede, or at full strength again:
+   * the last surface that could be made, while the cage cannot be converted. At full strength until set.
+   *
+   * # Preconditions
+   * A cage or a surface was set before, or this creates the buffers of the cage layer.
+   *
+   * # Cost
+   * One upload of the one state of the surface.
+   */
+  setSubdSurfaceDimmed(dimmed: boolean): void;
+  /**
+   * Emphasizes elements of the cage, by id; the emphasis of an earlier call goes. Ids that are no element of the cage
+   * are ignored, also when a cage with them is set later.
+   *
+   * # Cost
+   * O(c) for the c elements emphasized now or before.
+   */
+  setCageEmphasis(emphasis: CageEmphasis): void;
+  /**
+   * The element of the cage under a screen position among the kinds asked: the nearest vertex within
+   * `CAGE_VERTEX_PICK_RADIUS` CSS pixels, else the nearest edge within `CAGE_EDGE_PICK_RADIUS`, else the face under
+   * the pointer; elements hidden by the visible surface (the cage's faces in `box`, the surface in `both` and
+   * `smooth`) are not taken. A face is the cage face the ray meets first in `box` and `both`, and in `smooth` the cage
+   * face of the surface triangle the ray meets first. Vertices and edges are taken at their positions as given. In a
+   * wireframe (see `DisplayStyle`) nothing hides.
+   *
+   * # Cost
+   * O(v + e + t) for v vertices, e edges and the t triangles of the faces or meshes whose boxes the ray passes.
+   */
+  pickCage(at: ScreenPoint, kinds: readonly CagePickKind[]): CageHit | null;
+  /**
+   * The elements of the asked kinds inside a rectangle: vertices by their positions, edges and faces when all of
+   * their vertices are inside. With `visibleOnly` only those not hidden by the visible surface (as for `pickCage`): a
+   * vertex by its position, an edge by its middle, a face by the mean of its corners.
+   *
+   * # Cost
+   * O(v + e + f) for the elements, and with `visibleOnly` one pass over the triangles that can hide them, drawn into a
+   * depth raster of the rectangle's size.
+   */
+  pickCageBox(rectangle: ScreenRectangle, kinds: readonly CagePickKind[], visibleOnly: boolean): CageBoxHits;
   /** Adds a painter for the overlay; returns the function that removes it. */
   addOverlay(painter: OverlayPainter): () => void;
   /** Turns the camera to look along a standard direction and fits the model. */
@@ -711,6 +947,12 @@ export interface Viewer {
    * the viewer. A state that is no camera (a number that is not finite, an orientation of length 0) is ignored.
    */
   setCamera(camera: CameraState): void;
+  /**
+   * Tells the viewer where the UI takes a press of the left button with Alt itself: there, Alt with the left button does
+   * not move the view, and the press reaches the UI as any press does. None, as it is until set, leaves Alt with the left
+   * button moving the view everywhere (but where the view selector is shown).
+   */
+  setAltPressTaken(taken: ((at: ScreenPoint) => boolean) | null): void;
   /** Orbits, pans and zooms with pointer and wheel input on the canvas, until disposed. */
   enableNavigation(): void;
   /**
@@ -751,6 +993,17 @@ export * as vec3 from './math/vec3';
 export { frameToWorld } from './math/frame';
 export { CLICK_TOLERANCE_PX, staysClick } from './navigation';
 export { CURVE_PICK_RADIUS, EDGE_PICK_RADIUS, POINT_PICK_RADIUS } from './pick/picking';
+export {
+  CAGE_EDGE_BOUNDARY,
+  CAGE_EDGE_CREASE,
+  CAGE_EDGE_SEMI_SHARP,
+  CAGE_EDGE_SMOOTH,
+  CAGE_IMAGE,
+  CAGE_VERTEX_CORNER,
+  CAGE_VERTEX_FROZEN,
+  CAGE_VERTEX_ON_PLANE,
+} from './cage-flags';
+export { CAGE_EDGE_PICK_RADIUS, CAGE_VERTEX_PICK_RADIUS } from './pick/cage-picking';
 export {
   nearestOnScreen,
   nearestOnSegment,

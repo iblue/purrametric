@@ -46,6 +46,7 @@ mod ruled;
 mod sheet;
 mod skin;
 mod solid_offset;
+mod subd;
 mod sweep;
 mod thicken;
 
@@ -56,6 +57,7 @@ pub use blend::{
     Propagation, SewPartner,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
+pub use chains::{BoundaryChain, ChainBranch};
 pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -70,6 +72,7 @@ pub use profile::{CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileL
 pub use sheet::SheetError;
 pub use skin::{Skin, SkinCell, SkinError};
 pub use solid_offset::SolidOffsetError;
+pub use subd::SubdCell;
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
 pub use thicken::{ThickenCell, ThickenError, Thickened};
 
@@ -79,6 +82,7 @@ use pm_errors::{Bug, BugKind};
 use pm_geometry::{Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{Transform, Vec2, Vec3};
+use pm_subd::Complex;
 use pm_topology::{BodyId, EdgeChain, EdgeId, FaceId, Facing, VertexId, World};
 use pm_trace::Module;
 
@@ -255,6 +259,67 @@ pub trait OperationsWorld {
         strength: f64,
         name: impl FnMut(MeowCell<'_>) -> Name,
     ) -> Result<BodyId, MeowError>;
+
+    /// The bodies of the surface of a cage: one per component of `complex`, a solid where the component is closed and
+    /// a sheet where it has a boundary; returns them in the order of the components.
+    ///
+    /// | Complex | World |
+    /// |---|---|
+    /// | vertex | a vertex at its point, without a tolerance |
+    /// | edge | an edge on its NURBS curve over its range between its two vertices; a ring edge without vertices |
+    /// | face | a face on its NURBS surface, facing outward unless the complex reverses it, with the loops of the rules of the module: one loop of its four sides, a loop per ring of a tube, none for a torus |
+    ///
+    /// The edges and vertices are unnamed: the feature layer names them from the faces around them. No tolerance is
+    /// needed: the curve of an edge is an iso-curve of the surfaces of both its faces, and a vertex is the common corner
+    /// of its faces, each up to rounding.
+    ///
+    /// # Parameters
+    /// - `complex`: the surface of a cage ([`pm_subd::Layout::surface`]).
+    /// - `name`: the name of every body and face, asked once per object in the order they are created: for each
+    ///   component its body, then its faces in the order of the complex ([`SubdCell`]).
+    ///
+    /// # Returns
+    /// The bodies, one per component.
+    ///
+    /// # Preconditions
+    /// `complex` meets its invariants: every edge of a face is an edge of the complex, every face has its sides listed
+    /// counter-clockwise with edges that follow each other along them, and the faces of a component form one shell
+    /// (closed exactly where the component says so). A violation is a bug of the complex, found by the check at the end
+    /// of the feature.
+    ///
+    /// # Cost
+    /// A clone of the surface of every face and of the curve of every edge; O(sides) lanes; no search.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_naming::{Name, Token};
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::SubdCell;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    /// use pm_topology::{BodyKind, World};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// let complex = layout.surface(&cage.positions()).expect("a box has a surface");
+    /// let mut world = World::new();
+    /// let name = |cell: SubdCell| match cell {
+    ///     SubdCell::Body(n) => Name::numbered(None, Token::Body, n as u32),
+    ///     SubdCell::Face(n) => Name::numbered(None, Token::Face, n as u32),
+    /// };
+    /// let bodies = world.subd_bodies(&complex, name);
+    /// // A closed cage is a solid: 24 faces, the cells of its 8 caps.
+    /// assert_eq!(world.body(bodies[0]).kind(), BodyKind::Solid);
+    /// assert_eq!(world.body(bodies[0]).faces().count(), 24);
+    /// ```
+    fn subd_bodies(&mut self, complex: &Complex, name: impl FnMut(SubdCell) -> Name) -> Vec<BodyId>;
 
     /// A sheet body of one face on `surface`, `facing` as given, bounded by the polygons `loops` in its parameter
     /// plane, with the names `face` and `body`; returns its ID. The first loop is the outer boundary, counterclockwise
@@ -2259,6 +2324,10 @@ impl OperationsWorld for World {
         meownurbs::meow_fill(self, pieces, guides, strength, name)
     }
 
+    fn subd_bodies(&mut self, complex: &Complex, name: impl FnMut(SubdCell) -> Name) -> Vec<BodyId> {
+        subd::subd_bodies(self, complex, name)
+    }
+
     fn surface_sheet(
         &mut self,
         surface: Surface,
@@ -2525,6 +2594,8 @@ mod patch_tests;
 mod planar_tests;
 #[cfg(test)]
 mod skin_tests;
+#[cfg(test)]
+mod subd_tests;
 #[cfg(test)]
 mod sweep_tests;
 #[cfg(test)]

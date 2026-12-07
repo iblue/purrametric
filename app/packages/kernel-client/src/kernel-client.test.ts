@@ -665,5 +665,9 @@ describe('KernelClient', () => {
     expect(changedPart('finishSketch', { type: 'sketchClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
     expect(changedPart('cancelSketch', { type: 'sketchClosed', part: null, views: [] })).toBeNull();
     expect(changedPart('savePart', { type: 'partFile', content: '' })).toBeNull();
+    expect(changedPart('finishSubd', { type: 'subdClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
+    expect(changedPart('cancelSubd', { type: 'subdClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
+    expect(changedPart('cancelSubd', { type: 'subdClosed', part: null, views: [] })).toBeNull();
+    expect(changedPart('editSubd', { type: 'subdSelection', elements: [] })).toBeNull();
   });
 });

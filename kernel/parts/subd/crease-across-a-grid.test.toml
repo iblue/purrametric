@@ -1,0 +1,14 @@
+description = "A grid of 6 x 4 faces with the six edges of its middle row creased from one side to the other."
+
+# Checked by hand: the crease cuts the grid into two rectangles of 6 x 2 quads (12 x 4 cells), and its ends on the
+# boundary are corners with one face in each sector, so nothing is irregular: 2 Faces. The Vertices are the corners of
+# the two rectangles, 6. The Edges are the 3 outer sides of each rectangle and the crease they share: 7.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 158.7626743089204

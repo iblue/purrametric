@@ -1,0 +1,18 @@
+description = "A Face of the cap of a corner of the pebble deleted with the option Delete and Patch: one of the three biquintic cells round a corner of valence 3, a hole in a smooth network. The four Faces across its Edges (two caps and two bicubic strips) do meet, in one point inside the hole at angles of 2 to 9 degrees between their Surfaces, but the Patch does not find it (DoesNotClose): the point lies 0.749 widths beyond the Edge of each cap, beyond the box in which the extension of a cap is proven regular (0.705 and 0.728 widths) and beyond the box of the Face round a gap, the search for a point of three Faces starts at the Vertices of the gap, where the Faces are tangent, and the new Edges between Faces that meet at such angles are not traced. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# The expected failure is the DoesNotClose of the patch of a hole between tangent Faces. The bodies are those before the failing feature.
+
+[fails]
+feature = "DeleteFace 1"
+error = "Operation.Patch.DoesNotClose"
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 168
+edges = 336
+vertices = 170
+genus = 0
+volume = 778.1355796000162
+area = 460.6370746522368
+centroid = [0.000668827593936311, 0.005737284031777906, -0.13106320678702268]

@@ -52,7 +52,10 @@ function isHeld(value: unknown): value is Held {
     typeof value.mode === 'object' &&
     value.mode !== null &&
     'kind' in value.mode &&
-    (value.mode.kind === 'model' || value.mode.kind === 'sketch' || value.mode.kind === 'editFeature') &&
+    (value.mode.kind === 'model' ||
+      value.mode.kind === 'sketch' ||
+      value.mode.kind === 'subd' ||
+      value.mode.kind === 'editFeature') &&
     Array.isArray(value.selection) &&
     Array.isArray(value.nodes)
   );
@@ -118,6 +121,7 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
       displayStyle === 'wireframe') &&
     (commandTab === 'features' ||
       commandTab === 'surfaces' ||
+      commandTab === 'subd' ||
       commandTab === 'sketch' ||
       commandTab === 'evaluate' ||
       commandTab === 'debug') &&
@@ -185,6 +189,7 @@ export async function restoreView(app: App, ui: StoreApi<UiState>, recalled: Vie
     }
   }
   forgetSketch(ui);
+  forgetTabbed(ui);
 }
 
 /**
@@ -209,7 +214,12 @@ function forgetSketch(ui: StoreApi<UiState>): void {
   ui.setState(({ restoring }) => ({ restoring: settled(restoring && { ...restoring, sketch: false }) }));
 }
 
+/** Takes the mode with a tab of its own that was open as done: it opened again, or did not. */
+function forgetTabbed(ui: StoreApi<UiState>): void {
+  ui.setState(({ restoring }) => ({ restoring: settled(restoring && { ...restoring, tabbed: false }) }));
+}
+
 /** What is still to restore, or none once everything is back. */
 function settled(restoring: Restoring | null): Restoring | null {
-  return restoring === null || (restoring.camera === null && !restoring.sketch) ? null : restoring;
+  return restoring === null || (restoring.camera === null && !restoring.sketch && !restoring.tabbed) ? null : restoring;
 }

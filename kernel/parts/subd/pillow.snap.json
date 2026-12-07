@@ -1,0 +1,16 @@
+{
+  "test": "subd/pillow",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 0,
+    "name": "Subd 1",
+    "error": "Subd.FanUnsupported"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {}
+    }
+  ]
+}

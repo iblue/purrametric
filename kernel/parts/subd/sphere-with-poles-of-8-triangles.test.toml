@@ -1,0 +1,19 @@
+description = "A sphere of 8 faces around with a pole of 8 triangles at each end and three rings between: 32 faces of the cage."
+
+# Checked by hand: the poles have valence 8 and the 16 triangles have a face point of valence 3, so the cells of these
+# fans are of level 2 (a cell of a triangle has two irregular corners): 2 pole caps of 8 cells and 16 caps of 3 cells at the
+# face points, 64 Faces. The other cells of a triangle (12 of level 2 in all, 4 of them caps, 8 regular) are single
+# Faces, because the spokes of the caps run straight on through them: 16 * 8 = 128. The two bands of quads (16 quads of 4
+# cells of level 1) are cut at the line through the face points of the triangles next to them into 16 columns of 4 cells:
+# 16 Faces. Together 64 + 128 + 16 = 208. Euler: 226 - 432 + 208 = 2; the Vertices and Edges were not counted by hand.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 208
+edges = 432
+vertices = 226
+genus = 0
+volume = 317.18370062602827
+area = 225.48968654895629
+centroid = [-0.0000000000000001350522850941885, -0.00000000000000017903789628374252, -0.00000000000000012614858876964746]

@@ -1,0 +1,18 @@
+description = "A box of 10 mm with one face per direction: every vertex has valence 3, so the surface is the cube of caps."
+
+# Checked by hand: each of the six faces is four cells of level 1, and the cell at each corner of the box is a cap cell:
+# 8 caps of 3 cells make 24 Faces and there is no rectangle. The Vertices are the 8 corners, the 12 edge points and the 6
+# face points, 26. An Edge is a spoke (each of the 12 edges of the box has one from each end: 24) or a side between two
+# cells of one face (4 per face: 24), 48; Euler: 26 - 48 + 24 = 2. Volume, area and centroid are those of a mesh of the
+# complex at the highest density, which the test of this directory compares with the numbers below.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 24
+edges = 48
+vertices = 26
+genus = 0
+volume = 327.42612848500704
+area = 229.88336683804104
+centroid = [5.0, 4.999999999999999, 5.0]

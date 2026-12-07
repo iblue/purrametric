@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pm_arena::{Arena, ArenaChange};
+use pm_arena::{Arena, ArenaChange, SmallList};
 use pm_cache::Scope;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{Curve, Surface, SurfaceEval};
@@ -17,7 +17,6 @@ use crate::handles::{
 };
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 use crate::objects::{BlendKind, Body, BodyKind, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
-use crate::small::SmallList;
 use crate::spec::{LaneSpec, LoopSpec};
 
 /// All topology of a state: the arenas of all objects, one family of IDs. The value operations work on and every

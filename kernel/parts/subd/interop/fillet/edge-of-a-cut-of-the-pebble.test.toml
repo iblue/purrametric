@@ -1,0 +1,15 @@
+description = "The pebble cut by the plane z = 1.5 (a box removes everything above), and the loop of Edges between the planar Face and the Faces of the cage rounded with radius 0.5 mm. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: the cut body has 593.51 mm³ (the Hollow case); the loop of about 40 mm meets at an interior angle of about 103°, so a round
+# removes r² (cot(α/2) − (π − α)/2) · L = 0.25 · 0.123 · 40 = 1.25 mm³; the kernel removes 1.29.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 153
+edges = 336
+vertices = 185
+genus = 0
+volume = 592.218682774792
+area = 411.383105608151
+centroid = [0.000000010967527148436691, -0.000000010398202324752098, -0.9254579103852566]

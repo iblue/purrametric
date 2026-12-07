@@ -10,25 +10,26 @@
 [crates]
 testing = [
   "api", "protocol", "features", "exchange", "operations", "analysis", "face-algorithms", "oriented-geometry",
-  "topology", "sketch", "font", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "arena",
+  "topology", "sketch", "subd", "font", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace",
+  "arena",
 ]
 server = ["api", "protocol"]
 wasm = ["api", "protocol"]
 api = [
-  "protocol", "features", "exchange", "operations", "analysis", "face-algorithms", "topology", "sketch", "font",
+  "protocol", "features", "exchange", "operations", "analysis", "face-algorithms", "topology", "sketch", "subd", "font",
   "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "arena",
 ]
 protocol = []
 features = [
-  "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "font", "geometric-algorithms",
-  "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
+  "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "subd", "font",
+  "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
 exchange = [
   "operations", "analysis", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics", "naming",
 ]
 operations = [
-  "analysis", "face-algorithms", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics",
-  "naming", "errors", "trace", "cache", "arena",
+  "analysis", "face-algorithms", "oriented-geometry", "topology", "subd", "geometric-algorithms", "geometry",
+  "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
 analysis = [
   "face-algorithms", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics", "naming",
@@ -41,6 +42,7 @@ face-algorithms = [
 oriented-geometry = ["topology", "geometry", "numerics", "naming", "errors", "trace", "arena"]
 topology = ["geometry", "numerics", "naming", "errors", "trace", "cache", "arena"]
 sketch = ["font", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena"]
+subd = ["geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena"]
 font = ["numerics"]
 geometric-algorithms = ["geometry", "numerics", "errors", "trace", "cache"]
 geometry = ["numerics", "errors", "trace", "cache"]

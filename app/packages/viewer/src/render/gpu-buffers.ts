@@ -11,14 +11,24 @@ import {
   CORNER_SLOT,
   CORNER_STRIDE,
 } from '../scene/face-corners';
-import { SEGMENT_VERTICES, SLOT_STATE_COMPONENTS, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
+import {
+  SEGMENT_VERTICES,
+  SLOT_STATE_COMPONENTS,
+  SLOT_STATE_FLAGS,
+  SLOT_STATE_LOOK,
+  SLOT_STATE_THREAD,
+  SLOT_VERTEX_SLOT,
+  SLOT_VERTEX_STRIDE,
+} from '../scene/view-geometry';
 import { check } from '../bug';
 import { CORNER_VALUES } from '../scene/corner-values';
 import { createVertexArray } from './gl/resources';
 import {
   ATTRIBUTE_NORMAL,
   ATTRIBUTE_POSITION,
+  ATTRIBUTE_SEGMENT_COLOR,
   ATTRIBUTE_SEGMENT_END,
+  ATTRIBUTE_SEGMENT_WIDTH,
   ATTRIBUTE_SIDE_0,
   ATTRIBUTE_SIDE_1,
   ATTRIBUTE_SIDE_2,
@@ -56,6 +66,28 @@ const SEGMENT_ATTRIBUTES = [
 /** The floats of a segment record: its two vertex records. */
 const SEGMENT_STRIDE = SEGMENT_VERTICES * SLOT_VERTEX_STRIDE;
 
+/** The floats of the colour of a styled segment: red, green, blue and alpha. */
+const SEGMENT_COLOR_FLOATS = 4;
+
+/**
+ * The floats of a styled segment record: the segment record, then the segment's own colour and its own width. A line
+ * program that takes a segment's own style draws a segment not emphasized with these.
+ */
+export const STYLED_SEGMENT_STRIDE = SEGMENT_STRIDE + SEGMENT_COLOR_FLOATS + 1;
+
+/** The offset of the colour of a styled segment record. */
+export const STYLED_SEGMENT_COLOR = SEGMENT_STRIDE;
+
+/** The offset of the width of a styled segment record. */
+export const STYLED_SEGMENT_WIDTH = SEGMENT_STRIDE + SEGMENT_COLOR_FLOATS;
+
+/** The attributes of a styled segment: those of a segment, and its own colour and width, read once per instance. */
+const STYLED_SEGMENT_ATTRIBUTES = [
+  ...SEGMENT_ATTRIBUTES,
+  { location: ATTRIBUTE_SEGMENT_COLOR, size: SEGMENT_COLOR_FLOATS, offset: STYLED_SEGMENT_COLOR },
+  { location: ATTRIBUTE_SEGMENT_WIDTH, size: 1, offset: STYLED_SEGMENT_WIDTH },
+] as const;
+
 /** The corners of the quad a segment is drawn as, a triangle strip the line shader places by `gl_VertexID`. */
 export const SEGMENT_QUAD_CORNERS = 4;
 
@@ -63,8 +95,19 @@ export const SEGMENT_QUAD_CORNERS = 4;
 export type VertexLayout = 'corners' | 'slotVertices';
 
 /**
+ * What a frame draws as triangles with the bound program: a number of vertices (`count`, three per triangle) and the
+ * draw itself. The vertex buffers of the faces and the pools of triangles are such sources.
+ */
+export interface TriangleSource {
+  /** The number of vertices drawn. */
+  readonly count: number;
+  /** Draws all vertices as `mode` (e.g. triangles) with the bound program. */
+  draw(mode: GLenum): void;
+}
+
+/**
  * One interleaved float buffer with its vertex array, the part vertex and segment buffers share. Invariant: `count`
- * records lie in the buffer.
+ * records of `recordFloats` floats lie in the buffer.
  */
 abstract class RecordBuffer {
   /** The buffer, which other vertex arrays may read alongside their own (see `CornerValueBuffer`). */
@@ -75,6 +118,8 @@ abstract class RecordBuffer {
 
   constructor(
     protected readonly gl: WebGL2RenderingContext,
+    /** The floats of a record. */
+    private readonly recordFloats: number,
     vertexArray: (buffer: WebGLBuffer) => WebGLVertexArrayObject,
   ) {
     this.buffer = gl.createBuffer();
@@ -100,6 +145,27 @@ abstract class RecordBuffer {
     this.records = count;
   }
 
+  /**
+   * Overwrites the records from `first` on with the records of `data`, in place.
+   *
+   * # Preconditions
+   * `data` holds whole records and they lie within the `count` records of the buffer.
+   *
+   * # Errors
+   * Throws `ViewerBug` otherwise.
+   *
+   * # Cost
+   * One upload of the data, no allocation.
+   */
+  patch(first: number, data: Float32Array): void {
+    const records = data.length / this.recordFloats;
+    check(Number.isInteger(records) && first >= 0 && first + records <= this.records, 'patch beyond the records');
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, first * this.recordFloats * Float32Array.BYTES_PER_ELEMENT, data);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  }
+
   /** Releases the buffer and the vertex array. */
   dispose(): void {
     this.gl.deleteVertexArray(this.vertexArray);
@@ -108,9 +174,9 @@ abstract class RecordBuffer {
 }
 
 /** A buffer of vertices: corner records or vertices of flat geometry, one record per vertex. */
-export class VertexBuffer extends RecordBuffer {
+export class VertexBuffer extends RecordBuffer implements TriangleSource {
   constructor(gl: WebGL2RenderingContext, layout: VertexLayout) {
-    super(gl, (buffer) =>
+    super(gl, layout === 'corners' ? CORNER_STRIDE : SLOT_VERTEX_STRIDE, (buffer) =>
       layout === 'corners'
         ? createVertexArray(gl, [{ buffer, stride: CORNER_STRIDE, attributes: CORNER_ATTRIBUTES }])
         : createVertexArray(gl, [{ buffer, stride: SLOT_VERTEX_STRIDE, attributes: SLOT_VERTEX_ATTRIBUTES }]),
@@ -128,14 +194,28 @@ export class VertexBuffer extends RecordBuffer {
   }
 }
 
+/** Which records a segment buffer holds: segment records, or those with a colour and a width of their own. */
+export type SegmentLayout = 'plain' | 'styled';
+
 /**
  * A buffer of line segments, one record per segment (its two vertices, see `ViewGeometry.edgeSegments`), each drawn as
- * an instance of a quad that the line shader places on the screen. Each end is stored once.
+ * an instance of a quad that the line shader places on the screen. Each end is stored once. With the layout `styled` a
+ * record carries also the segment's own colour and width (see `STYLED_SEGMENT_STRIDE`), which a line program that takes
+ * them uses for a segment without emphasis.
  */
 export class SegmentBuffer extends RecordBuffer {
-  constructor(gl: WebGL2RenderingContext) {
-    super(gl, (buffer) =>
-      createVertexArray(gl, [{ buffer, stride: SEGMENT_STRIDE, attributes: SEGMENT_ATTRIBUTES, perInstance: true }]),
+  constructor(gl: WebGL2RenderingContext, layout: SegmentLayout = 'plain') {
+    const styled = layout === 'styled';
+    const stride = styled ? STYLED_SEGMENT_STRIDE : SEGMENT_STRIDE;
+    super(gl, stride, (buffer) =>
+      createVertexArray(gl, [
+        {
+          buffer,
+          stride,
+          attributes: styled ? STYLED_SEGMENT_ATTRIBUTES : SEGMENT_ATTRIBUTES,
+          perInstance: true,
+        },
+      ]),
     );
   }
 
@@ -224,6 +304,8 @@ export class SlotStateTexture {
   /** The texture, read with `texelFetch` from an unsigned integer sampler. */
   readonly texture: WebGLTexture;
   private data = new Uint16Array(SLOT_TEXTURE_WIDTH * SLOT_STATE_COMPONENTS);
+  /** The rows changed by `set` since the last upload, first and last; none while there are no such rows. */
+  private dirty: { first: number; last: number } | null = null;
 
   constructor(private readonly gl: WebGL2RenderingContext) {
     this.texture = gl.createTexture();
@@ -250,6 +332,7 @@ export class SlotStateTexture {
       this.data = new Uint16Array(size);
     }
     fill(this.data);
+    this.dirty = null;
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -265,6 +348,78 @@ export class SlotStateTexture {
       this.data,
     );
     gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /**
+   * The state of a slot as held here (not read back from the GPU): the components of `SLOT_STATE_COMPONENTS`, a view of
+   * the copy.
+   *
+   * # Preconditions
+   * The slot lies within the rows of the last [`SlotStateTexture.write`].
+   *
+   * # Errors
+   * Throws `ViewerBug` for a slot beyond them.
+   */
+  state(slot: number): Uint16Array {
+    const base = slot * SLOT_STATE_COMPONENTS;
+    check(slot >= 0 && base + SLOT_STATE_COMPONENTS <= this.data.length, `slot ${slot} beyond the states`);
+    return this.data.subarray(base, base + SLOT_STATE_COMPONENTS);
+  }
+
+  /**
+   * Sets the state of one slot in the copy held here; it reaches the GPU with the next [`SlotStateTexture.flush`].
+   *
+   * # Preconditions
+   * The slot lies within the rows of the last [`SlotStateTexture.write`].
+   *
+   * # Errors
+   * Throws `ViewerBug` for a slot beyond them.
+   *
+   * # Cost
+   * Constant, no allocation.
+   */
+  set(slot: number, emphasis: number, look: number, thread: number, flags: number): void {
+    const base = slot * SLOT_STATE_COMPONENTS;
+    check(slot >= 0 && base + SLOT_STATE_COMPONENTS <= this.data.length, `slot ${slot} beyond the states`);
+    this.data[base] = emphasis;
+    this.data[base + SLOT_STATE_LOOK] = look;
+    this.data[base + SLOT_STATE_THREAD] = thread;
+    this.data[base + SLOT_STATE_FLAGS] = flags;
+    const row = Math.floor(slot / SLOT_TEXTURE_WIDTH);
+    this.dirty =
+      this.dirty === null
+        ? { first: row, last: row }
+        : { first: Math.min(this.dirty.first, row), last: Math.max(this.dirty.last, row) };
+  }
+
+  /**
+   * Uploads the rows that `set` changed since the last upload, in one call; nothing if there are none.
+   *
+   * # Cost
+   * One upload of 8 KB per row from the first to the last changed one.
+   */
+  flush(): void {
+    const dirty = this.dirty;
+    if (dirty === null) {
+      return;
+    }
+    const rowFloats = SLOT_TEXTURE_WIDTH * SLOT_STATE_COMPONENTS;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      0,
+      dirty.first,
+      SLOT_TEXTURE_WIDTH,
+      dirty.last - dirty.first + 1,
+      gl.RGBA_INTEGER,
+      gl.UNSIGNED_SHORT,
+      this.data.subarray(dirty.first * rowFloats, (dirty.last + 1) * rowFloats),
+    );
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.dirty = null;
   }
 
   /** Releases the texture. */

@@ -1,0 +1,15 @@
+description = "The pebble united with a cylinder of radius 0.5 mm and 4 mm long whose cap lies in the flat bottom of the pebble, in one of the four Faces the conversion makes of the middle Face of the bottom: a boss under the bottom, joined across the Face that the cap lies on. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: V = V(pebble) + V(cylinder) = 778.1356 + π · 0.5² · 4 = 778.1356 + 3.1416 = 781.2772; the volume of the pebble is that of the part before the Boolean, the cylinder lies wholly outside it or wholly inside it
+# but for its cap, which lies in the flat bottom (crates/testing/tests/subd_interop.rs).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 170
+edges = 338
+vertices = 170
+genus = 0
+volume = 781.2771722697406
+area = 473.20344529886273
+centroid = [-0.0033549605686221686, 0.0026983897905023444, -0.15265223185043442]

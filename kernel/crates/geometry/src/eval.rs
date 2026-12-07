@@ -284,7 +284,13 @@ pub trait SurfaceEval {
     /// the box of an empty region is empty; a type is only asked for one that is not.
     fn bounding_box(&self, region: Box2) -> Box3;
 
-    /// A cone that surely contains every normal over `region`: conservative and deterministic.
+    /// A cone that surely contains every normal over `region`: conservative and deterministic. Over a region of no
+    /// width in one direction, a line of the parameter plane along which an edge of a face runs, it holds the normals
+    /// along that line, as wide as over a region of the smallest width; and where the surface is regular it narrows
+    /// with the region, its half angle of the order of the size of the region over the least |S_u × S_v| in it. No
+    /// statement ([`NormalCone::all`]) only where no cone holds the normals. A type whose cone did not narrow would
+    /// lead every search that halves a region by it (the check for folds, the exclusion of regions in an
+    /// intersection) down to its smallest cells.
     fn normal_cone(&self, region: Box2) -> NormalCone;
 
     /// A range [lo, hi] that surely contains d · S(u, v) for every (u, v) of `region`: conservative and

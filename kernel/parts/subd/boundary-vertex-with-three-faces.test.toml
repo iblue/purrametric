@@ -1,0 +1,15 @@
+description = "Three quads around a vertex of the boundary, a half turn in all: the vertex has 3 faces and 4 edges."
+
+# Checked by hand: the vertex is a crease vertex with a sector of 3 faces, a cap of 3 cells (angle pi / 3). The sides of
+# each quad's cells run straight on, so every one of the 12 cells is a Face of its own: 3 caps and 9 rectangles. The
+# Vertices are the 8 vertices of the cage, the 10 edge points and the 3 face points, 21; for the disc 21 - 32 + 12 = 1
+# gives the 32 Edges.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 12
+edges = 32
+vertices = 21
+genus = 0
+area = 45.03499831662166
