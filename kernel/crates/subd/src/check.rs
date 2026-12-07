@@ -47,6 +47,38 @@ impl Cage {
     /// ```
     pub fn check(&self) -> Result<(), CageError> {
         self.try_topology()?;
+        self.check_positions()?;
+        for (id, edge) in self.edges() {
+            if !edge.sharpness().is_valid() {
+                return Err(CageError::SharpnessOutOfRange(id));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks the invariant of the positions alone: every position is finite and inside the model space.
+    ///
+    /// The operations that only move vertices check the cage with this: the topology they keep was checked before.
+    ///
+    /// # Errors
+    /// [`CageError::PositionNotFinite`] or [`CageError::PositionOutsideModel`] for the first vertex, in the order of
+    /// the vertices, that violates it.
+    ///
+    /// # Cost
+    /// O(vertices), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, CageError};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let a = builder.add_vertex(Vec3::ZERO);
+    /// assert_eq!(builder.cage().check_positions(), Ok(()));
+    /// builder.set_position(a, Vec3::new(f64::NAN, 0.0, 0.0));
+    /// assert_eq!(builder.cage().check_positions(), Err(CageError::PositionNotFinite(a)));
+    /// ```
+    pub fn check_positions(&self) -> Result<(), CageError> {
         let space = Box3::model_space();
         for (id, vertex) in self.vertices() {
             if !vertex.position().is_finite() {
@@ -54,11 +86,6 @@ impl Cage {
             }
             if !space.contains(vertex.position()) {
                 return Err(CageError::PositionOutsideModel(id));
-            }
-        }
-        for (id, edge) in self.edges() {
-            if !edge.sharpness().is_valid() {
-                return Err(CageError::SharpnessOutOfRange(id));
             }
         }
         Ok(())

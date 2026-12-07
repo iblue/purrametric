@@ -8,8 +8,29 @@ use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::CageError;
 use crate::ops::Outcome;
+use crate::ops::circularize::{self, CircularizeParameters};
+use crate::ops::collapse::{self, CollapseParameters};
+use crate::ops::crease::{self, CreaseParameters};
 use crate::ops::cuboid::{self, BoxParameters};
+use crate::ops::delete::{self, DeleteParameters};
+use crate::ops::detach::{self, DetachParameters};
+use crate::ops::dissolve::{self, DissolveParameters};
+use crate::ops::duplicate::{self, DuplicateParameters};
+use crate::ops::flatten::{self, FlattenParameters};
+use crate::ops::flip::{self, FlipParameters};
+use crate::ops::freeze::{self, FreezeParameters};
+use crate::ops::mirror::{self, MirrorParameters};
 use crate::ops::plane::{self, PlaneParameters};
+use crate::ops::set_position::{self, SetPositionParameters};
+use crate::ops::sharpness::{self, SharpnessParameters};
+use crate::ops::slide::{self, SlideParameters};
+use crate::ops::smooth::{self, SmoothParameters};
+use crate::ops::spin::{self, SpinEdgeParameters};
+use crate::ops::stitch::{self, StitchParameters};
+use crate::ops::straighten::{self, StraightenParameters};
+use crate::ops::transform::{self, TransformParameters};
+use crate::ops::unweld::{self, UnweldParameters};
+use crate::ops::weld::{self, WeldByDistanceParameters, WeldParameters};
 use crate::source::GeometrySource;
 
 /// A tool: one variant per tool, with the parameters of the tool.
@@ -19,6 +40,54 @@ pub enum CageOp {
     Box(BoxParameters),
     /// An open rectangle of quads, added as a component.
     Plane(PlaneParameters),
+    /// The given vertices become one.
+    Weld(WeldParameters),
+    /// The selected vertices that are closer than a distance become one, group by group.
+    WeldByDistance(WeldByDistanceParameters),
+    /// Two boundary chains become one: their vertices are paired and welded.
+    Stitch(StitchParameters),
+    /// Inner edges are cut open into two boundary edges each.
+    Unweld(UnweldParameters),
+    /// Faces are removed; an edge or a vertex removes the faces around it.
+    Delete(DeleteParameters),
+    /// Edges and vertices are removed and the faces around them joined into one.
+    Dissolve(DissolveParameters),
+    /// Edges shrink to their middle.
+    Collapse(CollapseParameters),
+    /// An edge between two faces is turned to the next pair of vertices.
+    SpinEdge(SpinEdgeParameters),
+    /// A copy of faces as a new component, moved by a motion.
+    Duplicate(DuplicateParameters),
+    /// Faces become a component of their own.
+    Detach(DetachParameters),
+    /// The orientation of components is reversed.
+    Flip(FlipParameters),
+    /// Components are reflected at a plane, in place.
+    Mirror(MirrorParameters),
+    /// Edges become sharp and vertices corners.
+    Crease(CreaseParameters),
+    /// Edges become smooth and vertices lose their corner tag.
+    Uncrease(CreaseParameters),
+    /// Edges get a semi-sharp crease.
+    Sharpness(SharpnessParameters),
+    /// Vertices are locked against every operation.
+    Freeze(FreezeParameters),
+    /// Vertices are unlocked.
+    Unfreeze(FreezeParameters),
+    /// Vertices are moved, turned and scaled by a motion, with the neighbourhood following softly on request.
+    Transform(TransformParameters),
+    /// Vertices move along the edges beside them.
+    Slide(SlideParameters),
+    /// Vertices move toward the average of their neighbours.
+    Smooth(SmoothParameters),
+    /// Vertices are projected onto a plane.
+    Flatten(FlattenParameters),
+    /// Vertices are projected onto a line.
+    Straighten(StraightenParameters),
+    /// The vertices of a loop are placed on their best-fit circle at equal angles.
+    Circularize(CircularizeParameters),
+    /// Chosen coordinates of vertices are set to a value or their mean.
+    SetPosition(SetPositionParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -89,6 +158,30 @@ impl Cage {
         } = match op {
             CageOp::Box(parameters) => cuboid::run(self, parameters, context)?,
             CageOp::Plane(parameters) => plane::run(self, parameters, context)?,
+            CageOp::Weld(parameters) => weld::run(self, parameters, context)?,
+            CageOp::WeldByDistance(parameters) => weld::run_by_distance(self, parameters, context)?,
+            CageOp::Stitch(parameters) => stitch::run(self, parameters, context)?,
+            CageOp::Unweld(parameters) => unweld::run(self, parameters, context)?,
+            CageOp::Delete(parameters) => delete::run(self, parameters, context)?,
+            CageOp::Dissolve(parameters) => dissolve::run(self, parameters, context)?,
+            CageOp::Collapse(parameters) => collapse::run(self, parameters, context)?,
+            CageOp::SpinEdge(parameters) => spin::run(self, parameters, context)?,
+            CageOp::Duplicate(parameters) => duplicate::run(self, parameters, context)?,
+            CageOp::Detach(parameters) => detach::run(self, parameters, context)?,
+            CageOp::Flip(parameters) => flip::run(self, parameters, context)?,
+            CageOp::Mirror(parameters) => mirror::run(self, parameters, context)?,
+            CageOp::Crease(parameters) => crease::run_crease(self, parameters, context)?,
+            CageOp::Uncrease(parameters) => crease::run_uncrease(self, parameters, context)?,
+            CageOp::Sharpness(parameters) => sharpness::run(self, parameters, context)?,
+            CageOp::Freeze(parameters) => freeze::run_freeze(self, parameters, context)?,
+            CageOp::Unfreeze(parameters) => freeze::run_unfreeze(self, parameters, context)?,
+            CageOp::Transform(parameters) => transform::run(self, parameters, context)?,
+            CageOp::Slide(parameters) => slide::run(self, parameters, context)?,
+            CageOp::Smooth(parameters) => smooth::run(self, parameters, context)?,
+            CageOp::Flatten(parameters) => flatten::run(self, parameters, context)?,
+            CageOp::Straighten(parameters) => straighten::run(self, parameters, context)?,
+            CageOp::Circularize(parameters) => circularize::run(self, parameters, context)?,
+            CageOp::SetPosition(parameters) => set_position::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {

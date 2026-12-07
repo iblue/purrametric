@@ -369,6 +369,47 @@ impl Cage {
         Name::numbered(Some(feature.clone()), element.kind().token(), number)
     }
 
+    /// The vertices a set of elements stands for: the vertices of the set, the ends of its edges and the corners of its
+    /// faces, in ascending order of their handles, each once.
+    ///
+    /// # Parameters
+    /// - `elements`: the set.
+    ///
+    /// # Preconditions
+    /// The cage holds every element of the set; otherwise a bug.
+    ///
+    /// # Cost
+    /// O(size of the set log size).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, Elements};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let [a, b, c] = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// let face = builder.add_face(&[a, b, c]);
+    /// let edge = builder.edge_between(a, c).expect("a side of the triangle");
+    /// let cage = builder.finish().cage;
+    /// let faces = Elements { faces: vec![face], ..Elements::default() };
+    /// assert_eq!(cage.vertices_of(&faces), vec![a, b, c]);
+    /// // The ends of an edge, and a vertex given twice counts once.
+    /// let mixed = Elements { vertices: vec![c, a], edges: vec![edge], ..Elements::default() };
+    /// assert_eq!(cage.vertices_of(&mixed), vec![a, c]);
+    /// ```
+    pub fn vertices_of(&self, elements: &Elements) -> Vec<CageVertexId> {
+        let mut vertices: Vec<CageVertexId> = elements.vertices.clone();
+        for &edge in &elements.edges {
+            vertices.extend(self.edge(edge).vertices());
+        }
+        for &face in &elements.faces {
+            vertices.extend(self.face(face).corners());
+        }
+        vertices.sort();
+        vertices.dedup();
+        vertices
+    }
+
     /// The dense half-edge index of this version of the topology, built on the first call and cached.
     ///
     /// # Preconditions

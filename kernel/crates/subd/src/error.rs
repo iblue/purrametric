@@ -1,5 +1,6 @@
 //! The errors of the cage: the invariants a cage can violate and the failures of an operation on it.
 
+use crate::cage::Element;
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId};
 
 /// One of the invariants of a cage, numbered as the list that defines them.
@@ -36,6 +37,24 @@ pub enum Parameter {
     WidthFaces,
     /// The number of faces along the height.
     HeightFaces,
+    /// The distance within which vertices count as one.
+    Distance,
+    /// The reach of a soft selection: a length, or a number of rings.
+    Reach,
+    /// A ratio along an edge.
+    Ratio,
+    /// The strength of a smoothing step.
+    Strength,
+    /// The number of smoothing steps.
+    Steps,
+    /// The sharpness of an edge.
+    Sharpness,
+    /// The motion of a transform: a number of it is not finite, or its axis is zero.
+    Motion,
+    /// The radius of a circle.
+    Radius,
+    /// The value a coordinate is set to.
+    Coordinate,
 }
 
 /// Why a cage violates an invariant or an operation on a cage fails. Every variant carries the handles of the elements
@@ -107,6 +126,55 @@ pub enum CageError {
     SizeNotPositive(Parameter),
     /// A number of faces of a primitive is zero or above [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX).
     CountOutOfRange(Parameter),
+    /// A number of a parameter lies outside its range or is not finite.
+    ValueOutOfRange(Parameter),
+    /// The operation needs at least this many distinct elements of the kind it was given.
+    TooFewElements {
+        /// The least number of distinct elements the operation takes.
+        needed: usize,
+    },
+    /// The result would not be a manifold surface with consistently oriented faces at the element: an edge would get
+    /// three faces or two faces against each other, the faces around a vertex would fall into several fans, or a face
+    /// would visit a vertex twice.
+    NotManifold(Element),
+    /// The two chains of a stitch have different numbers of vertices.
+    StitchCounts {
+        /// The number of vertices of the first chain.
+        first: usize,
+        /// The number of vertices of the second chain.
+        second: usize,
+    },
+    /// The vertex occurs more than once where the operation needs distinct vertices.
+    RepeatedVertex(CageVertexId),
+    /// The two consecutive vertices of a chain are not joined by an edge.
+    NotAChain {
+        /// The vertex the step starts at.
+        from: CageVertexId,
+        /// The vertex the step should arrive at.
+        to: CageVertexId,
+    },
+    /// The edge of a chain that has to lie on the boundary has two faces.
+    NotBoundary(CageEdgeId),
+    /// The edge has one face, but the operation needs an edge between two faces.
+    NotInner(CageEdgeId),
+    /// The cut of an unweld ends inside the surface at both ends of the edge, so that the edge keeps both of its
+    /// faces: the cut needs a second chosen edge at one of its ends, or a boundary there.
+    NotSeparated(CageEdgeId),
+    /// The faces a dissolve joins would make a face whose boundary touches itself at the vertex, surrounds a hole
+    /// through it, or has fewer than three vertices.
+    WouldPinch(CageVertexId),
+    /// The face beside the chain on the side the ratio asks for does not exist: the vertex lies on the boundary there.
+    NoCrossingEdge(CageVertexId),
+    /// The vertex is no end of the edge it is to slide along.
+    VertexNotOnEdge {
+        /// The vertex.
+        vertex: CageVertexId,
+        /// The edge.
+        edge: CageEdgeId,
+    },
+    /// The points to fit have no best-fit plane, line or circle that the fit decides: they coincide, are collinear for
+    /// a plane, or spread equally in the directions a line is to be chosen from.
+    DegenerateFit,
 }
 
 impl CageError {
@@ -136,7 +204,56 @@ impl CageError {
             CageError::ValenceTooHigh(_) => Some(Invariant::Valence),
             CageError::PositionNotFinite(_) | CageError::PositionOutsideModel(_) => Some(Invariant::Position),
             CageError::SharpnessOutOfRange(_) => Some(Invariant::Tags),
-            CageError::Frozen(_) | CageError::SizeNotPositive(_) | CageError::CountOutOfRange(_) => None,
+            CageError::Frozen(_)
+            | CageError::SizeNotPositive(_)
+            | CageError::CountOutOfRange(_)
+            | CageError::ValueOutOfRange(_)
+            | CageError::TooFewElements { .. }
+            | CageError::NotManifold(_)
+            | CageError::StitchCounts { .. }
+            | CageError::RepeatedVertex(_)
+            | CageError::NotAChain { .. }
+            | CageError::NotBoundary(_)
+            | CageError::NotInner(_)
+            | CageError::NotSeparated(_)
+            | CageError::WouldPinch(_)
+            | CageError::NoCrossingEdge(_)
+            | CageError::VertexNotOnEdge { .. }
+            | CageError::DegenerateFit => None,
+        }
+    }
+}
+
+impl CageError {
+    /// The failure of an operation that a violated invariant of its result stands for.
+    ///
+    /// An operation on the topology can produce what the user caused and the invariants forbid: the faces around a
+    /// merged vertex fall into several fans, an edge gets a third face. Such a violation is an error of the operation
+    /// that names the element, not a bug: the manifold, orientation and shape violations a merge can cause become
+    /// [`CageError::NotManifold`]; every other error, the limits of the valence, of the sides of a face and of the model
+    /// space included, is its own failure and stays as it is.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::{CageBuilder, Cage, CageError, Element};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let [a, b, c, d] = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&[a, b, c]);
+    /// builder.add_face(&[a, b, d]);
+    /// // Two faces through the side a b in the same direction.
+    /// let violation = builder.finish().cage.check().expect_err("the faces run through the edge the same way");
+    /// assert!(matches!(violation.into_failure(), CageError::NotManifold(Element::Edge(_))));
+    /// ```
+    pub fn into_failure(self) -> CageError {
+        match self {
+            CageError::EdgeTooManyFaces(edge)
+            | CageError::EdgeNotOriented(edge)
+            | CageError::DuplicateEdge { edge, .. } => CageError::NotManifold(Element::Edge(edge)),
+            CageError::VertexNotAFan(vertex) => CageError::NotManifold(Element::Vertex(vertex)),
+            CageError::FaceRepeatsVertex { face, .. } => CageError::NotManifold(Element::Face(face)),
+            other => other,
         }
     }
 }

@@ -158,6 +158,32 @@ impl Sharpness {
         }
     }
 
+    /// The sharper of two tags: `Crease` before `Semi` before `Smooth`, the larger of two `Semi` values. Where two
+    /// edges become one, the edge keeps the sharpness of the sharper.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::Sharpness;
+    ///
+    /// assert_eq!(Sharpness::Smooth.sharper(Sharpness::Semi(1.5)), Sharpness::Semi(1.5));
+    /// assert_eq!(Sharpness::Semi(2.0).sharper(Sharpness::Semi(1.5)), Sharpness::Semi(2.0));
+    /// assert_eq!(Sharpness::Semi(4.0).sharper(Sharpness::Crease), Sharpness::Crease);
+    /// ```
+    pub fn sharper(self, other: Sharpness) -> Sharpness {
+        match (self, other) {
+            (Sharpness::Crease, _) | (_, Sharpness::Crease) => Sharpness::Crease,
+            (Sharpness::Smooth, tag) | (tag, Sharpness::Smooth) => tag,
+            (Sharpness::Semi(a), Sharpness::Semi(b)) => match compare_exact(
+                f64::from(a),
+                f64::from(b),
+                "sharpnesses are stored tags: the larger number is the sharper edge",
+            ) {
+                Ordering::Less => Sharpness::Semi(b),
+                Ordering::Equal | Ordering::Greater => Sharpness::Semi(a),
+            },
+        }
+    }
+
     /// The weight by which the edge enters the blend of a vertex rule, if it is sharp at this level and smooth at the
     /// next: s for 0 < s ≤ 1; empty for every other sharpness.
     ///
@@ -198,6 +224,23 @@ mod tests {
             assert!(!Sharpness::Semi(bad).is_valid());
         }
         assert!(Sharpness::Smooth.is_valid() && Sharpness::Crease.is_valid());
+    }
+
+    #[test]
+    fn the_sharper_of_two_tags_is_the_one_with_more_steps_and_does_not_depend_on_the_order() {
+        let tags = [
+            Sharpness::Smooth,
+            Sharpness::Semi(0.5),
+            Sharpness::Semi(2.0),
+            Sharpness::Semi(SHARPNESS_MAX),
+            Sharpness::Crease,
+        ];
+        for (i, &a) in tags.iter().enumerate() {
+            for (j, &b) in tags.iter().enumerate() {
+                let expected = tags[i.max(j)];
+                assert_eq!(a.sharper(b), expected, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]
