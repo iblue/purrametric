@@ -46,6 +46,14 @@ pub const CAP_DEGREE: usize = 5;
 /// The number of Bézier points of a cap patch per direction.
 pub const CAP_ORDER: usize = CAP_DEGREE + 1;
 
+/// The number of Bézier points of a cap patch, the length of a block of rows of a cap table: the point (j, l) is at
+/// the index `j · CAP_ORDER + l`.
+pub(crate) const PATCH_POINTS: usize = CAP_ORDER * CAP_ORDER;
+
+/// The number of outer layers of control points of a cap patch that are those of its raised frame: two, which fix the
+/// value and the first derivative across the outer side.
+pub(crate) const OUTER_LAYERS: usize = 2;
+
 /// The Bézier points of a frame: entry `[j][l]` belongs to the Bernstein functions B_j(u) · B_l(v), with the spoke i
 /// of the cell along u (l = 0) and the spoke i + 1 along v (j = 0). Entry `[0][0]` is V.
 pub type FrameNet<P> = [[P; FRAME_ORDER]; FRAME_ORDER];

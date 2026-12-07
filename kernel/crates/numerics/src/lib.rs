@@ -88,9 +88,10 @@ pub use antiderivative::Antiderivative;
 pub use band::{BAND_MAX_PARTS, Band, BandBounds, BandError, BandPart, Verdict};
 pub use bernstein::{
     BERNSTEIN_BOUND_CAPACITY, BERNSTEIN_BOUND_HALVINGS, BERNSTEIN_CAPACITY, BernsteinBound, InnerProductSpace,
-    VectorSpace, bernstein_elevate, bernstein_elevation_matrix, bernstein_gram, bernstein_product,
-    bernstein_product_of, bernstein_product_over, bernstein_split_left, bernstein_split_right, bernstein_to_power,
-    bernstein_value_and_slope, bernstein_within, binomial, power_derivative, power_derivatives, power_to_bernstein,
+    VectorSpace, bernstein_derivative_gram, bernstein_elevate, bernstein_elevation_matrix, bernstein_gram,
+    bernstein_product, bernstein_product_of, bernstein_product_over, bernstein_split_left, bernstein_split_right,
+    bernstein_to_power, bernstein_value_and_slope, bernstein_within, binomial, power_derivative, power_derivatives,
+    power_to_bernstein,
 };
 pub use bound::{LowerBound, UpperBound};
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};

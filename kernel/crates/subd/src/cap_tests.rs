@@ -3,17 +3,21 @@
 
 use std::sync::Arc;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Matrix, Vec3, bernstein_gram, binomial};
+use pm_numerics::{ANGULAR_RESOLUTION, Matrix, Vec3, binomial};
 
 use crate::Cap;
-use crate::cap::CapTable;
+use crate::cap::{CapTable, Projection};
 use crate::fan::FanShape;
 use crate::fan_test_support::{
-    affine, cap_fans, evaluate, grid_point, mapped, mirrored, net_of, normal, random_points, regular_crease_fan,
-    regular_fan, turned,
+    affine, cap_fans, cells_of_spoke, evaluate, grid_point, mapped, mirrored, net_of, normal, random_points,
+    regular_crease_fan, regular_fan, turned,
 };
-use crate::frame::{CAP_DEGREE, CAP_ORDER, CapNet, CellPoints, FRAME_ORDER, FanPoints, Frames, SpokePoints};
+use crate::frame::{
+    CAP_DEGREE, CAP_ORDER, CapNet, CellPoints, FRAME_ORDER, FanPoints, Frames, PATCH_POINTS, SpokePoints,
+};
 use crate::kinds::VertexKind;
+use crate::objective::curvature_form;
+use crate::objective_survey::{Criterion, OBJECTIVES, minimize_in_turn, table};
 use crate::sharpness::VALENCE_MAX;
 use crate::stencil::Stencil;
 
@@ -56,17 +60,6 @@ fn cap_of_random(fan: FanShape, seed: u64) -> (FanPoints<Vec3>, Frames<Vec3>, Ve
     let frames = Frames::new(&points);
     let cap = CapTable::of(fan).apply(&frames);
     (points, frames, cap)
-}
-
-/// The cell that has `spoke` on its u axis and the one that has it on its v axis, where they exist.
-fn cells_of_spoke(fan: FanShape, spoke: usize) -> (Option<usize>, Option<usize>) {
-    let after = (spoke < fan.cells()).then_some(spoke);
-    let before = if spoke == 0 {
-        fan.is_closed().then(|| fan.cells() - 1)
-    } else {
-        Some(spoke - 1)
-    };
-    (after, before)
 }
 
 #[test]
@@ -555,20 +548,18 @@ fn the_cap_of_a_regular_fan_is_its_frames() {
     }
 }
 
-/// The objective of a cap for the Gram matrix `gram` of one direction: Σ over cells and coordinates of
-/// (b − t)ᵀ (G ⊗ G) (b − t) for the control points b of the patch and t of the net `reference`.
-fn objective(cap: &[CapNet<Vec3>], reference: &[CapNet<Vec3>], gram: &Matrix) -> f64 {
+/// The objective of a cap for the form `form` of one patch: Σ over cells and coordinates of (b − t)ᵀ Q (b − t) for the
+/// control points b of the patch and t of the net `reference`, the control point (j, l) at the index j · 6 + l.
+fn objective(cap: &[CapNet<Vec3>], reference: &[CapNet<Vec3>], form: &Matrix) -> f64 {
     let mut sum = 0.0;
     for (patch, target) in cap.iter().zip(reference) {
         for pick in [|p: Vec3| p.x, |p: Vec3| p.y, |p: Vec3| p.z] {
-            for j in 0..CAP_ORDER {
-                for l in 0..CAP_ORDER {
-                    for j2 in 0..CAP_ORDER {
-                        for l2 in 0..CAP_ORDER {
-                            let (a, b) = (pick(patch[j][l] - target[j][l]), pick(patch[j2][l2] - target[j2][l2]));
-                            sum += a * gram[(j, j2)] * gram[(l, l2)] * b;
-                        }
-                    }
+            let differences: Vec<f64> = (0..PATCH_POINTS)
+                .map(|i| pick(patch[i / CAP_ORDER][i % CAP_ORDER] - target[i / CAP_ORDER][i % CAP_ORDER]))
+                .collect();
+            for (p, a) in differences.iter().enumerate() {
+                for (q, b) in differences.iter().enumerate() {
+                    sum += a * form[(p, q)] * b;
                 }
             }
         }
@@ -577,31 +568,39 @@ fn objective(cap: &[CapNet<Vec3>], reference: &[CapNet<Vec3>], gram: &Matrix) ->
 }
 
 #[test]
-fn the_cap_is_the_nearest_patches_to_the_frames_among_all_that_meet_the_constraints() {
-    // A cap built for another weighting of the control points meets the same constraints. If the cap is the
-    // projection of the frames in the norm of the Gram matrix, the Pythagorean identity holds in that norm:
+fn the_cap_is_the_nearest_patches_to_the_frames_in_curvature_among_all_that_meet_the_constraints() {
+    // A cap built for another objective meets the same constraints. If the cap is the projection of the raised frames
+    // in the seminorm of the second derivatives, the Pythagorean identity holds in that seminorm:
     // |other − frames|² = |cap − frames|² + |other − cap|².
-    let gram = bernstein_gram(CAP_DEGREE);
-    let other_weights = Matrix::identity(CAP_ORDER);
+    let form = curvature_form();
+    let identity = Matrix::identity(CAP_ORDER);
     for fan in cap_fans().into_iter().filter(|fan| fan.cells() <= 8) {
         let (points, frames, cap) = cap_of_random(fan, 32);
-        let other = CapTable::build(fan, &other_weights).apply(&frames);
+        let projection = Projection::new(fan);
         let raised: Vec<CapNet<Vec3>> = (0..fan.cells()).map(|cell| frames.raised(cell)).collect();
-        let (to_frames, other_to_frames, between) = (
-            objective(&cap, &raised, &gram),
-            objective(&other, &raised, &gram),
-            objective(&other, &cap, &gram),
+        let mut others: Vec<CapTable> = OBJECTIVES.iter().map(|&o| table(&projection, o).0).collect();
+        let unit_weights = minimize_in_turn(
+            &[Criterion::weighted_distance(&identity)],
+            projection.free(),
+            projection.given(),
+            projection.raised(),
         );
-        let scale = size_of(&points) * size_of(&points);
+        others.push(projection.table_of(&unit_weights.coefficients));
+        let to_frames = objective(&cap, &raised, &form);
         assert!(
             to_frames > 0.0 || fan.is_regular(),
             "{fan:?}: a random fan is not its own cap"
         );
-        assert!(
-            (other_to_frames - (to_frames + between)).abs() < 1e-9 * scale,
-            "{fan:?}: {other_to_frames} against {to_frames} + {between}"
-        );
-        assert!(to_frames <= other_to_frames + 1e-9 * scale, "{fan:?}");
+        for (index, other) in others.iter().enumerate() {
+            let other = other.apply(&frames);
+            let (other_to_frames, between) = (objective(&other, &raised, &form), objective(&other, &cap, &form));
+            let tolerance = 1e-9 * (other_to_frames + size_of(&points));
+            assert!(
+                (other_to_frames - (to_frames + between)).abs() < tolerance,
+                "{fan:?} objective {index}: {other_to_frames} against {to_frames} + {between}"
+            );
+            assert!(to_frames <= other_to_frames + tolerance, "{fan:?} objective {index}");
+        }
     }
 }
 

@@ -1,8 +1,9 @@
 //! Caps: around a vertex whose surface is not a finite spline, the family of biquintic patches, one per cell of its
-//! fan, that is nearest to the frames of the fan and joins G1 across its smooth spokes.
+//! fan, that is nearest to the frames of the fan in curvature and joins G1 across its smooth spokes.
 //!
-//! The cap of a fan is the family P₀ … P_{k−1} of patches of degree 5 × 5 that minimizes Σᵢ ∫∫ |Pᵢ − Tᵢ|² over the unit
-//! squares, with Tᵢ the frame of cell i raised to degree 5, subject to
+//! The cap of a fan is the family P₀ … P_{k−1} of patches of degree 5 × 5 that minimizes
+//! Σᵢ ∫∫ |δ_uu|² + 2 |δ_uv|² + |δ_vv|² over the unit squares, δ = Pᵢ − Tᵢ the difference from the frame Tᵢ of cell i raised
+//! to degree 5 (the squared norm of the second derivatives of the difference), subject to
 //!
 //! 1. the two outer layers of control points (the indices 4 and 5 in either direction) of every patch are those of
 //!    its raised frame, so the cap joins its surroundings C1;
@@ -30,7 +31,7 @@
 //! maps the points of the frames to the 36 control points per cell. The unknowns are, per free spoke, the control
 //! points q₁ and q₂ of its quartic (q₀ is the limit point, q₃ and q₄ come from the outer layers) and, per cell, the
 //! nine control points b_{j,l} with j and l from 1 to 3. The constraints are linear equations C x = D t in the unknowns
-//! x and the points t of the frames; the objective is a quadratic form with the Gram matrix of the Bernstein basis.
+//! x and the points t of the frames; the objective is a quadratic form in the control points.
 //! The table is computed by the null-space method: a particular solution and the null space of C from the QR
 //! decomposition, then the reduced normal equations by Cholesky.
 //!
@@ -45,22 +46,20 @@ use std::sync::Arc;
 
 use pm_cache::KeyedCache;
 use pm_numerics::{
-    Comparison, Matrix, SINGULAR_PIVOT, Vector, bernstein_elevation_matrix, bernstein_gram, binomial, classify,
-    equal_exact, max_abs,
+    Comparison, Matrix, SINGULAR_PIVOT, Vector, bernstein_elevation_matrix, binomial, classify, equal_exact, max_abs,
 };
 
 use crate::fan::FanShape;
-use crate::frame::{CAP_DEGREE, CAP_ORDER, CapNet, FRAME_DEGREE, FRAME_ORDER, FrameNet, Frames};
+use crate::frame::{
+    CAP_DEGREE, CAP_ORDER, CapNet, FRAME_DEGREE, FRAME_ORDER, FrameNet, Frames, OUTER_LAYERS, PATCH_POINTS,
+};
 use crate::kinds::VertexKind;
+use crate::objective::minimize;
 use crate::stencil::RefinePoint;
 
 /// The degree of a spoke: the curve along which two patches of a cap meet, one degree below the patches so that the
 /// identity of the G1 join has the degree of the patches on both sides.
 const SPOKE_DEGREE: usize = CAP_DEGREE - 1;
-
-/// The number of outer layers of control points of a patch that are those of its raised frame: two, which fix the
-/// value and the first derivative across the outer side.
-const OUTER_LAYERS: usize = 2;
 
 /// The control points of a patch per direction that are neither on a spoke nor in the outer layers: the indices 1
 /// to 3, which a cap computes.
@@ -83,9 +82,6 @@ const SHARP_JOIN_EQUATIONS: usize = 1;
 const REPARAMETRIZATION_DEGREE: usize = 2;
 
 const _: () = assert!(SPOKE_DEGREE - 1 + REPARAMETRIZATION_DEGREE == CAP_DEGREE);
-
-/// The number of control points of a cap patch, the length of a row block of the table.
-const PATCH_POINTS: usize = CAP_ORDER * CAP_ORDER;
 
 /// A process-wide cache of the cap tables, one per fan. A table depends only on the fan.
 static TABLES: KeyedCache<FanShape, Arc<CapTable>> = KeyedCache::new();
@@ -384,22 +380,6 @@ impl Construction {
     }
 }
 
-/// The weights of the objective: the Gram matrix of the Bernstein basis of one patch, G ⊗ G, with the index j · 6 + l
-/// of a control point.
-fn patch_gram(gram: &Matrix) -> Matrix {
-    let mut patch = Matrix::zeros(PATCH_POINTS, PATCH_POINTS);
-    for j in 0..CAP_ORDER {
-        for l in 0..CAP_ORDER {
-            for j2 in 0..CAP_ORDER {
-                for l2 in 0..CAP_ORDER {
-                    patch[(j * CAP_ORDER + l, j2 * CAP_ORDER + l2)] = gram[(j, j2)] * gram[(l, l2)];
-                }
-            }
-        }
-    }
-    patch
-}
-
 /// The rows `rows` (each a sparse combination of the rows of `dense`) times `dense`: Σ weight · row of `dense`.
 fn sparse_times(rows: &[Vec<(usize, f64)>], dense: &Matrix) -> Matrix {
     let mut product = Matrix::zeros(rows.len(), dense.columns());
@@ -413,86 +393,40 @@ fn sparse_times(rows: &[Vec<(usize, f64)>], dense: &Matrix) -> Matrix {
     product
 }
 
-/// The weighted blocks of `stacked`: for every cell the block of its 36 rows replaced by `patch_gram` times it.
-fn weigh_by_cells(patch_gram: &Matrix, stacked: &Matrix) -> Matrix {
-    let mut weighted = Matrix::zeros(stacked.rows(), stacked.columns());
-    for first in (0..stacked.rows()).step_by(PATCH_POINTS) {
-        for p in 0..PATCH_POINTS {
-            for q in 0..PATCH_POINTS {
-                let weight = patch_gram[(p, q)];
-                for c in 0..stacked.columns() {
-                    weighted[(first + p, c)] += weight * stacked[(first + q, c)];
-                }
-            }
-        }
-    }
-    weighted
-}
-
-/// The table of a fan: a matrix from the independent entries of its frames to the 36 control points of every cell of
-/// its cap.
+/// The constraints of the cap of a fan, solved: the control points of all its patches as an affine function of the free
+/// unknowns that remain after the constraints and of the entries of the frames, over which the objective of the cap is
+/// minimized.
 ///
-/// Row `cell · 36 + j · 6 + l` holds the weights of the entries [`CapTable::inputs`] in the control point (j, l) of the
-/// patch of cell `cell`. The weights of a row sum to 1 (the cap is affine in the frames), the outer layers and the
-/// spokes of a fixed sharp spoke are those of the raised frames, and every constraint of the cap holds for any frames
-/// that meet the relations the entries presuppose.
+/// The unknowns x of the construction meet C x = D t for the entries t of the frames. With x = x₀ + N z for a particular
+/// solution x₀ (linear in t) and an orthonormal basis N of the null space of C, the control points of the cells are
+/// `given` · t + `free` · z, and those of the raised frames `raised` · t.
 ///
-/// Invariants: `weights` has [`FanShape::cells`] · 36 rows and one column per entry of `inputs`; `inputs` is sorted and
-/// without duplicates; `rank` ≤ `equations`. Established by [`CapTable::of`], the only way to build a table.
+/// Invariants: `free`, `given` and `raised` have [`FanShape::cells`] · 36 rows; `given` and `raised` have one column per
+/// entry of `inputs`; `rank` ≤ `equations`. Established by [`Projection::new`].
 ///
 /// # Cost
-/// 8 bytes per weight: 36 k rows of about 12 k + 1 entries, for k = 32 about 4 MB; built once per fan and process, in
-/// O(k³) operations (the QR decomposition of the 4 k × 11 k constraints and the Cholesky decomposition of the
-/// reduced normal equations of about 7 k unknowns).
-#[derive(Clone, Debug)]
-pub struct CapTable {
+/// 36 k rows of about 12 k + 1 entries for `given` and `raised`, and of about 7 k free unknowns for `free`: for k = 32
+/// about 4 MB and 2 MB; built in O(k³) operations, those of the QR decomposition of the 4 k × 11 k constraints.
+pub(crate) struct Projection {
     fan: FanShape,
     inputs: Vec<FrameEntry>,
-    weights: Matrix,
     equations: usize,
     rank: usize,
+    free: Matrix,
+    given: Matrix,
+    raised: Matrix,
 }
 
-impl CapTable {
-    /// The table of the fan `fan`, built on first use and kept for the process.
-    ///
-    /// # Parameters
-    /// - `fan`: the fan; its kind and number of cells are all the table depends on.
-    ///
-    /// # Returns
-    /// The shared table. Two calls with the same fan return the same table.
+impl Projection {
+    /// The constraints of the cap of `fan`, solved.
     ///
     /// # Preconditions
     /// The fan has a cap ([`FanShape::has_cap`]).
     ///
     /// # Cost
-    /// A lookup when the table exists; otherwise O(k³), under a millisecond for k ≤ 8, and the table takes 8 bytes
-    /// per weight until the process ends.
-    ///
-    /// # Examples
-    /// ```
-    /// use std::sync::Arc;
-    /// use pm_subd::{CapTable, FanShape, VertexKind};
-    ///
-    /// let fan = FanShape::new(VertexKind::Smooth, 5);
-    /// let table = CapTable::of(fan);
-    /// // 36 control points per cell, from the 12 k + 1 independent entries of the frames of k cells.
-    /// assert_eq!(table.weights().rows(), 5 * 36);
-    /// assert_eq!(table.inputs().len(), 12 * 5 + 1);
-    /// assert!(Arc::ptr_eq(&table, &CapTable::of(fan)));
-    /// ```
-    pub fn of(fan: FanShape) -> Arc<CapTable> {
+    /// O(k³).
+    pub(crate) fn new(fan: FanShape) -> Projection {
         assert!(fan.has_cap(), "the fan {fan:?} has no cap, only frames");
-        TABLES.get_or_build(fan, || Arc::new(CapTable::build(fan, &bernstein_gram(CAP_DEGREE))))
-    }
-
-    /// The table of `fan` for the objective with the Gram matrix `gram` of the Bernstein basis of degree 5, which is
-    /// that of [`bernstein_gram`] for the cap. Another symmetric positive definite matrix weighs the control points
-    /// differently and gives another cap with the same constraints.
-    ///
-    /// # Preconditions
-    /// The fan has a cap; `gram` is symmetric and positive definite of order [`CAP_ORDER`].
-    pub(crate) fn build(fan: FanShape, gram: &Matrix) -> CapTable {
         let construction = Construction::new(fan);
         let cells = fan.cells();
         let unknowns = construction.unknowns();
@@ -516,11 +450,11 @@ impl CapTable {
             }
         }
 
-        // The control points y = M x + F t and the residual to the raised frames r = y − T = M x + W t, per point.
+        // The control points y = M x + F t, and those of the raised frames T t, per point.
         let points = cells * PATCH_POINTS;
         let mut m: Vec<Vec<(usize, f64)>> = Vec::with_capacity(points);
         let mut f = Matrix::zeros(points, inputs.len());
-        let mut w = Matrix::zeros(points, inputs.len());
+        let mut raised = Matrix::zeros(points, inputs.len());
         for cell in 0..cells {
             for j in 0..CAP_ORDER {
                 for l in 0..CAP_ORDER {
@@ -529,10 +463,9 @@ impl CapTable {
                     m.push(point.unknown_part());
                     for (entry, weight) in point.input_part() {
                         f[(row, column_of(&entry))] = weight;
-                        w[(row, column_of(&entry))] += weight;
                     }
                     for (entry, weight) in construction.raised_frame_point(cell, j, l).input_part() {
-                        w[(row, column_of(&entry))] -= weight;
+                        raised[(row, column_of(&entry))] += weight;
                     }
                 }
             }
@@ -568,52 +501,119 @@ impl CapTable {
              their spokes, and a crease sector its limit point (residual {residual:e})"
         );
 
-        // The minimizer: x = particular + null space · y, with y from the reduced normal equations
-        // (Nᵀ Mᵀ G M N) y = − Nᵀ Mᵀ G (M particular + W) t.
-        let patch_gram = patch_gram(gram);
-        let a = sparse_times(&m, &null_space);
-        let mut b = sparse_times(&m, &particular);
-        for row in 0..points {
-            for column in 0..inputs.len() {
-                b[(row, column)] += w[(row, column)];
-            }
-        }
-        let a_transposed = a.transposed();
-        let normal = a_transposed.times(&weigh_by_cells(&patch_gram, &a));
-        let right = a_transposed.times(&weigh_by_cells(&patch_gram, &b));
-        let cholesky = normal
-            .cholesky()
-            .expect("the reduced normal equations are positive definite: M is injective and the Gram matrix is");
-        let mut reduction = Matrix::zeros(null_space.columns(), inputs.len());
-        for column in 0..inputs.len() {
-            let mut y: Vec<f64> = (0..null_space.columns()).map(|row| -right[(row, column)]).collect();
-            cholesky.solve_in_place(&mut y);
-            for (row, value) in y.into_iter().enumerate() {
-                reduction[(row, column)] = value;
-            }
-        }
-        let correction = null_space.times(&reduction);
-        let mut solution = particular;
-        for row in 0..unknowns {
-            for column in 0..inputs.len() {
-                solution[(row, column)] += correction[(row, column)];
-            }
-        }
-
-        // The table: the control points from the unknowns and the frames.
-        let mut weights = sparse_times(&m, &solution);
-        for row in 0..points {
-            for column in 0..inputs.len() {
-                weights[(row, column)] += f[(row, column)];
-            }
-        }
-        CapTable {
+        Projection {
             fan,
             inputs,
-            weights,
             equations: c.rows(),
             rank,
+            free: sparse_times(&m, &null_space),
+            given: sparse_times(&m, &particular).plus(&f, 1.0),
+            raised,
         }
+    }
+
+    /// The table of the cap: the minimizer of the objective of a cap ([`minimize`]) under the constraints.
+    ///
+    /// # Cost
+    /// As for [`minimize`].
+    pub(crate) fn table(&self) -> CapTable {
+        self.table_of(&minimize(&self.free, &self.given, &self.raised))
+    }
+
+    /// The table of the cap whose free unknowns are `coefficients` · t for the entries t of the frames: the control
+    /// points `given` · t + `free` · `coefficients` · t.
+    ///
+    /// # Parameters
+    /// - `coefficients`: one row per free unknown ([`Projection::free`] has that many columns), one column per entry of
+    ///   the frames.
+    ///
+    /// # Cost
+    /// O(points · unknowns · entries) for the product.
+    pub(crate) fn table_of(&self, coefficients: &Matrix) -> CapTable {
+        CapTable {
+            fan: self.fan,
+            inputs: self.inputs.clone(),
+            weights: self.given.plus(&self.free.times(coefficients), 1.0),
+            equations: self.equations,
+            rank: self.rank,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Projection {
+    /// The control points per unit of every free unknown: the matrix A of the control points r = A z + B t of all cells,
+    /// 36 rows per cell, one column per direction of the null space of the constraints.
+    pub(crate) fn free(&self) -> &Matrix {
+        &self.free
+    }
+
+    /// The control points of every cell at z = 0 as a function of the entries of the frames: B.
+    pub(crate) fn given(&self) -> &Matrix {
+        &self.given
+    }
+
+    /// The control points of the raised frames as a function of the entries of the frames.
+    pub(crate) fn raised(&self) -> &Matrix {
+        &self.raised
+    }
+}
+
+/// The table of a fan: a matrix from the independent entries of its frames to the 36 control points of every cell of
+/// its cap.
+///
+/// Row `cell · 36 + j · 6 + l` holds the weights of the entries [`CapTable::inputs`] in the control point (j, l) of the
+/// patch of cell `cell`. The weights of a row sum to 1 (the cap is affine in the frames), the outer layers and the
+/// spokes of a fixed sharp spoke are those of the raised frames, and every constraint of the cap holds for any frames
+/// that meet the relations the entries presuppose.
+///
+/// Invariants: `weights` has [`FanShape::cells`] · 36 rows and one column per entry of `inputs`; `inputs` is sorted and
+/// without duplicates; `rank` ≤ `equations`. Established by [`Projection::table_of`], through which [`CapTable::of`] builds it.
+///
+/// # Cost
+/// 8 bytes per weight: 36 k rows of about 12 k + 1 entries, for k = 32 about 4 MB; built once per fan and process, in
+/// O(k³) operations (the QR decomposition of the 4 k × 11 k constraints and the Cholesky decomposition of the
+/// reduced normal equations of about 7 k unknowns).
+#[derive(Clone, Debug)]
+pub struct CapTable {
+    fan: FanShape,
+    inputs: Vec<FrameEntry>,
+    weights: Matrix,
+    equations: usize,
+    rank: usize,
+}
+
+impl CapTable {
+    /// The table of the fan `fan`, built on first use and kept for the process.
+    ///
+    /// # Parameters
+    /// - `fan`: the fan; its kind and number of cells are all the table depends on.
+    ///
+    /// # Returns
+    /// The shared table. Two calls with the same fan return the same table.
+    ///
+    /// # Preconditions
+    /// The fan has a cap ([`FanShape::has_cap`]).
+    ///
+    /// # Cost
+    /// A lookup when the table exists; otherwise O(k³), a few milliseconds for k ≤ 8, and the table takes 8 bytes
+    /// per weight until the process ends.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    /// use pm_subd::{CapTable, FanShape, VertexKind};
+    ///
+    /// let fan = FanShape::new(VertexKind::Smooth, 5);
+    /// let table = CapTable::of(fan);
+    /// // 36 control points per cell, from the 12 k + 1 independent entries of the frames of k cells.
+    /// assert_eq!(table.weights().rows(), 5 * 36);
+    /// assert_eq!(table.inputs().len(), 12 * 5 + 1);
+    /// assert!(Arc::ptr_eq(&table, &CapTable::of(fan)));
+    /// ```
+    pub fn of(fan: FanShape) -> Arc<CapTable> {
+        assert!(fan.has_cap(), "the fan {fan:?} has no cap, only frames");
+        TABLES.get_or_build(fan, || Arc::new(Projection::new(fan).table()))
     }
 
     /// The fan of the table.

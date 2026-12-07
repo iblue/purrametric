@@ -337,6 +337,66 @@ pub fn bernstein_gram(degree: usize) -> Matrix {
     gram
 }
 
+/// The Gram matrix of the derivatives of order `order` of the Bernstein basis of the degree n over [0, 1]: entry (i, j) is
+/// the integral of Bᵢ⁽ᵃ⁾ · Bⱼ⁽ᵃ⁾, a = `order`. The squared L² norm of the a-th derivative of a polynomial with the
+/// coefficient vector b is bᵀ G b, so `G` weighs differences of control points by how much they change the slope
+/// (a = 1), the curvature (a = 2) or the jerk (a = 3) of the polynomial; for a = 0 it is [`bernstein_gram`]. A norm of a
+/// polynomial of two variables with derivatives in u and v is a sum of Kronecker products of these matrices, one factor
+/// per variable.
+///
+/// The derivative of the polynomial with the coefficients b is the polynomial of degree n − a with the coefficients
+/// n! / (n − a)! · Δᵃ b, Δ the forward difference, so G = (n! / (n − a)!)² · (Δᵃ)ᵀ G′ Δᵃ with the Gram matrix G′ of
+/// degree n − a.
+///
+/// # Parameters
+/// - `degree`: n, the degree of the basis.
+/// - `order`: a, the order of the derivative.
+///
+/// # Returns
+/// The symmetric positive semidefinite matrix of n + 1 rows and columns; its null space is that of the a-th difference
+/// (the coefficients of the polynomials of degree below a).
+///
+/// # Preconditions
+/// `order` ≤ `degree` ≤ 25, so that the Gram matrix of the degree n − a is that of [`bernstein_gram`].
+///
+/// # Cost
+/// O(n³), one allocation of a few matrices of n + 1 rows.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::bernstein_derivative_gram;
+///
+/// // The derivatives of the two functions 1 − x and x of degree 1 are −1 and 1: the integrals of their products
+/// // are 1, −1, −1 and 1.
+/// let g = bernstein_derivative_gram(1, 1);
+/// assert_eq!([g[(0, 0)], g[(0, 1)], g[(1, 0)], g[(1, 1)]], [1.0, -1.0, -1.0, 1.0]);
+/// ```
+pub fn bernstein_derivative_gram(degree: usize, order: usize) -> Matrix {
+    assert!(
+        order <= degree,
+        "the derivative of order {order} of a polynomial of degree {degree} is zero"
+    );
+    let (n, a) = (degree, order);
+    // The a-th forward difference as a matrix of n − a + 1 rows: row j holds (−1)^(a−i) binom(a, i) at column j + i.
+    let mut difference = Matrix::zeros(n - a + 1, n + 1);
+    for j in 0..=n - a {
+        for i in 0..=a {
+            let sign = if (a - i).is_multiple_of(2) { 1.0 } else { -1.0 };
+            difference[(j, j + i)] = sign * binomial(a, i);
+        }
+    }
+    // n! / (n − a)!, the factor of the derivative of a polynomial of degree n.
+    let factor = (0..a).fold(1.0, |product, i| product * (n - i) as f64);
+    let lower = bernstein_gram(n - a);
+    let mut gram = difference.transposed().times(&lower.times(&difference));
+    for i in 0..=n {
+        for j in 0..=n {
+            gram[(i, j)] *= factor * factor;
+        }
+    }
+    gram
+}
+
 /// Writes the Bernstein coefficients of the polynomial with the coefficients `power` in the power basis (`power[j]`
 /// belongs to x^j) to `bernstein`: b_i = Σ_{j ≤ i} binom(i, j) / binom(n, j) · c_j.
 ///
@@ -798,6 +858,69 @@ mod tests {
             let total: f64 = gram.values().iter().sum();
             assert!((total - 1.0).abs() < 1e-14, "degree {n}");
         }
+    }
+
+    #[test]
+    fn the_derivative_gram_matrix_holds_the_integrals_of_the_products_of_the_derivatives_of_the_basis() {
+        for n in 1..=6 {
+            for a in 0..=n {
+                let gram = bernstein_derivative_gram(n, a);
+                // The derivative of the basis function i as a polynomial of degree n − a: n! / (n − a)! · Δᵃ e_i,
+                // formed by the repeated difference n · Δ, which differentiates once.
+                let derivative = |i: usize| {
+                    let mut c = vec![0.0; n + 1];
+                    c[i] = 1.0;
+                    for step in 0..a {
+                        let degree = (n - step) as f64;
+                        c = (0..c.len() - 1).map(|j| (c[j + 1] - c[j]) * degree).collect();
+                    }
+                    c
+                };
+                for i in 0..=n {
+                    for j in 0..=n {
+                        let (f, g) = (derivative(i), derivative(j));
+                        let mut product = vec![0.0; f.len() + g.len() - 1];
+                        bernstein_product(&f, &g, &mut product);
+                        let integral = product.iter().sum::<f64>() / product.len() as f64;
+                        assert!(
+                            (gram[(i, j)] - integral).abs() < 1e-12 * (1.0 + integral.abs()),
+                            "degree {n} order {a} entry ({i}, {j}): {} against {integral}",
+                            gram[(i, j)]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_derivative_gram_matrix_of_order_zero_is_the_gram_matrix() {
+        for n in 0..=8 {
+            assert_eq!(bernstein_derivative_gram(n, 0), bernstein_gram(n));
+        }
+    }
+
+    #[test]
+    fn the_null_space_of_a_derivative_gram_matrix_is_the_polynomials_below_the_order() {
+        // The coefficients of a polynomial of degree below a are in the null space of the a-th difference: the points
+        // of an affine function for a = 2, of a parabola for a = 3.
+        let n = 5;
+        let affine: Vec<f64> = (0..=n).map(|i| 2.0 + 3.0 * i as f64).collect();
+        let parabola: Vec<f64> = (0..=n).map(|i| 1.0 + (i * i) as f64).collect();
+        let norm = |g: &Matrix, c: &[f64]| {
+            let v = crate::Vector::from_values(c.to_vec());
+            g.mul_vector(&v).values().iter().zip(c).map(|(a, b)| a * b).sum::<f64>()
+        };
+        assert!(norm(&bernstein_derivative_gram(n, 2), &affine).abs() < 1e-8);
+        assert!(norm(&bernstein_derivative_gram(n, 3), &affine).abs() < 1e-8);
+        assert!(norm(&bernstein_derivative_gram(n, 3), &parabola).abs() < 1e-8);
+        assert!(norm(&bernstein_derivative_gram(n, 2), &parabola) > 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "is zero")]
+    fn a_derivative_beyond_the_degree_is_a_bug() {
+        bernstein_derivative_gram(3, 4);
     }
 
     #[test]
