@@ -14,9 +14,9 @@ use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Box3, Comparison, InnerProductSpace, LowerBound, OrientedBox, Range,
-    UpperBound, Vec2, Vec3, VectorSpace, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope,
-    binomial, compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact, largest_exact, same_parameter,
-    smaller_exact, smallest_exact, sqrt,
+    UpperBound, Vec2, Vec3, VectorSpace, bernstein_elevate, bernstein_split_left, bernstein_split_right,
+    bernstein_value_and_slope, binomial, compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact,
+    largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
 use crate::approximation::HigherDerivativeBounds;
@@ -288,6 +288,56 @@ fn cut_coefficients<P: VectorSpace>(points: &mut [P], weights: &mut [f64], (t0, 
             bernstein_split_left(weights, x);
         }
     }
+}
+
+/// The values 1/6, 2/3 and 1/6 of the three cubic B-splines that do not vanish at a knot of a uniform knot vector: the
+/// weights of three consecutive control points at the knot between their intervals.
+const UNIFORM_KNOT_WEIGHTS: [f64; 3] = [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0];
+
+/// The weight of the nearer control point of the two inner ones at one third of the interval of a uniform cubic
+/// B-spline, 2/3; the farther one has [`UNIFORM_THIRD`].
+const UNIFORM_TWO_THIRDS: f64 = 2.0 / 3.0;
+
+/// The weight of the farther control point of the two inner ones at one third of the interval of a uniform cubic
+/// B-spline, 1/3.
+const UNIFORM_THIRD: f64 = 1.0 / 3.0;
+
+/// The Bernstein coefficients of the segment of a uniform cubic B-spline with the control points `p`: the piece over
+/// the interval between the knots of the second and the third point, in the parameter of that interval over [0, 1].
+///
+/// The coefficients are b₀ = (p₀ + 4 p₁ + p₂) / 6, b₁ = (2 p₁ + p₂) / 3, b₂ = (p₁ + 2 p₂) / 3 and
+/// b₃ = (p₁ + 4 p₂ + p₃) / 6. The special case of [`Segment::extracted`] for equal knot distances: the same values
+/// within the rounding, without a knot vector.
+///
+/// # Parameters
+/// - `p`: the four control points of the segment, in the order of the knots.
+///
+/// # Returns
+/// The four Bernstein coefficients.
+///
+/// # Cost
+/// 12 multiplications and 8 additions of `P`, no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::uniform_cubic_bezier;
+///
+/// // Control points on a line at equal distances: the segment is that line at equal distances, so the
+/// // coefficients are the points 1.5, 2, 2.5 … of it: from the knot at 2 to the knot at 3.
+/// let b = uniform_cubic_bezier(&[1.0, 2.0, 3.0, 4.0]);
+/// let expected = [2.0, 2.0 + 1.0 / 3.0, 2.0 + 2.0 / 3.0, 3.0];
+/// for (got, want) in b.iter().zip(expected) {
+///     assert!((got - want).abs() < 1e-15);
+/// }
+/// ```
+pub fn uniform_cubic_bezier<P: VectorSpace>(p: &[P; 4]) -> [P; 4] {
+    let [s0, s1, s2] = UNIFORM_KNOT_WEIGHTS;
+    [
+        p[0] * s0 + p[1] * s1 + p[2] * s2,
+        p[1] * UNIFORM_TWO_THIRDS + p[2] * UNIFORM_THIRD,
+        p[1] * UNIFORM_THIRD + p[2] * UNIFORM_TWO_THIRDS,
+        p[1] * s0 + p[2] * s1 + p[3] * s2,
+    ]
 }
 
 /// A piece of a curve in Bernstein form over [t0, t1]; P is `Vec3` or `Vec2`.
@@ -660,16 +710,8 @@ impl<P: VectorSpace> Segment<P> {
             n + 2
         );
         let mut raised = Segment::empty(n + 1, self.t0, self.t1, self.rational);
-        let order = (n + 1) as f64;
-        raised.points[0] = self.points[0];
-        raised.weights[0] = self.weights[0];
-        for i in 1..=n {
-            let a = i as f64 / order;
-            raised.points[i] = self.points[i - 1] * a + self.points[i] * (1.0 - a);
-            raised.weights[i] = self.weights[i - 1] * a + self.weights[i] * (1.0 - a);
-        }
-        raised.points[n + 1] = self.points[n];
-        raised.weights[n + 1] = self.weights[n];
+        bernstein_elevate(&self.points[..=n], &mut raised.points[..=n + 1]);
+        bernstein_elevate(&self.weights[..=n], &mut raised.weights[..=n + 1]);
         raised
     }
 
@@ -2080,6 +2122,45 @@ mod tests {
         let (point, _) = bernstein_value_and_slope(&s.points[..=s.degree], x);
         let (weight, _) = bernstein_value_and_slope(&s.weights[..=s.degree], x);
         point * (1.0 / weight)
+    }
+
+    /// Eight control points of a clamped cubic B-spline with the knots 0 0 0 0 1 2 3 4 5 5 5 5: the interval [2, 3]
+    /// (span 5) has the uniform knots 0 1 2 3 4 5 around it, as the segment of a uniform B-spline has.
+    fn uniform_spline_points() -> [Vec3; 8] {
+        std::array::from_fn(|i| Vec3::new(i as f64, ((i * i) % 5) as f64, ((3 * i) % 7) as f64 * 0.5))
+    }
+
+    #[test]
+    fn the_uniform_cubic_segment_is_the_extraction_from_uniform_knots() {
+        let knots = KnotVector::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0],
+            false,
+        )
+        .expect("valid knots");
+        let points = uniform_spline_points();
+        let span = 5;
+        let general = Segment::extracted(&knots, span, |i| points[i as usize], |_| 1.0, false);
+        let special = uniform_cubic_bezier(&[points[span - 3], points[span - 2], points[span - 1], points[span]]);
+        for (k, b) in special.iter().enumerate() {
+            assert!((*b - general.points[k]).length() < 1e-14, "coefficient {k}");
+        }
+    }
+
+    #[test]
+    fn the_uniform_cubic_segment_is_affine_invariant_and_ends_at_the_knots() {
+        // Equal control points give that point four times; the ends are the points of the B-spline at its knots.
+        let p = Vec3::new(1.0, -2.0, 3.0);
+        for b in uniform_cubic_bezier(&[p; 4]) {
+            assert!((b - p).length() < 1e-15);
+        }
+        let [a, b, c, d] = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(1.0, 1.0, 1.0)];
+        let segment = uniform_cubic_bezier(&[a, b, c, d]);
+        assert!((segment[0] - (a + b * 4.0 + c) * (1.0 / 6.0)).length() < 1e-15);
+        assert!((segment[3] - (b + c * 4.0 + d) * (1.0 / 6.0)).length() < 1e-15);
+        // The second end of one segment is the first end of the next: the B-spline is continuous.
+        let next = uniform_cubic_bezier(&[b, c, d, a]);
+        assert!((segment[3] - next[0]).length() < 1e-15);
     }
 
     #[test]

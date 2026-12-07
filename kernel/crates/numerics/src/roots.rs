@@ -10,8 +10,8 @@ use pm_trace::{Counter, Trace};
 
 use crate::accuracy::{PARAMETER_RESOLUTION, parameter_resolution_at, same_parameter};
 use crate::bernstein::{
-    BERNSTEIN_CAPACITY, bernstein_product, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope,
-    power_to_bernstein,
+    BERNSTEIN_CAPACITY, bernstein_elevate, bernstein_product, bernstein_split_left, bernstein_split_right,
+    bernstein_value_and_slope, power_to_bernstein,
 };
 use crate::compare::{Comparison, compare_exact, compare_with_tolerance};
 use crate::linalg::max_abs;
@@ -607,8 +607,7 @@ impl Polynomial {
         Polynomial { coefficients, ..*self }
     }
 
-    /// The Bernstein coefficients of the same polynomial raised to the degree `degree`, by repeated elevation:
-    /// c′ᵢ = i / (n + 1) · cᵢ₋₁ + (1 − i / (n + 1)) · cᵢ.
+    /// The Bernstein coefficients of the same polynomial raised to the degree `degree` ([`bernstein_elevate`]).
     ///
     /// # Preconditions
     /// `degree` ≥ the degree of the polynomial.
@@ -618,19 +617,9 @@ impl Polynomial {
             "a polynomial of degree {} is not lowered to {degree} by elevation",
             self.degree()
         );
-        let mut c = self.coefficients.clone();
-        while c.len() <= degree {
-            let n1 = c.len() as f64;
-            let mut next = Vec::with_capacity(c.len() + 1);
-            next.push(c[0]);
-            for i in 1..c.len() {
-                let w = i as f64 / n1;
-                next.push(c[i - 1] * w + c[i] * (1.0 - w));
-            }
-            next.push(c[c.len() - 1]);
-            c = next;
-        }
-        c
+        let mut raised = vec![0.0; degree + 1];
+        bernstein_elevate(&self.coefficients, &mut raised);
+        raised
     }
 
     /// a + `sign` · b over their common interval, of the degree of the larger.

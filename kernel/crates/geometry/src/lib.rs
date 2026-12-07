@@ -131,7 +131,7 @@ pub mod test_support;
 
 pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};
 pub use approximation::{Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds};
-pub use bernstein::{PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment};
+pub use bernstein::{PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment, uniform_cubic_bezier};
 pub use blend::{
     BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, MIN_CHORD_WIDTH, NormalSide,
     Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,

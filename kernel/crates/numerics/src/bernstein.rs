@@ -11,6 +11,7 @@ use std::f64::consts::PI;
 use std::ops::{Add, Mul, Sub};
 
 use crate::jet::JetScalar;
+use crate::linalg::Matrix;
 use crate::vector::{Vec2, Vec3};
 
 /// A vector space over `f64`: what a coefficient of a polynomial in Bernstein form needs, e.g. a point in the plane
@@ -209,6 +210,131 @@ pub fn bernstein_split_right<P: VectorSpace>(c: &mut [P], x: f64) {
             c[i] = c[i] * (1.0 - x) + c[i + 1] * x;
         }
     }
+}
+
+/// Writes the Bernstein coefficients of the polynomial `c` raised to the degree of `out`: the same polynomial as one of
+/// a higher degree. A rise by one degree maps the n + 1 coefficients to n + 2 by c′ᵢ = i / (n + 1) · cᵢ₋₁ +
+/// (1 − i / (n + 1)) · cᵢ, with the ends kept; a rise by several degrees is that step repeated, each step in place.
+///
+/// # Parameters
+/// - `c`: the coefficients of the polynomial, n + 1 of them.
+/// - `out`: receives the coefficients of the raised polynomial; its length is the degree after the rise plus one.
+///
+/// # Preconditions
+/// `c` is not empty, and `out` has at least as many places as `c` has coefficients (a degree is raised, never
+/// lowered).
+///
+/// # Cost
+/// O(n · (m − n)) operations for the rise from the degree n to m, no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::bernstein_elevate;
+///
+/// // The line from 1 to 3 raised to degree 2: the control polygon of the same line, 1, 2, 3.
+/// let mut raised = [0.0; 3];
+/// bernstein_elevate(&[1.0, 3.0], &mut raised);
+/// assert_eq!(raised, [1.0, 2.0, 3.0]);
+/// ```
+pub fn bernstein_elevate<P: VectorSpace>(c: &[P], out: &mut [P]) {
+    assert!(
+        !c.is_empty() && out.len() >= c.len(),
+        "a polynomial of {} coefficients is not raised to {} coefficients",
+        c.len(),
+        out.len()
+    );
+    out[..c.len()].copy_from_slice(c);
+    for len in c.len()..out.len() {
+        // The step from `len` coefficients to `len + 1`, from the top so that every coefficient is read before it
+        // is replaced.
+        out[len] = out[len - 1];
+        for i in (1..len).rev() {
+            let a = i as f64 / len as f64;
+            out[i] = out[i - 1] * a + out[i] * (1.0 - a);
+        }
+    }
+}
+
+/// The matrix of the rise from the degree `from` to the degree `to`: entry (j, i) is the weight of the coefficient i
+/// of the lower degree in the coefficient j of the higher, so that `matrix · c` is [`bernstein_elevate`] of `c`. A
+/// linear map of the coefficients of a polynomial of several variables (a net of control points) is the Kronecker
+/// product of these matrices, one per variable.
+///
+/// # Parameters
+/// - `from`: the degree before the rise.
+/// - `to`: the degree after the rise.
+///
+/// # Returns
+/// A matrix of `to + 1` rows and `from + 1` columns; every row sums to 1 (the rise keeps the polynomial 1).
+///
+/// # Preconditions
+/// `from` ≤ `to`.
+///
+/// # Cost
+/// O(from · to · (to − from)), one allocation of the matrix.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::bernstein_elevation_matrix;
+///
+/// // A line raised to a quadratic: the middle coefficient is the mean of the two ends.
+/// let rise = bernstein_elevation_matrix(1, 2);
+/// assert_eq!((rise[(1, 0)], rise[(1, 1)]), (0.5, 0.5));
+/// ```
+pub fn bernstein_elevation_matrix(from: usize, to: usize) -> Matrix {
+    assert!(from <= to, "a degree is raised, not lowered: {from} to {to}");
+    let mut matrix = Matrix::zeros(to + 1, from + 1);
+    let mut unit = vec![0.0; from + 1];
+    let mut raised = vec![0.0; to + 1];
+    for i in 0..=from {
+        unit[i] = 1.0;
+        bernstein_elevate(&unit, &mut raised);
+        for (j, &weight) in raised.iter().enumerate() {
+            matrix[(j, i)] = weight;
+        }
+        unit[i] = 0.0;
+    }
+    matrix
+}
+
+/// The Gram matrix of the Bernstein basis of the degree n over [0, 1]: entry (i, j) is the integral of Bᵢ · Bⱼ,
+/// binom(n, i) · binom(n, j) / ((2n + 1) · binom(2n, i + j)). The squared L² norm of a polynomial with the coefficient
+/// vector b is bᵀ G b, so `G` weighs differences of control points by how much they change the polynomial.
+///
+/// # Parameters
+/// - `degree`: n, the degree of the basis.
+///
+/// # Returns
+/// The symmetric positive definite matrix of n + 1 rows and columns; its entries sum to 1 (the integral of 1).
+///
+/// # Preconditions
+/// `degree` ≤ 25, so that binom(2n, ·) is in the table of [`binomial`] and exact.
+///
+/// # Cost
+/// O(n²), one allocation of the matrix.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::bernstein_gram;
+///
+/// // Degree 1: the integrals of (1 − x)², (1 − x) x and x² are 1/3, 1/6 and 1/3.
+/// let g = bernstein_gram(1);
+/// assert!((g[(0, 0)] - 1.0 / 3.0).abs() < 1e-15);
+/// assert!((g[(0, 1)] - 1.0 / 6.0).abs() < 1e-15);
+/// ```
+pub fn bernstein_gram(degree: usize) -> Matrix {
+    assert!(
+        2 * degree < BINOMIAL_TABLE_SIZE,
+        "the Gram matrix of degree {degree} needs binom(2n, k) in the table of binomials"
+    );
+    let n = degree;
+    let mut gram = Matrix::zeros(n + 1, n + 1);
+    for i in 0..=n {
+        for j in 0..=n {
+            gram[(i, j)] = binomial(n, i) * binomial(n, j) / ((2 * n + 1) as f64 * binomial(2 * n, i + j));
+        }
+    }
+    gram
 }
 
 /// Writes the Bernstein coefficients of the polynomial with the coefficients `power` in the power basis (`power[j]`
@@ -567,6 +693,125 @@ mod tests {
         let mut b = [0.0; 4];
         power_to_bernstein(&CUBIC, &mut b);
         b
+    }
+
+    #[test]
+    fn a_polynomial_raised_in_degree_has_the_same_values() {
+        let c = cubic_bernstein();
+        let mut raised = [0.0; 6];
+        bernstein_elevate(&c, &mut raised);
+        // The ends stay; every value of the polynomial stays.
+        assert_eq!((raised[0], raised[5]), (c[0], c[3]));
+        for k in 0..=8 {
+            let x = k as f64 / 8.0;
+            let (before, slope_before) = bernstein_value_and_slope(&c, x);
+            let (after, slope_after) = bernstein_value_and_slope(&raised, x);
+            assert!((before - after).abs() < 1e-14, "value at {x}");
+            assert!((slope_before - slope_after).abs() < 1e-13, "slope at {x}");
+        }
+    }
+
+    #[test]
+    fn a_rise_by_two_degrees_is_two_rises_by_one() {
+        let c = cubic_bernstein();
+        let (mut once, mut twice, mut quartic) = ([0.0; 6], [0.0; 6], [0.0; 5]);
+        bernstein_elevate(&c, &mut once);
+        bernstein_elevate(&c, &mut quartic);
+        bernstein_elevate(&quartic, &mut twice);
+        for (a, b) in once.iter().zip(&twice) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        // The same degree is a copy.
+        let mut same = [0.0; 4];
+        bernstein_elevate(&c, &mut same);
+        assert_eq!(same, c);
+    }
+
+    #[test]
+    fn the_elevation_of_points_is_that_of_each_coordinate() {
+        let c = [
+            Vec3::new(0.0, 1.0, 2.0),
+            Vec3::new(3.0, -1.0, 0.5),
+            Vec3::new(-2.0, 4.0, 1.0),
+        ];
+        let mut raised = [Vec3::ZERO; 4];
+        bernstein_elevate(&c, &mut raised);
+        for axis in 0..3 {
+            let (mut coordinate, mut expected) = ([0.0; 3], [0.0; 4]);
+            for i in 0..3 {
+                coordinate[i] = [c[i].x, c[i].y, c[i].z][axis];
+            }
+            bernstein_elevate(&coordinate, &mut expected);
+            for i in 0..4 {
+                assert_eq!(
+                    [raised[i].x, raised[i].y, raised[i].z][axis].to_bits(),
+                    expected[i].to_bits()
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "not raised")]
+    fn a_degree_is_not_lowered_by_elevation() {
+        bernstein_elevate(&[1.0, 2.0, 3.0], &mut [0.0; 2]);
+    }
+
+    #[test]
+    fn the_elevation_matrix_is_the_elevation() {
+        let (from, to) = (3, 5);
+        let matrix = bernstein_elevation_matrix(from, to);
+        assert_eq!((matrix.rows(), matrix.columns()), (to + 1, from + 1));
+        let c = cubic_bernstein();
+        let mut raised = [0.0; 6];
+        bernstein_elevate(&c, &mut raised);
+        let by_matrix = matrix.mul_vector(&crate::Vector::from_values(c.to_vec()));
+        for (a, b) in raised.iter().zip(by_matrix.values()) {
+            assert!((a - b).abs() < 1e-15);
+        }
+        // Every row sums to 1: the constant 1 stays 1.
+        for j in 0..=to {
+            assert!((matrix.row(j).iter().sum::<f64>() - 1.0).abs() < 1e-15, "row {j}");
+        }
+        // No rise is the identity.
+        assert_eq!(bernstein_elevation_matrix(2, 2), Matrix::identity(3));
+    }
+
+    #[test]
+    fn the_gram_matrix_holds_the_integrals_of_the_products_of_the_basis() {
+        for n in 0..=6 {
+            let gram = bernstein_gram(n);
+            for i in 0..=n {
+                for j in 0..=n {
+                    // The product of two basis functions has the coefficients of the product; a Bernstein
+                    // basis function of degree m integrates to 1 / (m + 1), so the integral is their sum over 2n + 1.
+                    let (mut f, mut g) = (vec![0.0; n + 1], vec![0.0; n + 1]);
+                    f[i] = 1.0;
+                    g[j] = 1.0;
+                    let mut product = vec![0.0; 2 * n + 1];
+                    bernstein_product(&f, &g, &mut product);
+                    let integral = product.iter().sum::<f64>() / (2 * n + 1) as f64;
+                    assert!((gram[(i, j)] - integral).abs() < 1e-15, "degree {n} entry ({i}, {j})");
+                }
+            }
+            // The partition of unity: the integral of 1 · 1 is the sum of all entries.
+            let total: f64 = gram.values().iter().sum();
+            assert!((total - 1.0).abs() < 1e-14, "degree {n}");
+        }
+    }
+
+    #[test]
+    fn the_gram_matrix_is_positive_definite() {
+        // Its Cholesky decomposition exists: a polynomial that is not zero has a squared norm above zero.
+        for n in 1..=8 {
+            assert!(bernstein_gram(n).cholesky().is_ok(), "degree {n}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "Gram matrix")]
+    fn the_gram_matrix_of_a_degree_beyond_the_table_is_a_bug() {
+        bernstein_gram(26);
     }
 
     #[test]

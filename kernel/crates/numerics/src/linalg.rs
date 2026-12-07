@@ -185,6 +185,52 @@ impl Matrix {
         Vector::from_values((0..self.rows).map(|i| dot(self.row(i), v.values())).collect())
     }
 
+    /// The product with the matrix `other`, each entry summed in the order of the inner index.
+    ///
+    /// # Parameters
+    /// - `other`: the right factor; its number of rows is the number of columns of `self`.
+    ///
+    /// # Returns
+    /// The matrix with `self.rows()` rows and `other.columns()` columns.
+    ///
+    /// # Preconditions
+    /// `self.columns() == other.rows()`.
+    ///
+    /// # Cost
+    /// O(rows · columns · other.columns()), one allocation of the result; the loops run along the rows of both
+    /// factors.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// let a = Matrix::from_rows(2, 2, vec![1.0, 2.0, 3.0, 4.0]);
+    /// let b = Matrix::from_rows(2, 1, vec![1.0, -1.0]);
+    /// // (1 − 2, 3 − 4): the product of a 2×2 matrix with a column.
+    /// assert_eq!(a.times(&b).values(), &[-1.0, -1.0]);
+    /// ```
+    pub fn times(&self, other: &Matrix) -> Matrix {
+        assert_eq!(
+            self.columns, other.rows,
+            "a matrix with {} columns times one with {} rows",
+            self.columns, other.rows
+        );
+        let mut product = Matrix::zeros(self.rows, other.columns);
+        for i in 0..self.rows {
+            for k in 0..self.columns {
+                let factor = self.values[i * self.columns + k];
+                let row = &other.values[k * other.columns..(k + 1) * other.columns];
+                for (entry, &value) in product.values[i * other.columns..(i + 1) * other.columns]
+                    .iter_mut()
+                    .zip(row)
+                {
+                    *entry += factor * value;
+                }
+            }
+        }
+        product
+    }
+
     /// The Cholesky decomposition A = L·Lᵀ of a symmetric, positive definite matrix.
     ///
     /// Only the envelope of the lower triangle is factored: row i of L has no entry left of the first entry of row i
@@ -1042,6 +1088,27 @@ mod tests {
             &[-2.0, -2.0]
         );
         assert_eq!(Matrix::identity(2).values(), &[1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn the_product_of_matrices_is_the_product_of_the_maps() {
+        let a = Matrix::from_rows(2, 3, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        let b = Matrix::from_rows(3, 2, vec![1.0, 0.0, 0.0, 1.0, -1.0, 2.0]);
+        let ab = a.times(&b);
+        assert_eq!((ab.rows(), ab.columns()), (2, 2));
+        assert_eq!(ab.values(), &[-2.0, 8.0, -2.0, 17.0]);
+        // The map of a vector through both factors is the map through the product.
+        let x = Vector::from_values(vec![0.5, -2.0]);
+        assert_eq!(ab.mul_vector(&x).values(), a.mul_vector(&b.mul_vector(&x)).values());
+        // The identity is neutral on both sides.
+        assert_eq!(Matrix::identity(2).times(&ab), ab);
+        assert_eq!(ab.times(&Matrix::identity(2)), ab);
+    }
+
+    #[test]
+    #[should_panic(expected = "columns times one with")]
+    fn the_product_of_matrices_of_other_sizes_is_a_bug() {
+        Matrix::zeros(2, 3).times(&Matrix::zeros(2, 3));
     }
 
     #[test]
