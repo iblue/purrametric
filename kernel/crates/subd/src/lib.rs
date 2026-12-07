@@ -60,17 +60,31 @@ mod builder;
 mod cage;
 mod cap;
 mod check;
+mod complex;
+mod cuts;
+mod display;
 mod error;
 mod fan;
+mod fans;
 mod frame;
+mod grid;
 mod ids;
+mod joints;
 mod kinds;
+mod layout;
+mod limit;
+mod local;
 mod objective;
 mod ops;
+mod query;
 mod refine;
 mod sharpness;
+mod sites;
 mod source;
 mod stencil;
+mod store;
+mod subd_error;
+mod surface;
 mod topology;
 
 // Walking the cage, the selection queries, and the measures of faces the tools that edit the topology use.
@@ -83,13 +97,29 @@ mod apply_tests;
 #[cfg(test)]
 mod cage_tests;
 #[cfg(test)]
+mod cap_surface_tests;
+#[cfg(test)]
 mod cap_tests;
+#[cfg(test)]
+mod cost_tests;
+#[cfg(test)]
+mod cuts_tests;
+#[cfg(test)]
+mod display_tests;
+#[cfg(test)]
+mod exact_tests;
 #[cfg(test)]
 mod fan_test_support;
 #[cfg(test)]
+mod fans_tests;
+#[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod limit_tests;
+#[cfg(test)]
+mod limit_weights_tests;
 #[cfg(test)]
 mod objective_survey;
 #[cfg(test)]
@@ -105,20 +135,30 @@ mod ops_tests;
 #[cfg(test)]
 mod ops_topology_tests;
 #[cfg(test)]
+mod query_tests;
+#[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
 mod shape_tests;
+#[cfg(test)]
+mod surface_support;
+#[cfg(test)]
+mod surface_tests;
 #[cfg(test)]
 mod survey_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod topology_test_support;
+#[cfg(test)]
+mod update_tests;
 
 pub use apply::{Applied, CageOp};
 pub use builder::{Built, CageBuilder};
 pub use cage::{Cage, CageEdge, CageFace, CageVertex, Element, ElementKind, Elements};
 pub use cap::{Cap, CapTable, FrameEntry};
+pub use complex::{CapVertex, CellKey, Complex, ComplexEdge, ComplexFace, Component, FaceKind, SideEdge, SubdFaces};
+pub use display::{FaceMesh, SUBD_DENSITY_MAX, SUBD_TRIANGLES_MAX, SurfaceMesh};
 pub use error::{CageError, Invariant, Parameter};
 pub use fan::{CORNER_CAP_CELLS, FanShape};
 pub use frame::{
@@ -126,13 +166,17 @@ pub use frame::{
 };
 pub use ids::{CageEdgeId, CageFaceId, CageVertexId, EdgeIndex, FaceIndex, HalfEdgeIndex, VertexIndex};
 pub use kinds::VertexKind;
+pub use layout::Layout;
+pub use limit::LimitWeights;
 pub use ops::cuboid::BoxParameters;
 pub use ops::plane::PlaneParameters;
 pub use ops::{Anchor, FACES_PER_DIRECTION_MAX, Placement};
-pub use refine::{FaceParent, Mesh, PointOrigin, Refined};
+pub use query::{Evaluation, Location};
+pub use refine::{FaceParent, Mesh, PointOrigin, Refined, Restricted};
 pub use sharpness::{EdgePointRule, FACE_SIDES_MAX, SHARPNESS_MAX, Sharpness, VALENCE_MAX};
 pub use source::{GeometrySource, NoGeometry};
 pub use stencil::{RefinePoint, Stencil};
+pub use subd_error::SubdError;
 pub use topology::{CageTopology, Fan, Sector};
 
 // The operations on the topology, the tags and the shape.

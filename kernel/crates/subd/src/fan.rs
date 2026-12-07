@@ -91,17 +91,44 @@ impl FanShape {
     /// assert_eq!(FanShape::new(VertexKind::AutomaticCorner, 3), FanShape::new(VertexKind::Corner, 3));
     /// ```
     pub fn new(kind: VertexKind, cells: usize) -> FanShape {
+        match FanShape::try_new(kind, cells) {
+            Some(fan) => fan,
+            None => {
+                let kind = if kind.is_corner() { VertexKind::Corner } else { kind };
+                let (least, most) = FanShape::cells_range(kind);
+                panic!("a fan of kind {kind:?} has {least} to {most} cells, got {cells}")
+            }
+        }
+    }
+
+    /// The shape of the fan of a vertex of the kind `kind` with `cells` cells, or nothing where no fan of the kind
+    /// has that many cells: the cage a vertex of such a fan belongs to cannot be converted.
+    ///
+    /// # Parameters
+    /// - `kind`: the kind of the vertex; an automatic corner is a corner to its fan.
+    /// - `cells`: k, the number of cells.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::{FanShape, VertexKind};
+    ///
+    /// assert!(FanShape::try_new(VertexKind::Smooth, 5).is_some());
+    /// // A smooth vertex with two faces is no fan: the cage removes such vertices.
+    /// assert!(FanShape::try_new(VertexKind::Smooth, 2).is_none());
+    /// ```
+    pub fn try_new(kind: VertexKind, cells: usize) -> Option<FanShape> {
         let kind = if kind.is_corner() { VertexKind::Corner } else { kind };
-        let (least, most) = match kind {
+        let (least, most) = FanShape::cells_range(kind);
+        (least..=most).contains(&cells).then_some(FanShape { kind, cells })
+    }
+
+    /// The fewest and the most cells a fan of the kind has.
+    fn cells_range(kind: VertexKind) -> (usize, usize) {
+        match kind {
             VertexKind::Smooth | VertexKind::Dart => (CLOSED_CELLS_MIN, VALENCE_MAX),
             VertexKind::Crease => (REGULAR_CREASE_CELLS, VALENCE_MAX - 1),
             VertexKind::Corner | VertexKind::AutomaticCorner => (REGULAR_CORNER_CELLS, VALENCE_MAX - 1),
-        };
-        assert!(
-            (least..=most).contains(&cells),
-            "a fan of kind {kind:?} has {least} to {most} cells, got {cells}"
-        );
-        FanShape { kind, cells }
+        }
     }
 
     /// The kind of the fan.

@@ -761,3 +761,117 @@ fn six_steps_of_a_cube_converge() {
         );
     }
 }
+
+// The part of a mesh.
+
+/// A 4 × 4 grid with a semi-sharp edge and a crease, whose faces are indexed row by row.
+fn tagged_grid() -> Cage {
+    let flat = grid(4, 4, |i, j| 0.1 * ((i * j) % 3) as f64);
+    let semi = tagged(&flat, 4, &[((1, 2), (2, 2))], Sharpness::Semi(1.5));
+    tagged(&semi, 4, &[((2, 1), (2, 2))], Sharpness::Crease)
+}
+
+#[test]
+fn the_part_of_all_faces_is_the_mesh() {
+    let whole = positions(&tagged_grid());
+    let all: Vec<usize> = (0..whole.face_count()).collect();
+    let part = whole.restricted(&all);
+    assert_eq!(part.points, (0..whole.point_count()).collect::<Vec<_>>());
+    assert_eq!(part.edges, (0..whole.edge_count()).collect::<Vec<_>>());
+    assert_eq!(part.faces, all);
+    assert!(part.artificial.iter().all(|&lost| !lost));
+    assert_points_near(&part.mesh, &whole, 0.0);
+    for e in 0..whole.edge_count() {
+        assert_eq!(part.mesh.edge_ends(e), whole.edge_ends(e));
+        assert_eq!(part.mesh.edge_sharpness(e), whole.edge_sharpness(e));
+        assert_eq!(part.mesh.edge_faces(e), whole.edge_faces(e));
+    }
+    for f in 0..whole.face_count() {
+        assert_eq!(part.mesh.face_vertices(f), whole.face_vertices(f));
+        assert_eq!(part.mesh.face_edges(f), whole.face_edges(f));
+    }
+}
+
+#[test]
+fn the_maps_of_a_part_lead_back_to_the_elements_of_the_mesh() {
+    let whole = positions(&tagged_grid());
+    // The faces 5, 6, 9 and 10: the 2 × 2 block in the middle of the grid, with the tagged edges among its inner edges.
+    let kept = [5, 6, 9, 10];
+    let part = whole.restricted(&kept);
+    assert_eq!(part.faces, kept);
+    assert_eq!(
+        (part.mesh.point_count(), part.mesh.edge_count(), part.mesh.face_count()),
+        (9, 12, 4)
+    );
+    assert!(part.points.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(part.edges.windows(2).all(|pair| pair[0] < pair[1]));
+    for (k, &p) in part.points.iter().enumerate() {
+        assert_eq!(part.mesh.points()[k], whole.points()[p]);
+    }
+    for (k, &e) in part.edges.iter().enumerate() {
+        let ends = part.mesh.edge_ends(k).map(|v| part.points[v]);
+        assert_eq!(ends, whole.edge_ends(e));
+    }
+    for (k, &f) in part.faces.iter().enumerate() {
+        let corners: Vec<usize> = part
+            .mesh
+            .face_vertices(k)
+            .iter()
+            .map(|&v| part.points[v as usize])
+            .collect();
+        let original: Vec<usize> = whole.face_vertices(f).iter().map(|&v| v as usize).collect();
+        assert_eq!(corners, original);
+        let sides: Vec<usize> = part
+            .mesh
+            .face_edges(k)
+            .iter()
+            .map(|&e| part.edges[e as usize])
+            .collect();
+        let original: Vec<usize> = whole.face_edges(f).iter().map(|&e| e as usize).collect();
+        assert_eq!(sides, original);
+    }
+}
+
+#[test]
+fn only_the_edges_that_lost_a_face_are_artificial_and_they_are_creases() {
+    let whole = positions(&tagged_grid());
+    let kept = [5, 6, 9, 10];
+    let part = whole.restricted(&kept);
+    for (k, &e) in part.edges.iter().enumerate() {
+        let (first, second) = whole.edge_faces(e);
+        let inside = |f: usize| kept.contains(&f);
+        let lost = second.is_some_and(|other| inside(first) != inside(other));
+        assert_eq!(part.artificial[k], lost, "edge {e}");
+        if lost {
+            assert_eq!(part.mesh.edge_sharpness(k), Sharpness::Crease, "edge {e}");
+        } else {
+            // The edges inside keep what they had, the semi-sharp and the crease among them; the boundary stays a crease.
+            assert_eq!(part.mesh.edge_sharpness(k), whole.edge_sharpness(e), "edge {e}");
+        }
+    }
+    assert_eq!(part.artificial.iter().filter(|&&lost| lost).count(), 8);
+    assert!(
+        part.edges
+            .iter()
+            .any(|&e| matches!(whole.edge_sharpness(e), Sharpness::Semi(_)))
+    );
+}
+
+#[test]
+fn a_vertex_whose_faces_are_all_in_the_part_refines_as_in_the_mesh() {
+    let whole = positions(&tagged_grid());
+    let part = whole.restricted(&[5, 6, 9, 10]);
+    let (refined_whole, refined_part) = (whole.refine().mesh, part.mesh.refine().mesh);
+    // Only the middle vertex has all four of its faces in the part: its point is that of the refinement of the whole
+    // mesh, and the points of the edges and faces around it likewise.
+    let middle = part
+        .points
+        .iter()
+        .position(|&p| near(whole.points()[p], Vec3::new(2.0, 2.0, 0.1), 0.0))
+        .expect("the middle vertex is in the part");
+    assert!(near(
+        refined_part.points()[middle],
+        refined_whole.points()[part.points[middle]],
+        1e-14
+    ));
+}
