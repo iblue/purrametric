@@ -34,6 +34,20 @@
 //! [`CageOp::Bevel`], [`CageOp::Bridge`] and [`CageOp::FillHole`]; each has a parameter type that says what it does, how
 //! lengths are measured and what it leaves selected.
 //!
+//! # Symmetry
+//!
+//! A component can be stored as its fundamental domain and its group ([`Symmetry`], [`SymmetryKind`], [`Group`]): at
+//! up to three mutually perpendicular mirror planes (Mirror Symmetry) or about an axis (Radial Symmetry). The tools
+//! [`CageOp::MirrorSymmetry`], [`CageOp::RadialSymmetry`] and [`CageOp::ClearSymmetry`] set it up and remove it;
+//! [`Cage::expansion`] gives the whole cage with the source and the image of every element ([`Expansion`]); an operation
+//! that names elements of a symmetric component runs on the expansion and its result is folded back into the domain
+//! ([`Cage::apply_images`] says which image of each element the caller means). [`CageOp::Slice`] cuts a cage at a plane.
+//!
+//! # Exchange
+//!
+//! [`ObjMesh::parse`] and [`Cage::from_obj`] read the faces of an OBJ text (Import Mesh, also as [`CageOp::ImportMesh`]),
+//! [`Cage::to_obj`] writes a cage (Export Mesh).
+//!
 //! # Walking the cage and selecting
 //!
 //! [`CageTopology`] walks the cage: the edge ring ([`CageTopology::edge_ring`]), the edge loop
@@ -75,6 +89,7 @@ mod layout;
 mod limit;
 mod local;
 mod objective;
+mod obj;
 mod ops;
 mod query;
 mod refine;
@@ -87,7 +102,6 @@ mod subd_error;
 mod surface;
 mod symmetry;
 mod topology;
-mod obj;
 
 // Walking the cage, the selection queries, and the measures of faces the tools that edit the topology use.
 mod measure;
@@ -142,9 +156,13 @@ mod query_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
+mod shape_tests;
+#[cfg(test)]
 mod slice_tests;
 #[cfg(test)]
-mod shape_tests;
+mod symmetry_checks_tests;
+#[cfg(test)]
+mod symmetry_ops_tests;
 #[cfg(test)]
 mod surface_support;
 #[cfg(test)]

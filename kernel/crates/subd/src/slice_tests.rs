@@ -52,8 +52,16 @@ fn a_vertex_within_the_linear_resolution_of_the_plane_is_on_it_and_nothing_is_cu
     let applied = apply(&cage, slice(plane, SliceKeep::Both));
     assert_eq!(counts(&applied.cage), counts(&cage));
     assert_eq!(applied.selection.vertices.len(), 3);
-    assert_eq!(applied.selection.edges.len(), 2, "the two edges of the column lie on the plane");
-    assert_eq!(snapshot(&applied.cage), snapshot(&cage), "no vertex moved, nothing was cut");
+    assert_eq!(
+        applied.selection.edges.len(),
+        2,
+        "the two edges of the column lie on the plane"
+    );
+    assert_eq!(
+        snapshot(&applied.cage),
+        snapshot(&cage),
+        "no vertex moved, nothing was cut"
+    );
 }
 
 #[test]
@@ -76,7 +84,11 @@ fn a_cube_cut_at_its_middle_and_kept_above_is_an_open_box() {
     assert_eq!(applied.cage.face_count(), 5);
     assert_eq!(applied.cage.vertex_count(), 8);
     assert_eq!(applied.selection.vertices.len(), 4);
-    assert_eq!(applied.selection.edges.len(), 4, "the four edges of the rim lie on the plane");
+    assert_eq!(
+        applied.selection.edges.len(),
+        4,
+        "the four edges of the rim lie on the plane"
+    );
 }
 
 #[test]
@@ -149,5 +161,8 @@ fn two_cuts_along_one_line_make_an_edge_with_too_many_faces_and_are_refused() {
     assert_eq!(cage.check(), Ok(()));
     let plane = plane_through(Vec3::ZERO, Vec3::Y);
     let error = fails(&cage, slice(plane, SliceKeep::Both));
-    assert!(matches!(error, CageError::NotManifold(_) | CageError::Orientation(_)), "{error:?}");
+    assert!(
+        matches!(error, CageError::NotManifold(_) | CageError::Orientation(_)),
+        "{error:?}"
+    );
 }

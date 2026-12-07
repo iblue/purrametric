@@ -2,9 +2,7 @@
 //! the domain, and where a point lies relative to them.
 
 use pm_geometry::{Frame, Plane};
-use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Transform, Vec3, classify, compare_with_tolerance,
-};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Transform, Vec3, classify, compare_with_tolerance};
 
 use crate::error::{CageError, Parameter};
 use crate::symmetry::{MIRROR_PLANES_MAX, RADIAL_COUNT_MAX, RADIAL_COUNT_MIN};
@@ -62,7 +60,7 @@ impl SymmetryKind {
     /// use pm_numerics::Vec3;
     /// use pm_subd::{CageError, SymmetryKind};
     ///
-    /// let plane = |z: Vec3| Plane::new(Frame::new(Vec3::ZERO, z, Vec3::X + Vec3::Y).expect("a frame"));
+    /// let plane = |z: Vec3| Plane::new(Frame::new(Vec3::ZERO, z, Vec3::Z).expect("a frame"));
     /// assert!(SymmetryKind::mirror(&[plane(Vec3::X), plane(Vec3::Y)]).is_ok());
     /// assert_eq!(SymmetryKind::mirror(&[plane(Vec3::X), plane(Vec3::X + Vec3::Y)]), Err(CageError::PlanesNotPerpendicular));
     /// ```
@@ -251,6 +249,17 @@ impl Group {
     ///
     /// # Preconditions
     /// `element` < [`Group::size`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::SymmetryKind;
+    ///
+    /// // A quarter turn about the z axis takes the x axis to the y axis.
+    /// let group = SymmetryKind::radial(Frame::WORLD, 4).expect("four sectors").group();
+    /// assert!(group.transform(1).apply_point(Vec3::X).dist(Vec3::Y) < 1e-12);
+    /// ```
     pub fn transform(&self, element: u32) -> &Transform {
         &self.transforms[element as usize]
     }
@@ -280,6 +289,16 @@ impl Group {
     ///
     /// # Preconditions
     /// `element` < [`Group::size`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::SymmetryKind;
+    ///
+    /// let group = SymmetryKind::radial(Frame::WORLD, 5).expect("five sectors").group();
+    /// assert_eq!(group.inverse(2), 3);
+    /// assert_eq!(group.inverse(0), 0);
+    /// ```
     pub fn inverse(&self, element: u32) -> u32 {
         match self.kind {
             SymmetryKind::Mirror { .. } => element,
@@ -292,6 +311,16 @@ impl Group {
     ///
     /// # Preconditions
     /// `element` < [`Group::size`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::SymmetryKind;
+    ///
+    /// // A turn keeps the orientation of space.
+    /// let group = SymmetryKind::radial(Frame::WORLD, 3).expect("three sectors").group();
+    /// assert!(!group.reverses_orientation(1));
+    /// ```
     pub fn reverses_orientation(&self, element: u32) -> bool {
         match self.kind {
             SymmetryKind::Mirror { .. } => element.count_ones() % 2 == 1,
@@ -360,7 +389,9 @@ impl Group {
                 if first == Comparison::Within {
                     // For two sectors the plane carries both half-planes; away from the axis the side along the first
                     // half-plane decides.
-                    if self.bounds.len() == 1 && classify(from_origin.dot(axis.x()), LINEAR_RESOLUTION) == Comparison::Less {
+                    if self.bounds.len() == 1
+                        && classify(from_origin.dot(axis.x()), LINEAR_RESOLUTION) == Comparison::Less
+                    {
                         return Site::Second;
                     }
                     return Site::First;

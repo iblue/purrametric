@@ -106,7 +106,11 @@ pub(crate) fn slice_scoped(
         None => (0..topology.face_count()).map(FaceIndex::from_at).collect(),
         Some(set) => set
             .iter()
-            .map(|&face| topology.face_index(face).expect("the cage holds the faces of the scope"))
+            .map(|&face| {
+                topology
+                    .face_index(face)
+                    .expect("the cage holds the faces of the scope")
+            })
             .collect(),
     };
 
@@ -135,7 +139,10 @@ pub(crate) fn slice_scoped(
     for &edge in &edges {
         let [first, last] = topology.edge_ends(edge).map(|end| topology.vertex_id(end));
         let ((side_first, d_first), (side_last, d_last)) = (sides[&first], sides[&last]);
-        if matches!((side_first, side_last), (Side::Front, Side::Back) | (Side::Back, Side::Front)) {
+        if matches!(
+            (side_first, side_last),
+            (Side::Front, Side::Back) | (Side::Back, Side::Front)
+        ) {
             // The distances have opposite signs and each is beyond the resolution, so the ratio lies strictly
             // between 0 and 1.
             let ratio = d_first / (d_first - d_last);
@@ -213,10 +220,16 @@ fn cut_face(corners: &[CageVertexId], sides: &BTreeMap<CageVertexId, (Side, f64)
         .collect();
     let mut polygons = Vec::new();
     let mut current = corners.to_vec();
-    for pair in on.chunks_exact(2) {
+    for &[first, second] in on.as_chunks::<2>().0 {
         let n = current.len();
-        let at_u = current.iter().position(|&c| c == pair[0]).expect("a corner of the polygon");
-        let at_v = current.iter().position(|&c| c == pair[1]).expect("a corner of the polygon");
+        let at_u = current
+            .iter()
+            .position(|&c| c == first)
+            .expect("a corner of the polygon");
+        let at_v = current
+            .iter()
+            .position(|&c| c == second)
+            .expect("a corner of the polygon");
         let (low, high) = (at_u.min(at_v), at_u.max(at_v));
         // Neighbours: one step along the boundary brings one to the other.
         if high - low < 2 || high - low > n - 2 {
@@ -230,19 +243,17 @@ fn cut_face(corners: &[CageVertexId], sides: &BTreeMap<CageVertexId, (Side, f64)
 }
 
 /// True if the polygon has a corner on side `beyond` and none on side `kept`.
-fn strictly(
-    polygon: &[CageVertexId],
-    sides: &BTreeMap<CageVertexId, (Side, f64)>,
-    beyond: Side,
-    kept: Side,
-) -> bool {
+fn strictly(polygon: &[CageVertexId], sides: &BTreeMap<CageVertexId, (Side, f64)>, beyond: Side, kept: Side) -> bool {
     polygon.iter().any(|corner| sides[corner].0 == beyond) && polygon.iter().all(|corner| sides[corner].0 != kept)
 }
 
 /// The elements of the cage on the plane: its vertices, the edges between two of them, the faces whose corners all are.
 fn on_plane(cage: &Cage, plane: &Plane) -> Elements {
     let on = |vertex: CageVertexId| {
-        classify(signed_distance(plane, cage.vertex(vertex).position()), LINEAR_RESOLUTION) == Comparison::Within
+        classify(
+            signed_distance(plane, cage.vertex(vertex).position()),
+            LINEAR_RESOLUTION,
+        ) == Comparison::Within
     };
     Elements {
         vertices: cage.vertices().map(|(id, _)| id).filter(|&id| on(id)).collect(),

@@ -12,7 +12,7 @@ use crate::ids::{CageFaceId, CageVertexId};
 use crate::ops::slice::{SliceKeep, slice_scoped};
 use crate::ops::support::checked;
 use crate::symmetry::Symmetry;
-use crate::symmetry::expand::pair_halves;
+use crate::symmetry::expand::{Pairing, pair_halves};
 use crate::symmetry::group::{Group, Site, signed_distance};
 
 /// Folds every symmetric component of `cage` into the fundamental domain of its symmetry.
@@ -28,6 +28,7 @@ use crate::symmetry::group::{Group, Site, signed_distance};
 /// - `labels`: for the faces that belong to a symmetric component, the index of their symmetry in `symmetries`.
 /// - `symmetries`: the symmetries of the cage before the operation.
 /// - `base`: the counters of the cage before the operation: the numbers of elements it had are below them.
+/// - `pairing`: how strictly the half-planes of a radial symmetry must be paired.
 ///
 /// # Errors
 /// [`CageError::SymmetryConflict`] if a component has faces of two symmetries that differ; [`CageError::Frozen`] if the
@@ -40,6 +41,7 @@ pub(crate) fn fold(
     labels: &BTreeMap<CageFaceId, usize>,
     symmetries: &[Symmetry],
     base: &NameCounters,
+    pairing: Pairing,
 ) -> Result<Cage, CageError> {
     let mut scopes: Vec<(usize, BTreeSet<CageFaceId>)> = Vec::new();
     {
@@ -72,7 +74,7 @@ pub(crate) fn fold(
     let mut folded: Vec<(usize, BTreeSet<CageFaceId>)> = Vec::new();
     for (label, scope) in scopes {
         let group = symmetries[label].kind().group();
-        let (next, remaining) = fold_scope(cage, scope, &group)?;
+        let (next, remaining) = fold_scope(cage, scope, &group, pairing)?;
         cage = next;
         folded.push((label, remaining));
     }
@@ -113,6 +115,7 @@ pub(crate) fn fold(
 /// - `cage`: the cage, without symmetries.
 /// - `scope`: the faces of the components to fold.
 /// - `group`: the group and its domain.
+/// - `pairing`: how strictly the half-planes of a radial symmetry must be paired.
 ///
 /// # Returns
 /// The folded cage and the faces of the scope that are left.
@@ -124,6 +127,7 @@ pub(crate) fn fold_scope(
     cage: Cage,
     scope: BTreeSet<CageFaceId>,
     group: &Group,
+    pairing: Pairing,
 ) -> Result<(Cage, BTreeSet<CageFaceId>), CageError> {
     let mut cage = cage;
     let mut scope = scope;
@@ -144,8 +148,10 @@ pub(crate) fn fold_scope(
                 .any(|&corner| group.site(cage.vertex(corner).position()) == Site::Outside);
             let in_plane = group.bounds().iter().any(|plane| {
                 corners.iter().all(|&corner| {
-                    classify(signed_distance(plane, cage.vertex(corner).position()), LINEAR_RESOLUTION)
-                        == Comparison::Within
+                    classify(
+                        signed_distance(plane, cage.vertex(corner).position()),
+                        LINEAR_RESOLUTION,
+                    ) == Comparison::Within
                 })
             });
             outside || in_plane
@@ -190,7 +196,7 @@ pub(crate) fn fold_scope(
     }
     cage = builder.finish().cage;
     let vertex_list: Vec<CageVertexId> = vertices.into_iter().collect();
-    let (by_second, _) = pair_halves(&cage, group, &vertex_list, &sites, false)?;
+    let (by_second, _) = pair_halves(&cage, group, &vertex_list, &sites, pairing)?;
     if !by_second.is_empty() {
         let turn = group.transform(1);
         let mut builder = CageBuilder::new(&cage);

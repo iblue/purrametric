@@ -8,6 +8,7 @@ use crate::ops::Outcome;
 use crate::ops::support::surviving;
 use crate::source::GeometrySource;
 use crate::symmetry::Expansion;
+use crate::symmetry::expand::Pairing;
 use crate::symmetry::fold::fold;
 use crate::symmetry::transport::Transport;
 
@@ -60,6 +61,7 @@ impl Cage {
             view.face_labels(),
             &self.symmetries,
             &self.numbers.counters,
+            Pairing::Fold,
         )?;
         self.conclude(op, folded, created, selection, &|element| element)
     }
@@ -87,8 +89,14 @@ impl Cage {
         let cage = expanded
             .restore_frozen(cage)
             .map_err(|error| error.with_sources(&source))?;
-        let folded = fold(cage, expansion.face_labels(), &self.symmetries, &self.numbers.counters)
-            .map_err(|error| error.with_sources(&source))?;
+        let folded = fold(
+            cage,
+            expansion.face_labels(),
+            &self.symmetries,
+            &self.numbers.counters,
+            Pairing::Fold,
+        )
+        .map_err(|error| error.with_sources(&source))?;
         self.conclude(op, folded, created, selection, &source)
     }
 
@@ -104,9 +112,7 @@ impl Cage {
     ) -> Result<Applied, CageError> {
         let folded = self.restore_frozen(folded)?;
         // What the user can cause: a domain that cannot be expanded. The other invariants are the operation's to keep.
-        folded
-            .check_symmetries()
-            .map_err(|error| error.with_sources(source))?;
+        folded.check_symmetries().map_err(|error| error.with_sources(source))?;
         let created = surviving(&folded, created);
         let selection = surviving(&folded, selection);
         self.finish(op, folded, created, selection)

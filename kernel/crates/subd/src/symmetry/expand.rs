@@ -51,6 +51,14 @@ impl Expansion {
 
     /// True if the expansion holds the images; false for the view of [`Cage::symmetric_view`], which only knows which
     /// elements are in symmetric components.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::Cage;
+    ///
+    /// assert!(Cage::new().expansion().expect("nothing to expand").has_images());
+    /// assert!(!Cage::new().symmetric_view().expect("nothing to view").has_images());
+    /// ```
     pub fn has_images(&self) -> bool {
         self.with_images
     }
@@ -59,6 +67,29 @@ impl Expansion {
     ///
     /// # Cost
     /// O(images).
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Frame, Plane};
+    /// # use pm_numerics::Vec3;
+    /// # use pm_subd::{Anchor, BoxParameters, Cage, CageOp, Element, MirrorSymmetryParameters, NoGeometry, Placement};
+    /// # let boxed = BoxParameters {
+    /// #     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Centre },
+    /// #     length: 2.0,
+    /// #     width: 2.0,
+    /// #     height: 2.0,
+    /// #     faces: [2, 1, 1],
+    /// # };
+    /// # let whole = Cage::new().apply(&CageOp::Box(boxed), &NoGeometry).expect("a box").cage;
+    /// # let face = whole.faces().next().expect("a face").0;
+    /// # let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"));
+    /// # let mirror = MirrorSymmetryParameters { faces: vec![face], planes: vec![plane] };
+    /// # let half = whole.apply(&CageOp::MirrorSymmetry(mirror), &NoGeometry).expect("symmetric").cage;
+    /// let vertex = half.vertices().find(|(_, v)| v.position().x > 0.5).expect("a vertex of the domain").0;
+    /// let expansion = half.expansion().expect("expandable");
+    /// let images = expansion.images();
+    /// assert_eq!(images.faces.len(), expansion.cage().face_count() - half.face_count());
+    /// ```
     pub fn images(&self) -> Elements {
         let mut images = Elements::default();
         for element in self.origin.keys() {
@@ -111,6 +142,30 @@ impl Expansion {
     ///
     /// # Cost
     /// O(log elements).
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Frame, Plane};
+    /// # use pm_numerics::Vec3;
+    /// # use pm_subd::{Anchor, BoxParameters, Cage, CageOp, Element, MirrorSymmetryParameters, NoGeometry, Placement};
+    /// # let boxed = BoxParameters {
+    /// #     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Centre },
+    /// #     length: 2.0,
+    /// #     width: 2.0,
+    /// #     height: 2.0,
+    /// #     faces: [2, 1, 1],
+    /// # };
+    /// # let whole = Cage::new().apply(&CageOp::Box(boxed), &NoGeometry).expect("a box").cage;
+    /// # let face = whole.faces().next().expect("a face").0;
+    /// # let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"));
+    /// # let mirror = MirrorSymmetryParameters { faces: vec![face], planes: vec![plane] };
+    /// # let half = whole.apply(&CageOp::MirrorSymmetry(mirror), &NoGeometry).expect("symmetric").cage;
+    /// let vertex = half.vertices().find(|(_, v)| v.position().x > 0.5).expect("a vertex of the domain").0;
+    /// let expansion = half.expansion().expect("expandable");
+    /// let image = expansion.image(Element::Vertex(vertex), 1).expect("the mirror image");
+    /// assert_eq!(expansion.source(image), (Element::Vertex(vertex), 1));
+    /// assert_eq!(expansion.image(Element::Vertex(vertex), 2), None, "a mirror has two elements");
+    /// ```
     pub fn image(&self, source: Element, image: u32) -> Option<Element> {
         let at = image as usize;
         match source {
@@ -133,6 +188,32 @@ impl Expansion {
     ///
     /// # Cost
     /// O(size of the group log).
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Frame, Plane};
+    /// # use pm_numerics::Vec3;
+    /// # use pm_subd::{Anchor, BoxParameters, Cage, CageOp, Element, MirrorSymmetryParameters, NoGeometry, Placement};
+    /// # let boxed = BoxParameters {
+    /// #     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Centre },
+    /// #     length: 2.0,
+    /// #     width: 2.0,
+    /// #     height: 2.0,
+    /// #     faces: [2, 1, 1],
+    /// # };
+    /// # let whole = Cage::new().apply(&CageOp::Box(boxed), &NoGeometry).expect("a box").cage;
+    /// # let face = whole.faces().next().expect("a face").0;
+    /// # let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"));
+    /// # let mirror = MirrorSymmetryParameters { faces: vec![face], planes: vec![plane] };
+    /// # let half = whole.apply(&CageOp::MirrorSymmetry(mirror), &NoGeometry).expect("symmetric").cage;
+    /// let vertex = half.vertices().find(|(_, v)| v.position().x > 0.5).expect("a vertex of the domain").0;
+    /// let expansion = half.expansion().expect("expandable");
+    /// // A vertex off the plane and its mirror image.
+    /// assert_eq!(expansion.orbit(Element::Vertex(vertex)).len(), 2);
+    /// // A vertex on the plane is its own image.
+    /// let on_plane = half.vertices().find(|(_, v)| v.position().x == 0.0).expect("a vertex on the plane").0;
+    /// assert_eq!(expansion.orbit(Element::Vertex(on_plane)), vec![Element::Vertex(on_plane)]);
+    /// ```
     pub fn orbit(&self, source: Element) -> Vec<Element> {
         let list: Vec<Element> = match source {
             Element::Vertex(v) => self
@@ -234,6 +315,20 @@ impl Cage {
     ///
     /// # Cost
     /// O(elements), without the ids and the memory of the images.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, Element};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let a = builder.add_vertex(Vec3::ZERO);
+    /// let cage = builder.finish().cage;
+    /// // No symmetry: nothing is in a symmetric component and no element has an image beyond the first.
+    /// let view = cage.symmetric_view().expect("a view");
+    /// assert_eq!(view.group_of(Element::Vertex(a)).map(|g| g.size()), None);
+    /// assert_eq!(view.image(Element::Vertex(a), 1), None);
+    /// ```
     pub fn symmetric_view(&self) -> Result<Expansion, CageError> {
         self.expansion_of(&|_| true, false)
     }
@@ -277,7 +372,9 @@ impl Cage {
                 .face_ids()
                 .iter()
                 .copied()
-                .filter(|&face| topology.component_of(topology.face_index(face).expect("a face of the index")) == component)
+                .filter(|&face| {
+                    topology.component_of(topology.face_index(face).expect("a face of the index")) == component
+                })
                 .collect();
             if images {
                 expand_component(self, &mut builder, &mut expansion, k, &group, &faces)?;
@@ -290,7 +387,11 @@ impl Cage {
         }
         let mut cage = builder.finish().cage;
         // The symmetries that are not expanded stay; the others are gone.
-        cage.symmetries = expansion.unexpanded.iter().map(|&k| self.symmetries[k].clone()).collect();
+        cage.symmetries = expansion
+            .unexpanded
+            .iter()
+            .map(|&k| self.symmetries[k].clone())
+            .collect();
         if let Err(violation) = cage.check() {
             let failure = violation.into_failure();
             let element = match failure {
@@ -359,7 +460,7 @@ fn expand_component(
     }
 
     // The partners of a radial symmetry: the vertices on the second half-plane and their turned partners.
-    let (partner_of_second, second_of_first) = pair_halves(cage, group, &vertices, &sites, true)?;
+    let (partner_of_second, second_of_first) = pair_halves(cage, group, &vertices, &sites, Pairing::Check)?;
 
     // The tags of a pair are shared: the expanded vertex is a corner or frozen if either is.
     let flags = |vertex: CageVertexId| {
@@ -380,7 +481,7 @@ fn expand_component(
     // The images of the vertices: first those that are not on the second half-plane, then those that are.
     let mut table: BTreeMap<CageVertexId, Vec<CageVertexId>> = BTreeMap::new();
     for &vertex in &vertices {
-        if sites[&vertex] == Site::Second {
+        if partner_of_second.contains_key(&vertex) {
             continue;
         }
         let position = cage.vertex(vertex).position();
@@ -412,9 +513,7 @@ fn expand_component(
         let (corner, frozen) = flags(second);
         builder.set_corner(second, corner);
         builder.set_frozen(second, frozen);
-        let images: Vec<CageVertexId> = (0..size)
-            .map(|k| table[&first][((k + 1) % size) as usize])
-            .collect();
+        let images: Vec<CageVertexId> = (0..size).map(|k| table[&first][((k + 1) % size) as usize]).collect();
         table.insert(second, images);
     }
 
@@ -494,22 +593,43 @@ fn expand_component(
     Ok(())
 }
 
+/// A map from vertex to vertex, and its inverse: the pairs of a radial symmetry as (second → first, first → second).
+pub(crate) type Pairs = (
+    BTreeMap<CageVertexId, CageVertexId>,
+    BTreeMap<CageVertexId, CageVertexId>,
+);
+
+/// How strictly the vertices on the two half-planes of a radial symmetry must be paired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pairing {
+    /// Every vertex on a half-plane has its partner on the other, and the partners are exact turns of each other: what
+    /// the tool Radial Symmetry establishes.
+    Establish,
+    /// A vertex without a partner is an ordinary vertex of the seam (the faces beside the other half-plane were
+    /// deleted); partners are placed exactly by the fold afterwards.
+    Fold,
+    /// As `Fold`, and the partners must be exact turns of each other: the invariant of a cage with the symmetry.
+    Check,
+}
+
 /// The vertices of a radial symmetry on the second half-plane paired with their partners on the first.
+///
+/// The partner of a vertex on the second half-plane is the vertex on the first that lies nearest to its turn back, within
+/// the linear resolution; a vertex is the partner of one vertex at most.
 ///
 /// # Returns
 /// The partner on the first half-plane of every vertex on the second, and the inverse map. Empty for a mirror symmetry.
 ///
 /// # Errors
-/// [`CageError::SymmetryBroken`] for a vertex on one half-plane that has no partner on the other within the linear
-/// resolution, or whose partner has another partner; with `exact`, also for a vertex on the second half-plane that is
-/// not exactly the turn of its partner.
+/// [`CageError::SymmetryBroken`], for [`Pairing::Establish`], for a vertex on one half-plane that has no partner on the
+/// other or shares its partner; for [`Pairing::Check`] for a pair that is not an exact turn.
 pub(crate) fn pair_halves(
     cage: &Cage,
     group: &Group,
     vertices: &[CageVertexId],
     sites: &BTreeMap<CageVertexId, Site>,
-    exact: bool,
-) -> Result<(BTreeMap<CageVertexId, CageVertexId>, BTreeMap<CageVertexId, CageVertexId>), CageError> {
+    pairing: Pairing,
+) -> Result<Pairs, CageError> {
     let mut by_second = BTreeMap::new();
     let mut by_first = BTreeMap::new();
     if !matches!(group.kind(), SymmetryKind::Radial { .. }) {
@@ -519,10 +639,7 @@ pub(crate) fn pair_halves(
     let firsts: Vec<CageVertexId> = vertices.iter().copied().filter(|v| sites[v] == Site::First).collect();
     let seconds: Vec<CageVertexId> = vertices.iter().copied().filter(|v| sites[v] == Site::Second).collect();
     // The first vertices ordered along x, to find those near a point without looking at all of them.
-    let mut ordered: Vec<(i64, CageVertexId)> = firsts
-        .iter()
-        .map(|&v| (total_order_key(position(v).x), v))
-        .collect();
+    let mut ordered: Vec<(i64, CageVertexId)> = firsts.iter().map(|&v| (total_order_key(position(v).x), v)).collect();
     ordered.sort();
     let turn_back = group.transform(group.inverse(1));
     let turn = group.transform(1);
@@ -540,23 +657,30 @@ pub(crate) fn pair_halves(
             }
             let distance = position(first).dist(target);
             // The nearest wins; vertices equally near within the resolution keep the one met first (smaller x, then id).
-            let nearer = best.is_none_or(|(held, _)| compare_with_tolerance(distance, held, LINEAR_RESOLUTION) == Comparison::Less);
+            let nearer = best
+                .is_none_or(|(held, _)| compare_with_tolerance(distance, held, LINEAR_RESOLUTION) == Comparison::Less);
             if nearer {
                 best = Some((distance, first));
             }
         }
-        let Some((_, first)) = best else {
-            return Err(CageError::SymmetryBroken(second));
+        let partner = best
+            .map(|(_, first)| first)
+            .filter(|first| !by_first.contains_key(first));
+        let Some(first) = partner else {
+            if pairing == Pairing::Establish {
+                return Err(CageError::SymmetryBroken(second));
+            }
+            continue;
         };
-        if by_first.insert(first, second).is_some() {
+        if pairing == Pairing::Check && !bitwise_equal(&turn.apply_point(position(first)), &position(second)) {
             return Err(CageError::SymmetryBroken(second));
         }
-        if exact && !bitwise_equal(&turn.apply_point(position(first)), &position(second)) {
-            return Err(CageError::SymmetryBroken(second));
-        }
+        by_first.insert(first, second);
         by_second.insert(second, first);
     }
-    if let Some(&unpaired) = firsts.iter().find(|first| !by_first.contains_key(first)) {
+    if pairing == Pairing::Establish
+        && let Some(&unpaired) = firsts.iter().find(|first| !by_first.contains_key(first))
+    {
         return Err(CageError::SymmetryBroken(unpaired));
     }
     Ok((by_second, by_first))

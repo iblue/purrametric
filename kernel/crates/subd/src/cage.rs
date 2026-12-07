@@ -199,7 +199,8 @@ pub(crate) struct CageNumbers {
 /// [`FACE_SIDES_MAX`](crate::FACE_SIDES_MAX) distinct vertices, every edge two distinct vertices and at most one edge
 /// joins two vertices; every edge has one or two faces and the faces around a vertex form one fan; the two faces of an
 /// edge run through it in opposite directions; every vertex has at most [`VALENCE_MAX`](crate::VALENCE_MAX) edges;
-/// every position is finite and inside the model space. A cage is built by a [`CageBuilder`](crate::CageBuilder),
+/// every position is finite and inside the model space; the symmetry of a component, if any, holds ([`Symmetry`]). A
+/// cage is built by a [`CageBuilder`](crate::CageBuilder),
 /// which keeps the arenas and the numbers consistent, and an operation returns a cage only after [`Cage::check`]; a
 /// cage read from a file is checked when it is read.
 ///

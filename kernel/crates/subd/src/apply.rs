@@ -33,6 +33,7 @@ use crate::ops::unweld::{self, UnweldParameters};
 use crate::ops::weld::{self, WeldByDistanceParameters, WeldParameters};
 // The tools that edit the topology (Face, Extrude, Inset, Insert Loop, Offset Edges, Insert Point, Subdivide, Bevel,
 // Bridge, Fill Hole).
+use crate::obj::{self, ObjMesh};
 use crate::ops::bevel::{self, BevelParameters};
 use crate::ops::bridge::{self, BridgeParameters};
 use crate::ops::extrude::{self, ExtrudeEdgesParameters, ExtrudeFacesParameters};
@@ -42,10 +43,9 @@ use crate::ops::insert_loop::{self, InsertLoopParameters};
 use crate::ops::insert_point::{self, InsertPointParameters};
 use crate::ops::inset::{self, InsetParameters};
 use crate::ops::offset_edges::{self, OffsetEdgesParameters};
-use crate::ops::subdivide::{self, SubdivideParameters};
 use crate::ops::slice::{self, SliceParameters};
+use crate::ops::subdivide::{self, SubdivideParameters};
 use crate::source::GeometrySource;
-use crate::obj::{self, ObjMesh};
 use crate::symmetry::manage;
 use crate::symmetry::{ClearSymmetryParameters, MirrorSymmetryParameters, RadialSymmetryParameters};
 
@@ -158,7 +158,8 @@ impl Cage {
     /// In order: the operation runs on the cage (each tool is a function of its own module that builds the new cage
     /// through a [`CageBuilder`]); a frozen vertex the operation moved gets its old position back, and an operation
     /// that removed one fails; the invariants of the new cage are checked. The symmetry of a component, when the cage
-    /// has one, is expanded before the operation and folded back after it; a cage has none yet.
+    /// has one, is expanded before the operation and folded back after it ([`Cage::apply_images`]); this function names
+    /// the elements of the domain and means their first images.
     ///
     /// # Parameters
     /// - `op`: the tool and its parameters.
@@ -266,7 +267,12 @@ impl Cage {
     /// let (_, mirrored) = expanded.cage().vertices().find(|(_, v)| v.position().x < -0.5 && v.position().z > 1.0).expect("the image");
     /// assert!(mirrored.position().x < 0.0);
     /// ```
-    pub fn apply_images(&self, op: &CageOp, images: &[u32], context: &dyn GeometrySource) -> Result<Applied, CageError> {
+    pub fn apply_images(
+        &self,
+        op: &CageOp,
+        images: &[u32],
+        context: &dyn GeometrySource,
+    ) -> Result<Applied, CageError> {
         if self.symmetries.is_empty() || op.is_symmetry_tool() {
             if let Some((element, _)) = op.elements().into_iter().zip(images).find(|&(_, &image)| image != 0) {
                 return Err(CageError::NoSuchImage(element));
@@ -288,7 +294,13 @@ impl Cage {
     }
 
     /// The cage after the check that an operation left it valid; a violation is a bug of the operation.
-    pub(crate) fn finish(&self, op: &CageOp, cage: Cage, created: Elements, selection: Elements) -> Result<Applied, CageError> {
+    pub(crate) fn finish(
+        &self,
+        op: &CageOp,
+        cage: Cage,
+        created: Elements,
+        selection: Elements,
+    ) -> Result<Applied, CageError> {
         if let Err(violation) = cage.check() {
             Bug::raise(
                 BugKind::Check,

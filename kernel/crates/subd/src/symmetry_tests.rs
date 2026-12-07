@@ -8,21 +8,19 @@ use pm_numerics::Vec3;
 
 use crate::ops_test_support::{apply, counts, fails, snapshot};
 use crate::test_support::box_parameters;
+use crate::{Anchor, Placement};
 use crate::{
-    Cage, CageBuilder, CageEdgeId, CageError, CageFaceId, CageOp, CageVertexId, ClearSymmetryParameters,
-    CreaseParameters, DeleteParameters, Element, Elements, ExtrudeDirection, ExtrudeFacesParameters, Grouping,
-    InsertLoopParameters, LoopSpacing, MirrorSymmetryParameters, Motion, NoGeometry, RadialSymmetryParameters,
-    Sharpness, SymmetryKind, TransformParameters,
+    Cage, CageBuilder, CageError, CageFaceId, CageOp, CageVertexId, ClearSymmetryParameters, Element, Elements,
+    MirrorSymmetryParameters, Motion, NoGeometry, RadialSymmetryParameters, TransformParameters,
 };
-use crate::{Anchor, BoxParameters, Placement};
 
 /// The plane through `origin` with the normal `normal`.
-fn plane(origin: Vec3, normal: Vec3) -> Plane {
+pub(crate) fn plane(origin: Vec3, normal: Vec3) -> Plane {
     crate::ops_test_support::plane_through(origin, normal)
 }
 
 /// A box of the given size, centred on the origin in x and y and standing on z = 0.
-fn centred_box(size: [f64; 3], faces: [u32; 3]) -> Cage {
+pub(crate) fn centred_box(size: [f64; 3], faces: [u32; 3]) -> Cage {
     let mut parameters = box_parameters(size, faces);
     parameters.placement = Placement {
         frame: Frame::WORLD,
@@ -32,12 +30,12 @@ fn centred_box(size: [f64; 3], faces: [u32; 3]) -> Cage {
 }
 
 /// The face of the cage with the smallest number.
-fn first_face(cage: &Cage) -> CageFaceId {
+pub(crate) fn first_face(cage: &Cage) -> CageFaceId {
     cage.faces().map(|(id, _)| id).next().expect("a face")
 }
 
 /// The planes x = 0, y = 0 and z = 1, the normals pointing to the positive side.
-fn planes(count: usize) -> Vec<Plane> {
+pub(crate) fn planes(count: usize) -> Vec<Plane> {
     [
         plane(Vec3::ZERO, Vec3::X),
         plane(Vec3::ZERO, Vec3::Y),
@@ -47,7 +45,7 @@ fn planes(count: usize) -> Vec<Plane> {
 }
 
 /// The cage made symmetric at the first `count` of the planes.
-fn mirrored(cage: &Cage, count: usize) -> Cage {
+pub(crate) fn mirrored(cage: &Cage, count: usize) -> Cage {
     let op = CageOp::MirrorSymmetry(MirrorSymmetryParameters {
         faces: vec![first_face(cage)],
         planes: planes(count),
@@ -57,13 +55,17 @@ fn mirrored(cage: &Cage, count: usize) -> Cage {
 
 /// A tube of `n` vertices around the z axis and `rings` + 1 rings from z = 0 to z = `rings`, radius 2, open at both
 /// ends, faces outward.
-fn tube(n: usize, rings: usize) -> Cage {
+pub(crate) fn tube(n: usize, rings: usize) -> Cage {
     let mut builder = CageBuilder::new(&Cage::new());
     let mut ids = Vec::new();
     for j in 0..=rings {
         for k in 0..n {
             let angle = TAU * k as f64 / n as f64;
-            ids.push(builder.add_vertex(Vec3::new(2.0 * angle.cos(), 2.0 * angle.sin(), j as f64)));
+            ids.push(builder.add_vertex(Vec3::new(
+                2.0 * pm_numerics::cos(angle),
+                2.0 * pm_numerics::sin(angle),
+                j as f64,
+            )));
         }
     }
     for j in 0..rings {
@@ -78,7 +80,7 @@ fn tube(n: usize, rings: usize) -> Cage {
 }
 
 /// The tube made symmetric about the z axis with `count` sectors.
-fn turned(cage: &Cage, count: u32) -> Cage {
+pub(crate) fn turned(cage: &Cage, count: u32) -> Cage {
     let op = CageOp::RadialSymmetry(RadialSymmetryParameters {
         faces: vec![first_face(cage)],
         axis: Frame::WORLD,
@@ -88,7 +90,7 @@ fn turned(cage: &Cage, count: u32) -> Cage {
 }
 
 /// The counts and the sorted positions (to a nanometre) of a cage: what two cages that are the same shape share.
-fn signature(cage: &Cage) -> ((usize, usize, usize), Vec<[i64; 3]>) {
+pub(crate) fn signature(cage: &Cage) -> ((usize, usize, usize), Vec<[i64; 3]>) {
     let round = |x: f64| (x * 1e9).round() as i64;
     let mut positions: Vec<[i64; 3]> = cage
         .vertices()
@@ -99,11 +101,11 @@ fn signature(cage: &Cage) -> ((usize, usize, usize), Vec<[i64; 3]>) {
 }
 
 /// The cage with the symmetries expanded.
-fn expanded(cage: &Cage) -> Cage {
+pub(crate) fn expanded(cage: &Cage) -> Cage {
     cage.expansion().expect("the cage is expandable").into_cage()
 }
 
-fn transform_of(cage: &Cage, vertices: &[CageVertexId], motion: Motion) -> CageOp {
+pub(crate) fn transform_of(cage: &Cage, vertices: &[CageVertexId], motion: Motion) -> CageOp {
     let _ = cage;
     CageOp::Transform(TransformParameters {
         elements: Elements {
@@ -116,7 +118,7 @@ fn transform_of(cage: &Cage, vertices: &[CageVertexId], motion: Motion) -> CageO
 }
 
 /// A vertex of the domain strictly inside it with the given coordinate ranges: the first in the order of the vertices.
-fn vertex_where(cage: &Cage, test: impl Fn(Vec3) -> bool) -> CageVertexId {
+pub(crate) fn vertex_where(cage: &Cage, test: impl Fn(Vec3) -> bool) -> CageVertexId {
     cage.vertices()
         .find(|(_, v)| test(v.position()))
         .map(|(id, _)| id)
@@ -143,7 +145,14 @@ fn a_face_that_straddles_the_plane_is_cut_when_the_symmetry_is_established() {
     let again = expanded(&half);
     // Eight edges along x cross the plane in the middle column (the rim of the section) and eight faces are cut: each
     // crossing edge becomes two, and each cut adds an edge.
-    assert_eq!(counts(&again), (whole.vertex_count() + 8, whole.edge_count() + 8 + 8, whole.face_count() + 8));
+    assert_eq!(
+        counts(&again),
+        (
+            whole.vertex_count() + 8,
+            whole.edge_count() + 8 + 8,
+            whole.face_count() + 8
+        )
+    );
     assert!(half.vertices().all(|(_, v)| v.position().x >= 0.0));
 }
 
@@ -204,12 +213,23 @@ fn fold_after_expand_is_the_identity() {
     use crate::symmetry::fold::fold;
     let whole = centred_box([4.0, 4.0, 2.0], [4, 4, 2]);
     let tubes = tube(12, 2);
-    for domain in [mirrored(&whole, 1), mirrored(&whole, 3), turned(&tubes, 3), turned(&tubes, 6)] {
+    for domain in [
+        mirrored(&whole, 1),
+        mirrored(&whole, 3),
+        turned(&tubes, 3),
+        turned(&tubes, 6),
+    ] {
         let expansion = domain.expansion().expect("expandable");
         let mut x = expansion.cage().clone();
         x.symmetries = Vec::new();
-        let folded = fold(x, expansion.face_labels(), domain.symmetries(), &domain.numbers.counters)
-            .expect("the fold of an expansion");
+        let folded = fold(
+            x,
+            expansion.face_labels(),
+            domain.symmetries(),
+            &domain.numbers.counters,
+            crate::symmetry::expand::Pairing::Fold,
+        )
+        .expect("the fold of an expansion");
         assert_eq!(snapshot(&folded), snapshot(&domain));
         assert_eq!(folded.symmetries(), domain.symmetries());
     }
@@ -235,7 +255,10 @@ fn clear_symmetry_turns_the_images_into_cage_of_their_own() {
     // A component without symmetry has nothing to clear.
     let face = first_face(&whole);
     assert_eq!(
-        fails(&whole, CageOp::ClearSymmetry(ClearSymmetryParameters { faces: vec![face] })),
+        fails(
+            &whole,
+            CageOp::ClearSymmetry(ClearSymmetryParameters { faces: vec![face] })
+        ),
         CageError::NoSymmetry(face)
     );
 }
@@ -245,7 +268,9 @@ fn a_vertex_moved_in_the_domain_moves_its_images_exactly_mirrored() {
     let whole = centred_box([4.0, 4.0, 2.0], [4, 4, 2]);
     for planes in 1..=3 {
         let domain = mirrored(&whole, planes);
-        let vertex = vertex_where(&domain, |p| p.x > 0.5 && p.y > 0.5 && p.z > 1.0 || (planes < 3 && p.x > 0.5 && p.y > 0.5));
+        let vertex = vertex_where(&domain, |p| {
+            p.x > 0.5 && p.y > 0.5 && p.z > 1.0 || (planes < 3 && p.x > 0.5 && p.y > 0.5)
+        });
         let before = domain.vertex(vertex).position();
         let motion = Motion::Translation {
             offset: Vec3::new(0.25, 0.125, 0.0625),
@@ -314,7 +339,9 @@ fn an_operation_given_on_an_image_equals_the_mirrored_operation_on_the_source() 
 fn a_vertex_dragged_across_the_plane_cuts_the_faces_it_drags_across() {
     let whole = centred_box([4.0, 4.0, 2.0], [4, 4, 2]);
     let domain = mirrored(&whole, 1);
-    let vertex = vertex_where(&domain, |p| p.x > 0.9 && p.x < 1.1 && p.y > 0.9 && p.y < 1.1 && p.z > 1.9);
+    let vertex = vertex_where(&domain, |p| {
+        p.x > 0.9 && p.x < 1.1 && p.y > 0.9 && p.y < 1.1 && p.z > 1.9
+    });
     let moved = apply(
         &domain,
         transform_of(

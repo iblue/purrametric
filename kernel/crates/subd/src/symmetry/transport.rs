@@ -26,6 +26,7 @@ use pm_numerics::{Mat3, Transform, Vec3, equal_exact};
 
 use crate::apply::CageOp;
 use crate::cage::Element;
+use crate::cage::Elements;
 use crate::error::{CageError, Parameter};
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId};
 use crate::ops::bevel::BevelParameters;
@@ -65,7 +66,6 @@ use crate::ops::unweld::UnweldParameters;
 use crate::ops::weld::{WeldByDistanceParameters, WeldParameters};
 use crate::symmetry::Expansion;
 use crate::symmetry::manage::{ClearSymmetryParameters, MirrorSymmetryParameters, RadialSymmetryParameters};
-use crate::cage::Elements;
 
 /// What a traversal of an operation does with the elements and the geometry it meets.
 enum Mode<'a> {
@@ -403,17 +403,19 @@ impl<'a> Transport<'a> {
             let components = [image.x, image.y, image.z];
             // The column of a map of axes onto axes has one entry of ±1 and two zeros, bit for bit for the maps of the
             // groups of the symmetries about axes of the world.
-            let target = components
-                .iter()
-                .position(|&c| equal_exact(&c.abs(), &1.0, "the carry of an axis onto an axis has the entry 1 exactly"));
+            let target = components.iter().position(|&c| {
+                equal_exact(
+                    &c.abs(),
+                    &1.0,
+                    "the carry of an axis onto an axis has the entry 1 exactly",
+                )
+            });
             let Some(target) = target else {
                 return Err(CageError::NotMappable(Parameter::Coordinate));
             };
-            if components
-                .iter()
-                .enumerate()
-                .any(|(k, &c)| k != target && !equal_exact(&c, &0.0, "the other entries of a column onto an axis are 0"))
-            {
+            if components.iter().enumerate().any(|(k, &c)| {
+                k != target && !equal_exact(&c, &0.0, "the other entries of a column onto an axis are 0")
+            }) {
                 return Err(CageError::NotMappable(Parameter::Coordinate));
             }
             let sign = components[target];
@@ -524,14 +526,14 @@ impl CageOp {
                     frame: t.frame(&p.placement.frame),
                     ..p.placement
                 },
-                ..p.clone()
+                ..*p
             }),
             CageOp::Plane(p) => CageOp::Plane(PlaneParameters {
                 placement: crate::Placement {
                     frame: t.frame(&p.placement.frame),
                     ..p.placement
                 },
-                ..p.clone()
+                ..*p
             }),
             CageOp::Weld(p) => CageOp::Weld(WeldParameters {
                 vertices: t.vertex_list(&p.vertices)?,

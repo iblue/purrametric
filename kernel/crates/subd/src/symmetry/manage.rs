@@ -11,6 +11,7 @@ use crate::ids::CageFaceId;
 use crate::ops::Outcome;
 use crate::ops::support::{checked, require_faces};
 use crate::source::GeometrySource;
+use crate::symmetry::expand::Pairing;
 use crate::symmetry::fold::fold;
 use crate::symmetry::{Symmetry, SymmetryKind};
 
@@ -177,6 +178,7 @@ fn establish(cage: &Cage, faces: &[CageFaceId], kind: SymmetryKind) -> Result<Ou
         &labels,
         &[Symmetry::new(0, kind)],
         &cage.numbers.counters,
+        Pairing::Establish,
     )?;
     let fresh: Vec<u32> = folded
         .symmetries
@@ -203,9 +205,21 @@ impl Cage {
             base.peek(ElementKind::Face.token()),
         );
         Elements {
-            vertices: self.vertices().filter(|(_, x)| x.number() >= v).map(|(id, _)| id).collect(),
-            edges: self.edges().filter(|(_, x)| x.number() >= e).map(|(id, _)| id).collect(),
-            faces: self.faces().filter(|(_, x)| x.number() >= f).map(|(id, _)| id).collect(),
+            vertices: self
+                .vertices()
+                .filter(|(_, x)| x.number() >= v)
+                .map(|(id, _)| id)
+                .collect(),
+            edges: self
+                .edges()
+                .filter(|(_, x)| x.number() >= e)
+                .map(|(id, _)| id)
+                .collect(),
+            faces: self
+                .faces()
+                .filter(|(_, x)| x.number() >= f)
+                .map(|(id, _)| id)
+                .collect(),
         }
     }
 

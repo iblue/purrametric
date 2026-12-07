@@ -25,7 +25,7 @@
 //! [`CageOp::elements`](crate::CageOp::elements) which image of each it means ([`Cage::apply_images`]). The first image
 //! of every element is 0, the source itself; a cage without symmetry has no other.
 
-mod expand;
+pub(crate) mod expand;
 pub(crate) mod fold;
 mod group;
 pub(crate) mod manage;
@@ -33,8 +33,8 @@ mod run;
 mod transport;
 
 pub use expand::Expansion;
-pub use group::{Group, PLANE_ROUNDING_UNITS, Site, SymmetryKind};
 pub(crate) use group::signed_distance;
+pub use group::{Group, PLANE_ROUNDING_UNITS, Site, SymmetryKind};
 pub use manage::{ClearSymmetryParameters, MirrorSymmetryParameters, RadialSymmetryParameters};
 
 use crate::cage::Cage;

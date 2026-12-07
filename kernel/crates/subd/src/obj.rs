@@ -9,9 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use pm_numerics::{
-    Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, compare_with_tolerance, total_order_key,
-};
+use pm_numerics::{Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, compare_with_tolerance, total_order_key};
 
 use crate::builder::{Built, CageBuilder};
 use crate::cage::{Cage, Elements};
@@ -201,10 +199,7 @@ impl ObjMesh {
                 .iter()
                 .map(|face| face.corners.iter().map(|&c| renumber(c)).collect())
                 .collect(),
-            creases: creases
-                .into_iter()
-                .map(|[a, b]| [renumber(a), renumber(b)])
-                .collect(),
+            creases: creases.into_iter().map(|[a, b]| [renumber(a), renumber(b)]).collect(),
         };
         mesh.validate()?;
         Ok(mesh)

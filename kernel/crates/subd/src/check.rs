@@ -8,7 +8,7 @@ use crate::error::CageError;
 impl Cage {
     /// Checks every invariant of the cage and names the first violation: the shape of faces and edges, manifoldness,
     /// orientation and valence (all established by building the dense index, which refuses a cage that violates one),
-    /// then the positions and then the semi-sharp tags.
+    /// then the positions, then the semi-sharp tags and last the symmetries (which build and check the expanded cage).
     ///
     /// The cage a [`CageBuilder`](crate::CageBuilder) returns may violate them; [`Cage::apply`] checks every cage an
     /// operation returns, and a cage read from a file is checked when it is read.
