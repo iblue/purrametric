@@ -152,6 +152,25 @@ impl Layout {
     ///
     /// # Preconditions
     /// The face has four corners.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, FaceIndex, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// // The middle of a face of the cube is the face point at which its four cells meet.
+    /// let middle = layout.locate_in_face(FaceIndex::from_at(0), 0.5, 0.5);
+    /// assert!(middle.face < layout.face_count());
+    /// ```
     pub fn locate_in_face(&self, face: FaceIndex, s: f64, t: f64) -> Location {
         assert_eq!(self.cage.face_corners(face.at()).len(), 4, "a face with four sides");
         // The quarter at the corner k has the sides to the corners k + 1 and k − 1 as its axes.
@@ -222,6 +241,27 @@ impl Layout {
     ///
     /// # Cost
     /// One evaluation of a surface.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces, VertexIndex};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// let complex = layout.surface(&cage.positions()).expect("a box has a surface");
+    /// // The surface rounds the corner of the cage: its point lies inside the box, near the corner.
+    /// let corner = cage.positions()[0];
+    /// let limit = layout.limit_point(&complex, VertexIndex::from_at(0));
+    /// assert!(limit.dist(corner) > 0.0 && limit.dist(corner) < 0.5);
+    /// ```
     pub fn limit_point(&self, complex: &Complex, vertex: VertexIndex) -> Vec3 {
         let cell = self.cage.vertex_cell[vertex.at()] as usize;
         let (face, corner) = self.cell_place(cell);
@@ -238,6 +278,26 @@ impl Layout {
     ///
     /// # Cost
     /// One evaluation of a surface.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces, VertexIndex};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// let complex = layout.surface(&cage.positions()).expect("a box has a surface");
+    /// // The corner of the box at the origin points away from the box: along (−1, −1, −1).
+    /// let normal = layout.limit_normal(&complex, VertexIndex::from_at(0)).expect("a cube corner has a normal");
+    /// assert!(normal.x < 0.0 && normal.y < 0.0 && normal.z < 0.0);
+    /// ```
     pub fn limit_normal(&self, complex: &Complex, vertex: VertexIndex) -> Option<Vec3> {
         if !self.cage.normal_defined[vertex.at()] {
             return None;

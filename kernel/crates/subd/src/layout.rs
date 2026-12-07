@@ -345,35 +345,142 @@ impl Layout {
     }
 
     /// The number of faces the surface has.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// // The 24 cells of the six faces of a cube are the faces of the surface: caps around its eight vertices.
+    /// assert_eq!(layout.face_count(), 24);
+    /// ```
     pub fn face_count(&self) -> usize {
         self.patches.len()
     }
 
     /// The number of control points of all faces together, counting shared points once: the points the layout stores.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// assert!(layout.point_count() > 0 && layout.term_count() >= layout.point_count());
+    /// ```
     pub fn point_count(&self) -> usize {
         self.store.len()
     }
 
     /// The number of terms of all stencils: what applying the layout to positions costs.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// // Every point of the surface is a weighted sum of vertices of the cage: at least one term each.
+    /// assert!(layout.term_count() >= layout.point_count());
+    /// ```
     pub fn term_count(&self) -> usize {
         self.store.term_count()
     }
 
     /// The option the layout was built with.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// assert_eq!(layout.faces_option(), SubdFaces::Merged);
+    /// ```
     pub fn faces_option(&self) -> SubdFaces {
         self.option
     }
 
-    /// The level of the cell of level 1 that is the quarter of the face with dense index `face` at its corner `corner`:
-    /// the level its faces are cut to. Cells of level 1 are indexed by the half-edges of the cage.
+    /// The level the cell of level 1 with the index `cell` is refined to: the quarter of a face of the cage at one of its
+    /// corners. Cells are indexed by the half-edges of the cage: the half-edge that leaves the corner in the face.
     ///
     /// # Preconditions
     /// `cell` is the index of a half-edge of the cage.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// // The quarters of the faces of a cube are cap cells of level 1.
+    /// assert_eq!(layout.cell_level(0), 1);
+    /// ```
     pub fn cell_level(&self, cell: usize) -> usize {
         self.levels[cell] as usize
     }
 
-    /// The number of faces of the cage that are not quads and the number of irregular fans: the cells of caps.
+    /// The number of fans: the irregular sectors of the vertices of the cage and the face points of its faces that are not
+    /// quads, each covered by a cap.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// // One at each of the eight vertices of a cube.
+    /// assert_eq!(layout.fan_count(), 8);
+    /// ```
     pub fn fan_count(&self) -> usize {
         self.fans.len()
     }
@@ -849,6 +956,22 @@ impl Cage {
     ///
     /// # Cost
     /// O(vertices), one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// assert_eq!(cage.positions().len(), cage.vertex_count());
+    /// ```
     pub fn positions(&self) -> Vec<Vec3> {
         self.vertices().map(|(_, vertex)| vertex.position()).collect()
     }

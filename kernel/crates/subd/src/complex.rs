@@ -162,21 +162,96 @@ pub struct Complex {
 
 impl Complex {
     /// The components of the cage, in the order of their first face.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// let complex = layout.surface(&cage.positions()).expect("a box has a surface");
+    /// assert_eq!(complex.components().len(), 1);
+    /// assert_eq!(complex.components()[0].faces, 0..24);
+    /// ```
     pub fn components(&self) -> &[Component] {
         &self.components
     }
 
     /// The faces of the complex, component by component.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// let complex = layout.surface(&cage.positions()).expect("a box has a surface");
+    /// assert_eq!(complex.faces().len(), 24);
+    /// ```
     pub fn faces(&self) -> &[Arc<ComplexFace>] {
         &self.faces
     }
 
     /// The edges of the complex.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// let complex = layout.surface(&cage.positions()).expect("a box has a surface");
+    /// // The spokes of the eight caps and the edges between their cells.
+    /// assert_eq!(complex.edges().len(), 48);
+    /// ```
     pub fn edges(&self) -> &[Arc<ComplexEdge>] {
         &self.edges
     }
 
     /// The vertices of the complex: the points where faces have a corner.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_subd::{Anchor, BoxParameters, Cage, CageOp, NoGeometry, Placement, SubdFaces};
+    ///
+    /// let op = CageOp::Box(BoxParameters {
+    ///     placement: Placement { frame: Frame::WORLD, anchor: Anchor::Corner },
+    ///     length: 1.0,
+    ///     width: 1.0,
+    ///     height: 1.0,
+    ///     faces: [1, 1, 1],
+    /// });
+    /// let cage = Cage::new().apply(&op, &NoGeometry).expect("a box").cage;
+    /// let layout = cage.layout(SubdFaces::Merged).expect("a box has a layout");
+    /// let complex = layout.surface(&cage.positions()).expect("a box has a surface");
+    /// // The eight vertices of the cube, the twelve middles of its edges and the six middles of its faces.
+    /// assert_eq!(complex.vertices().len(), 26);
+    /// ```
     pub fn vertices(&self) -> &[Vec3] {
         &self.vertices
     }

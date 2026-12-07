@@ -124,21 +124,58 @@ impl LimitWeights {
     }
 
     /// The fan the weights belong to.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::{FanShape, LimitWeights, VertexKind};
+    ///
+    /// let fan = FanShape::new(VertexKind::Smooth, 5);
+    /// assert_eq!(LimitWeights::of(fan).fan(), fan);
+    /// ```
     pub fn fan(&self) -> FanShape {
         self.fan
     }
 
     /// The weight of V.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::{FanShape, LimitWeights, VertexKind};
+    ///
+    /// // n² / (n (n + 5)) for a smooth vertex of valence n = 3.
+    /// let weights = LimitWeights::of(FanShape::new(VertexKind::Smooth, 3));
+    /// assert!((weights.vertex() - 9.0 / 24.0).abs() < 1e-12);
+    /// ```
     pub fn vertex(&self) -> f64 {
         self.vertex
     }
 
     /// The weight of the end aᵢ of every spoke, spoke 0 first.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::{FanShape, LimitWeights, VertexKind};
+    ///
+    /// // 4 / (n (n + 5)) for each of the n = 3 spokes of a smooth vertex.
+    /// let weights = LimitWeights::of(FanShape::new(VertexKind::Smooth, 3));
+    /// assert_eq!(weights.spokes().len(), 3);
+    /// assert!(weights.spokes().iter().all(|w| (w - 4.0 / 24.0).abs() < 1e-12));
+    /// ```
     pub fn spokes(&self) -> &[f64] {
         &self.spokes
     }
 
     /// The weight of the point dᵢ of every cell, cell 0 first.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_subd::{FanShape, LimitWeights, VertexKind};
+    ///
+    /// // 1 / (n (n + 5)) for each of the n = 3 cells of a smooth vertex.
+    /// let weights = LimitWeights::of(FanShape::new(VertexKind::Smooth, 3));
+    /// assert_eq!(weights.cells().len(), 3);
+    /// assert!(weights.cells().iter().all(|w| (w - 1.0 / 24.0).abs() < 1e-12));
+    /// ```
     pub fn cells(&self) -> &[f64] {
         &self.cells
     }

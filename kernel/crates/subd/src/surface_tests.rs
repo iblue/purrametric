@@ -1,12 +1,8 @@
 //! The surface of a cage: the cases of the table, and the checks every complex must pass.
 
-use pm_geometry::Frame;
-use pm_numerics::Vec3;
-
 use crate::apply::CageOp;
 use crate::cage::Cage;
 use crate::complex::{Complex, SubdFaces};
-use crate::ops::{Anchor, Placement};
 use crate::sharpness::Sharpness;
 use crate::source::NoGeometry;
 use crate::surface_support::{
@@ -114,9 +110,12 @@ fn a_sphere_with_poles_has_caps_of_the_pole_and_of_the_triangles() {
 }
 
 #[test]
-fn a_prism_has_caps_at_the_face_points_of_its_ends() {
+fn a_prism_has_caps_at_its_corners_and_at_the_face_points_of_its_ends() {
     let cage = prism(5, 1.0, 1.0);
-    checked("prism 5", &cage, SubdFaces::Merged);
+    let complex = checked("prism 5", &cage, SubdFaces::Merged);
+    let (_, caps, _) = kinds(&complex);
+    // The ten corners of valence 3 have a cap of 3 cells each, the face points of the two pentagons one of 5 cells each.
+    assert_eq!(caps, 10 * 3 + 2 * 5);
 }
 
 #[test]
@@ -151,24 +150,34 @@ fn a_semi_sharp_loop_is_smooth_after_its_steps() {
     let cage = grid(6, 6, |i, j| 0.1 * ((i + 2 * j) % 3) as f64);
     let loop_edges: Vec<((usize, usize), (usize, usize))> = (0..6).map(|i| ((i, 3), (i + 1, 3))).collect();
     let cage = tagged(&cage, 6, &loop_edges, Sharpness::Semi(2.0));
+    let layout = cage.layout(SubdFaces::Merged).expect("a grid has a layout");
+    assert_eq!(
+        layout.levels.iter().copied().max(),
+        Some(2),
+        "the sharpness 2 is gone after two steps"
+    );
     let complex = checked("semi-sharp loop", &cage, SubdFaces::Merged);
-    assert!(complex.edges().iter().all(|edge| !edge.sharp || true));
+    // The surface has no cap and, beside the boundary of the grid, no sharp edge: the loop is smooth.
+    assert_eq!(kinds(&complex).1, 0);
+    assert!(complex.edges().iter().any(|edge| !edge.sharp));
+    for edge in complex.edges().iter().filter(|edge| edge.sharp) {
+        for k in 0..=8 {
+            let t = edge.range.lo() + (edge.range.hi() - edge.range.lo()) * (k as f64 / 8.0);
+            let p = edge.curve.eval(t);
+            let on_boundary = [p.x, p.y]
+                .iter()
+                .any(|&c| c.abs() < EDGE_TOLERANCE || (c - 6.0).abs() < EDGE_TOLERANCE);
+            assert!(on_boundary, "a sharp edge leaves the boundary of the grid at {p:?}");
+        }
+    }
 }
 
 #[test]
-fn per_cage_face_never_crosses_a_cage_edge() {
+fn per_cage_face_gives_every_face_of_the_cage_a_face_of_the_surface() {
     let cage = grid(3, 3, |i, j| 0.1 * ((i * j) % 2) as f64);
-    let layout = cage.layout(SubdFaces::PerCageFace).expect("a grid has a layout");
-    let complex = layout.surface(&cage.positions()).expect("a grid has a surface");
-    assert_eq!(complex.faces().len(), 9, "one face per face of the cage");
-    let merged = checked("grid per cage face", &cage, SubdFaces::PerCageFace);
-    assert_eq!(merged.faces().len(), 9);
-    let _ = Vec3::ZERO;
-    let _ = Frame::WORLD;
-    let _ = Placement {
-        frame: Frame::WORLD,
-        anchor: Anchor::Corner,
-    };
+    let complex = checked("grid per cage face", &cage, SubdFaces::PerCageFace);
+    assert_eq!(complex.faces().len(), cage.face_count());
+    assert_eq!(kinds(&complex), (9, 0, 0));
 }
 
 #[test]

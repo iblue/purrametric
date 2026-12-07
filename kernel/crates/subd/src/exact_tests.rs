@@ -199,7 +199,7 @@ fn the_cells_of_a_tube_and_of_a_torus_are_exact_pieces_of_the_limit_surface() {
 }
 
 #[test]
-fn a_semi_sharp_loop_beside_a_dart_and_an_irregular_vertex_is_exact() {
+fn the_regular_cells_beside_a_dart_and_the_end_of_a_semi_sharp_line_are_exact_pieces_of_the_limit_surface() {
     let flat = jittered(&grid(6, 6, |i, j| 0.2 * ((i + 2 * j) % 3) as f64), 0.1, 14);
     let dart = tagged(
         &flat,
