@@ -169,6 +169,17 @@ fn parameter(parameter: Parameter) -> &'static str {
         Parameter::FacesAlong => "FacesAlong",
         Parameter::Rings => "Rings",
         Parameter::Offset => "Offset",
+        Parameter::Profiles => "Profiles",
+        Parameter::Path => "Path",
+        Parameter::Rail => "Rail",
+        Parameter::Sections => "Sections",
+        Parameter::Target => "Target",
+        Parameter::Chain => "Chain",
+        Parameter::Sides => "Sides",
+        Parameter::Angle => "Angle",
+        Parameter::Mark => "Mark",
+        Parameter::Extent => "Extent",
+        Parameter::FacesBetween => "FacesBetween",
     }
 }
 
@@ -260,6 +271,20 @@ pub fn cage_error_view(error: &CageError, numbering: Numbering<'_>) -> SubdError
         CageError::NoSuchImage(element) => new("NoSuchImage").element(element),
         CageError::NotMappable(which) => parametric("NotMappable", which),
         CageError::SymmetricComponent(face) => new("SymmetricComponent").face(face),
+        CageError::CurveNotMeasurable(which) => parametric("CurveNotMeasurable", which),
+        CageError::CurveTooShort(which) => parametric("CurveTooShort", which),
+        CageError::SectionMismatch(section) => new("SectionMismatch").count(section),
+        CageError::SectionsTouch(section) => new("SectionsTouch").count(section),
+        CageError::CrossesAxis => new("CrossesAxis"),
+        CageError::PathUnsupported(which) => parametric("PathUnsupported", which),
+        CageError::RailDegenerate => new("RailDegenerate"),
+        CageError::ZeroVolume => new("ZeroVolume"),
+        CageError::NotFourSided(face) => new("NotFourSided").count(face),
+        CageError::NotARow(vertex) => new("NotARow").vertex(vertex),
+        CageError::TargetEmpty => new("TargetEmpty"),
+        CageError::NoTangentPlane(vertex) => new("NoTangentPlane").vertex(vertex),
+        CageError::TargetMismatch => new("TargetMismatch"),
+        CageError::ShapeOutsideModel => new("ShapeOutsideModel"),
     }
     .finish()
 }

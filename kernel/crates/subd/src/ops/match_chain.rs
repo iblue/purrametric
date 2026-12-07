@@ -15,9 +15,14 @@ use crate::ids::{CageVertexId, EdgeIndex, VertexIndex};
 use crate::layout::Layout;
 use crate::ops::Outcome;
 use crate::ops::limit::{layout_of, no_surface};
+use crate::ops::round::FACES_AROUND_MIN;
 use crate::ops::support::{distinct, moved, require_vertices};
 use crate::source::GeometrySource;
 use crate::topology::CageTopology;
+use crate::walk::QUAD_SIDES;
+
+/// The fewest vertices of a chain to match: two, one edge between them.
+const CHAIN_VERTICES_MIN: usize = 2;
 
 /// How many points of each half of a cage edge the distance between the boundary curve and the target is measured at,
 /// besides its two ends: the boundary curve of a cage edge is a cubic piece of a spline, whose distance from a smooth
@@ -131,8 +136,10 @@ fn boundary_chain_of(cage: &Cage, chain: &[CageVertexId]) -> Result<BoundaryChai
             .expect("a repeat was counted");
         return Err(CageError::RepeatedVertex(repeated));
     }
-    if chain.len() < 2 {
-        return Err(CageError::TooFewElements { needed: 2 });
+    if chain.len() < CHAIN_VERTICES_MIN {
+        return Err(CageError::TooFewElements {
+            needed: CHAIN_VERTICES_MIN,
+        });
     }
     let topology = cage.topology();
     let vertices: Vec<VertexIndex> = chain
@@ -153,7 +160,7 @@ fn boundary_chain_of(cage: &Cage, chain: &[CageVertexId]) -> Result<BoundaryChai
     let closing = topology
         .edge_joining(first_last[0], first_last[1])
         .filter(|&edge| topology.is_boundary_edge(edge));
-    let closed = vertices.len() >= 3
+    let closed = vertices.len() >= FACES_AROUND_MIN as usize
         && closing.is_some_and(|edge| {
             topology
                 .boundary_chain(edge)
@@ -328,7 +335,7 @@ fn row_inward(topology: &CageTopology, chain: &BoundaryChain) -> Result<Row, Cag
         let (face, _) = topology.edge_faces(edge);
         let corners: Vec<VertexIndex> = topology.face_vertices(face).collect();
         let wanted = [chain.vertices[k], chain.vertices[next], across[k], across[next]];
-        if corners.len() != 4 || !wanted.iter().all(|w| corners.contains(w)) {
+        if corners.len() != QUAD_SIDES || !wanted.iter().all(|w| corners.contains(w)) {
             return Err(not_a_row(chain.vertices[k]));
         }
     }

@@ -34,6 +34,9 @@ use crate::error::{CageError, Parameter};
 use crate::ops::round::FACES_AROUND_MIN;
 use crate::ops::{FACES_PER_DIRECTION_MAX, count};
 
+/// The fewest points of an open strand: its two ends, one face between them.
+const OPEN_POINTS_MIN: usize = 2;
+
 /// The weight of a neighbour in the limit point of a vertex on a crease or boundary: the uniform cubic B-spline has the
 /// weights (1, 4, 1) / 6 at its knots.
 const NEIGHBOUR_WEIGHT: f64 = 1.0;
@@ -87,7 +90,11 @@ impl Strand {
     /// `len` as in the invariant; the kinks below `len`. Repeats and the ends of an open strand are dropped.
     pub fn new(len: usize, closed: bool, mut kinks: Vec<usize>) -> Strand {
         assert!(
-            len >= if closed { FACES_AROUND_MIN as usize } else { 2 },
+            len >= if closed {
+                FACES_AROUND_MIN as usize
+            } else {
+                OPEN_POINTS_MIN
+            },
             "a strand has points enough for its faces, got {len} points, closed: {closed}"
         );
         assert!(

@@ -13,6 +13,12 @@ use crate::ops::round::{Blueprint, FACES_AROUND_MIN};
 use crate::ops::{Outcome, count};
 use crate::source::GeometrySource;
 
+/// The fewest sections of a loft: two, with one face or more between them.
+const SECTIONS_MIN: usize = 2;
+
+/// The fewest sections of a closed loft: the periodic cubic spline through the points of a column needs three nodes.
+const SECTIONS_CLOSED_MIN: usize = 3;
+
 /// The parameters of the tool Loft: sections (chains of curves) fitted with the same division, and rows between them.
 ///
 /// Each section is fitted ([`fit_chain`](crate::fit_chain)) with `faces[0]` faces; the first as given, the others with
@@ -119,7 +125,11 @@ pub(crate) fn run(
     _context: &dyn GeometrySource,
 ) -> Result<Outcome, CageError> {
     let sections = &parameters.sections;
-    let needed = if parameters.closed { 3 } else { 2 };
+    let needed = if parameters.closed {
+        SECTIONS_CLOSED_MIN
+    } else {
+        SECTIONS_MIN
+    };
     if sections.len() < needed {
         return Err(CageError::TooFewElements { needed });
     }

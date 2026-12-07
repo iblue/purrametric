@@ -2157,6 +2157,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.parameter.Planes': 'Anzahl der Ebenen',
   'subd.parameter.Axis': 'Achse',
   'subd.parameter.Count': 'Anzahl',
+  'subd.parameter.Profiles': 'Profilkurven',
+  'subd.parameter.Path': 'Pfad',
+  'subd.parameter.Rail': 'Schiene',
+  'subd.parameter.Sections': 'Schnitte',
+  'subd.parameter.Target': 'Zielkurve',
+  'subd.parameter.Chain': 'Kette von Eckpunkten',
+  'subd.parameter.Sides': 'Seiten der Fläche',
+  'subd.parameter.Angle': 'Winkel',
+  'subd.parameter.Mark': 'markierter Punkt',
+  'subd.parameter.Extent': 'Ausdehnung',
+  'subd.parameter.FacesBetween': 'Anzahl der Flächen zwischen den Schnitten',
   'subd.error.Cage.FaceTooFewCorners': 'Die Fläche {e0} hat weniger als drei Ecken.',
   'subd.error.Cage.FaceTooManyCorners': 'Die Fläche {e0} hat mehr Ecken, als eine Fläche haben darf.',
   'subd.error.Cage.FaceRepeatsVertex': 'Die Fläche {e0} besucht den Eckpunkt {e1} zweimal.',
@@ -2239,6 +2250,26 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Cage.NotMappable':
     '{parameter} lässt sich nicht auf das Bild übertragen, an dem die Operation angegeben ist.',
   'subd.error.Cage.SymmetricComponent': 'Die Komponente der Fläche {e0} hat eine Symmetrie: Sie zuerst aufheben.',
+  'subd.error.Cage.CurveNotMeasurable':
+    'Die Länge von {parameter} ließ sich nicht bestimmen, sie kann nicht in gleiche Teile geteilt werden.',
+  'subd.error.Cage.CurveTooShort': '{parameter} ist für die Anzahl der Flächen zu kurz.',
+  'subd.error.Cage.SectionMismatch':
+    'Der Schnitt {n0} passt nicht zu den anderen: Er ist offen, wo ein anderer geschlossen ist, oder hat eine andere Anzahl von Ecken.',
+  'subd.error.Cage.SectionsTouch':
+    'Der Schnitt {n0} und der nächste gehen durch denselben Punkt, es läuft keine Kurve hindurch.',
+  'subd.error.Cage.CrossesAxis': 'Ein Profil kreuzt die Achse oder berührt sie abseits seiner Enden.',
+  'subd.error.Cage.PathUnsupported': 'Für {parameter} gibt es kein Bezugssystem, das ein Profil entlang führt.',
+  'subd.error.Cage.RailDegenerate':
+    'Der markierte Punkt liegt auf dem Pfad oder die Schiene geht durch den Pfad, das Profil kann der Schiene nicht folgen.',
+  'subd.error.Cage.ZeroVolume': 'Das geschlossene Ergebnis schließt kein Volumen ein.',
+  'subd.error.Cage.NotFourSided': 'Die Fläche {n0} hat keine vier Seiten, die sich schließen.',
+  'subd.error.Cage.NotARow': 'Am Eckpunkt {e0} gibt es keine Reihe von Vierecken neben dem Rand.',
+  'subd.error.Cage.TargetEmpty':
+    'Das Ziel hat zwischen den Punkten, die den beiden Enden der Kette am nächsten liegen, keine Ausdehnung.',
+  'subd.error.Cage.NoTangentPlane': 'Die Fläche neben dem Ziel hat nahe dem Eckpunkt {e0} keine Tangentialebene.',
+  'subd.error.Cage.TargetMismatch':
+    'Das Ziel passt nicht zur Kette: Eine geschlossene Kette braucht ein geschlossenes Ziel ohne Ecken.',
+  'subd.error.Cage.ShapeOutsideModel': 'Die Form passt nicht in den Modellraum.',
   'subd.error.Surface.Fold':
     'Die Fläche faltet sich bei {elements} über sich selbst: Die Eckpunkte dieser Flächen auseinander bewegen oder glätten.',
   'subd.error.Surface.Degenerate': 'Die Eckpunkte von {elements} fallen zusammen, die Fläche hat keine Ausdehnung.',
