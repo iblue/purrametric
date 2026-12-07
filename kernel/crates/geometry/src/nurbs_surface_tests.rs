@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 use std::sync::Arc;
 
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, sin_cos, sqrt};
+use pm_numerics::{ANGULAR_RESOLUTION, Box2, Box3, LINEAR_RESOLUTION, Transform, Vec2, Vec3, sin_cos, sqrt};
 
 use crate::test_support::{
     check_surface_bounds, check_surface_derivative_bounds, check_surface_derivatives, check_surface_transform, motion,
@@ -12,7 +12,7 @@ use crate::test_support::{
 };
 use crate::{
     Curve, CurveEval, DomainLimit, Frame, KnotVector, MAX_DERIVATIVE_ORDER, NurbsError, NurbsSurface, ParameterAxis,
-    Plane, Singularity, SingularityKind, Surface, SurfaceEval, SurfaceSide,
+    Plane, RegularRange, Singularity, SingularityKind, Surface, SurfaceEval, SurfaceSide,
 };
 
 /// A clamped knot vector of `degree` over [0, 1] with the inner knots `inner`.
@@ -786,4 +786,197 @@ fn a_row_of_points_at_the_axis_with_zeros_of_either_sign_is_a_pole() {
         s.poles(),
         vec![Singularity::new(ParameterAxis::V, 0.0, SingularityKind::Pole)]
     );
+}
+
+/// A planar patch whose rays across the side UMax converge: S(u, v) = (u, v · (1 − `a` · u), 0) over [0, 1]², bicubic
+/// with equally spaced control points, so that it is exactly that map. The numerator of its normal is 1 − a · u in
+/// every coefficient, which vanishes at u = 1/a: its extension is regular up to 1/a − 1 beyond the knots.
+fn fan(a: f64) -> NurbsSurface {
+    let mut points = Vec::new();
+    for i in 0..4 {
+        for j in 0..4 {
+            let (x, y) = (i as f64 / 3.0, j as f64 / 3.0);
+            points.push(Vec3::new(x, y * (1.0 - a * x), 0.0));
+        }
+    }
+    NurbsSurface::new(clamped(3, &[]), clamped(3, &[]), points, Vec::new()).expect("a regular fan")
+}
+
+/// A planar patch whose rays run parallel: a bicubic grid of 5 × 4 control points at distances of 0.75 and 0.5.
+fn rectangle() -> NurbsSurface {
+    let points = (0..5)
+        .flat_map(|i| (0..4).map(move |j| Vec3::new(0.75 * i as f64, 0.5 * j as f64, 0.0)))
+        .collect();
+    NurbsSurface::new(clamped(3, &[0.5]), clamped(3, &[]), points, Vec::new()).expect("a regular rectangle")
+}
+
+/// A biquintic patch of 7 × 6 control points on a smooth bump with a tilt, two spans in u.
+fn biquintic() -> NurbsSurface {
+    let points = (0..7)
+        .flat_map(|i| {
+            (0..6).map(move |j| {
+                let (x, y) = (i as f64 / 6.0, j as f64 / 5.0);
+                Vec3::new(
+                    2.0 * x + 0.1 * y,
+                    1.5 * y - 0.1 * x,
+                    0.4 * x * (1.0 - x) + 0.3 * y * y - 0.2 * x * y,
+                )
+            })
+        })
+        .collect();
+    NurbsSurface::new(clamped(5, &[0.5]), clamped(5, &[]), points, Vec::new()).expect("a regular biquintic")
+}
+
+/// A bicubic patch of 4 × 4 control points of a side of a body made from a cage: x and z follow a curve along u and y
+/// shrinks along it, by 2.5 % at the row of the largest y and not at all at y = 0, so that its rays across UMax
+/// converge slowly, with a fold far beyond the patch. The points are as the kernel produced them, with the rounding
+/// of the construction of the cage, which leaves them off a plane and off a cylinder by a part in 10¹⁶.
+fn side_of_a_cage_body() -> NurbsSurface {
+    let points = [
+        (-5.513333333333334, 1.545, -3.1111111111111107),
+        (-5.513333333333334, 1.03, -3.1111111111111107),
+        (-5.513333333333334, 0.515, -3.1111111111111107),
+        (-5.513333333333334, 5.551115123125783e-17, -3.1111111111111107),
+        (-5.09, 1.5225000000000004, -3.3055555555555554),
+        (-5.09, 1.0150000000000003, -3.3055555555555554),
+        (-5.09, 0.5075000000000002, -3.3055555555555554),
+        (-5.09, 5.551115123125783e-17, -3.3055555555555554),
+        (-4.545, 1.51125, -3.4027777777777777),
+        (-4.545, 1.0075, -3.4027777777777777),
+        (-4.545, 0.50375, -3.4027777777777777),
+        (-4.545, 5.551115123125783e-17, -3.4027777777777777),
+        (-3.939166666666667, 1.5056250000000002, -3.4513888888888884),
+        (-3.9391666666666674, 1.0037500000000001, -3.451388888888889),
+        (-3.939166666666667, 0.5018750000000001, -3.451388888888889),
+        (-3.939166666666667, 5.551115123125783e-17, -3.451388888888889),
+    ]
+    .iter()
+    .map(|&(x, y, z)| Vec3::new(x, y, z))
+    .collect();
+    NurbsSurface::new(clamped(3, &[]), clamped(3, &[]), points, Vec::new()).expect("a regular side")
+}
+
+/// The patches whose regular range the rigid motions are checked on: parallel rays, converging rays, bicubic and
+/// biquintic free forms, a rational one.
+fn shapes() -> Vec<(&'static str, NurbsSurface)> {
+    vec![
+        ("a rectangle", rectangle()),
+        ("a side of a body made from a cage", side_of_a_cage_body()),
+        ("a fan", fan(0.25)),
+        ("a fan with a distant apex", fan(1e-3)),
+        ("a bicubic wave", wave()),
+        ("a biquintic", biquintic()),
+        ("a quarter cylinder", quarter_cylinder()),
+    ]
+}
+
+/// The rigid motions the regular range is checked against: translations by some and by a hundred times the size of
+/// the patches, a rotation about an oblique axis alone and with a translation. Their rounding of the control points
+/// (a few parts in 10¹⁴ of the patch) lies far below the angular resolution.
+fn motions() -> Vec<Transform> {
+    vec![
+        Transform::from_translation(Vec3::new(3.0, 2.0, 1.0)),
+        Transform::from_translation(Vec3::new(-150.0, 220.0, 70.0)),
+        Transform::from_rotation(Vec3::new(1.0, -2.0, 0.5), 0.7),
+        motion(),
+    ]
+}
+
+/// A translation by a thousand times the size of the rectangle, by a vector of no round coordinates: each point is
+/// rounded to the spacing of the numbers about 10³, so that the rays of the copy part by that over their distance,
+/// a part in 10¹² below the angular resolution.
+fn far_translation() -> Transform {
+    Transform::from_translation(Vec3::new(-1500.3, 2200.7, 700.1))
+}
+
+/// A copy of `s` moved by `t`, whose regular range is not yet known: it is computed from the moved control points.
+fn moved_copy(s: &NurbsSurface, t: &Transform) -> NurbsSurface {
+    let fresh = NurbsSurface::new(
+        Arc::clone(s.u_knots()),
+        Arc::clone(s.v_knots()),
+        s.points().to_vec(),
+        s.weights().to_vec(),
+    )
+    .expect("the surface is regular");
+    match fresh.similar(t) {
+        Some(Surface::Nurbs(moved)) => (*moved).clone(),
+        other => panic!("a NURBS surface is moved to a NURBS surface, got {other:?}"),
+    }
+}
+
+/// Asserts that two regular ranges are one: each side infinite in both, or the same within a part in a million.
+fn assert_same_range(what: &str, a: RegularRange, b: RegularRange) {
+    for (side, (x, y)) in a.length.iter().zip(&b.length).enumerate() {
+        let same = (x.is_infinite() && y.is_infinite()) || (x - y).abs() <= 1e-6 * (1.0 + x.abs());
+        assert!(same, "{what}, side {side}: {:?} against {:?}", a.length, b.length);
+    }
+}
+
+#[test]
+fn the_regular_range_of_a_surface_is_that_of_its_moved_copies() {
+    for (what, s) in shapes() {
+        let range = moved_copy(&s, &Transform::from_translation(Vec3::ZERO)).regular_range();
+        for t in motions() {
+            assert_same_range(what, range, moved_copy(&s, &t).regular_range());
+        }
+    }
+}
+
+#[test]
+fn rays_that_run_parallel_never_fold_however_the_rounding_of_the_points_leans() {
+    // The rays of the rectangle run parallel in both directions, in the data exactly and in any copy within the
+    // rounding of its points: no side is bounded, in any of them.
+    let s = rectangle();
+    for t in motions().into_iter().chain([far_translation()]) {
+        let range = moved_copy(&s, &t).regular_range();
+        assert!(range.length.iter().all(|l| l.is_infinite()), "{:?}", range.length);
+    }
+}
+
+#[test]
+fn rays_that_converge_fold_where_they_meet_and_the_rounding_of_a_move_does_not_hide_it() {
+    // The rays of the fan across UMax meet at u = 1/a, a fold at 1/a − 1 beyond the knots. The fold is found to the
+    // rounding of the numerators, a part in 10¹⁵ of their size, over the fall a per unit that it comes from.
+    for a in [0.25, 1e-3, 1e-6] {
+        let s = fan(a);
+        let fold = 1.0 / a - 1.0;
+        for t in motions() {
+            let reach = moved_copy(&s, &t).regular_range().length[1];
+            assert!(
+                (reach - fold).abs() <= 1e-5 * fold,
+                "a = {a}: {reach} against the fold at {fold}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rays_that_part_by_less_than_the_angular_resolution_run_parallel() {
+    // Per unit of the parameter, the rays of this fan part by a thousandth of the angular resolution: its fold lies
+    // beyond what the resolution tells from parallel.
+    let s = fan(1e-3 * ANGULAR_RESOLUTION);
+    for t in motions() {
+        assert!(moved_copy(&s, &t).regular_range().length[1].is_infinite());
+    }
+}
+
+#[test]
+fn a_planar_patch_has_a_regular_range_at_every_reach_of_its_rays() {
+    // The fold of the fan across UMax lies from a few units to 10¹² units out; the sides along v are proven along the
+    // range in u so continued, and ask for the normal of the surface at places that far out, where the normal of a
+    // plane is still its normal.
+    for a in [0.25, 1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 1e-12] {
+        let s = fan(a);
+        let fold = 1.0 / a - 1.0;
+        for t in motions() {
+            let range = moved_copy(&s, &t).regular_range();
+            let reach = range.length[1];
+            assert!(
+                reach.is_infinite() || (reach <= fold * (1.0 + 1e-5) && reach >= fold * 0.5),
+                "a = {a}: {:?}",
+                range.length
+            );
+            assert!(range.length.iter().all(|l| !l.is_nan()), "a = {a}: {:?}", range.length);
+        }
+    }
 }

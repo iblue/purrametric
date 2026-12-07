@@ -36,10 +36,9 @@ pub(super) const CASES: &[(&str, Build)] = &[
         pebble_mirrored_and_united()
     }),
     ("interop/pattern/pebble-in-a-row", pebble_in_a_row),
-    ("interop/transform/pebble-turned", || pebble_transformed(false)),
-    ("interop/transform/pebble-copied-and-turned", || {
-        pebble_transformed(true)
-    }),
+    ("interop/transform/pebble-turned", || pebble_turned(false)),
+    ("interop/transform/pebble-copied-and-turned", || pebble_turned(true)),
+    ("interop/transform/pebble-translated", pebble_translated),
 ];
 
 /// The circle of the profile that goes up to the top Face, its centre (x, y) and its radius, in mm: under the Face at the
@@ -116,6 +115,9 @@ const ROW_COUNT: u32 = 3;
 
 /// The turn of the pebble about the y axis, in rad.
 const TURN: f64 = 0.5;
+
+/// The translation of the pebble, in mm: a vector of no special direction, so that no coordinate stays where it was.
+const SHIFT: Vec3 = Vec3 { x: 3.0, y: 2.0, z: 1.0 };
 
 /// The pebble as the first feature.
 fn pebble_scene() -> Scene {
@@ -311,14 +313,26 @@ fn pebble_in_a_row() -> Scene {
 }
 
 /// The pebble turned about the y axis by [`TURN`], in place or as a copy.
-fn pebble_transformed(copy: bool) -> Scene {
+fn pebble_turned(copy: bool) -> Scene {
+    pebble_moved(
+        Motion::Rotate {
+            axis: AxisChoice::Base(BaseAxis::Y),
+            angle: TURN,
+            flip: false,
+        },
+        copy,
+    )
+}
+
+/// The pebble translated by [`SHIFT`], in place.
+fn pebble_translated() -> Scene {
+    pebble_moved(Motion::Translate(SHIFT), false)
+}
+
+/// The pebble moved by `motion`, in place or as a copy.
+fn pebble_moved(motion: Motion, copy: bool) -> Scene {
     let mut scene = pebble_scene();
     let bodies = vec![scene.body(0)];
-    let motion = Motion::Rotate {
-        axis: AxisChoice::Base(BaseAxis::Y),
-        angle: TURN,
-        flip: false,
-    };
     let name = scene.name(Token::Transform);
     let _ = scene.push(Feature::Transform(TransformFeature::new(name, bodies, motion, copy)));
     scene

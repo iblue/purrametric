@@ -39,8 +39,7 @@ A result builds and is valid (the part test checks it), and its numbers agree wi
 | Hole | `hole/pebble-from-a-sketch-above` | builds | bore π r² (d + r / 3 tan 59°) = 23.70 mm³; removed 23.69 |
 | Mirror | `mirror/pebble-beside-its-image`, `mirror/pebble-united-with-its-image` | build | the union against a column integration of two meshes |
 | Pattern | `pattern/pebble-in-a-row` | builds, three Bodies | volumes and centroids; the gap between creases from Measure, 1.84 mm |
-| Transform | `transform/pebble-turned`, `transform/pebble-copied-and-turned` | build | the centroid turned |
-| Transform | a translation by (3, 2, 1) mm | panic in `NurbsSurface::regular_range` at the mass properties of a flat patch: kernel bug, no part test | |
+| Transform | `transform/pebble-turned`, `transform/pebble-copied-and-turned`, `transform/pebble-translated` | build | the centroid turned, and moved by (3, 2, 1) mm; the volume and the area unchanged |
 | Sketch | `sketch/crease-converted-into-a-sketch`, `sketch/crease-pierces-a-plane`, `sketch/circle-dimensioned-to-a-vertex` | build | area of the B-spline of the ridge; two places yielded twice; the cylinder stands at the dimensioned place |
 | Evaluate | `subd_interop_evaluate.rs` | mass properties, Measure (distance), curvature, comb and Continuity G1 after a Boolean: pass; zebra stripes are drawn by the UI from the normals of the mesh and are not tested here | angle defect of the mesh; straight and turning stretches of the comb |
 | STEP | `subd_interop.rs`, 28 solids of the rows above | write and read back, all agree | counts, volume, area, centroid |

@@ -153,6 +153,29 @@ fn the_mass_properties_of_the_turned_pebble_and_of_a_row_of_pebbles_are_those_of
 }
 
 #[test]
+fn the_mass_properties_of_the_translated_pebble_are_those_of_the_mesh_moved() {
+    // The Faces of the moved Body are the patches of the cage translated, and the extension of each (what the mass
+    // properties of a flat patch ask for) is regular exactly where that of the patch in place is: a translation changes
+    // no volume and moves the centroid by its vector.
+    let before = mesh_measures(&pebble_cage(), SubdFaces::Merged).expect("converts")[0];
+    let (c, v) = (before.centroid.expect("closed"), before.volume.expect("closed"));
+    let part = regenerated("interop/transform/pebble-translated");
+    let state = last(&part);
+    let mass = state
+        .world()
+        .body(state.bodies()[0])
+        .mass_properties(LINEAR_RESOLUTION)
+        .expect("converges");
+    assert!(
+        mass.centroid.dist(c + Vec3::new(3.0, 2.0, 1.0)) < PLACE_TOLERANCE * 10.0,
+        "{:?} against {:?}",
+        mass.centroid,
+        c + Vec3::new(3.0, 2.0, 1.0)
+    );
+    assert_near("the translated pebble", mass.volume, v, VOLUME_TOLERANCE);
+}
+
+#[test]
 fn measure_finds_the_gap_between_the_creases_of_two_pebbles_of_a_row() {
     // The ridge reaches x = 7.08 mm on one side of the first pebble and x = 16 − 7.08 on the other side of the second:
     // the straight stretches of the crease at the middle of the sides lie 16 − 14.16 = 1.84 mm apart.

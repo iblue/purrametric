@@ -21,13 +21,24 @@
 //! lies within π/2 of m and does not vanish); otherwise it is halved in both directions down to
 //! [`REGULARITY_MAX_DEPTH`], and the side ends at the start of the first piece left unproven. The numerator of the
 //! normal of a ray is linear in its parameter σ, A + σ · C; with the coefficients of A and C, m · (A + σ · C) > 0 for
-//! every σ ≥ 0 if m · A > 0 and m · C ≥ 0, and otherwise up to σ = min(m · A) / max(−m · C). First the sides in u
-//! along the range of the knots in v, then the sides in v along the range in u already continued, corners included.
+//! every σ ≥ 0 if m · A > 0 and m · C does not fall, and otherwise up to σ = min(m · A) / max(−m · C). First the sides
+//! in u along the range of the knots in v, then the sides in v along the range in u already continued, corners
+//! included.
+//!
+//! The sign of every such product is three-valued, against the angular resolution times the size of the numerator
+//! over the piece ([`side_of`]), so that the proof is the same for a surface and for its copy moved by a rigid motion,
+//! up to the rounding of the arithmetic: a coefficient within that resolution of the plane perpendicular to m proves
+//! nothing and leaves its piece unproven, and a coefficient of a ray that falls along m by no more than it per unit of
+//! σ is constant along it ([`falls_along`]), as of rays that run parallel (a plane, a cylinder), whatever sign the
+//! rounding of the points gives its slope. The rounding of a coefficient is taken to stay below that resolution, which
+//! holds while the points of a piece lie no farther from the origin than about a thousand times its width.
 //!
 //! At a corner where both adjacent sides are unbounded, a piece unbounded along the side (a ray of the other direction
 //! reaching to infinity) is checked by the coefficients of its numerator, which is linear along the ray too: its base
-//! must be positive and its slope not negative against m; otherwise the side in v is not continued at all. The ray
-//! itself is checked by the same linear test. Both are conservative and need no halving to infinity.
+//! must be positive and its slope not fall against m; otherwise the side in v is not continued at all. The ray
+//! itself is checked by the same linear test. Both are conservative and need no halving to infinity. Where the
+//! reach of a side ends at an apex, where the numerator vanishes along the whole line, that line is the end of the
+//! range along which the sides across are proven, and they end at the side.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -35,9 +46,9 @@ use std::sync::Arc;
 
 use pm_cache::Cache;
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, bernstein_product, binomial,
-    compare_exact, compare_parameters, equal_exact, larger_exact, largest_exact, part_bound, same_parameter,
-    smaller_exact, smallest_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
+    bernstein_product, binomial, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
+    larger_exact, part_bound, same_parameter, smaller_exact, smallest_exact,
 };
 
 use crate::approximation::HigherDerivativeBounds;
@@ -1179,9 +1190,9 @@ impl NurbsSurface {
                 return 0.0;
             }
             let normals = self.normals(&patch);
-            let (base, slope) = linear_parts(&normals, across, end);
-            let positive = base.iter().all(|&b| proves_positive(b.dot(m)));
-            if !positive {
+            let size = normals.size();
+            let ends = linear_ends(&normals, across, end);
+            if !ends.iter().all(|&(near, _)| proves_positive(near, m, size)) {
                 length = smaller_exact(
                     length,
                     l,
@@ -1190,22 +1201,22 @@ impl NurbsSurface {
                 continue;
             }
             let lowest = smallest_exact(
-                base.iter().map(|&b| b.dot(m)),
+                ends.iter().map(|&(near, _)| near.dot(m)),
                 f64::INFINITY,
                 "coefficients of one ray, the lowest of which bounds it; a tie changes nothing",
             );
-            let steepest = largest_exact(
-                slope.iter().map(|&c| -c.dot(m)),
-                0.0,
-                "slopes of one ray, the steepest of which bounds it; a tie changes nothing",
-            );
-            // Only a falling ray folds, at a reach continuous in its slope: a slope near 0 folds far away.
-            if compare_exact(
-                steepest,
-                0.0,
-                "a slope as computed: only a falling one folds, and it divides",
-            ) == Ordering::Greater
-            {
+            let steepest = ends
+                .iter()
+                .filter_map(|&(near, far)| falls_along(near, far, m, size))
+                .reduce(|a, b| {
+                    larger_exact(
+                        a,
+                        b,
+                        "falls of the coefficients of one ray, the steepest of which bounds it; a tie changes nothing",
+                    )
+                });
+            // Only a falling ray folds, at a reach continuous in its fall.
+            if let Some(steepest) = steepest {
                 length = smaller_exact(
                     length,
                     l + lowest / steepest,
@@ -1220,9 +1231,15 @@ impl NurbsSurface {
     /// down to [`REGULARITY_MAX_DEPTH`]; empty if all of it is proven. Pieces are visited in the order of their start
     /// in s, and a piece that starts no earlier than the earliest unproven one found so far is not looked at: only the
     /// line along which the extension begins to fold is halved to the bottom.
+    ///
+    /// A coefficient counts as lying on a side of m only beyond [`ANGULAR_RESOLUTION`] times the size of the numerator
+    /// over the whole of `patch` ([`side_of`]), at every depth: the rounding of a coefficient of a part comes from
+    /// the points of `patch`, whose differences it forms, and does not shrink with the part, while the coefficients
+    /// do (by a quarter per halving, so that the resolution lies far below them down to the greatest depth).
     fn unproven(&self, patch: &Patch, m: Vec3, start: &impl Fn(&Patch) -> f64) -> Option<f64> {
         let mut earliest = f64::INFINITY;
-        self.search_unproven(patch, m, 0, start, &mut earliest);
+        let size = self.normals(patch).size();
+        self.search_unproven(patch, m, size, 0, start, &mut earliest);
         earliest.is_finite().then_some(earliest)
     }
 
@@ -1230,6 +1247,7 @@ impl NurbsSurface {
         &self,
         patch: &Patch,
         m: Vec3,
+        size: f64,
         depth: usize,
         start: &impl Fn(&Patch) -> f64,
         earliest: &mut f64,
@@ -1242,8 +1260,7 @@ impl NurbsSurface {
         {
             return;
         }
-        let normals = self.normals(patch);
-        if normals.coefficients().all(|c| proves_positive(c.dot(m))) {
+        if self.normals(patch).coefficients().all(|c| proves_positive(c, m, size)) {
             return;
         }
         if depth == REGULARITY_MAX_DEPTH {
@@ -1259,7 +1276,7 @@ impl NurbsSurface {
             )
         });
         for child in &children {
-            self.search_unproven(child, m, depth + 1, start, earliest);
+            self.search_unproven(child, m, size, depth + 1, start, earliest);
         }
     }
 
@@ -1269,29 +1286,71 @@ impl NurbsSurface {
     fn linear_positive(&self, patch: &Patch, m: Vec3, along: usize, piece: &Piece) -> bool {
         let end = if piece.lo.is_finite() { End::Max } else { End::Min };
         let normals = self.normals(patch);
-        let (base, slope) = linear_parts(&normals, along, end);
-        base.iter().all(|&b| proves_positive(b.dot(m)))
-            && slope.iter().all(|&c| {
-                compare_exact(
-                    c.dot(m),
-                    0.0,
-                    "the sign of a slope against the normal as computed, a sufficient condition: one not negative \
-                     proves, a negative one leaves the ray unproven",
-                ) != Ordering::Less
-            })
+        let size = normals.size();
+        linear_ends(&normals, along, end)
+            .iter()
+            .all(|&(near, far)| proves_positive(near, m, size) && falls_along(near, far, m, size).is_none())
     }
 }
 
-/// True if the value `dot` of a coefficient of the numerator of a normal against a direction proves the normal positive
-/// there: the hull of the Bernstein coefficients is a sufficient condition, and its sign is taken as computed. A
-/// coefficient at 0 proves nothing and leaves the piece unproven, to be halved, which is the answer of the proof where
-/// it cannot decide; a tolerance would only move where it flips.
-fn proves_positive(dot: f64) -> bool {
-    compare_exact(
-        dot,
-        0.0,
-        "a coefficient in a sufficient condition as computed: positive proves, any other leaves the piece unproven",
-    ) == Ordering::Greater
+/// The side of the plane perpendicular to the direction `m` on which the coefficient `c` of the numerator of a normal
+/// lies: the sign of c · m, `Within` where it is no more than [`ANGULAR_RESOLUTION`] times `size`, the size of the
+/// numerator over the piece ([`NormalBuffer::size`]). The rounding of a coefficient follows the size of the terms it
+/// is summed from, not its own: below that a coefficient has no direction to tell, and beyond it the angle by which it
+/// misses the plane is the rule of the tolerance model for directions.
+///
+/// # Parameters
+/// - `c`: the coefficient.
+/// - `m`: the direction the numerator is proven positive against.
+/// - `size`: the size of the numerator over the piece the coefficient belongs to.
+///
+/// # Preconditions
+/// `m` has length 1; `size` ≥ 0.
+fn side_of(c: Vec3, m: Vec3, size: f64) -> Comparison {
+    classify(c.dot(m), ANGULAR_RESOLUTION * size)
+}
+
+/// True if the coefficient `c` of the numerator of a normal proves the normal positive against the direction `m`: it
+/// lies on the side of `m` ([`side_of`]; the hull of the Bernstein coefficients is a sufficient condition). A
+/// coefficient on the plane within the resolution proves nothing and leaves the piece unproven, to be halved, which
+/// is the answer of the proof where it cannot decide.
+///
+/// # Parameters
+/// As [`side_of`].
+///
+/// # Preconditions
+/// `m` has length 1; `size` ≥ 0.
+fn proves_positive(c: Vec3, m: Vec3, size: f64) -> bool {
+    match side_of(c, m, size) {
+        Comparison::Greater => true,
+        Comparison::Within | Comparison::Less => false,
+    }
+}
+
+/// How far a coefficient of the numerator of a normal falls against the direction `m` over one unit of its linear
+/// parameter, from the value `near` at its start to `far` at its end: the drop of c · m, none unless it falls by more
+/// than the angular resolution times `size`. Where it falls by no more, the coefficient is constant along the ray to
+/// that resolution, which is the case of a ray whose direction does not turn along the side (a cylinder, a plane): the
+/// rays run parallel and never meet, and what the rounding of the arithmetic leaves there as a slope of either sign
+/// says nothing.
+///
+/// # Parameters
+/// - `near`: the coefficient at the start of the unit of its parameter, nearer the range of the knots.
+/// - `far`: the coefficient at the end of it.
+/// - `m`: the direction the numerator is proven positive against.
+/// - `size`: the size of the numerator over the piece the coefficient belongs to.
+///
+/// # Returns
+/// The drop of c · m from `near` to `far`; none where it falls by no more than the resolution.
+///
+/// # Preconditions
+/// `m` has length 1; `size` ≥ 0.
+fn falls_along(near: Vec3, far: Vec3, m: Vec3, size: f64) -> Option<f64> {
+    let (at_near, at_far) = (near.dot(m), far.dot(m));
+    match compare_with_tolerance(at_far, at_near, ANGULAR_RESOLUTION * size) {
+        Comparison::Less => Some(at_near - at_far),
+        Comparison::Within | Comparison::Greater => None,
+    }
 }
 
 /// The lengths of the transitions at both ends of the direction with `knots` (see [`NurbsSurface`]): continued at an
@@ -1319,27 +1378,22 @@ fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool 
 /// the numerator A + σ · C lies in the cone of the coefficients of A and C.
 fn linear_directions(normals: &NormalBuffer, along: usize, piece: &Piece) -> Vec<Vec3> {
     let end = if piece.lo.is_finite() { End::Max } else { End::Min };
-    let (base, slope) = linear_parts(normals, along, end);
-    base.into_iter().chain(slope).collect()
+    let ends = linear_ends(normals, along, end);
+    let bases = ends.iter().map(|&(near, _)| near);
+    let slopes = ends.iter().map(|&(near, far)| far - near);
+    bases.chain(slopes).collect()
 }
 
 /// The coefficients of a numerator of the normal that is linear in one direction (`along` 0: u) over a part of unit
-/// length, split into base (at the end nearer the range: the start for `End::Max`) and slope per unit, for each index
-/// of the other direction. The coefficients of a linear function in Bernstein form are its values at evenly spaced
-/// places, so base and slope are the first and last coefficient and their difference.
-fn linear_parts(normals: &NormalBuffer, along: usize, end: End) -> (Vec<Vec3>, Vec<Vec3>) {
+/// length, for each index of the other direction: the value at the end nearer the range (the start for `End::Max`) and
+/// at the other end. The coefficients of a linear function in Bernstein form are its values at evenly spaced places,
+/// so these are its first and its last coefficient; their difference is the slope per unit.
+fn linear_ends(normals: &NormalBuffer, along: usize, end: End) -> Vec<(Vec3, Vec3)> {
     let (du, dv) = normals.degrees();
     let (n_along, n_other) = if along == 0 { (du, dv) } else { (dv, du) };
     let at = |a: usize, o: usize| if along == 0 { normals.at(a, o) } else { normals.at(o, a) };
     let (near, far) = if end == End::Max { (0, n_along) } else { (n_along, 0) };
-    let mut base = Vec::with_capacity(n_other + 1);
-    let mut slope = Vec::with_capacity(n_other + 1);
-    for o in 0..=n_other {
-        let b = at(near, o);
-        base.push(b);
-        slope.push(at(far, o) - b);
-    }
-    (base, slope)
+    (0..=n_other).map(|o| (at(near, o), at(far, o))).collect()
 }
 
 /// The piece of the direction `axis` that holds the parameter t, with a part of positive width for the form of its

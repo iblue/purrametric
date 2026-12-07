@@ -2096,6 +2096,23 @@ impl NormalBuffer {
     pub fn cone(&self) -> NormalCone {
         cone_of(self.coefficients())
     }
+
+    /// The size of the numerator over the piece: the largest length of a coefficient. Every coefficient is a sum of
+    /// products of differences of control points, so its rounding follows the size of its terms, which the largest
+    /// coefficient bounds up to a small factor, and not the length of the coefficient itself, which cancels.
+    ///
+    /// # Returns
+    /// The largest length of a coefficient, 0 for a buffer without any.
+    ///
+    /// # Cost
+    /// A square root per coefficient, no allocation.
+    pub fn size(&self) -> f64 {
+        largest_exact(
+            self.coefficients().map(|c| c.length()),
+            0.0,
+            "lengths of the coefficients of one numerator, the largest of which is its size; a tie changes nothing",
+        )
+    }
 }
 
 #[cfg(test)]
@@ -2537,6 +2554,16 @@ mod tests {
         let line = p.subdivided(Box2::new(Vec2::new(0.25, 1.0), Vec2::new(0.75, 1.0)));
         let across = line.derivative_bounds();
         assert!(across.x.is_finite() && across.y == f64::INFINITY, "{across:?}");
+    }
+
+    #[test]
+    fn the_size_of_a_numerator_is_the_length_of_its_largest_coefficient() {
+        for p in [sample_patch(false), sample_rational_patch()] {
+            let numerator = p.normal_coefficients([false; 4]);
+            let size = numerator.size();
+            assert!(numerator.coefficients().all(|c| c.length() <= size));
+            assert!(numerator.coefficients().any(|c| c.length() == size));
+        }
     }
 
     /// A rational patch of degree (4, 5) with weights from 0.75 to 2.75, over [0, 1] × [0, 2].
