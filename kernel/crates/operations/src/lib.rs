@@ -57,6 +57,7 @@ pub use blend::{
     Propagation, SewPartner,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
+pub use chains::{BoundaryChain, ChainBranch};
 pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};

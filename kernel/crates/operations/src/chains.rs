@@ -4,7 +4,11 @@
 //! a vertex shared by two edges is the case of distance zero. Every operation that takes a boundary of picked curves
 //! and edges (planar faces, meowNURBS fills) chains it here.
 
+use pm_geometry::{ChainPiece, CurveChain, CurveEval};
+use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, larger_tolerance, smaller_exact};
+
+use crate::planar::BoundaryCurve;
 
 /// An end of a piece: where the piece ends and how far from there it may end.
 #[derive(Clone, Copy, Debug)]
@@ -223,6 +227,106 @@ impl Corners {
     }
 }
 
+/// Curves joined into a chain of curves: the pieces in the direction of travel and what each is taken from.
+///
+/// Invariant: `sources` has the source of each piece of `chain`, in its order. Established by
+/// [`BoundaryCurve::chains`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoundaryChain {
+    /// The curves end to end in the direction of travel, open or closed.
+    pub chain: CurveChain,
+    /// Per piece the source of its curve ([`BoundaryCurve::source`]).
+    pub sources: Vec<Name>,
+}
+
+/// Why curves do not join into chains: more than two ends meet at one corner. The sources of the curves whose ends meet
+/// there, sorted, each once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChainBranch(pub Vec<Name>);
+
+impl BoundaryCurve {
+    /// The curves joined into chains at their ends by the one rule of the boundaries of planar faces and meowNURBS fills
+    /// ([`Corners`]): two ends are one corner where they lie within the sum of their tolerances (at least the linear
+    /// resolution, at most what a vertex can hold). Curves of sketches and edges of bodies join the same way: a vertex
+    /// shared by two edges is the case of distance zero.
+    ///
+    /// Every curve lies in exactly one chain. The chains come in the order of their first curve in `curves`; a chain runs
+    /// through its first curve along the curve and on from there both ways, a closed chain starts with it, so the same
+    /// curves in the same order give the same chains however they lie. A curve whose ends meet each other (a circle, a ring
+    /// edge) is a closed chain on its own.
+    ///
+    /// # Parameters
+    /// - `curves`: the curves, each once.
+    ///
+    /// # Returns
+    /// The chains.
+    ///
+    /// # Preconditions
+    /// Every curve satisfies the invariant of [`BoundaryCurve`] and is regular at both ends of its range.
+    ///
+    /// # Errors
+    /// [`ChainBranch`] at the first corner at which more than two ends meet.
+    ///
+    /// # Cost
+    /// O(n²) comparisons of points for n curves, and the derivatives of every curve at both ends.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    /// use pm_operations::BoundaryCurve;
+    ///
+    /// // Two segments given in the wrong direction and order still make one chain, run as the first is given.
+    /// let segment = |from: Vec3, to: Vec3, number: u32| BoundaryCurve {
+    ///     curve: Curve::Line(Line::new(from, (to - from).normalized().expect("a direction"))),
+    ///     t0: 0.0,
+    ///     t1: from.dist(to),
+    ///     tol: LINEAR_RESOLUTION,
+    ///     source: Name::numbered(None, Token::Line, number),
+    /// };
+    /// let first = segment(Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0), 1);
+    /// let second = segment(Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO, 2);
+    /// let chains = BoundaryCurve::chains(&[first, second]).expect("one chain");
+    /// assert_eq!(chains.len(), 1);
+    /// // The chain runs from the free end of the second curve through the first.
+    /// assert_eq!(chains[0].chain.pieces().len(), 2);
+    /// assert!(chains[0].chain.pieces()[0].reversed && !chains[0].chain.pieces()[1].reversed);
+    /// ```
+    pub fn chains(curves: &[BoundaryCurve]) -> Result<Vec<BoundaryChain>, ChainBranch> {
+        let ends: Vec<[PieceEnd; 2]> = curves
+            .iter()
+            .map(|c| {
+                [c.t0, c.t1].map(|t| PieceEnd {
+                    point: c.curve.eval(t),
+                    tol: c.tol,
+                })
+            })
+            .collect();
+        let chained = Corners::of(&ends).chains().map_err(|meeting| {
+            let mut sources: Vec<Name> = meeting.into_iter().map(|i| curves[i].source.clone()).collect();
+            sources.sort();
+            sources.dedup();
+            ChainBranch(sources)
+        })?;
+        chained
+            .into_iter()
+            .map(|link| {
+                let pieces: Vec<ChainPiece> = link
+                    .steps
+                    .iter()
+                    .map(|&(i, back)| ChainPiece::new(curves[i].curve.clone(), curves[i].t0, curves[i].t1, back))
+                    .collect();
+                let sources: Vec<Name> = link.steps.iter().map(|&(i, _)| curves[i].source.clone()).collect();
+                Ok(BoundaryChain {
+                    chain: CurveChain::new(pieces, link.closed),
+                    sources,
+                })
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +447,46 @@ mod tests {
             piece(p(1.0, 0.0), p(1.0, 1.0), 0.0),
         ];
         assert_eq!(Corners::of(&ends).chains().err(), Some(vec![0, 1, 2]));
+    }
+
+    /// A segment from `a` to `b` as a boundary curve, named Line `number`.
+    fn segment(a: Vec3, b: Vec3, number: u32) -> BoundaryCurve {
+        use pm_geometry::{Curve, Line};
+        use pm_naming::Token;
+        BoundaryCurve {
+            curve: Curve::Line(Line::new(a, (b - a).normalized().expect("a direction"))),
+            t0: 0.0,
+            t1: a.dist(b),
+            tol: LINEAR_RESOLUTION,
+            source: Name::numbered(None, Token::Line, number),
+        }
+    }
+
+    #[test]
+    fn curves_join_into_chains_that_carry_their_sources_in_order() {
+        let curves = [
+            segment(p(1.0, 0.0), p(2.0, 0.0), 1),
+            segment(p(1.0, 0.0), p(0.0, 0.0), 2),
+            segment(p(0.0, 5.0), p(1.0, 5.0), 3),
+        ];
+        let chains = BoundaryCurve::chains(&curves).expect("chains");
+        assert_eq!(chains.len(), 2);
+        assert_eq!(
+            chains[0].sources,
+            vec![curves[1].source.clone(), curves[0].source.clone()]
+        );
+        assert!(!chains[0].chain.is_closed());
+        assert_eq!(chains[1].sources, vec![curves[2].source.clone()]);
+    }
+
+    #[test]
+    fn three_curves_at_a_point_name_their_sources() {
+        let curves = [
+            segment(p(0.0, 0.0), p(1.0, 0.0), 1),
+            segment(p(1.0, 0.0), p(2.0, 0.0), 2),
+            segment(p(1.0, 0.0), p(1.0, 1.0), 3),
+        ];
+        let sources: Vec<Name> = curves.iter().map(|c| c.source.clone()).collect();
+        assert_eq!(BoundaryCurve::chains(&curves), Err(ChainBranch(sources)));
     }
 }
