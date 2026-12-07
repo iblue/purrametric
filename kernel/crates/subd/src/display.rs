@@ -306,23 +306,22 @@ impl Layout {
 
 /// The grid of the points of a face: q segments per cell, nu × nv points, row by row along u.
 #[derive(Clone, Copy)]
-struct Grid {
-    q: usize,
-    nu: usize,
-    nv: usize,
+pub(crate) struct Grid {
+    pub(crate) q: usize,
+    pub(crate) nu: usize,
+    pub(crate) nv: usize,
 }
 
-/// Sets the points of the grid along the piece of a side to the points of its edge.
-fn place_on_edge(
-    complex: &Complex,
-    face: &ComplexFace,
-    side: usize,
-    use_of: &SideEdge,
-    grid: Grid,
-    positions: &mut [Vec3],
-) {
+/// The places in the grid of the points along the piece of a side that an edge covers, in the order of the edge: the point
+/// k of the piece, k from 0 to the number of segments, at the place `slots[k]`.
+///
+/// # Parameters
+/// - `face`: the face the grid belongs to.
+/// - `side`: the side of the face.
+/// - `use_of`: the use of the edge by the side.
+/// - `grid`: the grid.
+pub(crate) fn piece_slots(face: &ComplexFace, side: usize, use_of: &SideEdge, grid: Grid) -> Vec<usize> {
     let Grid { q, nu, nv } = grid;
-    let edge = &complex.edges[use_of.edge];
     let same_direction = use_of.forward != LISTING_REVERSED[side];
     let (lo, hi) = (use_of.range.lo(), use_of.range.hi());
     let segments = ((hi - lo) * q as f64).round() as usize;
@@ -335,17 +334,46 @@ fn place_on_edge(
         face.surface.v_knots().is_periodic()
     };
     let ring = if along_u { nu - 1 } else { nv - 1 };
-    for k in 0..=segments {
+    let slot_along = |k: usize| {
         let along = if periodic { (from + k) % ring } else { from + k };
-        let j = if same_direction { k } else { segments - k };
-        let tau = edge.range.lo() + (edge.range.hi() - edge.range.lo()) * (j as f64 / segments as f64);
-        let slot = match side {
+        match side {
             0 => along * nv,
             1 => (nu - 1) * nv + along,
             2 => along * nv + (nv - 1),
             _ => along,
+        }
+    };
+    (0..=segments)
+        .map(|j| slot_along(if same_direction { j } else { segments - j }))
+        .collect()
+}
+
+/// Sets the points of the grid along the piece of a side to the points of its edge: the vertices at its ends and the
+/// curve between them, so that the faces beside an edge, and the edges at a vertex, agree to the bit.
+fn place_on_edge(
+    complex: &Complex,
+    face: &ComplexFace,
+    side: usize,
+    use_of: &SideEdge,
+    grid: Grid,
+    positions: &mut [Vec3],
+) {
+    let edge = &complex.edges[use_of.edge];
+    let slots = piece_slots(face, side, use_of, grid);
+    let segments = slots.len() - 1;
+    for (j, &slot) in slots.iter().enumerate() {
+        positions[slot] = match edge.ends {
+            Some([start, _]) if j == 0 => complex.vertices[start],
+            Some([_, end]) if j == segments => complex.vertices[end],
+            _ => {
+                let tau = edge.range.lo() + (edge.range.hi() - edge.range.lo()) * (j as f64 / segments as f64);
+                edge.curve.eval(tau)
+            }
         };
-        positions[slot] = edge.curve.eval(tau);
+    }
+    // A ring closes on itself: its last point is its first.
+    if edge.ends.is_none() && slots.len() > 1 {
+        positions[slots[segments]] = positions[slots[0]];
     }
 }
 
@@ -363,16 +391,23 @@ fn second_derivative_bound(face: &ComplexFace) -> f64 {
     } else {
         1.0
     };
-    const REASON: &str = "a bound over a net is the largest of its second differences; a tie changes nothing";
     let mut bound = 0.0;
     for i in 0..nu {
         for j in 0..nv {
             let at = |a: usize, b: usize| points[a * nv + b];
             if i + 2 < nu {
-                bound = larger_exact(bound, (at(i, j) - at(i + 1, j) * 2.0 + at(i + 2, j)).length(), REASON);
+                bound = larger_exact(
+                    bound,
+                    (at(i, j) - at(i + 1, j) * 2.0 + at(i + 2, j)).length(),
+                    "a bound over a net is the largest of its second differences; a tie changes nothing",
+                );
             }
             if j + 2 < nv {
-                bound = larger_exact(bound, (at(i, j) - at(i, j + 1) * 2.0 + at(i, j + 2)).length(), REASON);
+                bound = larger_exact(
+                    bound,
+                    (at(i, j) - at(i, j + 1) * 2.0 + at(i, j + 2)).length(),
+                    "a bound over a net is the largest of its second differences; a tie changes nothing",
+                );
             }
         }
     }

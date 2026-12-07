@@ -10,8 +10,8 @@ use crate::ops::{Anchor, Placement};
 use crate::sharpness::Sharpness;
 use crate::source::NoGeometry;
 use crate::surface_support::{
-    EDGE_TOLERANCE, cage_characteristic, kinds, prism, sphere, torus, tube, two_cubes, worst_edge_gap,
-    worst_smooth_edge_turn, worst_vertex_gap,
+    EDGE_TOLERANCE, cage_characteristic, jittered, kinds, prism, sphere, torus, tube, two_cubes, worst_curvature_jump,
+    worst_edge_gap, worst_smooth_edge_turn, worst_vertex_gap,
 };
 use crate::test_support::{box_parameters, cube, grid, tagged};
 
@@ -169,4 +169,24 @@ fn per_cage_face_never_crosses_a_cage_edge() {
         frame: Frame::WORLD,
         anchor: Anchor::Corner,
     };
+}
+
+#[test]
+fn rectangles_beside_a_smooth_edge_are_c2_across_it() {
+    // With every face of the cage its own rectangle, the edges between them are smooth edges between rectangles.
+    for (name, cage) in [
+        (
+            "grid",
+            jittered(&grid(5, 5, |i, j| 0.2 * ((i * j) % 3) as f64), 0.05, 3),
+        ),
+        ("torus", jittered(&torus(6, 5, 3.0, 1.0), 0.05, 4)),
+        ("tube", jittered(&tube(6, 4, 1.0, 2.0), 0.05, 5)),
+    ] {
+        let complex = checked(name, &cage, SubdFaces::PerCageFace);
+        let jump = worst_curvature_jump(&complex, 9);
+        assert!(
+            jump < 1e-8,
+            "{name}: the normal curvature jumps by {jump:e} across a smooth edge"
+        );
+    }
 }

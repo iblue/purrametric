@@ -4,14 +4,14 @@
 //! edges, its characteristic.
 
 use pm_geometry::SurfaceEval;
-use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec3, cos, sin};
+use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec3, atan2, cos, sin};
 use std::f64::consts::TAU;
 
 use crate::builder::CageBuilder;
 use crate::cage::Cage;
 use crate::complex::{Complex, FaceKind};
 use crate::fan::FanShape;
-use crate::ids::{CageEdgeId, CageVertexId};
+use crate::ids::CageVertexId;
 use crate::joints::LISTING_REVERSED;
 use crate::limit::generic_fan;
 use crate::refine::Mesh;
@@ -144,27 +144,6 @@ pub(crate) fn two_cubes(gap: f64) -> Cage {
     builder.finish().cage
 }
 
-/// The cage with the edges of `edges` (pairs of vertex numbers) tagged.
-pub(crate) fn tagged_between(cage: &Cage, edges: &[(u32, u32)], sharpness: Sharpness) -> Cage {
-    let mut builder = CageBuilder::new(cage);
-    for &(a, b) in edges {
-        let (a, b) = (
-            cage.vertex_by_number(a).expect("a vertex"),
-            cage.vertex_by_number(b).expect("a vertex"),
-        );
-        let edge: CageEdgeId = builder.edge_between(a, b).expect("an edge between the vertices");
-        builder.set_sharpness(edge, sharpness);
-    }
-    builder.finish().cage
-}
-
-/// The cage with the vertex of this number tagged as a corner.
-pub(crate) fn with_corner(cage: &Cage, vertex: u32) -> Cage {
-    let mut builder = CageBuilder::new(cage);
-    builder.set_corner(cage.vertex_by_number(vertex).expect("a vertex"), true);
-    builder.finish().cage
-}
-
 /// The cage with every vertex moved by a random offset of at most `amount`, from the seed.
 pub(crate) fn jittered(cage: &Cage, amount: f64, seed: u64) -> Cage {
     let mut random = SplitMix64::new(seed);
@@ -203,7 +182,7 @@ pub(crate) fn cage_of(mesh: &Mesh<Vec3>) -> Cage {
 /// The limit points of the vertices of a mesh that are regular (smooth of valence 4, crease with two faces, corner
 /// with one face), from the closed forms (16 V + 4 Σ a + Σ d) / 36, (a + 4 V + b) / 6 and V. Irregular vertices have
 /// none. The mesh has no finite sharpness left.
-pub(crate) fn regular_limit_points(mesh: &Mesh<Vec3>) -> Vec<Vec3> {
+pub(crate) fn regular_limit_points_by_vertex(mesh: &Mesh<Vec3>) -> Vec<Option<Vec3>> {
     let points = mesh.points();
     let mut faces_at = vec![Vec::new(); points.len()];
     for f in 0..mesh.face_count() {
@@ -221,7 +200,7 @@ pub(crate) fn regular_limit_points(mesh: &Mesh<Vec3>) -> Vec<Vec3> {
         let [a, b] = mesh.edge_ends(e);
         if a == v { b } else { a }
     };
-    let mut limits = Vec::new();
+    let mut limits: Vec<Option<Vec3>> = vec![None; points.len()];
     for v in 0..points.len() {
         let sharp: Vec<usize> = edges_at[v]
             .iter()
@@ -236,7 +215,7 @@ pub(crate) fn regular_limit_points(mesh: &Mesh<Vec3>) -> Vec<Vec3> {
             .collect();
         let faces = faces_at[v].len();
         if mesh.is_corner(v) || sharp.len() >= 3 {
-            limits.push(points[v]);
+            limits[v] = Some(points[v]);
         } else if sharp.len() == 2 {
             // A crease through the vertex with two faces on each side (valence 4, the sharp edges opposite) or one face
             // pair at the boundary (valence 3).
@@ -245,7 +224,8 @@ pub(crate) fn regular_limit_points(mesh: &Mesh<Vec3>) -> Vec<Vec3> {
             });
             let regular = (edges_at[v].len() == 4 && faces == 4 && !adjacent) || (edges_at[v].len() == 3 && faces == 2);
             if regular {
-                limits.push((points[other(sharp[0], v)] + points[v] * 4.0 + points[other(sharp[1], v)]) * (1.0 / 6.0));
+                limits[v] =
+                    Some((points[other(sharp[0], v)] + points[v] * 4.0 + points[other(sharp[1], v)]) * (1.0 / 6.0));
             }
         } else if sharp.is_empty() && faces == 4 && edges_at[v].len() == 4 {
             let mut sum = points[v] * 16.0;
@@ -257,10 +237,15 @@ pub(crate) fn regular_limit_points(mesh: &Mesh<Vec3>) -> Vec<Vec3> {
                 let at = corners.iter().position(|&c| c as usize == v).expect("a corner");
                 sum = sum + points[corners[(at + 2) % 4] as usize];
             }
-            limits.push(sum * (1.0 / 36.0));
+            limits[v] = Some(sum * (1.0 / 36.0));
         }
     }
     limits
+}
+
+/// The limit points of the vertices of a mesh that are regular, without the vertices that are not.
+pub(crate) fn regular_limit_points(mesh: &Mesh<Vec3>) -> Vec<Vec3> {
+    regular_limit_points_by_vertex(mesh).into_iter().flatten().collect()
 }
 
 /// The limit points of the regular vertices of the cage refined `steps` times, sorted by x for a search.
@@ -353,49 +338,21 @@ pub(crate) fn worst_vertex_gap(complex: &Complex) -> f64 {
 
 /// The largest angle, in rad, between the normals of the two faces beside every smooth edge, at `samples` places.
 pub(crate) fn worst_smooth_edge_turn(complex: &Complex, samples: usize) -> f64 {
-    let mut users: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); complex.edges().len()];
-    for (f, face) in complex.faces().iter().enumerate() {
-        for (side, list) in face.sides.iter().enumerate() {
-            for (k, use_of) in list.iter().enumerate() {
-                users[use_of.edge].push((f, side, k));
-            }
-        }
-    }
     let mut worst: f64 = 0.0;
-    for (e, uses) in users.iter().enumerate() {
-        let edge = &complex.edges()[e];
-        if edge.sharp || uses.len() != 2 {
+    for (e, uses) in edge_users(complex).iter().enumerate() {
+        if complex.edges()[e].sharp || uses.len() != 2 {
             continue;
         }
-        let normals: Vec<Vec<Vec3>> = uses
-            .iter()
-            .map(|&(f, side, k)| {
-                let face = &complex.faces()[f];
-                let use_of = face.sides[side][k];
-                let range = face.surface.knot_range();
-                let same = use_of.forward != LISTING_REVERSED[side];
-                (0..samples)
-                    .map(|s| {
-                        let fraction = s as f64 / (samples - 1) as f64;
-                        let g = if same { fraction } else { 1.0 - fraction };
-                        let t = use_of.range.lo() + g * (use_of.range.hi() - use_of.range.lo());
-                        let (u, v) = match side {
-                            0 => (t, range.min.y),
-                            1 => (range.max.x, t),
-                            2 => (t, range.max.y),
-                            _ => (range.min.x, t),
-                        };
-                        face.surface.normal(u, v)
-                    })
-                    .collect()
-            })
-            .collect();
         for s in 0..samples {
-            // The two faces run along the edge in the same direction or in opposite ones; compare place for place by
-            // the fraction along the edge, which the first face's samples follow.
-            let (a, b) = (normals[0][s], normals[1][s]);
-            let _ = a.dot(b);
-            let turn = a.cross(b).length().atan2(a.dot(b));
+            let fraction = s as f64 / (samples - 1) as f64;
+            let normals: Vec<Vec3> = uses
+                .iter()
+                .map(|&(f, side, k)| {
+                    let (u, v) = place_on_side(complex, f, side, k, fraction);
+                    complex.faces()[f].surface.normal(u, v)
+                })
+                .collect();
+            let turn = atan2(normals[0].cross(normals[1]).length(), normals[0].dot(normals[1]));
             worst = worst.max(turn);
         }
     }
@@ -464,4 +421,181 @@ pub(crate) fn polygon(sides: usize) -> Cage {
         .collect();
     builder.add_face(&corners);
     builder.finish().cage
+}
+
+/// For every edge of the complex the uses by the sides of faces: the face, the side and the place in the list of the side.
+pub(crate) fn edge_users(complex: &Complex) -> Vec<Vec<(usize, usize, usize)>> {
+    let mut users: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); complex.edges().len()];
+    for (f, face) in complex.faces().iter().enumerate() {
+        for (side, list) in face.sides.iter().enumerate() {
+            for (k, use_of) in list.iter().enumerate() {
+                users[use_of.edge].push((f, side, k));
+            }
+        }
+    }
+    users
+}
+
+/// The place (u, v) on the surface of a face at the fraction `fraction` along the piece of a side an edge covers, counted
+/// in the direction of the edge.
+pub(crate) fn place_on_side(complex: &Complex, f: usize, side: usize, k: usize, fraction: f64) -> (f64, f64) {
+    let face = &complex.faces()[f];
+    let use_of = face.sides[side][k];
+    let range = face.surface.knot_range();
+    let same = use_of.forward != LISTING_REVERSED[side];
+    let g = if same { fraction } else { 1.0 - fraction };
+    let t = use_of.range.lo() + g * (use_of.range.hi() - use_of.range.lo());
+    match side {
+        0 => (t, range.min.y),
+        1 => (range.max.x, t),
+        2 => (t, range.max.y),
+        _ => (range.min.x, t),
+    }
+}
+
+/// The largest relative difference of the normal curvature in the two directions along and across a smooth edge between
+/// the two rectangles beside it, over `samples` places of every edge between two faces: C2 means no difference.
+pub(crate) fn worst_curvature_jump(complex: &Complex, samples: usize) -> f64 {
+    let mut worst: f64 = 0.0;
+    for (e, uses) in edge_users(complex).iter().enumerate() {
+        let rectangles = uses
+            .iter()
+            .all(|&(f, _, _)| matches!(complex.faces()[f].kind, FaceKind::Rectangle));
+        if complex.edges()[e].sharp || uses.len() != 2 || !rectangles {
+            continue;
+        }
+        for s in 0..samples {
+            let fraction = s as f64 / (samples - 1) as f64;
+            let forms: Vec<(pm_geometry::FundamentalForms, usize)> = uses
+                .iter()
+                .map(|&(f, side, k)| {
+                    let (u, v) = place_on_side(complex, f, side, k, fraction);
+                    let derivatives = complex.faces()[f].surface.derivatives(u, v, 2);
+                    (derivatives.fundamental_forms().expect("a regular surface"), side)
+                })
+                .collect();
+            let directions = |side: usize| -> (pm_numerics::Vec2, pm_numerics::Vec2) {
+                if side.is_multiple_of(2) {
+                    (pm_numerics::Vec2::new(1.0, 0.0), pm_numerics::Vec2::new(0.0, 1.0))
+                } else {
+                    (pm_numerics::Vec2::new(0.0, 1.0), pm_numerics::Vec2::new(1.0, 0.0))
+                }
+            };
+            let curvature = |k: usize, across: bool| {
+                let (along_direction, across_direction) = directions(forms[k].1);
+                forms[k]
+                    .0
+                    .normal_curvature(if across { across_direction } else { along_direction })
+            };
+            for across in [false, true] {
+                let (a, b) = (curvature(0, across), curvature(1, across));
+                worst = worst.max((a - b).abs() / (1.0 + a.abs().max(b.abs())));
+            }
+        }
+    }
+    worst
+}
+
+/// The surface the refinement of a cage converges to, as the mesh of the limit points of the vertices that are regular, to
+/// measure the distance of a point from it.
+pub(crate) struct LimitMesh {
+    /// The limit point of every vertex, empty where the vertex is not regular.
+    points: Vec<Option<Vec3>>,
+    /// The faces around every vertex.
+    faces_at: Vec<Vec<usize>>,
+    /// The vertices of every face.
+    faces: Vec<Vec<u32>>,
+    /// The vertices with a limit point, ascending by x.
+    sorted: Vec<usize>,
+}
+
+impl LimitMesh {
+    /// The limit mesh of the cage refined `steps` times.
+    pub(crate) fn of(cage: &Cage, steps: usize) -> LimitMesh {
+        let mut mesh = Mesh::from_cage(cage, |id, _| cage.vertex(id).position());
+        for _ in 0..steps {
+            mesh = mesh.refine().mesh;
+        }
+        let limits = regular_limit_points_by_vertex(&mesh);
+        let mut faces_at = vec![Vec::new(); mesh.point_count()];
+        for f in 0..mesh.face_count() {
+            for &v in mesh.face_vertices(f) {
+                faces_at[v as usize].push(f);
+            }
+        }
+        let faces = (0..mesh.face_count()).map(|f| mesh.face_vertices(f).to_vec()).collect();
+        let mut sorted: Vec<usize> = (0..limits.len()).filter(|&v| limits[v].is_some()).collect();
+        sorted.sort_by(|&a, &b| {
+            limits[a]
+                .expect("a limit point")
+                .x
+                .total_cmp(&limits[b].expect("a limit point").x)
+        });
+        LimitMesh {
+            points: limits,
+            faces_at,
+            faces,
+            sorted,
+        }
+    }
+
+    /// The distance of `p` from the mesh of the limit points, over the faces around the vertices within `reach` of it in x.
+    pub(crate) fn distance(&self, p: Vec3, reach: f64) -> f64 {
+        let at = |v: usize| self.points[v].expect("a limit point");
+        let from = self.sorted.partition_point(|&v| at(v).x < p.x - reach);
+        let mut best = f64::INFINITY;
+        for &v in &self.sorted[from..] {
+            if at(v).x > p.x + reach {
+                break;
+            }
+            if at(v).dist(p) > 4.0 * best.min(reach) {
+                continue;
+            }
+            for &f in &self.faces_at[v] {
+                let corners: Vec<Option<Vec3>> = self.faces[f].iter().map(|&c| self.points[c as usize]).collect();
+                if corners.iter().any(Option::is_none) {
+                    continue;
+                }
+                let c: Vec<Vec3> = corners.into_iter().flatten().collect();
+                best = best
+                    .min(triangle_distance(p, c[0], c[1], c[2]))
+                    .min(triangle_distance(p, c[0], c[2], c[3]));
+            }
+        }
+        best
+    }
+}
+
+/// The distance from `p` to the triangle `a b c`.
+pub(crate) fn triangle_distance(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f64 {
+    // The closest point of the triangle by the regions of its plane (Ericson, Real-Time Collision Detection).
+    let (ab, ac, ap) = (b - a, c - a, p - a);
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return p.dist(a);
+    }
+    let bp = p - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return p.dist(b);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return p.dist(a + ab * (d1 / (d1 - d3)));
+    }
+    let cp = p - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return p.dist(c);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return p.dist(a + ac * (d2 / (d2 - d6)));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        return p.dist(b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))));
+    }
+    let denominator = 1.0 / (va + vb + vc);
+    p.dist(a + ab * (vb * denominator) + ac * (vc * denominator))
 }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pm_numerics::{SplitMix64, Vec3};
+use pm_numerics::{SplitMix64, Vec3, cos, sin};
 
 use crate::builder::CageBuilder;
 use crate::cage::Cage;
@@ -152,8 +152,7 @@ fn a_closed_component_thinner_than_the_resolution_has_no_volume() {
         .layout(SubdFaces::Merged)
         .expect("a layout")
         .surface(&flat.positions())
-        .err()
-        .expect("no volume");
+        .expect_err("no volume");
     assert!(matches!(error, SubdError::ZeroVolume { .. }), "{error:?}");
 }
 
@@ -171,8 +170,7 @@ fn faces_whose_vertices_coincide_are_degenerate() {
         .layout(SubdFaces::Merged)
         .expect("a layout")
         .surface(&collapsed.positions())
-        .err()
-        .expect("a degenerate face");
+        .expect_err("a degenerate face");
     match error {
         SubdError::Degenerate { faces } => assert!(!faces.is_empty()),
         other => panic!("{other:?}"),
@@ -193,8 +191,7 @@ fn a_surface_that_folds_over_names_the_faces_of_its_cells() {
         .layout(SubdFaces::Merged)
         .expect("a layout")
         .surface(&folded.positions())
-        .err()
-        .expect("a fold");
+        .expect_err("a fold");
     match error {
         SubdError::Fold { faces } => assert!(!faces.is_empty()),
         other => panic!("{other:?}"),
@@ -213,8 +210,8 @@ fn a_band_that_closes_with_a_shift_is_refused() {
                 std::f64::consts::TAU * i as f64 / nx as f64,
                 std::f64::consts::TAU * j as f64 / ny as f64,
             );
-            let radius = 3.0 + phi.cos();
-            ids.push(builder.add_vertex(Vec3::new(radius * theta.cos(), radius * theta.sin(), phi.sin())));
+            let radius = 3.0 + cos(phi);
+            ids.push(builder.add_vertex(Vec3::new(radius * cos(theta), radius * sin(theta), sin(phi))));
         }
     }
     let at = |i: usize, j: usize| {
@@ -234,7 +231,7 @@ fn a_band_that_closes_with_a_shift_is_refused() {
         // The gluing needs the vertices to be distinct: with 3 rows it is.
         panic!("the twisted torus is a valid cage");
     }
-    let error = twisted.layout(SubdFaces::Merged).err().expect("a refusal");
+    let error = twisted.layout(SubdFaces::Merged).expect_err("a refusal");
     assert!(matches!(error, SubdError::TwistedBand { .. }), "{error:?}");
 }
 

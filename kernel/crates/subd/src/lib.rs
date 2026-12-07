@@ -96,7 +96,15 @@ mod apply_tests;
 #[cfg(test)]
 mod cage_tests;
 #[cfg(test)]
+mod cap_surface_tests;
+#[cfg(test)]
 mod cap_tests;
+#[cfg(test)]
+mod cost_tests;
+#[cfg(test)]
+mod cuts_tests;
+#[cfg(test)]
+mod display_tests;
 #[cfg(test)]
 mod exact_tests;
 #[cfg(test)]
@@ -122,6 +130,8 @@ mod ops_tests;
 #[cfg(test)]
 mod ops_topology_tests;
 #[cfg(test)]
+mod query_tests;
+#[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
 mod shape_tests;
@@ -133,6 +143,8 @@ mod surface_tests;
 mod test_support;
 #[cfg(test)]
 mod topology_test_support;
+#[cfg(test)]
+mod update_tests;
 
 pub use apply::{Applied, CageOp};
 pub use builder::{Built, CageBuilder};

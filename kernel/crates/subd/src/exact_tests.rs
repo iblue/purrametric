@@ -21,11 +21,13 @@ const EXACT: f64 = 1e-9;
 /// The values of the four uniform cubic B-spline functions at r from 0 to 1, for the control points one before the cell
 /// to two after it.
 fn basis(r: f64) -> [f64; 4] {
+    let (square, cube) = (r * r, r * r * r);
+    let one_minus = 1.0 - r;
     [
-        (1.0 - r).powi(3) / 6.0,
-        (3.0 * r.powi(3) - 6.0 * r * r + 4.0) / 6.0,
-        (-3.0 * r.powi(3) + 3.0 * r * r + 3.0 * r + 1.0) / 6.0,
-        r.powi(3) / 6.0,
+        one_minus * one_minus * one_minus / 6.0,
+        (3.0 * cube - 6.0 * square + 4.0) / 6.0,
+        (-3.0 * cube + 3.0 * square + 3.0 * r + 1.0) / 6.0,
+        cube / 6.0,
     ]
 }
 
