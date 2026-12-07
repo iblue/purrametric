@@ -77,6 +77,7 @@ pub use ids::{CageEdgeId, CageFaceId, CageVertexId, EdgeIndex, FaceIndex, HalfEd
 pub use kinds::VertexKind;
 pub use ops::cuboid::BoxParameters;
 pub use ops::plane::PlaneParameters;
+pub use ops::bridge::{BridgeParameters, BridgeSide};
 pub use ops::extrude::{EdgeDirection, ExtrudeDirection, ExtrudeEdgesParameters, ExtrudeFacesParameters};
 pub use ops::face::{FaceParameters, FacePoint};
 pub use ops::fill_hole::{FillHoleParameters, HoleFill};

@@ -23,6 +23,7 @@ pub(crate) mod plane;
 
 // The tools that edit the topology (Face, Extrude, Inset, Insert Loop, Offset Edges, Insert Point, Subdivide, Bevel,
 // Bridge, Fill Hole) and what they share.
+pub(crate) mod bridge;
 pub(crate) mod extrude;
 pub(crate) mod face;
 pub(crate) mod fill_hole;

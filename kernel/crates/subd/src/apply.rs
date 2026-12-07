@@ -12,6 +12,7 @@ use crate::ops::cuboid::{self, BoxParameters};
 use crate::ops::plane::{self, PlaneParameters};
 // The tools that edit the topology (Face, Extrude, Inset, Insert Loop, Offset Edges, Insert Point, Subdivide, Bevel,
 // Bridge, Fill Hole).
+use crate::ops::bridge::{self, BridgeParameters};
 use crate::ops::extrude::{self, ExtrudeEdgesParameters, ExtrudeFacesParameters};
 use crate::ops::face::{self, FaceParameters};
 use crate::ops::insert_loop::{self, InsertLoopParameters};
@@ -45,6 +46,8 @@ pub enum CageOp {
     Subdivide(SubdivideParameters),
     /// Faces that close a boundary loop.
     FillHole(FillHoleParameters),
+    /// Faces between two boundary chains or two sets of faces.
+    Bridge(BridgeParameters),
 }
 
 /// What an operation returns: the new cage, what it created and what it leaves selected.
@@ -123,6 +126,7 @@ impl Cage {
             CageOp::InsertPoint(parameters) => insert_point::run(self, parameters, context)?,
             CageOp::Subdivide(parameters) => subdivide::run(self, parameters, context)?,
             CageOp::FillHole(parameters) => fill_hole::run(self, parameters, context)?,
+            CageOp::Bridge(parameters) => bridge::run(self, parameters, context)?,
         };
         let cage = self.restore_frozen(cage)?;
         if let Err(violation) = cage.check() {
