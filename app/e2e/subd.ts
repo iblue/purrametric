@@ -2,7 +2,7 @@
 // of it is seen in the page, selecting and dragging in the 3D view as a hand does, and choosing commands.
 import type { Page } from '@playwright/test';
 
-import { expect, snapshot } from './fixtures';
+import { CURVE_SCAN_STEP, expect, pointAtObject, snapshot } from './fixtures';
 
 /** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
 export const CONNECT_TIMEOUT = 30_000;
@@ -203,20 +203,17 @@ export async function clickAt(page: Page, at: Screen, modifier?: 'Control'): Pro
 }
 
 /**
- * Drags the arrow of the manipulator along an axis of the world: it grabs the arrow on its shaft, `GRAB_AT` of its length
- * out from the pivot, and moves the pointer `DRAG_PX` pixels further along it, in steps, then releases. The arrow's
- * direction on the screen is that of one millimetre along the axis from the pivot.
+ * Drags the arrow of the manipulator that points along `direction` (a vector of the world, from the pivot): it grabs the
+ * arrow on its shaft, `GRAB_AT` of its length out from the pivot, and moves the pointer `DRAG_PX` pixels further along
+ * it, in steps, then releases. The arrow's direction on the screen is that of one millimetre along `direction` from the
+ * pivot.
  */
-export async function dragArrow(page: Page, pivot: Point, axis: 0 | 1 | 2): Promise<void> {
-  const origin = await screenOf(page, pivot);
-  const tip = await screenOf(page, [
-    pivot[0] + (axis === 0 ? 1 : 0),
-    pivot[1] + (axis === 1 ? 1 : 0),
-    pivot[2] + (axis === 2 ? 1 : 0),
-  ]);
-  const length = Math.hypot(tip.x - origin.x, tip.y - origin.y);
-  const [ux, uy] = [(tip.x - origin.x) / length, (tip.y - origin.y) / length];
-  const grab = { x: origin.x + ux * ARROW_PX * GRAB_AT, y: origin.y + uy * ARROW_PX * GRAB_AT };
+export async function dragArrowAlong(page: Page, pivot: Point, direction: Point): Promise<void> {
+  const base = await screenOf(page, pivot);
+  const tip = await screenOf(page, [pivot[0] + direction[0], pivot[1] + direction[1], pivot[2] + direction[2]]);
+  const length = Math.hypot(tip.x - base.x, tip.y - base.y);
+  const [ux, uy] = [(tip.x - base.x) / length, (tip.y - base.y) / length];
+  const grab = { x: base.x + ux * ARROW_PX * GRAB_AT, y: base.y + uy * ARROW_PX * GRAB_AT };
   await page.mouse.move(grab.x, grab.y, { steps: 3 });
   await page.mouse.down();
   const steps = Array.from({ length: DRAG_STEPS }, (_, i) => (DRAG_PX * (i + 1)) / DRAG_STEPS);
@@ -227,6 +224,11 @@ export async function dragArrow(page: Page, pivot: Point, axis: 0 | 1 | 2): Prom
   );
   await page.mouse.up();
   await settled(page);
+}
+
+/** Drags the arrow of the manipulator along an axis of the world (see `dragArrowAlong`). */
+export function dragArrow(page: Page, pivot: Point, axis: 0 | 1 | 2): Promise<void> {
+  return dragArrowAlong(page, pivot, [axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0]);
 }
 
 /** Opens the page, waits for the kernel and starts a new part. */
@@ -263,3 +265,70 @@ export async function createBox(page: Page): Promise<void> {
 
 /** The faces of the box the tool Box makes: six sides of two by two faces. */
 export const BOX_FACES = 24;
+
+/** Finishes the open sketch by the button of its page and waits until the part is back in the model. */
+export async function finishSketch(page: Page): Promise<void> {
+  await page.locator('.pm-ok').click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+}
+
+/**
+ * Adds an arc to the open sketch as one batch: its centre, its start, a point on it and its end, in the plane of the
+ * sketch. The points must lie on one circle round the centre.
+ */
+export async function addArc(
+  page: Page,
+  centre: readonly [number, number],
+  start: readonly [number, number],
+  mid: readonly [number, number],
+  end: readonly [number, number],
+): Promise<void> {
+  await page.evaluate(
+    async (points) => {
+      await window.purrametric?.actions.editSketch([
+        ...points.map(([x, y]) => ({ type: 'addPoint' as const, position: [x, y, 0] as [number, number, number] })),
+        {
+          type: 'addEntity',
+          geometry: {
+            type: 'arc',
+            center: { type: 'created', op: 0, index: 0 },
+            start: { type: 'created', op: 1, index: 0 },
+            mid: { type: 'created', op: 2, index: 0 },
+            end: { type: 'created', op: 3, index: 0 },
+          },
+          construction: false,
+        },
+      ]);
+    },
+    [centre, start, mid, end] as const,
+  );
+}
+
+/** The curves of the sketches of the view behind the open cage, by the names of their entities. */
+export function sketchCurves(page: Page): Promise<readonly number[]> {
+  return page.evaluate(
+    () => window.purrametric?.store.getState().views.Base.sketches.flatMap((s) => s.curves.map((c) => c.entity)) ?? [],
+  );
+}
+
+/**
+ * Picks the curve of the model named `name` into the active field of the tool, by a click where the pointer hovers it.
+ *
+ * # Preconditions
+ * The tool has a field that takes curves and it is active, so that the view lets the pointer hover curves.
+ */
+export async function pickCurve(page: Page, name: number): Promise<void> {
+  const at = await pointAtObject(page, name, CURVE_SCAN_STEP);
+  await page.mouse.click(at.x, at.y);
+  await settled(page);
+}
+
+/** The values of the tool of the open cage, as the store holds them. */
+export function toolValues(page: Page): Promise<Readonly<Record<string, unknown>>> {
+  return page.evaluate(() => ({ ...window.purrametric?.store.getState().subd?.tool?.values }));
+}
+
+/** The largest deviation the last edit or preview of the open cage measured, or none. */
+export function deviation(page: Page): Promise<number | null> {
+  return page.evaluate(() => window.purrametric?.store.getState().subd?.deviation ?? null);
+}

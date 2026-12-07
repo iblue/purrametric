@@ -387,6 +387,28 @@ describe('matches and the deviation', () => {
     expect(app.store.getState().subd).toMatchObject({ matches: [MATCH], deviation: null });
   });
 
+  it('keep the deviation of the last edit while a preview shows its own, and lose it where the cage is another', async () => {
+    const { app, kernel } = await OPEN();
+    kernel.deviation = 0.25;
+    await app.actions.editSubd([moved(1)]);
+    expect(app.store.getState().subd).toMatchObject({ deviation: 0.25, keptDeviation: 0.25 });
+    // The preview shows the deviation of what it makes, and the end of the preview the one of the history again.
+    kernel.deviation = 0.5;
+    await app.actions.previewSubd([moved(2)]);
+    expect(app.store.getState().subd).toMatchObject({ deviation: 0.5, keptDeviation: 0.25 });
+    kernel.deviation = null;
+    await app.actions.endSubdPreview();
+    expect(app.store.getState().subd).toMatchObject({ deviation: 0.25, keptDeviation: 0.25 });
+    // A preview that measures none shows none, and the kept one returns after it.
+    await app.actions.previewSubd([moved(2)]);
+    expect(app.store.getState().subd?.deviation).toBeNull();
+    await app.actions.endSubdPreview();
+    expect(app.store.getState().subd?.deviation).toBe(0.25);
+    // An undo shows a cage no edit measured.
+    await app.actions.undoSubd();
+    expect(app.store.getState().subd).toMatchObject({ deviation: null, keptDeviation: null });
+  });
+
   it('are removed by their position, as a step of the history, and the view without them is held', async () => {
     const { app, kernel, transport } = await OPEN();
     kernel.matches = [MATCH, { ...MATCH, chain: [3, 4] }];

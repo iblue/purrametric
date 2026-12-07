@@ -362,10 +362,38 @@ export interface SubdState {
   /** The matches the feature keeps with the cage, as the last view listed them. */
   readonly matches: readonly Revived<SubdMatchView>[];
   /**
-   * The largest distance, in mm, between the surface and what the operations of the last edit or preview put it on
-   * (measured by Match); none if they measured none.
+   * The largest distance, in mm, between the surface of the cage as shown and what the operations that made it put it on
+   * (measured by Match); none if they measured none: that of the preview while one is shown, else `keptDeviation`.
    */
   readonly deviation: number | null;
+  /** The deviation of the last edit, which the cage of the history has; none after an undo, a redo or a removed match. */
+  readonly keptDeviation: number | null;
+}
+
+/**
+ * The deviations of the cage after the kernel answered a request on it with the largest distance its operations measured.
+ * An edit makes the cage and its deviation the ones of the history; a preview shows its own while the kept one stays; the
+ * end of a preview shows the kept one again; every other request (opening, undo, redo, removing a match) shows another
+ * cage than any edit measured, so none.
+ *
+ * # Preconditions
+ * `request` is the type of the request the kernel answered with a view of the cage.
+ */
+export function deviationsAfter(
+  request: string,
+  reported: number | null,
+  open: Pick<SubdState, 'keptDeviation'>,
+): Pick<SubdState, 'deviation' | 'keptDeviation'> {
+  switch (request) {
+    case 'editSubd':
+      return { deviation: reported, keptDeviation: reported };
+    case 'previewSubd':
+      return { deviation: reported, keptDeviation: open.keptDeviation };
+    case 'endSubdPreview':
+      return { deviation: open.keptDeviation, keptDeviation: open.keptDeviation };
+    default:
+      return { deviation: null, keptDeviation: null };
+  }
 }
 
 /** The kinds a click selects when the mode opens: all three. */

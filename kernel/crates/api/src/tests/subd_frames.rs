@@ -64,7 +64,10 @@ fn the_frame_of_a_selection_is_that_of_the_surface_at_its_vertices_in_the_cage_a
         [0.0, 0.0, 10.0],
     )]);
     let previewed = frame_of(&mut cage, selection);
-    assert!((previewed.origin[2] - frame.origin[2] - 10.0).abs() < 1e-4, "{previewed:?}");
+    assert!(
+        (previewed.origin[2] - frame.origin[2] - 10.0).abs() < 1e-4,
+        "{previewed:?}"
+    );
 }
 
 #[test]

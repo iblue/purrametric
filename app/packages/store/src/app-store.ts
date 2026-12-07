@@ -64,6 +64,7 @@ import { keptFlat, type OpenFlat } from './surface-sketch';
 import {
   ALL_KINDS,
   applySubdView,
+  deviationsAfter,
   EMPTY_SUBD,
   heldSelection,
   holdsElement,
@@ -1040,7 +1041,11 @@ export function createApp(dependencies: AppDependencies): App {
    * keeps what the cage still has (or becomes what the tool left selected, with `adoptSelection`), and the history
    * flags, findings and the error of the view are those of the view.
    */
-  const applySubdReply = (body: Extract<Revived<ReplyBody>, { readonly type: 'subd' }>, adoptSelection: boolean) => {
+  const applySubdReply = (
+    body: Extract<Revived<ReplyBody>, { readonly type: 'subd' }>,
+    adoptSelection: boolean,
+    request: string,
+  ) => {
     const { subd: view } = body;
     changeCage((open) => {
       const held = applySubdView(open.held, view);
@@ -1056,7 +1061,7 @@ export function createApp(dependencies: AppDependencies): App {
         findings: view.findings,
         error: view.error,
         matches: view.matches,
-        deviation: body.deviation,
+        ...deviationsAfter(request, body.deviation, open),
         refusal: null,
         checked: view.previewing ? open.checked : null,
         hovered: open.hovered.filter((element) => holdsElement(held.cage, element)),
@@ -1089,7 +1094,7 @@ export function createApp(dependencies: AppDependencies): App {
     if (outcome.kind !== 'ok' || outcome.body.type !== 'subd') {
       return { kind: 'failed' };
     }
-    applySubdReply(outcome.body, adoptSelection);
+    applySubdReply(outcome.body, adoptSelection, body.type);
     return {
       kind: 'ok',
       created: outcome.body.created,
@@ -1122,6 +1127,7 @@ export function createApp(dependencies: AppDependencies): App {
         error: view.error,
         matches: view.matches,
         deviation: null,
+        keptDeviation: null,
         refusal: null,
         checked: null,
         hovered: [],
