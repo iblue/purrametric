@@ -49,55 +49,95 @@ impl Nurbs<Vec3> {
     /// assert!(middle.points()[0].dist(points[1]) < 1e-12);
     /// ```
     pub fn piece(&self, t0: f64, t1: f64) -> Result<Nurbs<Vec3>, NurbsError> {
-        assert!(
-            compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") == Ordering::Less,
-            "a piece of a curve runs over a range t0 < t1, got [{t0}, {t1}]"
-        );
-        let knots = self.knots();
-        let p = knots.degree();
-        // The representative period of the range on a periodic curve, moved back at the end.
-        let shift = t0 - knots.reduce(t0);
-        let (a, b) = (t0 - shift, t1 - shift);
-        let first = knots.span(a) as isize;
-        // The last interval that starts at or before b, so that a control point lies beyond b for its insertion; on an
-        // open curve at most the last of its range, where b is the end of the knots and needs no insertion.
-        let mut last = first;
-        let reaches = |k: f64| {
-            same_parameter(k, b)
-                || compare_exact(
-                    k,
-                    b,
-                    "knots against the end of a range: the intervals that start at or before it",
-                ) == Ordering::Less
-        };
-        while reaches(knots.knot(last + 1)) && (knots.is_periodic() || ((last + 1) as usize) < knots.count()) {
-            last += 1;
-        }
-        let mut local: Vec<f64> = (first - p as isize..=last + p as isize + 1)
-            .map(|i| knots.knot(i))
-            .collect();
-        let mut lines = vec![
-            (first - p as isize..=last)
-                .map(|i| {
-                    let w = self.weight(i);
-                    (self.point(i) * w, w)
-                })
-                .collect::<Vec<_>>(),
-        ];
-        // An end within the parameter resolution of a knot of the window is that knot.
-        let snapped = |t: f64, local: &[f64]| local.iter().copied().find(|&k| same_parameter(k, t)).unwrap_or(t);
-        let (a, b) = (snapped(a, &local), snapped(b, &local));
-        clamp_ends(p, &mut local, &mut lines, a, b);
-        let piece_knots: Vec<f64> = local.iter().map(|k| k + shift).collect();
-        let line = &lines[0];
+        let clamped = clamped_polygons(self.knots(), (t0, t1), 1, |_, i| {
+            let w = self.weight(i);
+            (self.point(i) * w, w)
+        });
+        let line = &clamped.lines[0];
         let points = line.iter().map(|&(q, w)| q * (1.0 / w)).collect();
         let weights = if self.is_rational() {
             line.iter().map(|&(_, w)| w).collect()
         } else {
             Vec::new()
         };
-        let knots = KnotVector::new(p, piece_knots, false)?;
+        let knots = KnotVector::new(self.knots().degree(), clamped.knots, false)?;
         Nurbs::new(Arc::new(knots), points, weights)
+    }
+}
+
+/// The control polygons of one or several curves over the knots of one direction, clamped to a range
+/// ([`clamped_polygons`]).
+///
+/// Invariant: every polygon has `knots.len() − degree − 1` points, as the knots of a clamped curve have. Established by
+/// [`clamped_polygons`].
+pub(crate) struct ClampedPolygons {
+    /// The knots of the piece, shifted back to the period the range lies in.
+    pub knots: Vec<f64>,
+    /// The polygons, per curve the homogeneous control points w · P with their weights w.
+    pub lines: Vec<Vec<(Vec3, f64)>>,
+}
+
+/// The control polygons of `count` curves that share the knots `knots` (the lines of a surface along one direction)
+/// over the range [t0, t1], clamped at t0 and t1 ([`clamp_ends`]): the window of the knots and of each polygon over the
+/// range, with the insertions at its ends. The piece of a curve ([`Nurbs::piece`]) and of a surface in one direction
+/// (`NurbsSurface::restricted`) are this and the assembly of what it returns.
+///
+/// # Parameters
+/// - `knots`: the knots of the direction.
+/// - `t0`: the start of the range.
+/// - `t1`: the end of the range.
+/// - `count`: the number of curves.
+/// - `at`: the homogeneous control point w · P and the weight w of curve `line` at the index `i` (a periodic
+///   direction asks it beyond its count).
+///
+/// # Preconditions
+/// t0 < t1, both finite, further apart than the parameter resolution; for an open direction the range lies in the range
+/// of its knots within the parameter resolution, for a periodic one it spans at most one period.
+///
+/// # Cost
+/// O((p + spans of the range) · p) per curve for the degree p, with the allocations of the window.
+pub(crate) fn clamped_polygons(
+    knots: &KnotVector,
+    (t0, t1): (f64, f64),
+    count: usize,
+    at: impl Fn(usize, isize) -> (Vec3, f64),
+) -> ClampedPolygons {
+    assert!(
+        compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") == Ordering::Less,
+        "a piece runs over a range t0 < t1, got [{t0}, {t1}]"
+    );
+    let p = knots.degree();
+    // The representative period of the range on a periodic curve, moved back at the end.
+    let shift = t0 - knots.reduce(t0);
+    let (a, b) = (t0 - shift, t1 - shift);
+    let first = knots.span(a) as isize;
+    // The last interval that starts at or before b, so that a control point lies beyond b for its insertion; on an
+    // open curve at most the last of its range, where b is the end of the knots and needs no insertion.
+    let mut last = first;
+    let reaches = |k: f64| {
+        same_parameter(k, b)
+            || compare_exact(
+                k,
+                b,
+                "knots against the end of a range: the intervals that start at or before it",
+            ) == Ordering::Less
+    };
+    while reaches(knots.knot(last + 1)) && (knots.is_periodic() || ((last + 1) as usize) < knots.count()) {
+        last += 1;
+    }
+    let mut local: Vec<f64> = (first - p as isize..=last + p as isize + 1)
+        .map(|i| knots.knot(i))
+        .collect();
+    let mut lines: Vec<Vec<(Vec3, f64)>> = (0..count)
+        .map(|line| (first - p as isize..=last).map(|i| at(line, i)).collect())
+        .collect();
+    // An end within the parameter resolution of a knot of the window is that knot.
+    let snapped = |t: f64, local: &[f64]| local.iter().copied().find(|&k| same_parameter(k, t)).unwrap_or(t);
+    let (a, b) = (snapped(a, &local), snapped(b, &local));
+    clamp_ends(p, &mut local, &mut lines, a, b);
+    ClampedPolygons {
+        knots: local.iter().map(|k| k + shift).collect(),
+        lines,
     }
 }
 

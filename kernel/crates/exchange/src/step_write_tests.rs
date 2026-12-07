@@ -3,6 +3,7 @@
 //! surfaces; the special topology (rings, closed edges on closed B-splines, faces without loops, poles, holes,
 //! cavities, two bodies, a mirrored body), the header and the failures.
 
+use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
@@ -222,11 +223,17 @@ fn round_trip(world: &World, bodies: &[BodyId]) -> (WrittenStep, World, Vec<Body
     for (&a, &b) in bodies.iter().zip(&back) {
         let (original, again) = (world.body(a), read.body(b));
         let rings = original.edges().filter(|e| e.is_ring()).count();
-        assert_eq!(again.faces().count(), original.faces().count(), "faces");
-        assert_eq!(again.edges().count(), original.edges().count(), "edges");
+        // A face the writer cut in two comes back as two faces, with the new edge and its vertex.
+        let cuts = written
+            .cut_faces
+            .iter()
+            .filter(|&&f| original.faces().any(|g| g.id() == f))
+            .count();
+        assert_eq!(again.faces().count(), original.faces().count() + cuts, "faces");
+        assert_eq!(again.edges().count(), original.edges().count() + cuts, "edges");
         assert_eq!(
             again.vertices().count(),
-            original.vertices().count() + rings,
+            original.vertices().count() + rings + cuts,
             "vertices"
         );
         assert_eq!(again.shells().count(), original.shells().count(), "shells");
@@ -245,7 +252,12 @@ fn round_trip(world: &World, bodies: &[BodyId]) -> (WrittenStep, World, Vec<Body
         );
         let centroid_slack = gap + 2.0 * MEASURE_ACCURACY * size;
         assert!(c1.dist(c0) <= centroid_slack, "centroid {c1:?} against {c0:?}");
-        for (f, g) in original.faces().zip(again.faces()) {
+        // The faces come back in the order of the file, so that each pairs with its own where none was cut.
+        for (f, g) in original
+            .faces()
+            .zip(again.faces())
+            .take(if cuts == 0 { usize::MAX } else { 0 })
+        {
             let exact = matches!(
                 f.surface(),
                 Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
@@ -657,10 +669,12 @@ fn a_twisted_sweep_is_fitted_within_the_accuracy() {
 }
 
 #[test]
-fn a_ring_twisted_onto_its_neighbour_is_refused_for_its_seam_and_one_without_a_twist_is_written() {
+fn a_ring_twisted_onto_its_neighbour_is_written_as_the_two_pieces_of_its_face_and_one_without_a_twist_as_it_is() {
     // A square swept around a whole circle: with a quarter turn of twist each side comes back as its neighbour, so the
-    // sides are one face that runs through its edge at the start twice, a quarter of its period shifted; without a
-    // twist each side closes on itself.
+    // sides are one face that runs through its edge at the start twice, a quarter of its period shifted, which no
+    // surface closes across: it is written as two faces, the halves of the side on each side of its middle line, that
+    // share the edge and a new one along that line. Without a twist each side closes on itself and is written as it
+    // is.
     let (radius, half) = (5.0, 0.5);
     let square = polygon(&[
         Vec3::new(radius - half, -half, 0.0),
@@ -690,16 +704,35 @@ fn a_ring_twisted_onto_its_neighbour_is_refused_for_its_seam_and_one_without_a_t
             .expect("a ring");
         world.remove_body(profile);
         assert_eq!(world.body(solid).faces().count(), sides);
-        if sides == 4 {
-            round_trip(&world, &[solid]);
-        } else {
-            let body = [StepBody {
-                body: solid,
-                name: "twisted",
-            }];
-            let error = write_step(&world, &body, &HEADER).expect_err("a seam that does not close");
-            assert!(matches!(error, StepWriteError::Seam(_)), "{error:?}");
+        let (written, read, back) = round_trip(&world, &[solid]);
+        let cut = usize::from(sides == 1);
+        assert_eq!(written.cut_faces.len(), cut, "{sides} sides");
+        assert_eq!(read.body(back[0]).faces().count(), sides + cut, "{sides} sides");
+        // In the file, whatever was cut, every edge is a boundary of exactly two faces: no face meets itself along an
+        // edge any more, which a reader would take for a closure of its surface.
+        let file = crate::Part21::parse(written.text.as_bytes()).expect("well formed");
+        let faces = file
+            .instances()
+            .filter(|(_, i)| i.simple_name() == Some("ADVANCED_FACE"))
+            .count();
+        assert_eq!(faces, sides + cut, "{sides} sides");
+        let mut uses: BTreeMap<u64, usize> = BTreeMap::new();
+        for (_, instance) in file
+            .instances()
+            .filter(|(_, i)| i.simple_name() == Some("ORIENTED_EDGE"))
+        {
+            let edge = instance.first_part().1[3].as_reference().expect("an edge");
+            *uses.entry(edge).or_default() += 1;
         }
+        assert!(uses.values().all(|&n| n == 2), "{sides} sides: {uses:?}");
+        // Every face has a surface of its own, the two pieces each its half: a reader finds the edge both lie along at
+        // the rim of the piece it bounds, not of the other.
+        let surfaces: std::collections::BTreeSet<u64> = file
+            .instances()
+            .filter(|(_, i)| i.simple_name() == Some("ADVANCED_FACE"))
+            .map(|(_, i)| i.first_part().1[2].as_reference().expect("a surface"))
+            .collect();
+        assert_eq!(surfaces.len(), sides + cut, "{sides} sides");
     }
 }
 

@@ -437,33 +437,33 @@ fn volume_after(part: &pm_features::Part, at: usize, body: usize) -> f64 {
 const SUM_TOLERANCE: f64 = 1e-6;
 
 #[test]
-fn a_cylinder_whose_cap_lies_in_one_flat_face_of_the_bottom_adds_or_takes_its_volume() {
+fn a_cylinder_whose_cap_lies_in_the_flat_bottom_adds_or_takes_its_volume() {
     // The pebble is the first body, the cylinder the second, the Boolean the fourth feature (the sketch and the
-    // extrusion come between): the boss under the bottom adds its volume, the bore from the bottom takes it.
+    // extrusion come between): the boss under the bottom adds its volume, the bore from the bottom takes it. The cap
+    // lies in one of the four Faces of the flat middle of the bottom, or across all four: about the Vertex where they
+    // meet, each Face holding a quarter of its circle, or beside it, where the start of the circle lies in a Face and
+    // that Face holds its arc in two sections, one on each side of the start.
     for (case, sign) in [
         ("interop/boolean/pebble-united-with-a-cylinder-on-its-bottom", 1.0),
         ("interop/boolean/pebble-cut-by-a-cylinder-from-its-bottom", -1.0),
-    ] {
-        let part = regenerated(case);
-        let (pebble, cylinder) = (volume_after(&part, 0, 0), volume_after(&part, 2, 1));
-        assert_near(case, volume(&part, 0), pebble + sign * cylinder, SUM_TOLERANCE);
-        assert_eq!(last(&part).bodies().len(), 1, "{case}: one body");
-    }
-}
-
-#[test]
-#[ignore = "kernel bug: an Edge that lies on several Faces of a flat bottom, a part of it on each, is no section of any"]
-fn a_cylinder_whose_cap_lies_across_the_flat_faces_of_the_bottom_adds_or_takes_its_volume() {
-    for (case, sign) in [
         (
             "interop/boolean/pebble-united-with-a-cylinder-across-its-flat-bottom",
             1.0,
         ),
         ("interop/boolean/pebble-cut-by-a-cylinder-across-its-flat-bottom", -1.0),
+        (
+            "interop/boolean/pebble-united-with-a-cylinder-across-its-flat-bottom-beside-its-middle",
+            1.0,
+        ),
+        (
+            "interop/boolean/pebble-cut-by-a-cylinder-across-its-flat-bottom-beside-its-middle",
+            -1.0,
+        ),
     ] {
         let part = regenerated(case);
         let (pebble, cylinder) = (volume_after(&part, 0, 0), volume_after(&part, 2, 1));
         assert_near(case, volume(&part, 0), pebble + sign * cylinder, SUM_TOLERANCE);
+        assert_eq!(last(&part).bodies().len(), 1, "{case}: one body");
     }
 }
 

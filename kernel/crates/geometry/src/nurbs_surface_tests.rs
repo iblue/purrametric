@@ -1017,3 +1017,71 @@ fn a_planar_patch_has_a_regular_range_at_every_reach_of_its_rays() {
         }
     }
 }
+
+/// The largest distance between `a` and `b` at a grid of 7 × 7 parameters over `region`.
+fn largest_difference(a: &NurbsSurface, b: &NurbsSurface, region: Box2) -> f64 {
+    let mut largest: f64 = 0.0;
+    for i in 0..=6 {
+        for j in 0..=6 {
+            let u = region.min.x + (region.max.x - region.min.x) * i as f64 / 6.0;
+            let v = region.min.y + (region.max.y - region.min.y) * j as f64 / 6.0;
+            largest = largest.max(a.eval(u, v).dist(b.eval(u, v)));
+        }
+    }
+    largest
+}
+
+#[test]
+fn a_restriction_is_the_same_surface_over_its_range_in_either_direction() {
+    // The wave has an inner knot in u at 0.5: a restriction from within one span to within the other, and one in v.
+    let wave = wave();
+    let part = wave.restricted(ParameterAxis::U, 0.2, 0.8).expect("regular");
+    assert!(part.u_knots().range() == (0.2, 0.8) && part.v_knots().range() == (0.0, 1.0));
+    assert!(largest_difference(&part, &wave, region(0.2, 0.8, 0.0, 1.0)) < 1e-12);
+    let part = wave.restricted(ParameterAxis::V, 0.25, 0.5).expect("regular");
+    assert!(part.v_knots().range() == (0.25, 0.5) && part.u_knots().range() == (0.0, 1.0));
+    assert!(largest_difference(&part, &wave, region(0.0, 1.0, 0.25, 0.5)) < 1e-12);
+    // At a knot, and over the whole range, the same.
+    let part = wave.restricted(ParameterAxis::U, 0.0, 0.5).expect("regular");
+    assert!(largest_difference(&part, &wave, region(0.0, 0.5, 0.0, 1.0)) < 1e-12);
+    let whole = wave.restricted(ParameterAxis::U, 0.0, 1.0).expect("regular");
+    assert!(largest_difference(&whole, &wave, region(0.0, 1.0, 0.0, 1.0)) < 1e-12);
+}
+
+#[test]
+fn the_restriction_of_a_rational_surface_keeps_its_weights() {
+    // The quarter cylinder is rational in u: the half of its arc is the same arc, a circle of radius 2 still.
+    let quarter = quarter_cylinder();
+    let half = quarter.restricted(ParameterAxis::U, 0.0, 0.5).expect("regular");
+    assert!(half.is_rational());
+    assert!(largest_difference(&half, &quarter, region(0.0, 0.5, 0.0, 1.0)) < 1e-12);
+    for (u, v) in [(0.1, 0.3), (0.5, 0.9)] {
+        let p = half.eval(u, v);
+        assert!((sqrt(p.x * p.x + p.y * p.y) - 2.0).abs() < 1e-12, "{p:?}");
+    }
+}
+
+#[test]
+fn the_restriction_across_a_periodic_direction_leaves_it_periodic() {
+    // The tube is periodic in u and open in v: a restriction in v keeps u as it is, and one in u is open.
+    let tube = tube();
+    let band = tube.restricted(ParameterAxis::V, 0.3, 0.9).expect("regular");
+    assert!(band.u_knots().is_periodic() && !band.v_knots().is_periodic());
+    assert!(largest_difference(&band, &tube, region(0.0, 5.0, 0.3, 0.9)) < 1e-12);
+    let arc = tube.restricted(ParameterAxis::U, 1.0, 3.0).expect("regular");
+    assert!(!arc.u_knots().is_periodic() && arc.v_knots().range() == tube.v_knots().range());
+    assert!(largest_difference(&arc, &tube, region(1.0, 3.0, 0.0, 1.0)) < 1e-12);
+}
+
+#[test]
+fn the_two_halves_of_a_restriction_meet_in_the_same_line() {
+    // Cut at u = 0.35 and restricted on each side, the surfaces share the line there: the halves of a face that is
+    // written as two.
+    let wave = wave();
+    let low = wave.restricted(ParameterAxis::U, 0.0, 0.35).expect("regular");
+    let high = wave.restricted(ParameterAxis::U, 0.35, 1.0).expect("regular");
+    for v in [0.0, 0.3, 0.8, 1.0] {
+        assert!(low.eval(0.35, v).dist(high.eval(0.35, v)) < 1e-12);
+        assert!(low.eval(0.35, v).dist(wave.eval(0.35, v)) < 1e-12);
+    }
+}

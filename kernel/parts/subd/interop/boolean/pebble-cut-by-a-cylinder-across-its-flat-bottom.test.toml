@@ -1,0 +1,14 @@
+description = "The pebble cut by a cylinder of radius 1 mm and 4 mm long standing in it on its flat bottom, whose cap lies across the four Faces the conversion makes of the middle Face of the bottom, round the Vertex at its middle, each Face holding a quarter of the circle: a blind bore from the bottom, open across the four Faces. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: V = V(pebble) − V(cylinder) = 778.1356 − π · 1² · 4 = 778.1356 − 12.5664 = 765.5692; the volume of the pebble is that of the part before the Boolean. The area is that of the pebble less the opening, 460.6371 − 3.1416, plus the wall and the floor of the bore, 25.1327 + 3.1416: 485.7698. The circle of the opening is cut by the Edges between the four Faces into four arcs: 3 Edges and 3 Vertices more than the cap inside one Face has (crates/testing/tests/subd_interop.rs).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 170
+edges = 341
+vertices = 173
+genus = 0
+volume = 765.5692089858594
+area = 485.769815881129
+centroid = [0.0006798060075453064, 0.005831458192148954, -0.10859291032238777]

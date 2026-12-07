@@ -40,11 +40,21 @@
 //! general way of every other pair: a curve without Taylor pieces (an intersection curve) and a surface without a
 //! signed distance (a NURBS, procedural or blend surface, on its patches where they apply).
 //!
-//! **A section of the probes is the whole range**: the curve lies on the surface where it comes within the
-//! tolerance of it at a start value and lies within the tolerance of the whole surface (unbounded by `uv`, as sections
-//! are not clipped) at every start value of the range. A run of start values within the tolerance that does not
-//! extend to the whole range is where the curve passes the surface in a shallow cut: a touch where it comes closest,
-//! as the closed forms decide a conic that is not parallel to a plane.
+//! **A section of the probes** is where the curve lies on the surface. Over the whole range: the curve comes within the
+//! tolerance of the whole surface (unbounded by `uv`, as sections are not clipped) at every start value. Over a part
+//! of it: the band, where the curve is within the tolerance of the surface over `uv`, falls into parts, and a part is
+//! decided by what the curve does against the surface inside it, not by how it ends ([`Job::parts_of_touches`]). It
+//! crosses the surface (the borders of the part, where the distance reaches the tolerance, lie on opposite sides), it
+//! runs through (the distance leads one way at every place where the curve faces the surface), it bends against the
+//! surface (the normal curvatures differ with one sign at every such place), or it lies on it: the first is points as
+//! a piercing, a shallow cut of a conic that is not parallel to a plane a touch where the curve comes closest, as the
+//! closed forms decide it, the second the points as found, the third one touch, the last a section from border to
+//! border. A border lies on a side of the surface or beyond the rim of its range, where the foot of the point is held
+//! on the rim and the distance is that from the rim; there the section ends where the curve has left the rim by the
+//! tolerance, and a part whose every place is held on the rim keeps its point, the touch of the rim of a curve that
+//! passes it. The range of a closed curve has no end: a part reaching its seam goes on beyond it, a section on each
+//! side. A part that reaches the end of the range of an open curve keeps its point: the rule at an end of the range is
+//! that of the band, still open for the probes and the closed forms.
 //!
 //! **Not clipped:** points whose foot lies outside the parameter range `uv` are dropped, but sections are not clipped
 //! to it. Their curve in the parameter plane is exact over the whole section, and every caller trims them with the
@@ -81,6 +91,8 @@ use crate::{
 
 mod band;
 mod monotone;
+#[cfg(test)]
+mod parts_tests;
 
 /// See [`crate::GeometricAlgorithmsCurve::intersect_surface`]: the closed form of the pair ([`Job::closed_form`]),
 /// otherwise the general way.
@@ -372,6 +384,24 @@ impl Probe {
             Place::On { continued } => (continued.sign() * self.distance, self.rate, self.bend),
             Place::Beside => unreachable!("a point lies beside the range only where its foot is held, at {self:?}"),
         }
+    }
+
+    /// The distance from the surface over the range of the probes (not negative) and its rate along the curve: where
+    /// the foot lies on the surface the signed distance counted on the side of the point (where the point lies on the
+    /// surface, on the side the offset points to), at a foot held on the rim the distance from the rim.
+    ///
+    /// # Cost
+    /// O(1).
+    fn unsigned(&self) -> (f64, f64) {
+        let rate = match (self.held, self.place) {
+            (true, _) | (false, Place::Above) => self.rate,
+            (false, Place::Below) => -self.rate,
+            (false, Place::On { continued }) => continued.sign() * self.rate,
+            (false, Place::Beside) => {
+                unreachable!("a point lies beside the range only where its foot is held, at {self:?}")
+            }
+        };
+        (self.distance, rate)
     }
 
     /// The side of the rate of the distance itself (falling: `Less`, towards the surface) by the change it makes over
@@ -1614,18 +1644,19 @@ impl<'g> Job<'g> {
         Ok(self.finish(points, sections))
     }
 
-    /// The touches among `points` decided as the band decides a part of it with borders of one sign
-    /// ([`pm_numerics::Band`], see the module): a touch where the distance is curved over the part of the band about
-    /// it, otherwise the curve lies on the surface over the part, a section with its curve in the parameter plane
-    /// fitted. Curved means that the curve bends against the surface with one sign at every place asked and by more
-    /// than the accuracy of the distance over the part ([`Job::curved_at`]). Asked first at the touch and at the start
-    /// values from the last beyond the tolerance before it to the first after it ([`Job::bracket_about`]), over the
-    /// zone a touch of the curvature at the touch has: where the distance is curved there, the part, which lies in
-    /// that bracket, is a touch without its borders. Otherwise the borders are sought ([`Job::part_about`]) and the
-    /// curvature asked at the touch, at both borders and at the start values between, over the longer half of the
-    /// part. A touch whose part reaches an end of the run of start values or lies beside the range keeps its point:
-    /// the rule of the band at an end is that of the closed forms, still open there, and beside the range the distance
-    /// is that from the rim, which the question of the boundary of the face answers.
+    /// The touches among `points` decided as the part of the band they lie in is decided (see the module): the curve
+    /// lies on the surface over the part, a section with its curve in the parameter plane fitted, or the touch keeps
+    /// its point. It keeps it where the part is curved (the curve bends against the surface with one sign at every
+    /// place where it faces the surface and by more than the accuracy of the distance over the part,
+    /// [`Job::curved_at`]), where the distance runs through the part ([`Job::runs_through`]), where the stretch on
+    /// which the curve faces the surface is no longer than the tolerance ([`Job::stretch_is_longer_than_tolerance`]),
+    /// and where there is no part to decide ([`Job::bracket_about`]).
+    ///
+    /// The curvature is asked first at the touch and at the start values from the last beyond the tolerance before it
+    /// to the first after it, over the zone a touch of the curvature at the touch has: where the distance is curved
+    /// there, the part, which lies in that bracket, is a touch without its borders. Otherwise the borders are sought
+    /// ([`Job::part_about`]) and all asked at the touch, at the borders and at the start values between, over the
+    /// longer half of the part.
     ///
     /// What the band proves by enclosures, this measures by probes, at the start values and at the borders: it serves
     /// the curves and surfaces the enclosures of the band do not reach (a curve on a surface, and a surface without a
@@ -1647,9 +1678,13 @@ impl<'g> Job<'g> {
         let mut kept = Vec::with_capacity(points.len());
         let mut sections = Vec::new();
         for p in points {
+            // A touch in the section made from another touch of the same part is that section's ([`Job::finish`]).
+            let in_section = sections
+                .iter()
+                .any(|s: &CurveSurfaceSection| Range::new(s.t0, s.t1).holds(p.t) == Placement::Within);
             let bracket = match p.contact {
-                Contact::Tangential => self.bracket_about(p.t, runs),
-                Contact::Transversal => None,
+                Contact::Tangential if !in_section => self.bracket_about(p.t, runs),
+                Contact::Tangential | Contact::Transversal => None,
             };
             let Some(bracket) = bracket else {
                 kept.push(p);
@@ -1664,7 +1699,16 @@ impl<'g> Job<'g> {
                 .derivatives(p.uv.x, p.uv.y, 2)
                 .normal_curvature_gap(&self.curve.derivatives(p.t, 2))
                 .map(|gap| second_order_reach(gap, self.tol + depth));
-            let places = || bracket.ts.iter().zip(bracket.probes).map(|(&s, q)| (s, q.foot));
+            // The places where the curve faces the surface: those whose foot is not held on the rim of the range, where
+            // the distance is that from the rim and the curve bends against nothing.
+            let places = || {
+                bracket
+                    .ts
+                    .iter()
+                    .zip(bracket.probes)
+                    .filter(|(_, q)| !q.held)
+                    .map(|(&s, q)| (s, q.foot))
+            };
             if zone.is_some_and(|reach| reach.is_finite() && self.curved_at(places().chain([at_touch]), reach)) {
                 kept.push(p);
                 continue;
@@ -1675,12 +1719,12 @@ impl<'g> Job<'g> {
                 p.position.dist(self.curve.eval(part.t1)),
                 "the halves of a part in space, the longer of which the curvature acts over; a tie changes nothing",
             );
-            let inner = places().filter(|&(s, _)| {
-                compare_exact(s, part.t0, "a start value against a border, both parameters") == Ordering::Greater
-                    && compare_exact(s, part.t1, "a start value against a border, both parameters") == Ordering::Less
-            });
-            let borders = [part.t0, part.t1].map(|s| (s, self.probe(s).foot));
-            if is_sliver(part.t0, part.t1) || self.curved_at(inner.chain(borders).chain([at_touch]), reach) {
+            let faced = self.faced(&bracket, &part);
+            let lies = !is_sliver(part.t0, part.t1)
+                && self.stretch_is_longer_than_tolerance(&faced)
+                && !self.curved_at(faced.iter().map(|&(s, q)| (s, q.foot)).chain([at_touch]), reach)
+                && !self.runs_through(faced.iter().map(|&(_, q)| q.rate), reach);
+            if !lies {
                 kept.push(p);
                 continue;
             }
@@ -1694,10 +1738,18 @@ impl<'g> Job<'g> {
     }
 
     /// The start values about the touch at t in `runs`, from the last beyond the tolerance before it to the first
-    /// beyond it after it, with their probes and the side of those two; empty where t lies in no run, where the start
-    /// values within the tolerance reach an end of its run (an end of the range, or a span left out beside it), where
-    /// the two lie on different sides (the curve crosses the surface between them) or one of them beside the range, and
-    /// where a foot of the bracket is held on the rim of the range.
+    /// beyond it after it, with their probes: the part of the band the touch lies in ([`Part`]) and its borders.
+    ///
+    /// A border is a start value beyond the tolerance, on a side of the surface or beyond the rim of the range (its
+    /// foot held there, [`Probe::side`] empty). Without one the part runs to the end of its run, which is no end of
+    /// the part only at the seam of a closed curve ([`Job::is_closed`]), where the curve goes on at its other end; at
+    /// the end of the range of an open curve and where the way on patches left out the curve beyond its places the
+    /// bracket is empty and the touch keeps its point.
+    ///
+    /// Empty as well where t lies in no run, where the borders that have a side lie on different sides (the curve
+    /// crosses the surface between them), and where every start value of the part within the tolerance has its foot
+    /// held on the rim: the curve passes the rim of the range without facing the surface, a touch of the rim, which the
+    /// question of the boundary of the face answers.
     ///
     /// # Cost
     /// A pass over the start values within the tolerance about t; no allocation.
@@ -1710,24 +1762,51 @@ impl<'g> Job<'g> {
         })?;
         let within = |p: &Probe| classify(p.distance, self.tol) != Comparison::Greater;
         let after = ts.partition_point(|&s| not_after(s, t));
-        let i = (0..after).rev().find(|&i| !within(&probes[i]))?;
-        let j = (after..ts.len()).find(|&j| !within(&probes[j]))?;
-        let side = probes[i].side()?;
-        if probes[j].side()? != side || probes[i..=j].iter().any(|p| p.held) {
+        let before = (0..after).rev().find(|&i| !within(&probes[i]));
+        let beyond = (after..ts.len()).find(|&j| !within(&probes[j]));
+        let last = ts.len() - 1;
+        // Without a border, a part runs to the end of its run. Where that is the end of the range, it is no end of the
+        // part at the seam of a closed curve, and at the end of the range of an open curve the part keeps its point.
+        // Elsewhere the way on patches left out the curve beyond its places, farther than the tolerance from the
+        // surface: the end of the run is the border.
+        let open_end = |at: f64, end: f64| same_parameter(at, end) && !self.is_closed();
+        if (before.is_none() && open_end(ts[0], self.t0)) || (beyond.is_none() && open_end(ts[last], self.t1)) {
+            return None;
+        }
+        if before.is_none() && beyond.is_none() && same_parameter(ts[0], self.t0) && same_parameter(ts[last], self.t1) {
+            // The whole range lies within the tolerance at the start values: whether the curve lies on the surface over
+            // it is the question of the whole range ([`Job::lying_on`]).
+            return None;
+        }
+        let (i, j) = (before.unwrap_or(0), beyond.unwrap_or(last));
+        let sides = [
+            before.and_then(|i| probes[i].side()),
+            beyond.and_then(|j| probes[j].side()),
+        ];
+        if let [Some(a), Some(b)] = sides
+            && a != b
+        {
+            return None;
+        }
+        let bordered = [before.is_some(), beyond.is_some()];
+        let inside = i + usize::from(bordered[0])..=j - usize::from(bordered[1]);
+        if probes[inside].iter().all(|p| p.held) {
             return None;
         }
         Some(Bracket {
             ts: &ts[i..=j],
             probes: &probes[i..=j],
-            side,
+            bordered,
             after: after - i,
         })
     }
 
     /// The part of the band about the touch at t in `bracket`: from the border before it to the border after it, each
-    /// the root of the distance on the side of the bracket against the tolerance between the end of the bracket and
-    /// the nearest start value within the tolerance, or t where none lies between ([`Roots::find_in`] on the probes,
-    /// to [`PROJECTION_TARGET`]); with the largest distance at the start values within it and at its borders.
+    /// the root of the distance against the tolerance between the end of the bracket and the nearest start value within
+    /// the tolerance, or t where none lies between ([`Roots::find_in`] on the probes, to [`PROJECTION_TARGET`]); the
+    /// distance is that from the surface over the range of the probes, from the rim of the range where the foot is held
+    /// there ([`Probe::unsigned`]). Where the bracket has no border at an end the part ends at that start value. With the
+    /// largest distance at the start values within it and at its borders.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] where a root search fails (only for values that are not numbers).
@@ -1735,25 +1814,102 @@ impl<'g> Job<'g> {
     /// # Cost
     /// Two root searches on the probes.
     fn part_about(&self, t: f64, bracket: &Bracket<'_>) -> Result<Part, IntersectionError> {
-        let (ts, probes, side) = (bracket.ts, bracket.probes, bracket.side);
+        let (ts, probes) = (bracket.ts, bracket.probes);
         let last = ts.len() - 1;
-        // The distance on the side of the bracket less the tolerance: positive beyond the band, at most zero in it.
+        // The distance less the tolerance: positive beyond the band, at most zero in it. The borders lie on the sides of
+        // the surface or beyond its rim, and the distance is the same function there.
         let over = |s: f64| {
-            let (distance, rate, _) = self.probe(s).counted_on(side);
-            (side.sign() * distance - self.tol, side.sign() * rate)
+            let (distance, rate) = self.probe(s).unsigned();
+            (distance - self.tol, rate)
         };
         let fail = |s: f64| IntersectionError::NotConverged(self.curve.eval(s));
         // The nearest start value within the band to each border, or the touch itself where none lies between.
-        let first_in = if bracket.after > 1 { ts[1] } else { t };
-        let last_in = if bracket.after < last { ts[last - 1] } else { t };
-        let t0 = Roots::find_in(over, ts[0], first_in, PROJECTION_TARGET).map_err(|_| fail(ts[0]))?;
-        let t1 = Roots::find_in(over, last_in, ts[last], PROJECTION_TARGET).map_err(|_| fail(ts[last]))?;
+        let [first, end] = [
+            usize::from(bracket.bordered[0]),
+            last - usize::from(bracket.bordered[1]),
+        ];
+        let first_in = if bracket.after > first { ts[first] } else { t };
+        let last_in = if bracket.after <= end { ts[end] } else { t };
+        let t0 = if bracket.bordered[0] {
+            Roots::find_in(over, ts[0], first_in, PROJECTION_TARGET).map_err(|_| fail(ts[0]))?
+        } else {
+            ts[0]
+        };
+        let t1 = if bracket.bordered[1] {
+            Roots::find_in(over, last_in, ts[last], PROJECTION_TARGET).map_err(|_| fail(ts[last]))?
+        } else {
+            ts[last]
+        };
         let largest = largest_exact(
-            probes[1..last].iter().map(|p| p.distance).chain([self.tol]),
+            probes[first..=end].iter().map(|p| p.distance).chain([self.tol]),
             0.0,
             "distances in the part of the band and the tolerance at its borders, the largest of which bounds them",
         );
         Ok(Part { t0, t1, largest })
+    }
+
+    /// The places of `part` where the curve faces the surface, ascending, with their probes: the start values of
+    /// `bracket` between its borders whose foot is not held on the rim of the range, and the two borders of the part
+    /// where theirs is not. At a place held on the rim the distance is that from the rim and the curve bends against
+    /// nothing.
+    ///
+    /// # Cost
+    /// Two probes at the borders; one allocation.
+    fn faced(&self, bracket: &Bracket<'_>, part: &Part) -> Vec<(f64, Probe)> {
+        let between = |s: f64| {
+            compare_exact(s, part.t0, "a start value against a border, both parameters") == Ordering::Greater
+                && compare_exact(s, part.t1, "a start value against a border, both parameters") == Ordering::Less
+        };
+        let inner = bracket
+            .ts
+            .iter()
+            .zip(bracket.probes)
+            .filter(|&(&s, q)| between(s) && !q.held)
+            .map(|(&s, &q)| (s, q));
+        let [first, last] = [part.t0, part.t1].map(|s| (s, self.probe(s)));
+        let mut faced = Vec::with_capacity(bracket.ts.len());
+        faced.extend([first].into_iter().filter(|(_, q)| !q.held));
+        faced.extend(inner);
+        faced.extend([last].into_iter().filter(|(_, q)| !q.held));
+        faced
+    }
+
+    /// True if the places `faced` of a part ([`Job::faced`]) span a stretch of the curve longer than the tolerance
+    /// ([`is_longer_than`], as for the section of a whole range): a curve that lies on the surface over less is a point
+    /// of its crossing or touch, with the zone of the band about it. False where no place faces the surface.
+    ///
+    /// # Cost
+    /// Three evaluations of the curve.
+    fn stretch_is_longer_than_tolerance(&self, faced: &[(f64, Probe)]) -> bool {
+        match (faced.first(), faced.last()) {
+            (Some(&(a, _)), Some(&(b, _))) => is_longer_than(self.curve, a, b, self.tol),
+            _ => false,
+        }
+    }
+
+    /// True if the curve repeats after its range: the range of a closed curve (a ring edge) is a circle, its ends one
+    /// place.
+    fn is_closed(&self) -> bool {
+        self.curve
+            .period()
+            .is_some_and(|p| same_parameter(self.t1 - self.t0, p))
+    }
+
+    /// True if the signed distance from the surface runs through a part of the band instead of lying in it: at every
+    /// place the rate of the distance (`rates`, the signed distance along the curve at the places of the part where
+    /// the curve faces the surface) leads one way by more than the accuracy of the distance over `reach`, a length in
+    /// space. Where the rate vanishes at a place within that accuracy the curve runs along the surface there, and where
+    /// it changes its sign the distance has an extremum in the part; neither is a monotone part.
+    ///
+    /// # Cost
+    /// One classification per rate, up to the first that decides; no allocation.
+    fn runs_through(&self, rates: impl Iterator<Item = f64>, reach: f64) -> bool {
+        let mut way: Option<Comparison> = None;
+        let mut rates = rates;
+        rates.all(|rate| match classify(rate * reach, PROJECTION_TARGET) {
+            Comparison::Within => false,
+            side => *way.get_or_insert(side) == side,
+        })
     }
 
     /// True if the distance from the surface is curved at `places` (each a parameter of the curve with its foot), as
@@ -2451,15 +2607,19 @@ impl<'g> Job<'g> {
 const NEARER_STEPS: usize = 3;
 
 /// The start values about a touch of the general way, from the last beyond the tolerance before it to the first beyond
-/// it after it ([`Job::bracket_about`]).
+/// it after it ([`Job::bracket_about`]): the part of the band the touch lies in and its borders.
 ///
-/// Invariant: `ts` and `probes` have the same length, at least 2; the first and the last probe lie beyond the
-/// tolerance on `side`, every other within it; `after` is the index of the first start value after the touch, in
+/// Invariant: `ts` and `probes` have the same length, at least 2; the first probe lies beyond the tolerance exactly
+/// where `bordered[0]` says so, otherwise it is the first start value of a run, at the seam of a closed curve or where
+/// the way on patches began its places, and the last probe likewise with `bordered[1]`; every other probe lies within
+/// the tolerance; at least one of them within it faces the surface (its foot is not held on the rim of the range); the
+/// borders that have a side lie on one side; `after` is the index of the first start value after the touch, in
 /// [1, len − 1]. Established by [`Job::bracket_about`].
 struct Bracket<'r> {
     ts: &'r [f64],
     probes: &'r [Probe],
-    side: Side,
+    /// Whether the part has a border at its start and at its end.
+    bordered: [bool; 2],
     after: usize,
 }
 
