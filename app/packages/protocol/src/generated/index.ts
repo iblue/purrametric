@@ -177,6 +177,7 @@ export * from './SolidPropertiesView';
 export * from './SplineEndsSpec';
 export * from './SplitPlaceSpec';
 export * from './StagedFaceView';
+export * from './SubdFaces';
 export * from './SurfaceKind';
 export * from './SurfaceOrigin';
 export * from './SurfaceSketchView';

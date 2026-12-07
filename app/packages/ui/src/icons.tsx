@@ -863,6 +863,24 @@ const BODIES = {
     `<path d="M3.5 17L12 12L20.5 17L12 22Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.5 9L12 4L20.5 9L12 14Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 19.5L12 14.8M10.3 16.5L12 14.8L13.7 16.5" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  // A control cage in grey around the smooth surface it makes in the accent: a cube seen as in the isometric set, the
+  // three edges at its nearest corner running behind the surface, and a sphere of 0.8 of its half edge, shaded as in
+  // `curvature`.
+  subd:
+    `<path d="M12 2.6L20.14 7.3L20.14 16.7L12 21.4L3.86 16.7L3.86 7.3Z" fill="none" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.86 7.3L12 12L20.14 7.3M12 12L12 21.4" fill="none" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="12" r="4.6" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<circle cx="11.3" cy="11.3" r="3.2" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<circle cx="10.7" cy="10.7" r="1.9" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<circle cx="12" cy="12" r="4.6" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<circle cx="12" cy="2.6" r="1.1" fill="${REFERENCE}" stroke="none"/>` +
+    `<circle cx="20.14" cy="7.3" r="1.1" fill="${REFERENCE}" stroke="none"/>` +
+    `<circle cx="20.14" cy="16.7" r="1.1" fill="${REFERENCE}" stroke="none"/>` +
+    `<circle cx="12" cy="21.4" r="1.1" fill="${REFERENCE}" stroke="none"/>` +
+    `<circle cx="3.86" cy="16.7" r="1.1" fill="${REFERENCE}" stroke="none"/>` +
+    `<circle cx="3.86" cy="7.3" r="1.1" fill="${REFERENCE}" stroke="none"/>`,
   hollow:
     `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${ACCENT_MID}" stroke="none"/>` +
     `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${ACCENT_DARK}" stroke="none"/>` +

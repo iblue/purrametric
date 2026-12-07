@@ -801,6 +801,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'transform.angle': 'Winkel',
   'transform.from': 'Von Punkt',
   'transform.to': 'Zu Punkt',
+  'subd.section': 'SubD',
+  'subd.faces': 'Flächen',
+  'subd.faces.merged': 'Zusammengefasst',
+  'subd.faces.perCageFace': 'Je Käfigfläche',
   'knit.section': 'Zusammenfügen',
   'knit.bodies': 'Zusammenzufügende Flächen',
   'knit.bodiesHint': 'Eine Fläche jedes Flächenkörpers wählen. Der erste gibt dem Ergebnis seinen Namen.',
@@ -1514,6 +1518,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Reference.Unclear': 'Eine Referenz ist unklar zwischen {objects}. Das gemeinte wählen.',
   'error.Reference.NotSingle': 'Eine Referenz trifft mehrere Objekte ({objects}). Eines wählen.',
   'error.Reorder.DependsOn': 'Das Feature hängt von {o0} ab und kann nicht davor stehen.',
+  'error.Subd.Fold':
+    'Die Fläche des Käfigs faltet sich bei {objects} über sich selbst: Die Eckpunkte dieser Flächen auseinanderrücken oder glätten.',
+  'error.Subd.Degenerate': 'Die Eckpunkte von {objects} fallen zusammen, die Fläche hat keine Ausdehnung.',
+  'error.Subd.ZeroVolume': 'Der geschlossene Käfig um {o0} schließt kein Volumen ein.',
+  'error.Subd.FanUnsupported':
+    'Keine Fläche deckt die Flächen um {o0} ab: Ein Eckpunkt im Inneren des Käfigs braucht drei Kanten.',
+  'error.Subd.TwistedBand':
+    'Die Flächen {objects} schließen sich mit einem Versatz zu einem Ring, dem keine Fläche des Käfigs folgen kann.',
   'error.Check.EdgeTooShort': 'Die Kante {o1} ist kürzer als die Mindestgröße ({n0} mm).',
   'error.Check.LoopsCoincide': 'Die Fläche {o1} hat keine Breite: Zwei ihrer Ränder liegen entlang {o2} aufeinander.',
   'error.Check.FaceTooNarrow': 'Die Fläche {o0} ist schmaler als die Mindestgröße ({n0} mm).',
