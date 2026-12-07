@@ -262,7 +262,8 @@ Established by the constructors and kept by every `CageOp`; `Cage::check` verifi
 3. **Oriented.** The two faces of an edge run through it in opposite directions.
 4. Every vertex has at most `VALENCE_MAX` edges.
 5. Every position is finite and inside the box of the model space (`pm-numerics`).
-6. The symmetry of a component, if any, satisfies section 6.4.
+6. The sharpness of a semi-sharp edge lies above 0 and at most at `SHARPNESS_MAX`.
+7. The symmetry of a component, if any, satisfies section 6.4.
 
 `VALENCE_MAX` = 32 and `FACE_SIDES_MAX` = 32: a cap table has about (12 n)² entries for valence n and its solve costs O(n³) (section 5.4); 32 covers the poles of spheres with 32 faces around, and a higher valence has no use the surface survives (the curvature at the vertex degrades with n). A primitive that needs more faces around a pole builds its pole from a disc of quads instead.
 
@@ -286,7 +287,7 @@ pub struct CageFace   { number: u32, corners: SmallList<CageVertexId, 4> }
 
 - **Storage** is three arenas of `pm-arena`. A clone is O(1) and shares everything unchanged, so the history of the open cage holds one cage per step; `Arena::diff` between two versions lists what changed, which drives the incremental update of section 10.
 - **Numbers** are the identity that survives a file and that names are made of, as the numbers of the entities of a sketch: an element gets the next number of its kind when it is created and keeps it; a number is never reused in a cage. The name of an element is `Name::numbered(Some(feature), Token::CageVertex | CageEdge | CageFace, number)`, shown as "Subd 1 / Face 12". Ids of the arena are the handles inside a session.
-- **Adjacency** is not stored in the elements. `CageTopology` is the dense half-edge index of a version, built once per version of the topology in O(elements) and cached: per half-edge its origin, next, previous, twin, edge and face in flat arrays indexed by a dense number, per vertex one outgoing half-edge and its kind, per face one half-edge. An operation that changes only positions, tags or frozen flags keeps the index (the cache is keyed by the versions of the edge and face arenas and reads positions from the vertex arena). Operations and the conversion walk the index; inner loops touch no arena and allocate nothing.
+- **Adjacency** is not stored in the elements. `CageTopology` is the dense half-edge index of a version, built once per version of the topology in O(elements) and cached: per half-edge its origin, next, previous, twin, edge and face in flat arrays indexed by a dense number, per vertex one outgoing half-edge, per face one half-edge. It holds connectivity only: an operation that changes only positions, tags or frozen flags keeps the index. The kind of a vertex and its sectors depend on tags and are computed from the index and the tags when asked, in O(edges at the vertex). Operations and the conversion walk the index; inner loops touch no arena and allocate nothing.
 
 **Cost.** A vertex is 40 bytes, an edge 24, a face 32 (four corners inline), plus the overhead of the arenas; the index is 24 bytes per half-edge. A cage of 10⁴ faces (about 10⁴ vertices, 2 · 10⁴ edges, 4 · 10⁴ half-edges) is about 1.2 MB with its index and 2 MB with its number maps. A step of the history that moves 100 vertices costs the changed leaves of one arena, a few KB.
 
@@ -442,7 +443,7 @@ pub struct CellKey    { face: u32, corner: u32 }   // numbers of a cage face and
 
 For a fixed cage topology with fixed tags, every control point of every Face is a fixed weighted sum of cage vertex positions. The conversion is therefore split:
 
-- **`Layout`** (depends on connectivity and tags only): the levels of the cells, the cuts, the Faces with their sides and keys, and for every refined point any Face needs its **stencil**, the list of (cage vertex, weight). It is built by running the rules of 5.1 on stencils instead of positions: the refinement code is generic over the point type (`VectorSpace` of `pm-numerics`), instantiated for `Vec3` and for a sparse stencil. A cap stores the indices of the points of its fan and a shared reference to its table; nothing of a table is copied per cap.
+- **`Layout`** (depends on connectivity and tags only): the levels of the cells, the cuts, the Faces with their sides and keys, and for every refined point any Face needs its **stencil**, the list of (cage vertex, weight). It is built by running the rules of 5.1 on stencils instead of positions: the refinement code is generic over the point type (`RefinePoint` of `pm-subd`: a zero and adding a scaled point, which every `VectorSpace` of `pm-numerics` has and a sparse stencil has too), instantiated for `Vec3` and for `Stencil`. A cap stores the indices of the points of its fan and a shared reference to its table; nothing of a table is copied per cap.
 - **`Layout::surface(positions)`**: stencils times positions give the refined points, the nets and the caps, then the `NurbsSurface`s, Curves and vertices of the `Complex`. Per Face it is a few hundred multiply-adds.
 - **`Layout::update(previous, moved)`**: after an edit that changes positions only, every refined point whose stencil holds a moved vertex is recomputed and the Faces that use one are rebuilt; all others are shared with the previous surface. `Layout` keeps the inverse index (cage vertex → refined points → Faces) for this.
 
@@ -701,7 +702,7 @@ The cage as in section 4.5, the symmetries, the matches and the option, under th
 struct OpenSubd { feature: Name, history: Arc<History<Cage>>, previewed: Option<Applied>, input: State, shown: ShownSubd }
 ```
 
-- `History<T>` is the history of the open sketch made generic (states, current, revision, bounded depth); the sketch and the cage use the same type. It lives in the lowest crate both reach (`pm-arena`).
+- `History<T>` is the history of the open sketch made generic (states, current, revision, a depth of at most `HISTORY_DEPTH` steps); the sketch and the cage use the same type. It lives in the lowest crate both reach (`pm-arena`).
 - `previewed` is the result of the last preview on top of the current state; an edit or the end of the preview drops it.
 - `input` is the state before the feature: what is drawn around the cage and what Pull, Match and the creation tools take geometry from.
 - `shown` remembers what the UI has (which elements and which surface Faces at which version), so that every answer is a difference.
@@ -784,7 +785,7 @@ At the pivot of the selection (its centre; in space Selection aligned to the mea
 
 ### 9.5 The viewer
 
-The viewer gains a cage layer, drawn in WebGL as the model is (the overlay cannot draw tens of thousands of lines per frame):
+The viewer gains a cage layer, drawn in WebGL as the model is (the overlay cannot draw tens of thousands of lines per frame). Its rules, cases, costs and constants are in [ui/subd-cage-view.md](ui/subd-cage-view.md); in short:
 
 - `setCage(cage | null)` and `updateCage(changes)`: edges as lines (smooth, semi-sharp tinted by sharpness, crease and boundary each in their mark), vertices as dots (corner, frozen and on-plane in their marks), faces flat-shaded in Box, invisible but pickable in Both, absent in Smooth.
 - `setSubdSurface(meshes)` and its update by id: drawn with the shading of faces; analysis shading (zebra, curvature) applies to it as to a preview.
