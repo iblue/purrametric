@@ -112,7 +112,9 @@ pub struct ComplexFace {
 ///
 /// Invariants: `range` lies in the range of the knots of the curve; `ends` are indices of [`Complex::vertices`], and
 /// absent exactly for a ring, a closed side of a periodic face without a vertex on it, whose curve is periodic. For an
-/// edge with ends, the curve starts at `ends[0]` and ends at `ends[1]`.
+/// edge with ends, the curve starts at `ends[0]` and ends at `ends[1]`. The use of a ring by the side of a face starts at
+/// the place of the side where the curve of the ring starts, which for the second ring side of one face is shifted
+/// against the first.
 #[derive(Clone, Debug)]
 pub struct ComplexEdge {
     /// The curve the edge lies on.

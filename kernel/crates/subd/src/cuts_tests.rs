@@ -4,10 +4,11 @@
 use pm_numerics::SplitMix64;
 
 use crate::cage::Cage;
+use crate::complex::CellKey;
 use crate::complex::SubdFaces;
 use crate::cuts::{cuts, cuts_visiting, rectangles};
 use crate::fans::{Fans, cell_levels};
-use crate::ids::{CageFaceId, FaceIndex, HalfEdgeIndex};
+use crate::ids::{FaceIndex, HalfEdgeIndex};
 use crate::local::level_stack;
 use crate::sharpness::Sharpness;
 use crate::surface_support::{jittered, prism, sphere, torus, tube};
@@ -24,6 +25,18 @@ fn first_level(cage: &Cage) -> (crate::local::Level, Vec<bool>) {
         .map(|f| levels[level.root[f] as usize] == 1 && fans.of_cell(f).next().is_none())
         .collect();
     (level, regular)
+}
+
+/// The key of the cell of level 1 with the index `root` of a cage: the numbers of its face and of its vertex.
+pub(crate) fn cell_key(cage: &Cage) -> impl Fn(u32) -> CellKey + '_ {
+    move |root| {
+        let topology = cage.topology();
+        let half_edge = HalfEdgeIndex::from_at(root as usize);
+        CellKey {
+            face: cage.face(topology.face_id(topology.face(half_edge))).number(),
+            corner: cage.vertex(topology.vertex_id(topology.origin(half_edge))).number(),
+        }
+    }
 }
 
 fn creased_grid() -> Cage {
@@ -69,11 +82,7 @@ fn a_cut_goes_straight_on_through_a_regular_vertex() {
     let cage = creased_grid();
     let (level, regular) = first_level(&cage);
     let cut = cuts(&level, &regular, false);
-    let cage_faces = |root: u32| -> CageFaceId {
-        let topology = cage.topology();
-        topology.face_id(topology.face(HalfEdgeIndex::from_at(root as usize)))
-    };
-    let rectangles = rectangles(&level, &regular, &cut, &cage_faces).expect("rectangles");
+    let rectangles = rectangles(&level, &regular, &cut, &cell_key(&cage));
     // Every regular cell is in exactly one rectangle of a grid of the size of its cells.
     let cells: usize = rectangles.iter().map(|r| r.cells.len()).sum();
     assert_eq!(cells, regular.iter().filter(|&&r| r).count());

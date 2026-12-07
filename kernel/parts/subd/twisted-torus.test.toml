@@ -1,7 +1,19 @@
-description = "A torus whose last ring of quads continues in the first ring turned by one vertex: the bands close with a shift."
+description = "A torus whose rings of 8 faces close, and after 6 rings the walk is one face aside: the bands close with a shift."
 
-# The conversion refuses a group of cells that closes on itself with a shift: it fails with TwistedBand.
+# Checked by hand: every vertex has valence 4 and the group of the 192 cells of level 1 closes in a lattice of the periods
+# (16, 0) and (2, 12) cells, which is no product of a period along one direction and one along the other. The group is
+# cut along the straight line of cell edges through its smallest edge, which closes after 96 cells (the line along the
+# grid direction that the loop of 6 rings does not close along), into one Face periodic in one direction, a tube of 96 x 2
+# cells. Its two ring sides are the one ring of the cut, met again with the shift: 1 Face with two Loops of one Lane each,
+# both Lanes of the one ring Edge, no Vertex. Euler: 0 - 0 + 0 = 0, a solid of genus 1.
 
-[fails]
-feature = "Subd 1"
-error = "Subd.TwistedBand"
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 1
+edges = 1
+vertices = 0
+genus = 1
+volume = 795.3971100569316
+area = 673.5936602124505
+centroid = [0.0000000000000001366495219725743, 0.0000000000000003625482629834862, -0.00000000000000024471473964190115]

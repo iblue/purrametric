@@ -13,8 +13,9 @@ use pm_geometry::{Continuity, CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_subd::{FaceKind, SubdFaces};
 use pm_testing::{
-    BugFiles, Expectation, PartTest, SUBD_CASES, SUBD_REFUSED, TestRunner, Timing, mesh_measures, processors,
-    repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree, subd_case, subd_part_file,
+    BugFiles, Expectation, PartTest, SUBD_CASES, SUBD_REFUSED, TestRoundTrip, TestRunner, Timing, mesh_measures,
+    processors, repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree, subd_case,
+    subd_part_file,
 };
 
 /// The number of places along an edge where a gap is measured, and the number of segments of its continuity.
@@ -175,12 +176,16 @@ fn shared_edges(state: &State) -> Vec<pm_topology::EdgeId> {
 #[test]
 fn faces_join_in_g1_at_every_smooth_edge_and_in_g2_between_rectangles() {
     // The box of three faces per direction (caps and rectangles), the sphere with poles of triangles (caps of two
-    // levels beside rectangles) and a grid with a crease around a rectangle (caps with sharp spokes): every edge the
-    // body marks smooth is G1, and where the faces on both sides are rectangles the curvatures agree as well.
+    // levels beside rectangles), a grid with a crease around a rectangle (caps with sharp spokes) and a box with a corner
+    // tag (frames whose spokes are sharp) and two tori with a shift (one face whose two ring sides are one edge): every
+    // edge the body marks smooth is G1, and where the faces on both sides are rectangles the curvatures agree as well.
     for name in [
         "box-3x3x3",
         "sphere-with-poles-of-8-triangles",
         "crease-around-a-rectangle",
+        "corner-on-a-box-vertex",
+        "twisted-torus",
+        "torus-with-shifts-in-both-directions",
     ] {
         let (cage, option) = subd_case(name).expect("a case");
         let layout = cage.layout(option).expect("a layout");
@@ -258,4 +263,27 @@ fn a_solid_of_every_family_comes_back_from_step() {
     let results = step_round_trips(&runner, &filters, None).expect("the tests exist");
     let report = step_round_trip_report(&results);
     assert!(step_round_trips_agree(&results), "{report}");
+}
+
+#[test]
+fn the_step_writer_refuses_a_face_that_meets_itself_along_the_cut_of_a_torus_with_a_shift() {
+    // The one face of such a torus is a tube whose two ring sides are one edge: the surface written for it is not closed
+    // across that edge, which the standard has only for a seam where the written surface closes on itself. The writer
+    // refuses the face rather than write it wrong.
+    let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(processors());
+    let filters = [
+        "subd/twisted-torus".to_string(),
+        "subd/torus-with-shifts-in-both-directions".to_string(),
+    ];
+    let results = step_round_trips(&runner, &filters, None).expect("the tests exist");
+    assert_eq!(results.len(), filters.len());
+    for (name, result) in results {
+        match result {
+            TestRoundTrip::Failed(why, surfaces) => {
+                assert!(why.contains("Seam"), "{name}: {why}");
+                assert_eq!(surfaces.get("Nurbs"), Some(&1), "{name}");
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+    }
 }

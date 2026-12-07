@@ -86,6 +86,9 @@ struct Piece {
     sequence: Vec<u32>,
     ring: bool,
     sharp: bool,
+    /// For a ring without a vertex: the sites of `sequence` with the parameters at which the side has them. Empty
+    /// otherwise.
+    anchors: Vec<(u32, f64)>,
 }
 
 /// The key of an edge: whether it is a ring, and its sites in the one of the two directions (for a ring: and from the
@@ -179,6 +182,7 @@ pub(crate) fn joints(faces: &[Boundary], sites: &Sites) -> Joints {
     };
     let mut edges = Vec::with_capacity(groups.len());
     let mut edge_of_piece = vec![(0usize, true); pieces.len()];
+    let mut ranges: Vec<(f64, f64)> = pieces.iter().map(|piece| (piece.t0, piece.t1)).collect();
     for members in groups.values() {
         let owner = *members
             .iter()
@@ -205,6 +209,9 @@ pub(crate) fn joints(faces: &[Boundary], sites: &Sites) -> Joints {
             // the choice of the start.
             let same = same_direction(&o.sequence, &pieces[k].sequence, o.ring);
             edge_of_piece[k] = (index, same);
+            if o.ring {
+                ranges[k] = ring_range(o, &pieces[k], same);
+            }
         }
     }
 
@@ -216,7 +223,7 @@ pub(crate) fn joints(faces: &[Boundary], sites: &Sites) -> Joints {
         sides[piece.patch][piece.side].push(SideEdge {
             edge,
             forward: same != reversed,
-            range: Range::new(piece.t0, piece.t1),
+            range: Range::new(ranges[k].0, ranges[k].1),
         });
     }
     for face in &mut sides {
@@ -227,6 +234,37 @@ pub(crate) fn joints(faces: &[Boundary], sites: &Sites) -> Joints {
         }
     }
     Joints { edges, vertices, sides }
+}
+
+/// The range of the side of `piece` that the edge of the ring `owner` covers: the whole ring, starting where the curve of
+/// the edge starts, which is the place of the side of `owner` at the parameter 0.
+///
+/// A site both rings pass fixes the start: the point at the parameter x of the side of the owner is the point at the
+/// parameter y₀ + d · r · (x − x₀) of the side of `piece`, with (x₀, y₀) the places of the site on the two sides, r the
+/// ratio of their lengths (the rings of one curve at two levels have different numbers of cells) and d the direction.
+/// The start is reduced into the first turn of the ring.
+///
+/// # Preconditions
+/// The two pieces are rings without a vertex with the same key, `same` as [`same_direction`] says.
+fn ring_range(owner: &Piece, piece: &Piece, same: bool) -> (f64, f64) {
+    let (owner_length, length) = (owner.t1 - owner.t0, piece.t1 - piece.t0);
+    let (site, at_owner) = owner.anchors[0];
+    let at_piece = piece
+        .anchors
+        .iter()
+        .find(|&&(s, _)| s == site)
+        .expect("two rings of one edge pass the same sites")
+        .1;
+    let ratio = length / owner_length;
+    // The place of the side of `piece` at which the curve of the edge starts.
+    let start = if same {
+        at_piece - ratio * (at_owner - owner.t0)
+    } else {
+        at_piece + ratio * (at_owner - owner.t0)
+    };
+    let lo = if same { start } else { start - length };
+    let lo = lo.rem_euclid(length);
+    (lo, lo + length)
 }
 
 /// Cuts a chain at the vertices on it and adds the pieces to `pieces`.
@@ -278,23 +316,31 @@ fn cut_chain(
             sequence,
             ring,
             sharp: sharp_at(t0),
+            anchors: Vec::new(),
         });
     };
     if cuts.is_empty() {
         // A ring without a vertex: one ring edge around.
         assert!(chain.ring, "an open chain ends at vertices");
-        let mut sequence: Vec<u32> = chain.sites.iter().copied().filter(|&s| s < first_mesh).collect();
-        if sequence.is_empty() {
-            sequence = chain.sites.clone();
+        let mut anchors: Vec<(u32, f64)> = chain
+            .sites
+            .iter()
+            .enumerate()
+            .filter(|&(_, &s)| s < first_mesh)
+            .map(|(k, &s)| (s, k as f64))
+            .collect();
+        if anchors.is_empty() {
+            anchors = chain.sites.iter().enumerate().map(|(k, &s)| (s, k as f64)).collect();
         }
         pieces.push(Piece {
             patch,
             side,
             t0: 0.0,
             t1: segments as f64,
-            sequence,
+            sequence: anchors.iter().map(|&(s, _)| s).collect(),
             ring: true,
             sharp: chain.sharp[0],
+            anchors,
         });
         return;
     }

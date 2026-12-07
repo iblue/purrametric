@@ -19,10 +19,14 @@ const ROUNDING: f64 = 1e-13;
 /// The corner sectors tested besides those of the cap tables: the regular one, the one of two faces and larger ones.
 const CORNER_SECTORS: [usize; 6] = [1, 2, 4, 5, 6, 9];
 
-/// The fans of the frame tests: those of the cap tables and the other corner sectors.
+/// The corner rings tested: the valences of a cube, a grid, a pentagonal and a hexagonal pole, and a larger one.
+const CORNER_RINGS: [usize; 5] = [3, 4, 5, 6, 9];
+
+/// The fans of the frame tests: those of the cap tables, the other corner sectors and the corner rings.
 fn fans() -> Vec<FanShape> {
     let mut fans = cap_fans();
     fans.extend(CORNER_SECTORS.map(|k| FanShape::new(VertexKind::Corner, k)));
+    fans.extend(CORNER_RINGS.map(|k| FanShape::corner_ring(k).expect("a corner ring")));
     fans
 }
 

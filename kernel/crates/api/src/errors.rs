@@ -151,9 +151,6 @@ impl Coded for SubdFailure {
             SubdFailure::FanUnsupported { vertex } => {
                 data.segment("FanUnsupported").objects([vertex]);
             }
-            SubdFailure::TwistedBand { faces } => {
-                data.segment("TwistedBand").objects(faces);
-            }
         }
     }
 }

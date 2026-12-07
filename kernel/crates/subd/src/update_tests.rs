@@ -9,7 +9,7 @@ use crate::builder::CageBuilder;
 use crate::cage::Cage;
 use crate::complex::{Complex, SubdFaces};
 use crate::sharpness::Sharpness;
-use crate::surface_support::{jittered, prism, sphere, torus, tube};
+use crate::surface_support::{jittered, lattice_torus, prism, sphere, torus, tube};
 use crate::test_support::{cube, grid, tagged};
 use crate::{CageOp, NoGeometry};
 
@@ -87,6 +87,17 @@ fn an_update_is_the_conversion_from_scratch_for_random_moves() {
     check_updates("cube", &jittered(&cube(), 0.05, 3), 3);
     check_updates("tube", &jittered(&tube(8, 4, 1.0, 3.0), 0.03, 4), 5);
     check_updates("torus", &jittered(&torus(8, 6, 3.0, 1.0), 0.03, 5), 8);
+    // The one face of a torus with a shift has both ring sides in one edge; a corner tag is a ring of frames.
+    check_updates(
+        "torus with a shift",
+        &jittered(&lattice_torus((8, 0), (3, 6), 0, 3.0, 1.0), 0.03, 10),
+        8,
+    );
+    let corner = cube();
+    let vertex = corner.vertices().next().expect("a vertex").0;
+    let mut builder = CageBuilder::new(&corner);
+    builder.set_corner(vertex, true);
+    check_updates("cube with a corner", &jittered(&builder.finish().cage, 0.05, 11), 3);
     let flat = jittered(&grid(8, 8, |i, j| 0.1 * ((i + j) % 3) as f64), 0.03, 6);
     let creased = tagged(
         &flat,

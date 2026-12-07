@@ -124,7 +124,11 @@ mod cap_surface_tests;
 #[cfg(test)]
 mod cap_tests;
 #[cfg(test)]
+mod closure_tests;
+#[cfg(test)]
 mod content_tests;
+#[cfg(test)]
+mod corner_tests;
 #[cfg(test)]
 mod cost_tests;
 #[cfg(test)]

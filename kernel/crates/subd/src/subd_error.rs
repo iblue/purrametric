@@ -28,15 +28,10 @@ pub enum SubdError {
     /// The cage has no face, and an operation needs a surface.
     Empty,
     /// The fan of a vertex has a number of cells that no cap covers: a smooth vertex or a dart with fewer than three
-    /// faces around it, or a corner with a closed ring of the largest valence.
+    /// faces around it, or a corner of the largest valence whose faces run around it from one sharp edge to the same
+    /// edge.
     FanUnsupported {
         /// The vertex.
         vertex: CageVertexId,
-    },
-    /// A group of cells closes on itself with a shift (a torus whose rows continue in other rows after a turn), so
-    /// that it is no tensor-product surface of periodic directions. The faces of the cage the group lies over.
-    TwistedBand {
-        /// The faces of the cage the group lies over, ascending.
-        faces: Vec<CageFaceId>,
     },
 }
