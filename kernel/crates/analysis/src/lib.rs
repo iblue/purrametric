@@ -23,6 +23,7 @@ mod distance;
 mod inquiry;
 mod mass;
 mod mesh;
+mod nearest;
 mod surface_curvature;
 mod tessellate;
 mod traced;
@@ -36,6 +37,7 @@ pub use continuity::{
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use inquiry::{PairMeasure, Shape};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
+pub use nearest::NearestPoint;
 pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use surface_curvature::{
     CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP, CurvatureRanges,
@@ -523,6 +525,27 @@ pub trait AnalysisWorld {
     /// queue.
     fn distance(&self, a: Element, b: Element) -> Distance;
 
+    /// The point of `faces` nearest to `point` and the normal of the Face there, from the certified distance
+    /// ([`AnalysisWorld::distance`]) of a probe vertex at `point` to each Face.
+    ///
+    /// # Parameters
+    /// - `point`: where to measure from, in model space.
+    /// - `faces`: the Faces, of this world.
+    ///
+    /// # Returns
+    /// The nearest point, the unit normal of its Face there (out of the material) and the distance. Empty where there is
+    /// no single nearest point: `faces` is empty, the search of a Face ended at its limit with a distance that is not
+    /// certified (the nearest points form a curve or an area, as for a point on the axis of a cylinder), or two Faces
+    /// are equally near with feet at different places.
+    ///
+    /// # Preconditions
+    /// Every Face exists in this world and is bounded.
+    ///
+    /// # Cost
+    /// One certified distance per Face ([`AnalysisWorld::distance`]), one projection onto the Face found; the clone of
+    /// the world is O(1).
+    fn nearest_on_faces(&self, point: Vec3, faces: &[FaceId]) -> Option<NearestPoint>;
+
     /// Whether the elements `a` and `b` come within `tol` of each other: the search of [`AnalysisWorld::distance`],
     /// ended at the first two points within `tol` or once no two points can come within it. Where it ends at its
     /// target instead, the minimum it found decides.
@@ -768,6 +791,10 @@ impl AnalysisWorld for World {
 
     fn distance(&self, a: Element, b: Element) -> Distance {
         distance::distance(self, a, b)
+    }
+
+    fn nearest_on_faces(&self, point: Vec3, faces: &[FaceId]) -> Option<NearestPoint> {
+        nearest::nearest_on_faces(self, point, faces)
     }
 
     fn come_within(&self, a: Element, b: Element, tol: f64) -> bool {

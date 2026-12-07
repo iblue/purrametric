@@ -20,9 +20,10 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::Transform;
 use pm_operations::SubdCell;
 use pm_operations::prelude::*;
-use pm_subd::{Cage, CageBuilder, CageOp, Element, FlipParameters, NoGeometry, SubdError, SubdFaces};
+use pm_subd::{Cage, Element, Expansion, SubdError, SubdFaces};
 use pm_trace::Module;
 
+use crate::CopyOf;
 use crate::error::{FeatureError, OperationKind};
 use crate::feature::FeatureHeader;
 use crate::regeneration::Regeneration;
@@ -158,16 +159,17 @@ impl SubdFeature {
         panic!("the Subd feature has no reference at {index}");
     }
 
-    /// The feature with its cage moved by `motion`, a rigid motion or a reflection: the position of every vertex is
-    /// the image of its position, and under a reflection every component is turned over (its faces reversed), so that
-    /// the faces of the image run counter-clockwise seen from outside again. Numbers, tags and the option stay, so the
-    /// names of the elements of the cage and of what the feature creates are those of the original.
+    /// The feature with its cage moved by `motion`, a rigid motion or a reflection ([`Cage::moved`]): the position of
+    /// every vertex is the image of its position, the planes and axes of the symmetries of its components are the
+    /// images of theirs, and under a reflection every component is turned over (its faces reversed), so that the faces
+    /// of the image run counter-clockwise seen from outside again. Numbers, tags and the option stay, so the names of
+    /// the elements of the cage and of what the feature creates are those of the original.
     ///
     /// # Parameters
     /// - `motion`: a similarity.
     ///
     /// # Cost
-    /// O(vertices) for the positions, and for a reflection the reversal of the faces.
+    /// O(elements log elements) ([`Cage::moved`]).
     ///
     /// # Examples
     /// ```
@@ -193,32 +195,19 @@ impl SubdFeature {
     /// assert!((subd.cage().signed_volume() - 1.0).abs() < 1e-12);
     /// ```
     pub fn moved(&mut self, motion: &Transform) {
-        let mut builder = CageBuilder::new(&self.cage);
-        for (id, vertex) in self.cage.vertices() {
-            builder.set_position(id, motion.apply_point(vertex.position()));
-        }
-        let moved = builder.finish().cage;
-        let cage = if motion.is_mirror() {
-            let flip = CageOp::Flip(FlipParameters {
-                faces: moved.faces().map(|(id, _)| id).collect(),
-            });
-            moved
-                .apply(&flip, &NoGeometry)
-                .expect("turning over the components of a cage moves no vertex and cannot fail")
-                .cage
-        } else {
-            moved
-        };
-        self.cage = Arc::new(cage);
+        self.cage = Arc::new(self.cage.moved(motion));
     }
 
     /// Regenerates the feature:
     ///
     /// 1. **The cage** has no face: nothing is created and the feature does not fail.
-    /// 2. **The surface:** the layout of the cage (kept with the cage for as long as only positions change) and its
-    ///    complex with the option of the feature ([`pm_subd::Layout::surface`]).
+    /// 2. **The surface:** the layout of the cage, expanded if it has symmetric components (kept with the cage for as
+    ///    long as only positions change, for a cage without symmetry), and its complex with the option of the feature
+    ///    ([`pm_subd::Layout::surface`]).
     /// 3. **The bodies** ([`OperationsWorld::subd_bodies`]), a solid or a sheet per component of the cage, named by
-    ///    the elements of the cage: `Body(F)` with F the face of the component with the smallest number, `Patch(F, V)`
+    ///    the elements of the cage (an image of an element of a symmetric component under the element g of its group is
+    ///    the copy of the element with the instance g): `Body(F)` with F the face of the component with the smallest
+    ///    number, `Patch(F, V)`
     ///    for a face on a rectangle of cells, `VertexCap(F, V)` for a face on a cell of the cap of a vertex and
     ///    `FaceCap(F, V)` for one on a cell of the cap of the centre of a face that is not a quad, with F and V the face
     ///    and the vertex of the smallest cell of the face. Edges and vertices are named at the end of the feature, as
@@ -233,12 +222,15 @@ impl SubdFeature {
     /// The layout when the connectivity or the tags of the cage changed since the last regeneration, the surface and
     /// the bodies: O(faces of the complex).
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let cage = &self.cage;
-        if cage.is_empty() {
+        if self.cage.is_empty() {
             return Ok(());
         }
         let feature = ctx.feature().clone();
-        let refuse = |error: SubdError| FeatureError::Subd(self.failure(&feature, error));
+        let expansion = self.expansion();
+        // The surface is that of the expanded cage; a cage without symmetry is its own and keeps its layout.
+        let cage: &Cage = expansion.as_ref().map_or(&*self.cage, |expansion| expansion.cage());
+        let element_name = |element: Element| self.element_name(&feature, expansion.as_ref(), element);
+        let refuse = |error: SubdError| FeatureError::Subd(self.failure(&element_name, error));
         let layout = cage.layout(self.faces).map_err(refuse)?;
         let complex = layout.surface(&cage.positions()).map_err(refuse)?;
         let creator = ctx.creator().clone();
@@ -246,13 +238,13 @@ impl SubdFeature {
             let id = cage
                 .face_by_number(number)
                 .expect("the key of a face of the complex is the number of a face of the cage");
-            cage.name_of(&feature, Element::Face(id))
+            element_name(Element::Face(id))
         };
         let vertex_name = |number: u32| {
             let id = cage
                 .vertex_by_number(number)
                 .expect("the key of a face of the complex is the number of a vertex of the cage");
-            cage.name_of(&feature, Element::Vertex(id))
+            element_name(Element::Vertex(id))
         };
         let name = |cell: SubdCell| match cell {
             SubdCell::Body(component) => {
@@ -275,28 +267,64 @@ impl SubdFeature {
         Ok(())
     }
 
-    /// The error of the conversion with the elements of the cage as names, in the feature `feature`.
-    fn failure(&self, feature: &Name, error: SubdError) -> SubdFailure {
-        let cage = &self.cage;
+    /// The expansion of the cage if it has symmetric components: the cage the surface is made of.
+    ///
+    /// # Preconditions
+    /// The cage meets its invariants, the symmetric ones included, so that it expands.
+    fn expansion(&self) -> Option<Expansion> {
+        if self.cage.symmetries().is_empty() {
+            return None;
+        }
+        match self.cage.expansion() {
+            Ok(expansion) => Some(expansion),
+            Err(error) => Bug::raise(
+                BugKind::Check,
+                Module::Features,
+                Vec::new(),
+                format!("the expansion of a cage that meets its invariants failed: {error:?}"),
+            ),
+        }
+    }
+
+    /// The name of an element of the cage the surface is made of (the expanded cage), in the feature `feature`: the name
+    /// of its source in the cage, and for an image of it under the element `g` of the symmetry group other than the
+    /// first the copy of that name with the instance `g`, as the copies of a pattern are named.
+    fn element_name(&self, feature: &Name, expansion: Option<&Expansion>, element: Element) -> Name {
+        let Some(expansion) = expansion else {
+            return self.cage.name_of(feature, element);
+        };
+        let (source, image) = expansion.source(element);
+        let name = self.cage.name_of(feature, source);
+        if image == 0 {
+            return name;
+        }
+        let instance = Name::numbered(Some(feature.clone()), Token::Instance, image);
+        CopyOf {
+            owner: feature.clone(),
+            instance: Some(instance),
+        }
+        .copied(&name)
+    }
+
+    /// The error of the conversion with the elements of the cage the surface is made of as names, by `name_of`.
+    fn failure(&self, name_of: &dyn Fn(Element) -> Name, error: SubdError) -> SubdFailure {
         let faces = |ids: Vec<pm_subd::CageFaceId>| -> Vec<Name> {
-            ids.into_iter()
-                .map(|id| cage.name_of(feature, Element::Face(id)))
-                .collect()
+            ids.into_iter().map(|id| name_of(Element::Face(id))).collect()
         };
         match error {
             SubdError::Fold { faces: ids } => SubdFailure::Fold { faces: faces(ids) },
             SubdError::Degenerate { faces: ids } => SubdFailure::Degenerate { faces: faces(ids) },
             SubdError::ZeroVolume { face } => SubdFailure::ZeroVolume {
-                face: cage.name_of(feature, Element::Face(face)),
+                face: name_of(Element::Face(face)),
             },
             SubdError::FanUnsupported { vertex } => SubdFailure::FanUnsupported {
-                vertex: cage.name_of(feature, Element::Vertex(vertex)),
+                vertex: name_of(Element::Vertex(vertex)),
             },
             SubdError::TwistedBand { faces: ids } => SubdFailure::TwistedBand { faces: faces(ids) },
             SubdError::Empty => Bug::raise(
                 BugKind::ImpossibleFailure,
                 Module::Features,
-                vec![feature.clone()],
+                Vec::new(),
                 "the layout of a cage with a face reported that the cage has no face".to_string(),
             ),
         }
