@@ -350,44 +350,45 @@ describe('arrowHead', () => {
   });
 });
 
-describe('Navigation with Alt', () => {
-  /** An element that records its listeners, and a pointer press on it with Alt at a position. */
-  function pressedWithAlt(altNavigates: (at: ScreenPoint) => boolean): boolean {
-    const listeners = new Map<string, (event: unknown) => void>();
-    const element = {
-      addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
-      getBoundingClientRect: () => ({ left: 0, top: 0 }),
-      setPointerCapture: () => {},
-    };
-    let moved = false;
-    const target = {
-      orbit: () => {
-        moved = true;
-      },
-      pan: () => {},
-      zoomAt: () => {},
-      center: () => ({ x: 0, y: 0 }),
-      altNavigates,
-    };
-    // The element has what the navigation asks of it; the tests of the gestures below drive its listeners directly.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    new Navigation(element as unknown as HTMLElement, target);
-    const press = {
-      button: 0,
-      altKey: true,
-      ctrlKey: false,
-      shiftKey: false,
-      pointerType: 'mouse',
-      pointerId: 1,
-      clientX: 10,
-      clientY: 10,
-      preventDefault: () => {},
-    };
-    listeners.get('pointerdown')?.(press);
-    listeners.get('pointermove')?.({ ...press, clientX: 30, clientY: 30 });
-    return moved;
-  }
+/** An element that records its listeners, and a pointer press on it with Alt at a position. */
+function pressedWithAlt(altNavigates: (at: ScreenPoint) => boolean): boolean {
+  const listeners = new Map<string, (event: unknown) => void>();
+  const element = {
+    addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    setPointerCapture: () => {},
+  };
+  let moved = false;
+  const target = {
+    orbit: () => {
+      moved = true;
+    },
+    pan: () => {},
+    zoomAt: () => {},
+    center: () => ({ x: 0, y: 0 }),
+    altNavigates,
+  };
+  // The element has what the navigation asks of it; the tests of the gestures below drive its listeners directly.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const navigation = new Navigation(element as unknown as HTMLElement, target);
+  const press = {
+    button: 0,
+    altKey: true,
+    ctrlKey: false,
+    shiftKey: false,
+    pointerType: 'mouse',
+    pointerId: 1,
+    clientX: 10,
+    clientY: 10,
+    preventDefault: () => {},
+  };
+  listeners.get('pointerdown')?.(press);
+  listeners.get('pointermove')?.({ ...press, clientX: 30, clientY: 30 });
+  navigation.dispose();
+  return moved;
+}
 
+describe('Navigation with Alt', () => {
   it('moves the view where the UI does not take the press, and leaves the press to the UI where it does', () => {
     expect(pressedWithAlt(() => true)).toBe(true);
     expect(pressedWithAlt(() => false)).toBe(false);
