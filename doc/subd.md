@@ -341,7 +341,7 @@ Every other sector is irregular, and so is every sector of a dart. Around a regu
 2. **Isolated:** a cap cell has exactly one irregular corner, its three other corners are regular, and the eight vertices around each of those are present at its level. Level 1 achieves this for a cage of quads; a cell of level 1 with two irregular corners (the face point of a face that is not a quad, next to an irregular cage vertex: the pole of a sphere) is split once more.
 3. **One level per fan:** all cap cells of one sector have the same level, the highest any of them needs by 1 and 2. The remaining children of the split cells of the fan are regular cells of that level.
 
-The level of every cell is thus a function of the cage near it, not of an order of processing. The points of a cell at level ℓ are computed by applying the rules of 5.1 ℓ times to the neighbourhood of its cage face; no global refined mesh is ever built.
+The level of every cell is thus a function of the cage near it, not of an order of processing. Level 1 is computed for the whole cage, one step in O(elements); the points of deeper levels are computed only around the cells that need them, by applying the rules of 5.1 to the part of the mesh around those cells, wide enough that the points used are those of the whole mesh.
 
 A regular cell at level ℓ has a 4 × 4 net of level-ℓ points (with phantom points beyond sharp edges) and is the bicubic B-spline patch of that net: one polynomial piece. It is an exact piece of the Catmull-Clark limit surface.
 
@@ -396,7 +396,7 @@ With φ = π / 2 (c = 0) the spokes run straight through V: the sector of three 
 
 and holds identically for j = 4, 5 by constraint 1. For j = 0 it reads (q⁺₁ − q₀) + (q⁻₁ − q₀) = 2 c (q₁ − q₀) with the neighbouring spokes: the first control points of the spokes are an affine image of a regular fan of angle φ, so the patches share a tangent plane at V.
 
-**Unknowns and solve.** Per smooth spoke q₁ and q₂; per cell the nine points b_{j,l} with j, l in 1 … 3. Everything else is data. The constraints are linear equations C x = D t in the unknowns x and the frame points t, the objective is a quadratic form with the Gram matrix of the Bernstein basis, G_{ij} = C(5,i) C(5,j) / (11 C(10, i+j)) per direction. The minimizer is linear in t: x = X t. X is computed by the null-space method with `pm-numerics`: a particular solution and the null space N of C from its rank-revealing QR (C loses rank for even n, consistently), then the reduced normal equations in N by Cholesky. Composed with the map from the points of the fan to the frames, it gives the **table** of the fan: the control points of the cap as fixed weights of the mesh points around V. A table depends only on the row of the table above and k, is built on first use and cached for the process; building the table for k = 32 solves a system of about 350 unknowns.
+**Unknowns and solve.** Per smooth spoke q₁ and q₂; per cell the nine points b_{j,l} with j, l in 1 … 3. Everything else is data. The constraints are linear equations C x = D t in the unknowns x and the frame points t, the objective is a quadratic form with the Gram matrix of the Bernstein basis, G_{ij} = C(5,i) C(5,j) / (11 C(10, i+j)) per direction. The minimizer is linear in t: x = X t. X is computed by the null-space method with `pm-numerics`: a particular solution and the null space N of C from its rank-revealing QR (C is short of full rank by 2 for every closed fan and by 1 for a crease sector, consistently), then the reduced normal equations in N by Cholesky. Composed with the map from the points of the fan to the frames, it gives the **table** of the fan: the control points of the cap as fixed weights of the mesh points around V. A table depends only on the row of the table above and k, is built on first use and cached for the process; building the table for k = 32 solves a system of about 350 unknowns. For a crease sector the centre is the point of the crease curve, (a + 4 V + b) / 6, which the two sharp spokes of the frames already share; the table reads it from them.
 
 **Corners.** At a corner with a sector of two faces or of four and more, no fixed fan of angles maps onto the sector for every position of its creases (two creases meeting at nearly a straight angle with different speeds have no symmetric G1 fan), and the limit surface itself has no tangent plane there. **Rule: such a sector is its frames: every spoke of it is sharp over the cap cell.** The Edges along those spokes are sharp at V and become smooth at their far end. This is the one place the surface is not G1 away from tagged edges; Check counts these sectors.
 
@@ -807,7 +807,7 @@ A realistic large cage: 10⁴ faces, 10⁴ vertices, 200 irregular vertices; a t
 |---|---|---|
 | a change of topology or tags | `CageTopology`, `Layout` (stencils) for the components that changed | O(elements); about 16 stencil points of about 10 weights per level-1 cell, 4 · 10⁴ cells: 6 · 10⁶ weights, 100 MB/s class work, target 100 ms for the large cage |
 | a change of positions (every frame of a drag) | the refined points whose stencils hold a moved vertex, the Faces that use them, their meshes | O(moved · about 60 points); target 4 ms for 100 moved vertices |
-| a new fan kind | its table, once per process | O(k³) with about 11 k unknowns: under 1 ms for k ≤ 8, about 50 ms for k = 32 |
+| a new fan kind | its table, once per process | O(k³) with about 11 k unknowns; measured 3 ms for k = 5, 9 ms for k = 8, 200 ms for k = 32 |
 | Finish | the complex, the Bodies, the naming, the check, the tessellation of the part | O(Faces); the tessellation of the kernel dominates (section 13, point 9) |
 
 Inner loops (applying stencils, applying a table, evaluating a mesh) run over flat arrays without allocation or dynamic calls. Stencils are stored as one array of weights and one of indices with offsets per point.
@@ -824,7 +824,7 @@ D is the smallest power of two for which the estimated chord error of every Face
 |---|---|---|
 | cage with index and numbers | about 200 bytes per face | 2 MB |
 | layout: stencils | 16 bytes per weight, about 150 weights per level-1 cell | 100 MB at worst; shared points are stored once, which brings a regular cage to about 25 MB |
-| tables | (11 k) × (about 12 k) × 8 bytes | 100 KB for k = 8, shared |
+| tables | (36 k) × (12 k + 1) × 8 bytes | 85 KB for k = 5, 220 KB for k = 8, 3.4 MB for k = 32, shared |
 | surface | 24 bytes per control point, about 30 per level-1 cell | 30 MB |
 | display mesh at D = 4 | 25 points per cell, 24 bytes each | 24 MB |
 | history | the changed leaves per step | a few KB per moved-vertex step, the cage once per topology step at worst |
