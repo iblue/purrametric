@@ -1,0 +1,21 @@
+description = "A sheet lofted from the ring Edge at the top of the barrel to a circle of radius 2.5 mm 6 mm above it. The barrel is a SubD sheet: a tube of 8 × 3 faces about the z axis, narrower in the middle, open at both ends."
+
+# Checked: a frustum from the ring (radius about 4.5 mm in the mean) to radius 2.5 mm over 6 mm has π (4.5 + 2.5) · √(6² + 2²) = 139 mm²; 139.33 found.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 289.24769739421254
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 139.32859736056974

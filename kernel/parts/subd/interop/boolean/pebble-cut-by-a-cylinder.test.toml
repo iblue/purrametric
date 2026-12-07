@@ -1,0 +1,15 @@
+description = "The pebble cut by a cylinder of radius 2.5 mm and 12 mm length along z through (−2.5, 1), which bores through the pebble. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: V = V(pebble) − V(common) = 778.14 − 136.30 = 641.83; the volume of the pebble and of the common part are those of a column integration of the fine mesh of its cage
+# (crates/testing/tests/subd_interop.rs), the volume of the tool is exact. The kernel found 641.83.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 165
+edges = 343
+vertices = 179
+genus = 1
+volume = 641.8340064703531
+area = 528.8212943211851
+centroid = [0.5294870553800016, -0.20440229686159278, -0.1587581514791068]

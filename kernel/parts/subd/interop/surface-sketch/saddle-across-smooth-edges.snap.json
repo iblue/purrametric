@@ -1,0 +1,107 @@
+{
+  "test": "subd/interop/surface-sketch/saddle-across-smooth-edges",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 48,
+      "edges": 110,
+      "vertices": 63,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 150.31542072136693,
+      "centroid": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "min": [
+        -6.00001,
+        -6.00001,
+        -2.2000100000000002
+      ],
+      "max": [
+        6.00001,
+        6.00001,
+        2.2000100000000002
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 11, Subd 1 / CageFace 5)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 11, Subd 1 / CageFace 9)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 14, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 14, Subd 1 / CageFace 7)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 16, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 16, Subd 1 / CageFace 9)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 10)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 14)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 17, Subd 1 / CageFace 9)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 19, Subd 1 / CageFace 11)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 19, Subd 1 / CageFace 15)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 21, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 13)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 22, Subd 1 / CageFace 14)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 23, Subd 1 / CageFace 14)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 23, Subd 1 / CageFace 15)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 24, Subd 1 / CageFace 15)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 4, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 1)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 6, Subd 1 / CageFace 5)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 2)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 6)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 8, Subd 1 / CageFace 7)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 9, Subd 1 / CageFace 3)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 9, Subd 1 / CageFace 7)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 9)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 11)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 7)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 11)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 14)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 15)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 18, Subd 1 / CageFace 6)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 1)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 10)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 2)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 5)",
+        "Subd 1 · VertexCap(Subd 1 / CageVertex 7, Subd 1 / CageFace 6)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 2776,
+        "SurfaceEvaluations": 2720
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 26444,
+        "Fits": 25,
+        "LeafCopies": 9,
+        "NewtonSolves": 4904,
+        "NewtonSteps": 720,
+        "Projections": 6136,
+        "RootSteps": 130,
+        "SurfaceEvaluations": 23324
+      }
+    }
+  ]
+}

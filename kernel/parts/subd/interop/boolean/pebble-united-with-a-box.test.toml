@@ -1,0 +1,15 @@
+description = "The pebble united with a box of 8 × 6 × 4 mm about (4, 2, 0), which cuts across the ridge at the side of larger x. The pebble is a SubD solid of 12 × 9 × 7 mm: a box of 3 × 3 × 3 faces whose loop of edges at the first level above its bottom is pushed out into a ridge and creased, with one edge of its top turned so that the top has vertices of valence 5 and 3 (the corners of the box have valence 3)."
+
+# Checked: V = V(pebble) + V(tool) − V(common) = 778.14 + 192.00 − 148.98 = 821.16; the volume of the pebble and of the common part are those of a column integration of the fine mesh of its cage
+# (crates/testing/tests/subd_interop.rs), the volume of the tool is exact. The kernel found 821.16.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 181
+edges = 375
+vertices = 196
+genus = 0
+volume = 821.1580673914026
+area = 500.0335704642314
+centroid = [0.3533377120324188, 0.13563575331940475, -0.10775165210812664]

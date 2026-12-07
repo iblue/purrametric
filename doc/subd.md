@@ -944,6 +944,8 @@ One part test per row under `kernel/parts/subd/interop/`, each with a SubD Body 
 
 A row that fails because of the SubD Body (its topology, its geometry, a tolerance) is a bug of this work and is fixed. A row that fails with a documented limit of the other feature on NURBS Faces is recorded with that feature's error as its expected result and listed in the README under that feature; it is not worked around here.
 
+The result of the tests, row by row: [subd-interop.md](subd-interop.md).
+
 ## 12. Stages
 
 Progress is measured against the principle: a stage is done when its part of sections 4 to 9 is built as written, its tests of section 11 exist and the gate is green. A stage that finds the document wrong stops and reports; the document is corrected first.

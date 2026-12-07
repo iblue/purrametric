@@ -1,0 +1,13 @@
+description = "A Surface Sketch on five Faces of the saddle along its boundary (they join across smooth Edges) with a circle of radius 0.5 mm across the Edge between the first two. The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# The sketch changes no body. A set of Faces that closes around a Vertex of valence other than 4 has no flattening (NoFlattening), and Faces that mix
+# flat patches with caps do not fit (DevelopmentsDoNotFit): the command refuses them and creates no feature.
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 48
+edges = 110
+vertices = 63
+genus = 0
+area = 150.31542072136693

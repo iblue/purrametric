@@ -1,0 +1,75 @@
+{
+  "test": "subd/interop/knit/barrel-closed-by-two-planar-surfaces",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 531.8845386191248,
+      "area": 416.99673526748506,
+      "centroid": [
+        -1.3171861037666427e-16,
+        -6.957677827739617e-17,
+        5.999999999999999
+      ],
+      "min": [
+        -6.208304827392717,
+        -6.208304827392716,
+        -0.000010000000000055512
+      ],
+      "max": [
+        6.2083048273927135,
+        6.208304827392714,
+        12.00001
+      ],
+      "faceNames": [
+        "PlanarSurface 1 · Face(Edge(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)) ‹Subd 1: Twin, Rank 1›)",
+        "PlanarSurface 2 · Face(Edge(Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)) ‹Subd 1: Twin, Rank 2›)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 264,
+        "SurfaceEvaluations": 258
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 142,
+        "SurfaceEvaluations": 129
+      }
+    },
+    {
+      "feature": "PlanarSurface 2",
+      "counters": {
+        "CurveEvaluations": 142,
+        "SurfaceEvaluations": 129
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 8,
+        "Classifications": 2,
+        "CurveEvaluations": 723,
+        "CurveSurfaceIntersections": 2,
+        "LeafCopies": 12,
+        "NewtonSolves": 7,
+        "Projections": 4,
+        "SurfaceEvaluations": 610
+      }
+    }
+  ]
+}

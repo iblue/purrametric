@@ -1,0 +1,15 @@
+description = "A block of 8 × 8 × 7 mm about the origin cut by the saddle sheet as a tool: the part in front of the sheet stays. The saddle is a SubD sheet of 12 × 12 mm with a boundary: a grid of 4 × 4 faces at the heights of a saddle (z = 2.2 · x · y / 36), one inner edge turned so that it has vertices of valence 5 and 3."
+
+# Checked: the volume above the sheet is the integral over the footprint of the block of (3.5 − z of the sheet), z of the sheet from
+# a column integration of the mesh of its cage (crates/testing/tests/subd_interop.rs).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 35
+edges = 79
+vertices = 46
+genus = 0
+volume = 221.55877125985202
+area = 241.04263319239504
+centroid = [0.015644885152068733, -0.000447408882347424, 1.753012847704476]
