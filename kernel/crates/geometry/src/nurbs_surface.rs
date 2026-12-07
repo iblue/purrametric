@@ -61,7 +61,8 @@
 //!
 //! At a corner where both adjacent sides are unbounded, a piece unbounded along the side (a ray of the other direction
 //! reaching to infinity) is checked by the coefficients of its numerator, which is linear along the ray too: its base
-//! must be positive and its slope not fall against m; otherwise the side in v is not continued at all. The ray
+//! must be positive and its slope not fall against m; otherwise the side across reaches 0 along that piece, no box
+//! that reaches infinitely far in that direction is regular, and the search for ρ goes on with finite reaches. The ray
 //! itself is checked by the same linear test. Both are conservative and need no halving to infinity. Where the
 //! reach of a side ends at an apex, where the numerator vanishes along the whole line, that line is the end of the
 //! range along which the sides across are proven, and they end at the side.
@@ -1190,7 +1191,7 @@ impl NurbsSurface {
             }
         }
         while !same_parameter(regular, unproven)
-            && compare_with_tolerance(unproven - regular, regular * PROOF_PRECISION, 0.0) == Comparison::Greater
+            && compare_with_tolerance(unproven, regular, regular * PROOF_PRECISION) == Comparison::Greater
         {
             let middle = (regular + unproven) / 2.0;
             if self.box_is_regular(&reach_at(middle), &alone, &mut memo) {
