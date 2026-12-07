@@ -34,7 +34,9 @@ Each variant is a change of `compute_regular_range` only; the part tests are all
 
 The order does not decide: in the better of the two orders Face 99 (a cell of the Hollow) still reaches only 0.035 widths across its side u = 1, while its extension in v reaches 9.2 (a fold at 10.2), presumably the same coupling in the other direction. At four widths the pebble still fails (Fillet `TooBig` on Edge 236, Hollow `VertexSplits`); the cause was not looked at, presumably another cell whose fold lies within four widths.
 
-## Rule (proposed)
+## Rule
+
+**Signed off on 2026-12-08 by the coordinator of the SubD goal, under the user's sign-off of all open decisions of that goal: rule B.** It follows from the principle without a number; rule A would add a constant fitted to one case, rule C contradicts the module `domain`. The second decision below (two changes of support closer than the minimum size) is signed off with it as the existing rule of the minimum size applied to phase B: an object not surely longer than the minimum size is no object, so two changes of support that close are one change at one cross section on which both sides change at once.
 
 **No side of the extension is given up for a place of the other direction that no operation near the Face reaches.** The domain is the box in which both directions are proven together, and its reaches are chosen by one rule instead of by the order of the proof. Three rules satisfy that; they differ in what they cost and what they keep.
 
