@@ -18,7 +18,7 @@ use pm_numerics::{
     classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, FaceId, Facing, World};
+use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
 
 use std::collections::BTreeMap;
 
@@ -6837,23 +6837,42 @@ fn subd_ring_cut_at_one(world: &mut World) -> (BodyId, EdgeId) {
     (body, outer)
 }
 
+/// The volume the ball of r = 1 rolling along the outer rim of [`subd_ring_cut_at_one`] removes, in mm³: its cross
+/// sections in the normal planes of the path of its centre (solved in the normal planes of the rim, 1 below the cut and
+/// 1 from the ring), each the part of the body before the round between the two contact points outside the ball, cast
+/// by rays from the centre, integrated along that path with its curvature. The envelope of the balls meets such a plane
+/// in the circle of its ball, so the estimate is exact but for its sampling: 24.8446 at 800 sections of 240 rays,
+/// 24.8450 at 400 of 120. No blend surface is built for it.
+const NOTCHED_RING_ROUND_REMOVES: f64 = 24.8446;
+
+/// How far the volume a round removes may lie from [`NOTCHED_RING_ROUND_REMOVES`], relative: the kernel removes 24.8476,
+/// 1.2·10⁻⁴ of it off (the fit of the blend surface and the integration of the volume); about eight times that.
+const NOTCHED_RING_ROUND_SHARE: f64 = 1e-3;
+
 #[test]
-fn a_failure_of_the_sewing_names_a_face_of_the_body_and_not_a_piece_of_it() {
+fn a_round_notched_over_an_edge_onto_its_other_support_cuts_that_support_there() {
     // The round of r = 1 of the outer rim of the cut: on the narrow side of the ring its contact curve on the cut
     // crosses the inner rim, over which it is notched, and the face beyond is the Face of the ring, its other support.
-    // Its piece kept beside the contact curve, split off in the sewing, finds no path across the gap at the inner rim.
-    // The failure names the Face of the ring as the body has it.
+    // The corners where the contact curve crosses the inner rim lie away from the contact curve on the ring, so the
+    // sewing cuts the ring with the round there, with that contact curve handed over as a known branch: the Body has
+    // the cut, the ring and the round, and the inner rim runs through the round between the two corners.
     let mut world = World::new();
     let (body, outer) = subd_ring_cut_at_one(&mut world);
-    let ring: Vec<FaceId> = world
-        .body(body)
-        .faces()
-        .filter(|f| matches!(f.surface(), Surface::Nurbs(_)))
-        .map(|f| f.id())
-        .collect();
-    assert_eq!(ring.len(), 1, "the ring is one Face");
-    let failed = fillet(&mut world, body, &[(vec![outer], 1.0)]);
-    assert_eq!(failed, Err(BlendError::Unclosed(ring[0])));
+    let before = world.body(body).mass_properties(1e-6).expect("converges").volume;
+    fillet(&mut world, body, &[(vec![outer], 1.0)]).expect("the round");
+    let shape = world.body(body);
+    assert_eq!(
+        (shape.faces().count(), shape.edges().count(), shape.vertices().count()),
+        (3, 4, 2),
+        "the cut, the ring and the round; the inner rim in two, at the corners of the notch"
+    );
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let lost = before - world.body(body).mass_properties(1e-6).expect("converges").volume;
+    assert!(
+        (lost / NOTCHED_RING_ROUND_REMOVES - 1.0).abs() < NOTCHED_RING_ROUND_SHARE,
+        "removed {lost} against {NOTCHED_RING_ROUND_REMOVES}"
+    );
 }
 
 #[test]

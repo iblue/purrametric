@@ -89,16 +89,16 @@
       "counters": {
         "BandParts": 72,
         "Classifications": 86,
-        "CurveEvaluations": 7324,
-        "CurveSurfaceIntersections": 28,
+        "CurveEvaluations": 8048,
+        "CurveSurfaceIntersections": 78,
         "IsolationParts": 490,
         "LeafCopies": 18,
         "MarchingSteps": 236,
         "NewtonSolves": 843,
         "NewtonSteps": 854,
-        "Projections": 1084,
-        "RootSteps": 486,
-        "SurfaceEvaluations": 9438,
+        "Projections": 1526,
+        "RootSteps": 1091,
+        "SurfaceEvaluations": 10377,
         "SurfaceIntersections": 3
       }
     }

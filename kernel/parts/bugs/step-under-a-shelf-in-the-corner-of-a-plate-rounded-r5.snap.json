@@ -75,12 +75,12 @@
       "counters": {
         "CandidatePairs": 91,
         "Classifications": 93,
-        "CurveEvaluations": 3438,
+        "CurveEvaluations": 2819,
         "CurveSurfaceIntersections": 36,
         "FaceIntersections": 12,
         "LeafCopies": 16,
-        "Projections": 1534,
-        "SurfaceEvaluations": 961,
+        "Projections": 1290,
+        "SurfaceEvaluations": 489,
         "SurfaceIntersections": 12
       }
     },
@@ -88,16 +88,16 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 96,
-        "CurveEvaluations": 4640,
-        "CurveSurfaceIntersections": 32,
+        "CurveEvaluations": 4381,
+        "CurveSurfaceIntersections": 96,
         "Fits": 3,
         "IsolationParts": 4279,
         "LeafCopies": 43,
         "NewtonSolves": 2,
         "NewtonSteps": 1,
-        "Projections": 459,
-        "RootSteps": 278,
-        "SurfaceEvaluations": 3810,
+        "Projections": 644,
+        "RootSteps": 314,
+        "SurfaceEvaluations": 3854,
         "SurfaceIntersections": 12
       }
     }

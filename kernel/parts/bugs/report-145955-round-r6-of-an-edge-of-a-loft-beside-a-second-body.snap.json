@@ -53,22 +53,22 @@
       "edges": 18,
       "vertices": 12,
       "genus": 0,
-      "volume": 253889.84349108927,
-      "area": 25508.23780927169,
+      "volume": 253889.84349099128,
+      "area": 25508.23780926929,
       "centroid": [
-        73.86060879900872,
-        -0.8348126769293804,
-        -0.797754854792566
+        73.86060879900924,
+        -0.8348126769038582,
+        -0.7977548547943353
       ],
       "min": [
         -17.434980626189713,
-        -69.25996048912937,
+        -69.25996048913903,
         -26.240081383437722
       ],
       "max": [
         165.4349806261897,
         72.35448322598899,
-        36.558562518226594
+        36.558562518227795
       ],
       "faceNames": [
         "Fillet 4 · Blend(Edge(Loft 2 · Side(Sketch 3 / Line 4, Sketch 4 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left)›)))), Loft 2 · Side(Sketch 3 / Line 1, Sketch 4 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left)›)))) ‹Loft 2: Twin, Around(Loft 2 · Side(Sketch 3 / Line 4, Sketch 4 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left)›)))))›))",
@@ -110,14 +110,14 @@
       "counters": {
         "CandidatePairs": 25,
         "Classifications": 45,
-        "CurveEvaluations": 1093,
+        "CurveEvaluations": 887,
         "CurveSurfaceIntersections": 16,
         "FaceIntersections": 8,
         "IsolationParts": 502,
         "LeafCopies": 12,
-        "Projections": 280,
+        "Projections": 270,
         "RootSteps": 4,
-        "SurfaceEvaluations": 739,
+        "SurfaceEvaluations": 685,
         "SurfaceIntersections": 8
       }
     },
@@ -126,16 +126,16 @@
       "counters": {
         "BandParts": 64,
         "Classifications": 69,
-        "CurveEvaluations": 8023,
-        "CurveSurfaceIntersections": 70,
+        "CurveEvaluations": 7083,
+        "CurveSurfaceIntersections": 95,
         "IsolationParts": 1574,
         "LeafCopies": 29,
         "MarchingSteps": 624,
-        "NewtonSolves": 1721,
+        "NewtonSolves": 1711,
         "NewtonSteps": 2058,
-        "Projections": 981,
-        "RootSteps": 718,
-        "SurfaceEvaluations": 15324,
+        "Projections": 887,
+        "RootSteps": 892,
+        "SurfaceEvaluations": 15290,
         "SurfaceIntersections": 11
       }
     },
@@ -173,8 +173,8 @@
     {
       "feature": "Loft 2",
       "counters": {
-        "CurveEvaluations": 998,
-        "Projections": 46,
+        "CurveEvaluations": 982,
+        "Projections": 34,
         "QuadratureIntervals": 11,
         "SurfaceEvaluations": 348
       }
@@ -185,17 +185,17 @@
         "BandParts": 2,
         "BlendSections": 106,
         "Classifications": 18,
-        "CurveEvaluations": 19951,
-        "CurveSurfaceIntersections": 6,
+        "CurveEvaluations": 20710,
+        "CurveSurfaceIntersections": 18,
         "Fits": 4,
         "IsolationParts": 170,
         "LeafCopies": 18,
         "MarchingSteps": 128,
-        "NewtonSolves": 1347,
-        "NewtonSteps": 1066,
-        "Projections": 1201,
-        "RootSteps": 505,
-        "SurfaceEvaluations": 7926,
+        "NewtonSolves": 1603,
+        "NewtonSteps": 1554,
+        "Projections": 1046,
+        "RootSteps": 865,
+        "SurfaceEvaluations": 9350,
         "SurfaceIntersections": 2
       }
     }

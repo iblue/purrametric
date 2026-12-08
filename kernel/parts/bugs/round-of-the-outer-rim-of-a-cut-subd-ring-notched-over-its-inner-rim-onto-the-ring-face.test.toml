@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Bug report 2026-12-07-235504 (Fillet 4 fails): a SubD ring, the cage of nine quads around a ring of three corners with one top vertex raised to z = 10 as one Face periodic in both directions, cut away above z = 1 by an Extrude, then Fillet 4 of r = 1 on the outer ring Edge. On the narrow side of the ring (the planar cut 1.8 mm wide) the contact curve on the cut crosses the inner ring Edge at t = 32.40 and 35.59 of 74.48 and lies up to 0.035 mm beyond it: phase B notches the round over that Edge, and the Face beyond is the Face of the ring, the other support of the piece. The corners where the contact curve crosses the inner Edge lie away from the contact curve on the ring, so the sewing cuts the ring with the round there, the contact curve on the ring handed over as a known branch; before, it cut no support and failed with Unclosed. The Body has the cut, the ring and the round, the inner Edge split at the two corners. Removed volume 24.8476 mm³ against 24.8446 mm³ from the rolling ball alone: its sections in the normal planes of the path of its centre, cast by rays against the Body before the round between the two contact points and integrated along that path with its curvature (no blend surface; 800 sections of 240 rays, 24.8450 at 400 of 120); the same sections integrated along the rim give 25.552, along the centres 22.847."
+
+[[bodies]]
+name = "Subd 9 · Body(Subd 9 / CageFace 1)"
+shells = 1
+faces = 3
+edges = 4
+vertices = 2
+genus = 1
+volume = 453.29646783298745
+area = 651.4053255274799
+centroid = [6.114479421441152, 0.048070245725081076, -0.20681792720900172]

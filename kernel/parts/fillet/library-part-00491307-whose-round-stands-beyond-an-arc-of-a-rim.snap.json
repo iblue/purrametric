@@ -70,11 +70,11 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BandParts": 136,
+        "BandParts": 208,
         "BlendSections": 8528,
         "Classifications": 330,
-        "CurveEvaluations": 183016,
-        "CurveSurfaceIntersections": 73,
+        "CurveEvaluations": 184788,
+        "CurveSurfaceIntersections": 177,
         "Fits": 137,
         "IsolationParts": 2636,
         "LeafCopies": 41,
@@ -82,9 +82,9 @@
         "NewtonSolves": 21733,
         "NewtonSteps": 17947,
         "NotConverged": 12,
-        "Projections": 54230,
-        "RootSteps": 2818,
-        "SurfaceEvaluations": 126676,
+        "Projections": 54722,
+        "RootSteps": 3187,
+        "SurfaceEvaluations": 127155,
         "SurfaceIntersections": 20
       }
     }

@@ -1340,12 +1340,14 @@ fn single_convexity(world: &World, tracing: Tracing) -> Result<Traced, BlendErro
 
 /// Whether `face` lies on the surface of one of `supports`, the supports of a blend: it is one of them, or another
 /// face on the same surface, such as a support cut in two by a hole, or the piece of the mantle of a cylinder that a
-/// hollow torus around it cuts off its support. The blend surface touches the surface of each of its supports
-/// tangentially along its contact curve and meets it nowhere else (where the ball would cut it elsewhere, no ball of
-/// the radius fits, which phase B decides). So the sheet meets such a face, its edges and the curves on it at most in
-/// a touch on the contact curve: they cap nothing at the end of a chain (B4), and the sewing does not cut the sheet
-/// with them (C2), as it does not cut it with the supports. Where the contact curve reaches such a face, it leaves its
-/// support across an edge, which phase B sees as a change of support or a cap.
+/// hollow torus around it cuts off its support. The blend surface touches the surface of each of its supports along
+/// its contact curve, tangentially for a round; it meets every face elsewhere as it meets any face, and a face on that
+/// surface too where the surface comes back to the sheet away from the contact curve (the wall of a ring on the far
+/// side of a narrow top a round notches, the side of a twisted ring at its other place across its side edge). So the
+/// sewing cuts such a face only where an event of the two lies away from the contact curve on that surface, with the
+/// contact curves handed over as known branches (C2), and phase B takes the face beyond an edge of a support for no
+/// cap where it lies on the surface of a support at the place where the sheet touches it
+/// ([`beyond_on_a_support`]).
 ///
 /// The surfaces are compared as sets of points, from their definitions ([`Surface::coincidence`]), with the directions
 /// over the box of both faces and the positions within the tolerance with which the face algorithms intersect them
@@ -1429,11 +1431,14 @@ pub(super) fn is_on_a_support_by(
 }
 
 /// Whether the face beyond `lane`, a lane of a support of a blend, lies on the surface of one of `supports` at the
-/// place where the sheet touches it ([`is_on_a_support`]): not across an edge that lies at two places of one surface
-/// ([`pm_topology::EdgeRef::lies_at_two_places`]). Beyond such an edge the surface comes back at another place, as the
-/// side face of a twisted sweep with both rims on one side edge does, at the angle of the profile; the sheet does not
-/// touch it there, and the face beyond caps the blend like any face, though it is the support itself. False where the
-/// lane has no partner.
+/// place where the sheet touches it ([`is_on_a_support`]), so that it caps nothing there. The sheet touches the surface
+/// of a support only along its contact curve, which reaches the edge of the lane at the place of the lane on its
+/// surface; the face beyond meets the edge at the place of its own lane. Where the two places are one, the sheet meets
+/// the face beyond at the edge only along the contact curve, which runs on over it. Where they are two places of one
+/// surface ([`pm_topology::EdgeRef::lies_at_two_places`]: the surface meets itself along the edge, as the side face of
+/// a twisted sweep with both rims on one side edge does, at the angle of the profile), the event at the edge lies away
+/// from the contact curve on the surface of the face beyond, and that face caps the blend like any face, though it is
+/// the support itself. False where the lane has no partner.
 ///
 /// # Cost
 /// That of [`is_on_a_support`]; for a face on the surface of a support the places of the edge.
