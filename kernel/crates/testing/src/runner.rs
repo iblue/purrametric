@@ -35,6 +35,7 @@ use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
 use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
+use pm_geometric_algorithms::Flattening;
 use pm_naming::{NameBody, Token};
 use pm_numerics::{MAX_LOCAL_TOL, MEASURE_ACCURACY, Transform, Vec3, compare_exact};
 use pm_operations::OperationsWorld;
@@ -465,6 +466,13 @@ impl TestRunner {
     /// # Cost
     /// One regeneration of the part, two readings of the clock per feature.
     fn regenerate_timed(&self, test: &PartTest, opened: OpenedPart) -> (Regenerated, Vec<FeatureTime>) {
+        // What a part lays flat is kept for that part alone: its counters and times are its own work, whatever other
+        // tests ran before it in the process.
+        Flattening::with_own_shared(|| self.regenerate_timed_alone(test, opened))
+    }
+
+    /// [`TestRunner::regenerate_timed`] with the flattenings of the calling thread as they are.
+    fn regenerate_timed_alone(&self, test: &PartTest, opened: OpenedPart) -> (Regenerated, Vec<FeatureTime>) {
         let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
         let rollback = opened.rollback;
         let mut part = Part::restore(sink, opened.features, rollback, opened.counters);
@@ -577,8 +585,21 @@ impl TestRunner {
         Ok(self.regenerate_opened(test, opened, level, monotonic_clock))
     }
 
-    /// Regenerates the part `opened` from the start with the trace at `level` on the clock `clock`.
+    /// Regenerates the part `opened` from the start with the trace at `level` on the clock `clock`. What the part lays
+    /// flat is kept for that part alone ([`Flattening::with_own_shared`]): its counters are its own work, whatever
+    /// other tests ran before it in the process.
     fn regenerate_opened(&self, test: &PartTest, opened: OpenedPart, level: TraceLevel, clock: Clock) -> Regenerated {
+        Flattening::with_own_shared(|| self.regenerate_opened_alone(test, opened, level, clock))
+    }
+
+    /// [`TestRunner::regenerate_opened`] with the flattenings of the calling thread as they are.
+    fn regenerate_opened_alone(
+        &self,
+        test: &PartTest,
+        opened: OpenedPart,
+        level: TraceLevel,
+        clock: Clock,
+    ) -> Regenerated {
         let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
         let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
         let records = Arc::new(Mutex::new(Records::default()));

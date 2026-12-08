@@ -206,16 +206,16 @@
       "feature": "SurfaceSketch 2",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 23355,
+        "CurveEvaluations": 23674,
         "Fits": 1,
         "GaussNewtonSteps": 1,
         "LeafCopies": 12,
-        "NewtonSolves": 4520,
-        "NewtonSteps": 340,
-        "Projections": 5619,
+        "NewtonSolves": 4566,
+        "NewtonSteps": 344,
+        "Projections": 5689,
         "QuadratureIntervals": 448,
         "RootSteps": 18,
-        "SurfaceEvaluations": 78
+        "SurfaceEvaluations": 19836
       }
     },
     {
@@ -316,7 +316,7 @@
         "NewtonSteps": 29163,
         "Projections": 16462,
         "RootSteps": 11814,
-        "SurfaceEvaluations": 77569,
+        "SurfaceEvaluations": 77613,
         "SurfaceIntersections": 2
       }
     }
