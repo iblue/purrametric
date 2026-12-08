@@ -8,7 +8,7 @@ use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin, sqrt}
 use crate::cage::Cage;
 use crate::error::{CageError, Parameter};
 use crate::fit::fit_chain;
-use crate::ops::round::{Blueprint, DiscShape, Facing, add_disc, faces_around, grid_phase, rings};
+use crate::ops::round::{Blueprint, DiscShape, Facing, add_disc, centre_phase, faces_around, rings};
 use crate::ops::sweep::{add_swept, carry_along};
 use crate::ops::{Outcome, size};
 use crate::source::GeometrySource;
@@ -71,8 +71,7 @@ pub struct PipeParameters {
     pub path: CurveChain,
     /// The radius of the tube, in millimetres; above the linear resolution.
     pub radius: f64,
-    /// The number of faces around the path (3 to [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX), and even at
-    /// least 4 if an end is closed) and along it (as for [`SweepParameters`](crate::SweepParameters)).
+    /// The number of faces around the path (3 to [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX)) and along it (as for [`SweepParameters`](crate::SweepParameters)).
     pub faces: [u32; 2],
     /// How the start and the end of the path are closed; not read for a closed path.
     pub ends: [PipeEnd; 2],
@@ -94,7 +93,7 @@ pub struct PipeParameters {
 /// # Errors
 /// [`CageError::SizeNotPositive`] with [`Parameter::Radius`] for a radius that is not a finite number above the linear
 /// resolution; [`CageError::CountOutOfRange`] for a count out of range (with [`Parameter::FacesAround`] around the path,
-/// and an odd one or one below 4 where an end is closed, [`Parameter::Path`] along it); the errors of
+/// [`Parameter::Path`] along it); the errors of
 /// [`fit_chain`](crate::fit_chain) for the path; [`CageError::PathUnsupported`] for a path that no frame carries along;
 /// [`CageError::ShapeOutsideModel`] or [`CageError::PositionOutsideModel`] if the pipe leaves the model space.
 ///
@@ -110,7 +109,7 @@ pub(crate) fn run(
     let closed = parameters.path.is_closed();
     let ends = if closed { [PipeEnd::Open; 2] } else { parameters.ends };
     let capped = ends.iter().any(|&end| end != PipeEnd::Open);
-    let around = faces_around(parameters.faces[0], capped)?;
+    let around = faces_around(parameters.faces[0])?;
     let cap_rings = if capped { rings(parameters.cap_rings)? } else { 1 };
     let carried = carry_along(&parameters.path, parameters.faces[1], None, true)?;
     // The ring across the start of the path, in the frame whose z axis is the tangent there, from the angle of the first
@@ -124,7 +123,7 @@ pub(crate) fn run(
             .ok_or(CageError::PathUnsupported(Parameter::Path))?,
     );
     let frame = Frame::new(start, tangent, tangent.any_perpendicular()).expect("a perpendicular is across the tangent");
-    let phase = if capped { grid_phase(around) } else { 0.0 };
+    let phase = if capped { centre_phase(around) } else { 0.0 };
     let from = TAU * phase / around as f64;
     let ring = CurveChain::new(
         vec![ChainPiece::new(

@@ -285,7 +285,13 @@ function verticesAtHeight(state: CageState, height: number): readonly Point[] {
 }
 
 /** The primitives that add a component to an open cage, each with what it adds. */
-const PRIMITIVES: readonly { readonly tool: string; readonly adds: Sizes; readonly euler: number }[] = [
+const PRIMITIVES: readonly {
+  readonly tool: string;
+  /** The number of faces around the axis it is given, or the default of the tool. */
+  readonly around?: number;
+  readonly adds: Sizes;
+  readonly euler: number;
+}[] = [
   { tool: 'plane', adds: { vertices: 9, edges: 12, faces: 4 }, euler: 1 },
   { tool: 'disc', adds: { vertices: 57, edges: 104, faces: 48 }, euler: 1 },
   { tool: 'cylinder', adds: { vertices: 130, edges: 256, faces: 128 }, euler: 2 },
@@ -293,6 +299,9 @@ const PRIMITIVES: readonly { readonly tool: string; readonly adds: Sizes; readon
   { tool: 'sphere', adds: { vertices: 114, edges: 240, faces: 128 }, euler: 2 },
   { tool: 'quadball', adds: { vertices: 56, edges: 108, faces: 54 }, euler: 2 },
   { tool: 'torus', adds: { vertices: 128, edges: 256, faces: 128 }, euler: 0 },
+  // An odd number of faces around: a cylinder of 7 with both ends capped is the tube of 7 × 2 and, at each end, a grid of
+  // 1 × 2 faces with two rings of 7 (one triangle among the faces of the first ring).
+  { tool: 'cylinder', around: 7, adds: { vertices: 47, edges: 91, faces: 46 }, euler: 2 },
 ];
 
 test('[primitives] a box made from the tab opens the mode, and each primitive adds its component to the cage', async ({
@@ -307,12 +316,20 @@ test('[primitives] a box made from the tab opens the mode, and each primitive ad
   expect(euler(box)).toBe(2);
   expect((await snapshot(page)).features.map((feature) => feature.type)).toEqual(['subd']);
   for (const primitive of PRIMITIVES) {
+    const name = `${primitive.tool}${primitive.around === undefined ? '' : ` with ${primitive.around} faces around`}`;
+    const { around } = primitive;
     // One after the other: each is added to the box and taken back before the next.
     // oxlint-disable-next-line no-await-in-loop
-    const { before, chosen, after } = await runTool(page, primitive.tool, []);
-    expect(chosen.previewing, `${primitive.tool} previews`).toBe(true);
-    expect(changeOf(before, after), `${primitive.tool} adds its grid`).toEqual(primitive.adds);
-    expect(euler(after) - euler(before), `${primitive.tool} adds a component of its kind`).toBe(primitive.euler);
+    const { before, chosen, after } = await runTool(
+      page,
+      primitive.tool,
+      [],
+      around === undefined ? undefined : () => setCount(page, 'Faces around', around),
+    );
+    expect(chosen.previewing, `${name} previews`).toBe(true);
+    expect(changeOf(before, after), `${name} adds its grid`).toEqual(primitive.adds);
+    expect(euler(after) - euler(before), `${name} adds a component of its kind`).toBe(primitive.euler);
+    expect(after.refusal, `${name} is not refused`).toBeNull();
     expect(after.error).toBeNull();
     expect(after.surface.signature).not.toBe(before.surface.signature);
     // A creating tool is done when it is applied: the next click selects.
@@ -320,7 +337,7 @@ test('[primitives] a box made from the tab opens the mode, and each primitive ad
     // oxlint-disable-next-line no-await-in-loop
     await undo(page);
     // oxlint-disable-next-line no-await-in-loop
-    expect(fingerprint(await cage(page)), `${primitive.tool} is taken back by one undo`).toBe(fingerprint(box));
+    expect(fingerprint(await cage(page)), `${name} is taken back by one undo`).toBe(fingerprint(box));
   }
 });
 

@@ -51,7 +51,7 @@ pub struct ConeParameters {
     /// The height, in millimetres; above the linear resolution.
     pub height: f64,
     /// The number of faces around the axis ([`FACES_AROUND_MIN`](crate::FACES_AROUND_MIN) to
-    /// [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX), even if an end is capped, and at most
+    /// [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX), and at most
     /// [`TIP_FACES_MAX`] if an end is a tip) and along it (1 to
     /// [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX)).
     pub faces: [u32; 2],
@@ -91,7 +91,7 @@ fn radius(value: f64) -> Result<f64, CageError> {
 /// # Errors
 /// [`CageError::SizeNotPositive`] for a radius that is not 0 or a finite number above the linear resolution, for both
 /// radii 0, and for a height that is not a finite number above the linear resolution; [`CageError::CountOutOfRange`] for a
-/// count outside its range, odd faces around with a cap, or more than [`TIP_FACES_MAX`] faces around a tip;
+/// count outside its range or more than [`TIP_FACES_MAX`] faces around a tip;
 /// [`CageError::PositionOutsideModel`] if the cone leaves the model space.
 ///
 /// # Cost
@@ -125,7 +125,7 @@ pub(crate) fn run(
     }
     let capped = effective_caps(&rows, parameters.caps);
     let any_cap = capped.bottom || capped.top;
-    let around = faces_around(parameters.faces[0], any_cap)?;
+    let around = faces_around(parameters.faces[0])?;
     if tips[0] || tips[1] {
         count_between(parameters.faces[0], Parameter::FacesAround, 0, TIP_FACES_MAX)?;
     }

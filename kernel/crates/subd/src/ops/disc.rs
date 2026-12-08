@@ -1,11 +1,11 @@
-//! Disc: an open disc of quads, with a grid in the middle or a hole.
+//! Disc: an open disc of quads, with a grid (or, for the smallest ring, a triangle) in the middle or a hole.
 
 use pm_geometry::Frame;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, classify, compare_with_tolerance};
 
 use crate::cage::Cage;
 use crate::error::{CageError, Parameter};
-use crate::ops::round::{Blueprint, DiscShape, Facing, add_disc, faces_around, grid_phase, rings};
+use crate::ops::round::{Blueprint, DiscShape, Facing, add_disc, centre_phase, faces_around, rings};
 use crate::ops::{Outcome, size};
 use crate::source::GeometrySource;
 
@@ -14,7 +14,10 @@ use crate::source::GeometrySource;
 /// The disc lies in the plane z = 0 of its frame with its centre at the origin of the frame, and faces along the z axis.
 /// It is a ring of `rings` rings of quads, `faces_around` faces around, between a grid of quads in the middle and the
 /// circle of the radius, or between the circle of the hole and the circle of the radius where `inner_radius` is above 0.
-/// Every vertex has valence 3 or 4 ([`add_disc`] shows the layout).
+/// Without a hole an odd number of faces around leaves one edge of the circle that the grid has no edge for: the first
+/// ring has a triangle on it, whose apex is a vertex of the grid; a ring of 3 faces has a triangle for its middle. For
+/// even faces around every vertex has valence 3 or 4 ([`add_disc`] shows the layout), for odd ones the apex has valence 4
+/// or 5.
 ///
 /// The size holds for the surface: the limit points of the vertices lie in the plane and the limit points of the vertices
 /// of the circles on the circles (the cage lies outside the outer circle, which is the boundary of the surface, by the
@@ -26,16 +29,21 @@ use crate::source::GeometrySource;
 /// use pm_geometry::Frame;
 /// use pm_subd::{Cage, CageOp, DiscParameters, NoGeometry};
 ///
-/// let op = CageOp::Disc(DiscParameters {
+/// let parameters = DiscParameters {
 ///     frame: Frame::WORLD,
 ///     radius: 10.0,
 ///     inner_radius: 0.0,
 ///     faces_around: 8,
 ///     rings: 1,
-/// });
-/// let cage = Cage::new().apply(&op, &NoGeometry).expect("a disc").cage;
+/// };
+/// let cage = Cage::new().apply(&CageOp::Disc(parameters), &NoGeometry).expect("a disc").cage;
 /// // A grid of 2 × 2 faces in the middle and one ring of 8 faces around it.
 /// assert_eq!(cage.face_count(), 4 + 8);
+///
+/// // An odd number of faces around has the grid of the even number below it and one triangle in its first ring.
+/// let odd = CageOp::Disc(DiscParameters { faces_around: 9, ..parameters });
+/// let cage = Cage::new().apply(&odd, &NoGeometry).expect("a disc").cage;
+/// assert_eq!(cage.face_count(), 4 + 9);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DiscParameters {
@@ -46,8 +54,7 @@ pub struct DiscParameters {
     /// The radius of the hole, in millimetres; 0 for a disc without a hole. Below the radius by more than the linear
     /// resolution.
     pub inner_radius: f64,
-    /// The number of faces around: 3 to [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX), and even without a
-    /// hole.
+    /// The number of faces around: 3 to [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX).
     pub faces_around: u32,
     /// The number of rings of quads between the middle (the grid or the hole) and the outer circle: 1 to
     /// [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX).
@@ -67,7 +74,7 @@ pub struct DiscParameters {
 /// # Errors
 /// [`CageError::SizeNotPositive`] for a radius that is not a finite number above the linear resolution;
 /// [`CageError::ValueOutOfRange`] with [`Parameter::InnerRadius`] for a hole that is negative, not finite or not smaller
-/// than the radius; [`CageError::CountOutOfRange`] for a count outside its range or odd faces around without a hole;
+/// than the radius; [`CageError::CountOutOfRange`] for a count outside its range;
 /// [`CageError::PositionOutsideModel`] if the disc leaves the model space.
 ///
 /// # Cost
@@ -80,9 +87,9 @@ pub(crate) fn run(
 ) -> Result<Outcome, CageError> {
     let radius = size(parameters.radius, Parameter::Radius)?;
     let hole = hole(parameters.inner_radius, radius)?;
-    let around = faces_around(parameters.faces_around, hole.is_none())?;
+    let around = faces_around(parameters.faces_around)?;
     let rings = rings(parameters.rings)?;
-    let phase = if hole.is_none() { grid_phase(around) } else { 0.0 };
+    let phase = if hole.is_none() { centre_phase(around) } else { 0.0 };
     let mut blueprint = Blueprint::new();
     let shape = DiscShape {
         radius,

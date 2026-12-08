@@ -24,13 +24,14 @@ use std::f64::consts::TAU;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometry::Frame;
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin, sqrt};
+use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin};
 use pm_trace::Module;
 
 use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::{CageError, Parameter};
 use crate::ids::VertexIndex;
+use crate::ops::centre::Centre;
 use crate::ops::limit::layout_of;
 use crate::ops::{FACES_PER_DIRECTION_MAX, Outcome};
 use crate::sharpness::{Sharpness, VALENCE_MAX};
@@ -49,11 +50,6 @@ pub const POLE_FACES_MAX: u32 = VALENCE_MAX as u32;
 /// The most faces around the tip of a cone: the tip is a corner, whose single sector has at most one face fewer than the
 /// valence limit ([`VALENCE_MAX`]) of a vertex.
 pub const TIP_FACES_MAX: u32 = VALENCE_MAX as u32 - 1;
-
-/// How far the corners of the centre grid of a disc lie from its centre, as a fraction of the radius of the disc: the
-/// grid of quads in the middle then spans about a third of the diameter along its sides and the rings of quads between
-/// it and the circle keep a width of the same order as the grid cells. A shape parameter of the layout, not a tolerance.
-const CENTRE_GRID_REACH: f64 = 0.5;
 
 /// Which ends of a cylinder or a cone are closed by a disc of quads.
 ///
@@ -337,17 +333,12 @@ pub(crate) fn count_between(value: u32, which: Parameter, least: u32, most: u32)
     }
 }
 
-/// The number of faces around an axis, checked: [`FACES_AROUND_MIN`] to [`FACES_PER_DIRECTION_MAX`], and even where a
-/// disc of quads with a grid in the middle is made.
+/// The number of faces around an axis, checked: [`FACES_AROUND_MIN`] to [`FACES_PER_DIRECTION_MAX`].
 ///
 /// # Errors
 /// [`CageError::CountOutOfRange`] with [`Parameter::FacesAround`].
-pub(crate) fn faces_around(value: u32, grid_in_the_middle: bool) -> Result<usize, CageError> {
-    let around = count_between(value, Parameter::FacesAround, FACES_AROUND_MIN, FACES_PER_DIRECTION_MAX)?;
-    if grid_in_the_middle && !around.is_multiple_of(2) {
-        return Err(CageError::CountOutOfRange(Parameter::FacesAround));
-    }
-    Ok(around)
+pub(crate) fn faces_around(value: u32) -> Result<usize, CageError> {
+    count_between(value, Parameter::FacesAround, FACES_AROUND_MIN, FACES_PER_DIRECTION_MAX)
 }
 
 /// The number of rings of a disc, checked: 1 to [`FACES_PER_DIRECTION_MAX`].
@@ -356,30 +347,6 @@ pub(crate) fn faces_around(value: u32, grid_in_the_middle: bool) -> Result<usize
 /// [`CageError::CountOutOfRange`] with [`Parameter::Rings`].
 pub(crate) fn rings(value: u32) -> Result<usize, CageError> {
     count_between(value, Parameter::Rings, 1, FACES_PER_DIRECTION_MAX)
-}
-
-/// The sides of the grid in the middle of a disc of `around` faces around: a grid of p × q faces has 2 (p + q) vertices
-/// on its outline, one for each face around, and the sides differ by at most one, so p = ⌊around / 4⌋ and q the rest.
-///
-/// # Preconditions
-/// `around` is even and at least 4.
-pub(crate) fn grid_sides(around: usize) -> [usize; 2] {
-    assert!(
-        around >= 4 && around.is_multiple_of(2),
-        "a grid in the middle has a rectangle of faces"
-    );
-    let p = around / 4;
-    [p, around / 2 - p]
-}
-
-/// The phase of the ring of a disc with a grid in the middle: its vertex 0 lies half the faces of the short side of the
-/// grid before the x axis, so that the disc is symmetric about the x axis.
-///
-/// # Parameters
-/// - `around`: the number of faces around the disc, even and at least 4.
-pub(crate) fn grid_phase(around: usize) -> f64 {
-    let [_, q] = grid_sides(around);
-    -(q as f64) / 2.0
 }
 
 /// How a disc faces.
@@ -410,14 +377,22 @@ pub(crate) struct DiscShape {
     pub(crate) phase: f64,
 }
 
-/// What the rings of a disc start from: the places of the outline of the grid in the middle, or the radius of the hole.
+/// The phase of the ring of a disc without a hole: the one at which the disc is mirror-symmetric ([`Centre::phase`]).
+///
+/// # Parameters
+/// - `around`: the number of faces around the disc, at least [`FACES_AROUND_MIN`].
+pub(crate) fn centre_phase(around: usize) -> f64 {
+    Centre::of(around).phase(around)
+}
+
+/// What the rings of a disc start from: the places of the outline of the middle, or the radius of the hole.
 enum Middle {
-    Grid(Vec<Vec3>),
+    Centre { centre: Centre, places: Vec<Vec3> },
     Hole(f64),
 }
 
-/// Adds the vertices and faces of a disc in a plane: rings of quads around a grid of quads in the middle, or around a hole,
-/// the outer ring being a ring that is given or made.
+/// Adds the vertices and faces of a disc in a plane: rings of quads around a middle of quads, or around a hole, the outer
+/// ring being a ring that is given or made.
 ///
 /// ```text
 ///   o-----o-----o       Disc of 8 faces around, one ring: a grid of 2 × 2 faces (+) in the middle, the circle (o) drawn as
@@ -429,11 +404,13 @@ enum Middle {
 ///   o-----o-----o
 /// ```
 ///
-/// The grid has p × q faces with p + q = around / 2, so that its outline has `around` vertices, and the sides differ by at
-/// most one (p = ⌊around / 4⌋). The vertices of the rings lie in equal steps between the outline of the grid (the vertices
-/// in equal steps along a rectangle whose corners are [`CENTRE_GRID_REACH`] of the radius from the centre) and the circle
-/// (equal angles), a vertex of the outline being paired with the vertex of the circle of the same place in the ring.
-/// With a hole the rings run between the circle of the hole and the outer circle in equal steps of the radius.
+/// The middle is that of [`Centre::of`]: a grid of p × q faces with p + q = ⌊around / 2⌋, so that its outline has the
+/// vertices of the circle, or one fewer for odd `around`, where the first ring has a triangle on the one edge of the
+/// circle left over, with a vertex of the outline as its apex (valence 5, or 4 at a corner of a square grid); a ring of 3
+/// faces has a triangle for its middle. The vertices of the rings lie in equal steps between the outline (the vertices
+/// in equal steps along a rectangle whose corners are a fixed share of the radius from the centre) and the circle (equal
+/// angles), a vertex of the outline being paired with the vertex of the circle of the same place in the ring. With a hole
+/// the rings run between the circle of the hole and the outer circle in equal steps of the radius.
 ///
 /// # Parameters
 /// - `blueprint`: where the vertices and faces go.
@@ -447,8 +424,8 @@ enum Middle {
 /// The vertices of the outer ring, in the order of the ring.
 ///
 /// # Preconditions
-/// Without a hole `shape.around` is even and at least 4 and `shape.phase` is [`grid_phase`]; a hole is smaller than the
-/// radius; a rim has `shape.around` vertices at the nominal places of the outer ring.
+/// `shape.around` is at least [`FACES_AROUND_MIN`], and without a hole `shape.phase` is [`centre_phase`]; a hole is
+/// smaller than the radius; a rim has `shape.around` vertices at the nominal places of the outer ring.
 pub(crate) fn add_disc(
     blueprint: &mut Blueprint,
     shape: &DiscShape,
@@ -465,47 +442,31 @@ pub(crate) fn add_disc(
         phase,
     } = *shape;
     let circle = |k: usize, r: f64| ring_point(r, z, k, around, phase);
-    let mut quads: Vec<[usize; 4]> = Vec::new();
-    // The innermost ring: the outline of the grid with the places it has in the plane, or the circle of the hole.
+    let mut faces: Vec<Vec<usize>> = Vec::new();
+    // The innermost ring: the outline of the middle with the places it has in the plane, or the circle of the hole.
     let (mut previous, middle): (Vec<usize>, Middle) = match hole {
         Some(hole) => (
             (0..around).map(|k| blueprint.vertex(lift(circle(k, hole)))).collect(),
             Middle::Hole(hole),
         ),
         None => {
-            let [p, q] = grid_sides(around);
-            let step = 2.0 * CENTRE_GRID_REACH * radius / sqrt((p * p + q * q) as f64);
-            let place = |a: usize, b: usize| {
-                Vec3::new(
-                    (a as f64 - p as f64 / 2.0) * step,
-                    (b as f64 - q as f64 / 2.0) * step,
-                    z,
-                )
-            };
-            // The outline counter-clockwise from the lower right corner, so that its vertices are in the order of the
-            // circle; then the vertices inside.
-            let mut order: Vec<(usize, usize)> = Vec::with_capacity(around);
-            order.extend((0..=q).map(|b| (p, b)));
-            order.extend((0..p).rev().map(|a| (a, q)));
-            order.extend((0..q).rev().map(|b| (0, b)));
-            order.extend((1..p).map(|a| (a, 0)));
-            let mut lattice = vec![usize::MAX; (p + 1) * (q + 1)];
-            for &(a, b) in &order {
-                lattice[a * (q + 1) + b] = blueprint.vertex(lift(place(a, b)));
-            }
-            for a in 1..p {
-                for b in 1..q {
-                    lattice[a * (q + 1) + b] = blueprint.vertex(lift(place(a, b)));
-                }
-            }
-            for a in 0..p {
-                for b in 0..q {
-                    quads.push([(a, b), (a + 1, b), (a + 1, b + 1), (a, b + 1)].map(|(i, j)| lattice[i * (q + 1) + j]));
-                }
-            }
-            let ring = order.iter().map(|&(a, b)| lattice[a * (q + 1) + b]).collect();
-            (ring, Middle::Grid(order.iter().map(|&(a, b)| place(a, b)).collect()))
+            let centre = Centre::of(around);
+            let added = centre.add(blueprint, radius, z, lift);
+            faces.extend(added.faces);
+            (
+                added.outline,
+                Middle::Centre {
+                    centre,
+                    places: added.places,
+                },
+            )
         }
+    };
+    // The vertex of the outline each vertex of the circle starts from: the one of the same place in the ring, but after a
+    // middle with an apex the one the outline pairs it with.
+    let partner: Vec<usize> = match &middle {
+        Middle::Centre { centre, .. } => (0..around).map(|k| centre.partner(k)).collect(),
+        Middle::Hole(_) => (0..around).collect(),
     };
     let mut outer = previous.clone();
     for ring in 1..=rings {
@@ -515,7 +476,10 @@ pub(crate) fn add_disc(
             _ => (0..around)
                 .map(|k| {
                     let at = match &middle {
-                        Middle::Grid(points) => points[k] + (circle(k, radius) - points[k]) * t,
+                        Middle::Centre { places, .. } => {
+                            let from = places[partner[k]];
+                            from + (circle(k, radius) - from) * t
+                        }
                         Middle::Hole(hole) => circle(k, hole + (radius - hole) * t),
                     };
                     blueprint.vertex(lift(at))
@@ -524,15 +488,27 @@ pub(crate) fn add_disc(
         };
         for k in 0..around {
             let next = (k + 1) % around;
-            quads.push([previous[k], outer[k], outer[next], previous[next]]);
+            // The first ring is joined to the outline, whose vertices are paired with those of the circle by `partner`;
+            // every other ring to the ring before it, vertex by vertex.
+            let (inner, inner_next) = if ring == 1 {
+                (partner[k], partner[next])
+            } else {
+                (k, next)
+            };
+            // Two vertices of the circle joined to the same vertex of the previous ring are the base of a triangle.
+            if inner == inner_next {
+                faces.push(vec![previous[inner], outer[k], outer[next]]);
+            } else {
+                faces.push(vec![previous[inner], outer[k], outer[next], previous[inner_next]]);
+            }
         }
         previous = outer.clone();
     }
-    for mut quad in quads {
+    for mut face in faces {
         if facing == Facing::Down {
-            quad.reverse();
+            face.reverse();
         }
-        blueprint.face(&quad);
+        blueprint.face(&face);
     }
     outer
 }
@@ -608,11 +584,11 @@ pub(crate) fn effective_caps(rows: &[Row], caps: Caps) -> Caps {
 /// - `cap_rings`: the number of rings of quads of a cap.
 ///
 /// # Preconditions
-/// `around` is even if an end is capped; `cap_rings` is at least 1 and the tube has a row of nonzero radius.
+/// `around` is at least [`FACES_AROUND_MIN`]; `cap_rings` is at least 1 and the tube has a row of nonzero radius.
 pub(crate) fn add_capped_tube(blueprint: &mut Blueprint, rows: &[Row], around: usize, caps: Caps, cap_rings: usize) {
     let caps = effective_caps(rows, caps);
     let phase = if caps.bottom || caps.top {
-        grid_phase(around)
+        centre_phase(around)
     } else {
         0.0
     };
