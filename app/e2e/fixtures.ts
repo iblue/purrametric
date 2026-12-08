@@ -37,13 +37,16 @@ function promotedButton(page: Page, command: string): Locator {
 }
 
 /**
- * Opens the menu of the panel that holds a command, and resolves with the command's item in it.
+ * Opens the menu of the panel that holds a command, and resolves with the command's item in it. The menu is opened by
+ * Enter on the focused name of the panel, which waits for no frame of the page: a click first waits until the button
+ * has stood still for two frames, and a page that draws on the processor (SwiftShader) can take seconds for one frame
+ * while it draws a new kind of content for the first time, longer than a poll that opens the menu again and again waits.
  *
  * # Preconditions
  * The command is on the open tab; no menu is open.
  */
 async function openMenuOf(page: Page, command: string): Promise<Locator> {
-  await page.locator(`${BAR} .cm-panel-label[data-commands~="${command}"]`).click();
+  await page.locator(`${BAR} .cm-panel-label[data-commands~="${command}"]`).press('Enter');
   return page.locator(`${BAR} .ctx-menu [data-command="${command}"]`);
 }
 
