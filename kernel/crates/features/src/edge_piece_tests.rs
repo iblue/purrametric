@@ -182,6 +182,38 @@ fn a_point_held_on_a_converted_edge_at_its_vertex_cuts_nothing_and_one_inside_cu
 }
 
 #[test]
+fn the_middle_of_a_converted_edge_cuts_it_in_two_pieces_of_equal_length() {
+    // The front bottom edge of the block, from (0, 0, 0) to (20, 0, 0), converted into a sketch on Top, and a point held
+    // at the middle of the converted line: not by `PointOnCurve`, but it lies on the edge all the same.
+    let mut block = block();
+    let part = &mut block.part;
+    let state = part.state_after(1).expect("computed");
+    let edge = state.name_of(Located::Edge(edge_at(state, Vec3::new(10.0, 0.0, 0.0))));
+    let source = Reference::new(state, edge.clone()).expect("the edge exists");
+    let on_top = PlaneChoice::Base(BasePlane::Top);
+    let sketch = sketch_on(part, on_top.clone(), &[convert(vec![source], true)]);
+    let line = converted(part, sketch, &edge);
+    let edits = [
+        SketchEdit::AddPoint {
+            position: Vec3::new(6.0, 0.0, 0.0),
+        },
+        SketchEdit::AddConstraint {
+            constraint: Constraint::Geometric(GeometricConstraint::Midpoint {
+                point: SketchRef::Created { edit: 0, index: 0 },
+                curve: line,
+            }),
+        },
+    ];
+    edit_sketch(part, sketch, on_top, &edits);
+    let state = part.state_after(sketch).expect("computed");
+    let front = edge_at(state, Vec3::new(10.0, 0.0, 0.0));
+    let pieces = state.edge_pieces(front);
+    assert_eq!(pieces.len(), 2, "{pieces:?}");
+    assert!(at(state, front, pieces[0].t1).coincides(Vec3::new(10.0, 0.0, 0.0), 1e-6));
+    assert_eq!(state.cut_edges(), vec![front]);
+}
+
+#[test]
 fn a_piece_of_an_edge_is_found_by_its_name_with_its_curve_box_and_candidates() {
     let mut part = new_part();
     let solid = cylinder(&mut part);
