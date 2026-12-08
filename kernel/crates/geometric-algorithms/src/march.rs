@@ -93,7 +93,8 @@ use pm_numerics::{
     LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, NORMAL_ROUNDING, Newton,
     PARAMETER_RESOLUTION, Placement, Range, Roots, SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within,
     clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, is_sliver, larger_exact,
-    largest_exact, parameter_resolution_at, same_parameter, sin, smaller_exact, sqrt, total_order_key,
+    largest_exact, parameter_resolution_at, residual_rounding_at, same_parameter, sin, smaller_exact, sqrt,
+    total_order_key,
 };
 
 use crate::GeometricAlgorithmsSurface;
@@ -200,10 +201,6 @@ const GUIDE_FIRST_CHUNK_STEPS: usize = 4;
 /// Two: right after the seed the next node lies one step width away and would count as a return; at two the branch
 /// has left the neighbourhood the closing step covers.
 const RETURN_DISTANCE_STEPS: f64 = 2.0;
-
-/// The residual a solved point reaches at least, in units of the spacing of `f64` numbers at the size of its
-/// coordinates: the sums of the residual round each by about one unit in the last place, and a few of them add up.
-const CORRECTOR_ROUNDING: f64 = 16.0;
 
 /// The spans of the data of a branch per piece ([`pm_geometry::KnotVector::with_parts_per_interval`]): one. A piece
 /// turns its tangent by at most [`MARCH_MAX_ANGLE`], so each coordinate has hardly an extremum on it, far fewer than
@@ -1131,7 +1128,7 @@ impl SurfacePair {
 
     /// The target of the corrector from `start`, the place Newton starts from, held in its bounds: [`CORRECTOR_TARGET`]
     /// times the sine of the angle between the normals of both surfaces there, at least the rounding at the size of the
-    /// coordinates ([`CORRECTOR_ROUNDING`]). A point within r of both surfaces lies up to r / sin θ off their
+    /// coordinates ([`residual_rounding_at`]). A point within r of both surfaces lies up to r / sin θ off their
     /// intersection where they meet at the angle θ, so the scaled target makes the points as accurate along the branch
     /// as across it. The target is taken where Newton starts, after the one clamp of the start into its bounds.
     ///
@@ -1145,7 +1142,7 @@ impl SurfacePair {
             1.0,
             "a sine, at most 1 but for rounding, which the bound removes; a tie changes nothing",
         );
-        let rounding = CORRECTOR_ROUNDING * f64::EPSILON * (1.0 + start.position.max_norm());
+        let rounding = residual_rounding_at(start.position.max_norm());
         larger_exact(
             CORRECTOR_TARGET * sine,
             rounding,

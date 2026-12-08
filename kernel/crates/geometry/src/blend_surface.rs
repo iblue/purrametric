@@ -805,8 +805,8 @@ pub enum BlendGuide {
 /// where the edge is periodic and t1 lies one period on from t0 or beyond, within the parameter resolution;
 /// `offset_scale` is [1, 1] for a circle and the two offsets over the larger one for a chord. These derived values
 /// follow from the others alone, without data and without a continuation. Established by [`BlendDefinition::new`]; a
-/// spine guides only a circle of constant radius between two surfaces along an open edge, with a start between
-/// run-outs, established by [`BlendDefinition::guided_by_spine`].
+/// spine guides only a circle of constant radius between two surfaces along an open edge, with a start at a cross
+/// section, established by [`BlendDefinition::guided_by_spine`].
 ///
 /// # Cost
 /// 576 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two

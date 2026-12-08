@@ -322,3 +322,54 @@ fn an_edge_runs_along_one_lane_and_against_the_other() {
         );
     }
 }
+
+/// A box of 12 × 12 × 6 with 4 × 4 × 2 faces whose top has a ridge along y = 6, its three inner vertices raised by
+/// `rise`, and the two cage edges of the ridge between x = 3 and x = 9 creased: the crease ends at two darts, where
+/// the Faces beside it become tangent to the second order.
+fn ridge_between_two_darts(rise: f64) -> Cage {
+    let cage = box_cage([12.0, 12.0, 6.0], [4, 4, 2]);
+    let mut builder = CageBuilder::new(&cage);
+    let on_ridge = |p: Vec3| (p.y - 6.0).abs() < 1e-9 && (p.z - 6.0).abs() < 1e-9 && p.x > 1.0 && p.x < 11.0;
+    for (id, vertex) in cage.vertices() {
+        let p = vertex.position();
+        if on_ridge(p) {
+            builder.set_position(id, p + Vec3::new(0.0, 0.0, rise));
+        }
+    }
+    for (id, edge) in cage.edges() {
+        let [a, b] = edge.vertices();
+        if on_ridge(cage.vertex(a).position()) && on_ridge(cage.vertex(b).position()) {
+            builder.set_sharpness(id, Sharpness::Crease);
+        }
+    }
+    builder.finish().cage
+}
+
+#[test]
+fn a_crease_between_two_darts_is_rounded_and_runs_out_at_both() {
+    // The round of the whole crease runs out at both darts, where the supports touch to the second order: the stretch
+    // beside each end where the cross sections are not conditioned is long, and its nodes take the motion their own
+    // cross sections resolve. With the motion of the ball modelled over that stretch, the fit of the round of r = 1 on
+    // the ridge raised by 1 stalled beside the darts, and the round failed with an unsupported run-out.
+    let (mut world, bodies, _) = build(&ridge_between_two_darts(1.0));
+    let body = bodies[0];
+    let crease: Vec<_> = world
+        .body(body)
+        .edges()
+        .filter(|e| e.lanes().count() == 2 && !e.is_smooth())
+        .map(|e| e.id())
+        .collect();
+    assert!(!crease.is_empty(), "the ridge is a chain of sharp Edges");
+    let volume = |w: &World| w.body(body).mass_properties(1e-6).expect("the volume converges").volume;
+    let before = volume(&world);
+    crate::blend_tests::fillet(&mut world, body, &[(crease, 1.0)]).expect("the round of the crease");
+    let errors = world.deep_check(Some(body));
+    assert!(
+        errors
+            .iter()
+            .all(|e| matches!(e, DeepCheckError::Topology(CheckError::Unnamed { .. }))),
+        "valid: {errors:?}"
+    );
+    let removed = before - volume(&world);
+    assert!(removed > 0.0, "a convex round removes material: {removed}");
+}

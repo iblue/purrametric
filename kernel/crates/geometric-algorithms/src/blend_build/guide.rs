@@ -56,8 +56,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Range, TracedPoints, TracedPolyline, Vec2,
-    Vec3, atan2, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, smaller_exact,
-    solve_small,
+    Vec3, atan2, classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, same_parameter,
+    smaller_exact, solve_small,
 };
 use pm_trace::{Counter, Module, Tagged, Trace};
 
@@ -87,6 +87,66 @@ pub(super) fn spine_guides(definition: &BlendDefinition) -> bool {
             || matches!(definition.right(), BlendSupport::Surface(..)))
         && definition.edge().period().is_none()
         && matches!(definition.guide(), BlendGuide::Edge)
+}
+
+/// The spine of a part of a blend beyond a change of support ([`crate::GeometricAlgorithmsBlended::continued_on`]),
+/// over `range`, from `from`, the place of the change at one end of it, to the other end, the far one: `spine`, the
+/// spine of the piece it continues, interpolated anew ([`NurbsCurve::interpolating`]) through its point at `from` with
+/// its derivative there, its nodes inside `range` and its point at the far end. At the far end the derivative is the
+/// part along `edge` of that of `spine` there, so that its normal plane is the normal plane of the edge; where the piece
+/// runs out there (`far_runs_out`), the derivative of `spine`, whose limit the part reaches as the piece does.
+///
+/// So the part holds the ball of the piece at the change, its plane and point there those of `spine`, and at the far
+/// end the ball of the edge on its own supports, whatever they are: the ball that a neighbour along the edge there
+/// holds, or the next part of the same piece. A spine holds the ball of the edge at an end only on the supports it
+/// was marched on, its normal plane there being oblique to that of the edge, and a part beyond a change of support
+/// stands on others.
+///
+/// # Preconditions
+/// `range` lies in the range of `spine`, `from` is one of its ends, and `edge` is the edge of the blend, in the space
+/// of `spine`.
+///
+/// # Errors
+/// [`BlendSurfaceError::NoSection`] at `from` where the edge has no tangent at the far end or the interpolation fails.
+///
+/// # Cost
+/// An evaluation of `spine` per node inside `range`, the interpolation through them, O(n).
+pub(crate) fn part_spine(
+    spine: &Curve,
+    edge: &Curve,
+    (lo, hi): (f64, f64),
+    from: f64,
+    far_runs_out: bool,
+) -> Result<Curve, BlendSurfaceError> {
+    let no_section = || BlendSurfaceError::NoSection(from);
+    let ahead = compare_exact(from, lo, "the place of a change, an end of the range as given") == Ordering::Equal;
+    let far = if ahead { hi } else { lo };
+    // The nodes of the spine inside the range; one within the parameter resolution of an end is that end.
+    let ts: Vec<f64> = spine
+        .spans(lo, hi)
+        .into_iter()
+        .filter(|&t| {
+            compare_exact(t, lo, "a node of the spine against the range it was asked over") == Ordering::Equal
+                || compare_exact(t, hi, "a node of the spine against the range it was asked over") == Ordering::Equal
+                || !(same_parameter(t, lo) || same_parameter(t, hi))
+        })
+        .collect();
+    let points: Vec<Vec3> = ts.iter().map(|&t| spine.eval(t)).collect();
+    let at_far = spine.derivative(far);
+    let far_rate = if far_runs_out {
+        at_far
+    } else {
+        let along = edge.derivative(far).normalized().ok_or_else(no_section)?;
+        along * along.dot(at_far)
+    };
+    let at_from = spine.derivative(from);
+    let ends = if ahead {
+        [at_from, far_rate]
+    } else {
+        [far_rate, at_from]
+    };
+    let curve = NurbsCurve::interpolating(&ts, &points, CubicEnds::Open(ends.map(Some))).map_err(|_| no_section())?;
+    Ok(Curve::Nurbs(Arc::new(curve)))
 }
 
 /// A node of the march of the spine.

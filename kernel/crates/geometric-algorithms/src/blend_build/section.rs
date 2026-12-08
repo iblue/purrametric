@@ -59,17 +59,21 @@ impl Build<'_> {
     }
 
     /// The point of the fit at a node and its derivative by u ([`Self::fit_point`], [`Self::section_rate`]) of the
-    /// solution `s`; beside a run-out, where the cross section is not conditioned ([`Self::is_conditioned`]), with the
-    /// motion of the ball modelled over the stretch from the anchor of the run-out ([`RunOutSection::anchor`]) to the
-    /// end: B′(u) = B′ₐ + B″ₐ·(u − uₐ) + Δ·((u − uₐ) / h)², h = t − uₐ, the quadratic with the velocity and the
+    /// solution `s`. A node takes the motion of its own cross section wherever that resolves it
+    /// ([`Self::resolves_its_motion`], by the residual its solve reached). Only where it does not, inside the stretch
+    /// from the anchor of a run-out ([`RunOutSection::anchor`]) to the end, the motion of the ball is modelled:
+    /// B′(u) = B′ₐ + B″ₐ·(u − uₐ) + Δ·((u − uₐ) / h)², h = t − uₐ, the quadratic with the velocity and the
     /// acceleration of the ball at the anchor and the velocity of the limit at the end t, whose Δ = B′ₜ − B′ₐ − B″ₐ·h.
-    /// The centre, the contact points and their rates stay those of the solution.
+    /// The centre, the contact points and their rates stay those of the solution. So the order in which the supports
+    /// touch at the end, which sets how long the stretch whose cross sections are not conditioned is, decides nothing:
+    /// a node there takes the model only where its own motion is not known.
     ///
     /// # Errors
     /// Those of [`Self::fit_point`] and [`Self::section_rate`].
     ///
     /// # Cost
-    /// That of [`Self::section_rate`]; beside a run-out the opening of the solution in addition.
+    /// That of [`Self::section_rate`]; inside the stretch of a run-out an evaluation of the system of the solution in
+    /// addition.
     pub(super) fn node(&self, s: &SectionSolution) -> Result<[SectionPoint; 2], SolveError> {
         let anchored = [self.definition.t0(), self.definition.t1()]
             .into_iter()
@@ -84,7 +88,7 @@ impl Build<'_> {
                 let inside = compare_exact(f, 0.0, "a place on the stretch of a run-out, of one parameter")
                     == Ordering::Greater
                     && compare_exact(f, 1.0, "a place on the stretch of a run-out, of one parameter") == Ordering::Less;
-                (inside && !self.definition.is_chord() && !self.is_conditioned(s)).then(|| {
+                (inside && !self.definition.is_chord() && !self.resolves_its_motion(s)).then(|| {
                     let delta = limit.solution.ball_rate - anchor.ball_rate - accel * h;
                     let d = s.u - anchor.u;
                     (
