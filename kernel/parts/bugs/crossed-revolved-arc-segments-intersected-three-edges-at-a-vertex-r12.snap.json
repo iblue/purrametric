@@ -15,19 +15,19 @@
       "volume": 638472.6029931796,
       "area": 52214.50835384649,
       "centroid": [
-        -12.226922586883013,
+        -12.226922586883004,
         -67.29287346780067,
         19.831369232034824
       ],
       "min": [
         -119.1273356418773,
         -238.09515715089927,
-        -7.681077914170757
+        -7.681077914170761
       ],
       "max": [
-        71.9393146510266,
+        71.93931465102666,
         9.693520801399274,
-        48.433843965734894
+        48.43384396573487
       ],
       "faceNames": [
         "Fillet 16 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 1)) ‹Revolve 1: Twin, Rank 2›)",
@@ -70,16 +70,16 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 101,
-        "CurveEvaluations": 4938,
+        "CurveEvaluations": 4480,
         "CurveSurfaceIntersections": 43,
         "FaceIntersections": 9,
         "IsolationParts": 2970,
         "LeafCopies": 11,
         "MarchingSteps": 112,
-        "NewtonSolves": 257,
-        "NewtonSteps": 334,
-        "Projections": 1029,
-        "RootSteps": 693,
+        "NewtonSolves": 239,
+        "NewtonSteps": 328,
+        "Projections": 932,
+        "RootSteps": 667,
         "SubdivisionPairs": 89,
         "SurfaceEvaluations": 3314,
         "SurfaceIntersections": 9
@@ -88,20 +88,21 @@
     {
       "feature": "Fillet 16",
       "counters": {
+        "BandParts": 6,
         "BlendSections": 197,
         "Classifications": 42,
-        "CurveEvaluations": 14972,
-        "CurveSurfaceIntersections": 20,
+        "CurveEvaluations": 11196,
+        "CurveSurfaceIntersections": 45,
         "Fits": 6,
         "IsolationParts": 675,
         "LeafCopies": 35,
         "MarchingSteps": 346,
-        "NewtonSolves": 2258,
-        "NewtonSteps": 2713,
+        "NewtonSolves": 2276,
+        "NewtonSteps": 2757,
         "NotConverged": 4,
-        "Projections": 1183,
-        "RootSteps": 966,
-        "SurfaceEvaluations": 23256,
+        "Projections": 1283,
+        "RootSteps": 1524,
+        "SurfaceEvaluations": 20383,
         "SurfaceIntersections": 5
       }
     }

@@ -79,12 +79,12 @@
       "counters": {
         "CandidatePairs": 109,
         "Classifications": 72,
-        "CurveEvaluations": 2908,
+        "CurveEvaluations": 2498,
         "CurveSurfaceIntersections": 46,
         "FaceIntersections": 15,
         "LeafCopies": 10,
-        "Projections": 1281,
-        "SurfaceEvaluations": 796,
+        "Projections": 1235,
+        "SurfaceEvaluations": 688,
         "SurfaceIntersections": 15
       }
     },
@@ -104,12 +104,12 @@
       "counters": {
         "CandidatePairs": 51,
         "Classifications": 66,
-        "CurveEvaluations": 1446,
+        "CurveEvaluations": 1061,
         "CurveSurfaceIntersections": 23,
         "FaceIntersections": 9,
         "LeafCopies": 7,
-        "Projections": 512,
-        "SurfaceEvaluations": 864,
+        "Projections": 488,
+        "SurfaceEvaluations": 720,
         "SurfaceIntersections": 9
       }
     },
@@ -124,13 +124,13 @@
       "counters": {
         "CandidatePairs": 10,
         "Classifications": 16,
-        "CurveEvaluations": 1218,
+        "CurveEvaluations": 619,
         "CurveSurfaceIntersections": 4,
         "FaceIntersections": 6,
         "IsolationParts": 72,
         "LeafCopies": 7,
-        "Projections": 58,
-        "SurfaceEvaluations": 1030,
+        "Projections": 54,
+        "SurfaceEvaluations": 506,
         "SurfaceIntersections": 6
       }
     },
@@ -138,16 +138,16 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 564,
-        "CurveEvaluations": 14490,
-        "CurveSurfaceIntersections": 666,
+        "CurveEvaluations": 13662,
+        "CurveSurfaceIntersections": 1030,
         "IsolationParts": 15652,
         "LeafCopies": 52,
         "MarchingSteps": 128,
         "NewtonSolves": 248,
         "NewtonSteps": 148,
-        "Projections": 3176,
-        "RootSteps": 2348,
-        "SurfaceEvaluations": 7412,
+        "Projections": 4798,
+        "RootSteps": 3362,
+        "SurfaceEvaluations": 12504,
         "SurfaceIntersections": 62
       }
     }

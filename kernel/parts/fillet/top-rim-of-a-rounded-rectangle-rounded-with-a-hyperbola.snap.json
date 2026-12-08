@@ -70,11 +70,17 @@
     {
       "feature": "Fillet 1",
       "counters": {
+        "BandParts": 560,
         "Classifications": 34,
-        "CurveEvaluations": 2858,
+        "CurveEvaluations": 58744,
+        "CurveSurfaceIntersections": 64,
         "LeafCopies": 27,
-        "Projections": 260,
-        "SurfaceEvaluations": 1308
+        "NewtonSolves": 1984,
+        "NewtonSteps": 4940,
+        "NotConverged": 28,
+        "Projections": 1196,
+        "RootSteps": 256,
+        "SurfaceEvaluations": 41452
       }
     }
   ]

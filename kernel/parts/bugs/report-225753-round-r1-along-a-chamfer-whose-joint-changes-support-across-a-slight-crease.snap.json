@@ -140,18 +140,18 @@
       "counters": {
         "BlendSections": 1445,
         "Classifications": 80,
-        "CurveEvaluations": 17361,
-        "CurveSurfaceIntersections": 16,
+        "CurveEvaluations": 23979,
+        "CurveSurfaceIntersections": 112,
         "Fits": 94,
         "LeafCopies": 54,
         "MarchingSteps": 56,
-        "NewtonSolves": 3402,
-        "NewtonSteps": 2270,
+        "NewtonSolves": 3980,
+        "NewtonSteps": 2359,
         "NotConverged": 25,
-        "Projections": 821,
+        "Projections": 3498,
         "QuadratureIntervals": 30,
-        "RootSteps": 146,
-        "SurfaceEvaluations": 27804
+        "RootSteps": 894,
+        "SurfaceEvaluations": 36203
       }
     },
     {
@@ -159,16 +159,16 @@
       "counters": {
         "BlendSections": 1428,
         "Classifications": 48,
-        "CurveEvaluations": 14971,
-        "CurveSurfaceIntersections": 36,
+        "CurveEvaluations": 17986,
+        "CurveSurfaceIntersections": 134,
         "Fits": 94,
         "LeafCopies": 45,
-        "NewtonSolves": 3262,
-        "NewtonSteps": 2303,
+        "NewtonSolves": 3613,
+        "NewtonSteps": 2311,
         "NotConverged": 25,
-        "Projections": 855,
-        "RootSteps": 123,
-        "SurfaceEvaluations": 23360
+        "Projections": 2041,
+        "RootSteps": 423,
+        "SurfaceEvaluations": 27822
       }
     },
     {
@@ -176,17 +176,17 @@
       "counters": {
         "BlendSections": 649,
         "Classifications": 49,
-        "CurveEvaluations": 15404,
-        "CurveSurfaceIntersections": 40,
+        "CurveEvaluations": 19027,
+        "CurveSurfaceIntersections": 94,
         "Fits": 33,
         "LeafCopies": 32,
-        "NewtonSolves": 2709,
-        "NewtonSteps": 1790,
+        "NewtonSolves": 3147,
+        "NewtonSteps": 1863,
         "NotConverged": 7,
-        "Projections": 1443,
+        "Projections": 2691,
         "QuadratureIntervals": 4,
-        "RootSteps": 126,
-        "SurfaceEvaluations": 25130
+        "RootSteps": 658,
+        "SurfaceEvaluations": 30883
       }
     }
   ]

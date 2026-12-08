@@ -59,11 +59,11 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 16,
-        "CurveEvaluations": 575,
-        "CurveSurfaceIntersections": 2,
+        "CurveEvaluations": 605,
+        "CurveSurfaceIntersections": 14,
         "LeafCopies": 13,
-        "Projections": 52,
-        "SurfaceEvaluations": 393,
+        "Projections": 96,
+        "SurfaceEvaluations": 433,
         "SurfaceIntersections": 2
       }
     },
@@ -71,13 +71,13 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 18,
-        "CurveEvaluations": 615,
-        "CurveSurfaceIntersections": 2,
+        "CurveEvaluations": 638,
+        "CurveSurfaceIntersections": 14,
         "IsolationParts": 344,
         "LeafCopies": 17,
-        "Projections": 48,
+        "Projections": 79,
         "RootSteps": 16,
-        "SurfaceEvaluations": 523,
+        "SurfaceEvaluations": 561,
         "SurfaceIntersections": 2
       }
     }

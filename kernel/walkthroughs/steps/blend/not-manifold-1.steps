@@ -26,6 +26,10 @@ blend.C1 | 28 corners became vertices, 8 edges of the body split at them, 32 cur
 ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Junction, Junction]
 ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
@@ -37,6 +41,10 @@ ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches,
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Junction, Junction]
+ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x plane: a closed form applies, 1 branches, 0 regions

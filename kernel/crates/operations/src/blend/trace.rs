@@ -78,7 +78,8 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
     Roots, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance,
     equal_exact, exceeds_local_tolerance, floored_tolerance, larger_exact, larger_tolerance, largest_exact,
-    parameter_step, part_bound, part_bounds, same_parameter, smaller_exact, smallest_exact, touch_zone,
+    parameter_step, part_bound, part_bounds, same_parameter, second_order_reach, smaller_exact, smallest_exact,
+    touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -657,6 +658,66 @@ impl TracedPiece {
             "a place on the blend clamped to the range of a contact curve, whose ends are its corners",
         );
         Some(x.dist(c.curve.eval(u)) - c.tolerance())
+    }
+
+    /// How far from a contact curve the blend stays within `tol` of the surface of its support: the reach of the
+    /// second order, √(2 · r · tol) ([`second_order_reach`] of the curvature 1/r). The blend leaves the support by
+    /// δ²/(2r) at the distance δ from the contact curve, r the radius of curvature of the cross section at its contact,
+    /// the flattest along the chain: the larger of the largest radius of the chain and that of the section at the
+    /// reference ([`pm_geometry::Blended::contact_radius`]), which differs from the radius of the ball on a conic. The
+    /// support is taken as flat across the contact curve; one that bends along with the ball stays nearer to it, over a
+    /// wider zone. None for a section that crosses its supports (a chamfer): it leaves them at the first order.
+    ///
+    /// # Preconditions
+    /// `tol` > 0.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn touch_reach(&self, tol: f64) -> Option<f64> {
+        let contact_radius = self.blended.contact_radius()?;
+        let flattest = larger_exact(
+            self.radius,
+            contact_radius,
+            "two radii of curvature of the section at its contact, the larger of which bounds the reach; a tie changes \
+             nothing",
+        );
+        Some(second_order_reach(1.0 / flattest, tol))
+    }
+
+    /// Whether the point `x`, on the surface `surface` of the support of `side` at the place `place` of it where that is
+    /// given, lies where the blend touches that surface along the contact curve of the side: within the zone of the touch
+    /// of the curve over the range of the piece ([`TracedPiece::touch_reach`], the tolerance for a chamfer), at the
+    /// place of the curve on the surface ([`SurfaceEval::is_same_place`]). There the blend and the surface lie within
+    /// `tol` of each other by the construction of the blend, and the point is the touch. Not at another place of a
+    /// surface that meets itself, as the side of a profile twisted onto the side of its neighbour does along its side
+    /// edge, where the same point of space lies on the surface at an angle to the blend. Both the contact curve and the
+    /// sheet go on beyond the end of the chain, and so does the touch. False for a side without a contact curve.
+    ///
+    /// # Preconditions
+    /// `surface` is the surface of the support of `side`; `place`, where given, is a place of it within `tol` of `x`;
+    /// `tol` > 0.
+    ///
+    /// # Cost
+    /// A projection onto the contact curve; with a place two evaluations of the surface.
+    pub fn touches_along_contact(
+        &self,
+        side: usize,
+        surface: &Surface,
+        (x, place): (Vec3, Option<Vec2>),
+        tol: f64,
+    ) -> bool {
+        let Some(c) = &self.contacts[side] else {
+            return false;
+        };
+        let tol = tol + c.tolerance();
+        let (t, distance) = c.curve.project(x, self.range.0, self.range.1);
+        let zone = self.touch_reach(tol).unwrap_or(0.0);
+        let near = match compare_with_tolerance(distance, zone, tol) {
+            // Within the tolerance of the rim of the zone the blend lies within it of the surface still: the touch.
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        near && place.is_none_or(|uv| surface.is_same_place(uv, c.on_support.eval(t), zone + tol))
     }
 
     /// Where the point `x` of the blend surface at the parameters `uv` (of the surface), with the tolerance `tol`, lies
@@ -13146,6 +13207,12 @@ mod tests {
     /// Phase B of the round of radius [`RADIUS`] of the top edge along x at y = 0 of the cube of edge 10: one piece, a
     /// quarter cylinder, extended beyond both ends of the edge.
     fn rounded_edge() -> Traced {
+        let (world, body, edge) = cube_with_top_edge();
+        traced(&world, body, edge)
+    }
+
+    /// The cube of edge 10 with its top edge along x at y = 0.
+    fn cube_with_top_edge() -> (World, BodyId, EdgeId) {
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
         let at = |v: Option<pm_topology::VertexRef<'_>>, p: Vec3| v.is_some_and(|v| v.point().dist(p) < 1e-9);
@@ -13156,14 +13223,19 @@ mod tests {
             .find(|e| (at(e.start(), a) && at(e.end(), b)) || (at(e.start(), b) && at(e.end(), a)))
             .map(|e| e.id())
             .expect("the cube has the edge");
-        traced(&world, body, edge)
+        (world, body, edge)
     }
 
     /// Phase B of the round of radius [`RADIUS`] of `edge` of `body`.
     fn traced(world: &World, body: BodyId, edge: EdgeId) -> Traced {
+        traced_with(world, body, edge, BlendSection::Circular(Law::Constant(RADIUS)))
+    }
+
+    /// Phase B of the blend of the cross section `section` of `edge` of `body`.
+    fn traced_with(world: &World, body: BodyId, edge: EdgeId, section: BlendSection) -> Traced {
         let spec = BlendChainSpec {
             edges: vec![edge],
-            section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
+            section: Arc::new(section),
             skip_unblendable: false,
         };
         let options = BlendOptions::default();
@@ -13173,10 +13245,10 @@ mod tests {
             &[spec],
             (|_| options.propagation.follows_tangents(), options.propagation.kink()),
         )
-        .expect("the edge can be rounded");
+        .expect("the edge can be blended");
         match trace(world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
-            Tracing::Overlap(..) => panic!("one round overlaps nothing"),
+            Tracing::Overlap(..) => panic!("one blend overlaps nothing"),
         }
     }
 
@@ -13261,6 +13333,134 @@ mod tests {
                 (beyond(middle) + tol - chord).abs() < 1e-9,
                 "in the middle: {}",
                 beyond(middle)
+            );
+        }
+    }
+
+    /// Per side of `piece` on the cube: the point of its contact curve at the middle of the range, the direction across
+    /// that curve on the support, away from the edge, and the surface of the support.
+    fn across_contact<'w>(world: &'w World, piece: &TracedPiece, side: usize) -> (Vec3, Vec3, &'w Surface) {
+        let (a, b) = piece.range;
+        let u = (a + b) / 2.0;
+        let contact = piece.contact(side);
+        let on = contact.curve.eval(u);
+        let support = world.face(piece.supports[side]);
+        let (uv, _) = support.surface().project(on, support.uv_box());
+        let along = contact.curve.derivative(u).normalized().expect("a regular curve");
+        let across = support.normal(uv).cross(along).normalized().expect("across the curve");
+        let edge = world.edge(piece.edge);
+        let (t, _) = edge.project(on);
+        let away = if across.dot(on - edge.curve().eval(t)) < 0.0 {
+            -across
+        } else {
+            across
+        };
+        (on, away, support.surface())
+    }
+
+    #[test]
+    fn a_round_touches_its_support_within_the_reach_of_the_second_order_from_its_contact_curve() {
+        // The quarter cylinder of radius r along the top edge of the cube: it leaves each support by δ²/(2r) at the
+        // distance δ from its contact curve, so it lies within the tolerance of the support up to √(2 · r · tol).
+        let (world, body, edge) = cube_with_top_edge();
+        let traced = traced(&world, body, edge);
+        let piece = &traced.pieces[0];
+        let reach = piece.touch_reach(TOL).expect("a round touches its supports");
+        assert!((reach - pm_numerics::second_order_reach(1.0 / RADIUS, TOL)).abs() < 1e-15);
+        for side in 0..2 {
+            let (on, across, surface) = across_contact(&world, piece, side);
+            let zone = piece
+                .touch_reach(TOL + piece.contact(side).tolerance())
+                .expect("a round touches its supports");
+            let touches = |x: Vec3, place: Option<Vec2>| piece.touches_along_contact(side, surface, (x, place), TOL);
+            let inside = on + across * (0.9 * zone);
+            let outside = on + across * (2.0 * zone);
+            assert!(touches(on, None), "on the contact curve of side {side}");
+            assert!(touches(inside, None), "within the zone of side {side}");
+            assert!(!touches(outside, None), "beyond the zone of side {side}");
+            // The same with the place of the point on the plane, which has one place per point.
+            let region = world.face(piece.supports[side]).uv_box();
+            let place = |x: Vec3| Some(surface.project(x, region).0);
+            assert!(touches(inside, place(inside)), "at the place of side {side}");
+            assert!(
+                !touches(outside, place(outside)),
+                "beyond the zone at its place, side {side}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_round_touches_the_side_face_of_a_twisted_ring_at_one_place_of_its_side_edge_and_meets_it_at_the_other() {
+        // The notch into the square ring twisted by a quarter turn: the side face stays one face and meets itself along
+        // the pieces of its side edge at the notch, both lanes of each in it. The round of an edge of the notch stands
+        // on the side face, and its contact curve crosses such a piece (beyond the end of the chain, where the side
+        // face caps the round at its other place): the crossing lies on the contact curve at the place of one lane,
+        // and at the place of the other lane the side face comes back at the angle of the profile. In space the point
+        // is one.
+        let (min, max) = (Vec3::new(2.8, 0.2, -5.0), Vec3::new(3.2, 3.0, -1.0));
+        let mut world = World::new();
+        let (body, cut) = crate::sweep_tests::square_ring_cut_by(&mut world, min, max);
+        let mut checked = 0;
+        for edge in cut {
+            let traced = traced_with(&world, body, edge, BlendSection::Circular(Law::Constant(0.05)));
+            for piece in &traced.pieces {
+                for side in 0..2 {
+                    let face = world.face(piece.supports[side]);
+                    let crossings = piece
+                        .edge_crossings(&world, side)
+                        .expect("the crossings of the contact curve");
+                    for crossing in crossings {
+                        let rail = world.edge(crossing.edge);
+                        if !rail.lies_at_two_places() || rail.faces().any(|g| g.id() != face.id()) {
+                            continue;
+                        }
+                        let touches = |place: Option<Vec2>| {
+                            piece.touches_along_contact(side, face.surface(), (crossing.position, place), TOL)
+                        };
+                        assert!(touches(None), "in space the crossing lies on the contact curve");
+                        let at: Vec<bool> = rail
+                            .lanes()
+                            .map(|l| touches(Some(l.pcurve().eval(crossing.t))))
+                            .collect();
+                        assert_eq!(at.len(), 2, "both lanes of the side edge lie in the side face");
+                        assert_eq!(
+                            at.iter().filter(|&&on| on).count(),
+                            1,
+                            "the crossing lies on the contact curve at the place of one lane only: {at:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            checked > 0,
+            "a contact curve crosses a side edge where the side face meets itself"
+        );
+    }
+
+    #[test]
+    fn a_chamfer_touches_its_support_only_within_the_tolerance_of_its_contact_curve() {
+        // A chord crosses its supports: no zone of the second order, only the tolerance of the curve and the point.
+        let (world, body, edge) = cube_with_top_edge();
+        let traced = traced_with(
+            &world,
+            body,
+            edge,
+            BlendSection::Chamfer(Law::Constant(RADIUS), Law::Constant(RADIUS)),
+        );
+        let piece = &traced.pieces[0];
+        assert!(piece.touch_reach(TOL).is_none(), "a chord has no touch");
+        let round = traced_with(&world, body, edge, BlendSection::Circular(Law::Constant(RADIUS)));
+        let zone = round.pieces[0].touch_reach(TOL).expect("a round touches its supports");
+        for side in 0..2 {
+            let (on, across, surface) = across_contact(&world, piece, side);
+            let touches = |x: Vec3| piece.touches_along_contact(side, surface, (x, None), TOL);
+            assert!(touches(on), "on the contact curve of side {side}");
+            assert!(touches(on + across * TOL), "within the tolerance of side {side}");
+            assert!(
+                !touches(on + across * (0.5 * zone)),
+                "where a round would touch, side {side}"
             );
         }
     }

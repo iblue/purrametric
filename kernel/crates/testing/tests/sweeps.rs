@@ -1176,10 +1176,13 @@ fn the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole() 
         lines > 0,
         "the guided loft has parameter lines within the tolerance of a plane"
     );
+    // The lines on the guided loft meet the planes in the Booleans of the part; a Fillet asks curves on its blend
+    // surfaces against the planes of its supports (the rims of its pieces), which are of the same kinds and no lines
+    // of the loft.
     let calls = runner.calls(&test).expect("the part regenerates");
     let general: Vec<_> = calls
         .iter()
-        .filter(|c| c.objects == ["Surface", "Plane"] && c.way.is_some())
+        .filter(|c| c.objects == ["Surface", "Plane"] && c.way.is_some() && !c.feature.starts_with("Fillet"))
         .collect();
     assert!(
         !general.is_empty(),

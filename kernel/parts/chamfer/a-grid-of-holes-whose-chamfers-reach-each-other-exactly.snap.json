@@ -86,13 +86,13 @@
       "counters": {
         "CandidatePairs": 36,
         "Classifications": 233,
-        "CurveEvaluations": 3979,
+        "CurveEvaluations": 3702,
         "CurveSurfaceIntersections": 9,
         "FaceIntersections": 18,
         "IsolationParts": 324,
         "LeafCopies": 4,
-        "Projections": 1257,
-        "SurfaceEvaluations": 2399,
+        "Projections": 636,
+        "SurfaceEvaluations": 1634,
         "SurfaceIntersections": 18
       }
     },
@@ -100,16 +100,16 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 324,
-        "CurveEvaluations": 7989,
-        "CurveSurfaceIntersections": 144,
+        "CurveEvaluations": 7483,
+        "CurveSurfaceIntersections": 298,
         "IsolationParts": 1008,
         "LeafCopies": 68,
         "MarchingSteps": 48,
         "NewtonSolves": 84,
         "NewtonSteps": 114,
-        "Projections": 1185,
-        "RootSteps": 48,
-        "SurfaceEvaluations": 5165,
+        "Projections": 1421,
+        "RootSteps": 2360,
+        "SurfaceEvaluations": 5937,
         "SurfaceIntersections": 26
       }
     }

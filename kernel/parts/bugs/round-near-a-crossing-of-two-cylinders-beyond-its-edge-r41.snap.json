@@ -242,16 +242,16 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 78,
-        "CurveEvaluations": 9824,
-        "CurveSurfaceIntersections": 76,
+        "CurveEvaluations": 9950,
+        "CurveSurfaceIntersections": 162,
         "Fits": 12,
         "IsolationParts": 9793,
         "LeafCopies": 58,
         "NewtonSolves": 4,
         "NewtonSteps": 4,
-        "Projections": 316,
+        "Projections": 440,
         "RootSteps": 1545,
-        "SurfaceEvaluations": 9952,
+        "SurfaceEvaluations": 10196,
         "SurfaceIntersections": 16
       }
     },
@@ -282,16 +282,16 @@
       "feature": "Fillet 5",
       "counters": {
         "Classifications": 94,
-        "CurveEvaluations": 12987,
-        "CurveSurfaceIntersections": 139,
+        "CurveEvaluations": 14733,
+        "CurveSurfaceIntersections": 268,
         "Fits": 12,
         "IsolationParts": 3382,
         "LeafCopies": 66,
         "NewtonSolves": 64,
         "NewtonSteps": 60,
-        "Projections": 849,
-        "RootSteps": 4166,
-        "SurfaceEvaluations": 13517,
+        "Projections": 1558,
+        "RootSteps": 4672,
+        "SurfaceEvaluations": 14083,
         "SurfaceIntersections": 12
       }
     }

@@ -114,11 +114,11 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 2110,
-        "CurveSurfaceIntersections": 1,
+        "CurveEvaluations": 2328,
+        "CurveSurfaceIntersections": 3,
         "LeafCopies": 11,
-        "Projections": 15,
-        "SurfaceEvaluations": 349
+        "Projections": 233,
+        "SurfaceEvaluations": 583
       }
     }
   ]
