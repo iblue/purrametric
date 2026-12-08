@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use pm_geometry::{BlendSupport, RunOutSection, SectionSolution};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, SolveError, Vec2, Vec3, classify, compare_exact, compare_with_tolerance,
-    same_parameter, sqrt,
+    largest_exact, residual_rounding_at, same_parameter, sqrt,
 };
 
 use super::Build;
@@ -86,8 +86,8 @@ impl Build<'_> {
             .find_map(|(&end, limit)| limit.as_ref().filter(|_| same_parameter(u, end)))
     }
 
-    /// Whether the cross section of the solution `s` beside a run-out resolves the motion of its circle
-    /// ([`Self::is_conditioned_at`] its unknowns).
+    /// Whether the cross section of the solution `s` beside a run-out is conditioned: whether every solve there
+    /// resolves the motion of its circle ([`Self::is_conditioned_at`] its unknowns).
     ///
     /// # Cost
     /// An evaluation of each support with its first derivatives.
@@ -96,13 +96,51 @@ impl Build<'_> {
     }
 
     /// Whether a cross section with the unknowns `x` (the parameters of its contact points on both supports) beside a
-    /// run-out resolves the motion of its circle: the opening of the supports at its contact points, the sine of the
-    /// angle between their normals, at least √[`RUN_OUT_CONDITIONED_OPENING_SQUARED`]. A support with a pole at a
-    /// contact point gives no opening, and the cross section counts as not conditioned.
+    /// run-out is conditioned: whether a solve to the residual of a run-out, [`RUN_OUT_CORRECTOR_TARGET`], the most
+    /// any solve there leaves, resolves the motion of its circle ([`Self::opens_at_least`]
+    /// [`RUN_OUT_CONDITIONED_OPENING_SQUARED`]). Known before a cross section is solved, it places what the build
+    /// takes from the cross sections beside the end: the march of the spine, the step of the rates at the end and the
+    /// anchor of their model.
     ///
     /// # Cost
     /// An evaluation of each support with its first derivatives.
     pub(super) fn is_conditioned_at(&self, x: &[f64; 4]) -> bool {
+        self.opens_at_least(x, RUN_OUT_CONDITIONED_OPENING_SQUARED)
+    }
+
+    /// Whether the solution `s` beside a run-out resolves the motion of its circle by the residual its solve reached:
+    /// the rates of its unknowns carry that residual times 1 / opening², which must stay within
+    /// [`pm_numerics::FIT_ACCURACY`], so the opening at its contact points is at least √(residual / accuracy)
+    /// ([`Self::opens_at_least`]). The residual is the largest value of the equations of its cross section at its
+    /// unknowns, and no less than the rounding at the size of its ball ([`residual_rounding_at`]), below which no
+    /// residual is known. [`Self::is_conditioned`] is this for the most residual a solve there leaves; a solve that went
+    /// below it resolves the motion nearer to the end. Not resolved at a pole of a support.
+    ///
+    /// # Cost
+    /// An evaluation of the system of the cross section, the derivatives of both supports up to the second order.
+    pub(super) fn resolves_its_motion(&self, s: &SectionSolution) -> bool {
+        let Ok(r) = self.radius(s.u) else {
+            return false;
+        };
+        let Some((value, ..)) = self.system(s.u, &s.x, r) else {
+            return false;
+        };
+        let residual = largest_exact(
+            value.map(f64::abs),
+            residual_rounding_at(s.ball.max_norm()),
+            "the values of the equations and the rounding below which none is known, the largest of which bounds the \
+             residual; a tie changes nothing",
+        );
+        self.opens_at_least(&s.x, residual / pm_numerics::FIT_ACCURACY)
+    }
+
+    /// Whether the supports open at the contact points of the unknowns `x` by at least the square root of
+    /// `opening_squared`: the opening is the sine of the angle between their normals there. A support with a pole at
+    /// a contact point gives no opening, and they count as not opening so.
+    ///
+    /// # Cost
+    /// An evaluation of each support with its first derivatives.
+    fn opens_at_least(&self, x: &[f64; 4], opening_squared: f64) -> bool {
         let (Some(a), Some(b)) = (self.support_point(0, x[0], x[1]), self.support_point(1, x[2], x[3])) else {
             return false;
         };
@@ -110,7 +148,7 @@ impl Build<'_> {
         // resolution of the bound either side serves, and the bound is the decision.
         match compare_with_tolerance(
             a.normal.cross(b.normal).length(),
-            sqrt(RUN_OUT_CONDITIONED_OPENING_SQUARED),
+            sqrt(opening_squared),
             ANGULAR_RESOLUTION,
         ) {
             Comparison::Greater | Comparison::Within => true,

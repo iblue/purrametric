@@ -625,6 +625,215 @@ fn the_anchor_of_a_run_out_takes_the_cross_sections_known_on_the_way_as_places_o
     assert_eq!(close.x, bisected.x);
 }
 
+/// The plane z = 0 and the patch z = −a·x²·y over x in [0, 1], y in [−1, 1] (degree 2 in u = x, 1 in v = (y + 1) / 2),
+/// with the line along x where both meet: the normals of the two differ by the angle a·x² along the line, so the
+/// supports touch to the second order at x = 0, as the two Faces of the spoke of a dart of a Subd body do at the
+/// dart. Seen from above, the patch bends down beyond y = 0.
+fn second_order_touch_parts(a: f64) -> (Surface, Surface, Curve) {
+    let u = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("clamped"));
+    let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("clamped"));
+    let (xs, cs, ys) = ([0.0, 0.5, 1.0], [0.0, 0.0, 1.0], [-1.0, 1.0]);
+    let points: Vec<Vec3> = (0..3)
+        .flat_map(|i| ys.map(|y| Vec3::new(xs[i], y, -a * cs[i] * y)))
+        .collect();
+    let weights = vec![1.0; points.len()];
+    let patch = Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")));
+    (
+        plane(Vec3::ZERO, Vec3::Z),
+        patch,
+        Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+    )
+}
+
+/// The definition of the round of r = `r` above the line of [`second_order_touch_parts`] over [0, 1], which runs out
+/// at 0, where the supports touch to the second order, grown from its middle.
+fn second_order_touch_definition(a: f64, r: f64) -> BlendDefinition {
+    let (flat, patch, edge) = second_order_touch_parts(a);
+    // On the patch u is x and v = 1/2 the line y = 0; on the plane the place of the point of the line.
+    let seeds = |t: f64| {
+        [
+            flat.uv_of(edge.eval(t), Vec2::ZERO).expect("a plane"),
+            Vec2::new(t, 0.5),
+        ]
+    };
+    let (middle, end) = (seeds(0.5), seeds(0.0));
+    BlendDefinition::new(
+        BlendSupport::Surface(flat.clone(), NormalSide::Positive),
+        BlendSupport::Surface(patch, NormalSide::Positive),
+        circular(Law::Constant(r)),
+        edge.clone(),
+        (0.0, 1.0),
+        BlendStart::RunOuts(BlendRunOuts {
+            start: RunOutStart::Grown(0.5, middle),
+            ends: [Some(RunOutEnd::Tangent(end)), None],
+        }),
+    )
+    .expect("a circle between two surfaces")
+}
+
+/// The round of [`second_order_touch_definition`], built by the rule of the build: over its spine.
+fn second_order_touch_round(a: f64, r: f64) -> BlendSurface {
+    let d = second_order_touch_definition(a, r);
+    BlendSurface::new_continued(
+        d.left().clone(),
+        d.right().clone(),
+        d.section().clone(),
+        d.edge().clone(),
+        (d.t0(), d.t1()),
+        *d.start(),
+        None,
+    )
+    .expect("a ball fits along the whole edge and runs out at 0")
+}
+
+/// The opening of the supports at the contact points of the exact cross section of `b` at u.
+fn opening_at(b: &BlendSurface, u: f64) -> f64 {
+    let c = b.section_at(u).expect("a cross section");
+    let normal = |side: SupportSide, uv: Vec2| b.support(side).surface().normal(uv.x, uv.y);
+    normal(SupportSide::Left, c.contacts[0].uv)
+        .cross(normal(SupportSide::Right, c.contacts[1].uv))
+        .length()
+}
+
+#[test]
+fn a_round_runs_out_where_its_supports_touch_to_the_second_order() {
+    // The opening closes like the square of the distance from the end, x² here: the stretch whose cross sections are
+    // not conditioned is long (the opening of a conditioned one, 3.2e-3, is reached at u = 0.057), and its nodes take
+    // the motion their own cross sections resolve, from the opening at which the rounding at the ball over the accuracy
+    // allows it on (6e-5, at u = 0.008). The fit meets the exact cross sections all over that stretch.
+    let b = second_order_touch_round(1.0, 0.1);
+    assert!(matches!(b.definition().guide(), BlendGuide::Spine(_)));
+    let ratio = opening_at(&b, 0.02) / opening_at(&b, 0.01);
+    assert!(
+        (ratio - 4.0).abs() < 0.1,
+        "the supports touch to the second order: {ratio}"
+    );
+    let build = Build::of_surface(&b);
+    for u in [0.004, 0.01, 0.02, 0.03, 0.045] {
+        let s = solution_at(&b, u);
+        // Every place lies where the model of the motion was taken before.
+        assert!(!build.is_conditioned(&s), "the cross section at {u} is not conditioned");
+        assert!(u < 0.008 || build.resolves_its_motion(&s), "the motion at {u}");
+        // The general case: the fit against the exact cross section there.
+        let [left, right] = build.contact_deviation(&b.fitted_point(u), &s);
+        assert!(
+            left <= 2.0 * FIT_ACCURACY && right <= 2.0 * FIT_ACCURACY,
+            "the fit carries the contact points at {u}: {left:e}, {right:e}"
+        );
+    }
+}
+
+#[test]
+fn a_cross_section_resolves_its_motion_by_the_residual_its_solve_reached() {
+    let b = tubes_in_a_t_along(7.25, quarter_ellipse_with_knots(7.25, &[]), 10.0);
+    let build = Build::of_surface(&b);
+    // Conditioned: every solve resolves the motion there, and this one too.
+    let far = solution_at(&b, 0.5);
+    assert!(build.is_conditioned(&far) && build.resolves_its_motion(&far));
+    // Beside the end, where a solve to the target of a run-out would not, the one that went below it does.
+    let near = solution_at(&b, 1.0 - 1e-3);
+    assert!(!build.is_conditioned(&near) && build.resolves_its_motion(&near));
+    // The same unknowns moved off the solution: a residual of about 10⁻⁷ mm resolves nothing there.
+    let off = SectionSolution {
+        x: [near.x[0] + 1e-8, near.x[1], near.x[2], near.x[3]],
+        ..near
+    };
+    assert!(!build.resolves_its_motion(&off));
+    // At the end the supports touch: nothing resolves the motion of the limit.
+    let limit = b.data().run_outs()[1].as_ref().expect("a run-out at 1").solution;
+    assert!(!build.resolves_its_motion(&limit));
+}
+
+#[test]
+fn a_part_beyond_a_change_over_a_spine_holds_at_its_far_end_the_ball_a_neighbour_along_the_edge_holds() {
+    // A part on other supports beyond a change of support at 0.5 runs over the spine of the round up to the end 1,
+    // where a neighbour along the edge meets it: both hold the same ball there, since the spine of the part ends in the
+    // normal plane of the edge. The spine of the round passes through the ball of its own supports with the whole
+    // motion of that ball, 0.06 rad off the edge there, and holds another ball on the other supports.
+    let d = second_order_touch_definition(1.0, 0.1);
+    let round = <Blended as GeometricAlgorithmsBlended>::new(second_order_touch_round(1.0, 0.1)).expect("a blend");
+    let other = BlendSupport::Surface(second_order_touch_parts(1.05).1, NormalSide::Positive);
+    let start = BlendStart::Section(0.5, round.start_places(0.5).expect("a cross section"));
+    let part = round
+        .continued_on(d.left(), &other, d.section(), d.edge(), (0.5, 1.0), start, None)
+        .expect("the part beyond");
+    let neighbour = Surface::blend_opening(
+        d.left(),
+        &other,
+        d.section(),
+        d.edge(),
+        (0.5, 1.0),
+        false,
+        start,
+        None,
+        None,
+    )
+    .expect("the blend along the edge");
+    let (a, b) = (part.centre_at(1.0), neighbour.centre_at(1.0));
+    assert!(a.dist(b) < LINEAR_RESOLUTION / TARGET_DIVISOR, "{a:?} {b:?}");
+    // Inside the range the two lie apart along the path of the ball: the planes differ there.
+    assert!(part.centre_at(0.75).dist(neighbour.centre_at(0.75)) > LINEAR_RESOLUTION / TARGET_DIVISOR);
+}
+
+#[test]
+fn a_blend_continued_on_other_supports_from_a_cross_section_of_a_blend_over_its_spine_shares_its_ball() {
+    // A change of support inside a piece that runs over its spine: the part beyond runs over the same spine, and both
+    // hold the same ball at the change. Along the edge the part beyond would hold the ball of the plane of the edge
+    // there, which the spine reaches only at its nodes.
+    let d = second_order_touch_definition(1.0, 0.1);
+    let blended = <Blended as GeometricAlgorithmsBlended>::new(second_order_touch_round(1.0, 0.1)).expect("a blend");
+    let change = 0.37;
+    let places = blended.start_places(change).expect("a cross section");
+    let beyond = blended
+        .continued_on(
+            d.left(),
+            d.right(),
+            d.section(),
+            d.edge(),
+            (change, 1.0),
+            BlendStart::Section(change, places),
+            None,
+        )
+        .expect("the part beyond");
+    let guided = |x: &Blended| {
+        matches!(
+            x.procedural().map(|s| s.definition().guide()),
+            Some(BlendGuide::Spine(_))
+        )
+    };
+    assert!(guided(&blended) && guided(&beyond));
+    assert!(
+        beyond.centre_at(change).dist(blended.centre_at(change)) < LINEAR_RESOLUTION / TARGET_DIVISOR,
+        "the ball at the change"
+    );
+    // A blend along its edge continues along its edge, as the plain build of the same blend.
+    let plain = Surface::blend_opening(
+        d.left(),
+        d.right(),
+        d.section(),
+        d.edge(),
+        (change, 1.0),
+        false,
+        BlendStart::Section(change, places),
+        None,
+        None,
+    )
+    .expect("a blend along the edge");
+    let along_edge = plain
+        .continued_on(
+            d.left(),
+            d.right(),
+            d.section(),
+            d.edge(),
+            (change, 1.0),
+            BlendStart::Section(change, places),
+            None,
+        )
+        .expect("the part beyond");
+    assert!(!guided(&along_edge));
+    assert!(along_edge.centre_at(0.8).dist(plain.centre_at(0.8)) < LINEAR_RESOLUTION / TARGET_DIVISOR);
+}
+
 #[test]
 fn the_second_order_of_a_blend_is_bounded_over_a_range() {
     // The T of two tubes: the circles move and turn along the ellipse; the bounds hold |S_uu| and |S_uuv| at

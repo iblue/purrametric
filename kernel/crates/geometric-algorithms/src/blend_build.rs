@@ -172,6 +172,39 @@ fn built(mut build: BlendBuild) -> Result<BlendSurface, BlendSurfaceError> {
     Ok(build.finished(core))
 }
 
+/// The surface of `definition` along an edge that `continuation` continues beyond the ends of the data of its curve
+/// ([`BlendSurface::new_continued`](GeometricAlgorithmsBlendSurface::new_continued)): a definition guided by its edge
+/// runs over its spine where the rule of the spine asks for one ([`guide::spine_guides`]); a definition guided by a
+/// spine already, that of the blend it continues on other supports, runs over that spine.
+///
+/// # Errors
+/// As for [`BlendSurface::new_continued`](GeometricAlgorithmsBlendSurface::new_continued).
+///
+/// # Cost
+/// As for [`BlendSurface::new_continued`](GeometricAlgorithmsBlendSurface::new_continued).
+pub(crate) fn defined(
+    definition: BlendDefinition,
+    continuation: Option<Arc<dyn Continuation>>,
+) -> Result<BlendSurface, BlendSurfaceError> {
+    let (t0, t1) = (definition.t0(), definition.t1());
+    let start = *definition.start();
+    let build = BlendBuild::new(definition, continuation.clone())?;
+    if let BlendStart::RunOuts(r) = start {
+        for (k, end) in r.touches().iter().enumerate() {
+            if let Some(seeds) = end
+                && Build::of(&build).offset_collapses(if k == 0 { t0 } else { t1 }, *seeds)
+            {
+                return Err(BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }));
+            }
+        }
+    }
+    if !guide::spine_guides(build.definition()) {
+        return built(build);
+    }
+    let on_spine = Build::of(&build).spine_definition()?;
+    built(BlendBuild::new(on_spine, continuation)?)
+}
+
 /// The extension of the geometric algorithms on [`BlendSurface`]: its build from a definition, the extension of its
 /// data to a window, and the questions to it that need an exact cross section. The geometry evaluates the surface on
 /// its data; what solves a cross section is here.
@@ -426,21 +459,7 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         continuation: Option<Arc<dyn Continuation>>,
     ) -> Result<BlendSurface, BlendSurfaceError> {
         let definition = BlendDefinition::new(left, right, section, edge, (t0, t1), start)?;
-        let build = BlendBuild::new(definition, continuation.clone())?;
-        if let BlendStart::RunOuts(r) = start {
-            for (k, end) in r.touches().iter().enumerate() {
-                if let Some(seeds) = end
-                    && Build::of(&build).offset_collapses(if k == 0 { t0 } else { t1 }, *seeds)
-                {
-                    return Err(BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }));
-                }
-            }
-        }
-        if !guide::spine_guides(build.definition()) {
-            return built(build);
-        }
-        let on_spine = Build::of(&build).spine_definition()?;
-        built(BlendBuild::new(on_spine, continuation)?)
+        defined(definition, continuation)
     }
 
     fn contact_offsets(
