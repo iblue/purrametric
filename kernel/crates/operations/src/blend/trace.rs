@@ -11627,7 +11627,7 @@ impl<'w> Builder<'w> {
                 };
                 let start = self.corners.corners[from].position - centre;
                 let end = self.corners.corners[to].position - centre;
-                let angle = atan2(axis.dot(start.cross(end)), start.dot(end));
+                let angle = start.angle_about(end, axis);
                 let (axis, angle) = match classify(angle * corner.sphere.radius(), LINEAR_RESOLUTION) {
                     Comparison::Less => (-axis, -angle),
                     Comparison::Greater => (axis, angle),
@@ -11768,7 +11768,7 @@ impl<'w> Builder<'w> {
         let frame = Frame::new(foot, normal, start).ok_or(failed.clone())?;
         let circle = Circle::new(frame, start.length());
         let end = b - foot;
-        let angle = atan2(normal.dot(start.cross(end)), start.dot(end));
+        let angle = start.angle_about(end, normal);
         let cut_off = self.world.vertex(vertex).point();
         let curve = Curve::Circle(circle);
         // Of the two arcs between the ends, the one nearer to the vertex it cuts off. An arc turns at most a whole

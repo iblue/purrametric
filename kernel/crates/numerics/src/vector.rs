@@ -782,6 +782,20 @@ impl Vec3 {
         atan2(self.cross(other).length(), self.dot(other))
     }
 
+    /// The angle by which `self` turns about `axis` into `other`, right-handed about `axis`, in (−π, π]: atan2(axis ·
+    /// (self × other), self · other). For `self` and `other` across a unit `axis` it is the signed angle between them;
+    /// otherwise it is that of their parts across the axis, scaled as the dot product scales them, which keeps its sign
+    /// and its zero. 0 if one of them is zero. Accurate also for small angles and passes a half turn without a jump of
+    /// the axis, as the unsigned [`Vec3::angle`] cannot.
+    ///
+    /// # Preconditions
+    /// `axis` has the length 1 where the result is to be the angle between parts across it that are not perpendicular
+    /// to each other; its sign alone matters where they are.
+    #[inline]
+    pub fn angle_about(self, other: Vec3, axis: Vec3) -> f64 {
+        atan2(axis.dot(self.cross(other)), self.dot(other))
+    }
+
     /// The length of the closed polygon through `corners`: the sum of the lengths of its sides, the last joined to the
     /// first.
     ///
@@ -1373,6 +1387,25 @@ mod tests {
         // 1e-9 rad: the arccosine of the dot product would give 0 or about 1.5e-8.
         let tiny = 1e-9;
         assert!((a.angle(Vec3::new(1.0, tiny, 0.0)) - tiny).abs() <= tiny * f64::EPSILON * 4.0);
+    }
+
+    #[test]
+    fn the_angle_about_an_axis_is_signed_by_the_axis_and_passes_a_half_turn() {
+        let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+        assert!((x.angle_about(y, z) - FRAC_PI_2).abs() <= f64::EPSILON);
+        assert!((x.angle_about(y, -z) + FRAC_PI_2).abs() <= f64::EPSILON);
+        assert_eq!(x.angle_about(-x, z), PI);
+        assert_eq!(x.angle_about(Vec3::ZERO, z), 0.0);
+        // Across the axis it is the unsigned angle with the sign of the turn: the general case.
+        for k in 1..12 {
+            let turn = PI * f64::from(k) / 6.0 - PI;
+            let other = Vec3::new(crate::math::cos(turn), crate::math::sin(turn), 0.0) * 3.0;
+            assert!((x.angle_about(other, z) - turn).abs() <= 4.0 * f64::EPSILON, "{turn}");
+            assert!(
+                (x.angle_about(other, z).abs() - x.angle(other)).abs() <= 4.0 * f64::EPSILON,
+                "{turn}"
+            );
+        }
     }
 
     #[test]

@@ -148,7 +148,7 @@ impl Transform {
         );
         if let Some(axis) = about {
             assert!(axis.is_unit(), "a turn about an axis takes a unit vector, got {axis:?}");
-            return Transform::from_rotation_about(centre, axis, atan2(axis.dot(from.cross(to)), from.dot(to)));
+            return Transform::from_rotation_about(centre, axis, from.angle_about(to, axis));
         }
         let axis = from.cross(to);
         if let Some(unit) = axis.normalized()

@@ -27,8 +27,7 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_4;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec3, atan2, classify,
-    compare_exact,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec3, classify, compare_exact,
 };
 
 use crate::curve::CurvePlane;
@@ -437,7 +436,7 @@ impl ChainCarriage {
         }
         let across = tangent.any_perpendicular();
         let carried = self.end.apply_direction(across);
-        Ok(atan2(tangent.dot(across.cross(carried)), across.dot(carried)))
+        Ok(across.angle_about(carried, tangent))
     }
 
     /// The carriage of the closed chain with the least twist about the tangent that brings it back to where it started:

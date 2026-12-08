@@ -486,7 +486,7 @@ impl SweepPath {
             .expect("a path has a tangent everywhere");
         let across = tangent.any_perpendicular();
         let turned = around.apply_vector(across);
-        Ok(atan2(turned.dot(tangent.cross(across)), turned.dot(across)))
+        Ok(across.angle_about(turned, tangent))
     }
 
     /// The open path of `segments`, from the segments `origin` of this one, with their directions and the twist of this

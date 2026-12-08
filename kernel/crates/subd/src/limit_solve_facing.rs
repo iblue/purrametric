@@ -26,7 +26,7 @@
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, ConstrainedAccuracy, ConstrainedLeastSquares, LINEAR_RESOLUTION, LinearInequality,
-    Vec3, atan2, classify, smaller_exact, tan,
+    Vec3, classify, smaller_exact, tan,
 };
 
 use crate::error::CageError;
@@ -120,7 +120,7 @@ impl Facing {
         let angles: Vec<f64> = (0..count)
             .map(|i| {
                 let (a, b) = (seen[i], seen[(i + 1) % count]);
-                atan2(normal.dot(a.cross(b)), a.dot(b))
+                a.angle_about(b, normal)
             })
             .collect();
         if angles.iter().any(|&t| {
