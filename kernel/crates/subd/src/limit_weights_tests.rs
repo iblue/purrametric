@@ -119,7 +119,7 @@ fn ring(mesh: &Mesh<Vec3>, fan: FanShape, steps: usize) -> Vec<Vec3> {
 /// The limit point of the points of a ring in the order V, spokes, cells.
 fn limit_of(weights: &LimitWeights, ring: &[Vec3]) -> Vec3 {
     let spokes = weights.spokes().len();
-    weights.combine(&ring[0], &ring[1..1 + spokes], &ring[1 + spokes..])
+    weights.combine(&ring[0], ring[1..1 + spokes].iter(), ring[1 + spokes..].iter())
 }
 
 /// The generic fan of a shape with random positions, from the seed.

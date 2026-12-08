@@ -475,20 +475,48 @@ impl CageTopology {
     /// assert_eq!((ring.faces.len(), ring.spokes.len(), ring.closed), (1, 2, false));
     /// ```
     pub fn ring(&self, vertex: VertexIndex) -> Sector {
-        let mut faces = Vec::new();
-        let mut spokes = Vec::new();
-        let mut last = None;
-        for h in self.fan(vertex) {
-            faces.push(self.face(h));
-            spokes.push(self.edge(h));
-            last = Some(h);
+        Sector {
+            faces: self.fan(vertex).map(|h| self.face(h)).collect(),
+            spokes: self.spokes(vertex).collect(),
+            closed: !self.is_boundary_vertex(vertex),
         }
-        let closed = !self.is_boundary_vertex(vertex);
-        if !closed {
-            let last = last.expect("a fan has at least one half-edge");
-            spokes.push(self.edge(self.prev(last)));
-        }
-        Sector { faces, spokes, closed }
+    }
+
+    /// The edges at a vertex in the order of its fan: the edge of each outgoing half-edge, and for an open fan the
+    /// boundary edge that closes it, last.
+    ///
+    /// # Parameters
+    /// - `vertex`: the dense index of the vertex.
+    ///
+    /// # Cost
+    /// O(valence), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let cage = builder.finish().cage;
+    /// let topology = cage.topology();
+    /// let vertex = topology.vertex_index(corners[0]).expect("a vertex");
+    /// // The two boundary edges of a lone triangle's corner: one more than there are faces.
+    /// assert_eq!(topology.spokes(vertex).count(), 2);
+    /// ```
+    pub fn spokes(&self, vertex: VertexIndex) -> impl Iterator<Item = EdgeIndex> + '_ {
+        let mut fan = self.fan(vertex);
+        let mut closing = self.is_boundary_vertex(vertex).then_some(None);
+        std::iter::from_fn(move || match fan.next() {
+            Some(half_edge) => {
+                if let Some(last) = closing.as_mut() {
+                    *last = Some(half_edge);
+                }
+                Some(self.edge(half_edge))
+            }
+            None => closing.take().flatten().map(|last| self.edge(self.prev(last))),
+        })
     }
 
     /// The edge between two vertices, in either direction.

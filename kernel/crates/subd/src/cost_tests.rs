@@ -37,6 +37,10 @@ const MESH_DENSITY: u32 = 4;
 /// the caches of the processor as the frame before left them, does not give.
 const DRAG_FRAMES: usize = 15;
 
+/// How many times the layout of the large cage is built for its time: the median is printed, which the first build, with
+/// cold caches and a heap that has not seen the large lists yet, does not give.
+const LAYOUT_RUNS: usize = 15;
+
 /// The upper bounds of the counters of one option, each the value measured on the large cage with the margin of
 /// [`counter_bound`].
 struct Bounds {
@@ -130,15 +134,26 @@ fn large_cage() -> Cage {
 /// Makes the layout, the surface, an update of the moved vertices and a mesh of the cage with the option, and prints what
 /// each cost.
 fn measure(cage: &Cage, option: SubdFaces, bounds: &Bounds) {
-    let started = Instant::now();
-    let layout = Layout::build(cage, option).expect("a layout");
-    let layout_time = started.elapsed();
+    let mut layout_times = Vec::with_capacity(LAYOUT_RUNS);
+    let mut built = None;
+    for _ in 0..LAYOUT_RUNS {
+        // The layout before is released outside the time of the build.
+        drop(built.take());
+        let started = Instant::now();
+        let layout = Layout::build(cage, option).expect("a layout");
+        layout_times.push(started.elapsed());
+        built = Some(layout);
+    }
+    let layout = built.expect("the layout is built at least once");
+    layout_times.sort();
+    let layout_time = layout_times[layout_times.len() / 2];
     let terms = layout.term_count();
     // 4 bytes per vertex index and 8 per weight, and 4 per point for the offsets.
     let stencil_bytes = terms * 12 + layout.point_count() * 4;
     println!(
-        "{option:?}: layout {:?}, {} faces, {} points, {} terms, stencils {:.1} MB",
+        "{option:?}: layout {:?} (median of {LAYOUT_RUNS}, fastest {:?}), {} faces, {} points, {} terms, stencils {:.1} MB",
         layout_time,
+        layout_times[0],
         layout.face_count(),
         layout.point_count(),
         terms,

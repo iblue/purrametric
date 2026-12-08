@@ -108,6 +108,7 @@ mod limit;
 mod limit_solve;
 mod limit_solve_facing;
 mod local;
+mod locator;
 mod obj;
 mod objective;
 mod ops;
@@ -197,6 +198,8 @@ mod ops_thicken_tests;
 mod ops_topology_tests;
 #[cfg(test)]
 mod query_tests;
+#[cfg(test)]
+mod rectangle_net_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]

@@ -484,11 +484,7 @@ impl<P: RefinePoint> Mesh<P> {
             .map(|f| {
                 let corners = self.face_vertices(f);
                 let weight = 1.0 / corners.len() as f64;
-                let mut sum = P::zero();
-                for &v in corners {
-                    sum.add_scaled(weight, &self.points[v as usize]);
-                }
-                sum
+                P::sum(corners.iter().map(|&v| (weight, &self.points[v as usize])))
             })
             .collect();
         let edge_points: Vec<P> = (0..edges).map(|e| self.edge_point(e, &face_points)).collect();
@@ -579,27 +575,26 @@ impl<P: RefinePoint> Mesh<P> {
     fn edge_point(&self, edge: usize, face_points: &[P]) -> P {
         let [a, b] = self.edge_ends[edge];
         let (a, b) = (&self.points[a as usize], &self.points[b as usize]);
-        let mut crease = P::zero();
-        crease.add_scaled(MIDPOINT_WEIGHT, a);
-        crease.add_scaled(MIDPOINT_WEIGHT, b);
-        let smooth = |this: &Mesh<P>| {
-            let (first, second) = this.edge_faces(edge);
+        let crease = || P::sum([(MIDPOINT_WEIGHT, a), (MIDPOINT_WEIGHT, b)].into_iter());
+        let smooth = || {
+            let (first, second) = self.edge_faces(edge);
             let second = second.expect("an edge that is not a crease has two faces");
-            let mut sum = P::zero();
-            sum.add_scaled(SMOOTH_EDGE_WEIGHT, a);
-            sum.add_scaled(SMOOTH_EDGE_WEIGHT, b);
-            sum.add_scaled(SMOOTH_EDGE_WEIGHT, &face_points[first]);
-            sum.add_scaled(SMOOTH_EDGE_WEIGHT, &face_points[second]);
-            sum
+            P::sum(
+                [
+                    (SMOOTH_EDGE_WEIGHT, a),
+                    (SMOOTH_EDGE_WEIGHT, b),
+                    (SMOOTH_EDGE_WEIGHT, &face_points[first]),
+                    (SMOOTH_EDGE_WEIGHT, &face_points[second]),
+                ]
+                .into_iter(),
+            )
         };
         match self.sharpness[edge].edge_point_rule() {
-            EdgePointRule::Sharp => crease,
-            EdgePointRule::Smooth => smooth(self),
+            EdgePointRule::Sharp => crease(),
+            EdgePointRule::Smooth => smooth(),
             EdgePointRule::Blend(s) => {
-                let mut blend = P::zero();
-                blend.add_scaled(1.0 - s, &smooth(self));
-                blend.add_scaled(s, &crease);
-                blend
+                let (smooth, crease) = (smooth(), crease());
+                P::sum([(1.0 - s, &smooth), (s, &crease)].into_iter())
             }
         }
     }
@@ -627,13 +622,9 @@ impl<P: RefinePoint> Mesh<P> {
             "a vertex whose rule changes has an edge that fades in this step"
         );
         let weight = fading.iter().sum::<f64>() / fading.len() as f64;
-        let mut blend = P::zero();
-        blend.add_scaled(
-            1.0 - weight,
-            &self.apply_rule(rule_next, vertex, adjacency, face_points, next),
-        );
-        blend.add_scaled(weight, &self.apply_rule(rule_now, vertex, adjacency, face_points, now));
-        blend
+        let after = self.apply_rule(rule_next, vertex, adjacency, face_points, next);
+        let before = self.apply_rule(rule_now, vertex, adjacency, face_points, now);
+        P::sum([(1.0 - weight, &after), (weight, &before)].into_iter())
     }
 
     /// The vertex point by one rule. `sharp` says which edges the crease rule takes as its two sharp edges.
@@ -647,9 +638,8 @@ impl<P: RefinePoint> Mesh<P> {
     ) -> P {
         let centre = &self.points[vertex];
         let edges = adjacency.edges(vertex);
-        let mut point = P::zero();
         match rule {
-            VertexRule::Corner => point.add_scaled(1.0, centre),
+            VertexRule::Corner => P::sum([(1.0, centre)].into_iter()),
             VertexRule::Crease => {
                 let mut others = edges
                     .iter()
@@ -660,9 +650,14 @@ impl<P: RefinePoint> Mesh<P> {
                     others.next().expect("the crease rule has two sharp edges"),
                 );
                 assert!(others.next().is_none(), "the crease rule has two sharp edges");
-                point.add_scaled(CREASE_NEIGHBOUR_WEIGHT, &self.points[a]);
-                point.add_scaled(CREASE_CENTRE_WEIGHT, centre);
-                point.add_scaled(CREASE_NEIGHBOUR_WEIGHT, &self.points[b]);
+                P::sum(
+                    [
+                        (CREASE_NEIGHBOUR_WEIGHT, &self.points[a]),
+                        (CREASE_CENTRE_WEIGHT, centre),
+                        (CREASE_NEIGHBOUR_WEIGHT, &self.points[b]),
+                    ]
+                    .into_iter(),
+                )
             }
             VertexRule::Smooth => {
                 let faces = adjacency.faces(vertex);
@@ -673,16 +668,17 @@ impl<P: RefinePoint> Mesh<P> {
                 );
                 let n = edges.len() as f64;
                 let share = 1.0 / (n * n);
-                point.add_scaled((n - SMOOTH_RULE_OFFSET) / n, centre);
-                for &e in edges {
-                    point.add_scaled(share, &self.points[self.other_end(e as usize, vertex)]);
-                }
-                for &f in faces {
-                    point.add_scaled(share, &face_points[f as usize]);
-                }
+                P::sum(
+                    std::iter::once(((n - SMOOTH_RULE_OFFSET) / n, centre))
+                        .chain(
+                            edges
+                                .iter()
+                                .map(|&e| (share, &self.points[self.other_end(e as usize, vertex)])),
+                        )
+                        .chain(faces.iter().map(|&f| (share, &face_points[f as usize]))),
+                )
             }
         }
-        point
     }
 
     /// The end of an edge that is not `vertex`.

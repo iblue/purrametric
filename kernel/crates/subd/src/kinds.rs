@@ -106,7 +106,7 @@ impl Cage {
     /// The cage meets the invariants the index depends on ([`Cage::topology`]).
     ///
     /// # Cost
-    /// O(valence), an allocation per sector.
+    /// O(valence); the lists of the ring and of its cuts, and the two lists of every sector.
     ///
     /// # Examples
     /// ```
@@ -123,18 +123,17 @@ impl Cage {
     /// assert_eq!((sectors.len(), sectors[0].faces.len(), sectors[0].closed), (1, 1, false));
     /// ```
     pub fn sectors(&self, vertex: VertexIndex) -> Vec<Sector> {
-        let ring = self.topology().ring(vertex);
-        let sharp: Vec<bool> = ring.spokes.iter().map(|&edge| self.is_sharp_edge(edge)).collect();
-        let cuts: Vec<usize> = (0..sharp.len()).filter(|&k| sharp[k]).collect();
+        let mut ring = self.topology().ring(vertex);
+        let cuts: Vec<usize> = (0..ring.spokes.len())
+            .filter(|&k| self.is_sharp_edge(ring.spokes[k]))
+            .collect();
         let faces = ring.faces.len();
         if ring.closed && cuts.len() <= 1 {
             // One sector with every face; a single sharp edge is where it starts.
             let first = cuts.first().copied().unwrap_or(0);
-            return vec![Sector {
-                faces: (0..faces).map(|k| ring.faces[(first + k) % faces]).collect(),
-                spokes: (0..faces).map(|k| ring.spokes[(first + k) % faces]).collect(),
-                closed: true,
-            }];
+            ring.faces.rotate_left(first);
+            ring.spokes.rotate_left(first);
+            return vec![ring];
         }
         let sectors = if ring.closed { cuts.len() } else { cuts.len() - 1 };
         (0..sectors)
@@ -187,8 +186,7 @@ impl Cage {
         if self.vertex(topology.vertex_id(vertex)).is_corner() {
             return VertexKind::Corner;
         }
-        let ring = topology.ring(vertex);
-        let sharp = ring.spokes.iter().filter(|&&edge| self.is_sharp_edge(edge)).count();
+        let sharp = topology.spokes(vertex).filter(|&edge| self.is_sharp_edge(edge)).count();
         match sharp {
             0 => VertexKind::Smooth,
             1 => VertexKind::Dart,

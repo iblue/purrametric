@@ -6,7 +6,8 @@ use crate::builder::CageBuilder;
 use crate::cage::Cage;
 use crate::complex::{CapVertex, Complex, FaceKind, SubdFaces};
 use crate::fan::FanShape;
-use crate::ids::EdgeIndex;
+use crate::fans::Fans;
+use crate::ids::{EdgeIndex, HalfEdgeIndex, VertexIndex};
 use crate::kinds::VertexKind;
 use crate::layout::Layout;
 use crate::refine::Mesh;
@@ -276,4 +277,45 @@ fn a_smooth_vertex_of_valence_two_cannot_be_converted() {
         cage.layout(SubdFaces::Merged),
         Err(crate::subd_error::SubdError::FanUnsupported { .. })
     ));
+}
+
+#[test]
+fn the_summary_of_the_sectors_of_a_vertex_is_what_the_cage_says_of_them() {
+    let creased = tagged(
+        &grid(4, 4, |i, j| 0.1 * ((i * j) % 3) as f64),
+        4,
+        &[((0, 2), (1, 2)), ((1, 2), (2, 2)), ((2, 2), (2, 3)), ((2, 3), (2, 4))],
+        Sharpness::Crease,
+    );
+    for (name, cage) in [
+        ("cube", cube()),
+        ("prism", prism(5, 1.0, 1.0)),
+        ("sphere", sphere(8, 6, 1.0)),
+        ("open grid", grid(3, 3, |_, _| 0.0)),
+        ("creased grid", creased),
+    ] {
+        let fans = Fans::new(&cage).expect("fans");
+        let topology = cage.topology();
+        assert_eq!(fans.vertices.len(), topology.vertex_count(), "{name}");
+        for v in 0..topology.vertex_count() {
+            let vertex = VertexIndex::from_at(v);
+            let sectors = cage.sectors(vertex);
+            let summary = fans.vertices[v];
+            assert_eq!(summary.kind, cage.vertex_kind(vertex), "{name}: the kind of vertex {v}");
+            assert_eq!(
+                summary.count as usize,
+                sectors.len(),
+                "{name}: the sectors of vertex {v}"
+            );
+            assert_eq!(
+                summary.first_faces as usize,
+                sectors[0].faces.len(),
+                "{name}: vertex {v}"
+            );
+            // The cell of the first face of the first sector is the half-edge that leaves the vertex in that face.
+            let cell = HalfEdgeIndex::from_at(summary.first_cell as usize);
+            assert_eq!(topology.origin(cell), vertex, "{name}: vertex {v}");
+            assert_eq!(topology.face(cell), sectors[0].faces[0], "{name}: vertex {v}");
+        }
+    }
 }

@@ -184,8 +184,8 @@ impl LimitWeights {
     ///
     /// # Parameters
     /// - `vertex`: V.
-    /// - `spokes`: the end of every spoke, one step from V along it.
-    /// - `cells`: the point at (1, 1) of every cell.
+    /// - `spokes`: the end of every spoke, one step from V along it, in the order of the spokes.
+    /// - `cells`: the point at (1, 1) of every cell, in the order of the cells.
     ///
     /// # Returns
     /// The weighted sum of the points, in the order V, the spokes, the cells; any [`RefinePoint`], e.g. positions or
@@ -195,7 +195,7 @@ impl LimitWeights {
     /// `spokes` has [`FanShape::spokes`] entries and `cells` has [`FanShape::cells`] entries.
     ///
     /// # Cost
-    /// 2 k + 2 weighted additions.
+    /// 2 k + 2 weighted additions; a point that owns a list ([`Stencil`](crate::Stencil)) makes one allocation.
     ///
     /// # Examples
     /// ```
@@ -205,12 +205,17 @@ impl LimitWeights {
     /// // On the plane z = 1 the limit point of every fan lies in the plane too: the weights sum to 1.
     /// let fan = FanShape::new(VertexKind::Smooth, 5);
     /// let at = |x: f64| Vec3::new(x, -x, 1.0);
-    /// let limit = LimitWeights::of(fan).combine(&at(0.0), &[at(1.0); 5], &[at(2.0); 5]);
+    /// let limit = LimitWeights::of(fan).combine(&at(0.0), [at(1.0); 5].iter(), [at(2.0); 5].iter());
     /// assert!((limit.z - 1.0).abs() < 1e-12);
     /// ```
-    pub fn combine<P: RefinePoint>(&self, vertex: &P, spokes: &[P], cells: &[P]) -> P {
-        assert_eq!(spokes.len(), self.spokes.len(), "one point per spoke");
-        assert_eq!(cells.len(), self.cells.len(), "one point per cell");
+    pub fn combine<'a, P: RefinePoint + 'a>(
+        &self,
+        vertex: &'a P,
+        spokes: impl Iterator<Item = &'a P> + Clone,
+        cells: impl Iterator<Item = &'a P> + Clone,
+    ) -> P {
+        assert_eq!(spokes.clone().count(), self.spokes.len(), "one point per spoke");
+        assert_eq!(cells.clone().count(), self.cells.len(), "one point per cell");
         let terms = std::iter::once((self.vertex, vertex))
             .chain(self.spokes.iter().copied().zip(spokes))
             .chain(self.cells.iter().copied().zip(cells));
