@@ -39,7 +39,7 @@ mod recorder;
 mod sink;
 mod span;
 
-pub use counter::{COUNTER_COUNT, Counter, CounterSet};
+pub use counter::{BOUND_MARGIN_PERCENT, COUNTER_COUNT, Counter, CounterSet, counter_bound};
 pub use event::{
     ARROW_LEN, DrawnShape, FRAME_LEN, ObjectName, Tagged, TraceCanvas, TraceEvent, TraceObject, TraceShape, TraceValue,
 };

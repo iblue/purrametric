@@ -77,7 +77,8 @@ pub use step_round_trip::{
 };
 pub use subd_interop::{barrel_cage, interop_cases, interop_part_file, pebble_cage, saddle_cage};
 pub use subd_parts::{
-    MeshMeasure, SUBD_CASES, SUBD_REFUSED, dome_cage, mesh_measures, mesh_triangles, subd_case, subd_part_file,
+    MeshMeasure, SUBD_CASES, SUBD_PERF_CASES, SUBD_REFUSED, dome_cage, mesh_measures, mesh_triangles, subd_case,
+    subd_part_file,
 };
 pub use test::{
     CountedKind, DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION,

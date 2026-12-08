@@ -1,0 +1,293 @@
+description = "The large cage of the cost budgets: 25 boxes of 10 mm with 8 × 8 × 8 faces per box in a grid of 5 × 5, 20 mm apart (9600 faces, 9650 vertices, 200 irregular vertices), as one Subd feature with a Face per block of cells between the lines of the caps."
+
+# Checked by hand: the 25 boxes are 25 components, each a box of 8 x 8 x 8 faces with its 8 corners of valence 3, so each
+# comes out as the box of 3 x 3 x 3 faces does: 24 Faces of the corner caps and 6 * (4 caps, 4 strips and 1 middle) = 54
+# Faces, 56 Vertices (4 per face of the box, 2 on each of its 12 edges besides its ends, and 8 corners), 108 Edges, genus
+# 0. The boxes stand at (20 i, 20 j, 0) with a side of 10, so each centroid is (20 i + 5, 20 j + 5, 5); the volume and
+# the area of one are those of a fine mesh of the limit surface, below the 1000 and 600 of the
+# box itself. The counters are the evaluations of the surfaces and the edge curves of the check at the end of the feature,
+# measured at 256200 each, with the margin of 10% (rounded up to tens); the time is that of the whole feature (layout,
+# surface, conversion, naming, check) measured at 300 ms on the development machine, with a margin of 30% (rounded to
+# tens).
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875462
+area = 560.0072360241387
+centroid = [5.000000000000001, 5.000000000000001, 5.000000000000001]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 385)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875455
+area = 560.0072360241384
+centroid = [5.000000000000001, 25.0, 4.999999999999999]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 769)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875443
+area = 560.0072360241381
+centroid = [5.000000000000001, 45.0, 4.999999999999999]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1153)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.950604387545
+area = 560.0072360241388
+centroid = [5.000000000000001, 65.0, 5.0]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1537)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875436
+area = 560.0072360241378
+centroid = [4.999999999999999, 85.0, 4.999999999999998]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1921)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875455
+area = 560.0072360241385
+centroid = [25.0, 5.0, 5.000000000000001]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 2305)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875444
+area = 560.0072360241383
+centroid = [25.0, 25.0, 4.999999999999999]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 2689)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875436
+area = 560.0072360241381
+centroid = [25.0, 45.0, 4.999999999999999]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 3073)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875448
+area = 560.0072360241387
+centroid = [25.0, 65.0, 5.0]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 3457)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875434
+area = 560.0072360241379
+centroid = [25.0, 85.0, 4.999999999999998]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 3841)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.950604387545
+area = 560.0072360241381
+centroid = [45.0, 4.999999999999999, 5.000000000000001]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 4225)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875442
+area = 560.007236024138
+centroid = [45.0, 25.0, 5.0]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 4609)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875439
+area = 560.0072360241378
+centroid = [45.0, 45.0, 5.0]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 4993)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875448
+area = 560.0072360241384
+centroid = [45.0, 65.0, 5.000000000000001]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 5377)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875434
+area = 560.0072360241376
+centroid = [45.0, 85.0, 4.999999999999999]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 5761)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875454
+area = 560.0072360241387
+centroid = [65.0, 5.0, 5.000000000000001]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 6145)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875446
+area = 560.0072360241386
+centroid = [65.0, 25.0, 5.0]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 6529)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875448
+area = 560.0072360241384
+centroid = [65.0, 45.0, 5.0]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 6913)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875454
+area = 560.0072360241389
+centroid = [65.0, 65.0, 5.0]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 7297)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875436
+area = 560.007236024138
+centroid = [65.0, 85.0, 4.999999999999999]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 7681)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875438
+area = 560.0072360241378
+centroid = [85.0, 4.999999999999998, 4.999999999999999]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 8065)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875439
+area = 560.0072360241379
+centroid = [85.0, 25.0, 4.999999999999998]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 8449)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875432
+area = 560.0072360241377
+centroid = [85.0, 45.0, 4.999999999999998]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 8833)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875438
+area = 560.0072360241383
+centroid = [85.0, 65.0, 4.999999999999997]
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 9217)"
+shells = 1
+faces = 54
+edges = 108
+vertices = 56
+genus = 0
+volume = 984.9506043875426
+area = 560.0072360241375
+centroid = [85.0, 85.0, 4.999999999999997]
+
+[budget]
+curve_evaluations = 281820
+surface_evaluations = 281820
+
+[budget.time_ms]
+"Subd 1" = 390
