@@ -42,10 +42,16 @@ function startShader(gl: WebGL2RenderingContext, type: GLenum, source: string): 
   return shader;
 }
 
+/**
+ * What looking at a request in a frame found: it is still being compiled, or a frame fell back from it and it is now
+ * linked (`delivered`: that frame can be drawn better), or nothing a frame waits for happened (`settled`).
+ */
+export type Resolution = 'compiling' | 'delivered' | 'settled';
+
 /** What the cache keeps of every request, whatever its uniforms. */
 interface Resolvable {
-  /** Looks at the request in frame `frame`; returns whether it is still being compiled afterwards. */
-  resolve(frame: number): boolean;
+  /** Looks at the request in frame `frame` and tells what it found. */
+  resolve(frame: number): Resolution;
   /** Releases the program, linked or not. */
   release(): void;
 }
@@ -59,6 +65,8 @@ export class ProgramRequest<U extends string> implements Resolvable {
   private linked: Program<U> | null = null;
   private shaders: readonly [WebGLShader, WebGLShader] | null;
   private released = false;
+  /** Whether a frame asked for the program while it was being compiled, and so fell back from it. */
+  private wanted = false;
 
   /** Starts the compilation; see [`ProgramCache.request`]. */
   constructor(
@@ -81,29 +89,36 @@ export class ProgramRequest<U extends string> implements Resolvable {
     this.handle = handle;
   }
 
-  /** The linked program, or none while it is being compiled (or after it was released). */
+  /**
+   * The linked program, or none while it is being compiled (or after it was released). Asking while it is being
+   * compiled makes the request `wanted`: its delivery is reported to [`ProgramCache.poll`].
+   */
   get program(): Program<U> | null {
+    if (this.linked === null) {
+      this.wanted = true;
+    }
     return this.linked;
   }
 
   /**
    * Asks whether the program is done, never in the frame of the request: with `KHR_parallel_shader_compile` by its
    * completion status, which does not wait; without it only from [`DEFERRED_FRAMES`] frames after the request on. Once
-   * it is done, its link status and the locations of its uniforms are read.
+   * it is done, its link status and the locations of its uniforms are read. Tells whether it is still being compiled,
+   * or was delivered to a frame that asked for it.
    *
    * # Errors
    * Throws `ViewerBug` when a shader does not compile or the program does not link: the sources are part of the viewer.
    */
-  resolve(frame: number): boolean {
+  resolve(frame: number): Resolution {
     if (this.linked !== null || this.released) {
-      return false;
+      return 'settled';
     }
     const gl = this.gl;
     if (frame - this.requested < DEFERRED_FRAMES) {
-      return true;
+      return 'compiling';
     }
     if (this.parallel !== null && gl.getProgramParameter(this.handle, this.parallel.COMPLETION_STATUS_KHR) !== true) {
-      return true;
+      return 'compiling';
     }
     if (gl.getProgramParameter(this.handle, gl.LINK_STATUS) !== true) {
       throw new ViewerBug(this.failure());
@@ -115,7 +130,7 @@ export class ProgramRequest<U extends string> implements Resolvable {
     // The entries were made from exactly the names of U.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     this.linked = { handle: this.handle, uniforms: uniforms as Record<U, WebGLUniformLocation | null> };
-    return false;
+    return this.wanted ? 'delivered' : 'settled';
   }
 
   /** The message of a program that does not link: the logs of the program and its shaders, with their sources. */
@@ -182,7 +197,8 @@ export class ProgramCache {
    * Starts a frame: asks every request that is still being compiled whether it is done, then counts the frame. A
    * request made before a poll is asked at the second poll after it at the earliest, so that at least one frame of the
    * browser lies between: the first frame of the viewer runs in the same task as its constructor, which requests most
-   * programs.
+   * programs. Returns whether a program became ready that an earlier frame asked for while it was being compiled (and
+   * fell back from): only then does the frame already drawn differ from what a draw would show now.
    *
    * # Errors
    * Throws `ViewerBug` when a program does not compile or link.
@@ -190,15 +206,24 @@ export class ProgramCache {
    * # Cost
    * One status query per request still being compiled; with `KHR_parallel_shader_compile` none of them waits.
    */
-  poll(): void {
+  poll(): boolean {
     let compiling = false;
+    let delivered = false;
     for (const request of this.requests) {
-      if (request.resolve(this.frame)) {
-        compiling = true;
+      switch (request.resolve(this.frame)) {
+        case 'compiling':
+          compiling = true;
+          break;
+        case 'delivered':
+          delivered = true;
+          break;
+        case 'settled':
+          break;
       }
     }
     this.compiling = compiling;
     this.frame++;
+    return delivered;
   }
 
   /** Whether a requested program is still being compiled, so that another frame is needed to draw with it. */

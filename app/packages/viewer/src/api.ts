@@ -937,8 +937,8 @@ export interface Viewer {
    */
   camera(): CameraState;
   /**
-   * Calls `listener` with the size of one CSS pixel on the model, in millimetres, at once and on every frame in which it
-   * changed (a zoom, every step of a transition, a resize), until the returned function is called. The store derives
+   * Calls `listener` with the size of one CSS pixel on the model, in millimetres, at once and on every animation frame in
+   * which it changed, drawn or not (a zoom, every step of a transition, a resize), until the returned function is called. The store derives
    * the quality of the meshes from it.
    */
   onPixelSize(listener: (pixel: number) => void): () => void;

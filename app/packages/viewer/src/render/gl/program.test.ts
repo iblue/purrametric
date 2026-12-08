@@ -63,6 +63,30 @@ describe('ProgramCache', () => {
     expect(request.program).not.toBeNull();
   });
 
+  it('reports a delivery only of a program a frame asked for while it was being compiled', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const cache = new ProgramCache(fake.gl);
+    const asked = cache.request(SOURCE);
+    const unasked = cache.request({ ...SOURCE, fragment: 'other' });
+    expect(asked.program).toBeNull();
+    expect(cache.poll()).toBe(false);
+    // Both are linked now, but only the first was asked for.
+    expect(cache.poll()).toBe(true);
+    expect(asked.program).not.toBeNull();
+    expect(unasked.program).not.toBeNull();
+    // Nothing is delivered twice.
+    expect(cache.poll()).toBe(false);
+  });
+
+  it('reports nothing for a program nobody asked for, whenever it is linked', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const cache = new ProgramCache(fake.gl);
+    cache.request(SOURCE);
+    expect(cache.poll()).toBe(false);
+    expect(cache.poll()).toBe(false);
+    expect(cache.pending).toBe(false);
+  });
+
   it('reports a program that does not link as a bug, with the logs', () => {
     const fake = fakeGl({ parallel: true, complete: () => true, links: () => false });
     const cache = new ProgramCache(fake.gl);

@@ -1,6 +1,16 @@
 // The viewer: the implementation of the `Viewer` interface on a WebGL2 canvas and a 2D overlay canvas. It ties the
-// scene, the camera, the renderer, the picking, the overlay and the navigation together and renders on demand, once
-// per animation frame.
+// scene, the camera, the renderer, the picking, the overlay and the navigation together.
+//
+// The rule of drawing: the viewer draws at most once per animation frame, and only when something the frame shows has
+// changed. A change (the scene, the camera, an emphasis, a hover, the cage, the surface) only marks the view as
+// needing a draw and asks for an animation frame, however many changes come before it; the frame then draws once. A
+// frame in which nothing changed does not draw: while programs are still being compiled, each frame only asks the
+// renderer whether one is done, and draws when one a draw fell back from is. Nor does a frame draw while the GPU has
+// not finished the last frames drawn (`FRAMES_IN_FLIGHT`): the view stays marked, and the draw that follows shows the
+// latest state, so that a slow GPU is not given a draw for every frame that passed. A resize draws at once, as the
+// drawing buffer it resizes is cleared. What the UI is told of the camera (the size of a pixel on the model) follows
+// every animation frame that was asked for, drawn or not: a hit test of the UI must not use a camera that the draws
+// lag behind.
 import type { BasePlaneView, FrameView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {
@@ -207,7 +217,10 @@ class ViewerImpl implements Viewer {
   private selector: ShownViewSelector | null = null;
   /** Where the UI takes a press with Alt itself, or none. */
   private altPressTaken: ((at: ScreenPoint) => boolean) | null = null;
+  /** The animation frame asked for, or none. */
   private frameRequest: number | null = null;
+  /** Whether something the view shows changed since it was drawn, so that the next frame draws. */
+  private drawRequested = false;
 
   /**
    * Creates the viewer on its canvases.
@@ -621,21 +634,21 @@ class ViewerImpl implements Viewer {
     if (!resizedModel && !resizedOverlay) {
       return;
     }
+    this.drawRequested = true;
     if (this.frameRequest !== null) {
       cancelAnimationFrame(this.frameRequest);
       this.frameRequest = null;
     }
-    this.render();
+    this.advanceFrame(true);
   }
 
+  /**
+   * Marks the view as changed: the next animation frame draws it, once, however many changes come before it. Asks for
+   * that frame unless one is asked for already.
+   */
   requestRender(): void {
-    if (this.frameRequest !== null) {
-      return;
-    }
-    this.frameRequest = requestAnimationFrame(() => {
-      this.frameRequest = null;
-      this.render();
-    });
+    this.drawRequested = true;
+    this.requestFrame();
   }
 
   dispose(): void {
@@ -825,8 +838,55 @@ class ViewerImpl implements Viewer {
     return this.markBuffers;
   }
 
-  /** Renders one frame and, while a transition runs, asks for the next. */
+  /** Asks for an animation frame unless one is asked for already. */
+  private requestFrame(): void {
+    if (this.frameRequest !== null) {
+      return;
+    }
+    this.frameRequest = requestAnimationFrame(() => {
+      this.frameRequest = null;
+      this.advanceFrame();
+    });
+  }
+
+  /**
+   * The work of one animation frame: advances what waits for the browser and for the GPU (see `Renderer.advance`),
+   * draws if something the view shows changed or a program a draw fell back from became ready, and asks for the next
+   * frame while a draw or anything else waits. A draw waits while the GPU has not finished the frames it was given
+   * (see `Renderer.acceptsFrame`) unless `urgent`: the changes that come meanwhile share the draw that follows.
+   */
+  private advanceFrame(urgent = false): void {
+    this.tellPixelSize();
+    if (this.renderer.advance()) {
+      this.drawRequested = true;
+    }
+    if (this.drawRequested && (urgent || this.renderer.acceptsFrame)) {
+      this.render();
+    }
+    if (this.drawRequested || this.renderer.pending) {
+      this.requestFrame();
+    }
+  }
+
+  /**
+   * Tells the listeners the size of a pixel on the model when it differs from the one they were told last. It follows
+   * the camera and the viewport of every animation frame, not the frames drawn: what the UI hits and sizes by it
+   * (handles, the quality of meshes) must not wait for a GPU that is behind.
+   */
+  private tellPixelSize(): void {
+    const pixel = pixelSize(this.currentPose(), this.viewport);
+    if (pixel === this.toldPixel) {
+      return;
+    }
+    this.toldPixel = pixel;
+    for (const listener of this.pixelListeners) {
+      listener(pixel);
+    }
+  }
+
+  /** Draws the view and, while a transition runs, asks for the next frame. */
   private render(): void {
+    this.drawRequested = false;
     const now = performance.now();
     const animation = this.animation;
     const pose = animation === null ? this.pose : animation.poseAt(now);
@@ -867,10 +927,6 @@ class ViewerImpl implements Viewer {
       analysis: this.analysis,
       lighting: this.lighting,
     });
-    // A pass fell back while its program is being compiled: the next frame draws it once it is ready.
-    if (this.renderer.pending) {
-      this.requestRender();
-    }
 
     // The camera may have moved under a pointer that rests: the face under it is found again for every frame.
     const selector = this.selector;
@@ -881,12 +937,6 @@ class ViewerImpl implements Viewer {
     }
     const projection = new ScreenProjection(pose, this.viewport);
     const pixel = pixelSize(pose, this.viewport);
-    if (pixel !== this.toldPixel) {
-      this.toldPixel = pixel;
-      for (const listener of this.pixelListeners) {
-        listener(pixel);
-      }
-    }
     paintOverlay(
       overlayContext(this.overlay, projection, reach, pixel),
       this.pixelRatio,

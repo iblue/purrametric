@@ -1,13 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CageData, CameraState, ScreenPoint, Vec3, Viewer } from './api';
+import type { CageData, CameraState, ScreenPoint, Vec3 } from './api';
 import { ViewerBug } from './bug';
 import { standardOrientation } from './camera/camera';
-import { silentContext } from './testing/context';
 import { cubeCage, edgeId, faceId, gridCage, quadMesh, stripMesh, vertexId } from './testing/cage-fixtures';
-import type { FakeGl } from './testing/fake-gl';
-import { fakeGl } from './testing/fake-gl';
-import { createViewer } from './viewer';
+import { stubAnimationFrames, viewerOnFakes } from './testing/viewer-fakes';
 
 /** The time a test of two million triangles may take, in milliseconds: about a second alone, more beside 100 other files. */
 const HEAVY_TEST_MS = 30_000;
@@ -19,39 +16,8 @@ const FROM_ABOVE: CameraState = {
   height: 40,
 };
 
-/** A viewer on fake canvases and a fake WebGL context, and a way to run the frames it asked for. */
-function viewerOnFakes(): { viewer: Viewer; fake: FakeGl; frames: () => void } {
-  const fake = fakeGl({ parallel: true, complete: () => true });
-  const sized = { clientWidth: 1000, clientHeight: 1000, width: 1000, height: 1000 };
-  const model = { ...sized, getContext: () => fake.gl };
-  const overlay = { ...sized, getContext: () => silentContext() };
-  const viewer = createViewer({
-    // The fakes have what the viewer asks of a canvas.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    model: model as unknown as HTMLCanvasElement,
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    overlay: overlay as unknown as HTMLCanvasElement,
-  });
-  return { viewer, fake, frames: runFrames };
-}
-
-let pending: (() => void) | null = null;
-function runFrames(): void {
-  const frame = pending;
-  pending = null;
-  frame?.();
-}
-
 beforeEach(() => {
-  pending = null;
-  vi.stubGlobal('window', { devicePixelRatio: 1 });
-  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
-    pending = callback;
-    return 1;
-  });
-  vi.stubGlobal('cancelAnimationFrame', () => {
-    pending = null;
-  });
+  stubAnimationFrames();
 });
 
 afterEach(() => {
