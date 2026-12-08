@@ -45,8 +45,12 @@
 //!    that end in one. With Q = σ · II_b − II_a in an orthonormal basis of the common tangent plane (σ the sign of n_a
 //!    · n_b), its eigenvalues λ₁, λ₂ (|λ₁| ≤ |λ₂|) and w_i = √(2 · tol / |λ_i|), how far the surfaces stay within the
 //!    tolerance along each eigenvector, and D half the diagonal of the space of the region: farther apart than the
-//!    tolerance there, an undecided region; w₁ and w₂ at least D, `Coincident`; only w₁, `Tangential` (unless a touch
-//!    explains it, see the further rules); Q definite, an
+//!    tolerance there, an undecided region; w₁ and w₂ at least D, the continued surfaces lie on each other across the
+//!    region, and contact is decided on the pieces over their ranges, never on their continuations: what the pieces
+//!    share, bounded by their rims ([`Search::shared_pieces`]), is an overlap (a region where the surfaces lie on each
+//!    other, the whole result), common rims (touches along them) or corners (points `Touching`), or nothing; only w₁,
+//!    a touch along a curve across the region, explained by a known touch or a crest (see the further rules) or else
+//!    the whole region undecided ([`Search::settled`]); none of these is a failure; Q definite, an
 //!    isolated point `Touching`, without a closed branch that lies in the ball of radius w₂ around it (a cut shallower
 //!    than the tolerance), and an undecided region if a branch ends there; Q indefinite, two branches cross: a point
 //!    `Junction`. Its four half directions x (Q(x, x) = 0) each have the zone s₀ = √(tol / |Q · x|), in which the
@@ -70,15 +74,15 @@
 //!   follows it like any branch; it is no branch of its own with the parameter line as its curve. A tangential section
 //!   (the normals parallel within the angular resolution) is a **touch** along the rim: a branch with the parameter
 //!   line as its curve, `Tangential`, cut to the parameter ranges. No branch starts on a touch, and a singular point
-//!   whose zone of touch (w₂ around it) a touch or a tangential branch of `known` passes is no failure `Tangential`:
+//!   whose zone of touch (w₂ around it) a touch or a tangential branch of `known` passes is no unknown touch:
 //!   the curve along which the surfaces touch is known. It is no point of its own either, unless branches end there (a
 //!   point `Junction`, where they change from crossing to touching). The rims of the region itself carry the common
 //!   touch (the edge where two faces touch), but the subdivision never makes them rims of a leaf there; they are
 //!   intersected only when a singular point needs a touch to explain it.
-//! - A singular point that step 5 would fail at as `Tangential` first asks for the crest of the gap through it
-//!   ([`Search::seek_crest_at`]): where its band explains the point (a touch along the crest, or the place where the
-//!   gap crosses zero on it and a branch turns round or ends), what the search found is sorted by the crests and
-//!   traced again, as if a piece of the subdivision had found that crest.
+//! - A singular point that step 5 would leave undecided as an unknown touch first asks for the crest of the gap
+//!   through it ([`Search::seek_crest_at`]): where its band explains the point (a touch along the crest, or the place
+//!   where the gap crosses zero on it and a branch turns round or ends), what the search found is sorted by the
+//!   crests and traced again, as if a piece of the subdivision had found that crest.
 //! - A seed whose band across the branch, tol / sin θ, is wider than half the space of the region lies in a zone of
 //!   touch too: beside a touch the direction n_a × n_b runs along it, where θ does not grow.
 //! - The subdivision drops a pair whose pieces both lie in the strip about a tangential branch of `known` in which the
@@ -88,7 +92,7 @@
 //!   the zone across the curve) is classified there, not in step 5, which takes such a candidate off the curve for a
 //!   clean crossing ([`Search::bottom_touch`]): the touches along the rims and the contact curves are looked for at
 //!   once, and the subdivision drops the pairs in the strips about them as about a branch of `known`; where none
-//!   explains the candidate, the pair fails as `Tangential` at once, in every way.
+//!   explains the candidate, the search ends at once with the whole region undecided, in every way.
 //! - It drops a pair whose oriented boxes part by more than the tolerance, not only one whose boxes do: two surfaces
 //!   side by side with parallel normals, e.g. two blends of one chain joined through a piece a micrometre long between
 //!   them, part along the direction of the chain (an axis of the frame of the corners of a piece) at once, while their
@@ -1141,9 +1145,10 @@ impl CrossingAt {
 /// without bounds); `tol` > 0.
 ///
 /// # Errors
-/// [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] by the classification of singular points
-/// and the touches along curves nobody explains; what the search or tracing cannot decide is an undecided region of
-/// the result (step 7 of the module), no failure.
+/// [`IntersectionError::NotConverged`] where a value is no number, and those of the intersections of curves and
+/// surfaces the search asks. Contact is no failure: where the pieces lie on each other the result is a region,
+/// where a touch along a curve is not known an undecided region ([`Search::settled`]), and what the search or tracing
+/// cannot decide is an undecided region of the result (step 7 of the module).
 ///
 /// # Cost
 /// The subdivision: two boxes and two cones per pair, about 2 · log₂(size / piece) levels until the cones separate;
@@ -1160,7 +1165,7 @@ pub(crate) fn traced(
         return Ok(Geometry::default());
     };
     search
-        .on_its_way(|| search.traced(hints))
+        .on_its_way(|| search.settled(search.traced(hints)))
         .map(|g| search.with_feet(g, region))
 }
 
@@ -1191,7 +1196,7 @@ pub(crate) fn traced_through(
         return Ok(Geometry::default());
     };
     search
-        .on_its_way(|| search.traced_through(hints, starts))
+        .on_its_way(|| search.settled(search.traced_through(hints, starts)))
         .map(|g| search.with_feet(g, region))
 }
 
@@ -1230,8 +1235,10 @@ pub(crate) fn traced_from(
             .filter(|s| search.meets(s))
             .collect();
         let mut touches = Vec::new();
-        search.range_rim_starts(&mut starts, &mut touches)?;
-        search.trace(starts, Vec::new(), touches, hints, &[], false)
+        let found = search
+            .range_rim_starts(&mut starts, &mut touches)
+            .and_then(|()| search.trace(starts, Vec::new(), touches, hints, &[], false));
+        search.settled(found)
     })
 }
 
@@ -1308,6 +1315,27 @@ struct Search<'s> {
     /// A point at which the surfaces lie on each other by the definition of a region ([`Gap::lies_at`]), where the
     /// search found one ([`Search::seek_flat`]): the result then has a region, with the orientation there.
     lying: RefCell<Option<Vec3>>,
+    /// What the pieces share where the surfaces lie on each other across the region, once a candidate asked
+    /// ([`Search::shared_pieces`]).
+    shared: RefCell<Option<Shared>>,
+}
+
+/// What the pieces of a search share where the continued surfaces lie on each other across its region (both
+/// eigenvalues of Q flat across it at a candidate, see the module): the set of the points of one piece within the
+/// tolerance of the other, which the rims of both ranges bound ([`Search::shared_pieces`]).
+#[derive(Clone, Debug)]
+enum Shared {
+    /// A point where the surfaces lie on each other lies inside both ranges, or a rim of one piece runs on the other
+    /// piece over more than the minimum size, not along a rim of that piece: the pieces overlap over an area, a region
+    /// where the surfaces lie on each other.
+    Region,
+    /// Rims of both pieces run along each other on the other surface over more than the minimum size, and no rim runs
+    /// inside the other piece: the pieces share these rims, touches along curves.
+    Rims,
+    /// No rim of either piece runs on the other piece over more than the minimum size: the pieces share the corners
+    /// of their ranges that lie on the other piece, each a point where the surfaces touch, merged within the
+    /// tolerance. Empty: they share nothing, and the surfaces lie on each other only on their continuations.
+    Corners(Vec<GuidePoint>),
 }
 
 /// What a piece that comes near the other surface is where no crest explains it ([`Search::seek_flat`]).
@@ -1938,6 +1966,45 @@ impl<'s> Search<'s> {
         )
     }
 
+    /// The result of the work `found` of the search: what ended it before its end is a result, not a failure. The
+    /// classification of a candidate ends the search in two cases (step 5 of the module, [`Search::bottom_touch`]),
+    /// each at the place of the candidate:
+    /// - [`IntersectionError::Coincident`]: the continued surfaces lie on each other across the region and the pieces
+    ///   overlap ([`Shared::Region`]). The gap stays within the tolerance over the whole region, so every crossing in
+    ///   it lies within the band: the result is the region where the surfaces lie on each other, with the orientation
+    ///   at that place, and nothing else.
+    /// - [`IntersectionError::Tangential`]: the surfaces touch along a curve that runs across the region and that no
+    ///   known touch, contact curve or crest gives. Where on the pieces they touch is not known: the result is the
+    ///   whole region, undecided ([`UncertainReason::Flat`]).
+    ///
+    /// Every other result passes unchanged.
+    ///
+    /// # Errors
+    /// Those of `found` other than these two.
+    ///
+    /// # Cost
+    /// O(1); for a region the orientation at its place (a projection onto each surface).
+    fn settled(&self, found: Result<Geometry, IntersectionError>) -> Result<Geometry, IntersectionError> {
+        match found {
+            Err(IntersectionError::Coincident(at)) => Ok(Geometry {
+                regions: vec![crate::CoincidentRegion {
+                    orientation: crate::surface_surface::orientation(self.a, self.b, at, &self.region),
+                }],
+                ..Geometry::default()
+            }),
+            Err(IntersectionError::Tangential(_)) => Ok(Geometry {
+                uncertain: vec![UncertainRegion {
+                    uv_a: self.region.uv_a,
+                    uv_b: self.region.uv_b,
+                    space: self.region.space,
+                    reason: UncertainReason::Flat,
+                }],
+                ..Geometry::default()
+            }),
+            found => found,
+        }
+    }
+
     /// The search over `region` cut to the domains, with the points of the hints `through`, its way to be chosen on
     /// first use with the touches the hints report ([`Search::way`]); empty if a range is empty there, or if the space
     /// of the region is below the minimum size (its diagonal at most [`MIN_FEATURE_FACTOR`] times the tolerance): every
@@ -2009,6 +2076,7 @@ impl<'s> Search<'s> {
             beside_crests: RefCell::new(Vec::new()),
             touch_borders: RefCell::new(Vec::new()),
             lying: RefCell::new(None),
+            shared: RefCell::new(None),
         };
         search.through = through.iter().map(|&p| search.through(p)).collect();
         Some(search)
@@ -4212,17 +4280,13 @@ impl<'s> Search<'s> {
                             continue 'pairs;
                         }
                     }
-                    if self.tangency_ball([&bounds_a, &bounds_b], [piece_a, piece_b], found) {
+                    if self.tangency_ball([&bounds_a, &bounds_b], [piece_a, piece_b], found)? {
                         continue 'judge;
                     }
                 }
                 if refine.is_none() && !splittable(0) && !splittable(1) {
                     note(PieceOutcome::Suspicious);
-                    if let Some(c) = self.suspicious(GuidePoint {
-                        position: (box_a.center() + box_b.center()) * 0.5,
-                        uv_a: piece_a.center(),
-                        uv_b: piece_b.center(),
-                    }) {
+                    if let Some(c) = self.suspicious_pair([piece_a, piece_b], [box_a, box_b]) {
                         self.bottom_touch(&c.point, hints, zones, touches, found)?;
                         candidates.push(c);
                     }
@@ -4613,6 +4677,47 @@ impl<'s> Search<'s> {
         })
     }
 
+    /// The candidate for a singular point of a suspicious leaf of the general way, the pieces `pieces` (a, b), whose
+    /// boxes have the middle `middle`: the critical point of the distance from the middles of the pieces
+    /// ([`Search::suspicious`]), or where Newton finds none, the place where the pieces meet nearest. Contact is decided
+    /// on the pieces: where the critical points of the distance are no isolated points (the surfaces lie on each
+    /// other, or touch along a curve, also only on their continuations), Newton for one fails, while the pieces may
+    /// still meet, as two diagonal neighbours on one surface do at their common corner. The leaf is below the minimum
+    /// size, no object of its own, so a place of it is its candidate: of the corners and the middle of the piece of a,
+    /// the one nearest to the middle of the box of the piece of b, with its foot on that piece
+    /// ([`surface_distance::project`]), where they meet there ([`Search::meets`]).
+    ///
+    /// # Cost
+    /// One search for a critical point; where it fails five evaluations of a and one projection onto b.
+    fn suspicious_pair(&self, pieces: [Box2; 2], boxes: [Box3; 2]) -> Option<Candidate> {
+        let start = GuidePoint {
+            position: (boxes[0].center() + boxes[1].center()) * 0.5,
+            uv_a: pieces[0].center(),
+            uv_b: pieces[1].center(),
+        };
+        self.suspicious(start).or_else(|| {
+            let toward = boxes[1].center();
+            let [p, q, r, t] = pieces[0].corners();
+            let (uv_a, position) = [p, q, r, t, pieces[0].center()]
+                .into_iter()
+                .map(|uv| (uv, self.a.eval(uv.x, uv.y)))
+                .min_by(|x, y| {
+                    compare_exact(
+                        x.1.dist(toward),
+                        y.1.dist(toward),
+                        "distances of places of a piece from the middle of the box of another, the nearest of which; \
+                         a tie keeps the first",
+                    )
+                })?;
+            let (uv_b, _) = surface_distance::project(self.b, position, pieces[1]);
+            let nearest = GuidePoint { position, uv_a, uv_b };
+            self.meets(&nearest).then(|| Candidate {
+                point: nearest,
+                ends: Vec::new(),
+            })
+        })
+    }
+
     /// Looks for a tangency about a pair of the general way whose normal cones overlap while both are narrow (see
     /// [`TANGENCY_CANDIDATE_ANGLE`]), `bounds` and `pieces` its nodes (a, b): the critical point of the distance from
     /// the middles of both (as for a suspicious leaf, [`Search::suspicious`]), and where both surfaces meet there and a
@@ -4633,16 +4738,32 @@ impl<'s> Search<'s> {
     /// in a zone of touch. A ball that does not hold the pair drops nothing of it, and joins only where its centre lies
     /// in no ball found before, so that the critical points of many pairs that lead to one tangency give it once.
     ///
+    /// A candidate at which the continued surfaces lie on each other across the region asks what the pieces share
+    /// ([`Search::shared_pieces`]), as one at the bottom does: where they overlap, the search ends there, since pairs
+    /// of pieces that lie on each other are never decided by the subdivision.
+    ///
+    /// # Errors
+    /// [`IntersectionError::Coincident`] at the candidate where the pieces overlap, the end of the search that
+    /// [`Search::settled`] makes its result; those of [`Search::shared_pieces`].
+    ///
     /// # Cost
     /// One search for a critical point, and where it is a candidate the second order there and
-    /// [`Search::verified_ball`]; a scan of the balls found, which are few.
-    fn tangency_ball(&self, bounds: [&NodeBounds; 2], pieces: [Box2; 2], found: &mut FoundTouches) -> bool {
-        let Some(candidate) = self.suspicious(GuidePoint {
+    /// [`Search::verified_ball`]; a scan of the balls found, which are few; once per search what the pieces share
+    /// where both eigenvalues are flat.
+    fn tangency_ball(
+        &self,
+        bounds: [&NodeBounds; 2],
+        pieces: [Box2; 2],
+        found: &mut FoundTouches,
+    ) -> Result<bool, IntersectionError> {
+        let candidate = self.suspicious(GuidePoint {
             position: (bounds[0].space.center() + bounds[1].space.center()) * 0.5,
             uv_a: pieces[0].center(),
             uv_b: pieces[1].center(),
-        }) else {
-            return false;
+        });
+        self.overlap_ends_at(pieces, candidate.as_ref().map(|c| &c.point))?;
+        let Some(candidate) = candidate else {
+            return Ok(false);
         };
         let c = candidate.point;
         if !self.may_be_singular(&c)
@@ -4651,13 +4772,81 @@ impl<'s> Search<'s> {
                 .iter()
                 .any(|(_, ball)| ball.holds(&Box3::from_point(c.position)))
         {
-            return false;
+            return Ok(false);
         }
         let Some(ball) = self.verified_ball(&c, self.region.space.diagonal() / 2.0) else {
-            return false;
+            return Ok(false);
         };
         found.balls.push((c, ball));
-        ball.holds(&bounds[0].space) && ball.holds(&bounds[1].space)
+        Ok(ball.holds(&bounds[0].space) && ball.holds(&bounds[1].space))
+    }
+
+    /// Ends the search where the pieces `pieces` (a, b) of a pair meet with parallel normals at a point of both pieces,
+    /// the continued surfaces lie on each other across the region there (both
+    /// eigenvalues of Q flat across it, [`Search::flat_across`]) and the pieces of the region overlap
+    /// ([`Shared::Region`]): the region is the whole result ([`Search::settled`]), which no pair of the subdivision
+    /// decides however small. Asked by a candidate of a tangency, as a candidate at the bottom asks
+    /// ([`Search::bottom_touch`]).
+    ///
+    /// The point is the critical point of the distance found for the pair, `critical`, where it lies inside both
+    /// ranges ([`Search::inside_both`]); where it lies beyond, the foot on the piece of b of the middle of the piece of
+    /// a, where they meet; without one, nothing is asked. Where the surfaces lie on each other the critical points are
+    /// no isolated points: Newton stops anywhere in their set, also beyond a range, where the second order is that of
+    /// the continuations (a continuation of a NURBS surface parts from the surface it continues by its second
+    /// derivatives).
+    ///
+    /// # Errors
+    /// [`IntersectionError::Coincident`] at that point where the pieces overlap, the end of the search; those of
+    /// [`Search::shared_pieces`].
+    ///
+    /// # Cost
+    /// The rates of both surfaces at `critical`; where it lies beyond a range, an evaluation of a and a projection onto
+    /// b; where they meet, the normals and the second order there; once per search what the pieces share where
+    /// both eigenvalues are flat.
+    fn overlap_ends_at(&self, pieces: [Box2; 2], critical: Option<&GuidePoint>) -> Result<(), IntersectionError> {
+        let c = match critical {
+            None => return Ok(()),
+            Some(c) if self.inside_both(c) => *c,
+            Some(_) => {
+                let middle = pieces[0].center();
+                let on_a = self.a.eval(middle.x, middle.y);
+                let (foot, distance) = surface_distance::project(self.b, on_a, pieces[1]);
+                // A distance from the piece of b: within the tolerance the pieces meet there.
+                if classify(distance, self.tol) == Comparison::Greater {
+                    return Ok(());
+                }
+                GuidePoint {
+                    position: on_a,
+                    uv_a: middle,
+                    uv_b: foot,
+                }
+            }
+        };
+        if !self.may_be_singular(&c) {
+            return Ok(());
+        }
+        let (l1, l2) = self.separation(&c);
+        if self.flat_across(l1) && self.flat_across(l2) && matches!(self.shared_at(&c)?, Shared::Region) {
+            self.step_classify(
+                &c,
+                "Coincident",
+                "both eigenvalues flat across the region at a pair asked for a tangency, and the pieces overlap: the \
+                 surfaces lie on each other",
+            );
+            return Err(IntersectionError::Coincident(c.position));
+        }
+        Ok(())
+    }
+
+    /// True if the surfaces stay within the tolerance of each other by their second order across the region along an
+    /// eigenvector of Q with the eigenvalue `l` ([`Search::separation`]): half the space of the region, D, lies in the
+    /// zone of the touch that way, w ≥ D ([`touch_zone`]). Both eigenvalues flat: the continued surfaces lie on each
+    /// other across the region; one: they touch along a curve across it.
+    ///
+    /// # Cost
+    /// O(1).
+    fn flat_across(&self, l: f64) -> bool {
+        touch_zone(self.region.space.diagonal() / 2.0, l, self.tol) == Comparison::Within
     }
 
     /// Classifies the candidate `c` from the bottom of a subdivision at once where it lies on a touch along a curve:
@@ -4669,9 +4858,11 @@ impl<'s> Search<'s> {
     /// the touches along the rims of the region and the contact curves are looked for now, once per search
     /// ([`Search::region_touches`]): they join `touches`, and the strips about them join `found`, in which the
     /// subdivision drops what lies along them. Where both eigenvalues are flat and the normals parallel
-    /// ([`Search::may_be_singular`]), the surfaces lie on each other (`Coincident`, as in step 5). A candidate the
-    /// classification resolves before its second order (on a fold of a blend surface, at a pole, or in a capsule) is
-    /// left to it, as is every other one.
+    /// ([`Search::may_be_singular`]), the continued surfaces lie on each other across the region, and what the
+    /// pieces share decides ([`Search::shared_pieces`]), as in step 5: an overlap is a region where the surfaces lie
+    /// on each other, which ends the search; common rims are touches, looked for now with their strips; corners are
+    /// points, left to step 5. A candidate the classification resolves before its second order (on a fold of a blend
+    /// surface, at a pole, or in a capsule) is left to it, as is every other one.
     ///
     /// A touch along a curve shorter than the region, whose w₁ lies below half its diagonal, is no touch along a curve
     /// here or in step 5 (Q definite: an isolated touch), and its candidates in the flat valley are no candidates of
@@ -4681,13 +4872,15 @@ impl<'s> Search<'s> {
     /// `c` lies within the tolerance of both surfaces ([`Search::meets`]), as a candidate of [`Search::suspicious`].
     ///
     /// # Errors
-    /// [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] at `c` as in step 5; those of
-    /// [`Search::region_touches`].
+    /// The ends of the search at `c` as in step 5, which [`Search::settled`] makes its result:
+    /// [`IntersectionError::Coincident`] where the pieces overlap, [`IntersectionError::Tangential`] where nothing
+    /// explains the touch; those of [`Search::region_touches`] and [`Search::shared_pieces`].
     ///
     /// # Cost
     /// The second order at `c` (an evaluation of both surfaces with their second derivatives), which ends the check for
     /// every candidate with no flat eigenvalue; for the others the normals at `c`, and once per search the touches
-    /// along the rims and the contact curves and their strips ([`Search::strip_along`]).
+    /// along the rims and the contact curves and their strips ([`Search::strip_along`]), or what the pieces share
+    /// ([`Search::shared_pieces`]).
     fn bottom_touch(
         &self,
         c: &GuidePoint,
@@ -4696,9 +4889,8 @@ impl<'s> Search<'s> {
         touches: &mut Vec<Raw>,
         found: &mut FoundTouches,
     ) -> Result<(), IntersectionError> {
-        let half = self.region.space.diagonal() / 2.0;
         let (l1, l2) = self.separation(c);
-        let flat = |l: f64| touch_zone(half, l, self.tol) == Comparison::Within;
+        let flat = |l: f64| self.flat_across(l);
         if !flat(l1) {
             return Ok(());
         }
@@ -4715,12 +4907,22 @@ impl<'s> Search<'s> {
             if !self.may_be_singular(c) {
                 return Ok(());
             }
-            self.step_classify(
-                c,
-                "Coincident",
-                "both eigenvalues flat across the region at the bottom: the surfaces lie on each other",
-            );
-            return Err(IntersectionError::Coincident(c.position));
+            // The continued surfaces lie on each other across the region: what the pieces share decides.
+            return match self.shared_at(c)? {
+                Shared::Region => {
+                    self.step_classify(
+                        c,
+                        "Coincident",
+                        "both eigenvalues flat across the region at the bottom, and the pieces overlap: the surfaces \
+                         lie on each other",
+                    );
+                    Err(IntersectionError::Coincident(c.position))
+                }
+                // The strips about the common rims drop the pairs along them.
+                Shared::Rims => self.search_known_touches(touches, found),
+                // Points, which step 5 gives.
+                Shared::Corners(_) => Ok(()),
+            };
         }
         let sine = self.sine(c);
         let across = compare_exact(
@@ -5065,6 +5267,135 @@ impl<'s> Search<'s> {
             self.contact_touches(side, touches)?;
         }
         Ok(())
+    }
+
+    /// What the pieces of the region share where the continued surfaces lie on each other across it ([`Shared`]):
+    /// contact is decided on the pieces over their ranges, never on their continuations. The rims of both ranges
+    /// ([`Search::range_rims`]) are intersected with the other surface over its range, as for the touches along the
+    /// rims of the region ([`Search::line_starts`]). A touch along a rim longer than the minimum size
+    /// ([`Search::min_size`]) that runs along a rim of the other range too is a common rim ([`Search::common_rim`]);
+    /// any other runs inside the other piece, which then lies on both sides of it, so that the pieces overlap. A
+    /// shorter one is no object: a rim through the common corner of two diagonal neighbours on one smooth surface lies
+    /// on the continuation of the other and meets the other piece only in the corner. Where no rim runs on the other
+    /// piece, the pieces share the corners of their ranges that lie on it ([`Search::corners_on_other`]).
+    ///
+    /// Once per search: what the pieces share depends on their ranges, not on the candidate that asks.
+    ///
+    /// Limit: the intersection of a curve with a procedural surface it lies on gives no section where no band in one
+    /// dimension decides it (a rim on a NURBS surface gives a point), so that rims say nothing there; an overlap of
+    /// such pieces shows at a point inside both ([`Search::shared_at`]).
+    ///
+    /// # Errors
+    /// Those of [`Search::line_starts`].
+    ///
+    /// # Cost
+    /// One intersection of a parameter line with the other surface per bounded rim, at most eight; where no rim runs
+    /// on the other piece, one projection onto the other surface per corner, at most eight. Once per search.
+    fn shared_pieces(&self) -> Result<Shared, IntersectionError> {
+        if let Some(shared) = self.shared.borrow().as_ref() {
+            return Ok(shared.clone());
+        }
+        let mut rims = Vec::new();
+        for side in [Side::A, Side::B] {
+            for line in self.range_rims(side) {
+                self.line_starts(line, &[], self.uv(side.other()), &mut Vec::new(), &mut rims)?;
+            }
+        }
+        let long: Vec<&Raw> = rims
+            .iter()
+            .filter(|r| is_longer_than(&r.curve, r.t0, r.t1, self.min_size()))
+            .collect();
+        let shared = if long.iter().any(|r| self.common_rim(r).is_none()) {
+            Shared::Region
+        } else if !long.is_empty() {
+            Shared::Rims
+        } else {
+            Shared::Corners(self.corners_on_other())
+        };
+        *self.shared.borrow_mut() = Some(shared.clone());
+        Ok(shared)
+    }
+
+    /// What the pieces share about `c`, a point where the continued surfaces lie on each other across the region:
+    /// where `c` lies inside both ranges ([`Search::inside_both`]), the pieces lie on each other about it, an overlap;
+    /// otherwise what their rims and corners share ([`Search::shared_pieces`]).
+    ///
+    /// # Errors
+    /// Those of [`Search::shared_pieces`].
+    ///
+    /// # Cost
+    /// [`Search::inside_both`]; where it does not hold, [`Search::shared_pieces`].
+    fn shared_at(&self, c: &GuidePoint) -> Result<Shared, IntersectionError> {
+        if self.inside_both(c) {
+            return Ok(Shared::Region);
+        }
+        self.shared_pieces()
+    }
+
+    /// True if the parameters of `p` lie inside the ranges of both surfaces, farther than the minimum size
+    /// ([`Search::min_size`]) from every rim line of both, the way measured in space by the rate of the surface along
+    /// the parameter at `p` (first order): a point of both pieces about which both pieces reach on every side. A
+    /// direction in which a range bounds no branch (a period) has no rim.
+    ///
+    /// # Cost
+    /// Both surfaces with their first derivatives at `p`.
+    fn inside_both(&self, p: &GuidePoint) -> bool {
+        [Side::A, Side::B].into_iter().enumerate().all(|(i, side)| {
+            let (uv, range) = (p.uv(side), self.uv(side));
+            let d = self.surface_of(side).derivatives(uv.x, uv.y, 1);
+            let rates = [d.at(1, 0).length(), d.at(0, 1).length()];
+            (0..2).filter(|&axis| self.bounded[i][axis]).all(|axis| {
+                let at = uv.component(axis);
+                [at - range.min.component(axis), range.max.component(axis) - at]
+                    .into_iter()
+                    .all(|way| {
+                        // A way along the surface against the minimum size: within its tolerance the point does not
+                        // surely lie beyond it.
+                        compare_with_tolerance(way * rates[axis], self.min_size(), self.tol) == Comparison::Greater
+                    })
+            })
+        })
+    }
+
+    /// The corners of the ranges of both surfaces that lie within the tolerance of the other piece (its surface over
+    /// its range, [`surface_distance::project`]), each with its foot there, merged within the tolerance (those of a
+    /// first, then those of b): the points the pieces share where no rim of one runs on the other
+    /// ([`Search::shared_pieces`]). A range has corners only where it bounds a branch in both directions.
+    ///
+    /// # Cost
+    /// One evaluation of a surface and one projection onto the other per corner, at most eight; one allocation.
+    fn corners_on_other(&self) -> Vec<GuidePoint> {
+        let mut corners: Vec<GuidePoint> = Vec::new();
+        for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
+            if !(self.bounded[i][0] && self.bounded[i][1]) {
+                continue;
+            }
+            let other = self.surface_of(side.other());
+            for corner in self.uv(side).corners() {
+                let p = self.surface_of(side).eval(corner.x, corner.y);
+                let (foot, distance) = surface_distance::project(other, p, self.uv(side.other()));
+                // A distance from the other piece: within the tolerance the corner lies on it.
+                if classify(distance, self.tol) == Comparison::Greater {
+                    continue;
+                }
+                let point = match side {
+                    Side::A => GuidePoint {
+                        position: p,
+                        uv_a: corner,
+                        uv_b: foot,
+                    },
+                    Side::B => GuidePoint {
+                        position: p,
+                        uv_a: foot,
+                        uv_b: corner,
+                    },
+                };
+                if !corners.iter().any(|c| c.position.coincides(point.position, self.tol)) {
+                    corners.push(point);
+                }
+            }
+        }
+        corners
     }
 
     /// The touches along the contact curves of the surface of `side` with its supports, where it is a blend surface:
@@ -6879,12 +7210,16 @@ impl<'s> Search<'s> {
         })
     }
 
-    /// The singular points of the candidates, see the module: points `Touching` and `Junction`, or the failure.
-    /// Candidates nearer than the tolerance merge, and those in the zone of a crossing or of an isolated touch merge
-    /// into it. Where two branches cross, the half branches without a traced branch are traced from a seed beside the
-    /// crossing, and every branch that ends there or passes it ends in the point `Junction`, with a zone of touch at
-    /// that end; new branches can bring new candidates, so the candidates form a queue. An end in the zone of a
-    /// crossing resolved before that does not come to lie at its point ends short of it ([`end_short_of_junction`]).
+    /// The singular points of the candidates, see the module: points `Touching` and `Junction`, or the end of the
+    /// search that [`Search::settled`] makes its result (a region where the pieces overlap, an undecided region where
+    /// nothing explains a touch along a curve). Candidates nearer than the tolerance merge, and those in the zone of a
+    /// crossing or of an isolated touch merge into it. Where the continued surfaces lie on each other across the
+    /// region, a candidate is what the pieces share ([`Search::shared_pieces`]): an overlap, the touches along common
+    /// rims, or the corners that lie on the other piece, given once as points `Touching`. Where two branches cross,
+    /// the half branches without a traced branch are traced from a seed beside the crossing, and every branch that
+    /// ends there or passes it ends in the point `Junction`, with a zone of touch at that end; new branches can bring
+    /// new candidates, so the candidates form a queue. An end in the zone of a crossing resolved before that does not
+    /// come to lie at its point ends short of it ([`end_short_of_junction`]).
     /// The touches along the rims of the region are looked for once, where a candidate needs one to explain it, unless
     /// `rims_searched` says that a candidate at the bottom of the subdivision had them looked for already
     /// ([`Search::bottom_touch`]).
@@ -6911,7 +7246,6 @@ impl<'s> Search<'s> {
         let (mut queue, elsewhere): (Vec<Candidate>, Vec<Candidate>) =
             merged.into_iter().partition(|c| self.fold_near(&c.point).is_some());
         queue.extend(elsewhere);
-        let half = self.region.space.diagonal() / 2.0;
         let fold_zone = FOLD_ZONE_FACTOR * MIN_FEATURE_FACTOR * self.tol;
         let capsules: Vec<&Capsule> = zones.iter().filter_map(KnownTouch::capsule).collect();
         let mut points: Vec<IntersectionPoint> = Vec::new();
@@ -6920,6 +7254,9 @@ impl<'s> Search<'s> {
         let mut crossings: Vec<(Vec3, f64, usize)> = Vec::new();
         // The branches that go, removed once every candidate is resolved: the candidates refer to branches by index.
         let mut dropped: Vec<usize> = Vec::new();
+        // Whether the corners the pieces share where the surfaces lie on each other are points of the result already:
+        // they are what the pieces share, not what one candidate is, and are given once.
+        let mut corners_given = false;
         let mut next = 0;
         while next < queue.len() {
             let mut c = queue[next].clone();
@@ -7041,8 +7378,7 @@ impl<'s> Search<'s> {
             let (w1, w2) = self.widths(l1, l2);
             // Half the space of the region lies in the zone of the touch along an eigenvector of Q: the surfaces stay
             // within the tolerance of each other by their second order across the region that way (w ≥ D).
-            let flat = |l: f64| touch_zone(half, l, self.tol) == Comparison::Within;
-            let (flat1, flat2) = (flat(l1), flat(l2));
+            let (flat1, flat2) = (self.flat_across(l1), self.flat_across(l2));
             // At a pole a surface has no second order to tell: the parameter along the pole does not move the point,
             // and the eigenvalues there are flat whatever the other surface does. A surface through the pole ends the
             // branches that run into it there; a surface lying on the first shows elsewhere.
@@ -7053,13 +7389,57 @@ impl<'s> Search<'s> {
                 }
                 continue;
             }
+            // Both eigenvalues flat: the continued surfaces lie on each other across the region, and the candidate,
+            // whose place on them their second order does not fix, is what the pieces share
+            // ([`Search::shared_pieces`]).
             if flat1 && flat2 {
-                self.step_classify(
-                    &p,
-                    "Coincident",
-                    "both eigenvalues flat across the region: the surfaces lie on each other",
-                );
-                return Err(IntersectionError::Coincident(p.position));
+                match self.shared_at(&p)? {
+                    Shared::Region => {
+                        self.step_classify(
+                            &p,
+                            "Coincident",
+                            "both eigenvalues flat across the region, and the pieces overlap: the surfaces lie on each \
+                             other",
+                        );
+                        return Err(IntersectionError::Coincident(p.position));
+                    }
+                    // The touches along the common rims, below.
+                    Shared::Rims => {}
+                    Shared::Corners(corners) => {
+                        if !c.ends.is_empty() {
+                            // Branches end where the pieces share at most corners: nothing resolves them.
+                            self.step_classify(&p, "Uncertain", "branches end where the pieces share only corners");
+                            self.undecided_at(&p, &c.ends, branches);
+                        } else if corners.is_empty() {
+                            self.step_classify(
+                                &p,
+                                "none",
+                                "both eigenvalues flat across the region, and the pieces share no point: the surfaces \
+                                 lie on each other beyond them",
+                            );
+                        } else if !corners_given {
+                            corners_given = true;
+                            for corner in corners {
+                                let q = self
+                                    .touching_hint(hints, corner.position, |x| x.coincides(corner.position, self.tol))
+                                    .unwrap_or(corner);
+                                self.step_classify(
+                                    &q,
+                                    "Touching",
+                                    "both eigenvalues flat across the region, and the pieces share a corner only",
+                                );
+                                points.push(IntersectionPoint {
+                                    position: q.position,
+                                    uv_a: q.uv_a,
+                                    uv_b: q.uv_b,
+                                    kind: PointKind::Touching,
+                                    hint: None,
+                                });
+                            }
+                        }
+                        continue;
+                    }
+                }
             }
             // A singular point in the zone of a touch belongs to it, whatever its second order says: beside the curve
             // along which the surfaces touch they lie within the tolerance, and Q there is that of the touch, nearly
@@ -13440,5 +13820,149 @@ mod tests {
                     .all(|p| corners.iter().any(|c| c.coincides(p.position, tol)))
             );
         }
+    }
+
+    /// The heights of the Bézier points of a bicubic dome over [−10, 10]², whose summit (0, 0, 3.5625) is the middle
+    /// of the patch: the pieces of one smooth surface for the tests of contact on the pieces.
+    const DOME: [[f64; 4]; 4] = [
+        [0.0, 2.0, 2.0, 0.0],
+        [2.0, 5.0, 5.0, 2.0],
+        [2.0, 5.0, 5.0, 2.0],
+        [0.0, 2.0, 2.0, 0.0],
+    ];
+
+    /// The cubic Bézier curve with the points `c` restricted to [t0, t1] of its parameter, by de Casteljau.
+    fn restricted(c: [Vec3; 4], t0: f64, t1: f64) -> [Vec3; 4] {
+        let split = |c: [Vec3; 4], t: f64| {
+            let lerp = |p: Vec3, q: Vec3| p + (q - p) * t;
+            let (b1, b2, b3) = (lerp(c[0], c[1]), lerp(c[1], c[2]), lerp(c[2], c[3]));
+            let (c1, c2) = (lerp(b1, b2), lerp(b2, b3));
+            let d = lerp(c1, c2);
+            ([c[0], b1, c1, d], [d, c2, b3, c[3]])
+        };
+        let right = split(c, t0).1;
+        split(right, (t1 - t0) / (1.0 - t0)).0
+    }
+
+    /// The part of the dome ([`DOME`]) over [u0, u1] × [v0, v1] of its parameters, as a bicubic NURBS over [0, 1]²:
+    /// another value of the same points.
+    fn dome_part((u0, u1): (f64, f64), (v0, v1): (f64, f64)) -> Surface {
+        let net: [[Vec3; 4]; 4] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| Vec3::new(20.0 * i as f64 / 3.0 - 10.0, 20.0 * j as f64 / 3.0 - 10.0, DOME[i][j]))
+        });
+        let rows: [[Vec3; 4]; 4] = std::array::from_fn(|i| restricted(net[i], v0, v1));
+        let columns: [[Vec3; 4]; 4] = std::array::from_fn(|j| restricted(rows.map(|row| row[j]), u0, u1));
+        let points = (0..4).flat_map(|i| (0..4).map(move |j| columns[j][i])).collect();
+        let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid"));
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::new(knots.clone(), knots, points, Vec::new()).expect("regular"),
+        ))
+    }
+
+    /// The search region of two pieces over [0, 1]² each: the common part of their boxes, as the intersection of two
+    /// faces asks it.
+    fn pieces_region(a: &Surface, b: &Surface) -> SearchRegion {
+        let whole = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+        SearchRegion {
+            uv_a: whole,
+            uv_b: whole,
+            space: a
+                .bounding_box(whole)
+                .expanded(TOL)
+                .intersection(&b.bounding_box(whole).expanded(TOL)),
+        }
+    }
+
+    #[test]
+    fn diagonal_neighbours_on_one_surface_touch_in_their_common_corner_only() {
+        // The quarters [0, 0.5]² and [0.5, 1]² of the dome share the summit H: the continuation of each beyond H is the
+        // other, both eigenvalues of the second order of their gap are flat across the region, and contact is decided on
+        // the pieces: no rim of one runs on the other, so they share the corner H, a point where they touch.
+        let (a, b) = (dome_part((0.0, 0.5), (0.0, 0.5)), dome_part((0.5, 1.0), (0.5, 1.0)));
+        let summit = Vec3::new(0.0, 0.0, 3.5625);
+        for (a, b) in [(&a, &b), (&b, &a)] {
+            let x = traced(a, b, &pieces_region(a, b), &Hints::default(), TOL).expect("decided");
+            assert!(
+                x.branches.is_empty() && x.regions.is_empty() && x.uncertain.is_empty(),
+                "{x:?}"
+            );
+            assert_eq!(x.points.len(), 1, "{:?}", x.points);
+            assert_eq!(x.points[0].kind, PointKind::Touching);
+            assert!(
+                x.points[0].position.coincides(summit, TOL),
+                "{:?}",
+                x.points[0].position
+            );
+        }
+    }
+
+    #[test]
+    fn pieces_of_one_surface_that_overlap_lie_on_each_other_over_a_region_which_is_the_whole_result() {
+        // [0, 0.75]² and [0.25, 1]² of the dome overlap over [0.25, 0.75]²: a point where the surfaces lie on each other
+        // lies inside both ranges, so the pieces overlap, and the region is all the intersection says.
+        let (a, b) = (dome_part((0.0, 0.75), (0.0, 0.75)), dome_part((0.25, 1.0), (0.25, 1.0)));
+        for (a, b) in [(&a, &b), (&b, &a)] {
+            let x = traced(a, b, &pieces_region(a, b), &Hints::default(), TOL).expect("decided");
+            assert_eq!(x.regions.len(), 1, "{x:?}");
+            assert_eq!(x.regions[0].orientation, crate::Orientation::Same);
+            assert!(
+                x.branches.is_empty() && x.points.is_empty() && x.uncertain.is_empty(),
+                "{x:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn neighbours_on_one_surface_touch_along_their_common_rim() {
+        // The halves u in [0, 0.5] and [0.5, 1] of the dome share the rim x = 0 of it: the touch along that rim, from
+        // end to end, and nothing else, against the general case of the pieces that share a corner only (above).
+        let (a, b) = (dome_part((0.0, 0.5), (0.0, 1.0)), dome_part((0.5, 1.0), (0.0, 1.0)));
+        let ends = [Vec3::new(0.0, -10.0, 1.5), Vec3::new(0.0, 10.0, 1.5)];
+        let x = traced(&a, &b, &pieces_region(&a, &b), &Hints::default(), TOL).expect("decided");
+        assert!(x.regions.is_empty() && x.uncertain.is_empty(), "{x:?}");
+        assert_eq!(x.branches.len(), 1, "{x:?}");
+        let branch = &x.branches[0];
+        assert_eq!(branch.contact, Contact::Tangential);
+        for t in [branch.t0, (branch.t0 + branch.t1) / 2.0, branch.t1] {
+            let p = branch.curve.eval(t);
+            assert!(
+                classify(p.x, TOL) == Comparison::Within,
+                "the touch runs along x = 0: {p:?}"
+            );
+        }
+        for end in [branch.curve.eval(branch.t0), branch.curve.eval(branch.t1)] {
+            assert!(ends.iter().any(|e| e.coincides(end, TOL)), "{end:?}");
+        }
+    }
+
+    #[test]
+    fn the_ends_of_a_search_at_a_classification_are_its_results() {
+        // A touch along a curve nobody gives is the whole region undecided; an overlap of the pieces is a region where
+        // the surfaces lie on each other with the orientation at its place; every other failure passes.
+        let (a, b) = (dome_part((0.0, 0.75), (0.0, 0.75)), dome_part((0.25, 1.0), (0.25, 1.0)));
+        let region = pieces_region(&a, &b);
+        let search = Search::new(&a, &b, &region, &Hints::default(), TOL).expect("a region");
+        let at = Vec3::new(0.0, 0.0, 3.5625);
+        let flat = search
+            .settled(Err(IntersectionError::Tangential(at)))
+            .expect("a result");
+        assert!(flat.branches.is_empty() && flat.points.is_empty() && flat.regions.is_empty());
+        assert_eq!(flat.uncertain.len(), 1);
+        let undecided = flat.uncertain[0];
+        assert_eq!(undecided.reason, UncertainReason::Flat);
+        assert_eq!(
+            (undecided.uv_a, undecided.uv_b),
+            (search.region.uv_a, search.region.uv_b)
+        );
+        let lying = search
+            .settled(Err(IntersectionError::Coincident(at)))
+            .expect("a result");
+        assert_eq!(lying.regions.len(), 1);
+        assert_eq!(lying.regions[0].orientation, crate::Orientation::Same);
+        assert!(lying.branches.is_empty() && lying.points.is_empty() && lying.uncertain.is_empty());
+        assert!(matches!(
+            search.settled(Err(IntersectionError::NotConverged(at))),
+            Err(IntersectionError::NotConverged(p)) if p == at
+        ));
     }
 }

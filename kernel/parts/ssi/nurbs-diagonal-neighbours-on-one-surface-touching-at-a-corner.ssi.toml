@@ -1,0 +1,36 @@
+description = "Two bicubic NURBS patches cut from one dome, the quarters u, v in [0, 0.5] and [0.5, 1] of it: diagonal neighbours on one smooth surface that share only their corner H, the summit of the dome. At H the gap of the continued surfaces vanishes to every order, both eigenvalues of its second order are flat across the region, and the continuation of each patch beyond H is the other: the classification answered Coincident in the bug reports 2026-12-07-232506 and 2026-12-08-001849 (a cap Face and its diagonal neighbour of a SubD box); here Newton for the critical point finds none, and the suspicious leaf at H fell away without a candidate. Contact is decided on the pieces: no rim of one runs on the other beyond the corner, so the pieces share the point H, a point Touching, and nothing else; the candidate of the leaf is the place of the pieces where they meet."
+
+[a]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+[a.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[-10.0, -10.0, 0.0], [-10.0, -6.666666666666666, 1.0], [-10.0, -3.333333333333333, 1.5], [-10.0, 0.0, 1.5]],
+  [[-6.666666666666666, -10.0, 1.0], [-6.666666666666666, -6.666666666666666, 2.25], [-6.666666666666666, -3.333333333333333, 2.875], [-6.666666666666666, 0.0, 2.875]],
+  [[-3.333333333333333, -10.0, 1.5], [-3.333333333333333, -6.666666666666666, 2.875], [-3.333333333333333, -3.333333333333333, 3.5625], [-3.333333333333333, 0.0, 3.5625]],
+  [[0.0, -10.0, 1.5], [0.0, -6.666666666666666, 2.875], [0.0, -3.333333333333333, 3.5625], [0.0, 0.0, 3.5625]]
+]
+
+[b]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+[b.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[0.0, 0.0, 3.5625], [0.0, 3.3333333333333335, 3.5625], [0.0, 6.666666666666667, 2.875], [0.0, 10.0, 1.5]],
+  [[3.3333333333333335, 0.0, 3.5625], [3.3333333333333335, 3.3333333333333335, 3.5625], [3.3333333333333335, 6.666666666666667, 2.875], [3.3333333333333335, 10.0, 1.5]],
+  [[6.666666666666667, 0.0, 2.875], [6.666666666666667, 3.3333333333333335, 2.875], [6.666666666666667, 6.666666666666667, 2.25], [6.666666666666667, 10.0, 1.0]],
+  [[10.0, 0.0, 1.5], [10.0, 3.3333333333333335, 1.5], [10.0, 6.666666666666667, 1.0], [10.0, 10.0, 0.0]]
+]
+
+
+[expect]
+pieces = 0
+points = 1

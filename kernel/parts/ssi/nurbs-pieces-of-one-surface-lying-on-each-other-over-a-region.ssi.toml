@@ -1,0 +1,36 @@
+description = "Two bicubic NURBS patches cut from one dome, u, v in [0, 0.75] and in [0.25, 1] of it: pieces of one smooth surface that overlap over the square [0.25, 0.75]² of the dome, where they lie on each other. A rim of each runs on the other piece through its inside, so the pieces overlap over an area: the intersection of the surfaces is a region where they lie on each other, which the intersection of the faces leaves to its caller as it does those of the closed forms (the faces bound it with their edges). Before, the pairs of the subdivision, which lie on each other, ran to its limit and the faces failed with NotConverged; now a pair asked for a tangency finds the point inside both pieces where the surfaces lie on each other."
+
+[a]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+[a.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[-10.0, -10.0, 0.0], [-10.0, -5.0, 1.5], [-10.0, 0.0, 1.875], [-10.0, 5.0, 1.125]],
+  [[-5.0, -10.0, 1.5], [-5.0, -5.0, 3.5625], [-5.0, 0.0, 4.078125], [-5.0, 5.0, 3.046875]],
+  [[0.0, -10.0, 1.875], [0.0, -5.0, 4.078125], [0.0, 0.0, 4.62890625], [0.0, 5.0, 3.52734375]],
+  [[5.0, -10.0, 1.125], [5.0, -5.0, 3.046875], [5.0, 0.0, 3.52734375], [5.0, 5.0, 2.56640625]]
+]
+
+[b]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+[b.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[-5.0, -5.0, 2.56640625], [-5.0, 0.0, 3.52734375], [-5.0, 5.0, 3.046875], [-5.0, 10.0, 1.125]],
+  [[0.0, -5.0, 3.52734375], [0.0, 0.0, 4.62890625], [0.0, 5.0, 4.078125], [0.0, 10.0, 1.875]],
+  [[5.0, -5.0, 3.046875], [5.0, 0.0, 4.078125], [5.0, 5.0, 3.5625], [5.0, 10.0, 1.5]],
+  [[10.0, -5.0, 1.125], [10.0, 0.0, 1.875], [10.0, 5.0, 1.5], [10.0, 10.0, 0.0]]
+]
+
+
+[expect]
+pieces = 0
+points = 0

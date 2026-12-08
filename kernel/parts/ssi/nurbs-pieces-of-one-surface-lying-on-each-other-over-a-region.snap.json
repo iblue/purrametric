@@ -1,0 +1,23 @@
+{
+  "test": "ssi/nurbs-pieces-of-one-surface-lying-on-each-other-over-a-region",
+  "outcome": {
+    "type": "intersected",
+    "pieces": [],
+    "points": []
+  },
+  "counters": [
+    {
+      "feature": "Intersect",
+      "counters": {
+        "FaceIntersections": 1,
+        "NewtonSolves": 63,
+        "NewtonSteps": 253,
+        "NotConverged": 1,
+        "Projections": 8,
+        "SubdivisionPairs": 234,
+        "SurfaceEvaluations": 1752,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}
