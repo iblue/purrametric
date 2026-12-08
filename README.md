@@ -176,7 +176,7 @@ cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown
 
 `cargo dylint --all -- --all-targets` runs the own lints from `kernel/lints/`, also over binaries, benches and examples (builds of tests stay excluded). `float_comparison` reports comparisons of floating-point numbers outside `pm-numerics`; it warns until a crate has no message any more and forbids it there. `python3 tools/float_comparisons.py` counts the messages per crate (`--places` lists them). The UI tests of a lint run in its directory with `cargo test` (e.g. in `kernel/lints/float_comparison/`).
 
-`cargo nextest run --workspace` runs all tests of the kernel, each in a process of its own and as many side by side as the machine has processors. nextest does not know the examples of the doc comments; they run with `cargo test --workspace --doc`. `cargo test --workspace` checks both together and stays valid, but runs one test binary after the other, and each waits for its longest test: on 16 processors the tests take about 4.5 minutes this way instead of 2.
+`cargo nextest run --workspace` runs all tests of the kernel, each in a process of its own and as many side by side as the machine has processors; the integration tests of `pm-testing`, which hold the longest tests, start first (`kernel/.config/nextest.toml`). nextest does not know the examples of the doc comments; they run with `cargo test --workspace --doc`. `cargo test --workspace` checks both together and stays valid, but runs one test binary after the other, and each waits for its longest test: on 16 processors the tests take about 4.5 minutes this way instead of 2.
 
 The test run also runs all part tests, spread over all processors; none may fail. Changed tests pass and are listed. Individually and with approval:
 

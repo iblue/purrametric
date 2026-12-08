@@ -1,0 +1,9 @@
+# How nextest runs the tests of the kernel (`cargo nextest run --workspace`). Without it, nextest starts the tests in
+# the order of their binaries, so the integration tests of pm-testing would start last.
+
+# The integration tests of pm-testing run the parts of the repository and spread their cases over all threads
+# themselves; they hold the longest tests. They start first, and the short tests of the other binaries fill the
+# threads beside them, instead of the long ones starting when the others are done and running alone at the end.
+[[profile.default.overrides]]
+filter = 'package(pm-testing) & kind(test)'
+priority = 100
