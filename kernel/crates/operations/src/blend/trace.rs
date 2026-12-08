@@ -77,7 +77,7 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
     Roots, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    equal_exact, exceeds_local_tolerance, floored_tolerance, larger_exact, larger_tolerance, largest_exact,
+    equal_exact, exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact, larger_tolerance, largest_exact,
     parameter_step, part_bound, part_bounds, same_parameter, second_order_reach, smaller_exact, smallest_exact,
     touch_zone,
 };
@@ -5716,7 +5716,11 @@ enum StandsOn {
 /// edge for the edge between (a round wider than the side it stands on), or on a face beyond that edge where it is
 /// smooth and the ball goes over it ([`goes_over_smooth_edge`]): the face on which the contact point lies, reached
 /// along the line in the parameter plane of each face from the edge entered to the contact point, over every smooth
-/// edge the ball goes over, the faces left behind passed ([`TracedPiece::passed`]). No crossing tells where the ball
+/// edge the ball goes over, the faces left behind passed ([`TracedPiece::passed`]). The edge and the face are sought
+/// at a place where the other side stands on its support, the farthest station of the parts of the piece it holds
+/// ([`parts_on_support`]), so that the piece holds both its supports there and its split keeps that part
+/// ([`first_change`]); where the other side holds no part, at the farthest station of the whole piece. Of the two
+/// sides, the ball whose other side stands on its support at its place is taken first. No crossing tells where the ball
 /// leaves the support, because it never stood on it; the piece starts there, from the ball of the blend on the
 /// continuation of the support, and leaves the edge where [`cliff_end`] says. Empty where nothing of this holds, no
 /// such ball exists, or the line meets an edge the ball does not go over before it reaches the contact point.
@@ -5755,27 +5759,54 @@ fn cliff_from_start(
         }
         // Where the support reaches farthest towards the contact curve the ball meets its edge first: a support with
         // steps of different reach along the blended edge keeps the farthest of them, and the blend clears the others.
-        let mut farthest: Option<(EdgeId, f64, f64)> = None;
-        let mut stands = false;
         let reach = contact.curve.eval(middle).dist(e.curve().eval(middle));
-        for station in support_stations(world, support, piece.edge, over, reach) {
-            if on_support(world, (support, contact.on_support.eval(station))) {
-                stands = true;
-                break;
+        let farthest_of = |stations: Vec<f64>| -> Result<Option<(EdgeId, f64)>, BlendError> {
+            let mut farthest: Option<(EdgeId, f64, f64)> = None;
+            for station in stations {
+                if let Some((edge, reach)) = strip_crossing(world, piece, side, station)?
+                    && farthest.is_none_or(|(_, _, most)| {
+                        compare_exact(
+                            reach,
+                            most,
+                            "how far along a strip, of which the farthest; a tie is either",
+                        ) == Ordering::Greater
+                    })
+                {
+                    farthest = Some((edge, reach, station));
+                }
             }
-            if let Some((edge, reach)) = strip_crossing(world, piece, side, station)?
-                && farthest.is_none_or(|(_, _, most)| {
-                    compare_exact(
-                        reach,
-                        most,
-                        "how far along a strip, of which the farthest; a tie is either",
-                    ) == Ordering::Greater
-                })
-            {
-                farthest = Some((edge, reach, station));
-            }
+            Ok(farthest.map(|(edge, _, station)| (edge, station)))
+        };
+        let stations = support_stations(world, support, piece.edge, over, reach);
+        if stations
+            .iter()
+            .any(|&station| on_support(world, (support, contact.on_support.eval(station))))
+        {
+            continue;
         }
-        let (false, Some((crossed, _, u))) = (stands, farthest) else {
+        let Some(of_the_piece) = farthest_of(stations)? else {
+            continue;
+        };
+        // The ball is stood where the other side stands on its support, so that the piece holds both its supports
+        // there and its split keeps that part ([`first_change`]): at the farthest of the stations of the parts the
+        // other side holds. Where it holds the whole piece those are the stations above; where it holds none, the
+        // stations of the whole piece are taken, and the choice between the sides below takes that ball last. Where
+        // the strip crosses nothing at the stations of those parts, the contact point lies on the support there, and
+        // the ball stood on it.
+        let kept = 1 - side;
+        let held = parts_on_support(world, piece, kept, over)?;
+        let whole =
+            matches!(&held[..], [part] if same_parameter(part.lo(), over.lo()) && same_parameter(part.hi(), over.hi()));
+        let place = if held.is_empty() || whole {
+            Some(of_the_piece)
+        } else {
+            farthest_of(
+                held.into_iter()
+                    .flat_map(|part| support_stations(world, support, piece.edge, part, reach))
+                    .collect(),
+            )?
+        };
+        let Some((crossed, u)) = place else {
             continue;
         };
         let edge = world.edge(crossed);
@@ -5818,7 +5849,6 @@ fn cliff_from_start(
         let centre = piece.blended.centre_at(u);
         // Beside the blended edge at u: the centre may lie on an axis, as far from every point of a circle.
         let (s, _) = edge.curve().project(e.curve().eval(u), edge.t0(), edge.t1());
-        let kept = 1 - side;
         let pole = piece.blended.pole([SupportSide::Left, SupportSide::Right][kept]);
         let kept_seed = match pole.or_else(|| piece.apex_on(kept).map(|apex| apex.position)) {
             // A ball that touched the other support in a pole, or at the apex where its band ends there, has no
@@ -5967,6 +5997,46 @@ fn cliff_from_start(
         off_its_support.get_or_insert(part);
     }
     Ok(off_its_support)
+}
+
+/// The parts of `over`, a range of the parameter of `piece`, on which its contact curve on `side` lies on its support:
+/// of the stretches between its crossings with the loops of the support, those whose middle lies on it, in the order
+/// of u; a stretch not longer than the parameter resolution is none ([`is_sliver`]). The whole of `over` for a side
+/// without a contact curve (a pole) or one that rolls along a cliff edge, whose contact is that edge.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the crossings fail.
+///
+/// # Cost
+/// The crossings of the contact curve with the loops of its support over `over`, and a classification per stretch.
+fn parts_on_support(world: &World, piece: &TracedPiece, side: usize, over: Range) -> Result<Vec<Range>, BlendError> {
+    let (Some(contact), None) = (&piece.contacts[side], piece.rolls_on[side]) else {
+        return Ok(vec![over]);
+    };
+    let support = piece.supports[side];
+    let crossings = world
+        .face(support)
+        .crossings(
+            &contact.curve,
+            &contact.on_support,
+            over.lo(),
+            over.hi(),
+            contact.tolerance(),
+        )
+        .map_err(|why| {
+            BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
+        })?;
+    let mut bounds: Vec<f64> = std::iter::once(over.lo())
+        .chain(crossings.iter().flat_map(|c| [c.t0, c.t1]))
+        .chain([over.hi()])
+        .collect();
+    bounds.sort_by(|a, b| compare_exact(*a, *b, "parameters along one contact curve sorted into stretches"));
+    Ok(bounds
+        .windows(2)
+        .filter(|w| !is_sliver(w[0], w[1]))
+        .filter(|w| on_support(world, (support, contact.on_support.eval((w[0] + w[1]) / 2.0))))
+        .map(|w| Range::new(w[0], w[1]))
+        .collect())
 }
 
 /// The places on the way from `from` to `target` at distances that double from `first`, and `target` last.
@@ -13056,7 +13126,9 @@ mod tests {
     use pm_geometry::{
         BlendSection, Curve, CurveEval, DomainLimit, Law, Line2, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval,
     };
-    use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3};
+    use pm_numerics::{
+        Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, same_parameter,
+    };
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
     use super::{
@@ -13064,7 +13136,7 @@ mod tests {
         Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, beyond_vertex,
         blend_of_edge, cap_reach, change_place, changes_at_one_cross_section, cliff_support, crosses_chain_square,
         end_beyond, end_widths, first_change, in_a_point, is_own_end, left_along_edge, meets_the_extension,
-        on_edge_within, support_change, surface_failure, trace, uncapped_failure,
+        on_edge_within, parts_on_support, support_change, surface_failure, trace, uncapped_failure,
     };
     use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::blend::sheet::AcrossTheData;
@@ -13987,6 +14059,71 @@ mod tests {
             change(1, 10.0, Transition::Leaving),
         ];
         assert_eq!(first(&crossed), Some((1, 10.0)));
+    }
+
+    /// The parts of a range on which a contact curve of the round of the cube edge lies on its support, a face of the
+    /// cube: the range of the edge where the range reaches beyond both ends (the contact line leaves the face there),
+    /// the range itself where it lies inside the edge, nothing where it lies wholly beyond an end, and the range itself
+    /// for a side that rolls along a cliff edge, whose contact is that edge.
+    #[test]
+    fn the_parts_of_a_range_on_its_support_lie_between_the_crossings_of_the_contact_curve_with_its_loops() {
+        let (world, body, edge) = cube_with_top_edge();
+        let mut traced = traced(&world, body, edge);
+        let (t0, t1) = traced.pieces[0].edge_range(&world);
+        // The piece reaches over the edge; reaching on beyond both ends, its contact lines leave their faces there.
+        let (a, b) = (t0 - RADIUS, t1 + RADIUS);
+        traced.pieces[0]
+            .refit((a, b))
+            .expect("a round of planes reaches beyond its edge");
+        let piece = &traced.pieces[0];
+        let same = |parts: &[Range], expected: &[(f64, f64)]| {
+            parts.len() == expected.len()
+                && parts
+                    .iter()
+                    .zip(expected)
+                    .all(|(p, &(lo, hi))| same_parameter(p.lo(), lo) && same_parameter(p.hi(), hi))
+        };
+        let inside = Range::new(t0 + 1.0, t1 - 1.0);
+        for side in 0..2 {
+            let whole = parts_on_support(&world, piece, side, Range::new(a, b)).expect("crossings");
+            assert!(
+                same(&whole, &[(t0, t1)]),
+                "side {side}: {whole:?} against the edge {t0}, {t1}"
+            );
+            let within = parts_on_support(&world, piece, side, inside).expect("crossings");
+            assert!(same(&within, &[(inside.lo(), inside.hi())]), "side {side}: {within:?}");
+            let beyond = parts_on_support(&world, piece, side, Range::new(a, (a + t0) / 2.0)).expect("crossings");
+            assert!(
+                beyond.is_empty(),
+                "side {side}: {beyond:?} beyond the start of the edge"
+            );
+        }
+        // The same piece rolled along an edge of its support on side 0: its contact is that edge, and it holds it.
+        let cliff = world
+            .face(piece.supports[0])
+            .lanes()
+            .map(|l| l.edge().id())
+            .find(|&e| e != edge)
+            .expect("the face has other edges");
+        let rolled = TracedPiece {
+            edge: piece.edge,
+            chain: piece.chain,
+            blended: piece.blended.clone(),
+            range: piece.range,
+            supports: piece.supports,
+            rolls_on: [Some(cliff), None],
+            passed: piece.passed.clone(),
+            width: piece.width,
+            reach: piece.reach,
+            radius: piece.radius,
+            convex: piece.convex,
+            contacts: piece.contacts.clone(),
+            apex: piece.apex,
+            caps: [None, None],
+        };
+        let over = Range::new(a, b);
+        let held = parts_on_support(&world, &rolled, 0, over).expect("no crossings asked");
+        assert!(same(&held, &[(a, b)]), "a rolled side holds the whole range: {held:?}");
     }
 
     /// The part of the round of the cube edge between two parameters is within the minimum size where one of its
