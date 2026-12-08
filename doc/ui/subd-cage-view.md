@@ -70,6 +70,19 @@ In `smooth` the caller gives the positions of the cage's vertices as the limit p
 
 `setCageEmphasis` takes the ids of the selected and of the hovered elements of each kind. An element in both is hovered. An id that is no element of the cage is ignored, also when a cage that has it is set later. Emphasis is a state per element (a slot of a texture of states), so a change writes the rows of the states it touches and no vertex data.
 
+## Frames
+
+**The viewer draws at most once per animation frame, only when something the frame shows has changed, and only while the GPU is not two frames behind.**
+
+The terms of the rule:
+
+- **Change:** anything that alters the pixels of the model canvas or the overlay: the model's views, the cage and its surface (`setCage`, `updateCage`, `setSubdSurface`, `updateSubdSurface`, the display), the emphasis and hover of every kind, the camera, a section, an analysis, the lighting, an explicit `requestRender`. A change writes its data into the CPU and GPU copies at once (partial writes, see Costs) and only marks the view as needing a draw; it never draws.
+- **Frame:** one callback of `requestAnimationFrame`. A change asks for a frame unless one is asked for already, so any number of changes before it are drawn by one draw. A resize is the exception: the browser clears a resized drawing buffer, so it draws at once.
+- **GPU in flight:** the viewer gives the GPU at most `FRAMES_IN_FLIGHT` drawn frames it has not finished (each draw ends with a fence; the next frame asks which have passed). A frame that finds the GPU behind keeps the view marked and draws nothing; it asks again in the next frame, and the changes that come meanwhile share the one draw that follows, which shows the latest state. A resize draws whatever the GPU has not finished. What the viewer tells the UI of the camera (the size of a pixel on the model, by which the UI sizes and hits handles) follows every animation frame that was asked for, drawn or not, so that a hit test never uses a camera the draws lag behind.
+- **Waiting:** programs are compiled in the background and a draw falls back to plainer passes for those not yet done; swatches of looks wait for their programs and their pixels. A frame in which only something waits does not draw: it asks the programs whether they are done (`Renderer.advance`) and renders the swatches. It draws only if a program a draw fell back from has become ready, because then the frame shown differs from what a draw would show now. While anything waits the viewer asks for the next frame.
+
+A frame in which nothing changed and nothing was delivered draws nothing, and the canvas keeps what it shows. The commands of a draw are executed by the browser's GPU process after the page's frame has returned, so a page that issues a draw at every animation frame is not slowed down by a GPU that is slow (software rendering, or a first use of a program that the driver compiles lazily): it only queues more work behind the slow one, and what it shows arrives that much later. The fence rule keeps that queue at two frames.
+
 ## Costs
 
 For a cage of V vertices, E edges, F faces with T triangles and a surface of S triangles:
@@ -82,7 +95,7 @@ For a cage of V vertices, E edges, F faces with T triangles and a surface of S t
 | states            | 8 bytes per vertex, edge and face                                  | the rows of the slots whose emphasis changed                               |
 | surface           | 72 bytes per triangle (three corners of position and normal)       | the pieces that changed, in place when they keep their number of triangles |
 
-A cage of 2 · 10⁴ edges takes about 5 MB; a surface of 2 · 10⁶ triangles about 144 MB. The pieces of the surface lie in one buffer, one after another; a piece that changes its size is appended and its old range zeroed, and the buffer is packed when holes take more than half of what a draw goes over. A frame makes no buffer and writes nothing; it draws the faces in one call per set and the edges and dots in two calls each.
+A cage of 2 · 10⁴ edges takes about 5 MB; a surface of 2 · 10⁶ triangles about 144 MB. The pieces of the surface lie in one buffer, one after another; a piece that changes its size is appended and its old range zeroed, and the buffer is packed when holes take more than half of what a draw goes over. A frame that draws makes no buffer and writes nothing; it draws the faces in one call per set and the edges and dots in two calls each.
 
 Picking runs on the CPU over the arrays the viewer holds: O(V + E) for vertices and edges, and for a face the triangles of the pieces whose boxes the ray passes.
 
@@ -100,7 +113,9 @@ Picking runs on the CPU over the arrays the viewer holds: O(V + E) for vertices 
 - `render/cage-buffers.ts`: the GPU copy, partial writes, emphasis states, the choice of what is shaded.
 - `render/triangle-pool.ts`: the pool of meshes.
 - `render/shaders/line.ts`: the line program with the style of a segment's own (`STYLED_LINE_VERTEX`).
-- `render/renderer.ts`: the passes (`drawFaceSet`, `drawCage`).
+- `render/renderer.ts`: the passes (`drawFaceSet`, `drawCage`) and `advance`, which polls the programs and the swatches without drawing.
+- `render/gl/program.ts`: the programs compiled in the background; `ProgramCache.poll` tells when a program a draw fell back from became ready.
+- `viewer.ts`: the rule of the frames (`requestRender`, `advanceFrame`).
 - `pick/cage-picking.ts`: `pickCage` and `pickCageBox`.
 - `math/polygon.ts`: the triangles of a polygon.
 

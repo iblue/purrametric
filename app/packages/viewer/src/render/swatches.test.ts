@@ -18,7 +18,7 @@ import {
 } from './swatches';
 import { GLASS_LAYERS } from './face-shading';
 import { IMAGE_FRAGMENT } from './shaders/flat';
-import { cubeFrame } from '../testing/frames';
+import { cubeFrame, drawFrame } from '../testing/frames';
 
 describe('sphereMesh', () => {
   it('lays its points on the sphere, along their normals, closed from pole to pole', () => {
@@ -74,18 +74,18 @@ describe('the swatches of a renderer', () => {
     });
     const frame = cubeFrame(fake.gl);
     const swatch = renderer.lookSwatch(look('aluBrushed'), 8);
-    renderer.draw(frame);
-    renderer.draw(frame);
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
+    drawFrame(renderer, frame);
+    drawFrame(renderer, frame);
     expect(encoded).toEqual([]);
     expect(renderer.pending).toBe(true);
     ready = true;
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     // The pixels are read back in the next frame, once the GPU has drawn the swatch.
     expect(encoded).toEqual([]);
     expect(fake.calls).toContain('fenceSync');
     expect(renderer.pending).toBe(true);
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     await expect(swatch).resolves.toBe('data:image/png;base64,');
     expect(encoded).toEqual([[8 * SWATCH_SUPERSAMPLING, 8]]);
     expect(fake.calls).toContain('readPixels');
@@ -106,12 +106,12 @@ describe('the swatches of a renderer', () => {
     expect(renderer.lookSwatch(look('gold', { roughness: 0.5 }), 8)).not.toBe(first);
     const frame = cubeFrame(fake.gl);
     for (let i = 0; i < 6; i++) {
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
     }
     await first;
     expect(encodings).toBe(3);
     expect(renderer.lookSwatch(look('gold'), 8)).toBe(first);
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(encodings).toBe(3);
   });
 
@@ -126,12 +126,12 @@ describe('the swatches of a renderer', () => {
     const swatches = looks.map((material) => renderer.lookSwatch(look(material), 8));
     const frame = cubeFrame(fake.gl);
     // The programs are asked for in the second frame at the earliest.
-    renderer.draw(frame);
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
+    drawFrame(renderer, frame);
     const perFrame: number[] = [];
     while (renderer.pending) {
       const before = encodings;
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
       perFrame.push(encodings - before);
     }
     expect(perFrame.every((n) => n <= SWATCHES_PER_FRAME)).toBe(true);
@@ -154,10 +154,10 @@ describe('the swatches of a renderer', () => {
     const swatches = ['gold', 'copper', 'brass'].map((material) => renderer.lookSwatch(look(material), 8));
     const frame = cubeFrame(fake.gl);
     const perFrame: number[] = [];
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     while (renderer.pending) {
       const before = encodings;
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
       perFrame.push(encodings - before);
     }
     slow.mockRestore();
@@ -170,9 +170,9 @@ describe('the swatches of a renderer', () => {
     const renderer = new Renderer(fake.gl, () => 'data:image/png;base64,');
     const swatch = renderer.lookSwatch(look('glassTinted'), 8);
     const frame = cubeFrame(fake.gl);
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     while (renderer.pending) {
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
     }
     await expect(swatch).resolves.toBe('data:image/png;base64,');
     expect(fake.used).toContain(IMAGE_FRAGMENT);

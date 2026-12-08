@@ -1,0 +1,18 @@
+description = 'Bug report 2026-11-15-140523 ("Fillet 3 fails"), a documented limit of the blend: a round of r = 0.5 that propagates over Edges of both convexities of a twisted sweep with an extrusion on it. The feature rounds its convex Edges first; its concave chain is then split into twelve parts by changes of support and ends at four Vertices where the convex round runs out into a plane. The walk of each cap meets a smooth Edge of its support before its cap point, which the walk of a cap does not cross (not built), so no end is capped, and a Face whose loop lies wholly on strips finds no single closed chain of cuts (Operation.Blend.Unclosed).'
+# Measured 2026-12-08 on main: the ends of the concave chain at the four Vertices find no cap and no mitre, all ends of
+# the sheet stay open, and the rerouting of the Face whose loop lies on strips (Face 2 there) finds no oriented cycle.
+
+[fails]
+feature = "Fillet 3"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Sweep 1 · Body() ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›))›)›"
+shells = 1
+faces = 7
+edges = 13
+vertices = 8
+genus = 0
+volume = 6394.128442943611
+area = 3279.2773091088743
+centroid = [0.0000000000003128364501264658, -0.0000000000023426396281299355, 22.802324590971025]

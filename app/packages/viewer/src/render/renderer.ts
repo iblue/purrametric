@@ -4,7 +4,7 @@
 // the depth of the caps of a section moved to its plane, the base planes, its regions, the ghost of an unapplied
 // change, the sides of its triangles, its edges, the marks of analyses, the debug values, and the sketch curves on top;
 // the control cage of a SubD (its faces shaded as those of the model, or its surface in their place; its edges and
-// dots as lines of their own style, faint where faces lie in front), then the swatches of looks asked for, offscreen. A section cuts what belongs to the model in every pass. The faces of
+// dots as lines of their own style, faint where faces lie in front). A section cuts what belongs to the model in every pass. The faces of
 // cosmetic threads, shaded and in the ghost, show the relief of the thread (see the thread relief of the shaders). The
 // display style decides about faces and edges: shaded with edges draws both, shaded with edges and triangles also the
 // sides of the triangles under the edges, shaded only the emphasized edges, a wireframe no faces (nor their shadow and
@@ -19,7 +19,9 @@
 // The viewer draws its own background, so that it needs no stylesheet of the UI and its canvas can be opaque. The
 // programs are compiled in the background (see `ProgramCache`); a frame draws what is ready and falls back to plainer
 // passes for the rest: the background first, then the faces in a plain shading until the physically based one and the
-// studio light are ready, then the shadow and the occlusion as their programs come.
+// studio light are ready, then the shadow and the occlusion as their programs come. What waits for the browser (programs
+// being compiled, the swatches of looks asked for, offscreen) advances in `Renderer.advance`, once per animation frame,
+// whether the frame is drawn or not: a frame is drawn only when something it shows has changed.
 import type { DisplayStyle, FaceAnalysis, Lighting, Look, MarkStyle, Section, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
@@ -256,11 +258,22 @@ type TranslucentUniforms = 'uViewProjection' | 'uView' | 'uColor' | 'uOpacity' |
 type FlatUniforms = 'uViewProjection' | 'uSlotStates' | 'uColors' | 'uSection';
 
 /**
+ * How many drawn frames the GPU may not have finished before the renderer takes no further draw: two, the one the GPU
+ * executes and the one queued behind it, so that the GPU does not idle between frames while the processor records the
+ * next. A GPU that is slower than the frames asked of it (software rendering, a first use of a program that the driver
+ * compiles lazily) then falls behind by two frames at most, instead of by every frame drawn meanwhile, and the frame
+ * that follows shows the latest state.
+ */
+export const FRAMES_IN_FLIGHT = 2;
+
+/**
  * The renderer: its programs and the resources shared by all frames. Invariant: all are valid until disposed; the
  * programs are requested in the constructor and used once the cache found them linked.
  */
 export class Renderer {
   private readonly programs: ProgramCache;
+  /** The fences of the frames drawn that the GPU had not finished when last asked, the oldest first. */
+  private readonly inFlight: WebGLSync[] = [];
   private readonly faces: FaceShading;
   private readonly analysis: FaceAnalysisShading;
   private readonly swatches: Swatches;
@@ -352,8 +365,8 @@ export class Renderer {
   }
 
   /**
-   * Whether a program the frames draw with is still being compiled: the frame just drawn fell back to a plainer pass,
-   * and another frame is needed once it is ready.
+   * Whether something waits for animation frames: a program a draw falls back from is still being compiled, or a
+   * swatch waits for its programs or its pixels. [`Renderer.advance`] is to be called in every frame while it is so.
    */
   get pending(): boolean {
     return this.programs.pending || this.swatches.pending;
@@ -374,7 +387,49 @@ export class Renderer {
   }
 
   /**
-   * Draws a frame into the default framebuffer.
+   * Advances what waits for animation frames, once per frame of the browser: asks the programs being compiled whether
+   * they are done (see [`ProgramCache.poll`]), and renders the swatches whose programs are ready and settles those
+   * whose pixels the GPU has copied. Draws nothing into the default framebuffer, so that what it shows stays. Returns
+   * whether a program became ready that a draw fell back from: the view shown differs from what a draw would show now.
+   * Also learns which of the frames drawn the GPU has finished (see [`Renderer.acceptsFrame`]).
+   *
+   * # Errors
+   * Throws `ViewerBug` when a program does not compile or link.
+   *
+   * # Cost
+   * One status query per program still being compiled; per swatch rendered see [`Swatches.render`].
+   */
+  advance(): boolean {
+    this.retireFinishedFrames();
+    const delivered = this.programs.poll();
+    this.swatches.render();
+    return delivered;
+  }
+
+  /**
+   * Whether a draw may be given to the GPU now: fewer than [`FRAMES_IN_FLIGHT`] of the frames drawn are unfinished, as
+   * of the last [`Renderer.advance`]. A caller whose draw is refused keeps it and asks again in the next frame, so that
+   * the changes that come meanwhile share one draw.
+   */
+  get acceptsFrame(): boolean {
+    return this.inFlight.length < FRAMES_IN_FLIGHT;
+  }
+
+  /** Releases the fences of the frames the GPU has finished; they pass in the order the frames were drawn. */
+  private retireFinishedFrames(): void {
+    const gl = this.gl;
+    while (this.inFlight.length > 0) {
+      const oldest = this.inFlight[0];
+      if (oldest === undefined || gl.getSyncParameter(oldest, gl.SYNC_STATUS) !== gl.SIGNALED) {
+        return;
+      }
+      gl.deleteSync(oldest);
+      this.inFlight.shift();
+    }
+  }
+
+  /**
+   * Draws a frame into the default framebuffer, with the programs that are ready (see [`Renderer.advance`]).
    *
    * # Cost
    * Three draws of the active view's faces (shadow, occlusion, shading; none in a wireframe; more with glass, see
@@ -385,7 +440,6 @@ export class Renderer {
    */
   draw(frame: FrameInput): void {
     const gl = this.gl;
-    this.programs.poll();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, frame.width, frame.height);
     gl.depthMask(true);
@@ -527,7 +581,11 @@ export class Renderer {
     }
     gl.depthMask(true);
     gl.disable(gl.BLEND);
-    this.swatches.render();
+    // A lost context gives no fence: then no frame counts as in flight.
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (fence !== null) {
+      this.inFlight.push(fence);
+    }
   }
 
   /**
@@ -842,6 +900,10 @@ export class Renderer {
 
   /** Releases programs and resources. */
   dispose(): void {
+    for (const fence of this.inFlight) {
+      this.gl.deleteSync(fence);
+    }
+    this.inFlight.length = 0;
     this.swatches.dispose();
     this.faces.dispose();
     this.programs.dispose();

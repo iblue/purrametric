@@ -6,7 +6,7 @@ import { checkedPiece } from '../scene/subd-surface';
 import { cubeCage, faceId, quadMesh } from '../testing/cage-fixtures';
 import type { FakeDraw } from '../testing/fake-gl';
 import { fakeGl } from '../testing/fake-gl';
-import { cubeFrame } from '../testing/frames';
+import { cubeFrame, drawFrame } from '../testing/frames';
 import { CageBuffers } from './cage-buffers';
 import { CAGE_DOT_RECORDS } from './cage-records';
 import { analysisFragment } from './shaders/analysis';
@@ -63,10 +63,10 @@ function cageFrame(
     cage: buffers,
   };
   // The first frames find the programs compiled; the last one is the frame under test.
-  renderer.draw(frame);
-  renderer.draw(frame);
+  drawFrame(renderer, frame);
+  drawFrame(renderer, frame);
   fake.drawn.length = 0;
-  renderer.draw(frame);
+  drawFrame(renderer, frame);
   return { fake, renderer, buffers, frame };
 }
 
@@ -150,7 +150,7 @@ describe('the frame of a cage', () => {
     const frame: FrameInput = { ...cubeFrame(fake.gl), active: null, cage: buffers, analysis: zebra };
     for (let i = 0; i < 3; i++) {
       fake.drawn.length = 0;
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
     }
     expect(countsOf(fake.drawn, analysisFragment('zebra'))).toEqual([SURFACE_CORNERS]);
     expect(countsOf(fake.drawn, SURFACE_FRAGMENT)).toEqual([]);
@@ -166,7 +166,7 @@ describe('the frame of a cage', () => {
     };
     for (let i = 0; i < 3; i++) {
       fake.drawn.length = 0;
-      renderer.draw(curvature);
+      drawFrame(renderer, curvature);
     }
     expect(countsOf(fake.drawn, SURFACE_FRAGMENT)).toEqual([SURFACE_CORNERS]);
   });
@@ -175,7 +175,7 @@ describe('the frame of a cage', () => {
     const { fake, renderer, buffers, frame } = cageFrame('box');
     buffers.clearCage();
     fake.drawn.length = 0;
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     const lines = countsOf(fake.drawn, LINE_FRAGMENT);
     expect(lines.filter((n) => n === EDGES || n === DOTS)).toEqual([]);
     expect(countsOf(fake.drawn, SURFACE_FRAGMENT)).toEqual([]);

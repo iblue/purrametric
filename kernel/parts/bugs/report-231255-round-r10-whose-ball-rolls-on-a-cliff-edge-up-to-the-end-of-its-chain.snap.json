@@ -1,0 +1,172 @@
+{
+  "test": "bugs/report-231255-round-r10-whose-ball-rolls-on-a-cliff-edge-up-to-the-end-of-its-chain",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 7,
+    "name": "Fillet 2",
+    "error": "Operation.Blend.Unclosed"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 35,
+      "edges": 90,
+      "vertices": 56,
+      "genus": 1,
+      "volume": 93431.87220672445,
+      "area": 36460.4397003985,
+      "centroid": [
+        -65.70758960291063,
+        1.4098264665318094,
+        12.765658638445213
+      ],
+      "min": [
+        -132.19465479870684,
+        -81.12271676130808,
+        -8.526512829121202e-14
+      ],
+      "max": [
+        8.881784197001252e-15,
+        100.86521875048646,
+        36.03902965959441
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 3 / Line 1)",
+        "Extrude 1 · Side(Sketch 3 / Line 2)",
+        "Extrude 1 · Side(Sketch 3 / Line 3)",
+        "Extrude 1 · Side(Sketch 3 / Line 4)",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2), Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2), Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2), Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 2), Fillet 1 · Corner(Vertex(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 2), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 1)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 2), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 2)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 1)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Corner(Vertex(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Corner(Vertex(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Corner(Vertex(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 2), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Fillet 1 · Corner(Vertex(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 2))",
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 96,
+        "Projections": 20
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 14,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 1093,
+        "CurveSurfaceIntersections": 6,
+        "Projections": 20,
+        "SurfaceEvaluations": 880
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 583,
+        "Classifications": 141,
+        "CurveEvaluations": 25691,
+        "CurveSurfaceIntersections": 261,
+        "Fits": 54,
+        "IsolationParts": 2430,
+        "LeafCopies": 58,
+        "NewtonSolves": 2536,
+        "NewtonSteps": 2786,
+        "NotConverged": 3,
+        "Projections": 3706,
+        "RootSteps": 3026,
+        "SurfaceEvaluations": 35625,
+        "SurfaceIntersections": 16
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 48,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 124,
+        "Classifications": 107,
+        "CurveEvaluations": 12549,
+        "CurveSurfaceIntersections": 103,
+        "FaceIntersections": 44,
+        "Fits": 8,
+        "IsolationParts": 5117,
+        "LeafCopies": 59,
+        "MarchingSteps": 204,
+        "NewtonSolves": 619,
+        "NewtonSteps": 758,
+        "NotConverged": 7,
+        "Projections": 855,
+        "RootSteps": 190,
+        "SubdivisionPairs": 207,
+        "SurfaceEvaluations": 19204,
+        "SurfaceIntersections": 44
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BandParts": 16,
+        "BlendSections": 2605,
+        "Classifications": 41,
+        "CurveEvaluations": 84081,
+        "CurveSurfaceIntersections": 71,
+        "Fits": 34,
+        "IsolationParts": 738,
+        "LeafCopies": 30,
+        "MarchingSteps": 1449,
+        "NewtonSolves": 17290,
+        "NewtonSteps": 23019,
+        "NotConverged": 56,
+        "Projections": 10728,
+        "RootSteps": 1129,
+        "SurfaceEvaluations": 66865,
+        "SurfaceIntersections": 7
+      }
+    }
+  ]
+}
