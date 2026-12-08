@@ -48,14 +48,27 @@ pub(crate) struct Fan {
     pub(crate) vertex: CapVertex,
 }
 
+/// What the layout needs to know of the sectors of a vertex of the cage, found once for all of them.
+///
+/// Invariant: `count` is the number of sectors of the vertex ([`Cage::sectors`]), at least 1; `first_faces` the number of
+/// faces of the first, `first_cell` the cell of level 1 of its first face at the vertex. Established by [`Fans::new`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VertexSectors {
+    pub(crate) kind: VertexKind,
+    pub(crate) count: u32,
+    pub(crate) first_faces: u32,
+    pub(crate) first_cell: u32,
+}
+
 /// The fans of a cage and, per cell of level 1, the fans it belongs to.
 ///
 /// Invariant: a cell belongs to at most two fans (its vertex point and its face point); `cell_fans[c]` lists them,
-/// `ABSENT` where it has none. Established by [`Fans::new`].
+/// `ABSENT` where it has none; `vertices` has an entry per vertex of the cage. Established by [`Fans::new`].
 #[derive(Clone, Debug)]
 pub(crate) struct Fans {
     pub(crate) fans: Vec<Fan>,
     pub(crate) cell_fans: Vec<[u32; 2]>,
+    pub(crate) vertices: Vec<VertexSectors>,
 }
 
 impl Fans {
@@ -71,10 +84,18 @@ impl Fans {
         let topology = cage.topology();
         let (vertices, edges) = (topology.vertex_count(), topology.edge_count());
         let mut fans = Vec::new();
+        let mut summaries = Vec::with_capacity(vertices);
         for v in 0..vertices {
             let vertex = VertexIndex::from_at(v);
             let kind = cage.vertex_kind(vertex);
-            for sector in cage.sectors(vertex) {
+            let sectors = cage.sectors(vertex);
+            summaries.push(VertexSectors {
+                kind,
+                count: u32::try_from(sectors.len()).expect("a vertex has fewer than u32::MAX sectors"),
+                first_faces: u32::try_from(sectors[0].faces.len()).expect("a sector has fewer than u32::MAX faces"),
+                first_cell: sector_cell(topology, vertex, sectors[0].faces[0]),
+            });
+            for sector in sectors {
                 let count = sector.faces.len();
                 let regular = match kind {
                     VertexKind::Smooth => count == 4,
@@ -133,7 +154,11 @@ impl Fans {
                 *free = index as u32;
             }
         }
-        Ok(Fans { fans, cell_fans })
+        Ok(Fans {
+            fans,
+            cell_fans,
+            vertices: summaries,
+        })
     }
 
     /// The fans a cell belongs to.
@@ -143,6 +168,21 @@ impl Fans {
             .filter(|&&fan| fan != ABSENT)
             .map(|&fan| fan as usize)
     }
+}
+
+/// The cell of level 1 of a face at a vertex: the half-edge that leaves the vertex in the face.
+///
+/// # Preconditions
+/// The face has a corner at the vertex.
+///
+/// # Cost
+/// O(valence), no allocation.
+pub(crate) fn sector_cell(topology: &CageTopology, vertex: VertexIndex, face: FaceIndex) -> u32 {
+    let half_edge = topology
+        .fan(vertex)
+        .find(|&h| topology.face(h) == face)
+        .expect("a face of a sector has a half-edge that leaves the vertex");
+    half_edge.at() as u32
 }
 
 /// The cells of level 1 of a sector of a vertex: the half-edges that leave the vertex in the faces of the sector, in the
@@ -156,17 +196,10 @@ impl Fans {
 /// # Cost
 /// O(valence · faces of the sector).
 pub(crate) fn sector_cells(topology: &CageTopology, vertex: VertexIndex, sector: &Sector) -> Vec<u32> {
-    let outgoing: Vec<(FaceIndex, HalfEdgeIndex)> = topology.fan(vertex).map(|h| (topology.face(h), h)).collect();
     sector
         .faces
         .iter()
-        .map(|face| {
-            let (_, half_edge) = outgoing
-                .iter()
-                .find(|(f, _)| f == face)
-                .expect("a face of a sector has a half-edge that leaves the vertex");
-            half_edge.at() as u32
-        })
+        .map(|&face| sector_cell(topology, vertex, face))
         .collect()
 }
 
@@ -220,7 +253,7 @@ pub(crate) fn cell_levels(cage: &Cage, fans: &Fans) -> Vec<u8> {
 fn sharpness_levels(cage: &Cage, vertex: VertexIndex) -> u8 {
     let topology = cage.topology();
     let mut steps = FIRST_LEVEL;
-    for edge in topology.ring(vertex).spokes {
+    for edge in topology.spokes(vertex) {
         if let Sharpness::Semi(s) = cage.edge_sharpness(edge) {
             steps = steps.max(f64::from(s).ceil() as u8);
         }

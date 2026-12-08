@@ -12,8 +12,9 @@ use std::cmp::Ordering;
 
 use crate::complex::Complex;
 use crate::ids::{FaceIndex, VertexIndex};
-use crate::layout::{CellEntry, Layout};
+use crate::layout::Layout;
 use crate::local::PATH_BITS;
+use crate::locator::CellEntry;
 
 /// The place on the complex of a place of a cell of the cage: the face of the complex and the parameters of its surface.
 ///
@@ -132,7 +133,7 @@ impl Layout {
         }
         let entry: &CellEntry = self
             .locator
-            .get(&(cell as u32, path))
+            .get(cell as u32, path)
             .expect("every place of a cell of the cage lies in a face of the complex");
         let (r, q) = in_chart(entry.corner, s, t);
         Location {

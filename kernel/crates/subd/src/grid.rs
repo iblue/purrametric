@@ -67,7 +67,8 @@ impl Quad {
         let edge = self.edge(mesh, side) as usize;
         let (first, second) = mesh.edge_faces(edge);
         let other = if first == self.face as usize { second? } else { first };
-        let corners = self.corners(mesh);
+        let own = mesh.face_vertices(self.face as usize);
+        let own_corner = |k: usize| own[(self.corner as usize + k) % 4];
         let position = |vertex: u32| {
             mesh.face_vertices(other)
                 .iter()
@@ -78,10 +79,10 @@ impl Quad {
         // where this chart has them: across the right the origin is the first end of the side, across the top the
         // second end, across the left the corner before the second end, across the bottom the corner after it.
         let corner = match side {
-            Side::Right => position(corners[1]),
-            Side::Top => position(corners[3]),
-            Side::Left => (position(corners[0]) + 3) % 4,
-            Side::Bottom => (position(corners[0]) + 1) % 4,
+            Side::Right => position(own_corner(1)),
+            Side::Top => position(own_corner(3)),
+            Side::Left => (position(own_corner(0)) + 3) % 4,
+            Side::Bottom => (position(own_corner(0)) + 1) % 4,
         };
         Some(Quad::new(other, corner))
     }

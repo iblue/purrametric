@@ -837,3 +837,61 @@ fn the_signed_volume_of_a_closed_cage_is_positive_when_the_faces_point_outward()
     assert!(inside_out.check().is_ok());
     assert!((inside_out.signed_volume() + 8.0).abs() < 1e-12);
 }
+
+#[test]
+fn the_spokes_of_a_vertex_are_its_edges_in_the_order_of_its_faces() {
+    for (name, cage) in [("open grid", grid(3, 2, |_, _| 0.0)), ("cube", cube())] {
+        let topology = cage.topology();
+        for v in 0..topology.vertex_count() {
+            let vertex = VertexIndex::from_at(v);
+            let spokes: Vec<EdgeIndex> = topology.spokes(vertex).collect();
+            let faces: Vec<FaceIndex> = topology.fan(vertex).map(|h| topology.face(h)).collect();
+            let open = topology.is_boundary_vertex(vertex);
+            // An open fan has one edge more than faces: the boundary edge that closes it.
+            assert_eq!(spokes.len(), faces.len() + usize::from(open), "{name}: vertex {v}");
+            for (k, &edge) in spokes.iter().enumerate() {
+                assert!(
+                    topology.edge_ends(edge).contains(&vertex),
+                    "{name}: spoke {k} of vertex {v}"
+                );
+                assert_eq!(
+                    spokes.iter().filter(|&&other| other == edge).count(),
+                    1,
+                    "{name}: vertex {v}"
+                );
+            }
+            // Face k lies between the spokes k and k + 1, the spoke after the last being the first one in a closed fan.
+            for (k, &face) in faces.iter().enumerate() {
+                let edges_of_face: Vec<EdgeIndex> = topology.face_half_edges(face).map(|h| topology.edge(h)).collect();
+                for spoke in [spokes[k], spokes[(k + 1) % spokes.len()]] {
+                    assert!(edges_of_face.contains(&spoke), "{name}: face {k} of vertex {v}");
+                }
+            }
+            assert_eq!(topology.ring(vertex).spokes, spokes, "{name}: vertex {v}");
+        }
+    }
+}
+
+#[test]
+fn a_closed_ring_with_one_sharp_edge_is_one_sector_that_starts_at_it() {
+    // A dart: the crease ends at the vertex, so its sector runs all the way around and starts at the crease edge.
+    let cage = tagged(&grid(2, 2, |_, _| 0.0), 2, &[((0, 1), (1, 1))], Sharpness::Crease);
+    let vertex = cage
+        .topology()
+        .vertex_index(grid_vertex(&cage, 2, 1, 1))
+        .expect("a vertex");
+    let sectors = cage.sectors(vertex);
+    assert_eq!(sectors.len(), 1);
+    let ring = cage.topology().ring(vertex);
+    assert!(sectors[0].closed);
+    assert_eq!(sectors[0].faces.len(), ring.faces.len());
+    let sharp: Vec<EdgeIndex> = ring.spokes.iter().copied().filter(|&e| cage.is_sharp_edge(e)).collect();
+    assert_eq!(sharp.len(), 1);
+    assert_eq!(sectors[0].spokes[0], sharp[0]);
+    // The faces and the spokes are those of the ring, turned to start there.
+    let start = ring.spokes.iter().position(|&e| e == sharp[0]).expect("a spoke");
+    for k in 0..ring.faces.len() {
+        assert_eq!(sectors[0].faces[k], ring.faces[(start + k) % ring.faces.len()]);
+        assert_eq!(sectors[0].spokes[k], ring.spokes[(start + k) % ring.spokes.len()]);
+    }
+}

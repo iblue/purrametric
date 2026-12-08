@@ -10,7 +10,6 @@ use super::Build;
 use crate::cage::Cage;
 use crate::complex::CapVertex;
 use crate::fan::FanShape;
-use crate::fans::sector_cells;
 use crate::grid::{Quad, fan_cells};
 use crate::ids::VertexIndex;
 use crate::limit::LimitWeights;
@@ -41,7 +40,7 @@ impl Build<'_> {
         let mut limits = PointStore::new();
         for (v, &fan) in fan_at.iter().enumerate() {
             if fan == ABSENT {
-                limits.push(&self.regular_limit(cage, VertexIndex::from_at(v)));
+                limits.push(&self.regular_limit(VertexIndex::from_at(v)));
             } else {
                 limits.push_copy(&self.store, self.fan_data[fan as usize].limit as usize);
             }
@@ -55,13 +54,11 @@ impl Build<'_> {
     /// The vertex is no centre of a fan. The points of its first sector on the level of its first cell are exact: the
     /// cell of the vertex is a regular cell, or the vertex is a regular corner of a cap cell, for which the levels
     /// guarantee the ring around the vertex.
-    fn regular_limit(&self, cage: &Cage, vertex: VertexIndex) -> Stencil {
-        let topology = cage.topology();
-        let sectors = cage.sectors(vertex);
-        let sector = sectors.first().expect("a vertex has a sector");
-        let shape = FanShape::try_new(cage.vertex_kind(vertex), sector.faces.len())
+    fn regular_limit(&self, vertex: VertexIndex) -> Stencil {
+        let sectors = self.fans.vertices[vertex.at()];
+        let shape = FanShape::try_new(sectors.kind, sectors.first_faces as usize)
             .expect("a regular sector is the sector of a fan shape");
-        let first_cell = sector_cells(topology, vertex, sector)[0];
+        let first_cell = sectors.first_cell;
         let level_number = self.levels[first_cell as usize] as usize;
         let level = &self.stack[level_number - 1];
         let mesh = &level.mesh;
@@ -87,13 +84,15 @@ impl Build<'_> {
             );
             &points[p as usize]
         };
-        let corners: Vec<[u32; 4]> = quads.iter().map(|quad| quad.corners(mesh)).collect();
-        let mut spokes: Vec<Stencil> = corners.iter().map(|c| exact(c[1]).clone()).collect();
-        if shape.spokes() > corners.len() {
-            let last = corners.last().expect("a fan has a cell");
-            spokes.push(exact(last[3]).clone());
-        }
-        let diagonals: Vec<Stencil> = corners.iter().map(|c| exact(c[2]).clone()).collect();
-        LimitWeights::of(shape).combine(exact(centre), &spokes, &diagonals)
+        // The end of every spoke, and for an open fan the end of the last one beyond the last cell.
+        let spokes = quads
+            .iter()
+            .map(|quad| exact(quad.corners(mesh)[1]))
+            .chain((shape.spokes() > quads.len()).then(|| {
+                let last = quads.last().expect("a fan has a cell");
+                exact(last.corners(mesh)[3])
+            }));
+        let diagonals = quads.iter().map(|quad| exact(quad.corners(mesh)[2]));
+        LimitWeights::of(shape).combine(exact(centre), spokes, diagonals)
     }
 }

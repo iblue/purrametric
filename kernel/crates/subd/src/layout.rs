@@ -15,7 +15,6 @@
 //!    ([`crate::cuts`]); the control net of a rectangle is read off the neighbours of its cells ([`crate::grid`]).
 //! 4. The vertices, the edges and the sides of the faces ([`crate::joints`]).
 
-use std::collections::BTreeMap;
 use std::ops::Range as IndexRange;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,14 +23,16 @@ use pm_numerics::Vec3;
 
 use crate::cage::{Cage, CageEdge};
 use crate::complex::{CapVertex, CellKey, FaceKind, SideEdge, SubdFaces};
-use crate::cuts::{Rectangle, cuts, rectangles};
+use crate::cuts::{GridCell, Rectangle, cuts, rectangles};
 use crate::fan::FanShape;
 use crate::fans::{Fans, cell_levels};
-use crate::grid::{Combo, Quad, Side, fan_cells, fan_ids, regular_net};
+use crate::grid::{Combo, NET_SIZE, Quad, Side, fan_cells, fan_ids, regular_net};
 use crate::ids::{CageEdgeId, CageFaceId, CageVertexId, FaceIndex, HalfEdgeIndex, VertexIndex};
-use crate::joints::{Boundary, Chain, joints};
+use crate::joints::{Boundaries, joints};
 use crate::limit::LimitWeights;
 use crate::local::{ABSENT, Level, Lists, level_stack};
+use crate::locator::{CellEntry, Locator};
+use crate::refine::Mesh;
 use crate::sharpness::Sharpness;
 use crate::stencil::{RefinePoint, Stencil};
 use crate::store::PointStore;
@@ -73,9 +74,7 @@ pub(crate) struct CageData {
 impl CageData {
     fn new(cage: &Cage, fans: &Fans) -> CageData {
         let topology = cage.topology();
-        let mut normal_defined: Vec<bool> = (0..topology.vertex_count())
-            .map(|v| cage.sectors(VertexIndex::from_at(v)).len() == 1)
-            .collect();
+        let mut normal_defined: Vec<bool> = fans.vertices.iter().map(|vertex| vertex.count == 1).collect();
         for fan in fans.fans.iter().filter(|fan| !fan.shape.has_cap()) {
             if let Some(defined) = normal_defined.get_mut(fan.centre as usize) {
                 *defined = false;
@@ -183,16 +182,6 @@ pub(crate) struct Patch {
     pub(crate) sides: Arc<[Vec<SideEdge>; 4]>,
 }
 
-/// The place of a cell of the first level, cut to a level, in a face: the face, the place of the cell in its grid and the
-/// corner of the cell that is the origin of the chart of the face.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CellEntry {
-    pub(crate) patch: u32,
-    pub(crate) i: u32,
-    pub(crate) j: u32,
-    pub(crate) corner: u8,
-}
-
 /// What belongs to what, in the direction the update of a surface asks: which points a vertex enters, which faces of
 /// the surface a point is in, which faces of the cage a vertex is at and a component has, and which edges and vertices
 /// of the complex a face of the surface owns.
@@ -238,13 +227,14 @@ pub struct Layout {
     pub(crate) vertices: Vec<crate::joints::VertexSpec>,
     pub(crate) components: Vec<IndexRange<usize>>,
     pub(crate) inverse: Inverse,
-    pub(crate) locator: BTreeMap<(u32, u32), CellEntry>,
+    pub(crate) locator: Locator,
 }
 
 /// A face with its boundary while the layout is built.
 struct Pending {
     patch: Patch,
-    boundary: Boundary,
+    /// The face of the boundaries the face has its chains in.
+    boundary: usize,
     order: (u32, CellKey, u8, CapVertex, u32),
     cells: Vec<(u32, u32, u32, u32, u8)>,
 }
@@ -260,6 +250,7 @@ struct Build<'a> {
     cap_cell: Vec<Vec<bool>>,
     fan_data: Vec<FanData>,
     pending: Vec<Pending>,
+    boundaries: Boundaries,
 }
 
 impl Layout {
@@ -277,8 +268,7 @@ impl Layout {
     /// The cage meets its invariants ([`Cage::check`]).
     ///
     /// # Cost
-    /// O(elements · valence) for the first level plus the deeper levels around the cells that need them; about 100 ms for
-    /// a cage of 10⁴ faces.
+    /// O(elements · valence) for the first level plus the deeper levels around the cells that need them.
     pub(crate) fn build(cage: &Cage, option: SubdFaces) -> Result<Layout, SubdError> {
         if cage.is_empty() {
             return Err(SubdError::Empty);
@@ -299,6 +289,7 @@ impl Layout {
             cap_cell: stack.iter().map(|l| vec![false; l.mesh.face_count()]).collect(),
             fan_data: Vec::new(),
             pending: Vec::new(),
+            boundaries: Boundaries::new(),
         };
         for fan in 0..fans.fans.len() {
             build.fan(fan);
@@ -310,22 +301,31 @@ impl Layout {
         let Build {
             store,
             mut fan_data,
-            mut pending,
+            pending,
+            boundaries,
             ..
         } = build;
 
         // The faces in order: by component, then key, rectangles before caps, then the cells of a cap in order.
-        pending.sort_by_key(|item| item.order);
+        let mut sorted: Vec<_> = pending
+            .iter()
+            .enumerate()
+            .map(|(item, face)| (face.order, item))
+            .collect();
+        sorted.sort_unstable();
+        let mut pending: Vec<Option<Pending>> = pending.into_iter().map(Some).collect();
         let mut patches = Vec::with_capacity(pending.len());
-        let mut boundaries = Vec::with_capacity(pending.len());
-        let mut locator = BTreeMap::new();
-        for (index, item) in pending.into_iter().enumerate() {
+        let mut boundary_of_patch: Vec<u32> = Vec::with_capacity(pending.len());
+        let mut locator = Locator::new(&levels);
+        for (index, (_, item)) in sorted.into_iter().enumerate() {
+            let item = pending[item].take().expect("every face is placed once");
             if let Geometry::Cell { fan, cell } = item.patch.geometry {
                 fan_data[fan as usize].patches[cell as usize] = index as u32;
             }
             for &(root, path, i, j, corner) in &item.cells {
-                locator.insert(
-                    (root, path),
+                locator.set(
+                    root,
+                    path,
                     CellEntry {
                         patch: index as u32,
                         i,
@@ -335,9 +335,9 @@ impl Layout {
                 );
             }
             patches.push(item.patch);
-            boundaries.push(item.boundary);
+            boundary_of_patch.push(item.boundary as u32);
         }
-        let joined = joints(&boundaries, &sites);
+        let joined = joints(&boundaries, &boundary_of_patch, &sites);
         for (patch, sides) in patches.iter_mut().zip(joined.sides) {
             patch.sides = Arc::new(sides);
         }
@@ -648,15 +648,16 @@ impl<'a> Build<'a> {
             .collect();
         let points = level.mesh.points();
         let of_point = |combo: &Combo| {
-            points[combo
+            &points[combo
                 .as_point()
                 .expect("the end of a spoke and the point across a cell are points of the mesh")
                 as usize]
-                .clone()
         };
-        let first_spokes: Vec<Stencil> = ids.spokes.iter().map(|s| of_point(&s[0])).collect();
-        let diagonals: Vec<Stencil> = ids.cells.iter().map(|c| of_point(&c[0])).collect();
-        let limit = LimitWeights::of(spec.shape).combine(&points[ids.vertex as usize], &first_spokes, &diagonals);
+        let limit = LimitWeights::of(spec.shape).combine(
+            &points[ids.vertex as usize],
+            ids.spokes.iter().map(|s| of_point(&s[0])),
+            ids.cells.iter().map(|c| of_point(&c[0])),
+        );
         let limit = self.store.push(&limit);
 
         let shape = spec.shape;
@@ -670,17 +671,6 @@ impl<'a> Build<'a> {
         let crease = |e: u32| matches!(mesh.edge_sharpness(e as usize), Sharpness::Crease);
         for (i, quad) in quads.iter().enumerate() {
             let c = quad.corners(mesh);
-            let chain = |from: u32, to: u32, sharp: bool| Chain {
-                sites: vec![site(from), site(to)],
-                sharp: vec![sharp],
-                ring: false,
-            };
-            let chains = [
-                Some(chain(c[0], c[1], frame_spokes || crease(quad.edge(mesh, Side::Bottom)))),
-                Some(chain(c[1], c[2], crease(quad.edge(mesh, Side::Right)))),
-                Some(chain(c[3], c[2], crease(quad.edge(mesh, Side::Top)))),
-                Some(chain(c[0], c[3], frame_spokes || crease(quad.edge(mesh, Side::Left)))),
-            ];
             let root = level.root[quad.face as usize];
             let key = data.key(root as usize);
             let component = data.face_component[data.cell_face[root as usize] as usize];
@@ -689,6 +679,27 @@ impl<'a> Build<'a> {
             } else {
                 crate::frame::FRAME_DEGREE
             };
+            // The sides, each from the corner it starts at to the corner it ends at.
+            let mut face = self.boundaries.begin_face(degree, key);
+            for (side, from, to, sharp) in [
+                (
+                    Side::Bottom,
+                    c[0],
+                    c[1],
+                    frame_spokes || crease(quad.edge(mesh, Side::Bottom)),
+                ),
+                (Side::Right, c[1], c[2], crease(quad.edge(mesh, Side::Right))),
+                (Side::Top, c[3], c[2], crease(quad.edge(mesh, Side::Top))),
+                (
+                    Side::Left,
+                    c[0],
+                    c[3],
+                    frame_spokes || crease(quad.edge(mesh, Side::Left)),
+                ),
+            ] {
+                face.chain(side as usize, [site(from), site(to)], [sharp], false);
+            }
+            let boundary = face.index();
             self.cap_cell[level_number - 1][quad.face as usize] = true;
             self.pending.push(Pending {
                 patch: Patch {
@@ -703,7 +714,7 @@ impl<'a> Build<'a> {
                     cage_faces: vec![data.cell_face[root as usize]],
                     sides: Default::default(),
                 },
-                boundary: Boundary { chains, degree, key },
+                boundary,
                 order: (component, key, 1, spec.vertex, i as u32),
                 cells: vec![(root, level.path[quad.face as usize], 0, 0, quad.corner)],
             });
@@ -730,6 +741,7 @@ impl<'a> Build<'a> {
         }
         let cut = cuts(level, &regular, option == SubdFaces::PerCageFace);
         let found = rectangles(level, &regular, &cut, &|root| data.key(root as usize));
+        self.pending.reserve(found.len());
         for rectangle in &found {
             self.rectangle(level_number, rectangle);
         }
@@ -742,80 +754,13 @@ impl<'a> Build<'a> {
         let mesh = &level.mesh;
         let [m, n] = rectangle.size;
         let [periodic_u, periodic_v] = rectangle.periodic;
-        let (nu, nv) = (if periodic_u { m } else { m + 3 }, if periodic_v { n } else { n + 3 });
-        let index = |place: i32, count: usize, periodic: bool| -> usize {
-            if periodic {
-                (place - PERIODIC_OFFSET).rem_euclid(count as i32) as usize
-            } else {
-                (place + 1) as usize
-            }
-        };
-        let mut table: Vec<Option<Combo>> = vec![None; nu * nv];
-        for cell in &rectangle.cells {
-            let net = regular_net(mesh, cell.quad);
-            for (a, row) in net.iter().enumerate() {
-                for (b, &combo) in row.iter().enumerate() {
-                    let (iu, iv) = (
-                        index(cell.i as i32 + a as i32 - 1, m, periodic_u),
-                        index(cell.j as i32 + b as i32 - 1, n, periodic_v),
-                    );
-                    let slot = &mut table[iu * nv + iv];
-                    match slot {
-                        None => *slot = Some(combo),
-                        Some(known) => {
-                            debug_assert_eq!(*known, combo, "neighbouring cells agree on the points of the net")
-                        }
-                    }
-                }
-            }
-        }
-        let net: Vec<u32> = table
-            .iter()
-            .map(|combo| combo.expect("the cells of a rectangle cover its net"))
-            .collect::<Vec<Combo>>()
-            .iter()
-            .map(|combo| self.combo(level_number, combo))
-            .collect();
-
-        // The lattice of the vertices of the cells, and the cell at every place.
-        let mut lattice = vec![0u32; (m + 1) * (n + 1)];
-        let mut quad_at = vec![Quad::new(0, 0); m * n];
-        for cell in &rectangle.cells {
-            let c = cell.quad.corners(mesh);
-            for (di, dj, k) in [(0, 0, 0), (1, 0, 1), (1, 1, 2), (0, 1, 3)] {
-                lattice[(cell.i + di) * (n + 1) + cell.j + dj] = c[k];
-            }
-            quad_at[cell.i * n + cell.j] = cell.quad;
-        }
+        let (lattice, quad_at) = rectangle_lattice(mesh, rectangle);
+        let combos = rectangle_net(mesh, rectangle, &lattice, NetCells::Border);
+        let net: Vec<u32> = combos.iter().map(|combo| self.combo(level_number, combo)).collect();
         let site = |i: usize, j: usize| level.site[lattice[i * (n + 1) + j] as usize];
         let crease =
             |quad: Quad, side: Side| matches!(mesh.edge_sharpness(quad.edge(mesh, side) as usize), Sharpness::Crease);
         let cell = |i: usize, j: usize| quad_at[i * n + j];
-        let along_u = |j: usize, cell_row: usize, side: Side| -> Chain {
-            let ring = periodic_u;
-            let count = if ring { m } else { m + 1 };
-            Chain {
-                sites: (0..count).map(|i| site(i, j)).collect(),
-                sharp: (0..m).map(|i| crease(cell(i, cell_row), side)).collect(),
-                ring,
-            }
-        };
-        let along_v = |i: usize, cell_column: usize, side: Side| -> Chain {
-            let ring = periodic_v;
-            let count = if ring { n } else { n + 1 };
-            Chain {
-                sites: (0..count).map(|j| site(i, j)).collect(),
-                sharp: (0..n).map(|j| crease(cell(cell_column, j), side)).collect(),
-                ring,
-            }
-        };
-        let chains = [
-            (!periodic_v).then(|| along_u(0, 0, Side::Bottom)),
-            (!periodic_u).then(|| along_v(m, m - 1, Side::Right)),
-            (!periodic_v).then(|| along_u(n, n - 1, Side::Top)),
-            (!periodic_u).then(|| along_v(0, 0, Side::Left)),
-        ];
-
         let roots: Vec<u32> = rectangle
             .cells
             .iter()
@@ -826,6 +771,31 @@ impl<'a> Build<'a> {
             .map(|&root| data.key(root as usize))
             .min()
             .expect("a rectangle has a cell");
+        // The chains of the sides, which a direction in which the surface is periodic does not have across it.
+        let mut face = self.boundaries.begin_face(RECTANGLE_DEGREE, key);
+        if !periodic_v {
+            let count = if periodic_u { m } else { m + 1 };
+            for (side, j, cell_row) in [(Side::Bottom, 0, 0), (Side::Top, n, n - 1)] {
+                face.chain(
+                    side as usize,
+                    (0..count).map(|i| site(i, j)),
+                    (0..m).map(|i| crease(cell(i, cell_row), side)),
+                    periodic_u,
+                );
+            }
+        }
+        if !periodic_u {
+            let count = if periodic_v { n } else { n + 1 };
+            for (side, i, cell_column) in [(Side::Right, m, m - 1), (Side::Left, 0, 0)] {
+                face.chain(
+                    side as usize,
+                    (0..count).map(|j| site(i, j)),
+                    (0..n).map(|j| crease(cell(cell_column, j), side)),
+                    periodic_v,
+                );
+            }
+        }
+        let boundary = face.index();
         let first_root = roots[0];
         let component = data.face_component[data.cell_face[first_root as usize] as usize];
         let mut cage_faces: Vec<u32> = roots.iter().map(|&r| data.cell_face[r as usize]).collect();
@@ -849,13 +819,6 @@ impl<'a> Build<'a> {
                 )
             })
             .collect();
-        // A chain that is absent across a periodic direction: the sides at the least and greatest parameter of the
-        // direction in which the surface is periodic do not exist.
-        let boundary = Boundary {
-            chains,
-            degree: RECTANGLE_DEGREE,
-            key,
-        };
         self.pending.push(Pending {
             patch: Patch {
                 geometry: Geometry::Rectangle {
@@ -876,6 +839,114 @@ impl<'a> Build<'a> {
             cells,
         });
     }
+}
+
+/// The vertices of the lattice of the cells of a rectangle, and the cell at every place.
+///
+/// # Parameters
+/// - `mesh`: the mesh the cells lie in.
+/// - `rectangle`: the rectangle of m × n cells.
+///
+/// # Returns
+/// The vertex at every place (i, j) of the lattice, 0 ≤ i ≤ m and 0 ≤ j ≤ n, at i · (n + 1) + j, and the cell at every
+/// place (i, j) of the grid, 0 ≤ i < m and 0 ≤ j < n, at i · n + j. In a periodic direction the place m (n) is the vertex
+/// of the place 0.
+///
+/// # Cost
+/// O(m · n), two allocations.
+pub(crate) fn rectangle_lattice<P>(mesh: &Mesh<P>, rectangle: &Rectangle) -> (Vec<u32>, Vec<Quad>) {
+    let [m, n] = rectangle.size;
+    let mut lattice = vec![0u32; (m + 1) * (n + 1)];
+    let mut quad_at = vec![Quad::new(0, 0); m * n];
+    for cell in &rectangle.cells {
+        let c = cell.quad.corners(mesh);
+        for (di, dj, k) in [(0, 0, 0), (1, 0, 1), (1, 1, 2), (0, 1, 3)] {
+            lattice[(cell.i + di) * (n + 1) + cell.j + dj] = c[k];
+        }
+        quad_at[cell.i * n + cell.j] = cell.quad;
+    }
+    (lattice, quad_at)
+}
+
+/// Which cells of a rectangle give its control net.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NetCells {
+    /// The vertices of the lattice give the points inside the net, the cells at an end of a direction in which the
+    /// rectangle is not periodic give the points beyond the lattice.
+    Border,
+    /// Every cell gives its 16 points.
+    All,
+}
+
+/// The control net of a rectangle: for every point of the net, row by row along u, the combination of points of the mesh.
+///
+/// A rectangle of m × n cells has (m + 3) × (n + 3) points, m or n in a periodic direction ([`PERIODIC_OFFSET`] says how
+/// the points of the net are numbered there). The net of a cell holds the cell's own corners and the ring of points
+/// around them, which the neighbours across its sides and the reflections beyond sharp sides give; the cells agree on
+/// every point they share. The points inside the lattice of the vertices of the cells are those vertices; only a cell at
+/// the border of the rectangle reaches beyond the lattice, so the points of the net are the same from the border cells and
+/// the lattice as from all cells.
+///
+/// # Parameters
+/// - `mesh`: the mesh the cells lie in.
+/// - `rectangle`: the rectangle.
+/// - `lattice`: the vertex at every place (i, j) of the lattice, 0 ≤ i ≤ m and 0 ≤ j ≤ n, at i · (n + 1) + j.
+/// - `cells`: which cells give the points; [`NetCells::All`] is the general case that [`NetCells::Border`] is tested
+///   against.
+///
+/// # Preconditions
+/// The cells of the rectangle are regular cells that cover its grid ([`Rectangle`]), and `lattice` holds their corners.
+///
+/// # Cost
+/// O(m · n) for [`NetCells::All`]; O(m + n) neighbours crossed and O(m · n) lattice points for [`NetCells::Border`].
+pub(crate) fn rectangle_net<P>(mesh: &Mesh<P>, rectangle: &Rectangle, lattice: &[u32], cells: NetCells) -> Vec<Combo> {
+    let [m, n] = rectangle.size;
+    let [periodic_u, periodic_v] = rectangle.periodic;
+    let (nu, nv) = (if periodic_u { m } else { m + 3 }, if periodic_v { n } else { n + 3 });
+    let index = |place: i32, count: usize, periodic: bool| -> usize {
+        if periodic {
+            (place - PERIODIC_OFFSET).rem_euclid(count as i32) as usize
+        } else {
+            (place + 1) as usize
+        }
+    };
+    let mut table: Vec<Option<Combo>> = vec![None; nu * nv];
+    let at_border = |cell: &GridCell| {
+        (!periodic_u && (cell.i == 0 || cell.i + 1 == m)) || (!periodic_v && (cell.j == 0 || cell.j + 1 == n))
+    };
+    if cells == NetCells::Border {
+        for i in 0..=m {
+            for j in 0..=n {
+                let slot = &mut table[index(i as i32, m, periodic_u) * nv + index(j as i32, n, periodic_v)];
+                slot.get_or_insert(Combo::point(lattice[i * (n + 1) + j]));
+            }
+        }
+    }
+    for cell in rectangle
+        .cells
+        .iter()
+        .filter(|cell| cells == NetCells::All || at_border(cell))
+    {
+        let net = regular_net(mesh, cell.quad);
+        // The place in the table of the points of the net along each direction.
+        let rows: [usize; NET_SIZE] = std::array::from_fn(|a| index(cell.i as i32 + a as i32 - 1, m, periodic_u) * nv);
+        let columns: [usize; NET_SIZE] = std::array::from_fn(|b| index(cell.j as i32 + b as i32 - 1, n, periodic_v));
+        for (row, points) in rows.into_iter().zip(&net) {
+            for (&column, &combo) in columns.iter().zip(points) {
+                let slot = &mut table[row + column];
+                match slot {
+                    None => *slot = Some(combo),
+                    Some(known) => {
+                        debug_assert_eq!(*known, combo, "neighbouring cells agree on the points of the net")
+                    }
+                }
+            }
+        }
+    }
+    table
+        .into_iter()
+        .map(|combo| combo.expect("the cells of a rectangle cover its net"))
+        .collect()
 }
 
 /// The identity of a layout among the layouts of a cage: what it depends on.

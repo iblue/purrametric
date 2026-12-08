@@ -38,6 +38,11 @@ impl Sites {
         self.base
     }
 
+    /// The number of sites: the vertices of the first refined mesh and the middles made so far. Every site is below it.
+    pub(crate) fn count(&self) -> usize {
+        self.base as usize + self.middles.len()
+    }
+
     /// The site in the middle of two sites, made if it does not exist.
     ///
     /// # Cost
@@ -73,6 +78,7 @@ mod tests {
         assert!(m >= sites.base());
         assert_eq!(sites.find_middle(3, 7), Some(m));
         assert_eq!(sites.find_middle(3, 8), None);
+        assert_eq!(sites.count(), 11);
         // The middle of a middle and one of its ends is a further site.
         let n = sites.middle(m, 7);
         assert_ne!(n, m);
