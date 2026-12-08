@@ -32,7 +32,13 @@ fn vertices(count: u32) -> Vec<SubdElement> {
 }
 
 /// A plane is added, all its vertices are pulled, and the vertices are returned.
-fn pulled(cage: &mut Cage3, plane: SubdOp, targets: Vec<NameId>, mode: SubdPullMode, count: u32) -> Vec<[f32; 3]> {
+pub(super) fn pulled(
+    cage: &mut Cage3,
+    plane: SubdOp,
+    targets: Vec<NameId>,
+    mode: SubdPullMode,
+    count: u32,
+) -> Vec<[f32; 3]> {
     cage.edit(vec![plane]);
     cage.edit(vec![SubdOp::Pull {
         vertices: vertices(count),

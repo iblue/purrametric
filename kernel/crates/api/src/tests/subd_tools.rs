@@ -35,13 +35,13 @@ pub(super) struct Model {
 
 /// What the UI holds of the main view: its Faces by name and its Bodies, kept up by the views of the replies.
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     faces: std::collections::BTreeMap<NameId, pm_protocol::model::FaceMesh>,
     bodies: Vec<BodyView>,
 }
 
 impl Seen {
-    fn take(&mut self, view: &ModelView) {
+    pub(super) fn take(&mut self, view: &ModelView) {
         if view.reset {
             self.faces.clear();
         }
@@ -52,6 +52,29 @@ impl Seen {
             self.faces.insert(face.face, face.clone());
         }
         self.bodies = view.bodies.clone();
+    }
+
+    /// Inserts a feature at the end of the part and takes the main view of the reply.
+    pub(super) fn insert(&mut self, ui: &mut Ui, spec: FeatureSpec) -> (PartView, Vec<ModelView>) {
+        let (view, views) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }));
+        self.take(&views[0]);
+        (view, views)
+    }
+
+    /// The cage of a new Subd feature at the end of the part of `ui`, opened, and the base view the UI then holds: the
+    /// Faces and Bodies of the views taken so far, completed by the base view of the opening.
+    pub(super) fn open(mut self, ui: Ui) -> (Cage3, ModelView) {
+        let (cage, opened) = Cage3::open_in(ui);
+        self.take(opened.views.first().expect("the base view"));
+        let view = ModelView {
+            faces: self.faces.values().cloned().collect(),
+            bodies: self.bodies.clone(),
+            ..opened.views[0].clone()
+        };
+        (cage, view)
     }
 }
 
@@ -78,20 +101,12 @@ impl Model {
         let mut ui = Ui::new();
         let (region, drawn) = rectangle_on_top(&mut ui);
         let mut seen = Seen::default();
-        let mut insert = |ui: &mut Ui, spec: FeatureSpec| {
-            let (view, views) = part(ui.send(RequestBody::Edit {
-                edit: FeatureEdit::Insert { spec },
-                quality: None,
-            }));
-            seen.take(&views[0]);
-            (view, views)
-        };
         // The block and the cylinder about the y axis, and the one about the x axis, whose crossing with the first is a
         // body of intersection curves.
-        insert(&mut ui, blind(vec![region], 10.0));
-        insert(&mut ui, full_turn(region, Some(line_at_x(&drawn, 0.0))));
-        insert(&mut ui, full_turn(region, Some(line_at_x(&drawn, 0.0))));
-        let (_, views) = insert(&mut ui, full_turn(region, Some(line_at_y(&drawn, 0.0))));
+        seen.insert(&mut ui, blind(vec![region], 10.0));
+        seen.insert(&mut ui, full_turn(region, Some(line_at_x(&drawn, 0.0))));
+        seen.insert(&mut ui, full_turn(region, Some(line_at_x(&drawn, 0.0))));
+        let (_, views) = seen.insert(&mut ui, full_turn(region, Some(line_at_y(&drawn, 0.0))));
         let cylinders: Vec<NameId> = views[0]
             .bodies
             .iter()
@@ -99,7 +114,7 @@ impl Model {
             .map(|b| b.name)
             .collect();
         assert_eq!(cylinders.len(), 3, "three cylinders");
-        let (crossed, _) = insert(
+        let (crossed, _) = seen.insert(
             &mut ui,
             FeatureSpec::Boolean {
                 operation: BooleanOperation::Intersect {
@@ -112,7 +127,7 @@ impl Model {
             FeatureStatus::Ok
         );
         // The sketch of curves.
-        let (part_view, _) = insert(
+        let (part_view, _) = seen.insert(
             &mut ui,
             FeatureSpec::Sketch {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
@@ -192,15 +207,9 @@ impl Model {
         );
         part(ui.send(RequestBody::FinishSketch { quality: None }));
         // The sheets of the spline and of the ellipse, 4 mm high.
-        insert(&mut ui, surface(vec![spline], 4.0));
-        insert(&mut ui, surface(vec![ellipse], 4.0));
-        let (cage, opened) = Cage3::open_in(ui);
-        seen.take(opened.views.first().expect("the base view"));
-        let view = ModelView {
-            faces: seen.faces.values().cloned().collect(),
-            bodies: seen.bodies.clone(),
-            ..opened.views[0].clone()
-        };
+        seen.insert(&mut ui, surface(vec![spline], 4.0));
+        seen.insert(&mut ui, surface(vec![ellipse], 4.0));
+        let (cage, view) = seen.open(ui);
         let mut faces = Vec::new();
         let mut edges: Vec<(NameId, CurveKind, usize)> = Vec::new();
         for face in &view.faces {
@@ -272,6 +281,17 @@ impl Model {
             .find(|e| e.middle.iter().zip(middle).all(|(a, b)| (a - b).abs() < 1e-6))
             .unwrap_or_else(|| panic!("an edge in the middle at {middle:?}"))
             .edge
+    }
+
+    /// The point of the Edge `edge` in the middle of its range.
+    pub(super) fn middle_of(&self, edge: NameId) -> [f64; 3] {
+        self.view
+            .faces
+            .iter()
+            .flat_map(|f| f.edges.iter())
+            .find(|e| e.edge == edge)
+            .expect("an Edge of a Face of the view")
+            .middle
     }
 
     /// A boundary Edge (one Face) of the sheet of the spline: its curve is a NURBS curve.

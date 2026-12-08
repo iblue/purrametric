@@ -38,6 +38,7 @@ mod subd_frames;
 mod subd_session;
 mod subd_tools;
 mod subd_tools_cases;
+mod subd_tools_curved;
 mod subd_tools_matches;
 mod subd_tools_wire;
 
@@ -9332,6 +9333,12 @@ fn two_rectangles(ui: &mut Ui) -> (NameId, NameId, SketchView) {
 /// As [`two_rectangles`], with the sketch of the first rectangle too: its region, its sketch as drawn and that of
 /// the second.
 fn two_rectangle_sketches(ui: &mut Ui) -> (NameId, SketchView, SketchView) {
+    two_sketches(ui, rectangle(10.0, 5.0))
+}
+
+/// As [`two_rectangle_sketches`], with the second sketch drawn by `above`, the operations of a batch on the sketch
+/// 10 above Top.
+fn two_sketches(ui: &mut Ui, above: Vec<SketchOp>) -> (NameId, SketchView, SketchView) {
     let (bottom, below) = rectangle_on_top(ui);
     let top = PlaneChoice::Base { plane: BasePlane::Top };
     let (planed, _) = part(ui.send(RequestBody::Edit {
@@ -9354,9 +9361,7 @@ fn two_rectangle_sketches(ui: &mut Ui) -> (NameId, SketchView, SketchView) {
         feature: sketched.features[2].name,
         quality: None,
     });
-    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
-        ops: rectangle(10.0, 5.0),
-    }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops: above }));
     ui.send(RequestBody::FinishSketch { quality: None });
     (bottom, below, drawn)
 }
