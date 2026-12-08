@@ -2,7 +2,7 @@
 // sections stand one below the other, or side by side as columns. The menu takes the focus when it opens and the keys
 // while it is open: the arrow keys move through the enabled items, Enter and Space run the one in focus, Escape
 // (wherever the focus is) and Tab close it.
-import { type KeyboardEvent, useEffect, useRef } from 'react';
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { ariaKeyShortcuts, type CommandContext, ENTER_KEY, SPACE_KEY, shortcutText } from '../commands/command';
 import { isMenuKey, type MenuPosition, moveInMenu } from '../commands/menu-navigation';
@@ -46,10 +46,10 @@ export function CommandMenu({ sections, context, layout, label, onChoose, onClos
   const menu = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
   const shape = sections.map((section) => section.map((id) => commandById(id).enabled(context)));
-  useEffect(() => {
+  useLayoutEffect(() => {
     // The first enabled item takes the focus as the menu opens, so that the keys reach it (the menu itself if no item
     // is enabled, so that Escape still closes it); a change of what is enabled while it is open leaves the focus where
-    // it is.
+    // it is. Before the menu is painted, so that no key pressed once it shows reaches the button that opened it.
     if (focused.current || menu.current === null) {
       return;
     }
