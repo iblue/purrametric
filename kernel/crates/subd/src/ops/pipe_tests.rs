@@ -101,6 +101,28 @@ fn flat_ends_close_the_pipe_with_discs_in_the_planes_of_the_end_rings() {
 }
 
 #[test]
+fn flat_and_round_ends_close_a_pipe_of_an_odd_count_of_faces_around() {
+    // A pipe of 7 faces around: a grid of 1 × 2 and two rings of 7 at each end, the one triangle of the first ring
+    // included; the rim of every end is a ring of the tube.
+    let cap_faces = 2 + 2 * 7;
+    for (end, rims) in [(PipeEnd::Flat, 14), (PipeEnd::Round, 0)] {
+        let cage = built(&Cage::new(), pipe(straight(), 2.0, [7, 4], [end, end], 2)).cage;
+        assert_eq!(cage.face_count(), 4 * 7 + 2 * cap_faces, "{end:?}");
+        assert_eq!(characteristic(&cage), 2, "{end:?}: a ball");
+        assert!(cage.signed_volume() > 0.0, "{end:?}: faces outward");
+        assert_eq!(creases(&cage), rims, "{end:?}");
+    }
+    // The smallest ring has a triangle for its middle.
+    let cage = built(
+        &Cage::new(),
+        pipe(straight(), 2.0, [3, 2], [PipeEnd::Flat, PipeEnd::Open], 1),
+    )
+    .cage;
+    assert_eq!(cage.face_count(), 2 * 3 + (1 + 3));
+    assert_eq!(characteristic(&cage), 1, "a disc: one end is open");
+}
+
+#[test]
 fn round_ends_close_the_pipe_with_hemispheres() {
     let both = [PipeEnd::Round, PipeEnd::Round];
     let cage = built(&Cage::new(), pipe(straight(), 2.0, [8, 4], both, 2)).cage;
@@ -230,10 +252,6 @@ fn what_cannot_be_built_is_refused_with_its_parameter() {
     }
     assert_eq!(
         fails(&base, pipe(straight(), 1.0, [2, 3], OPEN, 1)),
-        CageError::CountOutOfRange(Parameter::FacesAround)
-    );
-    assert_eq!(
-        fails(&base, pipe(straight(), 1.0, [7, 3], flat, 1)),
         CageError::CountOutOfRange(Parameter::FacesAround)
     );
     assert_eq!(

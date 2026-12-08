@@ -48,7 +48,7 @@ pub struct CylinderParameters {
     /// The height, in millimetres; above the linear resolution.
     pub height: f64,
     /// The number of faces around the axis ([`FACES_AROUND_MIN`](crate::FACES_AROUND_MIN) to
-    /// [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX), and even if an end is capped) and along it (1 to
+    /// [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX)) and along it (1 to
     /// [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX)).
     pub faces: [u32; 2],
     /// The ends that are closed.
@@ -70,7 +70,7 @@ pub struct CylinderParameters {
 ///
 /// # Errors
 /// [`CageError::SizeNotPositive`] for a radius or a height that is not a finite number above the linear resolution;
-/// [`CageError::CountOutOfRange`] for a count outside its range or odd faces around with a cap;
+/// [`CageError::CountOutOfRange`] for a count outside its range;
 /// [`CageError::PositionOutsideModel`] if the cylinder leaves the model space.
 ///
 /// # Cost
@@ -92,7 +92,7 @@ pub(crate) fn run(
         .collect();
     let capped = effective_caps(&rows, parameters.caps);
     let any_cap = capped.bottom || capped.top;
-    let around = faces_around(parameters.faces[0], any_cap)?;
+    let around = faces_around(parameters.faces[0])?;
     let cap_rings = if any_cap { rings(parameters.cap_rings)? } else { 1 };
     let mut blueprint = Blueprint::new();
     add_capped_tube(&mut blueprint, &rows, around, parameters.caps, cap_rings);

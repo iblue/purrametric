@@ -3,7 +3,7 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Frame, SurfaceEval};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin, sqrt};
 
 use crate::cage::Cage;
 use crate::complex::{Complex, SubdFaces};
@@ -290,6 +290,237 @@ fn a_disc_has_a_grid_in_the_middle_with_valences_three_and_four_and_faces_along_
     }
 }
 
+/// The counts of faces around every test of the odd rule runs: the smallest ring, every count up to 9 (both parities and
+/// the squares and the rectangles of the grid), and the default of the tools.
+const AROUND_COUNTS: [u32; 8] = [3, 4, 5, 6, 7, 8, 9, 16];
+
+/// The sides of the centre grid of a disc of `around` faces around, or none for the ring of 3 whose middle is a triangle:
+/// p + q = ⌊around / 2⌋ with sides that differ by at most one.
+fn grid_of(around: usize) -> Option<(usize, usize)> {
+    (around >= 4).then(|| (around / 4, around / 2 - around / 4))
+}
+
+/// The faces, vertices and edges of a disc of `around` faces around and `rings` rings, counted from its construction: the
+/// middle (a grid of p × q quads, or a triangle), and per ring `around` faces, `around` vertices and `around` edges
+/// around plus `around` edges across.
+fn disc_counts(around: usize, rings: usize) -> (usize, usize, usize) {
+    let (faces, vertices, edges) = match grid_of(around) {
+        Some((p, q)) => (p * q, (p + 1) * (q + 1), p * (q + 1) + q * (p + 1)),
+        None => (1, 3, 3),
+    };
+    (
+        faces + rings * around,
+        vertices + rings * around,
+        edges + rings * 2 * around,
+    )
+}
+
+/// The reflection of a point about the line through the origin at the angle `axis` from the x axis, in the plane z = const.
+fn reflected(p: Vec3, axis: f64) -> Vec3 {
+    let (c, s) = (cos(2.0 * axis), sin(2.0 * axis));
+    Vec3::new(c * p.x + s * p.y, s * p.x - c * p.y, p.z)
+}
+
+/// The line a disc of `around` faces around is symmetric about, as its angle from the x axis: the x axis, except for
+/// the odd counts whose grid is a square, whose apex is a corner and whose line is the diagonal of the square.
+fn axis_of(around: usize) -> f64 {
+    if around % 4 == 1 { -TAU / 8.0 } else { 0.0 }
+}
+
+/// Every point of `points` has its mirror image about `axis` among them, within a micrometre.
+#[track_caller]
+fn assert_symmetric(points: &[Vec3], axis: f64, what: &str) {
+    for &p in points {
+        let mirror = reflected(p, axis);
+        assert!(
+            points.iter().any(|&q| q.dist(mirror) < 1.0e-6),
+            "{what}: the point {p:?} has no mirror image about the axis at {axis}"
+        );
+    }
+}
+
+#[test]
+fn a_disc_of_any_count_has_the_elements_the_rule_gives_and_is_a_surface_in_its_plane() {
+    for around in AROUND_COUNTS {
+        for rings in [1, 2] {
+            let n = around as usize;
+            let cage = built(disc(around, 0.0, rings));
+            let (faces, vertices, edges) = disc_counts(n, rings as usize);
+            assert_eq!(cage.face_count(), faces, "{around} faces around, {rings} rings: faces");
+            assert_eq!(
+                cage.vertex_count(),
+                vertices,
+                "{around} faces around, {rings} rings: vertices"
+            );
+            assert_eq!(cage.edge_count(), edges, "{around} faces around, {rings} rings: edges");
+            assert_eq!(characteristic(&cage), 1, "a disc: {around}");
+            let topology = cage.topology();
+            let complex = assert_sound(&cage, |p| p.z, false);
+            // The surface faces along +z everywhere (the cage of a ring of 3, 5 or 7 faces with two rings folds over its
+            // grid, the surface does not).
+            for face in complex.faces() {
+                let range = face.surface.knot_range();
+                for i in 0..=4 {
+                    for j in 0..=4 {
+                        let u = range.min.x + (range.max.x - range.min.x) * i as f64 / 4.0;
+                        let v = range.min.y + (range.max.y - range.min.y) * j as f64 / 4.0;
+                        let normal = face.surface.normal(u, v) * if face.reversed { -1.0 } else { 1.0 };
+                        assert!(
+                            normal.z > 0.5,
+                            "{around} faces around: the surface faces along +z: {normal:?}"
+                        );
+                    }
+                }
+            }
+            assert!(
+                worst(&samples(&complex, 4), |p| p.z) < LINEAR_RESOLUTION,
+                "{around}: in the plane"
+            );
+            // A face that is not a quad is the one triangle of an odd ring, or the middle of the ring of 3.
+            let not_quads = (0..topology.face_count())
+                .filter(|&f| topology.face_sides(FaceIndex::from_at(f)) != 4)
+                .count();
+            assert_eq!(
+                not_quads,
+                usize::from(n % 2 == 1),
+                "{around}: the faces that are not quads"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_irregular_vertices_of_a_disc_are_the_corners_of_its_grid_and_the_apex_of_an_odd_ring() {
+    for around in AROUND_COUNTS {
+        let n = around as usize;
+        let cage = built(disc(around, 0.0, 2));
+        let topology = cage.topology();
+        let inside: Vec<usize> = (0..topology.vertex_count())
+            .map(VertexIndex::from_at)
+            .filter(|&v| !topology.is_boundary_vertex(v))
+            .map(|v| topology.valence(v))
+            .collect();
+        let count = |valence: usize| inside.iter().filter(|&&v| v == valence).count();
+        // Inside the disc every vertex has valence 4 but the corners of the grid (3 each, 4 for the one the apex of the
+        // triangle is at), the apex in the middle of a side (5), and the three vertices of the triangle of the ring of 3.
+        let (threes, fives) = match (n, n % 2, n % 4) {
+            (3, _, _) => (3, 0),
+            (_, 0, _) => (4, 0),
+            (_, _, 1) => (3, 0),
+            _ => (4, 1),
+        };
+        assert_eq!(count(3), threes, "{around}: valence 3");
+        assert_eq!(count(5), fives, "{around}: valence 5");
+        assert_eq!(
+            inside.iter().filter(|&&v| v > 5).count(),
+            0,
+            "{around}: no valence above 5"
+        );
+        // The vertices of the circle are boundary vertices with two faces (valence 3), also at the triangle of an odd
+        // ring.
+        let rim: Vec<usize> = (0..topology.vertex_count())
+            .map(VertexIndex::from_at)
+            .filter(|&v| topology.is_boundary_vertex(v))
+            .map(|v| topology.valence(v))
+            .collect();
+        assert_eq!(rim, vec![3; n], "{around}: the circle");
+    }
+}
+
+#[test]
+fn a_disc_is_mirror_symmetric_about_the_line_through_its_apex_for_every_count() {
+    for around in AROUND_COUNTS {
+        let cage = built(disc(around, 0.0, 2));
+        let axis = axis_of(around as usize);
+        assert_symmetric(&cage.positions(), axis, &format!("{around} faces around: the cage"));
+        assert_symmetric(
+            &limit_points(&cage),
+            axis,
+            &format!("{around} faces around: the limit points"),
+        );
+    }
+}
+
+#[test]
+fn the_boundary_of_a_disc_of_an_odd_count_is_the_circle_whose_cage_has_the_radius_of_the_closed_form() {
+    for around in [3, 5, 7, 9, 15, 31] {
+        let cage = built(disc(around, 0.0, 2));
+        let complex = surface_of(&cage);
+        let sag = worst(&along_sharp_edges(&complex, 41), |p| rho(p) - 10.0);
+        assert!(
+            (sag - spline_sag(10.0, around as usize)).abs() < 1e-5,
+            "the boundary of {around} faces around sags by {sag}, the closed form says {}",
+            spline_sag(10.0, around as usize)
+        );
+        let topology = cage.topology();
+        let expected = cage_radius(10.0, around as usize);
+        let rim: Vec<Vec3> = (0..topology.vertex_count())
+            .map(VertexIndex::from_at)
+            .filter(|&v| topology.is_boundary_vertex(v))
+            .map(|v| cage.position_at(v))
+            .collect();
+        assert_eq!(rim.len(), around as usize);
+        assert!(
+            rim.iter()
+                .all(|&p| (rho(p) - expected).abs() < 10.0 * LINEAR_RESOLUTION),
+            "{around}"
+        );
+    }
+}
+
+#[test]
+fn a_capped_cylinder_or_cone_of_any_count_is_closed_symmetric_and_on_its_shape() {
+    for around in AROUND_COUNTS {
+        let n = around as usize;
+        let (cap_faces, _, _) = disc_counts(n, 2);
+        for (radii, name) in [
+            ([10.0, 10.0], "cylinder"),
+            ([10.0, 4.0], "cone"),
+            ([10.0, 0.0], "pointed cone"),
+        ] {
+            let op = match name {
+                "cylinder" => cylinder(around, 3, BOTH, 2),
+                _ => cone(radii, around, 3, BOTH),
+            };
+            let cage = built(op);
+            let caps = if name == "pointed cone" { 1 } else { 2 };
+            assert_eq!(
+                cage.face_count(),
+                3 * n + caps * cap_faces,
+                "{name} of {around} faces around: faces"
+            );
+            assert_eq!(characteristic(&cage), 2, "{name} of {around}: a sphere");
+            let creases = cage.edges().filter(|(_, e)| e.sharpness() == Sharpness::Crease).count();
+            assert_eq!(creases, caps * n, "{name} of {around}: the rims");
+            assert_sound(&cage, |p| from_revolution(p, radii, 25.0, BOTH), true);
+            assert_symmetric(
+                &cage.positions(),
+                axis_of(n),
+                &format!("{name} of {around} faces around"),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cone_with_a_tip_takes_an_odd_count_as_a_fan_with_or_without_a_cap() {
+    for around in [3, 5, 7, 9] {
+        let open = built(cone([10.0, 0.0], around, 2, NONE));
+        let capped = built(cone([10.0, 0.0], around, 2, BOTH));
+        let (cap_faces, _, _) = disc_counts(around as usize, 2);
+        assert_eq!(open.face_count(), 2 * around as usize, "{around}: a fan and a ring");
+        assert_eq!(
+            capped.face_count(),
+            open.face_count() + cap_faces,
+            "{around}: and the cap at the base"
+        );
+        let tip = capped.vertices().find(|(_, v)| v.is_corner()).expect("the tip");
+        let topology = capped.topology();
+        let index = topology.vertex_index(tip.0).expect("a vertex");
+        assert_eq!(topology.valence(index), around as usize, "{around}: the fan");
+    }
+}
+
 #[test]
 fn the_boundary_of_a_disc_is_the_circle_whose_cage_has_the_radius_of_the_closed_form() {
     for around in [8, 12, 16, 30] {
@@ -405,10 +636,6 @@ fn the_errors_of_a_disc_are_named() {
     );
     assert_eq!(
         bad(with(&|d| d.faces_around = 2)),
-        CageError::CountOutOfRange(Parameter::FacesAround)
-    );
-    assert_eq!(
-        bad(with(&|d| d.faces_around = 7)),
         CageError::CountOutOfRange(Parameter::FacesAround)
     );
     assert_eq!(
@@ -548,10 +775,6 @@ fn the_errors_of_a_cylinder_are_named() {
         CageError::CountOutOfRange(Parameter::FacesAround)
     );
     assert_eq!(
-        fails(&cage, with(&|c| c.faces[0] = 9)),
-        CageError::CountOutOfRange(Parameter::FacesAround)
-    );
-    assert_eq!(
         fails(&cage, with(&|c| c.faces[1] = 0)),
         CageError::CountOutOfRange(Parameter::FacesAlong)
     );
@@ -559,7 +782,7 @@ fn the_errors_of_a_cylinder_are_named() {
         fails(&cage, with(&|c| c.cap_rings = 0)),
         CageError::CountOutOfRange(Parameter::Rings)
     );
-    // Odd faces around and the cap rings do not matter without a cap.
+    // The cap rings do not matter without a cap.
     let open = with(&|c| (c.faces[0], c.caps, c.cap_rings) = (9, NONE, 0));
     assert_eq!(
         Cage::new()
@@ -663,7 +886,7 @@ fn the_errors_of_a_cone_are_named() {
         CageError::SizeNotPositive(Parameter::Height)
     );
     assert_eq!(
-        fails(&cage, with(&|c| c.faces[0] = 7)),
+        fails(&cage, with(&|c| c.faces[0] = 2)),
         CageError::CountOutOfRange(Parameter::FacesAround)
     );
     assert_eq!(
