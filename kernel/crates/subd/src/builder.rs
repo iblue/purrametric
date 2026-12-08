@@ -168,6 +168,66 @@ impl CageBuilder {
         id
     }
 
+    /// Adds a copy of every element of `source`, shifted by `offset`: its vertices with their corner and frozen tags,
+    /// its faces with the corners in the same order, and its edges with their sharpness. The copies get the next
+    /// numbers of their kinds, vertices and faces in the order of `source`, and the copy is a component of its own: it
+    /// shares no vertex with what the builder held.
+    ///
+    /// The symmetries of `source` are not copied: they relate elements of `source` and say nothing of the copy.
+    ///
+    /// # Parameters
+    /// - `source`: the cage to copy.
+    /// - `offset`: the shift of every position.
+    ///
+    /// # Returns
+    /// The handles of the copies of the vertices of `source`, in the order of [`Cage::vertices`].
+    ///
+    /// # Cost
+    /// O((vertices + edges + faces) log edges) of `source`, the copies of the edges being found by their ends.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder};
+    ///
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let corners = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&corners);
+    /// let square = builder.finish().cage;
+    /// // Two squares side by side: two components of four vertices each.
+    /// let mut builder = CageBuilder::new(&square);
+    /// builder.add_copy(&square, Vec3::new(3.0, 0.0, 0.0));
+    /// let cage = builder.finish().cage;
+    /// assert_eq!((cage.vertex_count(), cage.edge_count(), cage.face_count()), (8, 8, 2));
+    /// ```
+    pub fn add_copy(&mut self, source: &Cage, offset: Vec3) -> Vec<CageVertexId> {
+        let mut copies = BTreeMap::new();
+        let ids: Vec<CageVertexId> = source
+            .vertices()
+            .map(|(id, vertex)| {
+                let copy = self.add_vertex(vertex.position + offset);
+                self.set_corner(copy, vertex.corner);
+                self.set_frozen(copy, vertex.frozen);
+                copies.insert(id, copy);
+                copy
+            })
+            .collect();
+        for (_, face) in source.faces() {
+            let corners: Vec<CageVertexId> = face.corners().iter().map(|corner| copies[corner]).collect();
+            self.add_face(&corners);
+        }
+        for (_, edge) in source.edges() {
+            if !matches!(edge.sharpness, Sharpness::Smooth) {
+                let [a, b] = edge.vertices();
+                let copy = self
+                    .edge_between(copies[&a], copies[&b])
+                    .expect("a side of a copied face: the edge of the source has a copy");
+                self.set_sharpness(copy, edge.sharpness);
+            }
+        }
+        ids
+    }
+
     /// Gives a face other corners, keeping its number and its handle. The edges of the new sides that do not exist
     /// are created; the edges of the old sides stay, and go at the end if no face has them as a side any more.
     ///

@@ -309,7 +309,9 @@ impl Blueprint {
         Ok(unknowns.iter().map(|vertex| solution.positions[vertex.at()]).collect())
     }
 
-    /// Adds the shape to a cage as a component of its own, placed in a frame, with its limit points at the nominal places.
+    /// Adds the shape to a cage as a component of its own, placed in a frame, with its limit points at the nominal places
+    /// where no face of that cage turns over, and otherwise the nearest to them in least squares under the linear
+    /// constraints that keep every face facing along its nominal side.
     ///
     /// # Parameters
     /// - `cage`: the cage the shape is added to.

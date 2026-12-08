@@ -137,6 +137,30 @@ impl Counter {
 /// The number of variants of [`Counter`], the length of a [`CounterSet`]. Follows from the enum.
 pub const COUNTER_COUNT: usize = Counter::LeafCopies as usize + 1;
 
+/// How far above its measured value a counted quantity may rise before a test of its cost fails, in percent. A counter
+/// is deterministic, so no scatter of a machine needs a margin; it leaves room for a change of the algorithm that does
+/// the same work a little differently, and little enough that a change that does more work (an update that turns into a
+/// full rebuild) fails.
+pub const BOUND_MARGIN_PERCENT: usize = 10;
+
+/// The upper bound a test of cost sets for a counted quantity (the faces of an update, the bytes of an answer, the
+/// terms of a layout) that was measured as `measured`: `measured` plus [`BOUND_MARGIN_PERCENT`], rounded up to a whole
+/// number of tens so that the bound in the source does not look like a measurement.
+///
+/// # Examples
+/// ```
+/// use pm_trace::counter_bound;
+///
+/// // 400 and a tenth: 440.
+/// assert_eq!(counter_bound(400), 440);
+/// // 33 and a tenth is 36.3, up to 40.
+/// assert_eq!(counter_bound(33), 40);
+/// ```
+pub const fn counter_bound(measured: usize) -> usize {
+    const TEN: usize = 10;
+    (measured * (100 + BOUND_MARGIN_PERCENT)).div_ceil(100).div_ceil(TEN) * TEN
+}
+
 /// One value per counter.
 ///
 /// Invariant: `values[c.index()]` is the value of counter `c`; the array has exactly one slot per variant, guaranteed
@@ -214,6 +238,23 @@ mod tests {
         for (i, c) in Counter::ALL.iter().enumerate() {
             assert_eq!(c.index(), i);
             assert_eq!(format!("{c:?}"), c.name());
+        }
+    }
+
+    #[test]
+    fn a_bound_is_at_least_the_margin_above_the_measure_and_a_multiple_of_ten() {
+        for measured in [0, 1, 9, 10, 11, 33, 100, 241_450] {
+            let bound = counter_bound(measured);
+            assert_eq!(bound % 10, 0);
+            assert!(
+                bound * 100 >= measured * (100 + BOUND_MARGIN_PERCENT),
+                "{measured}: {bound}"
+            );
+            // No more than ten above the margin: the rounding does not hide a regression.
+            assert!(
+                bound * 100 < measured * (100 + BOUND_MARGIN_PERCENT) + 1000,
+                "{measured}: {bound}"
+            );
         }
     }
 

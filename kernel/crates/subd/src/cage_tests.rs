@@ -135,6 +135,47 @@ fn the_builder_reports_what_it_created_and_not_what_it_removed_again() {
 }
 
 #[test]
+fn a_copy_is_a_component_of_its_own_with_the_tags_and_the_shift_of_its_source() {
+    let plain = grid(2, 2, |_, _| 0.0);
+    let creased = tagged(&plain, 2, &[((0, 0), (1, 0))], Sharpness::Crease);
+    let creased = tagged(&creased, 2, &[((1, 1), (2, 1))], Sharpness::Semi(1.5));
+    let mut builder = CageBuilder::new(&creased);
+    builder.set_corner(grid_vertex(&creased, 2, 1, 1), true);
+    builder.set_frozen(grid_vertex(&creased, 2, 0, 0), true);
+    let source = builder.finish().cage;
+    let offset = Vec3::new(10.0, 0.0, 0.0);
+    let mut builder = CageBuilder::new(&source);
+    let copies = builder.add_copy(&source, offset);
+    let cage = builder.finish().cage;
+    assert!(cage.check().is_ok());
+    assert_eq!(cage.vertex_count(), 2 * source.vertex_count());
+    assert_eq!(cage.edge_count(), 2 * source.edge_count());
+    assert_eq!(cage.face_count(), 2 * source.face_count());
+    assert_eq!(cage.topology().component_count(), 2, "no vertex is shared");
+    assert_eq!(copies.len(), source.vertex_count());
+    for ((_, vertex), &copy) in source.vertices().zip(&copies) {
+        let copied = cage.vertex(copy);
+        assert_eq!(copied.position(), vertex.position() + offset);
+        assert_eq!(
+            (copied.is_corner(), copied.is_frozen()),
+            (vertex.is_corner(), vertex.is_frozen())
+        );
+    }
+    // Every edge of the source has its copy between the copies of its ends, with the same sharpness.
+    let index: std::collections::BTreeMap<_, _> = source
+        .vertices()
+        .map(|(id, _)| id)
+        .zip(copies.iter().copied())
+        .collect();
+    let mut builder = CageBuilder::new(&cage);
+    for (_, edge) in source.edges() {
+        let [a, b] = edge.vertices();
+        let copy = builder.edge_between(index[&a], index[&b]).expect("a copy of the edge");
+        assert_eq!(cage.edge(copy).sharpness(), edge.sharpness());
+    }
+}
+
+#[test]
 fn edge_between_finds_an_edge_in_either_order() {
     let (cage, [a, b, c]) = triangle();
     let mut builder = CageBuilder::new(&cage);

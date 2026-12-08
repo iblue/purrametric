@@ -38,6 +38,9 @@ const SECTIONS_CLOSED_MIN: usize = 3;
 /// What holds exactly: the limit point of every vertex of the sections is its sample on the section, so the surface passes
 /// through the sections at their samples, and every vertex of a row between sections has its limit point on the spline of
 /// its column. Between the samples the surface is the cubic spline through them.
+/// This holds where no face of that cage turns over; where one would, the limit points are the nearest to the samples
+/// under the linear constraints that keep every face facing its nominal side, the rule by which every created shape is
+/// placed, and they leave the samples near those faces.
 ///
 /// # Examples
 /// ```

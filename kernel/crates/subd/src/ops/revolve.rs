@@ -35,6 +35,9 @@ use crate::source::GeometrySource;
 /// of the chain. Where the grid is a plain tensor product the cage points are those of the chain fitted and of the
 /// radius rule of a ring of m vertices (R · 6 / (4 + 2 cos(2π / m))); at a pole they are solved so that the limit
 /// points still lie on the samples. Between the limit points the surface is the cubic spline through them.
+/// This holds where no face of that cage turns over; where one would, the limit points are the nearest to the samples
+/// under the linear constraints that keep every face facing its nominal side, the rule by which every created shape is
+/// placed, and they leave the samples near those faces.
 ///
 /// # Examples
 /// ```

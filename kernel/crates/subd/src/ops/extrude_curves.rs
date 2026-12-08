@@ -25,6 +25,9 @@ use crate::source::GeometrySource;
 /// (the limit point of every vertex of the first row is its sample on the curve, and of the last row the sample moved),
 /// and the rows between lie at equal fractions of the distance. Between the samples the surface is the cubic spline
 /// through them.
+/// This holds where no face of that cage turns over; where one would, the limit points are the nearest to the samples
+/// under the linear constraints that keep every face facing its nominal side, the rule by which every created shape is
+/// placed, and they leave the samples near those faces.
 ///
 /// # Examples
 /// ```

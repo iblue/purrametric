@@ -1,6 +1,6 @@
 # SubD modelling
 
-**Status: signed off on 2026-12-07 by the model, on the user's instruction to sign the plan off itself and to coordinate its implementation. Nothing is built yet. Open points are at the end; a stage that meets one of them stops and reports instead of adding a rule.**
+**Status: signed off on 2026-12-07 by the model, on the user's instruction to sign the plan off itself and to coordinate its implementation. Built (2026-12-08): every stage of section 12 and every tool of section 2; where the code differs from a section, its "as built" notes say so. Open points are at the end; work that meets one of them stops and reports instead of adding a rule.**
 
 It covers the tools, the data structures, the algorithms, the Surfaces, the protocol, the UI, the costs, the tests and the stages of the implementation. The other surface features are in [surface-features.md](surface-features.md), the fill that closes holes in sheets in [meownurbs.md](meownurbs.md), the continuity measurement the tests use in the tab Evaluate (`pm-analysis`, module `continuity`). How code is documented is in [writing-docs.md](writing-docs.md).
 
@@ -608,7 +608,7 @@ Of the 52 combinations the deviation fell by more than a tenth in 36, rose by mo
 
 | Case | Constraints | Result |
 |---|---|---|
-| no face of the cage of the nominal places turns over (every flat disc, cap, flat end of a Pipe, every round end whose bands are not far wider than the rings) | not built | that cage, bit for bit |
+| no face of the cage of the nominal places turns over (every flat disc, cap, flat end of a Pipe, every round end whose bands are not far wider than the rings) | none | that cage, bit for bit |
 | some face of it turns over (the ratio above) | those of every face with a nominal polygon that has a side and is star-shaped about its mean | the minimum of the squared misses of the limit points under them; the limit points of the vertices around the rim leave their places, those far from it stay near theirs |
 | a face with a nominal polygon that has no side or is not star-shaped | none | not part of the decision and not constrained |
 | a corner of a face that is not solved for (a vertex that stays) | its position enters as a constant | |
@@ -955,7 +955,7 @@ The cage layer of the viewer, the mode in the store, the controller, the page, t
 - **The icons** were signed off by the user on 2026-12-08 ([ui/icons.md](ui/icons.md)).
 - **A refused preview leaves no preview.** When the kernel refuses the values of a tool in a preview, the kernel still holds the preview of the values before; the store then ends it, so that the cage shown is the one the history has, beside the reason of the refusal. A newer preview that is already waiting is not touched. The commands of the selection queries are enabled by what each needs selected (Grow, Shrink and Linked need an element, Select between two of one kind), not only by whether they have a question to ask.
 - **Every command of the tab has an end-to-end test.** The module comment of `app/e2e/subd-every-tool.spec.ts` lists every command and the test that drives it against both kernels; a unit test of the UI reads the table and the registry and fails for a command without a test.
-- **Measured: a Boolean of a SubD box with a cylinder whose cap lies in the bottom plane of the box fails** with `Operation.Boolean.IntersectionFailed.Coincident`, most likely because the bottom of the cage is flat in the middle, so that its NURBS Surface coincides with the plane of the cap. The end-to-end test uses a cylinder that crosses the face.
+- **A Boolean of a SubD box with a cylinder whose cap lies in the bottom plane of the box** failed at stage 6 with `Operation.Boolean.IntersectionFailed.Coincident`: the bottom of the cage is flat in the middle, so its NURBS Surface coincides with the plane of the cap. Since the contact of two Surfaces is classified on the pieces over their ranges (the band method of the intersection), coincident and tangent contact are no errors and these Booleans build: the part tests `boolean/pebble-united-with-a-cylinder-on-its-bottom` and its siblings in [subd-interop.md](subd-interop.md). The end-to-end test still uses a cylinder that crosses the face.
 
 ## 10. Costs and performance
 
@@ -993,7 +993,25 @@ The layout is the largest item. It is dropped when the mode ends; a regeneration
 
 ### 10.4 Budgets
 
-Part tests under `kernel/parts/perf` and unit benchmarks pin the targets: opening the large cage, a drag frame of 100 vertices, an Insert Loop on it, its conversion to a Body. They are budgets in the sense of the README: counters fail everywhere, times with `--perf`.
+Three tests pin the four targets of this section, each on the part of the cost it can reach. All counters are deterministic, so they fail everywhere; a bound is the measured value plus 10% (`pm_trace::counter_bound`, rounded up to tens), which leaves room for a change that does the same work a little differently and fails a change that does more (an update that turns into a full rebuild). A time is checked only with `--perf`, as the README describes; it is the measured median plus 30%, rounded to tens, a regression gate and no claim that the target of 10.1 is met.
+
+| Test | What it runs | What it bounds |
+|---|---|---|
+| part test `perf/large-cage-of-25-boxes` | the large cage (25 boxes of 8 × 8 × 8 faces in a grid of 5 × 5, apart: 9600 faces, 9650 vertices, 200 irregular vertices, option `Merged`) as one Subd feature, generated by `pm-testing subd large-cage-of-25-boxes` | its conversion to Bodies: the counters `curve_evaluations` and `surface_evaluations` (measured 256200 each, bound 281820) and the time of the feature `"Subd 1"` (measured 300 ms, budget 390 ms: layout, surface, conversion, naming and check) |
+| unit test `cost_tests` of `pm-subd` | the same cage through the layout, the surface, an update of 100 moved vertices (scattered and neighbouring) and the update of the meshes | per option (`Merged`, `PerCageFace`): the faces, points and terms of the layout (the memory of the stencils), the control points of the surface, the faces and control points an update makes again, and that the meshes made again are exactly those faces |
+| session test `a_cage_of_ten_thousand_faces_costs_in_time_and_bytes` | a plane of 100 × 100 faces through `OpenSubd`, `PreviewSubd` of 100 neighbouring vertices and `EditSubd` with an Insert Loop | per option and request: the faces of the surface sent and the bytes of the envelope. With `Merged` the plane is one Face, so the bound is one Face per request; with `PerCageFace` the preview and the Insert Loop send 400 of the 10⁴ Faces |
+
+The times of the unit and the session test are printed and never asserted. The measured values of the unit test, at the density 4:
+
+| Counter | `Merged` | `PerCageFace` |
+|---|---|---|
+| faces of the layout | 1350 | 15000 |
+| points, terms of the stencils | 38650, 241450 (3.1 MB) | 38650, 241450 (3.1 MB) |
+| control points of the surface | 105750 | 329400 |
+| 100 neighbouring vertices moved: faces, control points made again | 33, 2965 | 246, 5358 |
+| 100 scattered vertices moved: faces, control points made again | 455, 51823 | 2338, 51370 |
+
+Against the targets of 10.1, in the build with optimizations and one thread: the layout of the large cage takes 70 to 110 ms (target 100 ms); a drag frame of 100 neighbouring vertices takes 3.5 ms for the surface and 3 to 4 ms for the meshes, together about 7 ms against the target of 4 ms, so the target is missed by a factor of about 1.7; 100 scattered vertices reach 455 to 2338 faces and take 37 to 70 ms for the surface alone. The stencils take 3.1 MB, far below the 25 MB estimated in 10.3, because the points shared by neighbouring cells are stored once.
 
 ### 10.5 Measured with the session (stage 5)
 
