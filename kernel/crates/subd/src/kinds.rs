@@ -53,8 +53,46 @@ impl Cage {
     /// assert!(cage.is_sharp_edge(EdgeIndex::from_at(0)));
     /// ```
     pub fn is_sharp_edge(&self, edge: EdgeIndex) -> bool {
+        matches!(self.edge_sharpness(edge), Sharpness::Crease)
+    }
+
+    /// The sharpness by which the surface runs across the edge: `Crease` for a boundary edge, whatever its tag (the
+    /// surface ends there and has nothing to run on into), the tag of the edge otherwise. Every rule of the surface
+    /// reads the sharpness of an edge through this; the tag of a boundary edge acts once a face is added beside it.
+    ///
+    /// # Parameters
+    /// - `edge`: the dense index of the edge in the topology of this cage.
+    ///
+    /// # Preconditions
+    /// The cage meets the invariants the index depends on ([`Cage::topology`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_subd::{Cage, CageBuilder, Sharpness};
+    ///
+    /// // Two triangles on the diagonal b-d of a square; the diagonal and the side a-b are tagged alike.
+    /// let mut builder = CageBuilder::new(&Cage::new());
+    /// let [a, b, c, d] = [Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y, Vec3::Y].map(|p| builder.add_vertex(p));
+    /// builder.add_face(&[a, b, d]);
+    /// builder.add_face(&[b, c, d]);
+    /// let diagonal = builder.edge_between(b, d).expect("the shared side");
+    /// let side = builder.edge_between(a, b).expect("a side of the first triangle");
+    /// builder.set_sharpness(diagonal, Sharpness::Semi(2.0));
+    /// builder.set_sharpness(side, Sharpness::Semi(2.0));
+    /// let cage = builder.finish().cage;
+    /// let index = |edge| cage.topology().edge_index(edge).expect("an edge of the cage");
+    /// // The surface runs across the diagonal as tagged and ends at the side, a boundary edge.
+    /// assert_eq!(cage.edge_sharpness(index(diagonal)), Sharpness::Semi(2.0));
+    /// assert_eq!(cage.edge_sharpness(index(side)), Sharpness::Crease);
+    /// ```
+    pub fn edge_sharpness(&self, edge: EdgeIndex) -> Sharpness {
         let topology = self.topology();
-        topology.is_boundary_edge(edge) || matches!(self.edge(topology.edge_id(edge)).sharpness(), Sharpness::Crease)
+        if topology.is_boundary_edge(edge) {
+            Sharpness::Crease
+        } else {
+            self.edge(topology.edge_id(edge)).sharpness()
+        }
     }
 
     /// The sectors of a vertex: the maximal runs of its faces between two sharp edges, or all its faces if it has at

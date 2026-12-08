@@ -1,0 +1,18 @@
+description = "Bug report 2026-12-07-234236 with the side front: the Subd sheet (a box cage of 20 mm open at a quad of its bottom, whose four boundary edges carry the tag semi-sharp 4) thickened by 2 in front. Failed with SurfaceEnds: the tag on a boundary edge refined the cells beside the boundary to level 4, which put regular cells of the limit surface with a radius of 1.80 mm in front beside the caps of the two boundary vertices of three faces; the boundary is sharp whatever its tag, the cells stay at level 1, and the least radius in front, sampled on a grid of 41 x 41 places per Face, is 2.23 mm."
+# Checked against the mesh of the cage (15360 triangles): area A = 1167.77 mm2, the integral of k1 + k2 (positive where
+# the sheet bends towards its front) -201.48 mm, of K over the inner vertices 7.36. Steiner for the layer of t = 2 in
+# front, A t - t2/2 int(k1 + k2) + t3/3 int(K) = 2335.55 + 402.96 + 19.63 = 2758.14 mm3, against 2759.02 here. The area
+# is A, its offset A - t int(k1 + k2) + t2 int(K) = 1600.18, and the sides about the boundary of 59.15 mm times t,
+# 118.29: 2886.24 mm2 against 2898.18 (the offset of the boundary is longer where the sheet is convex in front).
+# Euler: 148 - 280 + 134 = 2.
+
+[[bodies]]
+name = "Subd 6 · Body(Subd 6 / CageFace 2)"
+shells = 1
+faces = 134
+edges = 280
+vertices = 148
+genus = 0
+volume = 2759.0167319226516
+area = 2898.176162077165
+centroid = [-0.9173458905458974, 1.7421252396180915, 7.773398585287936]

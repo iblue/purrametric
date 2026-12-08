@@ -215,12 +215,13 @@ pub(crate) fn cell_levels(cage: &Cage, fans: &Fans) -> Vec<u8> {
 }
 
 /// The level the cells at a vertex need by rule 1: the number of refinement steps after which the finite sharpness of
-/// the greatest semi-sharp edge at the vertex is gone, at least the first level.
+/// the greatest semi-sharp edge at the vertex is gone, at least the first level. A boundary edge has no finite
+/// sharpness, whatever its tag ([`Cage::edge_sharpness`]).
 fn sharpness_levels(cage: &Cage, vertex: VertexIndex) -> u8 {
     let topology = cage.topology();
     let mut steps = FIRST_LEVEL;
     for edge in topology.ring(vertex).spokes {
-        if let Sharpness::Semi(s) = cage.edge(topology.edge_id(edge)).sharpness() {
+        if let Sharpness::Semi(s) = cage.edge_sharpness(edge) {
             steps = steps.max(f64::from(s).ceil() as u8);
         }
     }

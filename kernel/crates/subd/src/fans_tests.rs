@@ -6,10 +6,11 @@ use crate::builder::CageBuilder;
 use crate::cage::Cage;
 use crate::complex::{CapVertex, Complex, FaceKind, SubdFaces};
 use crate::fan::FanShape;
+use crate::ids::EdgeIndex;
 use crate::kinds::VertexKind;
 use crate::layout::Layout;
 use crate::refine::Mesh;
-use crate::sharpness::Sharpness;
+use crate::sharpness::{SHARPNESS_MAX, Sharpness};
 use crate::surface_support::{cage_of, kinds, planar_fan, polygon, prism, sphere};
 use crate::test_support::{cube, grid, tagged};
 
@@ -118,6 +119,32 @@ fn a_cell_at_a_semi_sharp_edge_is_refined_until_its_sharpness_is_gone() {
     // The cells at the two end vertices of the edge, one per face of the vertex: 4 faces at each end.
     assert_eq!(counts, vec![(1, 4 * 16 - 8), (3, 8)]);
     assert_eq!(kinds(&complex).1, 0);
+}
+
+#[test]
+fn a_semi_sharp_tag_on_a_boundary_edge_refines_no_cell_and_leaves_the_surface_as_it_is_without_the_tag() {
+    // A boundary edge is sharp whatever its tag: the surface ends there. The general case is the cage without the tags,
+    // a curved grid and the fan of three faces at a boundary vertex, whose cells are a cap.
+    for cage in [
+        grid(4, 4, |i, j| 0.1 * ((i * j) % 3) as f64),
+        planar_fan(FanShape::new(VertexKind::Crease, 3)),
+    ] {
+        let mut builder = CageBuilder::new(&cage);
+        let topology = cage.topology();
+        for edge in (0..topology.edge_count()).map(EdgeIndex::from_at) {
+            if topology.is_boundary_edge(edge) {
+                builder.set_sharpness(topology.edge_id(edge), Sharpness::Semi(SHARPNESS_MAX));
+            }
+        }
+        let tagged = builder.finish().cage;
+        let ((layout, complex), (bare_layout, bare)) = (converted(&tagged), converted(&cage));
+        assert_eq!(level_counts(&layout), level_counts(&bare_layout));
+        assert_eq!(level_counts(&layout), vec![(1, layout.levels.len())]);
+        assert_eq!(complex.faces().len(), bare.faces().len());
+        for (face, bare) in complex.faces().iter().zip(bare.faces()) {
+            assert_eq!(face.surface.points(), bare.surface.points());
+        }
+    }
 }
 
 #[test]
