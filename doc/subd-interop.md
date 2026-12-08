@@ -37,7 +37,7 @@ A result builds and is valid (the part test checks it), and its numbers agree wi
 | Extrude | `extrude/pebble-up-to-its-top-face` | builds: a cylinder ending on the Face | π r² · height of the mesh above the axis, 2.747 mm³ |
 | Loft | `loft/barrel-rim-to-a-circle` | builds: a sheet from the ring Edge to a circle | frustum 139 mm² |
 | Surface Sketch | `surface-sketch/saddle-across-smooth-edges` | builds on five Faces joined by smooth Edges; a set closing around a vertex of valence other than 4 is refused (`NoFlattening`), one mixing flat patches and caps too (`DevelopmentsDoNotFit`), without a feature | |
-| Split Line | `split-line/saddle-split-by-a-circle` | builds, the two pieces of the disc deleted (a part that ends in a Split Line has Faces side by side on one surface, which the check of the runner refuses) | the sheet loses π r² = 0.785 mm² |
+| Split Line | `split-line/saddle-split-by-a-circle` | builds, the two pieces of the disc deleted (Faces side by side on one surface across the Edges a Split Line made are no failure of the check of the runner, where the Faces lie on analytic surfaces) | the sheet loses π r² = 0.785 mm² |
 | Hole | `hole/pebble-from-a-sketch-above` | builds | bore π r² (d + r / 3 tan 59°) = 23.70 mm³; removed 23.69 |
 | Mirror | `mirror/pebble-beside-its-image`, `mirror/pebble-united-with-its-image` | build | the union against a column integration of two meshes |
 | Pattern | `pattern/pebble-in-a-row` | builds, three Bodies | volumes and centroids; the gap between creases from Measure, 1.84 mm |
