@@ -60,7 +60,7 @@ use pm_geometry::{
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{
-    BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef, World,
+    BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexId, VertexRef, World,
 };
 
 use crate::source::Against;
@@ -908,6 +908,33 @@ pub trait FaceAlgorithmsEdgeRef {
     /// The edge has two lanes in different faces.
     fn convexity(self, t: f64) -> Convexity;
 
+    /// The parameter of the edge at its vertex `v` and the direction of the edge there, a unit vector pointing away
+    /// from `v` along the edge: the direction in which the surfaces of its two faces cross there, n_a × n_b at the
+    /// points of its lanes (the normals [`FaceAlgorithmsEdgeRef::convexity`] reads the opening from), with the sense of
+    /// the tangent of its curve. The tangent of the curve itself ([`EdgeRef::leaving`], normalized) only where the faces
+    /// give no direction: at an edge with one lane or more than two, a slit, an edge stored as smooth, and where the
+    /// normals of the faces do not resolve the angle between them. They resolve it where its sine s is certainly larger
+    /// than the uncertainty of the normals: their rounding, and their turn (the largest principal curvatures of both
+    /// surfaces) over the distance 2τ / s from the line where the surfaces cross at which the tolerance τ of the edge
+    /// holds the points of its lanes. The faces are tangent or nearly so where they do not, s² below about twice the
+    /// tolerance times those curvatures.
+    ///
+    /// The one place this direction is computed: every decision that compares directions of edges at a vertex reads
+    /// it. The faces of two edges that continue each other at a vertex are the same or tangent there, and their
+    /// directions are read from the same normals, whose errors are common to both; a curve whose end is no node of its
+    /// data (a traced intersection cut where it crosses another edge) carries a noise in its end tangent of its own,
+    /// which does not depend on any lever.
+    ///
+    /// Empty direction where the tangent of the curve vanishes, so that no sense is known.
+    ///
+    /// # Preconditions
+    /// `v` is a vertex of the edge; for an edge whose both ends lie at `v` the start counts.
+    ///
+    /// # Cost
+    /// One derivative of the curve; for an edge with two lanes in two faces that is not stored as smooth, also the
+    /// second derivatives of both surfaces.
+    fn direction_at(self, v: VertexId) -> (f64, Option<Vec3>);
+
     /// Whether the faces of the edge join tangentially at t, the one test of smoothness at a place: the edge is stored
     /// as smooth ([`EdgeRef::is_smooth`]), or it has two lanes that form no slit and the normals of their faces agree
     /// there within the angular resolution ([`FaceAlgorithmsEdgeRef::convexity`] is `Smooth`). False for an edge with
@@ -1324,6 +1351,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn convexity(self, t: f64) -> Convexity {
         convexity::convexity(self, t)
+    }
+
+    fn direction_at(self, v: VertexId) -> (f64, Option<Vec3>) {
+        convexity::direction_at(self, v)
     }
 
     fn joins_smoothly_at(self, t: f64) -> bool {

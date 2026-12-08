@@ -1,10 +1,14 @@
-//! The opening of an edge between its two faces: convex, concave or smooth. Decided here and not in the oriented
-//! geometry, because it needs a tolerance.
+//! The opening of an edge between its two faces (convex, concave or smooth) and the direction of an edge at its vertex,
+//! both read from the normals of its faces. Decided here and not in the oriented geometry, because they need a
+//! tolerance.
 
-use pm_geometry::{CurveEval, PCurveEval};
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, classify, floored_tolerance, larger_exact, part_bounds};
+use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, NORMAL_ROUNDING, Vec3, classify, compare_with_tolerance, floored_tolerance,
+    larger_exact, part_bounds,
+};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::EdgeRef;
+use pm_topology::{EdgeRef, LaneRef, VertexId};
 
 use crate::Convexity;
 
@@ -89,5 +93,74 @@ pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64) -> Convexity {
         // found by the check of the body, not by the convexity of its edge.
         Comparison::Within => Convexity::Convex(angle),
         Comparison::Greater => Convexity::Concave(angle),
+    }
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::direction_at`].
+pub(crate) fn direction_at(edge: EdgeRef<'_>, v: VertexId) -> (f64, Option<Vec3>) {
+    let (t, derivative) = edge.leaving(v);
+    let Some(along) = derivative.normalized() else {
+        return (t, None);
+    };
+    (t, Some(crossing(edge, t, along).unwrap_or(along)))
+}
+
+/// The direction in which the surfaces of the two faces of `edge` cross at t, n_a × n_b normalized, with the sense of
+/// `along`, the unit tangent of the curve of the edge there; empty where the normals of the faces do not resolve the
+/// angle between them ([`crate::FaceAlgorithmsEdgeRef::direction_at`]).
+///
+/// The normals are taken at the points of the lanes, s = sin θ = |n_a × n_b| for the angle θ between them. The
+/// tolerance τ of the edge holds its curve and the points of its lanes within τ of both surfaces, so each point of a
+/// lane lies within 2τ of the surface it is not on, and so up to w = 2τ / s across from the line in which the two
+/// surfaces cross. There the normals turn from those on that line by up to the largest principal curvature of each
+/// surface times w, besides their rounding ([`NORMAL_ROUNDING`] each): that sum is the uncertainty of the normals. The
+/// normals resolve the angle between them where s is larger than it, three-valued with the angular resolution as the
+/// tolerance; where it is not certainly larger (within or below), the direction of their cross product is the choice
+/// of that uncertainty, and the faces give none. Normals parallel within the angular resolution give none either.
+///
+/// The direction of the faces turns by the uncertainty over s (below one radian where they resolve the angle). Where it
+/// stands on the tangent of the curve within that turn, it is no direction of this edge, whose curve runs along both
+/// faces, and the curve gives no sense to it: the curve gives the direction.
+///
+/// # Cost
+/// O(1) for an edge stored as smooth, a slit or an edge without two lanes. Otherwise the second derivatives of both
+/// surfaces.
+fn crossing(edge: EdgeRef<'_>, t: f64, along: Vec3) -> Option<Vec3> {
+    if edge.is_smooth() || edge.is_slit() {
+        return None;
+    }
+    let mut lanes = edge.lanes();
+    let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+        return None;
+    };
+    // The unit normal of the surface of the face at the point of the lane, and the largest turn of that normal per unit
+    // of length moved on the surface. Its orientation does not matter: the sense comes from the curve.
+    let normal = |lane: LaneRef<'_>| {
+        let uv = lane.pcurve().eval(t);
+        let d = lane.face().surface().derivatives(uv.x, uv.y, 2);
+        Some((d.normal()?, d.fundamental_forms()?.principal().largest_magnitude()))
+    };
+    let ((na, ka), (nb, kb)) = (normal(a)?, normal(b)?);
+    let cross = na.cross(nb);
+    let sine = cross.length();
+    // The sine of the angle between unit normals, not negative: within the angular resolution they are parallel.
+    match classify(sine, ANGULAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => return None,
+        Comparison::Greater => {}
+    }
+    // Twice the tolerance: a point of a lane within it of the curve, which lies within it of the other surface.
+    let across = 2.0 * edge.tolerance() / sine;
+    // The rounding of two normals and their turn over the distance across.
+    let uncertainty = 2.0 * NORMAL_ROUNDING + (ka + kb) * across;
+    match compare_with_tolerance(sine, uncertainty, ANGULAR_RESOLUTION) {
+        Comparison::Greater => {}
+        Comparison::Less | Comparison::Within => return None,
+    }
+    let direction = cross * (1.0 / sine);
+    // The cosine of the angle between two unit vectors, which misses the right angle by about its value.
+    match classify(direction.dot(along), uncertainty / sine) {
+        Comparison::Greater => Some(direction),
+        Comparison::Less => Some(-direction),
+        Comparison::Within => None,
     }
 }

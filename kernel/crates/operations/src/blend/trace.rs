@@ -1941,8 +1941,8 @@ fn cap_reach<'w>(
     let v = if k == 0 { e.start() } else { e.end() }
         .expect("an open end of a chain lies at a vertex")
         .id();
-    let (t, into) = e.leaving(v);
-    let Some(d) = (-into).normalized() else {
+    let (t, into) = e.direction_at(v);
+    let Some(d) = into.map(|into| -into) else {
         return Ok(CapReach {
             need: 0.0,
             reach: BLEND_EXTENSION_LIMIT * widest,
@@ -1971,8 +1971,7 @@ fn cap_reach<'w>(
         if x.edge().id() == edge {
             continue;
         }
-        let (_, tangent) = x.edge().leaving(v);
-        let Some(tangent) = tangent.normalized() else {
+        let (_, Some(tangent)) = x.edge().direction_at(v) else {
             continue;
         };
         // The side of x against the contact curve, in three values: within the sine CAP_MIN_SINE of its angle to d
@@ -10989,14 +10988,11 @@ impl<'w> Builder<'w> {
         };
         self.world.face(piece.supports[side]).lanes().any(|lane| {
             let edge = lane.edge();
-            let leaving = if edge.start().is_some_and(|w| w.id() == v) {
-                edge.curve().derivative(edge.t0()).normalized()
-            } else if edge.end().is_some_and(|w| w.id() == v) {
-                edge.curve().derivative(edge.t1()).normalized().map(|d| -d)
-            } else {
-                None
-            };
-            leaving.is_some_and(|d| d.is_same_direction_within(towards, piece.width, LINEAR_RESOLUTION))
+            edge.vertices().any(|w| w.id() == v)
+                && edge
+                    .direction_at(v)
+                    .1
+                    .is_some_and(|d| d.is_same_direction_within(towards, piece.width, LINEAR_RESOLUTION))
         })
     }
 
@@ -14398,9 +14394,8 @@ mod tests {
             .edges()
             .filter(|e| e.id() != cap && !e.is_smooth())
             .filter(|e| {
-                let (_, tangent) = e.leaving(front);
-                tangent
-                    .normalized()
+                e.direction_at(front)
+                    .1
                     .is_some_and(|t| t.dot(Vec3::Z) < -1.0 + LINEAR_RESOLUTION)
             })
             .map(|e| e.id())

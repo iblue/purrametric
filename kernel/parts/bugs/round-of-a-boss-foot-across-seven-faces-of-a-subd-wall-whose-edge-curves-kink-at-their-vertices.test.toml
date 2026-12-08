@@ -1,17 +1,14 @@
-# Proposed from the result of the kernel: check every value against what the part should be.
-description = "The Fillet of 2 mm round the foot of a cylindrical boss (radius 4.077 mm, Add from the plane x = 0 to x = 10) that stands on the rounded +x wall of a SubD solid of 20 mm whose top Face was deleted, filled with meowNURBS and knitted shut. The foot is a closed chain of seven Edges across seven Faces of the conversion (five bicubic rectangles and two biquintic caps), tangent to each other across the smooth Edges between them. The Fillet fails with NoCap at the Vertex between the Edges on two rectangles: the curves of the Edges are traced intersections cut at the crossing with a smooth Edge, and their end tangents lie 1.5e-6 to 5.6e-6 rad off the direction in which the two Surfaces cross, which the Faces give to 1e-8 rad. The test that two Edges continue each other compares the angle over the lever of the ball (2.24 mm) with the tolerance of the Vertex (1e-5 mm), 4.5e-6 rad, so the chain ends at the one Vertex with 5.6e-6 and no Face caps it; at radius 1.5 mm and below the Fillet builds (70 to 71 Faces). A defect of the rule for the direction of an Edge at a Vertex and no limit of the geometry: the case stays an expected failure until that rule is decided. The Body before the Fillet is the SubD pebble (a cage of 26 vertices, 24 quads), 6672 mm³, plus the boss over the wall, 49.5 mm³, within 0.01 % of a Catmull-Clark subdivision of the cage (fourth and fifth level, extrapolated with the square of the cell) with a column integration of the boss over the wall."
-
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.NoCap"
+description = "The Fillet of 2 mm round the foot of a cylindrical boss (radius 4.077 mm, Add from the plane x = 0 to x = 10) that stands on the rounded +x wall of a SubD solid of 20 mm whose top Face was deleted, filled with meowNURBS and knitted shut. The foot is a closed chain of seven Edges across seven Faces of the conversion (five bicubic rectangles and two biquintic caps), tangent to each other across the smooth Edges between them. The curves of the Edges are traced intersections cut at the crossing with a smooth Edge, and their end tangents lie 1.5e-6 to 5.6e-6 rad off the direction in which the two Surfaces cross, which the Faces give to 1e-8 rad. The direction of an Edge at its Vertex is that of its Faces (n_a x n_b, with the sense of the curve), so the seven Edges continue each other at every Vertex and the chain closes; read from the curves, the test that two Edges continue each other failed at the radius 2 mm (the tolerance of the Vertex, 1e-5 mm, over the lever of the ball, 2.24 mm, is 4.5e-6 rad) and the chain ended at one Vertex without a cap (NoCap). The boss stands 0.2 to 3.5 mm out of the wall, so along most of the foot the ball rolls along the end edge of the boss. The Body before the Fillet is the SubD pebble (a cage of 26 vertices, 24 quads), 6672 mm³, plus the boss over the wall, 49.5 mm³, 6721.41 mm³ in all, within 0.01 % of a Catmull-Clark subdivision of the cage (fourth and fifth level, extrapolated with the square of the cell) with a column integration of the boss over the wall. The Fillet adds 2.41 mm³; the cross section of the round in the normal plane of the foot (between the cylinder, the wall as the circle of its normal curvature across the foot, and the ball, which rolls along the end edge where its contact with the cylinder would lie beyond the end face), swept along the 27.08 mm of the foot with its curvature, gives 2.51 mm³ (4 % more; the plain section r²(tan(θ/2) − θ/2) of the opening θ, without the end face and the curvature of the wall, gives 10.75 mm³)."
+# Radii 0.5 to 4 mm build (70 to 71 Faces) and add 0.35, 0.97, 1.68, 2.41, 3.14, 3.86, 4.57 and 5.26 mm³ at the steps of
+# 0.5 mm, 1 to 4 % below the same estimate; 4.5 and 5 mm fail with CannotExtend.
 
 [[bodies]]
 name = "MeowNurbs 1 · Body()"
 shells = 1
-faces = 55
-edges = 112
-vertices = 59
+faces = 71
+edges = 153
+vertices = 84
 genus = 0
-volume = 6721.410015725059
-area = 1837.3099657464998
-centroid = [-0.6744210816648806, -0.049967885228962075, 10.325309352072885]
+volume = 6723.822682033504
+area = 1834.3529193754057
+centroid = [-0.6709245882349639, -0.04850650600001712, 10.326719416511605]

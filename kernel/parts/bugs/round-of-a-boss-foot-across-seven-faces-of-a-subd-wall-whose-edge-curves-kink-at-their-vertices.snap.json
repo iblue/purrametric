@@ -1,26 +1,23 @@
 {
   "test": "bugs/round-of-a-boss-foot-across-seven-faces-of-a-subd-wall-whose-edge-curves-kink-at-their-vertices",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 6,
-    "name": "Fillet 1",
-    "error": "Operation.Blend.NoCap"
+    "type": "built"
   },
   "bodies": [
     {
       "name": "MeowNurbs 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 55,
-      "edges": 112,
-      "vertices": 59,
+      "faces": 71,
+      "edges": 153,
+      "vertices": 84,
       "genus": 0,
-      "volume": 6721.410015725059,
-      "area": 1837.3099657464998,
+      "volume": 6723.822682033504,
+      "area": 1834.3529193754057,
       "centroid": [
-        -0.6744210816648806,
-        -0.049967885228962075,
-        10.325309352072885
+        -0.6709245882349639,
+        -0.04850650600001712,
+        10.326719416511605
       ],
       "min": [
         -13.580398791157865,
@@ -28,13 +25,29 @@
         -0.00001
       ],
       "max": [
-        10.00001,
+        10.609313585924147,
         10.00001,
         20.025792113981662
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
         "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 14, Subd 3 / CageFace 21))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 22))), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 22))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 14, Subd 3 / CageFace 21))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 23))), Subd 3 · Patch(Subd 3 / CageVertex 14, Subd 3 / CageFace 21))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 14)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 22))) ‹Fillet 1: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 14, Subd 3 / CageFace 21))), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 22))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 22))) ‹Fillet 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 14))), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 14))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 22))) ‹Fillet 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 22))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 23))) ‹Fillet 1: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 14, Subd 3 / CageFace 21))), Subd 3 · Patch(Subd 3 / CageVertex 14, Subd 3 / CageFace 21))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 23))) ‹Fillet 1: Twin, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 23))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 23))) ‹Fillet 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 6))), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 6))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 23))) ‹Fillet 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 23))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 6)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 16))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 14))), Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 14))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 16))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 8))), Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 16))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 8))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 6))), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 6))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 8))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 16))), Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 16))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 8))) ‹Fillet 1: Twin, Around(Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 8))›",
         "MeowNurbs 1 · Face(Edge(Subd 3 · Patch(Subd 3 / CageVertex 19, Subd 3 / CageFace 5), Subd 3 · Patch(Subd 3 / CageVertex 22, Subd 3 / CageFace 5)), Edge(Subd 3 · Patch(Subd 3 / CageVertex 21, Subd 3 / CageFace 5), Subd 3 · Patch(Subd 3 / CageVertex 22, Subd 3 / CageFace 5)), Edge(Subd 3 · Patch(Subd 3 / CageVertex 22, Subd 3 / CageFace 5), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 6)), Edge(Subd 3 · Patch(Subd 3 / CageVertex 22, Subd 3 / CageFace 5), Subd 3 · Patch(Subd 3 / CageVertex 25, Subd 3 / CageFace 7)))",
         "Subd 3 · Patch(Subd 3 / CageVertex 10, Subd 3 / CageFace 17)",
         "Subd 3 · Patch(Subd 3 / CageVertex 10, Subd 3 / CageFace 9)",
@@ -131,7 +144,7 @@
         "NewtonSteps": 1019,
         "Projections": 552,
         "RootSteps": 21,
-        "SurfaceEvaluations": 10493
+        "SurfaceEvaluations": 10485
       }
     },
     {
@@ -166,16 +179,22 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 4694,
-        "Classifications": 114,
-        "CurveEvaluations": 82748,
-        "Fits": 199,
-        "MarchingSteps": 167,
-        "NewtonSolves": 14213,
-        "NewtonSteps": 13123,
-        "Projections": 5869,
-        "RootSteps": 826,
-        "SurfaceEvaluations": 67506
+        "BlendSections": 4043,
+        "Classifications": 134,
+        "CurveEvaluations": 84832,
+        "CurveSurfaceIntersections": 43,
+        "Fits": 185,
+        "IsolationParts": 533,
+        "LeafCopies": 48,
+        "MarchingSteps": 575,
+        "NewtonSolves": 10607,
+        "NewtonSteps": 7275,
+        "NotConverged": 60,
+        "Projections": 24421,
+        "QuadratureIntervals": 72,
+        "RootSteps": 450,
+        "SurfaceEvaluations": 85294,
+        "SurfaceIntersections": 8
       }
     }
   ]
