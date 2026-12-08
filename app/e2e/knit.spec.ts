@@ -36,9 +36,10 @@ test('surface bodies picked in the view are knit, into a solid only where they c
   await clickFirstShown(page, walls.faces);
   await expect(chosen.getByRole('option')).toHaveCount(2);
 
-  // A new knit asks for a solid: the open box is none, and the page says why.
+  // A new knit makes a surface body; asked for a solid, the open box is none, and the page says why.
   const result = page.getByRole('combobox', { name: 'Result', exact: true });
-  await expect(result).toHaveValue('solid');
+  await expect(result).toHaveValue('sheet');
+  await result.selectOption('solid');
   await expect(page.getByText(/do not close/)).toBeVisible();
 
   // As a surface body the two are one body of five faces, under the name of the body picked first.

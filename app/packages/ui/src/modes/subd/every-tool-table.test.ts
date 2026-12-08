@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 // The suffix `?raw` makes the import the text of the file, whose default export the plugin cannot see.
 // oxlint-disable-next-line import/default
 import spec from '../../../../../e2e/subd-every-tool.spec.ts?raw';
-import { SUBD_COMMANDS, SUBD_TAB_GROUPS } from './commands';
+import { SUBD_COMMANDS, SUBD_TAB_PANELS } from './commands';
 
 /** The rows of the table in the module comment of the spec: the command and the key of the test that covers it. */
 function tableOf(text: string): readonly { readonly command: string; readonly test: string }[] {
@@ -26,7 +26,10 @@ function testKeysOf(text: string): readonly string[] {
 
 /** The ids of the commands of the tab SubD, with the tool commands that are used on the page of a tool. */
 function commandsOfTheTab(): readonly string[] {
-  const ids = new Set<string>([...SUBD_TAB_GROUPS.flat(), ...SUBD_COMMANDS.map((entry) => entry.id)]);
+  const ids = new Set<string>([
+    ...SUBD_TAB_PANELS.flatMap((entry) => entry.sections.flat()),
+    ...SUBD_COMMANDS.map((entry) => entry.id),
+  ]);
   return [...ids];
 }
 

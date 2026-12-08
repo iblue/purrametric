@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, clickObject, downloadPart, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, choose, clickObject, downloadPart, expect, openFile, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -73,7 +73,7 @@ test('a loft between two sketches is opened, built again from picked regions, un
   expect(regions).toHaveLength(SECTIONS);
 
   // Built again: the regions picked in the 3D view in the order of the sections, the bottom one first.
-  await page.getByRole('button', { name: 'Loft', exact: true }).click();
+  await choose(page, 'loft');
   expect(await draftLoft(page)).toEqual({ profile: [], start: null });
   const [bottom, top] = regions;
   if (bottom === undefined || top === undefined) throw new Error('two regions');

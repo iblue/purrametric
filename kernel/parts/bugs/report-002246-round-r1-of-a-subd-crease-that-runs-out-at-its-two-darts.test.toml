@@ -1,0 +1,21 @@
+description = 'Bug report 2026-12-08-002246 ("Fillet 3 fails"): a Subd body whose bottom rim is creased except over three cage edges, so that the crease ends at two darts; one Edge of the crease rounded with r = 1, propagated along the crease to both darts. At each dart the round runs out where the supports become tangent (row 5 of the run-out table), and there they touch to the second order: the opening grows like the square of the distance from the dart. It failed with Operation.Blend.Unsupported.RunOut: the fit of the surface over the spine stalled beside the run-out, where the motion of the ball was modelled from the anchor. With the nodes taking the motion their own cross sections resolve, and the parts beyond a change of support running over the spine of their piece, which ends in the normal plane of the edge, both run-outs build; the round then fails in the sewing, where the intersection of the blend of a crease Edge far from the darts with a Face beside it does not converge near (9.754, 6.159, 0).'
+
+# Checked: the Body before the round against a Catmull-Clark mesh of the cage with its creases, refined five times
+# (131072 quads; the values converge by a factor of about 4 per level): volume 6251.99 (extrapolated 6251.81), area
+# 1886.41 (1886.35), centroid (1.0819, 0.00729, 10.0425). The kernel's caps differ from the limit surface inside their
+# cells only. V - E + F = 144 - 284 + 142 = 2.
+
+[fails]
+feature = "Fillet 3"
+error = "Operation.Blend.IntersectionFailed"
+
+[[bodies]]
+name = "Subd 2 · Body(Subd 2 / CageFace 1)"
+shells = 1
+faces = 142
+edges = 284
+vertices = 144
+genus = 0
+volume = 6251.7511792015475
+area = 1886.3095082300615
+centroid = [1.0821259386341604, 0.0073085092234776265, 10.042565716985807]

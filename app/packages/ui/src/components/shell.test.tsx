@@ -26,7 +26,7 @@ import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH } from '../features/chamfe
 import { DEFAULT_FILLET_RADIUS } from '../features/fillet-feature';
 import { DEFAULT_PLANE_DISTANCE } from '../features/plane-feature';
 import { keepView, recallView } from '../view-memory';
-import { answer, CREATED_NAMES, NAMES, renderShell, TANGENT_CHAIN, ViewerDouble } from './shell.fixture';
+import { answer, barCommand, CREATED_NAMES, NAMES, renderShell, TANGENT_CHAIN, ViewerDouble } from './shell.fixture';
 
 afterEach(cleanup);
 
@@ -64,7 +64,7 @@ async function slotCentres() {
   const rendered = renderShell({ viewer: new ViewerDouble() });
   fireEvent.doubleClick(await row(feature('Sketch', 1)));
   await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
-  fireEvent.click(screen.getByRole('button', { name: t('tool.slot') }));
+  fireEvent.click(barCommand(t('tool.slot')));
   const overlay = overlayOf(rendered.container);
   fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 0 });
   fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 0 });
@@ -255,11 +255,10 @@ describe('Shell', () => {
     );
   });
 
-  it('starts a 3D sketch from its button on the Features tab', async () => {
+  it('starts a 3D sketch from the menu of the panel of sketches on the Features tab', async () => {
     const { transport } = renderShell();
     await row(feature('Sketch', 1));
-    const tools = within(screen.getByRole('toolbar', { name: t('tab.features') }));
-    fireEvent.click(tools.getByRole('button', { name: t('token.SpatialSketch') }));
+    fireEvent.click(barCommand(t('token.SpatialSketch')));
     await waitFor(() =>
       expect(transport.requestsOf('edit')).toEqual([
         { type: 'edit', edit: { type: 'insert', spec: { type: 'spatialSketch' } }, quality: null },
@@ -516,37 +515,28 @@ describe('Shell', () => {
     cancel();
     fireEvent.click(screen.getByRole('tab', { name: t('tab.surfaces') }));
     const tools = within(screen.getByRole('toolbar', { name: t('tab.surfaces') }));
-    expect(tools.getAllByRole('button').map((button) => button.textContent)).toEqual(
-      (
-        [
-          'Sketch',
-          'SpatialSketch',
-          'SurfaceSketch',
-          'Plane',
-          'ConstructionPoint',
-          'Helix',
-          'Extrude',
-          'Revolve',
-          'Sweep',
-          'Loft',
-          'PlanarSurface',
-          'MeowNurbs',
-          'OffsetSurface',
-          'ExtendSurface',
-          'TrimSurface',
-          'Knit',
-          'Thicken',
-          'Mirror',
-          'LinearPattern',
-          'CircularPattern',
-          'Transform',
-          'Boolean',
-          'DeleteFace',
-          'DeleteBody',
-          'SplitLine',
-        ] as const
-      ).map((token) => t(`token.${token}`)),
-    );
+    // The bar shows what each panel promotes; the rest of a panel is in its menu.
+    expect(
+      [...screen.getByRole('toolbar').querySelectorAll('.cm-buttons [data-command]')].map((button) =>
+        button.getAttribute('data-command'),
+      ),
+    ).toEqual([
+      'sketch',
+      'plane',
+      'extrude',
+      'revolve',
+      'sweep',
+      'planarSurface',
+      'meowNurbs',
+      'trimSurface',
+      'knit',
+      'thicken',
+      'mirror',
+      'linearPattern',
+      'circularPattern',
+      'boolean',
+      'deleteFace',
+    ]);
     fireEvent.click(tools.getByRole('button', { name: t('token.Extrude') }));
     expect(draft()).toMatchObject({ spec: { type: 'extrude', result: { type: 'surface' } }, previewMode: 'full' });
     expect(screen.getByRole('combobox', { name: t('toolBody.result') }).textContent).toBe(t('toolBody.result.surface'));
@@ -672,7 +662,7 @@ describe('Shell', () => {
   it('opens the page of a new hole, which waits for points, and shows the measures of its head, end and thread', async () => {
     const { app } = renderShell();
     await row(feature('Extrude', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('token.Hole') }));
+    fireEvent.click(barCommand(t('token.Hole')));
     expect(await screen.findByText(t('hole.locationsHint'))).toBeDefined();
     const field = (key: MessageKey) => screen.queryByRole('textbox', { name: t(key) });
     const draft = () => {
@@ -701,7 +691,7 @@ describe('Shell', () => {
   it('fills the measures of a hole from the presets of the standard holes of metric screws', async () => {
     const { app } = renderShell();
     await row(feature('Extrude', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('token.Hole') }));
+    fireEvent.click(barCommand(t('token.Hole')));
     expect(await screen.findByText(t('hole.locationsHint'))).toBeDefined();
     const draft = () => {
       const { mode } = app.store.getState();
@@ -754,7 +744,7 @@ describe('Shell', () => {
   it('opens the page of a new helix, which waits for its circle and maps its size and its taper', async () => {
     const { app } = renderShell();
     await row(feature('Extrude', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('token.Helix') }));
+    fireEvent.click(barCommand(t('token.Helix')));
     expect(await screen.findByText(t('helix.circleHint'))).toBeDefined();
     const spec = () => {
       const { mode } = app.store.getState();
@@ -1968,12 +1958,12 @@ describe('Viewport', () => {
     expect(await screen.findByText(t('viewport.unavailable'))).toBeDefined();
   });
 
-  it('runs a command by its shortcut', async () => {
+  it('runs a command by its shortcut, the Sketch by Shift+S, since S opens the search', async () => {
     const viewer = new ViewerDouble();
     renderShell({ viewer });
     await row(feature('Sketch', 1));
     act(() => {
-      fireEvent.keyDown(window, { key: 's' });
+      fireEvent.keyDown(window, { key: 'S', shiftKey: true });
     });
     expect(await screen.findByText(t('sketch.placement'))).toBeDefined();
     expect(viewer.pickable).toEqual(['basePlane', 'face', 'plane']);

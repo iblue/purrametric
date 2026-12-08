@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, ContactCurve, Continuation,
-    Curve, SupportSide, Surface, SurfaceCurve,
+    BlendDefinition, BlendGuide, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError,
+    Blended, ContactCurve, Continuation, Curve, CurveEval, RunOutStart, SupportSide, Surface, SurfaceCurve,
 };
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Vec2, Vec3, same_parameter};
 
-use crate::GeometricAlgorithmsBlendSurface;
+use crate::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsSurface};
 
 /// The body of [`GeometricAlgorithmsSurface::blend_opening`](crate::GeometricAlgorithmsSurface::blend_opening),
 /// which documents it.
@@ -55,6 +55,40 @@ pub trait GeometricAlgorithmsBlended {
     fn new(surface: BlendSurface) -> Result<Self, BlendSurfaceError>
     where
         Self: Sized;
+
+    /// The blend between `left` and `right` along `edge` over `range`, with the cross section `section`, that continues
+    /// this one on other supports from a cross section of it, `start`: a change of support, where both share that
+    /// cross section. Where a spine guides this blend ([`pm_geometry::BlendGuide::Spine`], moved into the world by its
+    /// placement), the part runs over that spine from the change on, ending in the normal plane of the edge at its far
+    /// end where this blend does not run out there ([`super::guide::part_spine`]): at the change both hold the same
+    /// ball, and at the far end the part holds the ball of the edge on its own supports, which a neighbour there holds.
+    /// Otherwise it is built as [`Surface::blend_opening`] builds it along the edge, without lying on the supports there
+    /// and without an opening to choose a ball by.
+    ///
+    /// # Preconditions
+    /// As for [`Surface::blend_opening`]; `left`, `right` and `edge` are in the world, `section` and `edge` those of
+    /// this blend, `range` within that of its course, and `start` a cross section ([`BlendStart::Section`]) or one from
+    /// which the blend runs out ([`pm_geometry::RunOutStart::Section`]).
+    ///
+    /// # Errors
+    /// As for [`Surface::blend_opening`].
+    ///
+    /// # Cost
+    /// As for [`Surface::blend_opening`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parameters of a blend surface, as the geometry names them, and what continues its edge"
+    )]
+    fn continued_on(
+        &self,
+        left: &BlendSupport,
+        right: &BlendSupport,
+        section: &Arc<BlendSection>,
+        edge: &Curve,
+        range: (f64, f64),
+        start: BlendStart,
+        continuation: Option<Arc<dyn Continuation>>,
+    ) -> Result<Blended, BlendSurfaceError>;
 
     /// The blend over the window [w0, w1] of u: a blend surface extended to it ([`BlendSurface::extended`]), as far as
     /// its cross sections reach, the same surface, unchanged wherever it had data before; a folded blend as it
@@ -132,6 +166,53 @@ impl GeometricAlgorithmsBlended for Blended {
         let (t0, _) = surface.range();
         let c = surface.section_at(t0)?;
         Ok(Blended::with_reference(surface, c))
+    }
+
+    fn continued_on(
+        &self,
+        left: &BlendSupport,
+        right: &BlendSupport,
+        section: &Arc<BlendSection>,
+        edge: &Curve,
+        range: (f64, f64),
+        start: BlendStart,
+        continuation: Option<Arc<dyn Continuation>>,
+    ) -> Result<Blended, BlendSurfaceError> {
+        let piece = self.procedural().and_then(|b| match b.definition().guide() {
+            BlendGuide::Spine(spine) => Some((b, spine.transformed(b.placement()))),
+            BlendGuide::Edge => None,
+        });
+        let Some((piece, spine)) = piece else {
+            return Surface::blend_opening(left, right, section, edge, range, false, start, None, continuation);
+        };
+        let from = match start {
+            BlendStart::Section(at, _)
+            | BlendStart::RunOuts(BlendRunOuts {
+                start: RunOutStart::Section(at, _),
+                ..
+            }) => at,
+            BlendStart::Edge(_) | BlendStart::RunOuts(_) => {
+                unreachable!("a blend continued from a cross section starts at it")
+            }
+        };
+        // The far end of the part, and whether the piece runs out there where its supports touch.
+        let far = if same_parameter(from, range.0) {
+            range.1
+        } else {
+            range.0
+        };
+        let (t0, t1) = piece.range();
+        let far_runs_out = piece
+            .data()
+            .run_outs()
+            .iter()
+            .zip([t0, t1])
+            .any(|(limit, end)| limit.is_some() && same_parameter(far, end));
+        let course = super::guide::part_spine(&spine, edge, range, from, far_runs_out)?;
+        let definition =
+            BlendDefinition::new(left.clone(), right.clone(), section.clone(), edge.clone(), range, start)?
+                .guided_by_spine(course);
+        Blended::new(super::defined(definition, continuation)?)
     }
 
     fn extended(&self, w0: f64, w1: f64) -> Blended {

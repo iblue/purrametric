@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import type { Op } from '@purrametric/store';
 
-import { appUrl, CURVE_SCAN_STEP, expect, pointAtObject, snapshot, test } from './fixtures';
+import { appUrl, choose, CURVE_SCAN_STEP, expect, pointAtObject, snapshot, test } from './fixtures';
 import {
   addCircle,
   addLine,
@@ -19,11 +19,6 @@ import {
   SOLVED,
   type ToPage,
 } from './sketch';
-
-/** Chooses a command of the sketcher by its id, in the command toolbar. */
-async function choose(page: Page, command: string): Promise<void> {
-  await page.locator(`.cm-btn[data-command="${command}"]`).click();
-}
 
 /** The positions of the ends of every line of the open sketch. */
 async function lines(page: Page): Promise<readonly (readonly [Position, Position])[]> {

@@ -3,7 +3,7 @@
 // against pixels. The view's scale and position are measured by placing points freely, as no test may assume a camera.
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, choose, expect, snapshot, test } from './fixtures';
 import {
   addCircle,
   addLine,
@@ -65,7 +65,7 @@ test('a line ends vertically on a curve it crosses, and is exactly vertical', as
   const toPage = await measureView(page);
   // A slanted line for the end to land on; the view is measured, so these lie on the screen.
   await addLine(page, [-40, 10], [40, 30]);
-  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  await choose(page, 'tool.line');
   await clickAt(page, toPage, [5, -20]);
   // The curve at x = 5 lies at y = 21.25; the pointer a little beside the vertical.
   await clickAt(page, toPage, [5, 21.25], [3, 0]);
@@ -81,7 +81,7 @@ test('a chain of lines ends where it reaches a curve', async ({ page, kernel }) 
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addLine(page, [-40, 10], [40, 30]);
-  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  await choose(page, 'tool.line');
   await clickAt(page, toPage, [5, -20]);
   await clickAt(page, toPage, [5, 21.25], [3, 0]);
   const lines = (await openSketchView(page)).entities.length;
@@ -96,7 +96,7 @@ test('a line ends on the intersection of two curves, on both of them', async ({ 
   await addLine(page, [-30, 10], [30, 10]);
   // Its middle lies off the crossing, which would snap to that first.
   await addLine(page, [12, -20], [12, 60]);
-  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  await choose(page, 'tool.line');
   await clickAt(page, toPage, [-20, -25]);
   await clickAt(page, toPage, [12, 10], [2, 2]);
   const { end } = await lastLine(page);
@@ -111,7 +111,7 @@ test('a line ends tangent on a circle', async ({ page, kernel }) => {
   const toPage = await measureView(page);
   // From (35, 15) to a circle of radius 15 around (10, 15): the right triangle with sides 15, 20, 25.
   await addCircle(page, [10, 15], 15);
-  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  await choose(page, 'tool.line');
   await clickAt(page, toPage, [35, 15]);
   await clickAt(page, toPage, [19, 27], [1, 1]);
   const { start, end } = await lastLine(page);
@@ -127,7 +127,7 @@ test('a line stands perpendicular on a line at the foot of its start', async ({ 
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addLine(page, [-30, -10], [30, 10]);
-  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  await choose(page, 'tool.line');
   await clickAt(page, toPage, [0, 30]);
   // The foot of (0, 30) on the line through (0, 0) in the direction (3, 1) lies at (9, 3).
   await clickAt(page, toPage, [9, 3], [1, 1]);
@@ -141,7 +141,7 @@ test('a point lies level with the centre on a quadrant of a circle', async ({ pa
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addCircle(page, [10, 15], 15);
-  await page.getByRole('button', { name: 'Point', exact: true }).click();
+  await choose(page, 'tool.point');
   await clickAt(page, toPage, [25, 15], [1, 1]);
   const { points } = await openSketchView(page);
   const point = points.at(-1)?.position;
@@ -159,7 +159,7 @@ test('a segment from the end of the previous one runs parallel to a line the cha
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   // A chain from a free start; the second segment goes on along the first, which is slanted by 3 to 1.
-  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  await choose(page, 'tool.line');
   await clickAt(page, toPage, [-30, 12]);
   await clickAt(page, toPage, [-6, 20]);
   await clickAt(page, toPage, [6, 24], [1, -3]);
@@ -187,7 +187,7 @@ test('a line clicked on a circle at any place leaves along the tangent, and stay
   const toPage = await measureView(page);
   // The point at 3, 4, 5 on a circle of radius 15 around (10, 15): (19, 27).
   await addCircle(page, [10, 15], 15);
-  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  await choose(page, 'tool.line');
   await clickAt(page, toPage, [19, 27]);
   // Along the tangent there, in the direction (4, -3), twenty millimetres on.
   await clickAt(page, toPage, [35, 15], [1, 1]);
@@ -209,7 +209,7 @@ test('a point lies on the extension of a line beyond its end', async ({ page, ke
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addLine(page, [-30, 12], [0, 22]);
-  await page.getByRole('button', { name: 'Point', exact: true }).click();
+  await choose(page, 'tool.point');
   await clickAt(page, toPage, [15, 27], [1, -2]);
   const position = (await openSketchView(page)).points.at(-1)?.position;
   if (!position) {
@@ -223,7 +223,7 @@ test('an arc around a centre ends on the extension of a line', async ({ page, ke
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addLine(page, [-30, 12], [0, 22]);
-  await page.getByRole('button', { name: 'Arc', exact: true }).click();
+  await choose(page, 'tool.arc');
   await clickAt(page, toPage, [15, 5]);
   await clickAt(page, toPage, [37, 5]);
   // Around the centre to the extension at (15, 27), which lies as far from the centre as the start.
@@ -253,7 +253,7 @@ test('an arc keeps its radius with the pointer on a line far off its circle', as
   const toPage = await measureView(page);
   // A line whose extension and body lie well outside the circle of radius 10 around (30, -20).
   await addLine(page, [-30, 40], [10, 40]);
-  await page.getByRole('button', { name: 'Arc', exact: true }).click();
+  await choose(page, 'tool.arc');
   await clickAt(page, toPage, [30, -20]);
   await clickAt(page, toPage, [40, -20]);
   // Around the centre, ending with the pointer on the extension of the line, far outside the circle.
@@ -277,7 +277,7 @@ test('a 3-point arc ends on the extension of a line', async ({ page, kernel }) =
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addLine(page, [-30, 12], [0, 22]);
-  await page.getByRole('button', { name: '3-point arc', exact: true }).click();
+  await choose(page, 'tool.threePointArc');
   await clickAt(page, toPage, [40, -20]);
   await clickAt(page, toPage, [15, 27], [1, -2]);
   await clickAt(page, toPage, [38, 18]);
@@ -298,7 +298,7 @@ test('a line from anywhere runs perpendicular to a line it does not start on', a
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addLine(page, [-30, -10], [30, 10]);
-  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  await choose(page, 'tool.line');
   await clickAt(page, toPage, [-20, -25]);
   // Across the line, in the direction (-1, 3), without resting on the line and far from its foot.
   await clickAt(page, toPage, [-32, 11], [1, 1]);
@@ -317,7 +317,7 @@ test('the chord of a 3-point arc stands perpendicular on a line', async ({ page,
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addLine(page, [-30, -10], [30, 10]);
-  await page.getByRole('button', { name: '3-point arc', exact: true }).click();
+  await choose(page, 'tool.threePointArc');
   await clickAt(page, toPage, [-20, -25]);
   // Across the line, in the direction (-1, 3).
   await clickAt(page, toPage, [-32, 11], [1, 1]);
@@ -339,7 +339,7 @@ test('the chord of a 3-point arc from a point on a circle runs along its tangent
   const toPage = await measureView(page);
   // The point at 3, 4, 5 on a circle of radius 15 around (10, 15): (19, 27); the tangent there runs along (4, -3).
   await addCircle(page, [10, 15], 15);
-  await page.getByRole('button', { name: '3-point arc', exact: true }).click();
+  await choose(page, 'tool.threePointArc');
   await clickAt(page, toPage, [19, 27]);
   await clickAt(page, toPage, [35, 15], [1, 1]);
   await clickAt(page, toPage, [32, 28]);
@@ -359,7 +359,7 @@ test('a tangent arc continues a line from its end, away from it', async ({ page,
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addLine(page, [-30, 12], [0, 22]);
-  await page.getByRole('button', { name: 'Tangent arc', exact: true }).click();
+  await choose(page, 'tool.tangentArc');
   await clickAt(page, toPage, [0, 22]);
   await clickAt(page, toPage, [20, 45]);
   const { points, entities } = await openSketchView(page);
@@ -383,7 +383,7 @@ test('a tangent arc leaves a circle at any place along its tangent, and stays on
   const toPage = await measureView(page);
   // The point at 3, 4, 5 on a circle of radius 15 around (10, 15): (19, 27).
   await addCircle(page, [10, 15], 15);
-  await page.getByRole('button', { name: 'Tangent arc', exact: true }).click();
+  await choose(page, 'tool.tangentArc');
   await clickAt(page, toPage, [19, 27]);
   await clickAt(page, toPage, [45, 35]);
   const { points, entities } = await openSketchView(page);
@@ -408,7 +408,7 @@ test('a tangent arc leaves a circle at any place along its tangent, and stays on
 test('a tangent arc starts nothing in the open', async ({ page, kernel }) => {
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
-  await page.getByRole('button', { name: 'Tangent arc', exact: true }).click();
+  await choose(page, 'tool.tangentArc');
   await clickAt(page, toPage, [30, 30]);
   await clickAt(page, toPage, [45, 35]);
   expect((await openSketchView(page)).entities).toEqual([]);
@@ -423,7 +423,7 @@ test('a dragged point joins a point it is let go on, and the history takes it st
   await addLine(page, [-30, 10], [-10, 10]);
   await addLine(page, [10, 30], [30, 30]);
   const before = (await openSketchView(page)).points.length;
-  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await choose(page, 'tool.select');
   const from = toPage([10, 30]);
   const to = toPage([-10, 10]);
   await page.mouse.move(from.x, from.y);
@@ -448,7 +448,7 @@ test('Ctrl leaves a line free of every relation', async ({ page, kernel }) => {
   const toPage = await measureView(page);
   await addLine(page, [-30, 10], [30, 10]);
   const before = (await constraintTypes(page)).length;
-  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  await choose(page, 'tool.line');
   await page.keyboard.down('Control');
   await clickAt(page, toPage, [5, -20]);
   await clickAt(page, toPage, [5, 10]);
@@ -459,8 +459,8 @@ test('Ctrl leaves a line free of every relation', async ({ page, kernel }) => {
 test('the grid pulls a free point onto its lines and makes no relation', async ({ page, kernel }) => {
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
-  await page.getByRole('button', { name: 'Grid', exact: true }).click();
-  await page.getByRole('button', { name: 'Point', exact: true }).click();
+  await choose(page, 'grid');
+  await choose(page, 'tool.point');
   await clickAt(page, toPage, [23.3, 17.1]);
   const position = (await openSketchView(page)).points.at(-1)?.position;
   if (!position) {

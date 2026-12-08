@@ -24,16 +24,29 @@ function frame() {
   return { ...rendered, kernel, viewer };
 }
 
-/** The command button of an id. */
+/**
+ * The element that runs the command of an id: its button if its panel promotes it, else its item in the menu of its
+ * panel, which this opens (a click on the item closes the menu).
+ */
 async function command(container: HTMLElement, id: string): Promise<HTMLElement> {
-  const found = await waitFor(() => {
-    const button = container.querySelector(`.cm-btn[data-command="${id}"]`);
-    if (!(button instanceof HTMLElement)) {
+  return waitFor(() => {
+    const button = container.querySelector(
+      `.cmdmgr .cm-buttons [data-command="${id}"], .cmdmgr .cm-segments [data-command="${id}"]`,
+    );
+    if (button instanceof HTMLElement) {
+      return button;
+    }
+    const opener = container.querySelector(`.cm-panel-label[data-commands~="${id}"]`);
+    if (!(opener instanceof HTMLElement)) {
       throw new Error(`no command ${id}`);
     }
-    return button;
+    fireEvent.click(opener);
+    const item = container.querySelector(`.ctx-menu [data-command="${id}"]`);
+    if (!(item instanceof HTMLElement)) {
+      throw new Error(`no item ${id}`);
+    }
+    return item;
   });
-  return found;
 }
 
 /** The requests of a kind the kernel double got. */

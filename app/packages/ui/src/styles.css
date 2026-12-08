@@ -164,9 +164,20 @@ button {
 .cm-tools {
   display: flex;
   align-items: stretch;
-  gap: 1px;
-  padding: 4px 6px 2px;
+  padding: 4px var(--cm-bar-padding) 2px;
   overflow-x: auto;
+}
+/* A panel is as wide as its commands: the buttons or segments it shows, its padding and the line after it. Its name
+   never widens it: it is cut short. */
+.cm-panel {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  padding: 0 var(--cm-panel-padding);
+  border-right: var(--cm-panel-line) solid var(--line);
+}
+.cm-buttons {
+  display: flex;
 }
 .cm-btn {
   display: flex;
@@ -174,8 +185,8 @@ button {
   align-items: center;
   justify-content: flex-start;
   gap: 3px;
-  min-width: 64px;
-  max-width: 86px;
+  flex: none;
+  width: var(--cm-button-width);
   padding: 5px 4px 4px;
   border: 1px solid transparent;
   border-radius: 5px;
@@ -186,14 +197,18 @@ button {
   text-align: center;
   color: var(--text);
 }
-/* Every label has room for two lines, so that the bar, and the 3D view under it, keep their height on every tab. */
+/* Every label has room for two lines, so that the bar, and the 3D view under it, keep their height on every tab. A word
+   that is wider than the button breaks where the language allows, and anywhere if it must. */
 .cm-btn > span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
   height: 2lh;
+  max-width: 100%;
   overflow: hidden;
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 .cm-btn svg {
   width: 26px;
@@ -212,12 +227,89 @@ button {
   opacity: 0.35;
   cursor: default;
 }
-.cm-sep {
-  width: 1px;
-  /* On a bar that scrolls the line between the groups keeps its width: it has no content to hold it open. */
-  flex-shrink: 0;
-  background: var(--line);
-  margin: 6px 4px;
+/* A segmented control: the states of one setting side by side, centred in the height of the buttons beside it. */
+.cm-segments {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
+.cm-seg {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--cm-segment-width);
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  cursor: pointer;
+}
+.cm-seg + .cm-seg {
+  margin-left: -1px;
+}
+.cm-seg:first-child {
+  border-radius: 5px 0 0 5px;
+}
+.cm-seg:last-child {
+  border-radius: 0 5px 5px 0;
+}
+.cm-seg svg {
+  width: 22px;
+  height: 22px;
+}
+.cm-seg:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+.cm-seg.active {
+  position: relative;
+  background: #cfe2fb;
+  border-color: var(--accent);
+}
+.cm-seg:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+/* The name of a panel with its arrow: the button that opens the menu of all the commands of the panel. */
+.cm-panel-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 0;
+  min-width: 100%;
+  margin-top: 1px;
+  padding: 1px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--text-2);
+}
+.cm-panel-label:hover,
+.cm-panel-label[aria-expanded='true'] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.cm-panel-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The arrow: a triangle of 6 by 3 pixels pointing down. */
+.cm-arrow {
+  flex: none;
+  border: 3px solid transparent;
+  border-top-color: currentColor;
+  border-bottom-width: 0;
+}
+.cm-tabbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: var(--cm-bar-padding);
 }
 .cm-tabs {
   display: flex;
@@ -238,6 +330,102 @@ button {
   border-top-color: var(--accent);
   background: var(--panel);
   font-weight: 600;
+}
+/* The search of commands at the right end of the tabs: a button that looks like its field, and the field. */
+.cm-search {
+  position: relative;
+  flex: 0 1 240px;
+  min-width: 140px;
+}
+.cm-search-open,
+.cm-search-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--panel);
+  font-size: 12px;
+}
+.cm-search-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--text-2);
+}
+.cm-search-open:hover {
+  border-color: #bfd6f6;
+  background: var(--accent-soft);
+}
+.cm-search-open svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.cm-search-open > span {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-key {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel-2);
+  font: inherit;
+  font-size: 11px;
+}
+.cm-search-input {
+  outline: none;
+  border-color: var(--accent);
+  color: var(--text);
+}
+.cm-search-list {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 2px);
+  right: 0;
+  width: 380px;
+  max-width: calc(100vw - 16px);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #cfd5dd;
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.cm-hit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.cm-hit.chosen {
+  background: var(--accent-soft);
+}
+.cm-hit.disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.cm-hit-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-hit-tab {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.cm-search-none {
+  padding: 8px;
+  color: var(--text-2);
 }
 
 /* ---------- layout ---------- */
@@ -1246,15 +1434,38 @@ button {
   inset: 0;
   z-index: 49;
 }
-.ctx-menu {
+/* Where a menu stands on the page; the menu inside takes the height left to it, and scrolls beyond. */
+.ctx-place {
   position: fixed;
   z-index: 50;
+}
+.ctx-menu {
   min-width: 200px;
+  max-height: inherit;
+  overflow: auto;
   background: #fff;
   border: 1px solid #cfd5dd;
   border-radius: 6px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
   padding: 4px;
+}
+/* The sections of a menu: a column each, or one below the other with a line between them. */
+.ctx-columns {
+  display: flex;
+  align-items: flex-start;
+}
+.ctx-columns .ctx-section {
+  min-width: 190px;
+}
+.ctx-columns .ctx-section + .ctx-section {
+  margin-left: 4px;
+  padding-left: 4px;
+  border-left: 1px solid var(--line-soft);
+}
+.ctx-list .ctx-section + .ctx-section {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line-soft);
 }
 .ctx-item {
   display: flex;
@@ -1264,13 +1475,17 @@ button {
   border-radius: 4px;
   cursor: pointer;
 }
-.ctx-item:hover {
+.ctx-item:hover,
+.ctx-item:focus-visible {
   background: var(--accent-soft);
 }
-.ctx-sep {
-  height: 1px;
-  margin: 4px 0;
-  background: var(--line-soft);
+.ctx-menu:focus,
+.ctx-item:focus {
+  outline: none;
+}
+.ctx-item.active {
+  color: var(--accent);
+  font-weight: 600;
 }
 .ctx-item.disabled {
   opacity: 0.4;
@@ -2217,7 +2432,6 @@ p.evaluate-legend {
     padding: 3px 4px 2px;
   }
   .cm-btn {
-    min-width: 58px;
     font-size: 10px;
   }
   .hud {

@@ -1,14 +1,16 @@
-// The command toolbar: a bar of command buttons under tabs. The tab of a mode (the sketch tab for a sketch, the SubD tab
-// for a cage) comes forward while the mode is open, and the tab of features the user worked on returns when it ends; the
-// debug tab is there where a debugger of the kernel is.
+// The command toolbar: a bar of panels under tabs, with the search of commands at the right end of the tabs. A panel
+// shows its promoted commands as buttons and opens a menu of all its commands. The tab of a mode (the sketch tab for a
+// sketch, the SubD tab for a cage) comes forward while the mode is open, and the tab of features the user worked on
+// returns when it ends; the debug tab is there where a debugger of the kernel is.
 import { useEffect, useRef } from 'react';
 
-import { SEPARATOR } from '../commands/command';
-import { COMMAND_TABS } from '../commands/registry';
+import { COMMAND_TAB_PANELS } from '../commands/registry';
 import { useAppState, useUi, useUiContext } from '../context';
 import { MODES } from '../modes/registry';
 import { type CommandTab, withCommandTab } from '../ui-store';
-import { CommandButton } from './CommandButton';
+import { BAR_VARIABLES } from './command-bar-layout';
+import { CommandSearch } from './CommandSearch';
+import { PanelView } from './PanelView';
 import { useCommandContext } from './use-commands';
 
 /** The tabs without a debugger. */
@@ -38,30 +40,29 @@ export function CommandToolbar() {
     }
   }, [modeTab, restoringMode, ui]);
   const tab = uiState.commandTab;
+  const tabs = debug === null ? TABS : DEBUG_TABS;
   return (
-    <nav className="cmdmgr">
+    <nav className="cmdmgr" style={BAR_VARIABLES}>
       <div className="cm-tools" role="toolbar" aria-label={t(`tab.${tab}`)}>
-        {COMMAND_TABS[tab].map((id, i) =>
-          id === SEPARATOR ? (
-            // oxlint-disable-next-line react/no-array-index-key
-            <div key={`separator-${i}`} className="cm-sep" />
-          ) : (
-            <CommandButton key={id} id={id} context={context} look="manager" />
-          ),
-        )}
-      </div>
-      <div className="cm-tabs" role="tablist">
-        {(debug === null ? TABS : DEBUG_TABS).map((candidate) => (
-          <button
-            key={candidate}
-            role="tab"
-            aria-selected={candidate === tab}
-            className={`cm-tab${candidate === tab ? ' active' : ''}`}
-            onClick={() => ui.setState(withCommandTab(candidate))}
-          >
-            {t(`tab.${candidate}`)}
-          </button>
+        {COMMAND_TAB_PANELS[tab].map((entry) => (
+          <PanelView key={entry.id} entry={entry} tab={tab} context={context} />
         ))}
+      </div>
+      <div className="cm-tabbar">
+        <div className="cm-tabs" role="tablist">
+          {tabs.map((candidate) => (
+            <button
+              key={candidate}
+              role="tab"
+              aria-selected={candidate === tab}
+              className={`cm-tab${candidate === tab ? ' active' : ''}`}
+              onClick={() => ui.setState(withCommandTab(candidate))}
+            >
+              {t(`tab.${candidate}`)}
+            </button>
+          ))}
+        </div>
+        <CommandSearch tabs={tabs} context={context} />
       </div>
     </nav>
   );

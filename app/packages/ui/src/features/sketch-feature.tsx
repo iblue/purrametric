@@ -5,7 +5,7 @@ import type { NameId } from '@purrametric/protocol';
 import type { App, AppState } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
-import { command, inModel, key } from '../commands/command';
+import { command, inModel, shift } from '../commands/command';
 import type { UiState } from '../ui-store';
 import { CheckField, SelectionBox, Section } from './fields';
 import {
@@ -82,7 +82,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
       icon: 'sketch',
       label: 'token.Sketch',
       tip: 'tip.sketch',
-      shortcut: key('s'),
+      shortcut: shift('s'),
       enabled: inModel,
       run: ({ app, ui, state, uiState }) =>
         openPage(app, ui, SKETCH_FEATURE, newSketch(state, uiState.menu?.target ?? null), null),

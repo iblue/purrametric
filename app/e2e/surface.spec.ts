@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, clickObject, CURVE_SCAN_STEP, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, choose, clickObject, CURVE_SCAN_STEP, expect, openFile, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -126,7 +126,7 @@ test('a loft is switched to a surface and back, and lofted through open chains o
   await expect.poll(async () => (await snapshot(page)).faces).toBe(0);
   // On the Surfaces tab a new loft builds sheets from the start, shown in full.
   await page.getByRole('tab', { name: 'Surfaces', exact: true }).click();
-  await page.getByRole('button', { name: 'Loft', exact: true }).click();
+  await choose(page, 'loft');
   expect((await draftLoft(page)).result).toBe('surface');
   expect(await previewMode(page)).toBe('full');
   const chains = await inputCurves(page, CHAIN_LINES);

@@ -4988,10 +4988,11 @@ fn rounds_between(
 }
 
 /// The pieces of `piece` beyond its change of support `group`, from the change to the end of its range away from
-/// the old support (towards growing u if `upper`), in that order. Each rolls on its own blend ([`Surface::blend`]
-/// with `on_supports` false, started at the cross section where the piece before it ends, with the full radius, since
-/// the edge does not lie on the new support); the first on the face beyond the smooth edge, with the support on the
-/// other side kept. A group of changes ([`changes_at_one_cross_section`]) is one change at the cross section of its
+/// the old support (towards growing u if `upper`), in that order. Each rolls on its own blend, started at the cross
+/// section where the piece before it ends, with the full radius, since the edge does not lie on the new support, and
+/// over the course of the piece ([`GeometricAlgorithmsBlended::continued_on`]): over its spine where one guides it, so
+/// that both hold the same ball at the change, ending in the normal plane of the edge where the piece does not run
+/// out; the first on the face beyond the smooth edge, with the support on the other side kept. A group of changes ([`changes_at_one_cross_section`]) is one change at the cross section of its
 /// first: the first piece rolls on the supports every change of the group gives its side, and none is built between
 /// them. The same holds for the group that a later change begins in the walk.
 ///
@@ -5099,18 +5100,19 @@ fn walk_beyond(
                 }
                 Some(_) | None => BlendStart::Section(at.t, seeds),
             };
-            Surface::blend_opening(
-                &support(0),
-                &support(1),
-                &chain.section_along(piece.edge),
-                e.curve(),
-                (lo, hi),
-                false,
-                start,
-                None,
-                along.of(e),
-            )
-            .map(|b| b.extended(window.0, window.1))
+            // On the course of the piece it continues, so that both share the cross section of the change.
+            piece
+                .blended
+                .continued_on(
+                    &support(0),
+                    &support(1),
+                    &chain.section_along(piece.edge),
+                    e.curve(),
+                    (lo, hi),
+                    start,
+                    along.of(e),
+                )
+                .map(|b| b.extended(window.0, window.1))
         };
         let on_edge = compare_parameters(edge_end, at.t) == ahead;
         // Within the parameter resolution of the end of the edge, the end of the piece is that end: never past it.

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { translate } from '../../i18n/i18n';
-import { CONTINUITY_EDGES, renderShell, ViewerDouble } from '../shell.fixture';
+import { barCommand, CONTINUITY_EDGES, renderShell, ViewerDouble } from '../shell.fixture';
 
 afterEach(cleanup);
 
@@ -14,7 +14,7 @@ async function openTool(label: string, options: Parameters<typeof renderShell>[0
   await waitFor(() => expect(rendered.app.store.getState().part).not.toBeNull());
   await waitFor(() => expect(viewer.calls).toContain('enableNavigation'));
   fireEvent.click(screen.getByRole('tab', { name: translate('en', 'tab.evaluate') }));
-  fireEvent.click(screen.getByRole('button', { name: label }));
+  fireEvent.click(barCommand(label));
   return { ...rendered, viewer };
 }
 

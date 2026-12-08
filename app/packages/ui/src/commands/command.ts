@@ -127,6 +127,29 @@ export function separated(groups: readonly (readonly string[])[]): readonly stri
     .flatMap((group, i) => (i === 0 ? group : [SEPARATOR].concat(group)));
 }
 
+/**
+ * The sections of a list of command ids with a `SEPARATOR` between them: the inverse of `separated`, up to the groups a
+ * list leaves empty.
+ *
+ * # Preconditions
+ * None.
+ */
+export function sectioned(list: readonly string[]): readonly (readonly string[])[] {
+  return list
+    .reduce<string[][]>(
+      (sections, id) => {
+        if (id === SEPARATOR) {
+          sections.push([]);
+        } else {
+          sections.at(-1)?.push(id);
+        }
+        return sections;
+      },
+      [[]],
+    )
+    .filter((section) => section.length > 0);
+}
+
 /** A command with defaults for what it leaves out: enabled, never active, without a shortcut. */
 export function command(
   definition: Pick<Command, 'id' | 'icon' | 'label' | 'tip' | 'run'> &
@@ -160,9 +183,14 @@ export function key(name: string): Shortcut {
   return { key: name, ctrl: false, shift: false };
 }
 
+/** A key with Shift. */
+export function shift(name: string): Shortcut {
+  return { key: name, ctrl: false, shift: true };
+}
+
 /** A key with Ctrl (or Cmd). */
-export function ctrl(name: string, shift = false): Shortcut {
-  return { key: name, ctrl: true, shift };
+export function ctrl(name: string, withShift = false): Shortcut {
+  return { key: name, ctrl: true, shift: withShift };
 }
 
 /** A key event as far as shortcuts are concerned. */
@@ -194,6 +222,9 @@ export const DELETE_KEY = 'delete';
 
 /** The space bar, as a key event names it: the space character. */
 export const SPACE_KEY = ' ';
+
+/** The enter key, as a key event names it. */
+export const ENTER_KEY = 'Enter';
 
 /**
  * A shortcut as the `aria-keyshortcuts` attribute names it, e.g. `Control+Shift+Z`: the modifiers, then the key; the

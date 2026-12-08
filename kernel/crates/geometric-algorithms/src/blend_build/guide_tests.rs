@@ -5,7 +5,7 @@ use pm_geometry::*;
 use pm_numerics::*;
 
 use super::Build;
-use super::guide::spine_guides;
+use super::guide::{part_spine, spine_guides};
 use super::tests::{along_the_edge, quarter_ellipse_with_knots, tubes_in_a_t_definition};
 use crate::prelude::*;
 
@@ -270,4 +270,33 @@ fn a_ball_that_rolls_along_a_line_up_to_where_it_touches_a_cylinder_runs_out_ove
             "{contact:?} at the end"
         );
     }
+}
+
+#[test]
+fn the_spine_of_a_part_beyond_a_change_starts_on_the_spine_of_its_piece_and_ends_in_the_plane_of_the_edge() {
+    // The round of the tubes runs out at 1 over its spine; a part beyond a change of support at 0.4 towards 0, where
+    // it does not run out, and one towards 1, where it does.
+    let b = over_the_spine(quarter());
+    let spine = spine_of(&b);
+    let edge = b.definition().edge().clone();
+    let towards_start = part_spine(&spine, &edge, (0.0, 0.4), 0.4, false).expect("a spine");
+    // At the change the point and the derivative of the spine of the piece: the same plane, the same ball.
+    assert!(towards_start.eval(0.4).dist(spine.eval(0.4)) < 1e-12);
+    assert!((towards_start.derivative(0.4) - spine.derivative(0.4)).length() < 1e-9);
+    // Through the nodes of the spine of the piece inside the range.
+    for t in spine.spans(0.0, 0.4) {
+        assert!(towards_start.eval(t).dist(spine.eval(t)) < 1e-12, "the node at {t}");
+    }
+    // At the far end the normal plane of the edge: the derivative along the edge, its part along the edge that of the
+    // spine there.
+    let (along, own) = (
+        edge.derivative(0.0).normalized().expect("a tangent"),
+        towards_start.derivative(0.0),
+    );
+    assert!(own.cross(along).length() < 1e-9 * own.length());
+    assert!((own.dot(along) - spine.derivative(0.0).dot(along)).abs() < 1e-9);
+    // Where the piece runs out at the far end, the part reaches its limit as the piece does.
+    let towards_end = part_spine(&spine, &edge, (0.4, 1.0), 0.4, true).expect("a spine");
+    assert!((towards_end.derivative(1.0) - spine.derivative(1.0)).length() < 1e-9);
+    assert!(towards_end.eval(1.0).dist(spine.eval(1.0)) < 1e-12);
 }

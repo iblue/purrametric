@@ -215,6 +215,22 @@ pub fn largest_tolerance(tols: impl IntoIterator<Item = f64>) -> f64 {
     tols.into_iter().fold(LINEAR_RESOLUTION, larger_tolerance)
 }
 
+/// The residual a solve reaches at least, in units of the spacing of `f64` numbers at the size of its coordinates: the
+/// sums of the residual round each by about one unit in the last place, and a few of them add up.
+pub const RESIDUAL_ROUNDING: f64 = 16.0;
+
+/// The residual below which no solve of equations in coordinates of the magnitude `magnitude` (mm) falls:
+/// [`RESIDUAL_ROUNDING`] units of the spacing of `f64` numbers at 1 + |magnitude|. A residual reached by Newton is known
+/// no better than this, whatever it evaluates to; the floor of a target and of what a residual reached tells. The one
+/// place of this rule.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn residual_rounding_at(magnitude: f64) -> f64 {
+    RESIDUAL_ROUNDING * f64::EPSILON * (1.0 + magnitude.abs())
+}
+
 /// The parameter resolution at parameters of the magnitude `magnitude`: `PARAMETER_RESOLUTION` · (1 + |magnitude|).
 /// Absolute near 0, relative above 1, because parameters have no unit and the spacing of `f64` grows with their
 /// magnitude. The one place of this rule, e.g. for the slack of a range [lo, hi] at max(|lo|, |hi|) or the width of a
@@ -798,6 +814,16 @@ mod tests {
     #[test]
     fn the_resolution_is_far_above_the_spacing_of_f64_at_the_edge() {
         const { assert!(LINEAR_RESOLUTION / MODEL_SPACING > 1e4) };
+    }
+
+    #[test]
+    fn the_residual_rounding_grows_with_the_magnitude_of_the_coordinates() {
+        assert_eq!(residual_rounding_at(0.0), RESIDUAL_ROUNDING * f64::EPSILON);
+        assert_eq!(residual_rounding_at(-7.0), residual_rounding_at(7.0));
+        assert_eq!(residual_rounding_at(1e3), RESIDUAL_ROUNDING * f64::EPSILON * 1001.0);
+        // At the edge of the model space it is a few units of the spacing there, far below the resolution.
+        assert!(residual_rounding_at(MODEL_EXTENT) < 20.0 * MODEL_SPACING);
+        assert!(residual_rounding_at(MODEL_EXTENT) < LINEAR_RESOLUTION / 1e3);
     }
 
     #[test]

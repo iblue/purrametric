@@ -1,15 +1,16 @@
 // A command as a button: its icon, label and tooltip with the shortcut, disabled when the command is, pressed when
-// it is active. The bars and the corner of the view show the icon alone; the command toolbar and the menus show the
-// label beside it.
+// it is active. The bars, the corner of the view and the segments of a panel show the icon alone; the command toolbar
+// and the menus show the label beside it.
 import { ariaKeyShortcuts, type CommandContext, shortcutText } from '../commands/command';
 import { commandById } from '../commands/registry';
 import { Icon } from '../icons';
 
 /**
- * The looks of command buttons: in the command toolbar, the title bar, the HUD of the view, a menu of the HUD, and the
- * corner of the view.
+ * The looks of command buttons: in the command toolbar, as a segment of a panel of the command toolbar, as the button
+ * that opens the search of commands, in the title bar, the HUD of the view, a menu of the HUD, and the corner of the
+ * view.
  */
-export type CommandButtonStyle = 'manager' | 'title' | 'hud' | 'menu' | 'corner';
+export type CommandButtonStyle = 'manager' | 'segment' | 'search' | 'title' | 'hud' | 'menu' | 'corner';
 
 /** Properties of a command button. */
 export interface CommandButtonProps {
@@ -18,9 +19,13 @@ export interface CommandButtonProps {
   readonly look: CommandButtonStyle;
 }
 
-/** The class of each look, and whether it shows the label beside the icon. */
-const LOOKS: Readonly<Record<CommandButtonStyle, { readonly className: string; readonly labelled: boolean }>> = {
+/** The class of each look, whether it shows the label beside the icon, and whether it also shows its shortcut. */
+const LOOKS: Readonly<
+  Record<CommandButtonStyle, { readonly className: string; readonly labelled: boolean; readonly hinted?: boolean }>
+> = {
   manager: { className: 'cm-btn', labelled: true },
+  segment: { className: 'cm-seg', labelled: false },
+  search: { className: 'cm-search-open', labelled: true, hinted: true },
   title: { className: 'tb-btn', labelled: false },
   hud: { className: 'hud-btn', labelled: false },
   menu: { className: 'hud-item', labelled: true },
@@ -49,6 +54,7 @@ export function CommandButton({ id, context, look }: CommandButtonProps) {
     >
       <Icon name={command.icon} />
       {LOOKS[look].labelled && <span>{label}</span>}
+      {LOOKS[look].hinted && command.shortcut && <kbd className="cm-key">{shortcutText(command.shortcut, t)}</kbd>}
     </button>
   );
 }
