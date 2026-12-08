@@ -1,0 +1,457 @@
+{
+  "test": "meownurbs/earlier-delete-fill-folding",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›), Extrude 1 · Side(Sketch 1 / Line 2) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))›, Extrude 1 · Side(Sketch 1 / Line 5) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 29503.553106002244,
+      "area": 9789.023844590389,
+      "centroid": [
+        38.5,
+        20.201488018529908,
+        36.42288239428933
+      ],
+      "min": [
+        0.0,
+        -1.0658141036401503e-14,
+        23.063369624870845
+      ],
+      "max": [
+        77.00000000000006,
+        45.46280789966428,
+        56.231406976368845
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))›",
+        "Extrude 1 · Side(Sketch 1 / Line 5) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))›",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))›, Extrude 1 · Side(Sketch 1 / Line 5) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))›))"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›), Extrude 1 · Side(Sketch 1 / Line 2) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))›, Extrude 1 · Side(Sketch 1 / Line 5) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 157452.4411012762,
+      "area": 22538.582973738205,
+      "centroid": [
+        38.5,
+        4.524190483672437,
+        -14.760849233321885
+      ],
+      "min": [
+        0.0,
+        -16.134981517949385,
+        -79.28374991929246
+      ],
+      "max": [
+        77.00000000000006,
+        23.42975206611571,
+        27.56473761944732
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 2) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))›",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))›",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))›, Extrude 1 · Side(Sketch 1 / Line 5) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 39332.70184181629,
+      "area": 10512.381110862418,
+      "centroid": [
+        49.5203546407714,
+        18.89844710622595,
+        -15.865380645386082
+      ],
+      "min": [
+        19.97346399200853,
+        -1.0658141036401503e-14,
+        -55.15227127896636
+      ],
+      "max": [
+        87.19782693207698,
+        45.462807899664284,
+        28.115703488184437
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 167281.58983709023,
+      "area": 23261.94024001022,
+      "centroid": [
+        8.265485947528976,
+        4.697743541355113,
+        -39.683890190812264
+      ],
+      "min": [
+        -68.66174153739966,
+        -16.134981517949385,
+        -106.32583105104803
+      ],
+      "max": [
+        62.37176302709399,
+        23.42975206611571,
+        13.782368809723671
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 39332.70184181628,
+      "area": 10512.381110862418,
+      "centroid": [
+        11.020354640771409,
+        18.898447106225948,
+        -50.81857544601569
+      ],
+      "min": [
+        -18.52653600799149,
+        -1.0658141036401503e-14,
+        -94.79965957958626
+      ],
+      "max": [
+        48.69782693207694,
+        45.46280789966428,
+        -11.531684812435415
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 167281.58983709026,
+      "area": 23261.940240010226,
+      "centroid": [
+        -30.23451405247104,
+        4.697743541355113,
+        -27.00006590058951
+      ],
+      "min": [
+        -107.16174153739969,
+        -16.13498151794939,
+        -80.4663249011255
+      ],
+      "max": [
+        23.87176302709398,
+        23.42975206611572,
+        39.641874959646195
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 39332.70184181631,
+      "area": 10512.381110862418,
+      "centroid": [
+        -38.49999999999999,
+        18.89844710622595,
+        -34.95319480062961
+      ],
+      "min": [
+        -77.00000000000006,
+        -1.7763568394002505e-14,
+        -56.23140697636887
+      ],
+      "max": [
+        6.8863612565162284e-15,
+        45.46280789966428,
+        -23.06336962487084
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 167281.58983709026,
+      "area": 23261.94024001023,
+      "centroid": [
+        -38.5,
+        4.697743541355114,
+        12.683824290222775
+      ],
+      "min": [
+        -77.00000000000009,
+        -16.13498151794939,
+        -27.56473761944733
+      ],
+      "max": [
+        3.37570676949928e-15,
+        23.429752066115714,
+        79.28374991929246
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 4 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 39332.701841816255,
+      "area": 10512.381110862414,
+      "centroid": [
+        -49.52035464077141,
+        18.89844710622595,
+        15.86538064538606
+      ],
+      "min": [
+        -87.19782693207696,
+        -1.1379786002407856e-14,
+        -28.11570348818445
+      ],
+      "max": [
+        -19.97346399200852,
+        45.46280789966426,
+        55.15227127896639
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 167281.58983709026,
+      "area": 23261.940240010223,
+      "centroid": [
+        -8.265485947528969,
+        4.69774354135511,
+        39.68389019081227
+      ],
+      "min": [
+        -62.371763027094026,
+        -16.134981517949388,
+        -13.782368809723677
+      ],
+      "max": [
+        68.66174153739968,
+        23.429752066115718,
+        106.32583105104803
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 5 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 39332.701841816284,
+      "area": 10512.381110862418,
+      "centroid": [
+        -11.020354640771448,
+        18.89844710622595,
+        50.81857544601569
+      ],
+      "min": [
+        -48.69782693207695,
+        -7.105427357601002e-15,
+        11.531684812435405
+      ],
+      "max": [
+        18.526536007991446,
+        45.46280789966428,
+        94.79965957958626
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 5 Right)›))"
+      ]
+    },
+    {
+      "name": "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Body()) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›, CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 167281.58983709032,
+      "area": 23261.940240010226,
+      "centroid": [
+        30.234514052471027,
+        4.697743541355114,
+        27.00006590058953
+      ],
+      "min": [
+        -23.871763027093987,
+        -16.13498151794939,
+        -39.64187495964616
+      ],
+      "max": [
+        107.16174153739969,
+        23.429752066115714,
+        80.4663249011255
+      ],
+      "faceNames": [
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 2)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 3))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4))",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 5)) ‹Extrude 1: Twin, Around(CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)), CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)))›",
+        "CircularPattern 1 · Copy(CircularPattern 1 / Instance 6 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 82,
+        "Projections": 9
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 593,
+        "Projections": 9,
+        "SurfaceEvaluations": 462
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 36,
+        "CurveEvaluations": 1315,
+        "CurveSurfaceIntersections": 42,
+        "IsolationParts": 728,
+        "LeafCopies": 41,
+        "Projections": 200,
+        "RootSteps": 32,
+        "SurfaceEvaluations": 1154,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "CircularPattern 1",
+      "counters": {
+        "CurveEvaluations": 5275,
+        "Projections": 45,
+        "SurfaceEvaluations": 4620
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    }
+  ]
+}

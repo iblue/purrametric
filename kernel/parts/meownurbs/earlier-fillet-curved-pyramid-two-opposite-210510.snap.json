@@ -1,0 +1,183 @@
+{
+  "test": "meownurbs/earlier-fillet-curved-pyramid-two-opposite-210510",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 134688.71408789998,
+      "area": 17625.483181737844,
+      "centroid": [
+        0.16300885317553984,
+        17.490876081869864,
+        -2.426049246681477
+      ],
+      "min": [
+        -40.40182786696313,
+        -5.3857179484738005,
+        -40.76473237084745
+      ],
+      "max": [
+        40.76473243833212,
+        65.13635038156077,
+        40.00000993061267
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 2 · Side(Sketch 2 / Line 2)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Line 2))))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 2)))",
+        "MeowNurbs 1 · Face(Edge(Extrude 1 · Side(Sketch 1 / Line 1)), Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 2)), Edge(Extrude 1 · Side(Sketch 1 / Line 3), Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Line 2))))",
+        "Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Line 2))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 35,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 254,
+        "Projections": 2,
+        "SurfaceEvaluations": 198
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 33,
+        "Projections": 1
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 54,
+        "Classifications": 68,
+        "CurveEvaluations": 1553,
+        "CurveSurfaceIntersections": 24,
+        "FaceIntersections": 10,
+        "LeafCopies": 11,
+        "Projections": 820,
+        "SurfaceEvaluations": 318,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 66,
+        "Classifications": 73,
+        "CurveEvaluations": 1850,
+        "CurveSurfaceIntersections": 29,
+        "FaceIntersections": 12,
+        "LeafCopies": 16,
+        "Projections": 958,
+        "SurfaceEvaluations": 369,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 57,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 43,
+        "LeafCopies": 9,
+        "SurfaceEvaluations": 41
+      }
+    },
+    {
+      "feature": "TrimSurface 1",
+      "counters": {
+        "CandidatePairs": 30,
+        "Classifications": 15,
+        "CurveEvaluations": 116,
+        "CurveSurfaceIntersections": 11,
+        "FaceIntersections": 3,
+        "IsolationParts": 1903,
+        "LeafCopies": 5,
+        "NewtonSolves": 2,
+        "Projections": 49,
+        "RootSteps": 7,
+        "SurfaceEvaluations": 73,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "DeleteBody 1",
+      "counters": {
+        "LeafCopies": 7
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 7592,
+        "Fits": 3,
+        "NewtonSolves": 1374,
+        "NewtonSteps": 2322,
+        "Projections": 30,
+        "SurfaceEvaluations": 8457
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 68,
+        "Classifications": 3,
+        "CurveEvaluations": 1396,
+        "CurveSurfaceIntersections": 14,
+        "LeafCopies": 12,
+        "NewtonSolves": 46,
+        "NewtonSteps": 68,
+        "Projections": 72,
+        "RootSteps": 4,
+        "SurfaceEvaluations": 2280
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 29,
+        "BlendSections": 560,
+        "Classifications": 92,
+        "CurveEvaluations": 19289,
+        "CurveSurfaceIntersections": 98,
+        "Fits": 7,
+        "IsolationParts": 816,
+        "LeafCopies": 40,
+        "MarchingSteps": 208,
+        "NewtonSolves": 2273,
+        "NewtonSteps": 1403,
+        "Projections": 1533,
+        "RootSteps": 1797,
+        "SurfaceEvaluations": 35198,
+        "SurfaceIntersections": 7
+      }
+    }
+  ]
+}

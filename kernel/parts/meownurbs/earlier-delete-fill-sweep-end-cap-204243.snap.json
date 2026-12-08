@@ -1,0 +1,94 @@
+{
+  "test": "meownurbs/earlier-delete-fill-sweep-end-cap-204243",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 81565.61376739618,
+      "centroid": [
+        210.62549871200207,
+        0.0,
+        -96.22577174902737
+      ],
+      "min": [
+        49.93693407758175,
+        -52.47213561302554,
+        -244.9236791110803
+      ],
+      "max": [
+        371.31406334642236,
+        52.47213561302554,
+        52.47213561302556
+      ],
+      "faceNames": [
+        "MeowNurbs 1 · Face(Edge(Sweep 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)))",
+        "Sweep 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 7,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 514,
+        "QuadratureIntervals": 20,
+        "SurfaceEvaluations": 198
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 102,
+        "LeafCopies": 5,
+        "SurfaceEvaluations": 33
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 102,
+        "LeafCopies": 5,
+        "SurfaceEvaluations": 33
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 66,
+        "SurfaceEvaluations": 33
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 4,
+        "CurveEvaluations": 160,
+        "LeafCopies": 6,
+        "Projections": 1,
+        "SurfaceEvaluations": 66
+      }
+    }
+  ]
+}

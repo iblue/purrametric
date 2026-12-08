@@ -1,0 +1,73 @@
+{
+  "test": "meownurbs/earlier-convert-fillet-rail-into-parallel-sketch",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 212,
+        "QuadratureIntervals": 20,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 9,
+        "CurveEvaluations": 15826,
+        "FaceIntersections": 1,
+        "LeafCopies": 3,
+        "MarchingSteps": 328,
+        "NewtonSolves": 754,
+        "NewtonSteps": 1241,
+        "Projections": 12,
+        "QuadratureIntervals": 28,
+        "SubdivisionPairs": 155,
+        "SurfaceEvaluations": 10949,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 731,
+        "Classifications": 12,
+        "CurveEvaluations": 26910,
+        "Fits": 1,
+        "LeafCopies": 14,
+        "NewtonSolves": 1481,
+        "NewtonSteps": 793,
+        "Projections": 6,
+        "SurfaceEvaluations": 19525
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "LeafCopies": 13
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    }
+  ]
+}

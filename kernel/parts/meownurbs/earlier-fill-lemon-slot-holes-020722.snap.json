@@ -1,0 +1,162 @@
+{
+  "test": "meownurbs/earlier-fill-lemon-slot-holes-020722",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 16,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 114977.87319925294,
+      "area": 12725.816187941682,
+      "centroid": [
+        0.5151553759881571,
+        0.000998602182802684,
+        -41.828940955884555
+      ],
+      "min": [
+        -57.3381402563757,
+        -23.810583499352564,
+        -100.24770251863134
+      ],
+      "max": [
+        58.408867226558236,
+        23.810583499352564,
+        16.639508788557393
+      ],
+      "faceNames": [
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Arc 1), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 2›)",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Arc 2), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 2›)",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Line 2), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 2›)",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Line 3), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 2›)",
+        "MeowNurbs 1 · Face(Edge(Extrude 1 · Side(Sketch 2 / Line 2), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 2 / Line 3), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 2 / Arc 1), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 2 / Arc 2), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 1›)",
+        "MeowNurbs 2 · Face(Edge(Extrude 1 · Side(Sketch 2 / Line 2), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 2›, Edge(Extrude 1 · Side(Sketch 2 / Line 3), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 2›, Edge(Extrude 1 · Side(Sketch 2 / Arc 1), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 2›, Edge(Extrude 1 · Side(Sketch 2 / Arc 2), Revolve 1 · Side(Sketch 1 / Arc 1)) ‹Extrude 1: Twin, Rank 2›)",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 33,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 50,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 50,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 8,
+        "Classifications": 34,
+        "CurveEvaluations": 9695,
+        "CurveSurfaceIntersections": 44,
+        "FaceIntersections": 4,
+        "IsolationParts": 3382,
+        "LeafCopies": 3,
+        "MarchingSteps": 344,
+        "NewtonSolves": 839,
+        "NewtonSteps": 1052,
+        "Projections": 982,
+        "RootSteps": 737,
+        "SubdivisionPairs": 392,
+        "SurfaceEvaluations": 9125,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 1536,
+        "LeafCopies": 14,
+        "SurfaceEvaluations": 1535
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 18802,
+        "Fits": 4,
+        "NewtonSolves": 2520,
+        "NewtonSteps": 2675,
+        "Projections": 20,
+        "QuadratureIntervals": 744,
+        "SurfaceEvaluations": 17547
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 51,
+        "CurveEvaluations": 6472,
+        "LeafCopies": 10,
+        "NewtonSolves": 30,
+        "NewtonSteps": 14,
+        "Projections": 116,
+        "SurfaceEvaluations": 6122
+      }
+    },
+    {
+      "feature": "MeowNurbs 2",
+      "counters": {
+        "CurveEvaluations": 18854,
+        "Fits": 4,
+        "NewtonSolves": 2532,
+        "NewtonSteps": 2675,
+        "Projections": 20,
+        "QuadratureIntervals": 752,
+        "SurfaceEvaluations": 18165
+      }
+    },
+    {
+      "feature": "Knit 2",
+      "counters": {
+        "CandidatePairs": 51,
+        "Classifications": 3,
+        "CurveEvaluations": 6526,
+        "CurveSurfaceIntersections": 2,
+        "LeafCopies": 11,
+        "NewtonSolves": 14,
+        "NewtonSteps": 16,
+        "Projections": 151,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 6466
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 1812,
+        "Classifications": 24,
+        "CurveEvaluations": 35264,
+        "CurveSurfaceIntersections": 20,
+        "Fits": 4,
+        "LeafCopies": 23,
+        "NewtonSolves": 3821,
+        "NewtonSteps": 1891,
+        "NotConverged": 5,
+        "Projections": 716,
+        "QuadratureIntervals": 67,
+        "SurfaceEvaluations": 62370
+      }
+    }
+  ]
+}
