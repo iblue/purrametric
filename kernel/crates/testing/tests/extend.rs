@@ -1,6 +1,8 @@
 //! Extends the sheets of the part tests of the repository at every boundary edge: each edge alone, by a short and by
 //! a longer distance, as a feature after the last one of its part. Every extension gives a sheet that passes the
 //! check at the end of a feature, or is refused with the failure of the feature; none ends in a bug.
+//!
+//! The parts are built side by side, and then every extension side by side, each on a clone of its built part.
 
 use std::sync::Arc;
 
@@ -8,7 +10,7 @@ use pm_api::file::read_part;
 use pm_features::{ExtendSurfaceFeature, Feature, FeatureError, OperationError, Part};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_operations::ExtendError;
-use pm_testing::{BugFiles, PartSource, PartTest, repository_parts};
+use pm_testing::{BugFiles, PartSource, PartTest, in_parallel, processors, repository_parts};
 use pm_topology::BodyKind;
 
 /// The distances every boundary edge is extended by, in mm: one well below the size of the faces of the part tests,
@@ -23,82 +25,115 @@ const SHEET_MARKS: [&str; 4] = ["\"surface\"", "deleteFace", "trimSurface", "ext
 /// alone have more than a hundred. Below it the test would pass without having tried what it is for.
 const MIN_EDGES: usize = 100;
 
+/// A part test that may hold a sheet, built up to its last feature that builds, and the names of the boundary edges
+/// of its sheets.
+struct Sheets {
+    test: String,
+    part: Part,
+    boundary: Vec<Name>,
+}
+
 #[test]
 fn every_boundary_edge_of_every_sheet_extends_to_a_valid_sheet_or_is_refused() {
     let parts = repository_parts();
     let tests = PartTest::discover(&parts).expect("the tests of the repository can be read");
-    let (mut edges, mut extended, mut bugs) = (0, 0, Vec::new());
-    for test in &tests {
-        let PartSource::File(file) = &test.source;
-        let content = std::fs::read_to_string(file).expect("the part file reads");
-        if !SHEET_MARKS.iter().any(|mark| content.contains(mark)) {
-            continue;
-        }
-        let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
-        let sink = Arc::new(BugFiles::new(
-            std::env::temp_dir().join("pm-extend-test"),
-            "test".to_string(),
-        ));
-        let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
-        // A part that is expected to fail still has the sheets of its features before the failure: the failing feature
-        // and what follows it are taken away, so that an extension can follow the last feature that builds.
-        if let Err(failure) = part.regenerate(0) {
-            for index in (failure.feature..part.features().len()).rev() {
-                part.remove(index);
-            }
-        }
-        let boundary: Vec<Name> = {
-            let state = part.current();
-            let world = state.world();
-            state
-                .bodies()
+    let sheets: Vec<Sheets> = in_parallel(&tests, processors(), sheets)
+        .into_iter()
+        .flatten()
+        .collect();
+    let cases: Vec<(&Sheets, &Name, f64)> = sheets
+        .iter()
+        .flat_map(|s| {
+            s.boundary
                 .iter()
-                .filter(|&&body| world.body(body).kind() == BodyKind::Sheet)
-                .flat_map(|&body| world.body(body).edges())
-                .filter(|edge| edge.lanes().count() == 1)
-                .filter_map(|edge| edge.name().cloned())
-                .collect()
-        };
-        for edge in &boundary {
-            edges += 1;
-            for distance in DISTANCES {
-                let name = part.new_feature_name(Token::ExtendSurface);
-                let reference = Reference::restore(EntityKind::Edge, edge.clone());
-                let at = part.insert(Feature::ExtendSurface(ExtendSurfaceFeature::new(
-                    name,
-                    vec![reference],
-                    distance,
-                )));
-                match part.regenerate(at) {
-                    Ok(()) => extended += 1,
-                    Err(failure) => {
-                        if let FeatureError::Internal(report) = &failure.error {
-                            bugs.push(format!("{}: {} by {distance}: {report:?}", test.name, edge.to_text()));
-                        }
-                    }
-                }
-                part.remove(at);
+                .flat_map(move |edge| DISTANCES.map(|distance| (s, edge, distance)))
+        })
+        .collect();
+    let failures = in_parallel(&cases, processors(), |&(s, edge, distance)| {
+        extended(&s.part, edge, distance)
+    });
+    let bugs: Vec<String> = cases
+        .iter()
+        .zip(&failures)
+        .filter_map(|(&(s, edge, distance), failure)| match failure {
+            Some(FeatureError::Internal(report)) => {
+                Some(format!("{}: {} by {distance}: {report:?}", s.test, edge.to_text()))
             }
-        }
-    }
+            _ => None,
+        })
+        .collect();
+    let edges: usize = sheets.iter().map(|s| s.boundary.len()).sum();
+    let built = failures.iter().filter(|failure| failure.is_none()).count();
     assert!(bugs.is_empty(), "extensions that end in a bug:\n{}", bugs.join("\n"));
     assert!(
-        edges >= MIN_EDGES && extended >= MIN_EDGES,
-        "{edges} boundary edges tried, {extended} extensions built"
+        edges >= MIN_EDGES && built >= MIN_EDGES,
+        "{edges} boundary edges tried, {built} extensions built"
     );
+}
+
+/// The sheets of `test`, none if its part file bears no mark of a sheet. A part that is expected to fail still has
+/// the sheets of its features before the failure: the failing feature and what follows it are taken away, so that an
+/// extension can follow the last feature that builds.
+fn sheets(test: &PartTest) -> Option<Sheets> {
+    let PartSource::File(file) = &test.source;
+    let content = std::fs::read_to_string(file).expect("the part file reads");
+    if !SHEET_MARKS.iter().any(|mark| content.contains(mark)) {
+        return None;
+    }
+    let mut part = opened(&content);
+    if let Err(failure) = part.regenerate(0) {
+        for index in (failure.feature..part.features().len()).rev() {
+            part.remove(index);
+        }
+    }
+    let boundary = {
+        let state = part.current();
+        let world = state.world();
+        state
+            .bodies()
+            .iter()
+            .filter(|&&body| world.body(body).kind() == BodyKind::Sheet)
+            .flat_map(|&body| world.body(body).edges())
+            .filter(|edge| edge.lanes().count() == 1)
+            .filter_map(|edge| edge.name().cloned())
+            .collect()
+    };
+    Some(Sheets {
+        test: test.name.clone(),
+        part,
+        boundary,
+    })
+}
+
+/// The part of the part file `content`, not built yet, writing the files of its bugs into the temporary directory.
+fn opened(content: &str) -> Part {
+    let opened = read_part(content, &pm_font::NoFonts).expect("the part reads");
+    let sink = Arc::new(BugFiles::new(
+        std::env::temp_dir().join("pm-extend-test"),
+        "test".to_string(),
+    ));
+    Part::restore(sink, opened.features, opened.rollback, opened.counters)
+}
+
+/// The failure of extending the boundary edge `edge` of the built `part` by `distance`, as a feature after its last
+/// one, on a clone of the part; none if the extension builds.
+fn extended(part: &Part, edge: &Name, distance: f64) -> Option<FeatureError> {
+    let mut part = part.clone();
+    let name = part.new_feature_name(Token::ExtendSurface);
+    let reference = Reference::restore(EntityKind::Edge, edge.clone());
+    let at = part.insert(Feature::ExtendSurface(ExtendSurfaceFeature::new(
+        name,
+        vec![reference],
+        distance,
+    )));
+    part.regenerate(at).err().map(|failure| failure.error)
 }
 
 /// The failure of extending the boundary edge of a part test whose name starts with `edge` by `distance`, as a
 /// feature after the last one of the part; none if the extension builds.
 fn extension(test: &str, edge: &str, distance: f64) -> Option<FeatureError> {
     let file = repository_parts().join(format!("{test}.part.json"));
-    let content = std::fs::read_to_string(file).expect("the part file reads");
-    let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
-    let sink = Arc::new(BugFiles::new(
-        std::env::temp_dir().join("pm-extend-test"),
-        "test".to_string(),
-    ));
-    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    let mut part = opened(&std::fs::read_to_string(file).expect("the part file reads"));
     part.regenerate(0).expect("the part builds");
     let name = {
         let state = part.current();
@@ -112,14 +147,7 @@ fn extension(test: &str, edge: &str, distance: f64) -> Option<FeatureError> {
             .find(|name| name.to_text().starts_with(edge))
             .expect("the boundary edge of that name")
     };
-    let feature = part.new_feature_name(Token::ExtendSurface);
-    let reference = Reference::restore(EntityKind::Edge, name);
-    let at = part.insert(Feature::ExtendSurface(ExtendSurfaceFeature::new(
-        feature,
-        vec![reference],
-        distance,
-    )));
-    part.regenerate(at).err().map(|failure| failure.error)
+    extended(&part, &name, distance)
 }
 
 #[test]
