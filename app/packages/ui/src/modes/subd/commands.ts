@@ -215,9 +215,9 @@ export const SUBD_COMMANDS: readonly Command[] = [
 ];
 
 /**
- * The panels of the tab, in order: the cage (edit it, finish it), the panels of tools (see `TOOL_PANELS`), the selection
- * (the kinds of elements a click selects, which the bar shows as one control, and the queries and Select Similar,
- * which the menu adds), the display, and Check with the export.
+ * The panels of the tab, in order: the cage (edit it, finish it), the panels of tools (see `TOOL_PANELS`), the
+ * selection (the kinds of elements a click selects, which the bar shows as one control, and the queries and Select
+ * Similar, which the menu adds), the display, and Check with the export.
  */
 export const SUBD_TAB_PANELS: readonly CommandPanel[] = [
   panel({

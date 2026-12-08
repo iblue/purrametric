@@ -63,7 +63,7 @@ import type {
   ViewSelector,
 } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 
 import type { OpenedFile, OpenedFont, UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
@@ -1139,24 +1139,44 @@ export function closeMenus(): void {
   }
 }
 
+/** The element of the elements that matches a selector and carries the accessible name `name` as its label, or none. */
+function labelled(root: ParentNode, selector: string, name: string): HTMLElement | null {
+  for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+    if (element.getAttribute('aria-label') === name) {
+      return element;
+    }
+  }
+  return null;
+}
+
+/**
+ * The first button of the page that is labelled `name`, or none. Cheaper than asking for the accessible name of every
+ * element of the page, as the page is large.
+ */
+export function buttonNamed(name: string): HTMLElement | null {
+  return labelled(document, 'button', name);
+}
+
 /**
  * The element that runs the command named `name` in the command toolbar: its button if its panel promotes it, else its
- * item in the menu of its panel, which this opens (a click on the item closes the menu).
+ * item in the menu of its panel, which this opens (a click on the item closes the menu). Found by the label the command
+ * carries, which is cheaper than asking for an accessible name of every element of the page, as the page is large.
  *
  * # Preconditions
  * The command is on the tab in front, and no menu is open.
  */
 export function barCommand(name: string): HTMLElement {
-  const bar = within(screen.getByRole('toolbar'));
-  const button = bar.queryByRole('button', { name });
+  const bar = document.querySelector('[role="toolbar"]');
+  if (bar === null) {
+    throw new Error('the command toolbar has no bar');
+  }
+  const button = labelled(bar, 'button', name);
   if (button) {
     return button;
   }
-  for (const opener of bar
-    .getAllByRole('button')
-    .filter((candidate) => candidate.getAttribute('aria-haspopup') === 'menu')) {
+  for (const opener of bar.querySelectorAll('button[aria-haspopup="menu"]')) {
     fireEvent.click(opener);
-    const item = screen.queryByRole('menuitem', { name });
+    const item = labelled(document, '[role="menuitem"]', name);
     if (item) {
       return item;
     }

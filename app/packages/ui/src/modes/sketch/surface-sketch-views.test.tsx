@@ -9,6 +9,7 @@ import type { Request } from '@purrametric/protocol';
 
 import {
   barCommand,
+  buttonNamed,
   commandEnabled,
   type EnvironmentDouble,
   renderShell,
@@ -63,19 +64,18 @@ function shownBase(viewer: ViewerDouble) {
 
 /** The button of a command anywhere in the shell, else its item in the menu of its panel in the command toolbar. */
 function commandButton(label: MessageKey): HTMLElement {
-  const [button] = screen.queryAllByRole('button', { name: t(label) });
-  return button ?? barCommand(t(label));
+  return buttonNamed(t(label)) ?? barCommand(t(label));
 }
 
 /** Whether the command of the button `label` is disabled now; a menu that is opened for the look is closed again. */
 function disabledCommand(label: MessageKey): boolean {
-  const [button] = screen.queryAllByRole('button', { name: t(label) });
+  const button = buttonNamed(t(label));
   return button ? button.hasAttribute('disabled') : !commandEnabled(t(label));
 }
 
 /** Whether the command of the button `label` has a button anywhere in the shell. */
 function offered(label: MessageKey): boolean {
-  return screen.queryAllByRole('button', { name: t(label) }).length > 0;
+  return buttonNamed(t(label)) !== null;
 }
 
 /** The commands of the buttons in the corner of the 3D view, from the top. */

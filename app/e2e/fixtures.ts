@@ -1,7 +1,7 @@
 // The fixtures of the end-to-end tests: which kernel the page talks to, reading what the store holds (the part as the
 // kernel reported it, the main view's bodies and faces, the part as a document) through the app the development build
 // exposes, and opening and downloading part files as a user does.
-import { type FileChooser, type Locator, type Page, test as base } from '@playwright/test';
+import { expect, type FileChooser, type Locator, type Page, test as base } from '@playwright/test';
 
 import type { DevelopmentHandle } from '../apps/web/src/debug-handle';
 
@@ -15,7 +15,7 @@ export const test = base.extend<KernelOption>({
   kernel: ['wasm', { option: true }],
 });
 
-export { expect } from '@playwright/test';
+export { expect };
 
 /** The address of the app for a kernel. */
 export function appUrl(kernel: KernelOption['kernel']): string {
@@ -78,6 +78,7 @@ export async function isEnabled(page: Page, command: string): Promise<boolean> {
   const item = await openMenuOf(page, command);
   const disabled = await item.getAttribute('aria-disabled');
   await page.keyboard.press('Escape');
+  await expect(page.locator(`${BAR} .ctx-menu`)).toHaveCount(0);
   return disabled !== 'true';
 }
 

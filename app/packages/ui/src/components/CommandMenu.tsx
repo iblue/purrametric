@@ -1,7 +1,7 @@
 // A menu of commands in sections: each with its icon, name and shortcut, greyed where the command is disabled. The
 // sections stand one below the other, or side by side as columns. The menu takes the focus when it opens and the keys
-// while it is open: the arrow keys move through the enabled items, Enter and Space run the one in focus, Escape and Tab
-// close it.
+// while it is open: the arrow keys move through the enabled items, Enter and Space run the one in focus, Escape
+// (wherever the focus is) and Tab close it.
 import { type KeyboardEvent, useEffect, useRef } from 'react';
 
 import { ariaKeyShortcuts, type CommandContext, ENTER_KEY, SPACE_KEY, shortcutText } from '../commands/command';
@@ -57,6 +57,18 @@ export function CommandMenu({ sections, context, layout, label, onChoose, onClos
     const first = moveInMenu(shape, null, 'Home');
     (first ? itemAt(menu.current, first) : menu.current)?.focus();
   }, [shape]);
+  useEffect(() => {
+    // In the capture phase, so that Escape closes the menu wherever the focus is, before anything else sees it.
+    const escaped = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', escaped, true);
+    return () => window.removeEventListener('keydown', escaped, true);
+  }, [onClose]);
   const keyed = (event: KeyboardEvent<HTMLDivElement>) => {
     const open = menu.current;
     if (open === null) {
@@ -70,7 +82,7 @@ export function CommandMenu({ sections, context, layout, label, onChoose, onClos
       if (target) {
         itemAt(open, target)?.focus();
       }
-    } else if (event.key === 'Escape' || event.key === 'Tab') {
+    } else if (event.key === 'Tab') {
       event.preventDefault();
       onClose();
     } else if (event.key === ENTER_KEY || event.key === SPACE_KEY) {
@@ -103,6 +115,7 @@ export function CommandMenu({ sections, context, layout, label, onChoose, onClos
                 key={id}
                 role="menuitem"
                 tabIndex={-1}
+                aria-label={context.t(command.label)}
                 data-command={id}
                 data-section={s}
                 data-item={i}

@@ -23,7 +23,7 @@ The terms of the rule:
 | Open          | a click on the name, or Enter or Space with the focus on it; the first enabled item takes the focus                                                                                                            |
 | Move          | Down and Up go through the enabled items in reading order and wrap around; Home and End go to the first and the last; Right and Left go to the enabled item of the neighbouring column nearest to the same row |
 | Run           | click, or Enter or Space on the item in focus; the menu closes                                                                                                                                                 |
-| Close         | Escape or Tab (the focus returns to the name), or a press beside the menu                                                                                                                                      |
+| Close         | Escape (wherever the focus is) or Tab (the focus returns to the name), or a press beside the menu                                                                                                                                   |
 | Keys          | while a menu is open its keys belong to it: no shortcut of a command runs                                                                                                                                      |
 
 The context menus of the 3D view and the feature tree use the same menu component with their sections stacked instead of side by side.

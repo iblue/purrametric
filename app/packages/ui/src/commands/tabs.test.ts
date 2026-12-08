@@ -9,7 +9,7 @@ import { SUBD_COMMANDS, SUBD_TAB_PANELS } from '../modes/subd/commands';
 import { SUBD_TOOLS, TOOL_PANELS } from '../modes/subd/tool-registry';
 import type { CommandTab } from '../ui-store';
 import { MAX_PROMOTED } from './panel';
-import { COMMAND_TAB_PANELS, commandById, commandsOnTab } from './registry';
+import { COMMAND_TAB_PANELS, commandById, commandsOnTab, tabCommands } from './registry';
 
 const TABS = ['features', 'surfaces', 'subd', 'sketch', 'evaluate', 'debug'] as const satisfies readonly CommandTab[];
 
@@ -27,6 +27,11 @@ function panelIds(tab: CommandTab): readonly string[] {
 /** The promoted commands of the panel `id` of a tab. */
 function promotedOf(tab: CommandTab, id: string): readonly string[] {
   return COMMAND_TAB_PANELS[tab].find((entry) => entry.id === id)?.promoted ?? [];
+}
+
+/** The tab a command is listed under, among the tabs Features, Surfaces and SubD, while `current` is open. */
+function tabOf(current: CommandTab, id: string): CommandTab | undefined {
+  return tabCommands(['features', 'surfaces', 'subd'], current).find((entry) => entry.id === id)?.tab;
 }
 
 describe('the panels of the tabs of the command toolbar', () => {
@@ -169,6 +174,22 @@ describe('the panels of the tabs of the command toolbar', () => {
       expect(known.has(id)).toBe(true);
     }
     expect(listed.filter((id) => id.startsWith('constraint.'))).toHaveLength(19);
+  });
+
+  it('lists a command that is on several tabs once, under the open tab if it is on it', () => {
+    expect(tabCommands(['features', 'surfaces'], 'sketch').filter((entry) => entry.id === 'extrude')).toHaveLength(1);
+    expect(tabOf('sketch', 'extrude')).toBe('features');
+    expect(tabOf('surfaces', 'extrude')).toBe('surfaces');
+    expect(tabOf('features', 'extrude')).toBe('features');
+    expect(tabOf('surfaces', 'fillet')).toBe('features');
+    expect(tabOf('features', 'subd.box')).toBe('subd');
+  });
+
+  it('lists the commands of the tabs it is given only, in the order of the tabs', () => {
+    const ids = tabCommands(['evaluate', 'features'], 'features').map((entry) => entry.id);
+    expect(ids.indexOf('measure')).toBeLessThan(ids.indexOf('sketch'));
+    expect(ids).not.toContain('subd.box');
+    expect(tabCommands([], 'features')).toEqual([]);
   });
 
   it('groups the Evaluate tab so that the analyses of the surface and the displays stay together', () => {

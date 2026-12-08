@@ -40,8 +40,8 @@ export const GUARANTEED_WINDOW_WIDTH = 1280;
 export const LABEL_CHARACTER_WIDTH = 6.8;
 
 /**
- * The width beside the name of a panel, in CSS pixels: the arrow of 6 pixels, the space before it and the padding of the
- * name on both sides.
+ * The width beside the name of a panel, in CSS pixels: the arrow of 6 pixels, the space before it and the padding of
+ * the name on both sides.
  */
 export const LABEL_ARROW_WIDTH = 10;
 

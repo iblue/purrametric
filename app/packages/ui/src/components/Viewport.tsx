@@ -430,10 +430,6 @@ function useKeyboard(controllers: Controllers) {
       ) {
         return;
       }
-      if (event.key === 'Escape' && ui.getState().menu) {
-        ui.setState({ menu: null });
-        return;
-      }
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
       const handled = plain && (activeController(controllers)?.keyDown({ key: event.key }) ?? false);
       if (handled || runShortcut(event, currentCommandContext(app, ui, environment, debug, partTests, bugReporter))) {

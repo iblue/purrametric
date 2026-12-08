@@ -16,7 +16,12 @@ export type MenuKey = 'ArrowDown' | 'ArrowUp' | 'ArrowLeft' | 'ArrowRight' | 'Ho
 /** The keys that move in a menu, to tell them from the others. */
 export const MENU_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'];
 
-/** Whether a key moves in a menu. */
+/**
+ * Whether a key moves in a menu.
+ *
+ * # Preconditions
+ * None.
+ */
 export function isMenuKey(key: string): key is MenuKey {
   return MENU_KEYS.includes(key);
 }

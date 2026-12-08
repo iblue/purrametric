@@ -1,7 +1,7 @@
 // The command toolbar as a user meets it: every tab shows all its panels without the bar scrolling in a window of the
-// guaranteed width and wider, the menu under the name of a panel runs a command the bar does not show and puts it first,
-// the keys open and move through a menu, and the search finds a command of any tab by what it is called. Checked against
-// what the store holds and what the page shows, never against pixels.
+// guaranteed width and wider, the menu under the name of a panel runs a command the bar does not show and puts it
+// first, the keys open and move through a menu, and the search finds a command of any tab by what it is called.
+// Checked against what the store holds and what the page shows, never against pixels.
 import type { Page } from '@playwright/test';
 
 import { appUrl, expect, snapshot, test } from './fixtures';
@@ -18,11 +18,19 @@ import {
   startNewPart,
 } from './subd';
 
-/** The window widths the bar is checked at, in CSS pixels: the narrowest it is guaranteed not to scroll at, and a wide one. */
+/** The window widths the bar is checked at, in CSS pixels: the narrowest it is guaranteed to fit, and a wide one. */
 const WINDOW_WIDTHS = [1280, 1920] as const;
 
 /** The height of the windows, in CSS pixels. */
 const WINDOW_HEIGHT = 800;
+
+/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
+const CONNECT_TIMEOUT = 30_000;
+
+/** Waits until the page is connected to the kernel. */
+async function connected(page: Page): Promise<void> {
+  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+}
 
 /** The ids of the commands a panel shows as buttons, in order. */
 async function shown(page: Page, panel: string): Promise<readonly (string | null)[]> {
@@ -36,7 +44,7 @@ for (const width of WINDOW_WIDTHS) {
   test(`no tab of the command toolbar scrolls in a window ${width} px wide`, async ({ page, kernel }) => {
     await page.setViewportSize({ width, height: WINDOW_HEIGHT });
     await page.goto(appUrl(kernel));
-    await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
+    await connected(page);
     const tabs = await page.locator('.cm-tabs [role=tab]').allTextContents();
     expect(tabs.length).toBeGreaterThanOrEqual(5);
     for (const tab of tabs) {
@@ -69,14 +77,14 @@ test('a SubD tool the bar does not show runs from the menu of its panel and beco
   expect(await shown(page, 'Create')).toEqual(['subd.torus', 'subd.box', 'subd.sphere']);
   // Kept across a reload, as the other settings of the page are.
   await page.reload();
-  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
+  await connected(page);
   await openSubdTab(page);
   expect(await shown(page, 'Create')).toEqual(['subd.torus', 'subd.box', 'subd.sphere']);
 });
 
 test('the keys open the menu of a panel, move through its commands and run one', async ({ page, kernel }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
+  await connected(page);
   const name = page.getByRole('button', { name: 'Create, all commands', exact: true });
   await name.focus();
   await expect(name).toHaveAttribute('aria-haspopup', 'menu');

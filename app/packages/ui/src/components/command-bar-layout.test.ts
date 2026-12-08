@@ -43,6 +43,20 @@ describe('panelWidth and barWidth', () => {
   });
 });
 
+describe('labelFits', () => {
+  it('holds a short name under one button and refuses a long one, which would be cut short', () => {
+    const [first] = COMMAND_TAB_PANELS.features;
+    expect(first?.promoted).toHaveLength(1);
+    expect(first && labelFits(first, 'Sketch')).toBe(true);
+    expect(first && labelFits(first, 'Konstruktionsgeometrie')).toBe(false);
+  });
+
+  it('holds a longer name under a panel of more buttons', () => {
+    const wide = COMMAND_TAB_PANELS.features.find((entry) => entry.promoted.length === MAX_PROMOTED);
+    expect(wide && labelFits(wide, 'Konstruktionsgeometrie')).toBe(true);
+  });
+});
+
 describe('the bar of every tab', () => {
   it.each(TABS)('fits the %s tab in a window of the guaranteed width without scrolling', (tab) => {
     expect(barWidth(COMMAND_TAB_PANELS[tab])).toBeLessThanOrEqual(GUARANTEED_WINDOW_WIDTH);
