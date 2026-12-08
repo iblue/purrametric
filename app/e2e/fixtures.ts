@@ -1,7 +1,7 @@
 // The fixtures of the end-to-end tests: which kernel the page talks to, reading what the store holds (the part as the
 // kernel reported it, the main view's bodies and faces, the part as a document) through the app the development build
 // exposes, and opening and downloading part files as a user does.
-import { expect, type FileChooser, type Locator, type Page, test as base } from '@playwright/test';
+import { expect as baseExpect, type FileChooser, type Locator, type Page, test as base } from '@playwright/test';
 
 import type { DevelopmentHandle } from '../apps/web/src/debug-handle';
 
@@ -15,7 +15,33 @@ export const test = base.extend<KernelOption>({
   kernel: ['wasm', { option: true }],
 });
 
-export { expect };
+/**
+ * How long a poll waits before it looks again, in ms: one frame of a 60 Hz display. The page changes what a test waits
+ * for at most once per animation frame, so a test goes on within a frame of the event; Playwright's own intervals grow
+ * from 100 ms to a second, which a test waits for at every poll that does not hold at once.
+ */
+const POLL_INTERVAL = 16;
+
+/** Playwright's assertions, with polls that look again every `POLL_INTERVAL` ms unless a poll names its own intervals. */
+export const expect = baseExpect.configure({});
+const poll = expect.poll.bind(expect);
+expect.poll = (generator, messageOrOptions) =>
+  poll(
+    generator,
+    typeof messageOrOptions === 'string'
+      ? { message: messageOrOptions, intervals: [POLL_INTERVAL] }
+      : { intervals: [POLL_INTERVAL], ...messageOrOptions },
+  );
+
+/**
+ * Waits until the kernel has answered everything sent so far and the page shows it: the page has passed two animation
+ * frames, in the first of which the app hands the answers to the viewer, and in the second the viewer paints what the
+ * UI hits (the model's draw may still wait for a slow GPU).
+ */
+export async function settled(page: Page): Promise<void> {
+  await expect.poll(async () => (await snapshot(page)).busy).toBe(false);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
 
 /** The address of the app for a kernel. */
 export function appUrl(kernel: KernelOption['kernel']): string {

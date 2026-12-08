@@ -3,7 +3,7 @@
 // against pixels. The view's scale and position are measured by placing points freely, as no test may assume a camera.
 import type { Page } from '@playwright/test';
 
-import { appUrl, choose, expect, snapshot, test } from './fixtures';
+import { appUrl, choose, expect, snapshot, test, settled } from './fixtures';
 import {
   addCircle,
   addLine,
@@ -13,7 +13,6 @@ import {
   openSketch,
   openSketchView,
   type Position,
-  settled,
   SOLVED,
 } from './sketch';
 

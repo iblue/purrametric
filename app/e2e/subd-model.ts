@@ -3,9 +3,9 @@
 // view by a click where they are seen.
 import type { Page } from '@playwright/test';
 
-import { expect, snapshot } from './fixtures';
+import { expect, snapshot, settled } from './fixtures';
 import { addCircle, addLine } from './sketch';
-import { clickAt, finishSketch, screenOf, settled, startNewPart, type Point } from './subd';
+import { clickAt, finishSketch, screenOf, startNewPart, type Point } from './subd';
 
 /** The half width of the box of the model, in mm: it stands on the plane Top with its middle at the origin. */
 export const MODEL_BOX_HALF = 10;

@@ -5,12 +5,13 @@
 // changed. A change (the scene, the camera, an emphasis, a hover, the cage, the surface) only marks the view as
 // needing a draw and asks for an animation frame, however many changes come before it; the frame then draws once. A
 // frame in which nothing changed does not draw: while programs are still being compiled, each frame only asks the
-// renderer whether one is done, and draws when one a draw fell back from is. Nor does a frame draw while the GPU has
-// not finished the last frames drawn (`FRAMES_IN_FLIGHT`): the view stays marked, and the draw that follows shows the
-// latest state, so that a slow GPU is not given a draw for every frame that passed. A resize draws at once, as the
-// drawing buffer it resizes is cleared. What the UI is told of the camera (the size of a pixel on the model) follows
-// every animation frame that was asked for, drawn or not: a hit test of the UI must not use a camera that the draws
-// lag behind.
+// renderer whether one is done, and draws when one a draw fell back from is. Nor does a frame draw the model while the
+// GPU has not finished the last frames drawn (`FRAMES_IN_FLIGHT`): the view stays marked, and the draw that follows
+// shows the latest state, so that a slow GPU is not given a draw for every frame that passed. A resize draws at once,
+// as the drawing buffer it resizes is cleared. What the UI hits follows every animation frame that was asked for, drawn
+// or not, so that a hit test of the UI never uses a state that the draws lag behind: what it is told of the camera
+// (the size of a pixel on the model), and the overlay, on which the UI paints what it hits, which is painted in every
+// frame in which something it shows changed, whether the model is drawn in it or held back.
 import type { BasePlaneView, FrameView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {
@@ -219,8 +220,10 @@ class ViewerImpl implements Viewer {
   private altPressTaken: ((at: ScreenPoint) => boolean) | null = null;
   /** The animation frame asked for, or none. */
   private frameRequest: number | null = null;
-  /** Whether something the view shows changed since it was drawn, so that the next frame draws. */
+  /** Whether something the view shows changed since the model was drawn, so that the next frame draws it. */
   private drawRequested = false;
+  /** Whether something the view shows changed since the overlay was painted, so that the next frame paints it. */
+  private paintRequested = false;
 
   /**
    * Creates the viewer on its canvases.
@@ -568,6 +571,10 @@ class ViewerImpl implements Viewer {
     return { orientation: [...orientation], target, height };
   }
 
+  moving(): boolean {
+    return this.animation !== null && !this.animation.isDone(performance.now());
+  }
+
   onPixelSize(listener: (pixel: number) => void): () => void {
     // A listener added twice is told twice: wrap it, so that each registration has its own identity.
     const registration = (pixel: number) => {
@@ -635,6 +642,7 @@ class ViewerImpl implements Viewer {
       return;
     }
     this.drawRequested = true;
+    this.paintRequested = true;
     if (this.frameRequest !== null) {
       cancelAnimationFrame(this.frameRequest);
       this.frameRequest = null;
@@ -648,6 +656,7 @@ class ViewerImpl implements Viewer {
    */
   requestRender(): void {
     this.drawRequested = true;
+    this.paintRequested = true;
     this.requestFrame();
   }
 
@@ -851,17 +860,35 @@ class ViewerImpl implements Viewer {
 
   /**
    * The work of one animation frame: advances what waits for the browser and for the GPU (see `Renderer.advance`),
-   * draws if something the view shows changed or a program a draw fell back from became ready, and asks for the next
-   * frame while a draw or anything else waits. A draw waits while the GPU has not finished the frames it was given
-   * (see `Renderer.acceptsFrame`) unless `urgent`: the changes that come meanwhile share the draw that follows.
+   * draws the model if something it shows changed or a program a draw fell back from became ready, paints the overlay
+   * if something it shows changed or the model was drawn, and asks for the next frame while a draw, a transition or
+   * anything else waits. A draw of the model waits while the GPU has not finished the frames it was given (see
+   * `Renderer.acceptsFrame`) unless `urgent`: the changes that come meanwhile share the draw that follows. The overlay
+   * does not wait: what the UI hits is painted there and must not wait for a GPU that is behind.
    */
   private advanceFrame(urgent = false): void {
     this.tellPixelSize();
     if (this.renderer.advance()) {
       this.drawRequested = true;
     }
-    if (this.drawRequested && (urgent || this.renderer.acceptsFrame)) {
-      this.render();
+    const now = performance.now();
+    const animation = this.animation;
+    const pose = animation === null ? this.pose : animation.poseAt(now);
+    if (animation?.isDone(now) === true) {
+      this.animation = null;
+    }
+    const draws = this.drawRequested && (urgent || this.renderer.acceptsFrame);
+    if (draws) {
+      this.drawRequested = false;
+      this.drawModel(pose);
+    }
+    if (draws || this.paintRequested) {
+      this.paintRequested = false;
+      this.paint(pose);
+    }
+    // A transition shows its next pose in the next frame.
+    if (this.animation !== null) {
+      this.requestRender();
     }
     if (this.drawRequested || this.renderer.pending) {
       this.requestFrame();
@@ -884,19 +911,8 @@ class ViewerImpl implements Viewer {
     }
   }
 
-  /** Draws the view and, while a transition runs, asks for the next frame. */
-  private render(): void {
-    this.drawRequested = false;
-    const now = performance.now();
-    const animation = this.animation;
-    const pose = animation === null ? this.pose : animation.poseAt(now);
-    if (animation !== null) {
-      if (animation.isDone(now)) {
-        this.animation = null;
-      } else {
-        this.requestRender();
-      }
-    }
+  /** Draws the model as seen from `pose`. */
+  private drawModel(pose: CameraPose): void {
     const reach = depthReach(pose, this.scene.sceneBounds());
     const activeGeometry = this.scene.activeGeometry();
     const ghost = this.scene.ghostGeometry();
@@ -927,7 +943,16 @@ class ViewerImpl implements Viewer {
       analysis: this.analysis,
       lighting: this.lighting,
     });
+  }
 
+  /**
+   * Paints the overlay as seen from `pose`: what the scene marks (vertices, points, labels, markers), the view selector
+   * and every painter of the UI; then tells the view selector which view the pointer is over, if that changed.
+   */
+  private paint(pose: CameraPose): void {
+    const reach = depthReach(pose, this.scene.sceneBounds());
+    const activeGeometry = this.scene.activeGeometry();
+    const references = this.scene.referenceOverlays();
     // The camera may have moved under a pointer that rests: the face under it is found again for every frame.
     const selector = this.selector;
     const selectorFaces = selector === null ? [] : this.selectorFaces(pose);
@@ -959,7 +984,7 @@ class ViewerImpl implements Viewer {
       },
       this.painters,
     );
-    // Told last, with the frame drawn: what the UI does about it may ask the viewer for anything.
+    // Told last, with the overlay painted: what the UI does about it may ask the viewer for anything.
     if (selector !== null && selector.highlighted !== pointedBefore) {
       selector.pointed(selector.highlighted);
     }

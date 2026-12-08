@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import type { Op } from '@purrametric/store';
 
-import { appUrl, choose, CURVE_SCAN_STEP, expect, pointAtObject, snapshot, test } from './fixtures';
+import { appUrl, choose, CURVE_SCAN_STEP, expect, pointAtObject, snapshot, test, settled } from './fixtures';
 import {
   addCircle,
   addLine,
@@ -15,7 +15,6 @@ import {
   openSketch,
   openSketchView,
   type Position,
-  settled,
   SOLVED,
   type ToPage,
 } from './sketch';

@@ -1,8 +1,8 @@
 // A finished SubD body as any other solid of the part, against the real kernel: a SubD box is finished, a cylinder is
 // extruded across its bottom from a sketch, and a Boolean subtracts the cylinder from the box. Every step is checked against
 // what the kernel reported (the part and the model views in the store), never against pixels.
-import { appUrl, bodies, expect, snapshot, test } from './fixtures';
-import { addCircle, openSketchView, settled } from './sketch';
+import { appUrl, bodies, expect, snapshot, test, settled } from './fixtures';
+import { addCircle, openSketchView } from './sketch';
 import { choose, createBox, startNewPart } from './subd';
 
 /** The radius of the cylinder, in mm: well inside the 20 mm of the box. */

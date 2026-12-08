@@ -4,7 +4,7 @@
 // Checked against what the store holds and what the page shows, never against pixels.
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, expect, snapshot, test, settled } from './fixtures';
 import {
   applyTool,
   cage,
@@ -14,7 +14,6 @@ import {
   faceAtCentre,
   openSubdTab,
   selectElements,
-  settled,
   startNewPart,
 } from './subd';
 

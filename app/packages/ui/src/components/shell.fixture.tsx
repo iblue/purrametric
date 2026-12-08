@@ -971,6 +971,10 @@ export class ViewerDouble implements Viewer {
   camera(): CameraState {
     return this.cameraState;
   }
+  /** The double moves its camera at once: it is never in a transition. */
+  moving(): boolean {
+    return false;
+  }
   setCamera(camera: CameraState): void {
     this.calls.push('setCamera');
     this.cameraState = camera;

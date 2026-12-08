@@ -106,7 +106,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, isEnabled, snapshot, test } from './fixtures';
+import { appUrl, expect, isEnabled, snapshot, test, settled } from './fixtures';
 import {
   buildModel,
   curveAt,
@@ -143,7 +143,6 @@ import {
   selectElements,
   setCount,
   setFlag,
-  settled,
   sizes,
   startNewPart,
   toolValues,

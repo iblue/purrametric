@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CageElementSet, CameraState } from './api';
 import { standardOrientation } from './camera/camera';
+import { TRANSITION_MILLISECONDS } from './camera/camera-animation';
 import { FRAMES_IN_FLIGHT } from './render/renderer';
 import { BACKGROUND_FRAGMENT } from './render/shaders/flat';
 import { cubeCage, edgeId, quadMesh, vertexId } from './testing/cage-fixtures';
@@ -158,6 +159,37 @@ describe('the frames of the viewer', () => {
     expect(told.at(-1)).toBeCloseTo(80 / 1000, 6);
   });
 
+  it('paints the overlay in a frame whose draw the GPU holds back, once per change, and with the draw that follows', () => {
+    const { viewer, fake } = viewerOnFakes();
+    viewer.setCage(cubeCage());
+    runUntilRest();
+    const painted: number[] = [];
+    viewer.addOverlay((overlay) => painted.push(overlay.pixel));
+    runUntilRest();
+    fake.holdFences = true;
+    for (let i = 0; i < FRAMES_IN_FLIGHT; i++) {
+      viewer.requestRender();
+      runFrame();
+    }
+    const drawn = drawnFrames(fake);
+    const before = painted.length;
+    // The GPU is behind: the model waits, the overlay shows the camera the change set.
+    viewer.setCamera({ ...FROM_ABOVE, height: 80 });
+    runFrame();
+    expect(drawnFrames(fake)).toBe(drawn);
+    expect(painted).toHaveLength(before + 1);
+    expect(painted.at(-1)).not.toBe(painted.at(-2));
+    // Frames without a change paint nothing more while the draw waits.
+    runFrame();
+    runFrame();
+    expect(painted).toHaveLength(before + 1);
+    fake.holdFences = false;
+    fake.finishFences();
+    runUntilRest();
+    expect(drawnFrames(fake)).toBe(drawn + 1);
+    expect(painted).toHaveLength(before + 2);
+  });
+
   it('draws at once when the drawing buffer is resized, also while the GPU has not finished', () => {
     const { viewer, fake, model } = viewerOnFakes();
     viewer.requestRender();
@@ -188,5 +220,23 @@ describe('the frames of the viewer', () => {
     viewer.resize();
     expect(drawnFrames(fake)).toBe(before + 1);
     expect(frameAsked()).toBe(false);
+  });
+
+  it('reports the camera as moving during a transition and at rest before and after it, and after a jump', () => {
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { viewer } = viewerOnFakes();
+    expect(viewer.moving()).toBe(false);
+    viewer.turnTo(FROM_ABOVE);
+    expect(viewer.moving()).toBe(true);
+    now += TRANSITION_MILLISECONDS / 2;
+    expect(viewer.moving()).toBe(true);
+    now += TRANSITION_MILLISECONDS;
+    expect(viewer.moving()).toBe(false);
+    viewer.turnTo({ ...FROM_ABOVE, height: 80 });
+    expect(viewer.moving()).toBe(true);
+    viewer.setCamera(FROM_ABOVE);
+    expect(viewer.moving()).toBe(false);
+    clock.mockRestore();
   });
 });

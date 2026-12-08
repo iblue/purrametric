@@ -2,7 +2,7 @@
 // plane on the screen, and drawing in it.
 import type { Page } from '@playwright/test';
 
-import { choose, expect, snapshot } from './fixtures';
+import { choose, expect, settled, snapshot } from './fixtures';
 
 /** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
 const CONNECT_TIMEOUT = 30_000;
@@ -10,8 +10,12 @@ const CONNECT_TIMEOUT = 30_000;
 /** How close solved coordinates are to what the relations demand, in mm: well above the sketch's solver accuracy. */
 export const SOLVED = 1e-6;
 
-/** How long the camera takes to turn to the plane of a sketch that opened, in ms, with room on a loaded machine. */
-const CAMERA_SETTLES = 1500;
+/**
+ * The largest 1 + v · n of the camera's direction v and the sketch's normal n at which the camera looks straight at the
+ * sketch: 1 − cos of about 0.00005 rad, far above the rounding of the orientation a camera turns to and far below the
+ * deficit of any view the camera starts from.
+ */
+const LOOKS_STRAIGHT = 1e-9;
 
 /** A position in the plane of the sketch. */
 export type Position = readonly [number, number];
@@ -40,12 +44,6 @@ export async function openSketch(page: Page, url: string): Promise<void> {
   await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
 }
 
-/** Waits until the kernel answered everything and the page has drawn it. */
-export async function settled(page: Page): Promise<void> {
-  await expect.poll(async () => (await snapshot(page)).busy).toBe(false);
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-}
-
 /** What the kernel reports of the open sketch. */
 export function openSketchView(page: Page) {
   return page.evaluate(() => {
@@ -68,11 +66,24 @@ export async function constraintTypes(page: Page): Promise<readonly string[]> {
 }
 
 /**
- * Measures the view: places three points with Ctrl held, where they stay as clicked, reads where the kernel has them
- * and removes them again.
+ * Measures the view once the camera rests looking straight at the open sketch, as it turns to when a sketch opens:
+ * places three points with Ctrl held, where they stay as clicked, reads where the kernel has them and removes them
+ * again.
  */
 export async function measureView(page: Page): Promise<ToPage> {
-  await page.waitForTimeout(CAMERA_SETTLES);
+  await expect
+    .poll(() =>
+      page.evaluate((straight) => {
+        const viewer = window.purrametricViewer;
+        const frame = window.purrametric?.store.getState().sketch?.frame;
+        if (!viewer || !frame || viewer.moving()) {
+          return false;
+        }
+        const [x, y, z] = viewer.viewDirection();
+        return 1 + x * frame.z[0] + y * frame.z[1] + z * frame.z[2] <= straight;
+      }, LOOKS_STRAIGHT),
+    )
+    .toBe(true);
   const centre = await viewCentre(page);
   await choose(page, 'tool.point');
   await page.keyboard.down('Control');

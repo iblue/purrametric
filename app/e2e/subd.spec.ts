@@ -2,7 +2,7 @@
 // dragged up by the manipulator, an edge loop inserted, an edge creased, the cage finished into a solid body, opened
 // again by a double-click on its feature, an edit undone, and the cage cancelled. Every step is checked against what the
 // kernel reported (the cage and its surface in the store, the part and its views), never against pixels.
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, expect, snapshot, test, settled } from './fixtures';
 import {
   BOX_FACES,
   cage,
@@ -14,7 +14,6 @@ import {
   faceCentre,
   openSubdTab,
   screenOf,
-  settled,
   startNewPart,
   vertexAt,
 } from './subd';

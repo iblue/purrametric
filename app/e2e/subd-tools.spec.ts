@@ -3,7 +3,7 @@
 // Alt drag that is one step of the history. Every step is checked against what the kernel reported.
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, expect, snapshot, test, settled } from './fixtures';
 import { addLine, openSketch } from './sketch';
 import {
   addArc,
@@ -20,7 +20,6 @@ import {
   openSubdTab,
   pickCurve,
   screenOf,
-  settled,
   sketchCurves,
   startNewPart,
   toolValues,

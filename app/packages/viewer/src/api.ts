@@ -937,6 +937,11 @@ export interface Viewer {
    */
   camera(): CameraState;
   /**
+   * Whether the camera is in a transition now (after `lookAt`, `turnTo`, `fit` or a view of the view selector), so that
+   * where a point of the model is seen still changes; false once it rests.
+   */
+  moving(): boolean;
+  /**
    * Calls `listener` with the size of one CSS pixel on the model, in millimetres, at once and on every animation frame in
    * which it changed, drawn or not (a zoom, every step of a transition, a resize), until the returned function is called. The store derives
    * the quality of the meshes from it.
