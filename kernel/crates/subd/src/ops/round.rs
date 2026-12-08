@@ -11,6 +11,11 @@
 //! its nominal place; the rim vertices between a tube and a cap lie on a crease, so their limit points move along
 //! the rim only, and the rest of the cage adapts to them.
 //!
+//! **A disc places its cage first.** The nominal places of the vertices inside a disc without a hole are the limit points
+//! of its cage, and the cage is the barycentric embedding of its net with its outer ring on the circle of the cage radius
+//! ([`add_disc`]), so that every face of such a cage faces the same way, for every count of faces around and every
+//! number of rings.
+//!
 //! **What holds exactly and what approximately.** Exactly, to within the linear resolution of the solve: the limit point of
 //! every vertex lies on the nominal shape, a corner at its place, a ring on its circle. Approximately: between the limit
 //! points the surface is what the rules of the surface make of the cage. A boundary or crease curve through the limit
@@ -24,14 +29,16 @@ use std::f64::consts::TAU;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometry::Frame;
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin};
+use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, cos, sin};
 use pm_trace::Module;
 
 use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::{CageError, Parameter};
-use crate::ids::VertexIndex;
+use crate::ids::{CageVertexId, VertexIndex};
 use crate::ops::centre::Centre;
+use crate::ops::disc_net::DiscNet;
+use crate::ops::embed::barycentric;
 use crate::ops::limit::layout_of;
 use crate::ops::{FACES_PER_DIRECTION_MAX, Outcome};
 use crate::sharpness::{Sharpness, VALENCE_MAX};
@@ -190,21 +197,8 @@ impl Blueprint {
         Ok(())
     }
 
-    /// The positions of the vertices for which their limit points lie at their nominal places.
-    ///
-    /// The shapes are made so that the cage of a blueprint has a surface and that every nominal place can be reached at
-    /// every count the tools accept (the tests run it at the largest of them); a blueprint for which it does not is a bug
-    /// of the shape, not an error of the user, and is raised as one, unless a nominal place lies outside the model space
-    /// or is not finite, where the solve cannot bring the limit points to the places within the linear resolution: that is
-    /// the error of the user it stands for.
-    ///
-    /// # Errors
-    /// [`CageError::ShapeOutsideModel`] if the solve fails and a nominal place is not finite or lies outside the model
-    /// space.
-    ///
-    /// # Cost
-    /// The layout of the shape and one least-squares solve over its vertices.
-    fn solved(&self) -> Result<Vec<Vec3>, CageError> {
+    /// The cage of the blueprint at the start positions, with the ids of its vertices in the order of the blueprint.
+    fn scratch(&self) -> (Cage, Vec<CageVertexId>) {
         let mut builder = CageBuilder::new(&Cage::new());
         let ids: Vec<_> = self.start.iter().map(|&p| builder.add_vertex(p)).collect();
         for face in &self.faces {
@@ -220,7 +214,49 @@ impl Blueprint {
         for &vertex in &self.corners {
             builder.set_corner(ids[vertex], true);
         }
-        let scratch = builder.finish().cage;
+        (builder.finish().cage, ids)
+    }
+
+    /// Where the limit points of the vertices lie when the cage has the start positions: the surface of the cage is not
+    /// built, so a cage that folds has its limit points like any other.
+    ///
+    /// # Preconditions
+    /// The faces of the blueprint make a manifold, and the start positions are finite.
+    ///
+    /// # Cost
+    /// The layout of the shape and the stencil of every vertex applied once.
+    pub(crate) fn limit_points_at_start(&self) -> Vec<Vec3> {
+        let (scratch, ids) = self.scratch();
+        if let Err(error) = scratch.try_topology() {
+            raise_unreadable("the faces make no manifold", &error);
+        }
+        let layout = layout_of(&scratch).unwrap_or_else(|error| raise_unreadable("the layout", &error));
+        let topology = scratch.topology();
+        let positions = scratch.positions();
+        ids.iter()
+            .map(|&id| {
+                let vertex = topology.vertex_index(id).expect("the scratch cage holds the vertex");
+                layout.limit_position(vertex, &positions)
+            })
+            .collect()
+    }
+
+    /// The positions of the vertices for which their limit points lie at their nominal places.
+    ///
+    /// The shapes are made so that the cage of a blueprint has a surface and that every nominal place can be reached at
+    /// every count the tools accept (the tests run it at the largest of them); a blueprint for which it does not is a bug
+    /// of the shape, not an error of the user, and is raised as one, unless a nominal place lies outside the model space
+    /// or is not finite, where the solve cannot bring the limit points to the places within the linear resolution: that is
+    /// the error of the user it stands for.
+    ///
+    /// # Errors
+    /// [`CageError::ShapeOutsideModel`] if the solve fails and a nominal place is not finite or lies outside the model
+    /// space.
+    ///
+    /// # Cost
+    /// The layout of the shape and one least-squares solve over its vertices.
+    fn solved(&self) -> Result<Vec<Vec3>, CageError> {
+        let (scratch, ids) = self.scratch();
         // What the user can cause by the shapes he gives (Faces that make no manifold) is his error, not a bug.
         scratch.try_topology().map_err(CageError::into_failure)?;
         let space = Box3::model_space();
@@ -282,6 +318,16 @@ impl Blueprint {
         }
         Outcome::checked(builder.finish(), selection)
     }
+}
+
+/// Raises the bug that the start positions of a blueprint have no readable limit points.
+fn raise_unreadable(what: &str, error: &dyn std::fmt::Debug) -> ! {
+    Bug::raise(
+        BugKind::Check,
+        Module::Subd,
+        Vec::new(),
+        format!("the limit points of the start positions of a round primitive cannot be read: {what}: {error:?}"),
+    )
 }
 
 /// The point of the circle of radius `radius` at the height `z` of the vertex `k` of a ring of `around` vertices: the
@@ -377,18 +423,121 @@ pub(crate) struct DiscShape {
     pub(crate) phase: f64,
 }
 
-/// The phase of the ring of a disc without a hole: the one at which the disc is mirror-symmetric ([`Centre::phase`]).
+/// The phase of the ring of a disc without a hole: the one at which the disc is mirror-symmetric about the x axis
+/// ([`Centre::phase`]).
 ///
 /// # Parameters
 /// - `around`: the number of faces around the disc, at least [`FACES_AROUND_MIN`].
 pub(crate) fn centre_phase(around: usize) -> f64 {
-    Centre::of(around).phase(around)
+    Centre::of(around).phase()
 }
 
-/// What the rings of a disc start from: the places of the outline of the middle, or the radius of the hole.
-enum Middle {
-    Centre { centre: Centre, places: Vec<Vec3> },
-    Hole(f64),
+/// The sum of the weights (1, 4, 1) of the limit point of a vertex on a boundary or crease: the divisor that makes them
+/// weights.
+const RING_WEIGHTS_SUM: f64 = 6.0;
+
+/// The weight of the vertex itself in the limit point of a vertex on a boundary or crease, against 1 for each of its two
+/// neighbours along it.
+const RING_WEIGHT_SELF: f64 = 4.0;
+
+/// The radius of the cage points of a ring of `around` vertices at equal angles whose limit points lie on the circle of
+/// radius `radius`.
+///
+/// The limit point of a vertex on a boundary or a crease is (1, 4, 1) / 6 of itself and its two neighbours along the ring,
+/// so the limit points of a ring of cage points at equal angles are the ring scaled by (4 + 2 cos(2π / `around`)) / 6.
+///
+/// # Parameters
+/// - `radius`: the radius of the circle the limit points lie on.
+/// - `around`: the number of vertices of the ring, at least 3.
+pub(crate) fn ring_cage_radius(radius: f64, around: usize) -> f64 {
+    radius * RING_WEIGHTS_SUM / (RING_WEIGHT_SELF + 2.0 * cos(TAU / around as f64))
+}
+
+/// The places of the vertices of a disc: where the surface is to pass through them (the nominal places) and where the
+/// solve of the cage starts.
+///
+/// Invariant: both have an entry per vertex of the net they were made for.
+struct Places {
+    nominal: Vec<Vec3>,
+    start: Vec<Vec3>,
+}
+
+impl Places {
+    /// The places of the vertices of a disc without a hole: the cage is the barycentric embedding of the net with the
+    /// outer ring on the circle of the cage radius ([`barycentric`]), and the nominal places are the limit points of that
+    /// cage, except for the outer ring, whose nominal places lie on the circle of the radius of the disc.
+    ///
+    /// The limit points are those of the disc on its own. A disc joined to a tube along a crease has the same limit points,
+    /// since no stencil of a vertex reaches across a crease; a disc whose rim is not a crease (the round end of a pipe) has
+    /// different ones, and the solve of the shape moves its cage from this start.
+    ///
+    /// # Parameters
+    /// - `net`: the net of the disc, made for `shape.around` and `shape.rings` with a middle.
+    /// - `shape`: the radius, the height, the faces around and the phase.
+    fn of_centre(net: &DiscNet, shape: &DiscShape) -> Places {
+        let DiscShape {
+            radius,
+            z,
+            around,
+            phase,
+            ..
+        } = *shape;
+        let outer = net.outer();
+        let cage_radius = ring_cage_radius(radius, around);
+        let fixed: Vec<(usize, Vec2)> = outer
+            .iter()
+            .enumerate()
+            .map(|(k, &vertex)| {
+                let place = ring_point(cage_radius, z, k, around, phase);
+                (vertex, Vec2::new(place.x, place.y))
+            })
+            .collect();
+        let cage: Vec<Vec3> = barycentric(net.vertices, &net.faces, &fixed)
+            .iter()
+            .map(|place| Vec3::new(place.x, place.y, z))
+            .collect();
+        let mut on_its_own = Blueprint::new();
+        for &place in &cage {
+            on_its_own.vertex(place);
+        }
+        for face in &net.faces {
+            on_its_own.face(face);
+        }
+        let mut nominal = on_its_own.limit_points_at_start();
+        for (k, &vertex) in outer.iter().enumerate() {
+            nominal[vertex] = ring_point(radius, z, k, around, phase);
+        }
+        Places { nominal, start: cage }
+    }
+
+    /// The places of the vertices of a disc with a hole: the rings lie on circles in equal steps of the radius from the
+    /// hole to the outer circle, and the solve starts at the nominal places.
+    ///
+    /// # Parameters
+    /// - `net`: the net of the disc, made for `shape.around` and `shape.rings` without a middle.
+    /// - `shape`: the radius, the rings, the height, the faces around and the phase.
+    /// - `hole`: the radius of the hole.
+    fn of_hole(net: &DiscNet, shape: &DiscShape, hole: f64) -> Places {
+        let DiscShape {
+            radius,
+            rings,
+            z,
+            around,
+            phase,
+            ..
+        } = *shape;
+        let mut nominal = vec![Vec3::ZERO; net.vertices];
+        for (ring, vertices) in net.rings.iter().enumerate() {
+            let t = ring as f64 / rings as f64;
+            for (k, &vertex) in vertices.iter().enumerate() {
+                nominal[vertex] = ring_point(hole + (radius - hole) * t, z, k, around, phase);
+            }
+        }
+        Places {
+            start: nominal.clone(),
+            nominal,
+        }
+    }
 }
 
 /// Adds the vertices and faces of a disc in a plane: rings of quads around a middle of quads, or around a hole, the outer
@@ -407,10 +556,9 @@ enum Middle {
 /// The middle is that of [`Centre::of`]: a grid of p × q faces with p + q = ⌊around / 2⌋, so that its outline has the
 /// vertices of the circle, or one fewer for odd `around`, where the first ring has a triangle on the one edge of the
 /// circle left over, with a vertex of the outline as its apex (valence 5, or 4 at a corner of a square grid); a ring of 3
-/// faces has a triangle for its middle. The vertices of the rings lie in equal steps between the outline (the vertices
-/// in equal steps along a rectangle whose corners are a fixed share of the radius from the centre) and the circle (equal
-/// angles), a vertex of the outline being paired with the vertex of the circle of the same place in the ring. With a hole
-/// the rings run between the circle of the hole and the outer circle in equal steps of the radius.
+/// faces has a triangle for its middle. Without a hole the vertices have the places of the barycentric embedding of the
+/// net with the outer ring on the circle ([`Places::of_centre`]); with a hole the rings run between the circle of the hole
+/// and the outer circle in equal steps of the radius.
 ///
 /// # Parameters
 /// - `blueprint`: where the vertices and faces go.
@@ -426,6 +574,10 @@ enum Middle {
 /// # Preconditions
 /// `shape.around` is at least [`FACES_AROUND_MIN`], and without a hole `shape.phase` is [`centre_phase`]; a hole is
 /// smaller than the radius; a rim has `shape.around` vertices at the nominal places of the outer ring.
+///
+/// # Cost
+/// The embedding of the net (a system with a row per vertex, solved by the method of conjugate gradients) and the layout
+/// of the net on its own, for the limit points of the cage.
 pub(crate) fn add_disc(
     blueprint: &mut Blueprint,
     shape: &DiscShape,
@@ -433,84 +585,40 @@ pub(crate) fn add_disc(
     lift: &dyn Fn(Vec3) -> Vec3,
 ) -> Vec<usize> {
     let DiscShape {
-        radius,
         hole,
         rings,
-        z,
         facing,
         around,
-        phase,
+        ..
     } = *shape;
-    let circle = |k: usize, r: f64| ring_point(r, z, k, around, phase);
-    let mut faces: Vec<Vec<usize>> = Vec::new();
-    // The innermost ring: the outline of the middle with the places it has in the plane, or the circle of the hole.
-    let (mut previous, middle): (Vec<usize>, Middle) = match hole {
-        Some(hole) => (
-            (0..around).map(|k| blueprint.vertex(lift(circle(k, hole)))).collect(),
-            Middle::Hole(hole),
-        ),
+    let (net, places) = match hole {
+        Some(hole) => {
+            let net = DiscNet::new(around, rings, None);
+            let places = Places::of_hole(&net, shape, hole);
+            (net, places)
+        }
         None => {
-            let centre = Centre::of(around);
-            let added = centre.add(blueprint, radius, z, lift);
-            faces.extend(added.faces);
-            (
-                added.outline,
-                Middle::Centre {
-                    centre,
-                    places: added.places,
-                },
-            )
+            let net = DiscNet::new(around, rings, Some(Centre::of(around)));
+            let places = Places::of_centre(&net, shape);
+            (net, places)
         }
     };
-    // The vertex of the outline each vertex of the circle starts from: the one of the same place in the ring, but after a
-    // middle with an apex the one the outline pairs it with.
-    let partner: Vec<usize> = match &middle {
-        Middle::Centre { centre, .. } => (0..around).map(|k| centre.partner(k)).collect(),
-        Middle::Hole(_) => (0..around).collect(),
-    };
-    let mut outer = previous.clone();
-    for ring in 1..=rings {
-        let t = ring as f64 / rings as f64;
-        outer = match (ring == rings, rim) {
-            (true, Some(rim)) => rim.to_vec(),
-            _ => (0..around)
-                .map(|k| {
-                    let at = match &middle {
-                        Middle::Centre { places, .. } => {
-                            let from = places[partner[k]];
-                            from + (circle(k, radius) - from) * t
-                        }
-                        Middle::Hole(hole) => circle(k, hole + (radius - hole) * t),
-                    };
-                    blueprint.vertex(lift(at))
-                })
-                .collect(),
-        };
-        for k in 0..around {
-            let next = (k + 1) % around;
-            // The first ring is joined to the outline, whose vertices are paired with those of the circle by `partner`;
-            // every other ring to the ring before it, vertex by vertex.
-            let (inner, inner_next) = if ring == 1 {
-                (partner[k], partner[next])
-            } else {
-                (k, next)
-            };
-            // Two vertices of the circle joined to the same vertex of the previous ring are the base of a triangle.
-            if inner == inner_next {
-                faces.push(vec![previous[inner], outer[k], outer[next]]);
-            } else {
-                faces.push(vec![previous[inner], outer[k], outer[next], previous[inner_next]]);
-            }
-        }
-        previous = outer.clone();
-    }
-    for mut face in faces {
+    // The vertices go into the blueprint in the order of the numbers of the net, those of a given rim left out.
+    let rim_from = net.vertices - around;
+    let ids: Vec<usize> = (0..net.vertices)
+        .map(|vertex| match rim {
+            Some(rim) if vertex >= rim_from => rim[vertex - rim_from],
+            _ => blueprint.vertex_from(lift(places.nominal[vertex]), lift(places.start[vertex])),
+        })
+        .collect();
+    for face in &net.faces {
+        let mut corners: Vec<usize> = face.iter().map(|&vertex| ids[vertex]).collect();
         if facing == Facing::Down {
-            face.reverse();
+            corners.reverse();
         }
-        blueprint.face(&face);
+        blueprint.face(&corners);
     }
-    outer
+    ids[rim_from..].to_vec()
 }
 
 /// What a row of a tube is: its radius and its height.

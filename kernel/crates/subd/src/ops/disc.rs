@@ -78,8 +78,9 @@ pub struct DiscParameters {
 /// [`CageError::PositionOutsideModel`] if the disc leaves the model space.
 ///
 /// # Cost
-/// The layout of the shape and one least-squares solve of the positions: O(faces) per round of the method of conjugate
-/// gradients, about a hundred rounds at most at the counts of the tests.
+/// The embedding of the net of the disc, the layout of the shape and one least-squares solve of the positions: O(faces)
+/// per round of the method of conjugate gradients, about a hundred rounds at most at the counts of the tests; the solve
+/// moves nothing but rounding, since the embedding is its start and has its limit points at the nominal places.
 pub(crate) fn run(
     cage: &Cage,
     parameters: &DiscParameters,
