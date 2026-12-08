@@ -1,0 +1,5 @@
+description = "A SubD box of 2 × 2 × 2 cage faces over a cube of 20 mm (merged Faces: a cap of three degree-5 cells at each corner, bicubic rectangles between them) hollowed inside with walls of 2 mm, open at a degree-5 cap cell at a corner of the cube. It fails with Operation.Boolean.IntersectionFailed.NotConverged, as before: the copy of the cap and a Face beside it that shares a rim with it on the same C1 surface leave the subdivision of their pairs at its limit, along a stretch of the common rim and at a corner of both, where no proof drops the pairs."
+
+[fails]
+feature = "Hollow 1"
+error = "Operation.Boolean.IntersectionFailed.NotConverged"

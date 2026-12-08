@@ -1,0 +1,125 @@
+{
+  "test": "subd/hollow/box-open-at-a-cap-face",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 1,
+    "name": "Hollow 1",
+    "error": "Operation.Boolean.IntersectionFailed.NotConverged"
+  },
+  "bodies": [
+    {
+      "name": "Subd 3 · Body(Subd 3 / CageFace 1)",
+      "solid": true,
+      "shells": 1,
+      "faces": 54,
+      "edges": 108,
+      "vertices": 56,
+      "genus": 0,
+      "volume": 6294.709446422629,
+      "area": 1717.1201235498984,
+      "centroid": [
+        3.1919170354151053e-16,
+        2.25144148033744e-16,
+        10.0
+      ],
+      "min": [
+        -10.00001,
+        -10.00001,
+        -0.00001
+      ],
+      "max": [
+        10.00001,
+        10.00001,
+        20.00001
+      ],
+      "faceNames": [
+        "Subd 3 · Patch(Subd 3 / CageVertex 10, Subd 3 / CageFace 17)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 10, Subd 3 / CageFace 9)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 11, Subd 3 / CageFace 9)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 12, Subd 3 / CageFace 10)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 12, Subd 3 / CageFace 21)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 13, Subd 3 / CageFace 17)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 14, Subd 3 / CageFace 21)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 15, Subd 3 / CageFace 13)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 15, Subd 3 / CageFace 18)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 16, Subd 3 / CageFace 13)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 14)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 22)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 19, Subd 3 / CageFace 11)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 19, Subd 3 / CageFace 5)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 2, Subd 3 / CageFace 1)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 2, Subd 3 / CageFace 9)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 21, Subd 3 / CageFace 19)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 21, Subd 3 / CageFace 5)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 22, Subd 3 / CageFace 5)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 23)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 6)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 25, Subd 3 / CageFace 15)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 25, Subd 3 / CageFace 7)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 4, Subd 3 / CageFace 1)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 4, Subd 3 / CageFace 17)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 5, Subd 3 / CageFace 1)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 6, Subd 3 / CageFace 2)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 6, Subd 3 / CageFace 21)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 8, Subd 3 / CageFace 13)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 8, Subd 3 / CageFace 3)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 1, Subd 3 / CageFace 1)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 1, Subd 3 / CageFace 17)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 1, Subd 3 / CageFace 9)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 18, Subd 3 / CageFace 11)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 18, Subd 3 / CageFace 19)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 18, Subd 3 / CageFace 5)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 20, Subd 3 / CageFace 12)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 20, Subd 3 / CageFace 23)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 20, Subd 3 / CageFace 6)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 24, Subd 3 / CageFace 15)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 24, Subd 3 / CageFace 20)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 24, Subd 3 / CageFace 7)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 16)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 24)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 8)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 3, Subd 3 / CageFace 10)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 3, Subd 3 / CageFace 2)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 3, Subd 3 / CageFace 21)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 7, Subd 3 / CageFace 13)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 7, Subd 3 / CageFace 18)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 7, Subd 3 / CageFace 3)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 9, Subd 3 / CageFace 14)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 9, Subd 3 / CageFace 22)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 9, Subd 3 / CageFace 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 3",
+      "counters": {
+        "CurveEvaluations": 3336,
+        "SurfaceEvaluations": 3336
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "CandidatePairs": 1416,
+        "Classifications": 12,
+        "CurveEvaluations": 182838,
+        "CurveSurfaceIntersections": 685,
+        "FaceIntersections": 79,
+        "Fits": 2,
+        "IsolationParts": 1374,
+        "MarchingSteps": 72,
+        "NewtonSolves": 32333,
+        "NewtonSteps": 150764,
+        "NotConverged": 1870,
+        "Projections": 18884,
+        "QuadratureIntervals": 248,
+        "RootSteps": 106,
+        "SubdivisionPairs": 48503,
+        "SurfaceEvaluations": 1054517,
+        "SurfaceIntersections": 79,
+        "UncertainRegions": 3
+      }
+    }
+  ]
+}
