@@ -98,7 +98,8 @@ pub enum SweepError {
     /// A segment of the path moves the profile less than the minimum size: the height of a translation over the
     /// plane of the profile (along a segment between corners from mitre to mitre, the shortest travel of a point of the
     /// profile, below zero where the mitres cross within it), or the arc the point of the profile farthest from the
-    /// axis describes in a turn. The measured height or arc length, with the sign of the side for a translation.
+    /// axis describes in a turn. The measured height or arc length, with the sign of the side for a translation; for a
+    /// profile of curves that stays in its plane the width of the narrowest strip its edges sweep across themselves.
     TooShort(f64),
     /// The profile lies on both sides of the axis of the turn of this segment, or, for an axis off the plane of the
     /// profile, on both sides of the line in its plane where the turn moves its points along the plane: the result
@@ -1337,12 +1338,102 @@ fn closes_the_turn(world: &World, p: &Profile, axis: &Line, angle: f64) -> bool 
     }
 }
 
+/// To which side a segment carries the profile, which every segment of a path must agree on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Carry {
+    /// Through the plane of the profile, to the side of its normal (`true`) or against it: a profile of a face sweeps
+    /// its volume there, a profile of curves a sheet whose front is the right of its contour seen from the normal.
+    Through(bool),
+    /// Within the plane of a profile of curves, across its edges everywhere: the contour runs across the motion from
+    /// its right to its left seen from the normal (`true`) or from its left to its right. The sheet lies in the plane;
+    /// its front is the product of its contour with the motion.
+    Within(bool),
+}
+
+/// To which side the translation by `vector` carries every edge of the profile `p` (moved by `place`) across itself
+/// within the plane of the profile: true if the contour runs across the motion from its right to its left seen from
+/// the normal of the profile at every point, false if it does so from its left to its right. What a point of an edge
+/// moves across the tangent of the edge is (t̂ × v) · N = t̂ · (v × N), with t̂ the unit tangent in the direction of the
+/// contour: the strip the edge sweeps is as wide, and has its front on the side of N where this is above zero. It must
+/// reach the minimum size at every point and have one sign over the whole profile, or a strip would be narrower than
+/// the minimum size somewhere, or lie on another. Decided per cell of an edge by the cone of its tangents, halved up to
+/// [`FOLD_HALVINGS`] times where a cell is not clear of both signs.
+///
+/// # Preconditions
+/// `vector` is not zero; the profile has no face, and its curves lie in the plane with the normal `p.normal` moved by
+/// `place`.
+///
+/// # Errors
+/// [`SweepError::Folds`] with `index` if the contour crosses the motion to both sides: its strips lie on each other;
+/// [`SweepError::TooShort`] with the width of the strip where an edge moves along itself, or across itself by less than
+/// the minimum size, within the tolerance of the profile.
+///
+/// # Cost
+/// A cone of tangents per cell: one cell for a line, at most 2 · 2^[`FOLD_HALVINGS`] for a curve.
+fn crossing_side(
+    world: &World,
+    p: &Profile,
+    place: &Transform,
+    vector: Vec3,
+    minimum: f64,
+    tol: f64,
+    index: u32,
+) -> Result<bool, SweepError> {
+    let across = vector.cross(place.apply_vector(p.normal));
+    let (mut ahead, mut back) = (false, false);
+    let mut narrowest = f64::INFINITY;
+    for step in p.contours.iter().flatten() {
+        let edge = world.edge(step.edge);
+        let curve = edge.curve().transformed(place);
+        let lane = match step.direction {
+            Direction::Along => across,
+            Direction::Against => -across,
+        };
+        let mut cells = vec![(edge.t0(), edge.t1(), 0)];
+        while let Some((a, b, depth)) = cells.pop() {
+            let cone = curve.tangent_cone(a, b);
+            // The bounds of t̂ · lane over the tangents of the cell.
+            let (lowest, highest) = (-cone.largest_dot([-lane]), cone.largest_dot([lane]));
+            match (
+                compare_with_tolerance(lowest, minimum, tol),
+                compare_with_tolerance(-highest, minimum, tol),
+            ) {
+                (Comparison::Greater, _) => ahead = true,
+                (_, Comparison::Greater) => back = true,
+                _ if depth == FOLD_HALVINGS => {
+                    narrowest = smaller_exact(
+                        narrowest,
+                        larger_exact(
+                            lowest.abs(),
+                            highest.abs(),
+                            "the bounds of the width of a cell, the larger of which bounds its narrowest place",
+                        ),
+                        "the widths of the cells the search could not clear, the narrowest of which is reported",
+                    );
+                }
+                _ => {
+                    let middle = (a + b) / 2.0;
+                    cells.push((a, middle, depth + 1));
+                    cells.push((middle, b, depth + 1));
+                }
+            }
+        }
+    }
+    match (ahead, back, narrowest.is_finite()) {
+        (true, true, _) => Err(SweepError::Folds(index)),
+        (_, _, true) => Err(SweepError::TooShort(narrowest)),
+        (ahead, _, false) => Ok(ahead),
+    }
+}
+
 /// Decides everything about the sweep of the profile `p` by `motions` before anything is created (see [`Plan`]).
 ///
 /// Per segment, with N the normal of the profile there:
 /// - A translation by v: its height over the plane of the profile must reach the minimum size, the shortest travel of
 ///   a point of the profile from the plane where the segment starts (the profile, or the plane of a corner) to the
-///   plane where it ends ([`shortest_travel`]) times v̂ · N; up is v · N > 0.
+///   plane where it ends ([`shortest_travel`]) times v̂ · N; up is v · N > 0. A profile of curves that does not leave
+///   its plane instead moves across its edges by the minimum size at least ([`crossing_side`]), where no corner cuts
+///   the segment ([`SweepError::PathCorner`] otherwise).
 /// - A turn about an axis: the axis must lie in the plane of the profile (its angle to the plane times the size of
 ///   the profile, and the distance of its origin from the plane, at most the tolerance of the profile). The profile
 ///   must lie on one side of the axis: its extent across the axis, from the exact boxes of its curves in the frame of
@@ -1391,29 +1482,48 @@ fn plan(
         let mut on_axis_v = Vec::new();
         let mut on_axis_e = Vec::new();
         let mut surfaces = BTreeMap::new();
-        let segment_up = match *motion {
+        let carried = match *motion {
             Motion::Translation(v) => {
                 let Some(direction) = v.normalized() else {
                     return Err(SweepError::TooShort(0.0));
                 };
                 let rise = direction.dot(normal);
                 let travel = shortest_travel(world, p, place, v, mitre_at(k), mitre_at(end_joint(k)));
-                // A height within the tolerance of the minimum size does not surely reach it, and fails as below it; a
-                // travel below zero, where the planes of two corners cross within the profile, falls below it too.
-                match compare_with_tolerance(travel * rise.abs(), minimum, tol) {
-                    Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(travel * rise)),
-                    Comparison::Greater => {}
-                }
+                // A height within the tolerance of the minimum size does not surely reach it; a travel below zero,
+                // where the planes of two corners cross within the profile, falls below it too.
+                let leaves = match compare_with_tolerance(travel * rise.abs(), minimum, tol) {
+                    Comparison::Less | Comparison::Within => false,
+                    Comparison::Greater => true,
+                };
+                // A face sweeps no volume where it does not leave its plane; a curve sweeps a sheet where it moves
+                // across itself, in its plane too ([`crossing_side`]), where no corner cuts the faces of the segment.
+                let within = match (leaves, p.cap.is_some()) {
+                    (true, _) => None,
+                    (false, true) => return Err(SweepError::TooShort(travel * rise)),
+                    (false, false) => {
+                        if let Some(joint) = [k, end_joint(k)].into_iter().find(|&j| mitre_at(j).is_some()) {
+                            return Err(SweepError::PathCorner(
+                                u32::try_from(joint).expect("a path has fewer than 2³² segments"),
+                            ));
+                        }
+                        Some(crossing_side(world, p, place, v, minimum, tol, index)?)
+                    }
+                };
                 for &e in &p.edges {
                     let edge = world.edge(e);
                     let curve = edge.curve().transformed(place);
                     surfaces.insert(e, Swept::Extruded(curve.extrude(v, edge.tolerance())));
                 }
-                compare_exact(
-                    rise,
-                    0.0,
-                    "a rise of a height beyond the minimum size, which is not zero",
-                ) == Ordering::Greater
+                match within {
+                    Some(crossing) => Carry::Within(crossing),
+                    None => Carry::Through(
+                        compare_exact(
+                            rise,
+                            0.0,
+                            "a rise of a height beyond the minimum size, which is not zero",
+                        ) == Ordering::Greater,
+                    ),
+                }
             }
             Motion::Turn(axis, angle) => {
                 let a = axis.direction();
@@ -1456,7 +1566,7 @@ fn plan(
                             .entry(e)
                             .or_insert_with(|| carried_surface(world, e, place, &carried, angle));
                     }
-                    side
+                    Carry::Through(side)
                 } else {
                     let across = normal.cross(a);
                     let frame =
@@ -1521,7 +1631,7 @@ fn plan(
                             surfaces.insert(e, carried_surface(world, e, place, &carried, angle));
                         }
                     }
-                    up
+                    Carry::Through(up)
                 }
             }
             Motion::Along(ref motion, to) => {
@@ -1555,12 +1665,12 @@ fn plan(
                 for &e in &p.edges {
                     surfaces.insert(e, carried_surface(world, e, place, motion, to));
                 }
-                side
+                Carry::Through(side)
             }
         };
         match up {
-            None => up = Some(segment_up),
-            Some(first) if first != segment_up => return Err(SweepError::Reverses(index)),
+            None => up = Some(carried),
+            Some(first) if first != carried => return Err(SweepError::Reverses(index)),
             Some(_) => {}
         }
         vertices_on_axis.push(on_axis_v);
@@ -1602,7 +1712,12 @@ fn plan(
         places,
         mitres,
         mitre_copies,
-        up: up.expect("a path has at least one segment"),
+        up: match up.expect("a path has at least one segment") {
+            Carry::Through(up) => up,
+            // The sheet that stays in its plane has the product of its contour with the motion for its front, the
+            // front of a sheet that goes to the side of the normal.
+            Carry::Within(_) => true,
+        },
         vertices_on_axis,
         edges_on_axis,
         swept,

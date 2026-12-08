@@ -890,11 +890,14 @@ impl ExtrudeFeature {
     /// ([`AxisChoice::chosen`]) turned to the side of that axis; either reversed with `flip`. n lies in the plane of
     /// the sketch where n · z, over the diagonal of the box of the profile, stays within the linear resolution: the
     /// rule for directions of the tolerance model ([`Vec3::side_within`]). By the same rule n is along the normal
-    /// ([`Course::along_normal`]) where it is parallel to z.
+    /// ([`Course::along_normal`]) where it is parallel to z. A direction in the plane of the sketch goes to no side of
+    /// z: it is taken as the object gives it, where the extrusion measures along it only
+    /// ([`ExtrudeFeature::measures_along_the_direction`]), and its rise is zero.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for the object; [`ParameterError::NoDirection`] for an object that gives no
-    /// direction; [`ParameterError::DirectionInSketchPlane`] for a direction in the plane of the sketch.
+    /// direction; [`ParameterError::DirectionInSketchPlane`] for a direction in the plane of the sketch where the
+    /// extrusion measures heights above the start plane too.
     ///
     /// # Cost
     /// O(1) without an object; with one its resolution and a box per segment of the outer loops of the regions and
@@ -922,6 +925,9 @@ impl ExtrudeFeature {
         let size = profile_box(input, profile, &Transform::IDENTITY).diagonal();
         let given = chosen.direction();
         let toward = match given.side_within(frame.z(), size, LINEAR_RESOLUTION) {
+            // A direction in the plane of the sketch leaves it to no side: it carries a profile of curves within its
+            // plane, as far as its lengths are distances along the direction and no heights above the start plane.
+            Comparison::Within if self.measures_along_the_direction() => given,
             Comparison::Within => return Err(FeatureError::Parameter(ParameterError::DirectionInSketchPlane)),
             Comparison::Greater => given,
             Comparison::Less => -given,
@@ -933,6 +939,20 @@ impl ExtrudeFeature {
             rise: direction.dot(normal),
             along_normal: direction.is_parallel_within(normal, size, LINEAR_RESOLUTION),
         })
+    }
+
+    /// True if every length of the extrusion is a distance along its direction, and nothing measures a height above
+    /// the start plane: a surface (the sheets of curves, which may cross their motion within their plane) from the
+    /// sketch itself (no start offset, which is a distance along the normal) to blind or symmetric lengths. An end at
+    /// an object, through all, and the volume of a solid take heights over the plane, which a direction in it does not
+    /// rise by.
+    fn measures_along_the_direction(&self) -> bool {
+        let lengths = match &self.extent {
+            ExtrudeExtent::OneSide(end) => end.is_blind(),
+            ExtrudeExtent::TwoSides { first, second } => first.is_blind() && second.is_blind(),
+            ExtrudeExtent::Symmetric(_) => true,
+        };
+        matches!(self.result, ProfileResult::Surface) && matches!(self.start, ExtrudeStart::Sketch) && lengths
     }
 
     /// The translation that moves the profile from the sketch into the start plane: by the distance of the start along
@@ -1162,8 +1182,10 @@ impl Ahead<'_> {
 /// along the normal; the caps of the side lie in planes parallel to the sketch.
 ///
 /// Invariants: `direction` and `normal` have length 1; `rise` is direction · normal, above 0 by more than the linear
-/// resolution over the size of the profile, and 1 without an object of the direction; `along_normal` tells
-/// whether the direction is parallel to the normal by the rule for directions over the size of the profile.
+/// resolution over the size of the profile, and 1 without an object of the direction, except for a direction in the
+/// plane of the sketch of an extrusion that measures along it only, which has a rise within that resolution of 0;
+/// `along_normal` tells whether the direction is parallel to the normal by the rule for directions over the size of
+/// the profile.
 /// Established by [`ExtrudeFeature::course`], kept by [`Course::reversed`].
 ///
 /// # Cost

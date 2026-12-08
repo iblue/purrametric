@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_analysis::prelude::*;
 use pm_analysis::{MeshQuality, Tessellation};
-use pm_geometry::{Circle, Curve, Frame, Line, Plane, Surface, SurfaceEval};
+use pm_geometry::{Circle, Curve, CurveChain, Frame, Line, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, sqrt};
 use pm_oriented_geometry::prelude::*;
@@ -446,6 +446,154 @@ fn failures_of_the_revolution_of_curves() {
         Err(SweepError::TooShort(_))
     ));
     assert_eq!(world.bodies().live(), 0, "nothing is created");
+}
+
+/// The front of the one face of a sheet of one face lying in the ground plane: the sign of the z of its normal.
+fn front_of_the_flat_sheet(sheets: &Sheets) -> f64 {
+    let face = sheets
+        .world
+        .body(sheets.bodies[0])
+        .faces()
+        .next()
+        .expect("a sheet has a face");
+    let uv = face.uv_box().center();
+    face.normal(uv).z
+}
+
+#[test]
+fn a_contour_moves_across_itself_within_its_plane_into_a_sheet_in_it_whose_front_is_its_product_with_the_motion() {
+    // The line from (0, 0) to (2, 0) swept by (1, 3, 0): the parallelogram of the area 2 · 3 in the ground plane. The
+    // front is the contour × the motion = x × y, +z; against the motion, or along the contour reversed, it is −z.
+    let (to_the_right, to_the_left) = (Vec3::new(2.0, 0.0, 0.0), Vec3::ZERO);
+    for (from, to, by, front) in [
+        (to_the_left, to_the_right, Vec3::new(1.0, 3.0, 0.0), 1.0),
+        (to_the_left, to_the_right, Vec3::new(1.0, -3.0, 0.0), -1.0),
+        (to_the_right, to_the_left, Vec3::new(1.0, 3.0, 0.0), -1.0),
+    ] {
+        let mut world = World::new();
+        let profile = curves(&mut world, &[polyline(&[from, to])]);
+        let bodies = world
+            .extrude_curves(&profile, by, name(Token::Body, 2), by_cell)
+            .expect("a line moved across itself within its plane");
+        let sheets = Sheets::checked(world, profile, bodies);
+        assert_eq!(sheets.bodies.len(), 1);
+        assert_eq!(sheets.counts(0), (1, 4, 4, 4), "one face between four boundary edges");
+        assert!((sheets.area(0) - 6.0).abs() < 1e-9);
+        assert_eq!(
+            front_of_the_flat_sheet(&sheets).signum(),
+            front,
+            "{from:?} {to:?} {by:?}"
+        );
+    }
+}
+
+#[test]
+fn a_straight_piece_of_a_path_in_the_plane_of_the_contour_sweeps_the_same_sheet_as_the_extrusion() {
+    let motion = Vec3::new(1.0, 3.0, 0.0);
+    let corners = [Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)];
+    let mut extruded = World::new();
+    let profile = curves(&mut extruded, &[polyline(&corners)]);
+    let bodies = extruded
+        .extrude_curves(&profile, motion, name(Token::Body, 2), by_cell)
+        .expect("extruded");
+    let extruded = Sheets::checked(extruded, profile, bodies);
+    let mut swept = World::new();
+    let profile = curves(&mut swept, &[polyline(&corners)]);
+    let path = SweepPath::planar(CurveChain::new(vec![straight(Vec3::ZERO, motion)], false), Vec3::Z, 0.0);
+    let bodies = swept
+        .sweep_curves(&profile, &path, name(Token::Body, 2), by_cell)
+        .expect("swept along a piece in its plane");
+    let swept = Sheets::checked(swept, profile, bodies);
+    assert_eq!(swept.counts(0), extruded.counts(0));
+    assert!((swept.area(0) - extruded.area(0)).abs() < 1e-9);
+    assert_eq!(
+        front_of_the_flat_sheet(&swept),
+        front_of_the_flat_sheet(&extruded),
+        "the same front"
+    );
+}
+
+#[test]
+fn a_contour_that_runs_across_the_motion_to_one_side_only_sweeps_in_its_plane_and_one_that_turns_back_does_not() {
+    let motion = Vec3::new(0.0, 3.0, 0.0);
+    // An L from (2, 0) to the origin and on to (0, 3) runs across the motion along its first edge and along it on its
+    // second: that edge has no strip.
+    let mut world = World::new();
+    let l = curves(
+        &mut world,
+        &[polyline(&[
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::ZERO,
+            Vec3::new(0.0, 3.0, 0.0),
+        ])],
+    );
+    assert!(matches!(
+        world.extrude_curves(&l, motion, name(Token::Body, 2), by_cell),
+        Err(SweepError::TooShort(_))
+    ));
+    // A hook from (0, 0) over (2, 1) to (1, 2): both edges run across the motion, the second back to where the first
+    // came from.
+    let v = curves(
+        &mut world,
+        &[polyline(&[
+            Vec3::ZERO,
+            Vec3::new(2.0, 1.0, 0.0),
+            Vec3::new(1.0, 2.0, 0.0),
+        ])],
+    );
+    assert_eq!(
+        world.extrude_curves(&v, motion, name(Token::Body, 2), by_cell),
+        Err(SweepError::Folds(0)),
+        "the strips of the two edges lie on each other"
+    );
+    // A circle crosses the motion to both sides, and runs along it at two places.
+    let ring = curves(&mut world, &[closed(&circle(Vec3::ZERO, 1.0, Direction::Along))]);
+    assert!(matches!(
+        world.extrude_curves(&ring, motion, name(Token::Body, 2), by_cell),
+        Err(SweepError::Folds(0))
+    ));
+    // Three edges that all run to the right of the motion are clear.
+    let rising = curves(
+        &mut world,
+        &[polyline(&[
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(3.0, 1.5, 0.0),
+            Vec3::new(4.0, 4.0, 0.0),
+        ])],
+    );
+    assert!(
+        world
+            .extrude_curves(&rising, motion, name(Token::Body, 2), by_cell)
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_face_does_not_move_within_its_plane_and_a_corner_cuts_no_strip_in_it() {
+    // A face sweeps no volume in its plane; a path with a corner needs the mitre, whose plane the sheet lies in.
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[rectangle()]);
+    assert!(matches!(
+        world.extrude(profile, Vec3::new(0.0, 3.0, 0.0), name(Token::Body, 2), by_cell),
+        Err(SweepError::TooShort(_))
+    ));
+    let line = curves(&mut world, &[polyline(&[Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)])]);
+    let path = SweepPath::planar(
+        CurveChain::new(
+            vec![
+                straight(Vec3::ZERO, Vec3::new(0.0, 3.0, 0.0)),
+                straight(Vec3::new(0.0, 3.0, 0.0), Vec3::new(2.0, 6.0, 0.0)),
+            ],
+            false,
+        ),
+        Vec3::Z,
+        0.0,
+    );
+    assert_eq!(
+        world.sweep_curves(&line, &path, name(Token::Body, 2), by_cell),
+        Err(SweepError::PathCorner(1))
+    );
 }
 
 /// The unit square about the origin in the ground plane.

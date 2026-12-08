@@ -10,14 +10,16 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_oriented_geometry::prelude::*;
 use pm_sketch::{EntityGeometry, LineEntity, SketchEdit};
 
 use crate::prelude::*;
 use crate::tests::{Collect, created, rectangle, region_reference, sketch_on};
 use crate::{
     AxisChoice, BaseAxis, BasePlane, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, Feature,
-    FeatureError, ParameterError, Part, PlaneChoice, ProfileResult, State, ToolOperation,
+    FeatureError, OperationError, ParameterError, Part, PlaneChoice, ProfileResult, State, ToolOperation,
 };
+use pm_operations::SweepError;
 
 fn new_part() -> Part {
     Part::new(Arc::new(Collect::default()))
@@ -262,6 +264,93 @@ fn a_surface_along_an_oblique_line_has_sheets_as_long_as_the_line() {
         .map(|&b| state.world().body(b).area(LINEAR_RESOLUTION).expect("converges"))
         .sum();
     assert_close(area, 2.0 * 10.0 * FRAC_1_SQRT_2 + 2.0 * 10.0);
+}
+
+/// A sketch on Top with the lines from the origin to (2, 0) and to (1, 1), Line 1 and Line 2; the references to both.
+fn two_lines_from_the_origin(part: &mut Part) -> (Reference, Reference) {
+    let mut edits: Vec<SketchEdit> = [(0.0, 0.0), (2.0, 0.0), (1.0, 1.0)]
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    for end in [1, 2] {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(0),
+                end: created(end),
+            }),
+            construction: false,
+        });
+    }
+    let at = sketch_on(part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let sketch = part.features()[at].name().clone();
+    let state = part.state_after(at).expect("computed");
+    let line = |n| Reference::new(state, Name::numbered(Some(sketch.clone()), Token::Line, n)).expect("the line");
+    (line(1), line(2))
+}
+
+/// The newest body of `state`: its area and the sign of the z of its normal at the middle of its first face.
+fn flat_sheet(state: &State) -> (f64, f64) {
+    let body = state.world().body(*state.bodies().last().expect("a body"));
+    let face = body.faces().next().expect("a face");
+    let uv = face.uv_box().center();
+    (
+        body.area(LINEAR_RESOLUTION).expect("converges"),
+        face.normal(uv).z.signum(),
+    )
+}
+
+#[test]
+fn a_surface_along_a_direction_in_the_plane_of_its_sketch_is_the_sheet_in_the_plane() {
+    // The line along X by 2 moved by 3 along (1, 1) / √2, the direction of the second line: the parallelogram of the
+    // area 2 · 3 · sin 45° in the plane of Top, its front the contour × the direction, +z; reversed with `flip`, or
+    // moved to both sides by a symmetric extent, it is the same sheet, its front −z or +z again.
+    let area = 6.0 * FRAC_1_SQRT_2;
+    for (extent, flip, front) in [
+        (ExtrudeExtent::OneSide(EndCondition::Blind(3.0)), false, 1.0),
+        (ExtrudeExtent::OneSide(EndCondition::Blind(3.0)), true, -1.0),
+        (ExtrudeExtent::Symmetric(3.0), false, 1.0),
+    ] {
+        let mut part = new_part();
+        let (profile, direction) = two_lines_from_the_origin(&mut part);
+        let name = part.new_feature_name(Token::Extrude);
+        let feature = ExtrudeFeature::new(name, vec![profile], extent, flip, ProfileResult::Surface)
+            .with_direction(Some(AxisChoice::On(direction)));
+        let at = part.insert(Feature::Extrude(feature));
+        part.regenerate(at)
+            .expect("a line moved across itself within its plane");
+        let (sheet, facing) = flat_sheet(part.state_after(at).expect("computed"));
+        assert_close(sheet, area);
+        assert_eq!(facing, front, "{flip}");
+    }
+}
+
+#[test]
+fn a_direction_in_the_plane_of_the_sketch_fails_where_a_height_is_measured_and_for_a_line_along_it() {
+    let extruded = |profile: usize, extent| {
+        let mut part = new_part();
+        let (line, direction) = two_lines_from_the_origin(&mut part);
+        let profile = if profile == 1 { line } else { direction.clone() };
+        let name = part.new_feature_name(Token::Extrude);
+        let feature = ExtrudeFeature::new(name, vec![profile], extent, false, ProfileResult::Surface)
+            .with_direction(Some(AxisChoice::On(direction)));
+        let at = part.insert(Feature::Extrude(feature));
+        part.regenerate(at).map_err(|f| f.error)
+    };
+    // An end through all measures the height over the plane, which a direction in it does not rise by.
+    let error = extruded(1, ExtrudeExtent::OneSide(EndCondition::ThroughAll)).expect_err("a height over the plane");
+    assert!(
+        matches!(error, FeatureError::Parameter(ParameterError::DirectionInSketchPlane)),
+        "{error:?}"
+    );
+    // The line along the direction itself runs along its motion: no strip.
+    let error = extruded(2, ExtrudeExtent::OneSide(EndCondition::Blind(3.0))).expect_err("a line along its motion");
+    assert!(
+        matches!(&error, FeatureError::Operation(failure)
+            if matches!(failure.error, OperationError::Sweep(SweepError::TooShort(_)))),
+        "{error:?}"
+    );
 }
 
 #[test]
