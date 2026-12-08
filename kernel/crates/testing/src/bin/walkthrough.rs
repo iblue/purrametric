@@ -3,11 +3,13 @@
 //! writes what happened, drawn, as JSON for the pages of the documentation.
 //!
 //! ```text
-//! walkthrough <kernel directory> <output directory> [approve]
+//! walkthrough <kernel directory> <output directory> [approve | check]
 //! ```
 //!
 //! The catalogs are `walkthroughs/*.toml` below the kernel, the snapshots `walkthroughs/steps`. With `approve` it
-//! writes the snapshots that changed. It ends with status 1 if a stop gives something else than its catalog says, if
+//! writes the snapshots that changed. With `check` it runs every stop for what it checks alone: the times of the steps
+//! come from one run at `Steps` instead of the median of [`TIMING_RUNS`], which only the pages of the documentation
+//! show. It ends with status 1 if a stop gives something else than its catalog says, if
 //! two runs of a stop differ, if a step changed and is not approved, or if an error has neither a case nor an entry
 //! `uncovered`. The environment variable `ONLY` restricts it to one catalog.
 //!
@@ -247,6 +249,10 @@ fn drawn(value: &dyn TraceValue, q: Quality) -> Value {
 /// as one slow run should not show while a stop stays quick enough to run often.
 const TIMING_RUNS: usize = 3;
 
+/// The runs at [`TraceLevel::Steps`] per stop of a run that only checks (`check`): one, which still shows that the
+/// trace at `Steps` takes the steps of the trace at `Full`; its times are those of that run.
+const CHECK_TIMING_RUNS: usize = 1;
+
 /// The key and the time of every step of a recording.
 fn stamps(record: &TraceRecord) -> Vec<(&'static str, u64)> {
     record
@@ -259,14 +265,14 @@ fn stamps(record: &TraceRecord) -> Vec<(&'static str, u64)> {
         .collect()
 }
 
-/// The time of every step of `record` in ms since the start of the call, the median of the runs of `measure`, which
+/// The time of every step of `record` in ms since the start of the call, the median of `runs` runs of `measure`, which
 /// record at [`TraceLevel::Steps`]: a recording at `Full` also takes the time its pictures take.
 ///
 /// # Preconditions
 /// A run takes the same steps as `record`, which the determinism of the kernel guarantees.
-fn times(record: &TraceRecord, mut measure: impl FnMut() -> Option<TraceRecord>) -> Vec<f64> {
+fn times(record: &TraceRecord, runs: usize, mut measure: impl FnMut() -> Option<TraceRecord>) -> Vec<f64> {
     let keys = stamps(record);
-    let runs: Vec<Vec<(&'static str, u64)>> = (0..TIMING_RUNS).filter_map(|_| measure()).map(|r| stamps(&r)).collect();
+    let runs: Vec<Vec<(&'static str, u64)>> = (0..runs).filter_map(|_| measure()).map(|r| stamps(&r)).collect();
     (0..keys.len())
         .map(|i| {
             let mut at: Vec<u64> = runs
@@ -903,7 +909,7 @@ struct Stopped {
     deterministic: Option<bool>,
 }
 
-fn run_blend_model(parts: &Path, model: &str, r: f64) -> Option<Stopped> {
+fn run_blend_model(parts: &Path, model: &str, r: f64, timing_runs: usize) -> Option<Stopped> {
     let run = |level: TraceLevel| {
         let (world, specs, options) = blend_model(parts, model, r)?;
         let mut world = world;
@@ -928,7 +934,7 @@ fn run_blend_model(parts: &Path, model: &str, r: f64) -> Option<Stopped> {
     let (result, record, size, before) = run(TraceLevel::Full)?;
     let second = run(TraceLevel::Full)?;
     let deterministic = Some(first_difference(&fingerprint(&record), &fingerprint(&second.1)).is_none());
-    let at = times(&record, || run(TraceLevel::Steps).map(|r| r.1));
+    let at = times(&record, timing_runs, || run(TraceLevel::Steps).map(|r| r.1));
     let q = Quality::of(size);
     let (actual, detail) = match &result {
         Ok(Ok(_)) => ("Built".to_string(), String::new()),
@@ -959,7 +965,7 @@ fn sized(feature: &Feature, size: f64) -> Option<Feature> {
     }
 }
 
-fn run_part(parts: &Path, part: &str, radius: Option<f64>) -> Stopped {
+fn run_part(parts: &Path, part: &str, radius: Option<f64>, timing_runs: usize) -> Stopped {
     let run = |level: TraceLevel| {
         let content = fs::read_to_string(parts.join(format!("{part}.part.json"))).expect("the part file");
         let mut opened = read_part(&content, &pm_font::NoFonts).expect("a valid part file");
@@ -1023,7 +1029,7 @@ fn run_part(parts: &Path, part: &str, radius: Option<f64>) -> Stopped {
     let data = json!({
         "actual": actual, "detail": detail,
         "counters": record.as_ref().map(counters),
-        "entries": record.as_ref().map(|r| entries(r, q, &times(r, || run(TraceLevel::Steps).2))),
+        "entries": record.as_ref().map(|r| entries(r, q, &times(r, timing_runs, || run(TraceLevel::Steps).2))),
         "base": drawn(&Tagged2("world", Box::new(TracedWorld::new(world))), q),
     });
     let print = record.as_ref().map(fingerprint).unwrap_or_default();
@@ -1215,7 +1221,7 @@ fn outcome_of(result: &std::thread::Result<Result<(usize, Vec<String>), Intersec
     }
 }
 
-fn run_intersection_model(model: &str, p: f64) -> Stopped {
+fn run_intersection_model(model: &str, p: f64, timing_runs: usize) -> Stopped {
     let (a, b, uv_a, uv_b, reach) = intersection_model(model, p);
     let run = |level: TraceLevel| {
         let region = SearchRegion {
@@ -1243,7 +1249,7 @@ fn run_intersection_model(model: &str, p: f64) -> Stopped {
     let (result, record) = run(TraceLevel::Full);
     let (_, again) = run(TraceLevel::Full);
     let deterministic = Some(first_difference(&fingerprint(&record), &fingerprint(&again)).is_none());
-    let at = times(&record, || Some(run(TraceLevel::Steps).1));
+    let at = times(&record, timing_runs, || Some(run(TraceLevel::Steps).1));
     let (actual, detail) = outcome_of(&result);
     let q = Quality::of(reach * 2.0);
     let surfaces = [
@@ -1263,7 +1269,7 @@ fn run_intersection_model(model: &str, p: f64) -> Stopped {
     }
 }
 
-fn run_intersection_test(test: &IntersectionTest) -> Stopped {
+fn run_intersection_test(test: &IntersectionTest, timing_runs: usize) -> Stopped {
     let run = |level: TraceLevel| {
         let (world, [a, b]) = test.sheets().expect("the sheets of the test");
         let hints = test.hints().expect("the hints of the test");
@@ -1285,7 +1291,7 @@ fn run_intersection_test(test: &IntersectionTest) -> Stopped {
     let (result, record, world, [a, b]) = run(TraceLevel::Full);
     let again = run(TraceLevel::Full).1;
     let deterministic = Some(first_difference(&fingerprint(&record), &fingerprint(&again)).is_none());
-    let at = times(&record, || Some(run(TraceLevel::Steps).1));
+    let at = times(&record, timing_runs, || Some(run(TraceLevel::Steps).1));
     let (actual, detail) = outcome_of(&result);
     let q = Quality::of(size_of(&world));
     let surfaces = [
@@ -1359,7 +1365,13 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let kernel = PathBuf::from(args.next().expect("the directory of the kernel"));
     let out = PathBuf::from(args.next().expect("the output directory"));
-    let approve = args.next().is_some_and(|a| a == "approve");
+    let mode = args.next();
+    let approve = mode.as_deref() == Some("approve");
+    let timing_runs = if mode.as_deref() == Some("check") {
+        CHECK_TIMING_RUNS
+    } else {
+        TIMING_RUNS
+    };
     let snapshots = kernel.join("walkthroughs").join("steps");
     let parts = kernel.join("parts");
     fs::create_dir_all(&out).expect("the output directory");
@@ -1410,16 +1422,17 @@ fn main() -> ExitCode {
                 let start = std::time::Instant::now();
                 let stopped = if let Some(model) = &case.model {
                     if file == "blend" {
-                        run_blend_model(&parts, model, *p)
+                        run_blend_model(&parts, model, *p, timing_runs)
                     } else {
-                        Some(run_intersection_model(model, *p))
+                        Some(run_intersection_model(model, *p, timing_runs))
                     }
                 } else if let Some(name) = &case.test {
                     let test = tests.iter().find(|t| &t.name == name).expect("the test");
-                    Some(run_intersection_test(test))
+                    Some(run_intersection_test(test, timing_runs))
                 } else {
                     let part = case.part.as_ref().expect("a case names a part, a model or a test");
-                    Some(run_part(&parts, part, (!p.is_nan() && file == "blend").then_some(*p)))
+                    let radius = (!p.is_nan() && file == "blend").then_some(*p);
+                    Some(run_part(&parts, part, radius, timing_runs))
                 };
                 let Some(stopped) = stopped else {
                     println!("{file}/{} stop {p}: no model", case.id);

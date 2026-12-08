@@ -1,5 +1,6 @@
 //! Runs the catalogs of the documentation: every stop gives what its catalog says, its steps match their snapshot, it
-//! is deterministic, and every error has a case or a reason why it has none. `walkthrough <kernel> <output> approve`
+//! is deterministic, and every error has a case or a reason why it has none. The run only checks (`check`): the times
+//! of the steps, which no check reads, are not taken as a median of several runs. `walkthrough <kernel> <output> approve`
 //! writes the snapshots that changed. Checks that the code each step of the walkthroughs shows is still where its
 //! anchor says.
 
@@ -15,6 +16,7 @@ fn every_stop_of_the_catalogs_gives_what_they_say() {
     let output = Command::new(env!("CARGO_BIN_EXE_walkthrough"))
         .arg(&kernel)
         .arg(env!("CARGO_TARGET_TMPDIR"))
+        .arg("check")
         .output()
         .expect("the walkthrough binary runs");
     let report = String::from_utf8_lossy(&output.stdout);
