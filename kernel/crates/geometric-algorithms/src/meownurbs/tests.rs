@@ -3,7 +3,7 @@
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve};
+use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve, Plane};
 
 use super::spline_ls::Grid;
 use super::support::Loops2;
@@ -157,6 +157,40 @@ fn the_tangent_cap_of_a_tube_is_a_dome() {
         .filter(|q| q.x * q.x + q.y * q.y < 1.0)
         .fold(0.0, |m: f64, q| m.max(q.z));
     assert!(top > 0.5 * radius && top < 1.5 * radius, "the dome's top at {top}");
+}
+
+/// A line from `a` to `b` on the ground, the face beside it a plane of the ground at its left.
+fn segment_on_the_ground(a: Vec3, b: Vec3) -> MeowEdge {
+    let d = (b - a).normalize();
+    MeowEdge {
+        beside: Some(MeowBeside {
+            face: 0,
+            surface: Surface::Plane(Plane::new(
+                Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            )),
+            outward: true,
+            pcurve: PCurve::Line2(Line2::new(v2(a.x, a.y), v2(d.x, d.y))),
+            along: true,
+        }),
+        ..segment(a, b)
+    }
+}
+
+#[test]
+fn a_chain_that_lies_on_itself_has_no_domain_at_any_continuity() {
+    // A line and the same line back: over every plane it holds, the chain encloses nothing. Without a face beside it
+    // is folded by every plane it could be filled over; with a face beside the plane of that face shows it as a flat
+    // polygon that touches itself and crosses nothing, which holds no fill either.
+    let (a, b) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(30.0, 0.0, 0.0));
+    let held = |continuity| {
+        let src = MeowSource {
+            edges: vec![segment_on_the_ground(a, b), segment_on_the_ground(b, a)],
+        };
+        meow_fill(&src, &[chain(2, continuity)], &Guides::NONE).err()
+    };
+    for continuity in [Continuity::G0, Continuity::G1, Continuity::G2, Continuity::G3] {
+        assert_eq!(held(continuity), Some(MeowFailure::NoDomain), "{continuity:?}");
+    }
 }
 
 #[test]
