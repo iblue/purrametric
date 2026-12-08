@@ -39,7 +39,7 @@ import {
   TRIANGLE_SIDE_WIDTH,
 } from './palette';
 import type { FrameInput } from './renderer';
-import { drawsTriangleSides, Renderer } from './renderer';
+import { drawsTriangleSides, FRAMES_IN_FLIGHT, Renderer } from './renderer';
 import { REFLECTANCE_TABLE_FRAGMENT } from './shaders/environment';
 import { BACKGROUND_FRAGMENT } from './shaders/flat';
 import { LINE_FRAGMENT } from './shaders/line';
@@ -61,7 +61,7 @@ import { assembleMarks } from '../scene/marks';
 import { ViewerBug } from '../bug';
 import type { FakeDraw } from '../testing/fake-gl';
 import { fakeGl } from '../testing/fake-gl';
-import { cubeFrame, sheetOnCubeFrame } from '../testing/frames';
+import { cubeFrame, drawFrame, sheetOnCubeFrame } from '../testing/frames';
 import { BODY_NUMBERS } from '../scene/view-geometry';
 import { analysisFragment } from './shaders/analysis';
 import { CAP_NUMBER, FACE_OVERLAP, NO_BODIES, OVERLAP_SHADE, OVERLAP_STRIPE_PIXELS } from './shaders/overlap';
@@ -283,11 +283,46 @@ describe('Renderer', () => {
     const renderer = new Renderer(fake.gl);
     const frame = cubeFrame(fake.gl);
     fake.calls.length = 0;
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(fake.calls).not.toContain('getProgramParameter');
     expect(fake.calls).not.toContain('getShaderParameter');
     expect(fake.used).toEqual([]);
     expect(renderer.pending).toBe(true);
+  });
+
+  it('advances without drawing: the programs are asked and their delivery is told, the default framebuffer is left', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const frame = cubeFrame(fake.gl);
+    // The first draw falls back from every program: they are asked for.
+    drawFrame(renderer, frame);
+    fake.calls.length = 0;
+    fake.drawn.length = 0;
+    expect(renderer.advance()).toBe(true);
+    expect(fake.calls).not.toContain('clear');
+    expect(fake.calls).not.toContain('bindFramebuffer');
+    expect(fake.drawn).toEqual([]);
+    expect(renderer.advance()).toBe(false);
+  });
+
+  it('takes no draw while the GPU has not finished two frames, and takes one again when it has', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const frame = cubeFrame(fake.gl);
+    fake.holdFences = true;
+    expect(renderer.acceptsFrame).toBe(true);
+    for (let i = 0; i < FRAMES_IN_FLIGHT; i++) {
+      drawFrame(renderer, frame);
+    }
+    expect(renderer.acceptsFrame).toBe(false);
+    // A frame is finished when its fence has passed, and only then is it told so.
+    renderer.advance();
+    expect(renderer.acceptsFrame).toBe(false);
+    fake.finishFences();
+    expect(renderer.acceptsFrame).toBe(false);
+    renderer.advance();
+    expect(renderer.acceptsFrame).toBe(true);
+    expect(fake.calls.filter((call) => call === 'deleteSync')).toHaveLength(FRAMES_IN_FLIGHT);
   });
 
   it('draws the background and the plain faces while the physically based shading is being compiled', () => {
@@ -295,8 +330,8 @@ describe('Renderer', () => {
     const fake = fakeGl({ parallel: true, complete: (fragment) => ready.has(fragment) });
     const renderer = new Renderer(fake.gl);
     const frame = cubeFrame(fake.gl);
-    renderer.draw(frame);
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
+    drawFrame(renderer, frame);
     expect(fake.used.some(isOf(BACKGROUND_FRAGMENT))).toBe(true);
     expect(fake.used.some(isOf(PLAIN_FRAGMENT))).toBe(true);
     expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(false);
@@ -307,9 +342,9 @@ describe('Renderer', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     const renderer = new Renderer(fake.gl);
     const frame = cubeFrame(fake.gl);
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     fake.used.length = 0;
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(true);
     expect(fake.used.some(isOf(PLAIN_FRAGMENT))).toBe(false);
     expect(fake.used.some(isOf(DEPTH_FRAGMENT))).toBe(true);
@@ -321,9 +356,9 @@ describe('Renderer', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     const renderer = new Renderer(fake.gl);
     const frame = cubeFrame(fake.gl);
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     fake.drawn.length = 0;
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     // The studio light was prefiltered in this frame, at the sizes of its own targets.
     expect(fake.drawn.some(isDrawnBy(REFLECTANCE_TABLE_FRAGMENT))).toBe(true);
     const faces = fake.drawn.filter(isDrawnBy(SURFACE_FRAGMENT));
@@ -331,7 +366,7 @@ describe('Renderer', () => {
     expect(faces.every((draw) => draw.viewport?.[0] === frame.width && draw.viewport[1] === frame.height)).toBe(true);
     // The frame after it, with the studio light kept, draws the faces the same way.
     fake.drawn.length = 0;
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(fake.drawn.some(isDrawnBy(REFLECTANCE_TABLE_FRAGMENT))).toBe(false);
     expect(fake.drawn.filter(isDrawnBy(SURFACE_FRAGMENT))).toEqual(faces);
   });
@@ -340,8 +375,8 @@ describe('Renderer', () => {
     const fake = fakeGl({ parallel: true, complete: (fragment) => fragment !== DEPTH_FRAGMENT });
     const renderer = new Renderer(fake.gl);
     const frame = cubeFrame(fake.gl);
-    renderer.draw(frame);
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
+    drawFrame(renderer, frame);
     expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(true);
     expect(fake.used.some(isOf(DEPTH_FRAGMENT))).toBe(false);
     expect(renderer.pending).toBe(true);
@@ -393,12 +428,12 @@ describe('the marks of a renderer', () => {
       draw();
       return fake.calls.filter((name) => name === 'drawArraysInstanced').length;
     };
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     const without = lineDraws(() => {
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
     });
     const withMarks = lineDraws(() => {
-      renderer.draw({ ...frame, marks });
+      drawFrame(renderer, { ...frame, marks });
     });
     expect(withMarks - without).toBe(3);
   });
@@ -439,7 +474,7 @@ function readyRenderer(
   const renderer = new Renderer(fake.gl);
   const frame = { ...cubeFrame(fake.gl), looks: table };
   for (let i = 0; i < 3; i++) {
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
   }
   fake.calls.length = 0;
   fake.used.length = 0;
@@ -455,7 +490,7 @@ describe('glass', () => {
 
   it('peels its layers from the back over a copy of the opaque image, then draws the nearest glass', () => {
     const { fake, renderer, frame } = readyRenderer(new LookTable([look('glass')]));
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(fake.used).toContain(surfaceFragment('transmission'));
     expect(fake.used).toContain(FACE_DEPTH_FRAGMENT);
     expect(count(fake.calls, 'copyTexSubImage2D')).toBe(1);
@@ -467,13 +502,13 @@ describe('glass', () => {
 
   it('makes the mip levels of the image behind a rough glass for every layer', () => {
     const { fake, renderer, frame } = readyRenderer(new LookTable([look('glassFrosted')]));
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(count(fake.calls, 'generateMipmap')).toBe(GLASS_LAYERS + 1);
   });
 
   it('is not drawn in passes of its own without a look that transmits light', () => {
     const { fake, renderer, frame } = readyRenderer(new LookTable([]));
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(fake.calls).not.toContain('blitFramebuffer');
     expect(fake.calls).not.toContain('copyTexSubImage2D');
   });
@@ -491,7 +526,7 @@ describe('faces of different bodies that lie on each other', () => {
 
   it('are not looked for among the faces of one body', () => {
     const { fake, renderer, frame } = readyRenderer(new LookTable([]));
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(fake.used).toContain(SURFACE_FRAGMENT);
     expect(fake.used).not.toContain(OVERLAP_NEAREST_FRAGMENT);
     expect(fake.used).not.toContain(OVERLAP_BODIES_FRAGMENT);
@@ -502,7 +537,7 @@ describe('faces of different bodies that lie on each other', () => {
     const { fake, renderer } = readyRenderer(new LookTable([]));
     const frame = sheetOnCubeFrame(fake.gl);
     fake.drawn.length = 0;
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     const nearest = fake.used.indexOf(OVERLAP_NEAREST_FRAGMENT);
     const bodies = fake.used.indexOf(OVERLAP_BODIES_FRAGMENT);
     expect(nearest).toBeGreaterThanOrEqual(0);
@@ -522,10 +557,10 @@ describe('faces of different bodies that lie on each other', () => {
     const frame = { ...sheetOnCubeFrame(fake.gl), analysis: zebra };
     // The variant of the analysis is compiled when it is first shown.
     for (let i = 0; i < 3; i++) {
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
     }
     fake.used.length = 0;
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(fake.used).toContain(analysisFragment('zebra'));
     expect(fake.used).toContain(OVERLAP_NEAREST_FRAGMENT);
     expect(fake.used).toContain(OVERLAP_BODIES_FRAGMENT);
@@ -534,7 +569,7 @@ describe('faces of different bodies that lie on each other', () => {
 
   it('are drawn as the depth test leaves them while a pass is being compiled', () => {
     const { fake, renderer } = readyRenderer(new LookTable([]), [OVERLAP_BODIES_FRAGMENT]);
-    renderer.draw(sheetOnCubeFrame(fake.gl));
+    drawFrame(renderer, sheetOnCubeFrame(fake.gl));
     expect(fake.used).toContain(SURFACE_FRAGMENT);
     expect(fake.used).not.toContain(OVERLAP_NEAREST_FRAGMENT);
     expect(fake.calls).not.toContain('blendEquation');
@@ -543,7 +578,7 @@ describe('faces of different bodies that lie on each other', () => {
 
   it('take the place of glass in no pass: the glass of two bodies is peeled as that of one', () => {
     const { fake, renderer, frame } = readyRenderer(new LookTable([look('glass')]));
-    renderer.draw({ ...sheetOnCubeFrame(fake.gl), looks: frame.looks });
+    drawFrame(renderer, { ...sheetOnCubeFrame(fake.gl), looks: frame.looks });
     expect(fake.used).toContain(OVERLAP_NEAREST_FRAGMENT);
     expect(count(fake.calls, 'blitFramebuffer')).toBe(GLASS_LAYERS);
   });
@@ -568,14 +603,14 @@ describe('the caps of a section', () => {
     const renderer = new Renderer(fake.gl);
     const frame = cubeFrame(fake.gl);
     for (let i = 0; i < 3; i++) {
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
     }
     fake.used.length = 0;
     fake.calls.length = 0;
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(fake.used).not.toContain(SECTION_DEPTH_FRAGMENT);
     expect(fake.calls).not.toContain('stencilFunc');
-    renderer.draw({ ...frame, section });
+    drawFrame(renderer, { ...frame, section });
     expect(fake.used).toContain(SECTION_DEPTH_FRAGMENT);
     expect(fake.used).toContain(FACE_DEPTH_FRAGMENT);
     expect(fake.calls).toContain('stencilFunc');
@@ -587,9 +622,9 @@ describe('the caps of a section', () => {
       width: 0.5,
       turned: false,
     };
-    renderer.draw({ ...frame, section, analysis: zebra });
+    drawFrame(renderer, { ...frame, section, analysis: zebra });
     fake.used.length = 0;
-    renderer.draw({ ...frame, section, analysis: zebra });
+    drawFrame(renderer, { ...frame, section, analysis: zebra });
     expect(fake.used).toContain(SECTION_DEPTH_FRAGMENT);
   });
 });
@@ -600,7 +635,7 @@ describe('the lighting of a renderer', () => {
     const renderer = new Renderer(fake.gl);
     const frame = cubeFrame(fake.gl);
     for (let i = 0; i < 3; i++) {
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
     }
     fake.calls.length = 0;
     fake.used.length = 0;
@@ -614,13 +649,13 @@ describe('the lighting of a renderer', () => {
       shadows: false,
       ambientOcclusion: false,
     };
-    renderer.draw({ ...frame, lighting: dark });
+    drawFrame(renderer, { ...frame, lighting: dark });
     expect(fake.used).toContain(SURFACE_FRAGMENT);
     expect(fake.used).not.toContain(DEPTH_FRAGMENT);
     expect(fake.used).not.toContain(OCCLUSION_FRAGMENT);
     expect(fake.calls).not.toContain('createProgram');
     expect(fake.calls).not.toContain('compileShader');
-    renderer.draw(frame);
+    drawFrame(renderer, frame);
     expect(fake.used).toContain(DEPTH_FRAGMENT);
     expect(fake.used).toContain(OCCLUSION_FRAGMENT);
   });
@@ -632,10 +667,10 @@ describe('the looks of a renderer', () => {
     const renderer = new Renderer(fake.gl);
     const frame = { ...cubeFrame(fake.gl), looks: new LookTable([look('aluBrushed', { roughness: 0.2 })]) };
     for (let i = 0; i < 3; i++) {
-      renderer.draw(frame);
+      drawFrame(renderer, frame);
     }
     fake.calls.length = 0;
-    renderer.draw({ ...frame, looks: new LookTable([look('aluBrushed', { roughness: 0.6, scale: 2 })]) });
+    drawFrame(renderer, { ...frame, looks: new LookTable([look('aluBrushed', { roughness: 0.6, scale: 2 })]) });
     expect(count(fake.calls, 'texImage2D')).toBe(1);
     expect(fake.calls).not.toContain('createProgram');
     expect(fake.calls).not.toContain('compileShader');

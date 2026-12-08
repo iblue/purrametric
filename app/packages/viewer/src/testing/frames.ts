@@ -5,11 +5,17 @@ import { depthReach, INITIAL_POSE } from '../camera/camera';
 import { EMPHASIS_NONE } from '../emphasis';
 import { DEFAULT_LIGHTING } from '../render/lighting';
 import { LookTable } from '../render/looks';
-import type { FrameInput } from '../render/renderer';
+import type { FrameInput, Renderer } from '../render/renderer';
 import { ViewBuffers } from '../render/view-buffers';
 import { assembleViewGeometry, defaultLookRow } from '../scene/view-geometry';
 import { ViewState } from '../scene/view-state';
 import { body, composedView, cube, quadFace } from './fixtures';
+
+/** One animation frame of the viewer that draws: the renderer advances what waits for the browser, then draws. */
+export function drawFrame(renderer: Renderer, frame: FrameInput): void {
+  renderer.advance();
+  renderer.draw(frame);
+}
 
 /** A frame of a cube in the default looks, shaded with edges, on the given context. */
 export function cubeFrame(gl: WebGL2RenderingContext): FrameInput {

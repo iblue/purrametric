@@ -13,6 +13,11 @@ interface FakeProgram {
   readonly shaders: FakeShader[];
 }
 
+/** A fence of the fake context. */
+interface FakeFence {
+  signaled: boolean;
+}
+
 /** How the fake context answers the queries of the programs. */
 export interface FakeGlOptions {
   /** Whether the context has `KHR_parallel_shader_compile`. */
@@ -56,6 +61,10 @@ export interface FakeGl {
   readonly uploads: FakeUpload[];
   /** The answers to the queries; may be replaced between frames. */
   options: FakeGlOptions;
+  /** Whether the fences made from now on stay unsignaled, as of a GPU that has not finished, until `finishFences`. */
+  holdFences: boolean;
+  /** Signals every fence made so far: the GPU has finished what it was given. */
+  finishFences(): void;
 }
 
 /** The fragment source of a fake program: that of its second shader. */
@@ -79,7 +88,20 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
     return value;
   };
   const parallel = { COMPLETION_STATUS_KHR: constant('COMPLETION_STATUS_KHR') };
-  const fake: Omit<FakeGl, 'gl'> = { calls: [], used: [], drawn: [], uploads: [], options };
+  const fences: FakeFence[] = [];
+  const fake: Omit<FakeGl, 'gl'> = {
+    calls: [],
+    used: [],
+    drawn: [],
+    uploads: [],
+    options,
+    holdFences: false,
+    finishFences: () => {
+      for (const fence of fences) {
+        fence.signaled = true;
+      }
+    },
+  };
   let current = '';
   let viewport: readonly [number, number] | null = null;
   const draw = (count: number): void => {
@@ -147,9 +169,13 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
       draw(instances);
     },
     checkFramebufferStatus: () => constant('FRAMEBUFFER_COMPLETE'),
-    // The GPU of the fake is done at once: every fence has passed when it is asked.
-    fenceSync: () => ({}),
-    getSyncParameter: () => constant('SIGNALED'),
+    // The GPU of the fake is done at once, unless `holdFences` is set: then a fence passes at `finishFences`.
+    fenceSync: (): FakeFence => {
+      const fence = { signaled: !fake.holdFences };
+      fences.push(fence);
+      return fence;
+    },
+    getSyncParameter: (fence: FakeFence) => constant(fence.signaled ? 'SIGNALED' : 'UNSIGNALED'),
   };
   const gl = new Proxy(
     {},
