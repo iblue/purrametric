@@ -49,8 +49,17 @@ export default defineConfig<TestOptions>({
     // The camera and the UI reach a new state at once, as for a user who asked the system to reduce motion; a test of
     // a motion itself asks for it.
     reducedMotion: 'reduce',
-    // WebGL 2 without a GPU: ANGLE on SwiftShader, which headless Chromium only enables when asked.
-    launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] },
+    // WebGL 2 without a GPU: ANGLE on SwiftShader, which headless Chromium only enables when asked. The page itself is
+    // composited in software, as Chromium does on a machine without a GPU: SwiftShader then runs only the viewer's
+    // WebGL, not also the compositing of every frame and every screenshot, which took most of the CPU of a test.
+    launchOptions: {
+      args: [
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--ignore-gpu-blocklist',
+        '--disable-gpu-compositing',
+      ],
+    },
     trace: 'retain-on-failure',
   },
   projects: [
