@@ -496,7 +496,8 @@ pub enum BlendError {
     BelowMinimumSize(VertexId, VertexId),
     /// For a gap in the rim of a crossing face there is no single path along its cuts with the sheet, or the face
     /// would be lost and rerouted at once; or its cut with a face of the blend crosses the cut of another face of the
-    /// body with it, where the two would need a new edge between them.
+    /// body with it, where the two would need a new edge between them. The face is one of the body the round was given:
+    /// of a support split by its contact curves in the sewing, the support.
     Unclosed(FaceId),
     /// The sheet passes through the face inside it, where both stay: the faces of the result would pass through each
     /// other. The blend breaks into a feature that does not border its strip: a bore just below the edge and parallel
