@@ -1,17 +1,24 @@
-//! The cost of the layout and of the surface of a large cage: its times and its memory, printed, never asserted.
+//! The cost of the layout and of the surface of a large cage: its counters, asserted against bounds, and its times,
+//! printed and never asserted (a time depends on the machine, a counter does not).
 //!
 //! The cage is a realistic large one: about 10⁴ faces and 200 irregular vertices, as 25 boxes of 8 × 8 × 8 faces, each
-//! with its 8 vertices of valence three. Run with `--nocapture` to see the numbers.
+//! with its 8 vertices of valence three. The counters are the work the layout and the surface do, which a change of the
+//! algorithm moves and a change of the machine does not: the terms and points of the stencils (the memory of the
+//! layout), the control points of the surface, and for a drag of [`MOVED`] vertices the faces, control points and meshes
+//! that are made again, which stay a small share of the cage as long as an update is local. Run with `--nocapture` to
+//! see the numbers and the times.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use pm_numerics::{SplitMix64, Vec3};
+use pm_trace::counter_bound;
 
 use crate::builder::CageBuilder;
 use crate::cage::Cage;
-use crate::complex::SubdFaces;
+use crate::complex::{Complex, SubdFaces};
 use crate::layout::Layout;
-use crate::{CageOp, NoGeometry};
+use crate::{CageOp, NoGeometry, SUBD_TRIANGLES_MAX};
 
 /// The boxes of the large cage along each side of the grid they stand in.
 const BOXES_PER_SIDE: usize = 5;
@@ -21,6 +28,51 @@ const FACES_PER_DIRECTION: u32 = 8;
 
 /// How many vertices the drag of the update moves.
 const MOVED: usize = 100;
+
+/// The density of the meshes of the update, a power of two: the segments along the side of a cell of level 1.
+const MESH_DENSITY: u32 = 4;
+
+/// The upper bounds of the counters of one option, each the value measured on the large cage with the margin of
+/// [`counter_bound`].
+struct Bounds {
+    /// The faces of the surface: Faces that are one cell of the layout each for `PerCageFace`, the blocks of cells
+    /// between the lines of the caps for `Merged`.
+    faces: usize,
+    /// The points of the stencils of the layout.
+    points: usize,
+    /// The weights of the stencils of the layout: its memory is 12 bytes per term and 4 per point.
+    terms: usize,
+    /// The control points of the surface made from the layout.
+    control_points: usize,
+    /// The faces an update of [`MOVED`] vertices scattered over the cage makes again.
+    scattered_faces: usize,
+    /// The control points of those faces.
+    scattered_control_points: usize,
+    /// The faces an update of [`MOVED`] neighbouring vertices makes again.
+    region_faces: usize,
+    /// The control points of those faces.
+    region_control_points: usize,
+}
+
+/// The control points of the faces of `complex` selected by `keep`.
+fn control_points(complex: &Complex, keep: impl Fn(usize) -> bool) -> usize {
+    complex
+        .faces()
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| keep(*index))
+        .map(|(_, face)| face.surface.points().len())
+        .sum()
+}
+
+/// Asserts that a counter is within its bound, naming both.
+#[track_caller]
+fn assert_within(name: &str, option: SubdFaces, measured: usize, limit: usize) {
+    assert!(
+        measured <= limit,
+        "{option:?}: {name} is {measured}, above its bound {limit}: the work of the layout has grown"
+    );
+}
 
 /// A cage of `BOXES_PER_SIDE`² boxes, each its own component, copied from the box of the tool.
 fn large_cage() -> Cage {
@@ -32,19 +84,7 @@ fn large_cage() -> Cage {
     let mut builder = CageBuilder::new(&Cage::new());
     for i in 0..BOXES_PER_SIDE {
         for j in 0..BOXES_PER_SIDE {
-            let offset = Vec3::new(3.0 * i as f64, 3.0 * j as f64, 0.0);
-            let ids: Vec<_> = one
-                .vertices()
-                .map(|(_, v)| builder.add_vertex(v.position() + offset))
-                .collect();
-            for (_, face) in one.faces() {
-                let corners: Vec<_> = face
-                    .corners()
-                    .iter()
-                    .map(|&c| ids[one.vertex(c).number() as usize - 1])
-                    .collect();
-                builder.add_face(&corners);
-            }
+            builder.add_copy(&one, Vec3::new(3.0 * i as f64, 3.0 * j as f64, 0.0));
         }
     }
     builder.finish().cage
@@ -52,7 +92,7 @@ fn large_cage() -> Cage {
 
 /// Makes the layout, the surface, an update of the moved vertices and a mesh of the cage with the option, and prints what
 /// each cost.
-fn measure(cage: &Cage, option: SubdFaces) {
+fn measure(cage: &Cage, option: SubdFaces, bounds: &Bounds) {
     let started = Instant::now();
     let layout = Layout::build(cage, option).expect("a layout");
     let layout_time = started.elapsed();
@@ -67,6 +107,10 @@ fn measure(cage: &Cage, option: SubdFaces) {
         terms,
         stencil_bytes as f64 / 1e6
     );
+
+    assert_within("the faces of the layout", option, layout.face_count(), bounds.faces);
+    assert_within("the points of the layout", option, layout.point_count(), bounds.points);
+    assert_within("the terms of the layout", option, terms, bounds.terms);
 
     let positions = cage.positions();
     let started = Instant::now();
@@ -83,6 +127,14 @@ fn measure(cage: &Cage, option: SubdFaces) {
         started.elapsed(),
         complex.faces().len(),
         complex.edges().len()
+    );
+    let total_control_points = control_points(&complex, |_| true);
+    println!("  control points of the surface: {total_control_points}");
+    assert_within(
+        "the control points of the surface",
+        option,
+        total_control_points,
+        bounds.control_points,
     );
     let started = Instant::now();
     for face in complex.faces() {
@@ -134,8 +186,34 @@ fn measure(cage: &Cage, option: SubdFaces) {
     scattered.sort_unstable();
     scattered.dedup();
     let region: Vec<usize> = (0..MOVED).collect();
-    let mut updated = complex.clone();
-    for (kind, moved) in [("scattered", scattered), ("in one region", region)] {
+    let started = Instant::now();
+    let mesh = layout.mesh(&complex, MESH_DENSITY);
+    println!(
+        "  mesh at the density {MESH_DENSITY}: {:?}, {} triangles",
+        started.elapsed(),
+        mesh.triangle_count()
+    );
+    assert_within(
+        "the triangles of the mesh",
+        option,
+        mesh.triangle_count(),
+        SUBD_TRIANGLES_MAX,
+    );
+    let drags = [
+        (
+            "scattered",
+            scattered,
+            bounds.scattered_faces,
+            bounds.scattered_control_points,
+        ),
+        (
+            "in one region",
+            region,
+            bounds.region_faces,
+            bounds.region_control_points,
+        ),
+    ];
+    for (kind, moved, faces_bound, control_points_bound) in drags {
         let mut moved_positions = positions.clone();
         for &v in &moved {
             moved_positions[v] =
@@ -144,33 +222,43 @@ fn measure(cage: &Cage, option: SubdFaces) {
         let started = Instant::now();
         let after = layout.update(&complex, &moved_positions, &moved).expect("an update");
         let update_time = started.elapsed();
-        let shared = after
-            .faces()
+        let unchanged = |index: usize| Arc::ptr_eq(&after.faces()[index], &complex.faces()[index]);
+        let rebuilt = (0..complex.faces().len()).filter(|&index| !unchanged(index)).count();
+        let rebuilt_control_points = control_points(&after, |index| !unchanged(index));
+        println!(
+            "  update of {} moved vertices {kind}: {update_time:?}, {rebuilt} of {} faces rebuilt, {} control points",
+            moved.len(),
+            complex.faces().len(),
+            rebuilt_control_points
+        );
+        assert_within("the faces an update makes again", option, rebuilt, faces_bound);
+        assert_within(
+            "the control points an update makes again",
+            option,
+            rebuilt_control_points,
+            control_points_bound,
+        );
+        let started = Instant::now();
+        let updated_mesh = layout.update_mesh(&mesh, &complex, &after);
+        let meshes_rebuilt = updated_mesh
+            .faces
             .iter()
-            .zip(complex.faces())
-            .filter(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+            .zip(&mesh.faces)
+            .filter(|(a, b)| !Arc::ptr_eq(a, b))
             .count();
         println!(
-            "  update of {} moved vertices {kind}: {:?}, {} of {} faces rebuilt",
-            moved.len(),
-            update_time,
-            complex.faces().len() - shared,
-            complex.faces().len()
+            "  meshes after the update {kind}: {:?}, {meshes_rebuilt} made again",
+            started.elapsed()
         );
-        updated = after;
+        assert_eq!(
+            meshes_rebuilt, rebuilt,
+            "{option:?}: the meshes made again are those of the faces that changed, no more"
+        );
     }
-
-    let started = Instant::now();
-    let mesh = layout.mesh(&updated, 4);
-    println!(
-        "  mesh at the density 4: {:?}, {} triangles",
-        started.elapsed(),
-        mesh.triangle_count()
-    );
 }
 
 #[test]
-fn the_layout_and_the_surface_of_a_large_cage_are_made_in_the_time_and_memory_printed() {
+fn the_layout_and_the_surface_of_a_large_cage_stay_within_the_counters_of_their_work() {
     let cage = large_cage();
     cage.check().expect("a valid cage");
     let irregular = (0..cage.topology().vertex_count())
@@ -183,6 +271,27 @@ fn the_layout_and_the_surface_of_a_large_cage_are_made_in_the_time_and_memory_pr
         irregular
     );
     assert_eq!(irregular, 200);
-    measure(&cage, SubdFaces::Merged);
-    measure(&cage, SubdFaces::PerCageFace);
+    // The values measured on the large cage; `counter_bound` adds the margin.
+    let merged = Bounds {
+        faces: counter_bound(1350),
+        points: counter_bound(38650),
+        terms: counter_bound(241450),
+        control_points: counter_bound(105750),
+        scattered_faces: counter_bound(455),
+        scattered_control_points: counter_bound(51823),
+        region_faces: counter_bound(33),
+        region_control_points: counter_bound(2965),
+    };
+    let per_cage_face = Bounds {
+        faces: counter_bound(15000),
+        points: counter_bound(38650),
+        terms: counter_bound(241450),
+        control_points: counter_bound(329400),
+        scattered_faces: counter_bound(2338),
+        scattered_control_points: counter_bound(51370),
+        region_faces: counter_bound(246),
+        region_control_points: counter_bound(5358),
+    };
+    measure(&cage, SubdFaces::Merged, &merged);
+    measure(&cage, SubdFaces::PerCageFace, &per_cage_face);
 }

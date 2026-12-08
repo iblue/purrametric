@@ -13,6 +13,7 @@ use pm_protocol::subd::{
     SubdAnchor, SubdElement, SubdExport, SubdFaceKind, SubdGrouping, SubdKind, SubdKinds, SubdLoopSpacing, SubdMotion,
     SubdMoved, SubdOp, SubdPlacement, SubdSelectQuery, SubdSimilar, SubdSpace, SubdView,
 };
+use pm_trace::counter_bound;
 
 use super::*;
 
@@ -1190,8 +1191,57 @@ fn the_targets_of_a_pull_give_the_nearest_point_and_the_normal_of_a_planar_and_o
     assert!(normal.coincides(Vec3::Z, 1e-6), "{normal:?}");
 }
 
-/// What a request costs on a cage of 100 × 100 faces: its time and the bytes of its answer, printed for the report.
-fn cost_of(option: pm_protocol::feature::SubdFaces) {
+/// The counters of an answer to a request about a cage: what a change of the algorithm moves and a change of the
+/// machine does not.
+#[derive(Clone, Copy)]
+struct Counters {
+    /// The faces of the surface the answer carries, each with its mesh.
+    faces: usize,
+    /// The bytes of the envelope of the answer.
+    bytes: usize,
+}
+
+impl Counters {
+    /// The counters of `answer`.
+    fn of(answer: &Answer) -> Counters {
+        Counters {
+            faces: answer.view.surface.len(),
+            bytes: answer.envelope.len(),
+        }
+    }
+
+    /// Asserts that every counter is within the bound of `request`.
+    #[track_caller]
+    fn assert_within(self, request: &str, bounds: Counters) {
+        assert!(
+            self.faces <= bounds.faces,
+            "{request}: {} faces of the surface sent, above their bound {}: the update is no longer local",
+            self.faces,
+            bounds.faces
+        );
+        assert!(
+            self.bytes <= bounds.bytes,
+            "{request}: {} bytes sent, above their bound {}",
+            self.bytes,
+            bounds.bytes
+        );
+    }
+}
+
+/// The bounds of the counters of the requests of a drag and an edit of a cage of 100 × 100 faces, each the value
+/// measured with the margin of [`pm_trace::counter_bound`].
+struct Bounds {
+    /// `OpenSubd`: the whole surface.
+    open: Counters,
+    /// `PreviewSubd` of 100 neighbouring vertices: the faces that use the points they reach.
+    preview: Counters,
+    /// `EditSubd` with an Insert Loop across the cage.
+    insert_loop: Counters,
+}
+
+/// What a request costs on a cage of 100 × 100 faces: its time, printed for the report and never asserted, and its
+/// counters, asserted against `bounds`.
+fn cost_of(option: pm_protocol::feature::SubdFaces, bounds: &Bounds) {
     use std::time::Instant;
     let mut cage = Cage3::open();
     cage.edit(vec![SubdOp::Plane {
@@ -1220,6 +1270,7 @@ fn cost_of(option: pm_protocol::feature::SubdFaces) {
         opened.view.surface.len(),
         opened.view.density
     );
+    Counters::of(&opened).assert_within("OpenSubd", bounds.open);
     // A preview that moves 100 neighbouring vertices, twice from the state before, as a drag sends them.
     let vertices = cage.held.numbers(SubdKind::Vertex);
     let moved: Vec<SubdElement> = vertices[5050..5150].iter().map(|&n| vertex(n)).collect();
@@ -1232,6 +1283,7 @@ fn cost_of(option: pm_protocol::feature::SubdFaces) {
             answer.envelope.len(),
             answer.view.surface.len()
         );
+        Counters::of(&answer).assert_within("PreviewSubd of 100 vertices", bounds.preview);
     }
     cage.apply(RequestBody::EndSubdPreview);
     // An Insert Loop across the cage.
@@ -1248,10 +1300,46 @@ fn cost_of(option: pm_protocol::feature::SubdFaces) {
         answer.envelope.len(),
         answer.view.surface.len()
     );
+    Counters::of(&answer).assert_within("EditSubd with an Insert Loop", bounds.insert_loop);
 }
 
 #[test]
 fn a_cage_of_ten_thousand_faces_costs_in_time_and_bytes() {
-    cost_of(pm_protocol::feature::SubdFaces::Merged);
-    cost_of(pm_protocol::feature::SubdFaces::PerCageFace);
+    // The values measured. With `Merged` a regular grid is one Face, so every request rebuilds and sends all of it: the
+    // bound pins that the cost of a request is that of one Face. With `PerCageFace` a drag and an Insert Loop send the
+    // 400 Faces around what changed, not the 10⁴ of the cage.
+    cost_of(
+        pm_protocol::feature::SubdFaces::Merged,
+        &Bounds {
+            open: Counters {
+                faces: 1,
+                bytes: counter_bound(11_592_328),
+            },
+            preview: Counters {
+                faces: 1,
+                bytes: counter_bound(10_267_416),
+            },
+            insert_loop: Counters {
+                faces: 1,
+                bytes: counter_bound(10_424_360),
+            },
+        },
+    );
+    cost_of(
+        pm_protocol::feature::SubdFaces::PerCageFace,
+        &Bounds {
+            open: Counters {
+                faces: 10_000,
+                bytes: counter_bound(17_144_808),
+            },
+            preview: Counters {
+                faces: counter_bound(400),
+                bytes: counter_bound(637_416),
+            },
+            insert_loop: Counters {
+                faces: counter_bound(400),
+                bytes: counter_bound(690_896),
+            },
+        },
+    );
 }

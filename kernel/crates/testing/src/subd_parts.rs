@@ -23,6 +23,7 @@
 //! | `twisted-torus` | a torus whose rings of 8 faces close, and after 6 of them the walk is one face aside: cut along a line into one tube |
 //! | `torus-with-shifts-in-both-directions` | a torus of 63 faces whose closing loops both run as helices |
 //! | `helical-ribbon` | a strip of 10 × 10 faces whose seam joins a row to the row two above it: open, no closure |
+//! | `large-cage-of-25-boxes` | the large cage of the cost budgets: 25 boxes of 8 × 8 × 8 faces in a grid of 5 × 5, apart |
 //! | `pillow`, `crossed-vertices` | cages the conversion refuses: two quads on the same vertices, a flat grid with a vertex pulled across its neighbours |
 
 use std::sync::Arc;
@@ -101,6 +102,9 @@ pub const SUBD_CASES: [&str; 21] = [
     "two-components",
 ];
 
+/// The names of the cages of the performance tests (`parts/perf/`), which are cases of [`subd_case`] like the others.
+pub const SUBD_PERF_CASES: [&str; 1] = ["large-cage-of-25-boxes"];
+
 /// The names of the cages the conversion refuses, with the code of the error the feature fails with.
 pub const SUBD_REFUSED: [(&str, &str); 2] = [("pillow", "Subd.FanUnsupported"), ("crossed-vertices", "Subd.Fold")];
 
@@ -170,6 +174,7 @@ pub fn subd_case(name: &str) -> Option<(Cage, SubdFaces)> {
         )),
         "helical-ribbon" => merged(ribbon_cage()),
         "two-components" => merged(two_components_cage()),
+        "large-cage-of-25-boxes" => merged(large_cage()),
         "pillow" => merged(pillow_cage()),
         "crossed-vertices" => merged(crossed_cage()),
         _ => None,
@@ -625,6 +630,26 @@ fn two_components_cage() -> Cage {
         .map(|&p| builder.add_vertex(apart + p * SIZE))
         .collect();
     builder.add_face(&corners);
+    builder.finish().cage
+}
+
+/// The boxes of the large cage along each side of the grid they stand in.
+const LARGE_BOXES_PER_SIDE: usize = 5;
+
+/// The faces of a box of the large cage along each direction: with the boxes of the grid, 9600 faces, 9650 vertices and
+/// 200 irregular vertices, the size of a large cage (about 10⁴ faces, 200 irregular vertices) of a cost budget.
+const LARGE_FACES_PER_DIRECTION: u32 = 8;
+
+/// The large cage: [`LARGE_BOXES_PER_SIDE`]² boxes of [`SIZE`] mm with [`LARGE_FACES_PER_DIRECTION`] faces per direction,
+/// [`APART`] mm from each other along x and y, each a component of its own with its 8 vertices of valence three.
+fn large_cage() -> Cage {
+    let one = box_cage([LARGE_FACES_PER_DIRECTION; 3]);
+    let mut builder = CageBuilder::new(&Cage::new());
+    for i in 0..LARGE_BOXES_PER_SIDE {
+        for j in 0..LARGE_BOXES_PER_SIDE {
+            builder.add_copy(&one, Vec3::new(i as f64, j as f64, 0.0) * APART);
+        }
+    }
     builder.finish().cage
 }
 

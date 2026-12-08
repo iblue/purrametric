@@ -15,9 +15,9 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_subd::{FaceKind, SubdFaces};
 use pm_testing::{
-    BugFiles, Expectation, PartTest, SUBD_CASES, SUBD_REFUSED, TestRoundTrip, TestRunner, Timing, mesh_measures,
-    processors, repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree, subd_case,
-    subd_part_file,
+    BugFiles, Expectation, PartTest, SUBD_CASES, SUBD_PERF_CASES, SUBD_REFUSED, TestRoundTrip, TestRunner, Timing,
+    mesh_measures, processors, repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree,
+    subd_case, subd_part_file,
 };
 
 /// The number of places along an edge where a gap is measured, and the number of segments of its continuity.
@@ -52,12 +52,23 @@ fn state(part: &Part) -> &State {
     part.state_after(0).expect("computed")
 }
 
+/// The directory of the part tests the case `name` lives in: `perf` for the cages of the cost budgets, `subd` for the
+/// others.
+fn directory_of(name: &str) -> &'static str {
+    if SUBD_PERF_CASES.contains(&name) {
+        "perf"
+    } else {
+        "subd"
+    }
+}
+
 fn test_of(name: &str) -> PartTest {
+    let full = format!("{}/{name}", directory_of(name));
     PartTest::discover(&repository_parts())
         .expect("the tests can be read")
         .into_iter()
-        .find(|test| test.name == format!("subd/{name}"))
-        .unwrap_or_else(|| panic!("a part test subd/{name}"))
+        .find(|test| test.name == full)
+        .unwrap_or_else(|| panic!("a part test {full}"))
 }
 
 #[test]
@@ -65,10 +76,11 @@ fn the_part_files_are_what_the_generator_writes() {
     for name in SUBD_CASES
         .iter()
         .copied()
+        .chain(SUBD_PERF_CASES)
         .chain(SUBD_REFUSED.iter().map(|(name, _)| *name))
     {
         let (cage, faces) = subd_case(name).expect("a case");
-        let file = repository_parts().join(format!("subd/{name}.part.json"));
+        let file = repository_parts().join(format!("{}/{name}.part.json", directory_of(name)));
         let content = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
         assert_eq!(content, subd_part_file(&cage, faces), "{name}");
     }
@@ -78,7 +90,7 @@ fn the_part_files_are_what_the_generator_writes() {
 fn the_expectations_of_every_part_test_are_those_of_a_fine_mesh_of_the_complex() {
     // The numbers of the files are the kernel's, measured by quadrature on the faces of the bodies; the mesh is made of
     // the complex without a Body: the two agree within the tolerances of the part tests.
-    for name in SUBD_CASES {
+    for name in SUBD_CASES.iter().copied().chain(SUBD_PERF_CASES) {
         let (cage, faces) = subd_case(name).expect("a case");
         let measures = mesh_measures(&cage, faces).expect("converts");
         let test = test_of(name);
