@@ -67,8 +67,8 @@ fn mesh_volume(part: &Part) -> f64 {
     let state = part.state_after(part.features().len() - 1).expect("computed");
     let quality = pm_analysis::MeshQuality::new(MESH_CHORD, MESH_ANGLE);
     let mut six_volume = 0.0;
-    for face in state.world().body(state.bodies()[0]).faces() {
-        let mesh = face.mesh(quality);
+    let faces: Vec<_> = state.world().body(state.bodies()[0]).faces().map(|f| f.id()).collect();
+    for mesh in state.world().meshes(&faces, quality) {
         assert!(mesh.complete, "the mesh of every Face meets its quality");
         for t in mesh.triangles.chunks(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|k| mesh.points[k as usize]);

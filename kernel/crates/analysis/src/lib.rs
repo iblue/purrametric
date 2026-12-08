@@ -72,7 +72,8 @@ pub trait AnalysisFaceRef {
     ///
     /// # Cost
     /// The tessellation of the face, O(points · log points), plus a triangulation of the boundary of every face of
-    /// its body and O(faces of the world) to find them.
+    /// its body and O(faces of the world) to find them: for several faces of a body [`AnalysisWorld::meshes`] makes
+    /// those triangulations once for all of them.
     fn mesh(self, quality: MeshQuality) -> FaceMesh;
 
     /// The normal of the face, out of its material, at the middle in (u, v) of every side of every triangle of a mesh
@@ -500,6 +501,20 @@ pub trait AnalysisWorld {
     /// That of [`AnalysisWorld::fold_check`] for the faces.
     fn fold_check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError>;
 
+    /// The mesh of every face of `faces` at `quality`, in their order: each the mesh [`AnalysisFaceRef::mesh`] gives
+    /// for it, as [`Tessellation`] meshes it among all faces of the world. The samples of the edges are decided once
+    /// with all faces of the bodies of `faces` (no edge joins two bodies), for all of them, e.g. to inspect the meshes
+    /// of a body without meshing the faces of the other bodies.
+    ///
+    /// # Preconditions
+    /// The faces exist; as for [`Tessellation::new`], the loops of the faces of their bodies are closed.
+    ///
+    /// # Cost
+    /// The tessellation of every face of `faces`, spread over the threads, plus a triangulation of the boundary of
+    /// every face of their bodies, once for all of them (where [`AnalysisFaceRef::mesh`] makes it once per face asked),
+    /// and O(faces of the world) to find them.
+    fn meshes(&self, faces: &[FaceId], quality: MeshQuality) -> Vec<FaceMesh>;
+
     /// The minimum distance between the elements `a` and `b` (a face trimmed by its loops, an edge over its range or a
     /// vertex, in any pairing) and the two nearest points, by branch and bound over pieces of both with lower bounds
     /// from enclosures of second order and upper bounds from Newton on the squared distance; see the module
@@ -647,13 +662,10 @@ impl AnalysisFaceRef for FaceRef<'_> {
     }
 
     fn mesh(self, quality: MeshQuality) -> FaceMesh {
-        let faces: Vec<FaceId> = self.body().faces().map(|f| f.id()).collect();
-        let (_, regions) = Boundaries::new(self.world(), &faces, quality);
-        let (_, region) = regions
-            .iter()
-            .find(|(f, _)| *f == self.id())
-            .expect("a face is a face of its body");
-        region.mesh(quality)
+        let [mesh] = mesh::meshes_of(self.world(), &[self.id()], quality)
+            .try_into()
+            .expect("one mesh per face asked");
+        mesh
     }
 
     fn side_normals(self, uvs: &[Vec2], triangles: &[u32]) -> Vec<Vec3> {
@@ -796,6 +808,10 @@ impl AnalysisWorld for World {
 
     fn nearest_on_faces(&self, point: Vec3, faces: &[FaceId]) -> Option<NearestPoint> {
         nearest::nearest_on_faces(self, point, faces)
+    }
+
+    fn meshes(&self, faces: &[FaceId], quality: MeshQuality) -> Vec<FaceMesh> {
+        mesh::meshes_of(self, faces, quality)
     }
 
     fn come_within(&self, a: Element, b: Element, tol: f64) -> bool {

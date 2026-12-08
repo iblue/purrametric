@@ -647,8 +647,8 @@ fn the_hollow_pebble_is_closed_and_its_walls_lie_on_the_pebble_and_a_wall_thickn
     let world = state.world();
     let quality = pm_analysis::MeshQuality::new(MESH_CHORD, MESH_ANGLE);
     let (mut triangles, mut points) = (Vec::new(), Vec::new());
-    for face in world.body(state.bodies()[0]).faces() {
-        let mesh = face.mesh(quality);
+    let faces: Vec<_> = world.body(state.bodies()[0]).faces().map(|f| f.id()).collect();
+    for mesh in world.meshes(&faces, quality) {
         assert!(mesh.complete, "the mesh of every Face meets its quality");
         points.extend(mesh.points.iter().copied());
         triangles.extend(

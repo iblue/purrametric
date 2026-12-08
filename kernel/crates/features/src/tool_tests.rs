@@ -1187,15 +1187,16 @@ fn two_squares_twisted_alike_side_by_side_unite_into_one_body_without_their_comm
     assert_close(total_volume(&part), 80.0);
     // No face lies on the wall: turned back by the twist at its y, a point of the wall has x = 1.
     let body = state.world().body(state.bodies()[0]);
-    for face in body.faces() {
-        let mesh = face.mesh(pm_analysis::MeshQuality::new(1e-3, 0.1));
+    let faces: Vec<_> = body.faces().map(|f| f.id()).collect();
+    let meshes = state.world().meshes(&faces, pm_analysis::MeshQuality::new(1e-3, 0.1));
+    for (face, mesh) in faces.iter().zip(meshes) {
         let on_wall = |sign: f64| {
             mesh.points.iter().all(|p| {
                 let (s, c) = pm_numerics::sin_cos(sign * twist / 10.0 * p.y);
                 (p.x * c + p.z * s - 1.0).abs() < 1e-6
             })
         };
-        assert!(!on_wall(1.0) && !on_wall(-1.0), "{:?} lies on the wall", face.id());
+        assert!(!on_wall(1.0) && !on_wall(-1.0), "{face:?} lies on the wall");
     }
 }
 

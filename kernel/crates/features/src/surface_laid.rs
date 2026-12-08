@@ -2,7 +2,7 @@
 //! flat: per Face its mesh on the main turn, with the point on the Face and the point in the flat of every corner, and
 //! its outline; the Edges between the Faces inside the main turn; and where the main turn ends.
 //!
-//! **Meshes.** The mesh of a Face ([`AnalysisFaceRef::mesh`] in the state the placement was laid on) is laid by the
+//! **Meshes.** The mesh of a Face ([`AnalysisWorld::meshes`] in the state the placement was laid on) is laid by the
 //! flattening ([`Flattening::laid_mesh`](pm_geometric_algorithms::Flattening::laid_mesh)): cut where the main turn
 //! ends, every piece moved onto it. A corner made on a side of a triangle takes its point and its normal from the two
 //! corners of that side, as the triangle of the mesh has them between its corners. The normals at the middles of the
@@ -42,7 +42,7 @@
 
 use std::cmp::Ordering;
 
-use pm_analysis::{AnalysisFaceRef, MeshQuality};
+use pm_analysis::{AnalysisFaceRef, AnalysisWorld, MeshQuality};
 use pm_geometric_algorithms::{LaidMesh, LargestChange, Overlay, OverlayCorner, overlay};
 use pm_numerics::{Transform, Vec2, Vec3, compare_exact, equal_exact};
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, World};
@@ -128,11 +128,9 @@ impl SurfacePlacement {
     pub(crate) fn laid_faces_in(&self, world: &World, ids: &[Option<FaceId>], quality: MeshQuality) -> LaidFaces {
         let flattening = self.flattening();
         let mut laid = LaidFaces::default();
-        for (f, &id) in ids.iter().enumerate() {
-            let Some(id) = id else {
-                continue;
-            };
-            let mesh = world.face(id).mesh(quality);
+        let present: Vec<(usize, FaceId)> = ids.iter().enumerate().filter_map(|(f, id)| Some((f, (*id)?))).collect();
+        let faces: Vec<FaceId> = present.iter().map(|&(_, id)| id).collect();
+        for (&(f, id), mesh) in present.iter().zip(world.meshes(&faces, quality)) {
             let LaidMesh {
                 uvs: laid_uvs,
                 flat,

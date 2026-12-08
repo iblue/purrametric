@@ -1572,6 +1572,25 @@ fn the_mesh_of_one_face_is_its_mesh_among_all_faces() {
 }
 
 #[test]
+fn the_meshes_of_faces_of_several_bodies_are_their_meshes_among_all_faces() {
+    // A cylinder, whose mantle shares a circle with each cap, and a box: some faces of both, in no order of their IDs,
+    // each meshed as the tessellation of the whole world meshes it.
+    let mut world = World::new();
+    let cylinder = solid_cylinder(&mut world, 1.0, 2.0);
+    let (block, _) = solid_box(&mut world, Vec3::new(3.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 3.0));
+    name_all(&mut world);
+    let mut faces: Vec<FaceId> = world.body(block).faces().map(|f| f.id()).take(2).collect();
+    faces.extend(world.body(cylinder).faces().map(|f| f.id()));
+    faces.reverse();
+    let meshes = world.meshes(&faces, quality());
+    let all = Tessellation::new(&world, quality());
+    assert_eq!(meshes.len(), faces.len());
+    for (f, mesh) in faces.iter().zip(&meshes) {
+        assert_eq!(mesh, all.face(*f).expect("a mesh").as_ref(), "{f:?}");
+    }
+}
+
+#[test]
 fn the_samples_of_an_edge_are_the_points_of_its_faces_meshes_on_it() {
     let mut world = World::new();
     let a = mantle(&mut world, 0.0);

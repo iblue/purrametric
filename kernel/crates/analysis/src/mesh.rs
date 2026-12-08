@@ -1,11 +1,12 @@
 //! The meshes of the faces of a world, incremental from version to version.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_arena::{ArenaChange, PersistentMap};
 use pm_numerics::{Vec2, Vec3, compare_exact};
-use pm_topology::{EdgeId, FaceId, VertexId, World};
+use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::boundary::Boundaries;
@@ -224,6 +225,27 @@ impl Tessellation {
     pub fn quality(&self) -> MeshQuality {
         self.quality
     }
+}
+
+/// See [`crate::AnalysisWorld::meshes`].
+pub(crate) fn meshes_of(world: &World, faces: &[FaceId], quality: MeshQuality) -> Vec<FaceMesh> {
+    let bodies: BTreeSet<BodyId> = faces.iter().map(|&f| world.face(f).body().id()).collect();
+    let around: Vec<FaceId> = bodies
+        .iter()
+        .flat_map(|&b| world.body(b).faces().map(|f| f.id()))
+        .collect();
+    let (_, regions) = Boundaries::new(world, &around, quality);
+    // The regions come in the order of the face IDs.
+    let asked: Vec<&PlaneRegion<'_>> = faces
+        .iter()
+        .map(|f| {
+            let at = regions
+                .binary_search_by_key(f, |&(face, _)| face)
+                .expect("a face is a face of its body");
+            &regions[at].1
+        })
+        .collect();
+    map_slots(Module::Analysis, &asked, |region| region.mesh(quality))
 }
 
 /// Meshes the `regions` of their faces in parallel and enters them into `map` in their order.
