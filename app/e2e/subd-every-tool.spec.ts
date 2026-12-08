@@ -289,8 +289,12 @@ const PRIMITIVES: readonly {
   readonly tool: string;
   /** The number of faces around the axis it is given, or the default of the tool. */
   readonly around?: number;
+  /** The number of rings it is given, or the default of the tool. */
+  readonly rings?: number;
   readonly adds: Sizes;
   readonly euler: number;
+  /** The way the faces it adds face, if they all face one way: no face of the cage may turn over against it. */
+  readonly facing?: Point;
 }[] = [
   { tool: 'plane', adds: { vertices: 9, edges: 12, faces: 4 }, euler: 1 },
   { tool: 'disc', adds: { vertices: 57, edges: 104, faces: 48 }, euler: 1 },
@@ -302,7 +306,67 @@ const PRIMITIVES: readonly {
   // An odd number of faces around: a cylinder of 7 with both ends capped is the tube of 7 × 2 and, at each end, a grid of
   // 1 × 2 faces with two rings of 7 (one triangle among the faces of the first ring).
   { tool: 'cylinder', around: 7, adds: { vertices: 47, edges: 91, faces: 46 }, euler: 2 },
+  // A disc of 5 faces around with 2 rings: a grid of 1 × 1 face, one triangle among the faces of the first ring, 14
+  // vertices. Its cage once folded over its grid, which the surface did not show: every face of the cage faces along z.
+  { tool: 'disc', around: 5, rings: 2, adds: { vertices: 14, edges: 24, faces: 11 }, euler: 1, facing: [0, 0, 1] },
 ];
+
+/**
+ * The faces of `after` that are not faces of `before`, which turn over against a direction: a face whose normal (the
+ * area vector of its corners) is not on the side of the direction, or a corner of it that turns the other way than the
+ * face. The positions are those the view holds, single precision numbers, so a turn is told from none by the rounding of
+ * a coordinate times the lengths of its two sides.
+ */
+function facesTurnedOver(before: CageState, after: CageState, facing: Point): readonly number[] {
+  const known = new Set(before.faces.map((face) => face.number));
+  const positions = new Map(after.vertices.map((vertex) => [vertex.number, vertex.position]));
+  const at = (number: number): Point => {
+    const position = positions.get(number);
+    if (position === undefined) {
+      throw new Error(`vertex ${number} is in the cage`);
+    }
+    return position;
+  };
+  const turned: number[] = [];
+  for (const face of after.faces) {
+    if (known.has(face.number)) {
+      continue;
+    }
+    const corners = face.corners.map(at);
+    // The area vector of the polygon: half the sum of the cross products of consecutive corners.
+    let [x, y, z] = [0, 0, 0];
+    corners.forEach((corner, k) => {
+      const next = corners[(k + 1) % corners.length] ?? corner;
+      x += corner[1] * next[2] - corner[2] * next[1];
+      y += corner[2] * next[0] - corner[0] * next[2];
+      z += corner[0] * next[1] - corner[1] * next[0];
+    });
+    const along = (x * facing[0] + y * facing[1] + z * facing[2]) / 2;
+    let perimeter = 0;
+    let straightest = Number.POSITIVE_INFINITY;
+    corners.forEach((corner, k) => {
+      const [previous, next] = [
+        corners[(k + corners.length - 1) % corners.length] ?? corner,
+        corners[(k + 1) % corners.length] ?? corner,
+      ];
+      const [a, b]: [Point, Point] = [
+        [corner[0] - previous[0], corner[1] - previous[1], corner[2] - previous[2]],
+        [next[0] - corner[0], next[1] - corner[1], next[2] - corner[2]],
+      ];
+      const turn =
+        (a[1] * b[2] - a[2] * b[1]) * facing[0] +
+        (a[2] * b[0] - a[0] * b[2]) * facing[1] +
+        (a[0] * b[1] - a[1] * b[0]) * facing[2];
+      const sides = Math.hypot(...a) + Math.hypot(...b);
+      perimeter += Math.hypot(...b);
+      straightest = Math.min(straightest, turn / (CLOSE * sides));
+    });
+    if (along <= CLOSE * perimeter || straightest <= 1) {
+      turned.push(face.number);
+    }
+  }
+  return turned;
+}
 
 test('[primitives] a box made from the tab opens the mode, and each primitive adds its component to the cage', async ({
   page,
@@ -316,22 +380,35 @@ test('[primitives] a box made from the tab opens the mode, and each primitive ad
   expect(euler(box)).toBe(2);
   expect((await snapshot(page)).features.map((feature) => feature.type)).toEqual(['subd']);
   for (const primitive of PRIMITIVES) {
-    const name = `${primitive.tool}${primitive.around === undefined ? '' : ` with ${primitive.around} faces around`}`;
-    const { around } = primitive;
+    const name = `${primitive.tool}${primitive.around === undefined ? '' : ` with ${primitive.around} faces around`}${
+      primitive.rings === undefined ? '' : ` and ${primitive.rings} rings`
+    }`;
+    const { around, rings } = primitive;
+    const fill =
+      around === undefined && rings === undefined
+        ? undefined
+        : async (): Promise<void> => {
+            if (around !== undefined) {
+              await setCount(page, 'Faces around', around);
+            }
+            if (rings !== undefined) {
+              await setCount(page, 'Rings', rings);
+            }
+          };
     // One after the other: each is added to the box and taken back before the next.
     // oxlint-disable-next-line no-await-in-loop
-    const { before, chosen, after } = await runTool(
-      page,
-      primitive.tool,
-      [],
-      around === undefined ? undefined : () => setCount(page, 'Faces around', around),
-    );
+    const { before, chosen, after } = await runTool(page, primitive.tool, [], fill);
     expect(chosen.previewing, `${name} previews`).toBe(true);
     expect(changeOf(before, after), `${name} adds its grid`).toEqual(primitive.adds);
     expect(euler(after) - euler(before), `${name} adds a component of its kind`).toBe(primitive.euler);
     expect(after.refusal, `${name} is not refused`).toBeNull();
     expect(after.error).toBeNull();
     expect(after.surface.signature).not.toBe(before.surface.signature);
+    if (primitive.facing !== undefined) {
+      expect(facesTurnedOver(before, after, primitive.facing), `${name}: the faces of its cage that turn over`).toEqual(
+        [],
+      );
+    }
     // A creating tool is done when it is applied: the next click selects.
     expect(after.tool).toBeNull();
     // oxlint-disable-next-line no-await-in-loop

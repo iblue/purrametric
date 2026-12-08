@@ -1,8 +1,6 @@
 //! The middle of a disc without a hole: which grid a count of faces around gets, how the circle is paired with the
 //! outline, and the phase of the ring.
 
-use std::f64::consts::TAU;
-
 use pm_numerics::{Vec3, cos, sin};
 
 use super::{Centre, TRIANGLE_AROUND};
@@ -122,18 +120,12 @@ fn reflected(p: Vec3, axis: f64) -> Vec3 {
 }
 
 #[test]
-fn the_ring_at_the_phase_of_the_centre_is_mirror_symmetric_about_the_line_of_the_apex() {
-    let direction = |centre: Centre| match centre {
-        Centre::Grid {
-            sides: [p, q],
-            apex: Some(0),
-        } if p == q => -TAU / 8.0,
-        _ => 0.0,
-    };
+fn the_ring_at_the_phase_of_the_centre_is_mirror_symmetric_about_the_x_axis() {
+    // The axis is the x axis for every count.
+    let axis = 0.0;
     for around in counts() {
         let centre = Centre::of(around);
-        let phase = centre.phase(around);
-        let axis = direction(centre);
+        let phase = centre.phase();
         let ring: Vec<Vec3> = (0..around).map(|k| ring_point(1.0, 0.0, k, around, phase)).collect();
         for p in &ring {
             let mirror = reflected(*p, axis);
@@ -155,5 +147,38 @@ fn the_ring_at_the_phase_of_the_centre_is_mirror_symmetric_about_the_line_of_the
             Centre::Grid { apex: None, .. } => 0,
         };
         assert_eq!(on_the_axis, expected, "{around}");
+    }
+}
+
+#[test]
+fn the_net_of_the_middle_numbers_the_outline_first_and_has_a_face_per_cell() {
+    let triangle = Centre::of(3).net();
+    assert_eq!(triangle.vertices, 3);
+    assert_eq!(triangle.outline, vec![0, 1, 2]);
+    assert_eq!(triangle.faces, vec![vec![0, 1, 2]]);
+    for around in counts().into_iter().filter(|&n| n >= 4) {
+        let ([p, q], _) = grid(around);
+        let net = Centre::of(around).net();
+        assert_eq!(net.vertices, (p + 1) * (q + 1), "{around}");
+        assert_eq!(
+            net.outline,
+            (0..Centre::of(around).outline_len()).collect::<Vec<_>>(),
+            "{around}"
+        );
+        assert_eq!(net.faces.len(), p * q, "{around}");
+        let mut cells = vec![0; net.vertices];
+        for face in &net.faces {
+            assert_eq!(face.len(), 4, "{around}");
+            for &v in face {
+                cells[v] += 1;
+            }
+        }
+        // A vertex of the grid is in as many cells as its place has: 1 at a corner, 2 on a side, 4 inside; the outline is
+        // the border, so it comes first.
+        assert_eq!(cells.iter().filter(|&&c| c == 1).count(), 4, "{around}: the corners");
+        assert!(
+            (0..net.outline.len()).all(|v| cells[v] <= 2) && (net.outline.len()..net.vertices).all(|v| cells[v] == 4),
+            "{around}: the outline is the border of the grid"
+        );
     }
 }

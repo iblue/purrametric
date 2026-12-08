@@ -1,20 +1,24 @@
 //! The round primitives: Disc, Cylinder, Cone, Sphere, Quadball and Torus.
 
+use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
 use pm_geometry::{Frame, SurfaceEval};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin, sqrt};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin, sqrt};
 
 use crate::cage::Cage;
 use crate::complex::{Complex, SubdFaces};
+use crate::curve_test_support::line;
 use crate::error::{CageError, Parameter};
 use crate::ids::{FaceIndex, VertexIndex};
+use crate::ops::centre::Centre;
+use crate::ops::disc_net::DiscNet;
 use crate::ops_surface_tests::limit_points;
 use crate::ops_test_support::{fails, snapshot};
 use crate::sharpness::Sharpness;
 use crate::{
     CageOp, Caps, ConeParameters, CylinderParameters, DiscParameters, FACES_PER_DIRECTION_MAX, NoGeometry,
-    POLE_FACES_MAX, QuadballParameters, SphereParameters, TIP_FACES_MAX, TorusParameters,
+    POLE_FACES_MAX, PipeEnd, PipeParameters, QuadballParameters, SphereParameters, TIP_FACES_MAX, TorusParameters,
 };
 
 fn built(op: CageOp) -> Cage {
@@ -321,11 +325,9 @@ fn reflected(p: Vec3, axis: f64) -> Vec3 {
     Vec3::new(c * p.x + s * p.y, s * p.x - c * p.y, p.z)
 }
 
-/// The line a disc of `around` faces around is symmetric about, as its angle from the x axis: the x axis, except for
-/// the odd counts whose grid is a square, whose apex is a corner and whose line is the diagonal of the square.
-fn axis_of(around: usize) -> f64 {
-    if around % 4 == 1 { -TAU / 8.0 } else { 0.0 }
-}
+/// The line every disc is symmetric about, as its angle from the x axis: the x axis, which runs through the apex of an
+/// odd ring and the middle of the base of its triangle, and through the middle of the right side of the grid of an even one.
+const AXIS: f64 = 0.0;
 
 /// Every point of `points` has its mirror image about `axis` among them, within a micrometre.
 #[track_caller]
@@ -431,7 +433,7 @@ fn the_irregular_vertices_of_a_disc_are_the_corners_of_its_grid_and_the_apex_of_
 fn a_disc_is_mirror_symmetric_about_the_line_through_its_apex_for_every_count() {
     for around in AROUND_COUNTS {
         let cage = built(disc(around, 0.0, 2));
-        let axis = axis_of(around as usize);
+        let axis = AXIS;
         assert_symmetric(&cage.positions(), axis, &format!("{around} faces around: the cage"));
         assert_symmetric(
             &limit_points(&cage),
@@ -493,11 +495,7 @@ fn a_capped_cylinder_or_cone_of_any_count_is_closed_symmetric_and_on_its_shape()
             let creases = cage.edges().filter(|(_, e)| e.sharpness() == Sharpness::Crease).count();
             assert_eq!(creases, caps * n, "{name} of {around}: the rims");
             assert_sound(&cage, |p| from_revolution(p, radii, 25.0, BOTH), true);
-            assert_symmetric(
-                &cage.positions(),
-                axis_of(n),
-                &format!("{name} of {around} faces around"),
-            );
+            assert_symmetric(&cage.positions(), AXIS, &format!("{name} of {around} faces around"));
         }
     }
 }
@@ -1179,5 +1177,246 @@ fn every_shape_is_the_same_cage_when_made_twice() {
         let a = Cage::new().apply(&op, &NoGeometry).expect("made").cage;
         let b = Cage::new().apply(&op, &NoGeometry).expect("made").cage;
         assert_eq!(snapshot(&a), snapshot(&b), "{op:?}");
+    }
+}
+
+// What no cage of a disc may have: a face that turns over against the normal of its disc.
+
+/// The counts of faces around the tests of the fold run: the smallest rings, where the middle is one triangle, a grid of
+/// one cell or a grid whose sides are not equal, and larger ones, among them powers of two and one less.
+fn fold_counts() -> Vec<u32> {
+    (3..=16).chain([31, 32, 64]).collect()
+}
+
+/// The numbers of rings of a disc the tests of the fold run.
+const FOLD_RINGS: [u32; 4] = [1, 2, 3, 4];
+
+/// The faces of the cage whose vertices all lie in the plane at the height `z`.
+fn faces_in_plane(cage: &Cage, z: f64) -> Vec<usize> {
+    let topology = cage.topology();
+    (0..cage.face_count())
+        .filter(|&f| {
+            topology
+                .face_vertices(FaceIndex::from_at(f))
+                .all(|v| (cage.positions()[v.at()].z - z).abs() < LINEAR_RESOLUTION)
+        })
+        .collect()
+}
+
+/// Every face of `faces` has its normal on the side of `outward` of its centre, and, where `convex`, every corner turns
+/// the same way as the face: a corner that turns over, or goes straight, is a fold of the cage.
+///
+/// # Parameters
+/// - `cage`: the cage.
+/// - `faces`: the faces to check, by index.
+/// - `outward`: the direction the faces face at a point, from the centre of the face.
+/// - `convex`: whether every corner is checked too.
+/// - `what`: what is checked, for the failure.
+#[track_caller]
+fn assert_faces_face(cage: &Cage, faces: &[usize], outward: &dyn Fn(Vec3) -> Vec3, convex: bool, what: &str) {
+    let topology = cage.topology();
+    let positions = cage.positions();
+    assert!(!faces.is_empty(), "{what}: there are faces to check");
+    for &f in faces {
+        let corners: Vec<Vec3> = topology
+            .face_vertices(FaceIndex::from_at(f))
+            .map(|v| positions[v.at()])
+            .collect();
+        let middle = corners.iter().fold(Vec3::ZERO, |sum, &p| sum + p) * (1.0 / corners.len() as f64);
+        let direction = outward(middle).normalized().expect("a direction the face faces");
+        let normal = cage.face_normal(FaceIndex::from_at(f)).expect("a face with an area");
+        assert_eq!(
+            normal.side_within(direction, Vec3::perimeter(&corners), LINEAR_RESOLUTION),
+            Comparison::Greater,
+            "{what}: the face {f} turns over: its normal {normal:?}, it should face {direction:?}"
+        );
+        if convex {
+            for k in 0..corners.len() {
+                let (a, b, c) = (
+                    corners[k],
+                    corners[(k + 1) % corners.len()],
+                    corners[(k + 2) % corners.len()],
+                );
+                let (u, v) = (b - a, c - b);
+                assert_eq!(
+                    classify(u.cross(v).dot(direction), LINEAR_RESOLUTION * (u.length() + v.length())),
+                    Comparison::Greater,
+                    "{what}: the face {f} turns over or goes straight at its corner {}",
+                    (k + 1) % corners.len()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cage_of_a_flat_disc_is_the_embedding_of_its_net_each_inner_vertex_at_the_mean_of_its_neighbours() {
+    for around in [3u32, 4, 5, 8, 11, 16, 33] {
+        for rings in [1, 3] {
+            let what = format!("a disc of {around} faces around, {rings} rings");
+            let cage = built(disc(around, 0.0, rings));
+            let net = DiscNet::new(around as usize, rings as usize, Some(Centre::of(around as usize)));
+            let positions = cage.positions();
+            let mut neighbours: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); net.vertices];
+            for face in &net.faces {
+                for (k, &a) in face.iter().enumerate() {
+                    let b = face[(k + 1) % face.len()];
+                    neighbours[a].insert(b);
+                    neighbours[b].insert(a);
+                }
+            }
+            let outer = net.vertices - around as usize;
+            for vertex in 0..outer {
+                let sum = neighbours[vertex].iter().fold(Vec3::ZERO, |sum, &w| sum + positions[w]);
+                let mean = sum * (1.0 / neighbours[vertex].len() as f64);
+                assert!(
+                    positions[vertex].dist(mean) < 10.0 * LINEAR_RESOLUTION,
+                    "{what}: the vertex {vertex} is {:e} from the mean of its neighbours",
+                    positions[vertex].dist(mean)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cage_of_a_disc_has_no_face_that_turns_over_for_any_count_and_number_of_rings() {
+    for around in fold_counts() {
+        for rings in FOLD_RINGS {
+            let what = format!("a disc of {around} faces around, {rings} rings");
+            let cage = built(disc(around, 0.0, rings));
+            let all: Vec<usize> = (0..cage.face_count()).collect();
+            assert_faces_face(&cage, &all, &|_| Vec3::Z, true, &what);
+            // The counts are those of the net, and the limit points lie in the plane and on the circle.
+            let (faces, vertices, edges) = disc_counts(around as usize, rings as usize);
+            assert_eq!(
+                (cage.face_count(), cage.vertex_count(), cage.edge_count()),
+                (faces, vertices, edges),
+                "{what}: the counts"
+            );
+            assert_sound(&cage, |p| p.z, false);
+            // The outer ring is the last `around` vertices; its cage radius is that of the closed form.
+            let ring = &cage.positions()[vertices - around as usize..];
+            assert!(
+                ring.iter()
+                    .all(|&p| (rho(p) - cage_radius(10.0, around as usize)).abs() < 10.0 * LINEAR_RESOLUTION),
+                "{what}: the cage radius of the rim"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_caps_of_a_cylinder_and_a_cone_have_no_face_that_turns_over() {
+    for around in fold_counts() {
+        for cap_rings in FOLD_RINGS {
+            for (radii, name) in [
+                ([10.0, 10.0], "cylinder"),
+                ([10.0, 4.0], "cone"),
+                ([4.0, 10.0], "flared cone"),
+            ] {
+                let what = format!("a {name} of {around} faces around, caps of {cap_rings} rings");
+                let op = if name == "cylinder" {
+                    cylinder(around, 2, BOTH, cap_rings)
+                } else {
+                    CageOp::Cone(ConeParameters {
+                        frame: Frame::WORLD,
+                        radii,
+                        height: 25.0,
+                        faces: [around, 2],
+                        caps: BOTH,
+                        cap_rings,
+                    })
+                };
+                let cage = built(op);
+                let bottom = faces_in_plane(&cage, 0.0);
+                let top = faces_in_plane(&cage, 25.0);
+                let (cap_faces, _, _) = disc_counts(around as usize, cap_rings as usize);
+                assert_eq!(bottom.len(), cap_faces, "{what}: the bottom cap");
+                assert_eq!(top.len(), cap_faces, "{what}: the top cap");
+                assert_eq!(
+                    cage.face_count(),
+                    2 * around as usize + 2 * cap_faces,
+                    "{what}: the faces"
+                );
+                assert_faces_face(&cage, &bottom, &|_| -Vec3::Z, true, &format!("{what}, bottom"));
+                assert_faces_face(&cage, &top, &|_| Vec3::Z, true, &format!("{what}, top"));
+                assert_sound(&cage, |p| from_revolution(p, radii, 25.0, BOTH), true);
+            }
+        }
+    }
+}
+
+/// A pipe along the z axis from the origin to (0, 0, 25), of radius 10, with `around` faces around and `along` bands, and
+/// the same ends on both sides.
+fn straight_pipe(around: u32, along: u32, end: PipeEnd, cap_rings: u32) -> CageOp {
+    CageOp::Pipe(PipeParameters {
+        path: line(Vec3::ZERO, Vec3::new(0.0, 0.0, 25.0)),
+        radius: 10.0,
+        faces: [around, along],
+        ends: [end, end],
+        cap_rings,
+    })
+}
+
+#[test]
+fn the_flat_ends_of_a_pipe_have_no_face_that_turns_over() {
+    for around in fold_counts() {
+        for cap_rings in FOLD_RINGS {
+            let what = format!("a pipe of {around} faces around, flat ends of {cap_rings} rings");
+            let cage = built(straight_pipe(around, 2, PipeEnd::Flat, cap_rings));
+            let (cap_faces, _, _) = disc_counts(around as usize, cap_rings as usize);
+            assert_eq!(
+                cage.face_count(),
+                2 * around as usize + 2 * cap_faces,
+                "{what}: the faces"
+            );
+            let (bottom, top) = (faces_in_plane(&cage, 0.0), faces_in_plane(&cage, 25.0));
+            assert_eq!((bottom.len(), top.len()), (cap_faces, cap_faces), "{what}: the caps");
+            assert_faces_face(&cage, &bottom, &|_| -Vec3::Z, true, &format!("{what}, bottom"));
+            assert_faces_face(&cage, &top, &|_| Vec3::Z, true, &format!("{what}, top"));
+            assert_sound(&cage, |p| from_revolution(p, [10.0, 10.0], 25.0, BOTH), true);
+        }
+    }
+}
+
+#[test]
+fn the_round_ends_of_a_pipe_whose_bands_are_not_far_wider_than_the_rings_of_the_ends_have_no_face_that_turns_over() {
+    let end = Vec3::new(0.0, 0.0, 25.0);
+    for around in fold_counts().into_iter().filter(|&n| n <= 32) {
+        for cap_rings in FOLD_RINGS {
+            let what = format!("a pipe of {around} faces around, round ends of {cap_rings} rings");
+            let cage = built(straight_pipe(around, 4, PipeEnd::Round, cap_rings));
+            let (cap_faces, _, _) = disc_counts(around as usize, cap_rings as usize);
+            assert_eq!(
+                cage.face_count(),
+                4 * around as usize + 2 * cap_faces,
+                "{what}: the faces"
+            );
+            // A round end faces away from the middle of its ball. Its faces are those that have a vertex after the rows of
+            // the tube, in the order the vertices were made; the end at the base has its centre below the middle of the
+            // pipe.
+            let topology = cage.topology();
+            let tube_vertices = 5 * around as usize;
+            let (mut bottom, mut top) = (Vec::new(), Vec::new());
+            for f in 0..cage.face_count() {
+                let vertices: Vec<usize> = topology.face_vertices(FaceIndex::from_at(f)).map(|v| v.at()).collect();
+                if vertices.iter().any(|&v| v >= tube_vertices) {
+                    let z = vertices.iter().map(|&v| cage.positions()[v].z).sum::<f64>() / vertices.len() as f64;
+                    if z < 12.5 { bottom.push(f) } else { top.push(f) }
+                }
+            }
+            assert_eq!((bottom.len(), top.len()), (cap_faces, cap_faces), "{what}: the ends");
+            assert_faces_face(&cage, &bottom, &|p| p, false, &format!("{what}, at the base"));
+            assert_faces_face(&cage, &top, &|p| p - end, false, &format!("{what}, at the end"));
+            // The limit points of the vertices of the ends lie on the spheres: those after the rows of the tube.
+            for point in limit_points(&cage).iter().skip(5 * around as usize) {
+                assert!(
+                    (point.dist(Vec3::ZERO) - 10.0).abs() < LINEAR_RESOLUTION
+                        || (point.dist(end) - 10.0).abs() < LINEAR_RESOLUTION,
+                    "{what}: the limit point {point:?} of an end is off its sphere"
+                );
+            }
+        }
     }
 }

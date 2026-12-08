@@ -9,28 +9,21 @@
 //! grid (a polygon of two vertices does not exist): its middle is one triangle, the polygon of `k = 3` vertices, and no
 //! edge is left over.
 //!
-//! **Symmetry.** The whole disc is mirror-symmetric about a line through its centre. For even `n` that is the x axis,
-//! which runs through the middle of the right and the left side of the grid. For odd `n` it is the line through the apex of
-//! the triangle and the middle of its base; the apex is chosen on a line of symmetry of the grid: a corner where the grid
-//! is a square (the vertex then has valence 4, a regular one), else the middle of the side whose number of edges is even
-//! (valence 5).
+//! **Symmetry.** The graph of the whole disc has a mirror symmetry, and the ring is turned so that the disc is symmetric
+//! about the x axis. For even `n` the axis runs through the middle of the right and the left side of the grid. For odd `n`
+//! it is the line through the apex of the triangle and the middle of its base; the apex is chosen on a line of symmetry of
+//! the grid: a corner where the grid is a square (the vertex then has valence 4, a regular one), else the middle of the
+//! side whose number of edges is even (valence 5).
+//!
+//! The module knows the graph of the middle only, not where its vertices lie: the places come from the layout of the disc
+//! ([`DiscNet`](super::disc_net)).
 
-use std::f64::consts::TAU;
-
-use pm_numerics::{Vec3, atan2, sqrt};
-
-use crate::ops::round::{Blueprint, FACES_AROUND_MIN, ring_point};
-
-/// How far the corners of the centre grid of a disc lie from its centre, as a fraction of the radius of the disc: the
-/// grid of quads in the middle then spans about a third of the diameter along its sides and the rings of quads between
-/// it and the circle keep a width of the same order as the grid cells. A shape parameter of the layout, not a tolerance.
-const CENTRE_GRID_REACH: f64 = 0.5;
+use crate::ops::round::FACES_AROUND_MIN;
 
 /// The number of faces around at which the middle is one triangle: the smallest count of a ring.
 const TRIANGLE_AROUND: usize = FACES_AROUND_MIN as usize;
 
-/// The middle of an interval, as a share of it: the middle of a side of the grid, and the point half way between two
-/// vertices of the circle.
+/// The middle of an interval, as a share of it: half way between two vertices of the circle.
 const MIDDLE: f64 = 0.5;
 
 /// The middle of a disc without a hole, for a number of faces around.
@@ -53,15 +46,18 @@ pub(crate) enum Centre {
     },
 }
 
-/// What [`Centre::add`] put into the blueprint.
+/// The vertices and faces of the middle, by local number.
+///
+/// Invariants (established by [`Centre::net`]): the vertices are numbered from 0, the outline first; `faces` list vertices
+/// counter-clockwise seen from +z, each face over distinct vertices, every vertex in at least one face.
 #[derive(Clone, Debug)]
-pub(crate) struct CentreFaces {
+pub(crate) struct CentreNet {
+    /// The number of vertices: the outline and the vertices inside it.
+    pub(crate) vertices: usize,
     /// The vertices of the outline, counter-clockwise from the lower right corner of a grid (from the vertex at −60° of
-    /// a triangle).
+    /// a triangle): the numbers 0 … [`Centre::outline_len`] − 1.
     pub(crate) outline: Vec<usize>,
-    /// The nominal places of those vertices in the plane of the disc, before the lift.
-    pub(crate) places: Vec<Vec3>,
-    /// The faces inside the outline, counter-clockwise seen from +z: the quads of the grid row by row, or the triangle.
+    /// The faces inside the outline: the quads of the grid row by row, or the triangle.
     pub(crate) faces: Vec<Vec<usize>>,
 }
 
@@ -129,27 +125,20 @@ impl Centre {
         }
     }
 
-    /// The angle of the vertex 0 of the circle from the x axis, in steps of the ring, at which the disc is symmetric.
+    /// The angle of the vertex 0 of the circle from the x axis, in steps of the ring, at which the disc is symmetric
+    /// about the x axis.
     ///
-    /// The ring is turned so that the vertex or the edge of the circle that lies where the anchor of the outline lies
-    /// from the centre is in its direction: for even `around` the anchor is the middle of the right side of the grid (on
-    /// the x axis), for odd `around` the apex, whose place on the circle is the middle of the base of its triangle.
-    ///
-    /// # Parameters
-    /// - `around`: the number of faces around, the one `self` was made for.
-    pub(crate) fn phase(&self, around: usize) -> f64 {
+    /// The ring is turned so that the vertex or the edge of the circle that the anchor of the outline is joined to lies on
+    /// the x axis: for even `around` the anchor is the middle of the right side of the grid, for odd `around` the apex,
+    /// whose place on the circle is the middle of the base of its triangle, for the triangle the middle of its edge from
+    /// the vertex 0 to the vertex 1.
+    pub(crate) fn phase(&self) -> f64 {
         match self {
-            // The outline of one triangle is the triangle itself, with the vertex 0 at −60° and an edge on the x axis.
+            // The vertex 0 of the circle at −60° and an edge on the x axis.
             Centre::Triangle => -MIDDLE,
             Centre::Grid { sides, apex: None } => -(sides[1] as f64) * MIDDLE,
-            Centre::Grid {
-                sides,
-                apex: Some(apex),
-            } => {
-                let (a, b) = self.outline_lattice()[*apex];
-                let direction = atan2(b as f64 - sides[1] as f64 * MIDDLE, a as f64 - sides[0] as f64 * MIDDLE);
-                around as f64 * direction / TAU - (*apex as f64 + MIDDLE)
-            }
+            // The apex is joined to the vertices `apex` and `apex` + 1 of the circle: the middle of their edge.
+            Centre::Grid { apex: Some(apex), .. } => -(*apex as f64 + MIDDLE),
         }
     }
 
@@ -171,57 +160,29 @@ impl Centre {
         order
     }
 
-    /// Adds the vertices of the middle (the outline first, then the vertices inside) and its faces to the blueprint.
+    /// The vertices of the middle (the outline first, then the vertices inside it) and its faces, by local number.
     ///
-    /// The corners of a grid lie [`CENTRE_GRID_REACH`] of the radius from the centre, its vertices in equal steps along
-    /// each side; the vertices of the triangle lie at the same distance, at the angles of the vertices of a ring of 3.
-    ///
-    /// # Parameters
-    /// - `blueprint`: where the vertices go.
-    /// - `radius`: the radius of the disc.
-    /// - `z`: the height of the plane of the disc.
-    /// - `lift`: where the nominal place of a new vertex goes from the plane of the disc ([`add_disc`](super::round)).
-    pub(crate) fn add(
-        &self,
-        blueprint: &mut Blueprint,
-        radius: f64,
-        z: f64,
-        lift: &dyn Fn(Vec3) -> Vec3,
-    ) -> CentreFaces {
+    /// # Cost
+    /// O(vertices) time and memory: one list per face.
+    pub(crate) fn net(&self) -> CentreNet {
         match *self {
-            Centre::Triangle => {
-                let places: Vec<Vec3> = (0..TRIANGLE_AROUND)
-                    .map(|k| {
-                        ring_point(
-                            CENTRE_GRID_REACH * radius,
-                            z,
-                            k,
-                            TRIANGLE_AROUND,
-                            self.phase(TRIANGLE_AROUND),
-                        )
-                    })
-                    .collect();
-                let outline: Vec<usize> = places.iter().map(|&place| blueprint.vertex(lift(place))).collect();
-                let faces = vec![outline.clone()];
-                CentreFaces { outline, places, faces }
-            }
+            Centre::Triangle => CentreNet {
+                vertices: TRIANGLE_AROUND,
+                outline: (0..TRIANGLE_AROUND).collect(),
+                faces: vec![(0..TRIANGLE_AROUND).collect()],
+            },
             Centre::Grid { sides: [p, q], .. } => {
-                let step = 2.0 * CENTRE_GRID_REACH * radius / sqrt((p * p + q * q) as f64);
-                let place = |a: usize, b: usize| {
-                    Vec3::new(
-                        (a as f64 - p as f64 * MIDDLE) * step,
-                        (b as f64 - q as f64 * MIDDLE) * step,
-                        z,
-                    )
-                };
                 let order = self.outline_lattice();
                 let mut lattice = vec![usize::MAX; (p + 1) * (q + 1)];
+                let mut vertices = 0;
                 for &(a, b) in &order {
-                    lattice[a * (q + 1) + b] = blueprint.vertex(lift(place(a, b)));
+                    lattice[a * (q + 1) + b] = vertices;
+                    vertices += 1;
                 }
                 for a in 1..p {
                     for b in 1..q {
-                        lattice[a * (q + 1) + b] = blueprint.vertex(lift(place(a, b)));
+                        lattice[a * (q + 1) + b] = vertices;
+                        vertices += 1;
                     }
                 }
                 let mut faces = Vec::with_capacity(p * q);
@@ -234,9 +195,9 @@ impl Centre {
                         );
                     }
                 }
-                CentreFaces {
-                    outline: order.iter().map(|&(a, b)| lattice[a * (q + 1) + b]).collect(),
-                    places: order.iter().map(|&(a, b)| place(a, b)).collect(),
+                CentreNet {
+                    vertices,
+                    outline: (0..order.len()).collect(),
                     faces,
                 }
             }

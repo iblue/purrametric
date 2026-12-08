@@ -71,6 +71,8 @@ pub(crate) mod centre;
 pub(crate) mod cone;
 pub(crate) mod cylinder;
 pub(crate) mod disc;
+pub(crate) mod disc_net;
+pub(crate) mod embed;
 pub(crate) mod quadball;
 pub(crate) mod round;
 pub(crate) mod sphere;
