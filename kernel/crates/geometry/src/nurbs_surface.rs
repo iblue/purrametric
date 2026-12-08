@@ -84,7 +84,7 @@ use crate::curve::Curve;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::SurfaceEval;
-use crate::knots::{KnotVector, MAX_NURBS_DEGREE, NurbsError, check_weights};
+use crate::knots::{Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, check_weights};
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, fade};
@@ -120,7 +120,71 @@ type ProofMemo = std::collections::BTreeMap<(usize, usize, (u8, usize), [i64; 4]
 const SIDE_CAPACITY: usize = 3 * MAX_NURBS_DEGREE + 1;
 
 /// A table of partial derivatives, `[i][j]` = ∂u^i ∂v^j S.
-type Table = [[Vec3; TABLE]; TABLE];
+pub(crate) type Table = [[Vec3; TABLE]; TABLE];
+
+/// The derivatives of the orders up to `order` of a table.
+///
+/// # Preconditions
+/// `order` ≤ [`MAX_DERIVATIVE_ORDER`]; the table holds every entry of those orders.
+#[inline]
+pub(crate) fn derivatives_of(table: &Table, order: usize) -> SurfaceDerivatives {
+    SurfaceDerivatives::from_fn(order, |i, j| table[i][j])
+}
+
+/// The index `i` of a direction with `count` control points, taken modulo the count (a periodic direction continues its
+/// control points, an open one never asks beyond them).
+///
+/// # Cost
+/// A comparison for an index in the range, which is every index of an open direction and most of a periodic one; a
+/// division only beyond it.
+fn wrapped(i: isize, count: usize) -> usize {
+    let count = count as isize;
+    if (0..count).contains(&i) {
+        i as usize
+    } else {
+        i.rem_euclid(count) as usize
+    }
+}
+
+/// The basis functions of one direction at one parameter, and the places in the array of control points of the
+/// control points they weigh: the first of them in a row of the net (u) or a column (v), the others at the indices
+/// that follow, taken modulo the count of a periodic direction.
+///
+/// Invariant: `places[k]` for k up to the degree is the place of the control point `first + k` of the direction, as a
+/// multiple of the count of the other direction for u and as itself for v; the places above the degree are 0.
+/// Established by [`NurbsSurface::sample`].
+///
+/// # Cost
+/// 500 bytes, `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AxisSample {
+    pub(crate) basis: Basis,
+    pub(crate) places: [usize; MAX_NURBS_DEGREE + 1],
+}
+
+/// The orders of the derivatives a table holds: ∂u^i ∂v^j S for i ≤ `u`, j ≤ `v` and i + j ≤ `total`.
+///
+/// Invariant: each at most [`MAX_DERIVATIVE_ORDER`]. Established by its creators.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Orders {
+    pub(crate) u: usize,
+    pub(crate) v: usize,
+    pub(crate) total: usize,
+}
+
+impl Orders {
+    /// All derivatives of the orders up to `order`.
+    ///
+    /// # Preconditions
+    /// `order` ≤ [`MAX_DERIVATIVE_ORDER`].
+    pub(crate) fn up_to(order: usize) -> Orders {
+        Orders {
+            u: order,
+            v: order,
+            total: order,
+        }
+    }
+}
 
 /// How far each side of the extension of a surface is surely regular.
 ///
@@ -333,6 +397,65 @@ impl NurbsSurface {
         points: Vec<Vec3>,
         weights: Vec<f64>,
     ) -> Result<NurbsSurface, NurbsError> {
+        NurbsSurface::checked(u_knots, v_knots, points, weights, None)
+    }
+
+    /// The surface of [`NurbsSurface::new`] for control points that differ from those of `previous` in some places
+    /// only: the regularity of a pair of knot intervals is proven again only where its control points, or the knots
+    /// or weights about them, are not those `previous` was proven regular with. The result and the errors are those
+    /// of [`NurbsSurface::new`] for the same arguments.
+    ///
+    /// # Parameters
+    /// - `previous`: a surface, regular by its invariant, to take proofs from; it need not resemble the new surface,
+    ///   but is of use where it does: the same knots, the same poles, the same control points over a pair of knot
+    ///   intervals.
+    /// - `u_knots`, `v_knots`, `points`, `weights`: as for [`NurbsSurface::new`].
+    ///
+    /// # Returns
+    /// The surface [`NurbsSurface::new`] returns for the same knots, points and weights.
+    ///
+    /// # Errors
+    /// As [`NurbsSurface::new`].
+    ///
+    /// # Cost
+    /// As [`NurbsSurface::new`] for the pairs of knot intervals that changed, and the comparison of the (p + 1)(q + 1)
+    /// control points of every other pair, which is a small share of the proof of a pair.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NurbsSurface, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A bicubic patch of one knot interval, one control point of which is moved.
+    /// let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+    /// let net: Vec<Vec3> = (0..16).map(|k| Vec3::new((k / 4) as f64, (k % 4) as f64, 0.0)).collect();
+    /// let before = NurbsSurface::new(Arc::clone(&knots), Arc::clone(&knots), net.clone(), Vec::new()).expect("a patch");
+    /// let mut moved = net;
+    /// moved[5].z = 0.25;
+    /// let after = NurbsSurface::new_from(&before, Arc::clone(&knots), knots, moved, Vec::new()).expect("a patch");
+    /// assert_eq!(after.points()[5].z, 0.25);
+    /// ```
+    pub fn new_from(
+        previous: &NurbsSurface,
+        u_knots: Arc<KnotVector>,
+        v_knots: Arc<KnotVector>,
+        points: Vec<Vec3>,
+        weights: Vec<f64>,
+    ) -> Result<NurbsSurface, NurbsError> {
+        NurbsSurface::checked(u_knots, v_knots, points, weights, Some(previous))
+    }
+
+    /// [`NurbsSurface::new`], taking the proofs of regularity of the pairs of knot intervals that are as in `previous`
+    /// from it, if there is one.
+    fn checked(
+        u_knots: Arc<KnotVector>,
+        v_knots: Arc<KnotVector>,
+        points: Vec<Vec3>,
+        weights: Vec<f64>,
+        previous: Option<&NurbsSurface>,
+    ) -> Result<NurbsSurface, NurbsError> {
         let (nu, nv) = (u_knots.count(), v_knots.count());
         if points.len() != nu * nv {
             return Err(NurbsError::PointCount(nu * nv, points.len()));
@@ -363,7 +486,7 @@ impl NurbsSurface {
             sides: Default::default(),
             memo: PieceMemo::default(),
         };
-        surface.check_regular()?;
+        surface.check_regular(previous)?;
         Ok(surface)
     }
 
@@ -604,12 +727,12 @@ impl NurbsSurface {
     }
 
     fn index(&self, i: isize, j: isize) -> usize {
-        let (nu, nv) = (self.u_knots.count() as isize, self.v_knots.count() as isize);
-        (i.rem_euclid(nu) * nv + j.rem_euclid(nv)) as usize
+        let (nu, nv) = (self.u_knots.count(), self.v_knots.count());
+        wrapped(i, nu) * nv + wrapped(j, nv)
     }
 
     /// The two directions with the transitions of the extension, without allocation.
-    fn axes(&self) -> [Axis<'_>; 2] {
+    pub(crate) fn axes(&self) -> [Axis<'_>; 2] {
         [
             Axis {
                 knots: &self.u_knots,
@@ -637,52 +760,134 @@ impl NurbsSurface {
     /// For the degrees p and q: the two bases, (p + 1)(q + 1) control points weighed once per order in v, and p + 1
     /// terms per entry; no allocation.
     fn inside(&self, u: f64, v: f64, iu: usize, jv: usize, total: usize) -> Table {
-        let bu = self.u_knots.basis(u, iu);
-        let bv = self.v_knots.basis(v, jv);
-        let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
-        let rational = !self.weights.is_empty();
-        // Where the control points of the p + 1 rows and q + 1 columns the functions weigh lie: row plus column.
-        let rows: [usize; MAX_NURBS_DEGREE + 1] = std::array::from_fn(|r| {
-            if r <= p {
-                self.index(bu.first() + r as isize, 0)
-            } else {
-                0
+        let (bu, bv) = (
+            self.sample(ParameterAxis::U, u, iu),
+            self.sample(ParameterAxis::V, v, jv),
+        );
+        self.combine(&bu, &bv, Orders { u: iu, v: jv, total })
+    }
+
+    /// The basis functions of one direction at the parameter `t` of its range (periodic: reduced), with their
+    /// derivatives up to `order`, and the places of the control points they weigh.
+    ///
+    /// # Preconditions
+    /// As [`KnotVector::basis`]; `order` ≤ [`MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Cost
+    /// One basis, no allocation.
+    pub(crate) fn sample(&self, axis: ParameterAxis, t: f64, order: usize) -> AxisSample {
+        let (knots, count) = match axis {
+            ParameterAxis::U => (&self.u_knots, self.u_knots.count()),
+            ParameterAxis::V => (&self.v_knots, self.v_knots.count()),
+        };
+        let basis = knots.basis(t, order);
+        let other = match axis {
+            ParameterAxis::U => self.v_knots.count(),
+            ParameterAxis::V => self.u_knots.count(),
+        };
+        let degree = knots.degree();
+        // A place in u is the offset of a row of the array of control points, in v that of a column in a row: the control
+        // point of a row and a column is at the sum of the two places.
+        let places = std::array::from_fn(|k| {
+            if k > degree {
+                return 0;
+            }
+            let at = wrapped(basis.first() + k as isize, count);
+            match axis {
+                ParameterAxis::U => at * other,
+                ParameterAxis::V => at,
             }
         });
-        let columns: [usize; MAX_NURBS_DEGREE + 1] = std::array::from_fn(|c| {
-            if c <= q {
-                self.index(0, bv.first() + c as isize)
-            } else {
-                0
-            }
-        });
+        AxisSample { basis, places }
+    }
+
+    /// The table of the derivatives of the orders `orders` at the point whose basis functions in u and v are `bu` and
+    /// `bv`; see [`NurbsSurface::inside`].
+    ///
+    /// # Cost
+    /// As [`NurbsSurface::inside`] without the two bases.
+    pub(crate) fn combine(&self, bu: &AxisSample, bv: &AxisSample, orders: Orders) -> Table {
         let mut a = [[Vec3::ZERO; TABLE]; TABLE];
         let mut w = [[0.0; TABLE]; TABLE];
+        self.accumulate(bu, orders, |l, r| self.weigh(bu.places[r], bv, l), &mut a, &mut w);
+        self.finish(&mut a, &w, orders);
+        a
+    }
+
+    /// The control points of the row at `row` (a place in the array of control points, [`AxisSample::places`] of u)
+    /// weighed by the l-th derivatives of the basis functions in v `bv`: Σ_c N_c^(l)(v) · P_row,c, the homogeneous
+    /// point w · P and the weight Σ_c N_c^(l)(v) · w_row,c for a rational surface (the weight 0 for another).
+    ///
+    /// # Cost
+    /// q + 1 weighed control points, no allocation.
+    #[inline]
+    pub(crate) fn weigh(&self, row: usize, bv: &AxisSample, l: usize) -> (Vec3, f64) {
+        let q = self.v_knots.degree();
+        let rational = !self.weights.is_empty();
+        let mut inner = Vec3::ZERO;
+        let mut inner_w = 0.0;
+        for (c, &column) in bv.places.iter().enumerate().take(q + 1) {
+            let at = row + column;
+            let n = bv.basis.at(l, c);
+            if rational {
+                // The homogeneous control point w · P and its weight.
+                let weight = self.weights[at];
+                inner = inner + self.points[at] * weight * n;
+                inner_w += weight * n;
+            } else {
+                inner = inner + self.points[at] * n;
+            }
+        }
+        (inner, inner_w)
+    }
+
+    /// Adds to the table `a` of the derivatives of the numerator A and to the table `w` of those of the weight w
+    /// (rational surfaces only) A^(k,l) = Σ_r N_r^(k)(u) · inner(l, r) and w^(k,l) likewise, for the orders `orders`.
+    /// `inner(l, r)` gives the weighed row r for the l-th derivative in v ([`NurbsSurface::weigh`]);
+    /// it is asked once per l and r, in ascending order of l, then r.
+    ///
+    /// # Preconditions
+    /// `a` and `w` are zero, or hold what is to be added to.
+    ///
+    /// # Cost
+    /// (p + 1) calls of `inner` per order of l and p + 1 weighed products per entry.
+    #[inline]
+    pub(crate) fn accumulate(
+        &self,
+        bu: &AxisSample,
+        orders: Orders,
+        inner: impl Fn(usize, usize) -> (Vec3, f64),
+        a: &mut Table,
+        w: &mut [[f64; TABLE]; TABLE],
+    ) {
+        let Orders { u: iu, v: jv, total } = orders;
+        let p = self.u_knots.degree();
+        let rational = !self.weights.is_empty();
         for l in 0..=jv.min(total) {
-            for (r, &row) in rows.iter().enumerate().take(p + 1) {
-                let mut inner = Vec3::ZERO;
-                let mut inner_w = 0.0;
-                for (c, &column) in columns.iter().enumerate().take(q + 1) {
-                    let at = row + column;
-                    let n = bv.at(l, c);
-                    if rational {
-                        // The homogeneous control point w · P and its weight.
-                        let weight = self.weights[at];
-                        inner = inner + self.points[at] * weight * n;
-                        inner_w += weight * n;
-                    } else {
-                        inner = inner + self.points[at] * n;
-                    }
-                }
+            for r in 0..=p {
+                let (inner, inner_w) = inner(l, r);
                 for k in 0..=iu.min(total - l) {
-                    a[k][l] = a[k][l] + inner * bu.at(k, r);
-                    w[k][l] += inner_w * bu.at(k, r);
+                    let n = bu.basis.at(k, r);
+                    a[k][l] = a[k][l] + inner * n;
+                    if rational {
+                        w[k][l] += inner_w * n;
+                    }
                 }
             }
         }
-        if !rational {
-            return a;
+    }
+
+    /// Turns the table `a` of the derivatives of the numerator, with the table `w` of those of the weight
+    /// ([`NurbsSurface::accumulate`]), into that of the surface: it stays as it is for a surface that is not rational,
+    /// otherwise S^(k,l) = (A^(k,l) − Σ_{i=1..k} binom(k, i) w^(i,0) S^(k−i,l) − Σ_{j=1..l} binom(l, j) w^(0,j)
+    /// S^(k,l−j) − Σ_{i=1..k} binom(k, i) Σ_{j=1..l} binom(l, j) w^(i,j) S^(k−i,l−j)) / w^(0,0) (Piegl–Tiller A4.4), in
+    /// a fixed order.
+    #[inline]
+    pub(crate) fn finish(&self, a: &mut Table, w: &[[f64; TABLE]; TABLE], orders: Orders) {
+        if self.weights.is_empty() {
+            return;
         }
+        let Orders { u: iu, v: jv, total } = orders;
         let mut s = [[Vec3::ZERO; TABLE]; TABLE];
         for k in 0..=iu.min(total) {
             for l in 0..=jv.min(total - k) {
@@ -701,7 +906,7 @@ impl NurbsSurface {
                 s[k][l] = x * (1.0 / w[0][0]);
             }
         }
-        s
+        *a = s;
     }
 
     /// The derivatives ∂u^i ∂v^j S with i + j ≤ `order` at any (u, v) of the domain: in the range from the basis
@@ -789,25 +994,42 @@ impl NurbsSurface {
     /// p + 1 extractions of degree q and q + 1 of degree p, on the stack.
     fn extracted_patch(&self, su: usize, sv: usize, region: Box2) -> Patch {
         let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
+        let mut patch = Patch::new(p, q, region, self.is_rational());
+        self.extract_into(su, sv, &mut patch);
+        patch
+    }
+
+    /// The coefficients of [`NurbsSurface::extracted_patch`] written into `patch`, which keeps its region: the same
+    /// patch, without the building of a patch of its own per piece.
+    ///
+    /// # Preconditions
+    /// `patch` has the degrees and the rationality of the surface, and the region of the knot intervals `su` × `sv`
+    /// (or the region it is to be given by the caller).
+    ///
+    /// # Cost
+    /// As [`NurbsSurface::extracted_patch`], without the allocation of the patch (4.6 KB for the largest).
+    fn extract_into(&self, su: usize, sv: usize, patch: &mut Patch) {
+        let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
         let rational = self.is_rational();
-        let mut patch = Patch::new(p, q, region, rational);
         let first = su as isize - p as isize;
-        let rows: [Segment<Vec3>; MAX_NURBS_DEGREE + 1] = std::array::from_fn(|r| {
+        // The p + 1 rows of control points the piece reads, each extracted along v; the others are not built.
+        let mut rows: [Option<Segment<Vec3>>; MAX_NURBS_DEGREE + 1] = [const { None }; MAX_NURBS_DEGREE + 1];
+        for (r, row) in rows.iter_mut().enumerate().take(p + 1) {
             let i = first + r as isize;
-            if r <= p {
-                Segment::extracted(
-                    &self.v_knots,
-                    sv,
-                    |j| self.homogeneous(i, j),
-                    |j| self.weight(i, j),
-                    rational,
-                )
-            } else {
-                Segment::empty(0, 0.0, 0.0, false)
-            }
-        });
+            *row = Some(Segment::extracted(
+                &self.v_knots,
+                sv,
+                |j| self.homogeneous(i, j),
+                |j| self.weight(i, j),
+                rational,
+            ));
+        }
+        let row = |i: isize| {
+            rows[(i - first) as usize]
+                .as_ref()
+                .expect("the rows of the piece are extracted")
+        };
         for l in 0..=q {
-            let row = |i: isize| &rows[(i - first) as usize];
             let column = Segment::extracted(&self.u_knots, su, |i| row(i).points[l], |i| row(i).weights[l], rational);
             for k in 0..=p {
                 let at = patch.index(k, l);
@@ -815,7 +1037,6 @@ impl NurbsSurface {
                 patch.weights[at] = column.weights[k];
             }
         }
-        patch
     }
 
     /// The data of the side at `end` across the direction `across` (0: the side is in u) along the knot interval `span`
@@ -1168,14 +1389,55 @@ impl NurbsSurface {
 
     /// Checks the regularity of every pair of knot intervals, halving where unproven. Extracts each piece without
     /// keeping it: a surface is checked once when it is made, and only the pieces later bounds meet are kept.
-    fn check_regular(&self) -> Result<(), NurbsError> {
+    ///
+    /// A pair of knot intervals is not proven where `previous` has the same knots, the same poles and the same control
+    /// points and weights over the pair: its piece is the same polynomial, so `previous`, regular by its invariant, has
+    /// the proof.
+    fn check_regular(&self, previous: Option<&NurbsSurface>) -> Result<(), NurbsError> {
+        let known = previous.filter(|known| {
+            self.u_knots == known.u_knots
+                && self.v_knots == known.v_knots
+                && self.poles == known.poles
+                && self.weights.is_empty() == known.weights.is_empty()
+        });
+        let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
+        let mut patch = Patch::new(p, q, self.knot_range(), self.is_rational());
         for (su, u0, u1) in self.u_knots.intervals() {
             for (sv, v0, v1) in self.v_knots.intervals() {
-                let region = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
-                self.prove_regular(&self.extracted_patch(su, sv, region), 0)?;
+                if known.is_some_and(|known| self.same_over(known, su, sv)) {
+                    continue;
+                }
+                patch.region = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+                self.extract_into(su, sv, &mut patch);
+                self.prove_regular(&patch, 0)?;
             }
         }
         Ok(())
+    }
+
+    /// Whether the control points and weights that make the piece over the knot intervals `su` × `sv` (those of index
+    /// su − p to su in u and sv − q to sv in v) are the same, to the bit, in `other`.
+    ///
+    /// # Preconditions
+    /// `other` has the knots, and so the count of control points, of this surface, and weights where this one has.
+    fn same_over(&self, other: &NurbsSurface, su: usize, sv: usize) -> bool {
+        let (p, q) = (self.u_knots.degree() as isize, self.v_knots.degree() as isize);
+        let rational = self.is_rational();
+        (0..=p).all(|r| {
+            (0..=q).all(|c| {
+                let at = self.index(su as isize - p + r, sv as isize - q + c);
+                equal_exact(
+                    &self.points[at],
+                    &other.points[at],
+                    "control points as given: the same bits make the same piece, which keeps its proof",
+                ) && (!rational
+                    || equal_exact(
+                        &self.weights[at],
+                        &other.weights[at],
+                        "weights as given: the same bits make the same piece, which keeps its proof",
+                    ))
+            })
+        })
     }
 
     /// Proves a patch regular: the coefficients of the numerator of its normal are non-zero and lie in a cone below
@@ -1707,14 +1969,7 @@ impl SurfaceEval for NurbsSurface {
     }
 
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
-        let t = self.table(u, v, order);
-        let mut d = SurfaceDerivatives::new(order);
-        for k in 0..=order {
-            for i in 0..=k {
-                d.set(i, k - i, t[i][k - i]);
-            }
-        }
-        d
+        derivatives_of(&self.table(u, v, order), order)
     }
 
     /// S_u × S_v normalized; on a side with a pole, where it vanishes (up to the rounding of the sum of the basis

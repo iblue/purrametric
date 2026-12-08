@@ -89,6 +89,9 @@ mod metric;
 mod normal_cone;
 mod nurbs;
 mod nurbs_axis;
+mod nurbs_grid;
+#[cfg(test)]
+mod nurbs_grid_tests;
 mod nurbs_piece;
 mod nurbs_refine;
 mod nurbs_surface;
@@ -198,6 +201,7 @@ pub use metric::{
 };
 pub use normal_cone::NormalCone;
 pub use nurbs::{EXTENSION_TRANSITION_SPANS, NotC2Quintics, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};
+pub use nurbs_grid::SurfaceGrid;
 pub use nurbs_surface::{NurbsSurface, RegularRange};
 pub use offset_surface::OffsetSurface;
 pub use pcurve::PCurve;

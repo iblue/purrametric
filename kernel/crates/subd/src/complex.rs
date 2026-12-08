@@ -98,8 +98,8 @@ pub struct ComplexFace {
     pub key: CellKey,
     /// What the face is made of.
     pub kind: FaceKind,
-    /// The edges along the four sides.
-    pub sides: [Vec<SideEdge>; 4],
+    /// The edges along the four sides, the same for every complex of one layout.
+    pub sides: Arc<[Vec<SideEdge>; 4]>,
     /// Whether the normal of the surface is to be reversed.
     pub reversed: bool,
 }
@@ -142,23 +142,21 @@ pub struct Component {
 /// The surface of a cage: its faces, edges and vertices, and the components.
 ///
 /// The faces and the edges are shared (`Arc`): the complex that [`Layout::update`](crate::Layout::update) makes after an edit holds
-/// the very faces of the previous one that the edit did not reach. The complex keeps the positions of the points the
-/// faces were made from, which `update` needs to recompute only the points that moved.
+/// the very faces of the previous one that the edit did not reach.
 ///
 /// Invariants: every `SideEdge` of a face is an edge of the complex; every end of an edge is a vertex of the complex; the
 /// faces of a component lie together, components in the order of their first face in the cage, faces within a
 /// component in the order of their keys. Established by [`Layout::surface`](crate::Layout::surface).
 ///
 /// # Cost
-/// The faces: per face its surface (24 bytes per control point, 16 with the knots) and its sides; the points:
-/// 24 bytes per point of the layout, shared between the complexes `update` makes.
+/// The faces: per face its surface (24 bytes per control point, 16 with the knots) and its sides, which the layout
+/// holds once.
 #[derive(Clone, Debug)]
 pub struct Complex {
     pub(crate) components: Vec<Component>,
     pub(crate) faces: Vec<Arc<ComplexFace>>,
     pub(crate) edges: Vec<Arc<ComplexEdge>>,
     pub(crate) vertices: Vec<Vec3>,
-    pub(crate) points: Arc<Vec<Vec3>>,
     pub(crate) component_reversed: Vec<bool>,
 }
 

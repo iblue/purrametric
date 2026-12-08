@@ -9,7 +9,7 @@
 //! see the numbers and the times.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pm_numerics::{SplitMix64, Vec3};
 use pm_trace::counter_bound;
@@ -17,6 +17,7 @@ use pm_trace::counter_bound;
 use crate::builder::CageBuilder;
 use crate::cage::Cage;
 use crate::complex::{Complex, SubdFaces};
+use crate::display::SurfaceMesh;
 use crate::layout::Layout;
 use crate::{CageOp, NoGeometry, SUBD_TRIANGLES_MAX};
 
@@ -31,6 +32,10 @@ const MOVED: usize = 100;
 
 /// The density of the meshes of the update, a power of two: the segments along the side of a cell of level 1.
 const MESH_DENSITY: u32 = 4;
+
+/// How many frames of a drag the times of an update are measured over: their median is printed, which one frame, with
+/// the caches of the processor as the frame before left them, does not give.
+const DRAG_FRAMES: usize = 15;
 
 /// The upper bounds of the counters of one option, each the value measured on the large cage with the margin of
 /// [`counter_bound`].
@@ -72,6 +77,38 @@ fn assert_within(name: &str, option: SubdFaces, measured: usize, limit: usize) {
         measured <= limit,
         "{option:?}: {name} is {measured}, above its bound {limit}: the work of the layout has grown"
     );
+}
+
+/// The medians of the three parts of a frame of a drag that moves the vertices `moved` back and forth between the
+/// positions `rest` and `shifted`, from the complex and the meshes `complex` and `mesh` made for `rest`: the update of
+/// the surface, the update of the meshes, and the release of the complex and the meshes that the frame replaces.
+fn drag_frame_medians(
+    layout: &Layout,
+    complex: &Complex,
+    mesh: &SurfaceMesh,
+    rest: &[Vec3],
+    shifted: &[Vec3],
+    moved: &[usize],
+) -> [Duration; 3] {
+    let (mut current, mut current_mesh) = (complex.clone(), mesh.clone());
+    let mut times: [Vec<Duration>; 3] = Default::default();
+    for frame in 0..DRAG_FRAMES {
+        let to = if frame % 2 == 0 { shifted } else { rest };
+        let started = Instant::now();
+        let after = layout.update(&current, to, moved).expect("an update");
+        times[0].push(started.elapsed());
+        let started = Instant::now();
+        let after_mesh = layout.update_mesh(&current_mesh, &current, &after);
+        times[1].push(started.elapsed());
+        let started = Instant::now();
+        drop(std::mem::replace(&mut current, after));
+        drop(std::mem::replace(&mut current_mesh, after_mesh));
+        times[2].push(started.elapsed());
+    }
+    times.map(|mut frames| {
+        frames.sort();
+        frames[frames.len() / 2]
+    })
 }
 
 /// A cage of `BOXES_PER_SIDE`² boxes, each its own component, copied from the box of the tool.
@@ -219,18 +256,10 @@ fn measure(cage: &Cage, option: SubdFaces, bounds: &Bounds) {
             moved_positions[v] =
                 moved_positions[v] + Vec3::new(random.between(-0.01, 0.01), random.between(-0.01, 0.01), 0.01);
         }
-        let started = Instant::now();
         let after = layout.update(&complex, &moved_positions, &moved).expect("an update");
-        let update_time = started.elapsed();
         let unchanged = |index: usize| Arc::ptr_eq(&after.faces()[index], &complex.faces()[index]);
         let rebuilt = (0..complex.faces().len()).filter(|&index| !unchanged(index)).count();
         let rebuilt_control_points = control_points(&after, |index| !unchanged(index));
-        println!(
-            "  update of {} moved vertices {kind}: {update_time:?}, {rebuilt} of {} faces rebuilt, {} control points",
-            moved.len(),
-            complex.faces().len(),
-            rebuilt_control_points
-        );
         assert_within("the faces an update makes again", option, rebuilt, faces_bound);
         assert_within(
             "the control points an update makes again",
@@ -238,7 +267,6 @@ fn measure(cage: &Cage, option: SubdFaces, bounds: &Bounds) {
             rebuilt_control_points,
             control_points_bound,
         );
-        let started = Instant::now();
         let updated_mesh = layout.update_mesh(&mesh, &complex, &after);
         let meshes_rebuilt = updated_mesh
             .faces
@@ -246,13 +274,18 @@ fn measure(cage: &Cage, option: SubdFaces, bounds: &Bounds) {
             .zip(&mesh.faces)
             .filter(|(a, b)| !Arc::ptr_eq(a, b))
             .count();
-        println!(
-            "  meshes after the update {kind}: {:?}, {meshes_rebuilt} made again",
-            started.elapsed()
-        );
         assert_eq!(
             meshes_rebuilt, rebuilt,
             "{option:?}: the meshes made again are those of the faces that changed, no more"
+        );
+        let [surface_time, mesh_time, release_time] =
+            drag_frame_medians(&layout, &complex, &mesh, &positions, &moved_positions, &moved);
+        println!(
+            "  a frame of {} moved vertices {kind}: surface {surface_time:?}, meshes {mesh_time:?}, release \
+             {release_time:?} (medians of {DRAG_FRAMES}); {rebuilt} of {} faces and {rebuilt_control_points} control \
+             points made again",
+            moved.len(),
+            complex.faces().len(),
         );
     }
 }

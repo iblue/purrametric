@@ -180,7 +180,7 @@ pub(crate) struct Patch {
     pub(crate) component: u32,
     pub(crate) level: u8,
     pub(crate) cage_faces: Vec<u32>,
-    pub(crate) sides: [Vec<SideEdge>; 4],
+    pub(crate) sides: Arc<[Vec<SideEdge>; 4]>,
 }
 
 /// The place of a cell of the first level, cut to a level, in a face: the face, the place of the cell in its grid and the
@@ -193,11 +193,27 @@ pub(crate) struct CellEntry {
     pub(crate) corner: u8,
 }
 
-/// Which points a vertex enters and which faces a point is in.
+/// What belongs to what, in the direction the update of a surface asks: which points a vertex enters, which faces of
+/// the surface a point is in, which faces of the cage a vertex is at and a component has, and which edges and vertices
+/// of the complex a face of the surface owns.
+///
+/// Invariant: the faces of a component are listed in ascending order, the order its volume is summed in. Established by
+/// [`Inverse::new`].
+///
+/// # Cost
+/// 4 bytes per entry; the lists of vertices and of components have one entry per corner and per face of the cage.
 #[derive(Clone, Debug)]
 pub(crate) struct Inverse {
     pub(crate) vertex_points: Lists,
     pub(crate) point_patches: Lists,
+    /// The faces of the cage a vertex is a corner of.
+    pub(crate) vertex_faces: Lists,
+    /// The faces of the cage of a component.
+    pub(crate) component_faces: Lists,
+    /// The edges of the complex a face of the surface owns: those whose curve is its iso-curve.
+    pub(crate) patch_edges: Lists,
+    /// The vertices of the complex a face of the surface owns: those at a corner of its surface.
+    pub(crate) patch_vertices: Lists,
 }
 
 /// The layout of a cage: stencils, faces, edges and vertices of its surface. See the module description.
@@ -323,7 +339,7 @@ impl Layout {
         }
         let joined = joints(&boundaries, &sites);
         for (patch, sides) in patches.iter_mut().zip(joined.sides) {
-            patch.sides = sides;
+            patch.sides = Arc::new(sides);
         }
 
         let mut components: Vec<IndexRange<usize>> = Vec::new();
@@ -333,7 +349,7 @@ impl Layout {
                 _ => components.push(index..index + 1),
             }
         }
-        let inverse = Inverse::new(&store, data.vertex_ids.len(), &patches, &fan_data);
+        let inverse = Inverse::new(&store, &data, &patches, &fan_data, &joined.edges, &joined.vertices);
         Ok(Layout {
             option,
             cage: data,
@@ -493,11 +509,36 @@ impl Layout {
 }
 
 impl Inverse {
-    /// The inverse index of a store: for every vertex the points that read it, for every point the faces that read it.
-    fn new(store: &PointStore, vertices: usize, patches: &[Patch], fans: &[FanData]) -> Inverse {
+    /// The inverse index of a layout: for every vertex the points that read it and the faces of the cage at it, for
+    /// every point the faces of the surface that read it, for every component its faces of the cage, for every face of
+    /// the surface the edges and vertices of the complex it owns.
+    fn new(
+        store: &PointStore,
+        cage: &CageData,
+        patches: &[Patch],
+        fans: &[FanData],
+        edges: &[crate::joints::EdgeSpec],
+        vertices: &[crate::joints::VertexSpec],
+    ) -> Inverse {
         let vertex_points = Lists::new(
-            vertices,
+            cage.vertex_ids.len(),
             (0..store.len()).flat_map(|p| store.terms(p).0.iter().map(move |&v| (v, p as u32))),
+        );
+        let vertex_faces = Lists::new(
+            cage.vertex_ids.len(),
+            (0..cage.face_count()).flat_map(|f| cage.face_corners(f).iter().map(move |&v| (v, f as u32))),
+        );
+        let component_faces = Lists::new(
+            cage.component_closed.len(),
+            (0..cage.face_count()).map(|f| (cage.face_component[f], f as u32)),
+        );
+        let patch_edges = Lists::new(
+            patches.len(),
+            edges.iter().enumerate().map(|(e, spec)| (spec.owner, e as u32)),
+        );
+        let patch_vertices = Lists::new(
+            patches.len(),
+            vertices.iter().enumerate().map(|(v, spec)| (spec.patch, v as u32)),
         );
         let mut pairs: Vec<(u32, u32)> = Vec::new();
         for (index, patch) in patches.iter().enumerate() {
@@ -520,6 +561,10 @@ impl Inverse {
         Inverse {
             vertex_points,
             point_patches,
+            vertex_faces,
+            component_faces,
+            patch_edges,
+            patch_vertices,
         }
     }
 }

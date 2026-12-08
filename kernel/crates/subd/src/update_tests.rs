@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use pm_numerics::{SplitMix64, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec3};
 
 use crate::builder::CageBuilder;
 use crate::cage::Cage;
 use crate::complex::{Complex, SubdFaces};
 use crate::sharpness::Sharpness;
+use crate::subd_error::SubdError;
 use crate::surface_support::{jittered, lattice_torus, prism, sphere, torus, tube};
 use crate::test_support::{cube, grid, tagged};
 use crate::{CageOp, NoGeometry};
@@ -161,4 +162,96 @@ fn an_update_that_degenerates_a_face_is_refused() {
     positions[1] = positions[0];
     assert!(layout.update(&before, &positions, &[1]).is_err());
     let _ = CageBuilder::new(&cage);
+}
+
+/// Three cubes of side 2, apart on the x axis: three closed components, the vertices of the k-th cube the dense indices
+/// 8k to 8k + 7.
+fn three_cubes() -> Cage {
+    let one = cube();
+    let mut builder = CageBuilder::new(&Cage::new());
+    for k in 0..3 {
+        builder.add_copy(&one, Vec3::new(5.0 * k as f64, 0.0, 0.0));
+    }
+    let cage = builder.finish().cage;
+    let positions = cage.positions();
+    for k in 0..3 {
+        assert!(
+            positions[8 * k..8 * k + 8]
+                .iter()
+                .all(|p| (p.x - 5.0 * k as f64).abs() <= 1.0),
+            "the vertices of cube {k} are numbered together"
+        );
+    }
+    cage
+}
+
+#[test]
+fn an_update_reverses_the_component_that_turned_over_and_shares_the_others() {
+    let cage = three_cubes();
+    let layout = cage.layout(SubdFaces::Merged).expect("a layout");
+    let mut positions = cage.positions();
+    let before = layout.surface(&positions).expect("a surface");
+    assert!(before.faces().iter().all(|face| !face.reversed));
+    // The middle cube through its centre: the volume of a reflection through a point is negative.
+    let moved: Vec<usize> = (8..16).collect();
+    for &v in &moved {
+        positions[v] = Vec3::new(5.0, 0.0, 0.0) * 2.0 - positions[v];
+    }
+    let scratch = layout.surface(&positions).expect("a surface");
+    let update = layout.update(&before, &positions, &moved).expect("an update");
+    assert_same(&update, &scratch, "the middle cube inside out");
+    let reversed: Vec<bool> = update.faces().iter().map(|face| face.reversed).collect();
+    let (turned, kept): (Vec<_>, Vec<_>) = update
+        .faces()
+        .iter()
+        .zip(before.faces())
+        .partition(|(after, _)| after.reversed);
+    assert!(!turned.is_empty() && reversed.iter().any(|&r| !r));
+    // Every face of the other cubes is the face before; every face of the turned cube is made again.
+    assert!(kept.iter().all(|(after, before)| Arc::ptr_eq(after, before)));
+    assert!(turned.iter().all(|(after, before)| !Arc::ptr_eq(after, before)));
+    // The cube turned back: the faces are reversed no more and equal those of the first complex.
+    positions = cage.positions();
+    let back = layout.update(&update, &positions, &moved).expect("an update");
+    assert_same(&back, &before, "the middle cube turned back");
+}
+
+#[test]
+fn an_update_that_degenerates_faces_names_the_same_faces_as_a_conversion_from_scratch() {
+    let cage = three_cubes();
+    let layout = cage.layout(SubdFaces::Merged).expect("a layout");
+    let mut positions = cage.positions();
+    let before = layout.surface(&positions).expect("a surface");
+    // One vertex of the second cube and one of the third onto a neighbour in a face: the faces at them degenerate.
+    positions[9] = positions[8];
+    positions[17] = positions[16];
+    let moved = [9, 17];
+    let scratch = layout.surface(&positions).expect_err("degenerate faces");
+    let update = layout
+        .update(&before, &positions, &moved)
+        .expect_err("degenerate faces");
+    assert_eq!(update, scratch);
+    let SubdError::Degenerate { faces } = update else {
+        panic!("{update:?} is not a degenerate face");
+    };
+    assert!(faces.len() >= 2, "faces at both vertices: {faces:?}");
+}
+
+#[test]
+fn an_update_that_flattens_a_component_names_the_same_face_as_a_conversion_from_scratch() {
+    let cage = three_cubes();
+    let layout = cage.layout(SubdFaces::Merged).expect("a layout");
+    let mut positions = cage.positions();
+    let before = layout.surface(&positions).expect("a surface");
+    // The last cube pressed to a thickness of one and a half of the linear resolution: no two corners of a face
+    // coincide, and its volume, six times that resolution, is below the resolution of a volume of its size.
+    let thickness = 1.5 * LINEAR_RESOLUTION;
+    let moved: Vec<usize> = (16..24).collect();
+    for &v in &moved {
+        positions[v].z *= thickness / 2.0;
+    }
+    let scratch = layout.surface(&positions).expect_err("no volume");
+    let update = layout.update(&before, &positions, &moved).expect_err("no volume");
+    assert_eq!(update, scratch);
+    assert!(matches!(update, SubdError::ZeroVolume { .. }), "{update:?}");
 }

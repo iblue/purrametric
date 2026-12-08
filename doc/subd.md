@@ -449,7 +449,7 @@ For a fixed cage topology with fixed tags, every control point of every Face is 
 
 - **`Layout`** (depends on connectivity and tags only): the levels of the cells, the cuts, the Faces with their sides and keys, and for every refined point any Face needs its **stencil**, the list of (cage vertex, weight). It is built by running the rules of 5.1 on stencils instead of positions: the refinement code is generic over the point type (`RefinePoint` of `pm-subd`: a zero and adding a scaled point, which every `VectorSpace` of `pm-numerics` has and a sparse stencil has too), instantiated for `Vec3` and for `Stencil`. A cap stores the indices of the points of its fan and a shared reference to its table; nothing of a table is copied per cap.
 - **`Layout::surface(positions)`**: stencils times positions give the refined points, the nets and the caps, then the `NurbsSurface`s, Curves and vertices of the `Complex`. Per Face it is a few hundred multiply-adds.
-- **`Layout::update(previous, moved)`**: after an edit that changes positions only, every refined point whose stencil holds a moved vertex is recomputed and the Faces that use one are rebuilt; all others are shared with the previous surface. `Layout` keeps the inverse index (cage vertex → refined points → Faces) for this.
+- **`Layout::update(previous, moved)`**: after an edit that changes positions only, every Face that uses a refined point whose stencil holds a moved vertex is rebuilt, with the proof of regularity only for the pieces of its surface whose control points moved, and so are its Edges and vertices; all others are shared with the previous surface. Only the Faces of the cage at a moved vertex are checked for coinciding corners, and only the components of the cage with a moved vertex have their volume summed again. `Layout` keeps the inverse index (cage vertex → refined points and Faces of the cage; refined point → Faces; component → Faces of the cage; Face → Edges and vertices it owns) for this.
 
 The layout is cached in the cage beside its `CageTopology`, keyed by the versions of the edge and face arenas and of the tags.
 
@@ -966,7 +966,7 @@ A realistic large cage: 10⁴ faces, 10⁴ vertices, 200 irregular vertices; a t
 | Event | Work | Cost |
 |---|---|---|
 | a change of topology or tags | `CageTopology`, `Layout` (stencils) for the components that changed | O(elements); about 16 stencil points of about 10 weights per level-1 cell, 4 · 10⁴ cells: 6 · 10⁶ weights, 100 MB/s class work, target 100 ms for the large cage |
-| a change of positions (every frame of a drag) | the refined points whose stencils hold a moved vertex, the Faces that use them, their meshes | O(moved · about 60 points); target 4 ms for 100 moved vertices |
+| a change of positions (every frame of a drag) | the refined points whose stencils hold a moved vertex, the Faces that use them (the proof of regularity only for the pieces whose control points moved), their Edges and vertices, their meshes | O(moved · about 60 points) of work, and a copy of the lists of the Faces, Edges and meshes, O(Faces + Edges) shared references; target 4 ms for 100 moved vertices, measured in 10.4 |
 | a new fan kind | its table, once per process | O(k³) with about 11 k unknowns; measured 3 ms for k = 5, 9 ms for k = 8, 200 ms for k = 32 |
 | Finish | the complex, the Bodies, the naming, the check, the tessellation of the part | O(Faces); the tessellation of the kernel dominates (section 13, point 9) |
 
@@ -974,7 +974,7 @@ Inner loops (applying stencils, applying a table, evaluating a mesh) run over fl
 
 ### 10.2 The mesh of the display
 
-Every Face is a rectangle of cells, so its mesh is a grid: each level-ℓ cell side has max(D / 2^(ℓ−1), 1) segments, D the density of the view, a power of two. Neighbouring Faces sample their common side at the same points, also across a change of level, so the meshes meet without negotiation. Points and normals come from the Bézier form of each cell with the basis values of the grid computed once per D.
+Every Face is a rectangle of cells, so its mesh is a grid: each level-ℓ cell side has max(D / 2^(ℓ−1), 1) segments, D the density of the view, a power of two. Neighbouring Faces sample their common side at the same points, also across a change of level, so the meshes meet without negotiation. Points and normals come from the basis of the B-spline of each direction, computed once per parameter of the grid and not once per point, and the rows of control points that the points of one knot interval share are weighed by the basis of the other direction once for all of them; every point is what the evaluation of the surface at its parameters gives, bit by bit (`NurbsSurface::grid`). As built, not from the Bézier form of each cell, as this section first planned: the basis of the B-spline needs no extraction of the cells, and its values are those of every other evaluation of the surface, which the Bézier form would differ from in the last bits. The points along the sides are those of the Edges.
 
 D is the smallest power of two for which the estimated chord error of every Face is within the chord of the requested quality (from the second differences of its control net, divided by 8 D²), at most `SUBD_DENSITY_MAX` = 16 and at most what keeps the triangles of the view under `SUBD_TRIANGLES_MAX` = 2 · 10⁶ (what the viewer draws at full frame rate on integrated graphics; the same order as a large part). D is chosen when the cage is opened and after each committed edit, not during a drag.
 
@@ -1011,7 +1011,34 @@ The times of the unit and the session test are printed and never asserted. The m
 | 100 neighbouring vertices moved: faces, control points made again | 33, 2965 | 246, 5358 |
 | 100 scattered vertices moved: faces, control points made again | 455, 51823 | 2338, 51370 |
 
-Against the targets of 10.1, in the build with optimizations and one thread: the layout of the large cage takes 70 to 110 ms (target 100 ms); a drag frame of 100 neighbouring vertices takes 3.5 ms for the surface and 3 to 4 ms for the meshes, together about 7 ms against the target of 4 ms, so the target is missed by a factor of about 1.7; 100 scattered vertices reach 455 to 2338 faces and take 37 to 70 ms for the surface alone. The stencils take 3.1 MB, far below the 25 MB estimated in 10.3, because the points shared by neighbouring cells are stored once.
+The counters did not change with the work on the cost of a frame (below): it lowered the cost of what they count (a Face made again, a point of its mesh) and removed work that no counter sees (proofs of pieces that did not change, scans of the whole cage, the copy of all points), so no bound was lowered.
+
+**The cost of a frame of a drag**, in the build with optimizations and one thread. The unit test prints the medians of 15 frames that move the vertices back and forth, in three parts: the update of the surface (`Layout::update`), the update of the meshes (`Layout::update_mesh`, at the density 4), and the release of the complex and the meshes the frame replaces. In ms:
+
+| 100 vertices moved, large cage | Faces made again | surface | meshes | release | frame, before | frame, now |
+|---|---|---|---|---|---|---|
+| `Merged`, neighbouring | 33 | 3.40 → 1.54 | 4.14 → 1.46 | 0.06 → 0.05 | 7.6 | 3.1 |
+| `PerCageFace`, neighbouring | 246 | 3.09 → 2.39 | 2.79 → 1.34 | 0.37 → 0.35 | 6.3 | 4.1 |
+| `Merged`, scattered | 455 | 61.2 → 18.3 | 84.3 → 29.4 | 1.1 → 0.95 | 147 | 49 |
+| `PerCageFace`, scattered | 2338 | 25.3 → 22.1 | 27.8 → 13.4 | 3.7 → 3.7 | 57 | 39 |
+
+The target of 10.1, 4 ms for 100 moved vertices, is met with `Merged` (3.1 ms, which is also the default) and, within the noise of the measurement of a tenth of a millisecond, with `PerCageFace` (4.1 ms); 100 scattered vertices are far from it, because they reach 455 and 2338 Faces (open point 15). The layout of the large cage takes 70 to 100 ms (target 100 ms); the stencils take 3.1 MB, far below the 25 MB estimated in 10.3, because the points shared by neighbouring cells are stored once. The complex no longer keeps the points of the layout (0.9 MB per complex): an update computes the points of the Faces it makes again from the positions.
+
+Where the frame of 100 neighbouring vertices went, in ms (medians of 300 frames of the same drag, measured with timers in `Layout::update` that are not kept in the code; taken in several sessions at different load, so their sums differ from the table above by up to a millisecond):
+
+| Part | `Merged` before | `Merged` now | `PerCageFace` before | `PerCageFace` now |
+|---|---|---|---|---|
+| Faces of the cage checked for coinciding corners | 0.16 | 0.02 | 0.16 | 0.03 |
+| volume and orientation of the components | 0.18 | 0.005 | 0.27 | 0.005 |
+| points: a copy of all of them, the stencils of those that moved | 0.09 | 0.05 | 0.33 | 0.09 |
+| copy of the lists of the Faces, the Edges and the vertices | 0.03 | 0.03 | 0.4 | 0.4 |
+| Faces: nets and the proof of regularity | 2.8 | 1.3 | 2.2 | 1.7 |
+| Edges and vertices made again | 0.2 | 0.2 | 0.6 | 0.25 |
+| meshes | 4.4 | 1.5 | 3.3 | 1.3 |
+
+What changed and why the results are the same: the proof of regularity of a surface is per pair of knot intervals and depends only on the 16 control points (bicubic) that make the piece, so an update proves only the pieces whose control points differ from those of the Face before, 600 of the 1216 of the 33 Faces (`NurbsSurface::new_from`); the extraction of a piece fills one patch that is reused (a patch is 4.6 KB); the mesh of a Face evaluates the surface on its grid with the basis once per parameter and the rows shared by a run of parameters weighed once (`NurbsSurface::grid`), the same sums of the same products; only the faces of the cage at a moved vertex and only the components with a moved vertex are checked; the edges and vertices to make again are found from the Faces that were made again, not by a scan of all of them. Every control point, every point and normal of every mesh, every curve of an Edge and every vertex of the complex of the large cage, after the full conversion and after both updates, is bit for bit that of the code before, for both options; the tests below hold this for the pieces.
+
+What remains is shared by both options and by the size of the cage: with `PerCageFace` the copy of the lists of 15000 Faces and 30000 Edges (shared references, each a count of an object in another place of memory) and their release take about 0.8 ms of the 4.1 ms of a frame; a list that is shared in blocks and copies only the blocks it changes would remove it, at the cost of changing the lists `Complex::faces`, `Complex::edges` and `SurfaceMesh::faces` from slices into a type of their own. The proof of the 600 pieces that changed is 1.0 ms of the 3.1 ms with `Merged`; the display of a preview meshed from the nets without surfaces (open point 12) would remove it from a drag.
 
 ### 10.5 Measured with the session (stage 5)
 
@@ -1019,11 +1046,11 @@ A plane of 100 × 100 faces (10⁴ faces, 10⁴ vertices), through the requests 
 
 | Request | Faces: Merged (the plane is one Face) | Faces: Per cage face (10⁴ Faces) |
 |---|---|---|
-| `OpenSubd` | 180 to 270 ms, 11.6 MB | 320 to 440 ms, 17.1 MB |
-| `PreviewSubd`, 100 neighbouring vertices moved | 145 to 185 ms, 10.3 MB | 15 to 23 ms, 0.64 MB (400 Faces) |
-| `EditSubd` with an Insert Loop | 200 to 210 ms, 10.4 MB | 320 ms, 0.69 MB (400 Faces) |
+| `OpenSubd` | 140 ms, 11.6 MB (before the work on the cost of a frame: 180 to 270 ms) | 360 ms, 17.1 MB (320 to 440 ms) |
+| `PreviewSubd`, 100 neighbouring vertices moved | 36 to 41 ms, 10.3 MB (145 to 185 ms) | 12 to 13 ms, 0.64 MB, 400 Faces (15 to 23 ms) |
+| `EditSubd` with an Insert Loop | 165 ms, 10.4 MB (200 to 210 ms) | 285 ms, 0.69 MB, 400 Faces (320 ms) |
 
-The unit of the surface sent is a Face, so with `Merged` a regular grid is one rectangle: a move of one vertex of it re-meshes and sends the whole rectangle (open point 14).
+The unit of the surface sent is a Face, so with `Merged` a regular grid is one rectangle: a move of one vertex of it re-meshes and sends the whole rectangle (open point 15).
 
 ## 11. Tests
 
@@ -1036,7 +1063,7 @@ Every public function has unit tests for its normal case and the special cases i
 | cap tables, per fan kind and k up to 12 | residual of every constraint at rounding; weights of every point sum to 1; cyclic and mirror symmetry; outer layers equal the frames; the regular fan reproduces its frames; a planar fan gives a planar cap; normals of both patches agree along every smooth spoke at 33 points within the angular resolution |
 | cap shape | for fans sampled from a sphere, a paraboloid and a saddle at three curvatures per cell: every patch regular for valence 3 to 12; the sign of the Gaussian curvature right on a grid of every cap for valence 3 to 8, and the set of valences above that lose it pinned as measured; the distance to the frames and to the tenth refinement of the same fan as fractions of the cell size, pinned as measured (section 13, point 1) |
 | levels and cuts | every case of 5.3 and 5.8; every group is a rectangle; the cuts are the same for any order of the edges; "Per cage face" never crosses a cage edge |
-| complex | every edge Curve equals the side of both its Faces at 17 points within a hundredth of the linear resolution; vertices likewise; Euler characteristic equals that of the cage; `update` equals a full `surface` for random moves |
+| complex | every edge Curve equals the side of both its Faces at 17 points within a hundredth of the linear resolution; vertices likewise; Euler characteristic equals that of the cage; `update` equals a full `surface` for random moves, for a move that turns one component of a cage over (the others are shared), and for a move that degenerates faces or flattens a component (the same error as the conversion from scratch); a surface made from a previous one equals the surface made without it, for moves that fold it and moves that do not; the points and normals of a mesh are the evaluation of the surface at its grid, bit by bit, and the grid of a surface is its evaluation at every pair of parameters, bit by bit, for open, periodic, rational and pole surfaces and every order |
 | operations | per operation: the normal case, every error, the invariants; pairs that undo each other (Unweld and Stitch, Flip twice, Mirror twice, Crease and Uncrease); Subdivide Exact keeps the surface; frozen vertices stay |
 | symmetry | the two parts of an operation that builds and moves give the cage of the operation on a cage without symmetry; an operation given on an image equals the mirrored operation on the source; fold after expand is the identity; every row of the table of 6.4; the pairs of a radial seam |
 | chains fitted to Curves | the limit curve passes through the samples; lines, circles, ellipses, NURBS; kinks become creases |
@@ -1106,8 +1133,8 @@ Each is a measurement or a decision the stages will meet. None may be closed by 
 11. **A Face that meets itself along the cut of a shifted torus** (section 5.5) has no form in STEP as one Face: a reader takes every Edge used twice by one Face for a closure of its Surface. The writer writes it as the two Faces its parameter rectangle falls into when cut along a line of the closing direction through the middle, each on its half of the Surface, with the Edge of the line as one Edge more (the module comment of `step_write.rs`); the shifted tori of `kernel/parts/subd/` and the twisted sweep of a ring come back from STEP as two Faces, an Edge and a Vertex more (`pm-testing step`). Still refused (`StepWriteError::Seam`): a Face whose Surface is periodic in neither direction or in both, whose loops reach into each other across every such line, or whose pieces do not close along it.
 13. **The partners of a radial seam are found by position.** The fold pairs a vertex on the second half-plane with the vertex on the first that lies at its turn, and two candidates at one place (a copy an operation just made at distance 0) are told apart by their order. A decision about topology should not rest on positions: the rule to build is that a seam vertex stores the number of its partner, set when the symmetry is established and carried by every operation that copies or splits a seam vertex.
 14. **Pull onto targets that do not share the symmetry.** Pull in limit mode is computed on the expanded cage, and every image is pulled to its own nearest point of the targets; that is the symmetric result only when the targets have the symmetry of the cage. The rule: under a symmetry the targets seen by an image are the images of the targets (the source of the geometry is carried by the group element of each image), so that an image is pulled to the image of its source's target.
-15. **The display unit is a Face.** A rectangle of many cells is one Face, so a move of one of its vertices re-meshes and sends the whole rectangle (10 MB for the plane of 10⁴ faces, section 10.5), while the same cage with the option "Per cage face" sends 400 small Faces for 100 moved vertices. A mesh per block of cells of a rectangle (the cells a vertex reaches, 16 per vertex at most) would send what moved; it is an optimization of the display, tested against the whole-Face mesh, and independent of the Body.
-12. **The cost of the regularity proof.** Building a `NurbsSurface` proves it regular, and that proof is about four fifths of the time of a conversion (90 of 114 ms on the large cage) and of every rebuilt Face in an update; moving 100 neighbouring vertices takes 4.5 ms, 100 scattered ones 70 ms. If drags of scattered selections need more, the display of a preview can be meshed from the nets without building Surfaces (the fold check then runs when the edit is committed), as an optimization tested against the general path.
+15. **The display unit is a Face.** A rectangle of many cells is one Face, so a move of one of its vertices re-meshes and sends the whole rectangle (10 MB for the plane of 10⁴ faces, section 10.5), while the same cage with the option "Per cage face" sends 400 small Faces for 100 moved vertices. A mesh per block of cells of a rectangle (the cells a vertex reaches, 16 per vertex at most) would send what moved; it is an optimization of the display, tested against the whole-Face mesh, and independent of the Body. Weighed with the cost of a frame (10.4): 100 neighbouring vertices make 33 Faces of `Merged` again, whose 21105 mesh points cost 1.5 ms, and about half of the pieces of those Faces did not change. A mesh that keeps the points of the pieces that did not change from the Face before would copy the arrays of the Face instead (about 5 MB per frame for these 33 Faces; an estimate, not measured), which costs about as much as it saves; for 100 scattered vertices, 455 Faces and 29 ms of meshes, it would save most of it. Not built: the target of 4 ms for the drag of 100 neighbouring vertices is met without it, and what the UI receives stays one mesh per Face.
+12. **The cost of the regularity proof.** Building a `NurbsSurface` proves it regular, and that proof is about four fifths of the time of a conversion (90 of 114 ms on the large cage). An update proves only the pieces of a Face whose control points moved and takes the others from the Face before (`NurbsSurface::new_from`), 600 of 1216 pieces for 100 neighbouring vertices and 1.0 of the 3.1 ms of the frame; 100 scattered vertices make 455 Faces again, 18 ms for the surface. If drags of scattered selections need more, the display of a preview can be meshed from the nets without building Surfaces (the fold check then runs when the edit is committed), as an optimization tested against the general path.
 
 ## 14. Sources
 
