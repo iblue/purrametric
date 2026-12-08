@@ -128,7 +128,8 @@ From this everything follows, without a further rule:
 |---|---|
 | none | z, with `flip` −z: the special case, it delivers the same as a choice along z |
 | object whose direction does not lie in the plane of the sketch | the direction of the object on the side of z, reversed with `flip` |
-| object whose direction lies in the plane of the sketch (\|d · z\| · size of the profile ≤ linear resolution) | not built: `DirectionInSketchPlane` |
+| object whose direction lies in the plane of the sketch (\|d · z\| · size of the profile ≤ linear resolution), a solid, or an end that measures a height over the start plane (up to an object, through all), or a start offset | not built: `DirectionInSketchPlane`: a face sweeps no volume in its plane, and no height is reached along the direction |
+| the same, a surface (curves) with blind or symmetric lengths from the sketch | the sheet in the plane of the sketch: the profile moved by the length along d, one planar face per edge, front the contour × d; `Folds` where the contour crosses d to both sides, `TooShort` where an edge runs along d ([sweep.md](sweep.md), section 3a; *signed off by the user on 2026-12-08*) |
 | object that gives no direction (sphere, ellipse, free form) | not built: `NoDirection`, as for the linear pattern |
 
 The objects are those of the direction of a linear pattern (`AxisChoice`), plus a sketch, which, like a construction plane, gives the normal of its plane.

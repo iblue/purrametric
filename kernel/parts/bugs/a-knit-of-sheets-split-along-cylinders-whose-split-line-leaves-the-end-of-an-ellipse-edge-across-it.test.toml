@@ -1,0 +1,11 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Knit of the sheets of two cylinders split by Split Lines, a fill and its mirror image: a split line along a generator starts at the end of an ellipse edge across it, where the intersection of the two curves found an overlap of a tolerance."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 24
+vertices = 18
+genus = 0
+area = 45175.201469384585

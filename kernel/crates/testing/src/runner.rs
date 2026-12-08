@@ -35,6 +35,7 @@ use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
 use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
+use pm_naming::{NameBody, Token};
 use pm_numerics::{MAX_LOCAL_TOL, MEASURE_ACCURACY, Transform, Vec3, compare_exact};
 use pm_operations::OperationsWorld;
 use pm_oriented_geometry::prelude::*;
@@ -42,7 +43,7 @@ use pm_protocol::testing::{
     BodySnapshot, FeatureCounters, FeatureTime, PartTestReport, PartTestResult, Snapshot, TestFailure, TestOutcome,
     TimeCheck, Verdict,
 };
-use pm_topology::{BodyId, BodyKind, BodyRef, FaceId, World};
+use pm_topology::{BodyId, BodyKind, BodyRef, EdgeRef, FaceId, World};
 use pm_trace::Counter;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -603,9 +604,9 @@ pub struct SweepPoint {
 }
 
 /// The figures of every body of `state` with the failures of what always holds for them: the full check, no face that
-/// folds its surface, no slit left, no two faces side by side on one surface, and mass properties and area that
-/// converge. The checks run after the features, outside their boundary, so that a body on which one of them aborts
-/// is caught here: it is one failed test among the others, not the end of the run.
+/// folds its surface, no slit left, no two faces side by side on one surface (except across the edges of a Split Line),
+/// and mass properties and area that converge. The checks run after the features, outside their boundary, so that a
+/// body on which one of them aborts is caught here: it is one failed test among the others, not the end of the run.
 fn checked_bodies(state: &State) -> (Vec<BodySnapshot>, Vec<TestFailure>) {
     let (mut bodies, mut failures) = (Vec::new(), Vec::new());
     for &b in state.bodies() {
@@ -660,10 +661,12 @@ fn checked_body(state: &State, b: BodyId) -> (Option<BodySnapshot>, Vec<TestFail
 }
 
 /// The pairs of different faces of the body across one of its edges that merging after a boolean would have made one
-/// ([`OperationsWorld::merges_faces`]), each once, in the order of their IDs.
+/// ([`OperationsWorld::merges_faces`]), each once, in the order of their IDs. An edge that a Split Line made is none of
+/// them: the feature splits faces on purpose and leaves the pieces side by side on one surface.
 fn side_by_side_on_one_surface(world: &World, body: BodyRef<'_>) -> Vec<[FaceId; 2]> {
     let mut pairs: Vec<[FaceId; 2]> = body
         .edges()
+        .filter(|e| !is_split_line(*e))
         .filter_map(|e| {
             let mut faces = e.faces();
             let (a, b) = (faces.next()?, faces.next()?);
@@ -676,6 +679,20 @@ fn side_by_side_on_one_surface(world: &World, body: BodyRef<'_>) -> Vec<[FaceId;
     pairs.sort_unstable();
     pairs.dedup();
     pairs
+}
+
+/// True if a Split Line made the edge: its name, without the links later features gave it, is created in the role
+/// `SplitLine`, after the curve of the Surface Sketch that cut the face.
+fn is_split_line(edge: EdgeRef<'_>) -> bool {
+    edge.name().is_some_and(|name| {
+        matches!(
+            name.stem().body(),
+            NameBody::Created {
+                role: Token::SplitLine,
+                ..
+            }
+        )
+    })
 }
 
 /// The approved snapshot at `path`, none if the test has none yet.
@@ -1136,6 +1153,56 @@ mod tests {
                 counters: BTreeMap::from([("NewtonSteps".to_string(), 100)]),
             }],
         }
+    }
+
+    #[test]
+    fn an_edge_that_a_split_line_made_may_lie_between_faces_on_one_surface_with_the_links_later_features_gave_it() {
+        use pm_geometry::{Curve, Line};
+        use pm_naming::{Evidence, Key, Link, LinkKind, Name};
+        let feature = |token, n| Name::numbered(None, token, n);
+        let line = Name::numbered(Some(feature(Token::SurfaceSketch, 1)), Token::Line, 1);
+        let split = Name::created(feature(Token::SplitLine, 1), Token::SplitLine, vec![line.clone()]);
+        let side = Name::created(feature(Token::Extrude, 1), Token::Side, vec![line]);
+        let key = Key {
+            evidence: Evidence::around(Vec::new()),
+            rank: 1,
+            ambiguous: false,
+        };
+        let piece = Link::new(LinkKind::Piece, feature(Token::SplitLine, 2), key, None);
+        let names = [
+            (split.clone(), true),
+            (Name::linked(split, piece.clone()), true),
+            (side.clone(), false),
+            (Name::linked(side, piece), false),
+        ];
+        let mut world = World::new();
+        for (name, made_by_a_split_line) in names {
+            let edge = world.add_edge(
+                Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+                0.0,
+                1.0,
+                None,
+                None,
+                None,
+                Some(name.clone()),
+            );
+            assert_eq!(
+                is_split_line(world.edge(edge)),
+                made_by_a_split_line,
+                "{}",
+                name.to_text()
+            );
+        }
+        let unnamed = world.add_edge(
+            Curve::Line(Line::new(Vec3::ZERO, Vec3::Y)),
+            0.0,
+            1.0,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(!is_split_line(world.edge(unnamed)));
     }
 
     #[test]

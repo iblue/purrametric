@@ -28,7 +28,7 @@ A piece is continued beyond its end by the translation along its tangent at the 
 
 ### 3. The profile runs forward
 
-Every point of the profile that moves moves through the plane of the profile, all to the same side: the component J of its velocity along the co-moving normal of the profile has the same sign everywhere and lies outside the tolerance (`SweepMotion::normal_speed`). Per arc length of the path, with the coordinates (x, y, z) of a point and (n_x, n_y, n_z) of the normal in the frame at the start of the piece (x along N, y along B, z along T), κ the curvature of the path about B, ω the rate of the twist and, rotated by the twist θ, x′ = x cos θ − y sin θ, n′_x = n_x cos θ − n_y sin θ:
+Every point of a profile with a face that moves moves through the plane of the profile (a profile of curves also across itself within it, section 3a), all to the same side: the component J of its velocity along the co-moving normal of the profile has the same sign everywhere and lies outside the tolerance (`SweepMotion::normal_speed`). Per arc length of the path, with the coordinates (x, y, z) of a point and (n_x, n_y, n_z) of the normal in the frame at the start of the piece (x along N, y along B, z along T), κ the curvature of the path about B, ω the rate of the twist and, rotated by the twist θ, x′ = x cos θ − y sin θ, n′_x = n_x cos θ − n_y sin θ:
 
 J = n_z · (1 − κ · x′) + κ · z · n′_x + ω · (n_y · x − n_x · y)
 
@@ -37,6 +37,31 @@ The tolerance is that of the profile times (max |κ| + |ω|): J divided by this 
 For fixed v, J is affine in the point; the volume of a piece is therefore the area of the profile times the integral of J at the centroid over the path. If the centroid lies on the path, it is area times length times cos φ; for a rotation about an axis outside the plane it is angle times area times |n · (a × (c − o))|, Pappus for a skew axis. The tests check this.
 
 Two kinds of points are degenerate and take no side: a point on the axis of a rotation whose axis lies in the plane of the profile does not move (no side edge, no side face, one vertex, as before); a point whose J lies within the tolerance but which moves (its velocity outside the tolerance, `SweepMotion::velocity`) moves along the plane. That is the boundary of a profile on one side, e.g. an edge on the line along which a rotation about an axis parallel to the plane moves the points in the plane. It is admissible only where the surface of the edge stays regular there, an analytic surface of revolution; a sweep surface is regular only where its points move through the plane.
+
+### 3a. What moves across itself: a face through its plane, a curve across its tangent
+
+*Signed off by the user on 2026-12-08.*
+
+The sweep is the product of the cells of the profile with the path ([surface-features.md](surface-features.md), principle 1), and a product cell exists where its factor moves across itself: a face through its plane (rule 3 above, J), an edge across its own tangent. The rule 3 is therefore the rule of a profile with a face, whose area sweeps no volume in its plane. **A profile of curves needs no J: its edges may move within their plane too, and the sheet then lies in it.**
+
+For a translation by v of a profile of curves (the cases at the end of this section say what else is built), with N the normal of the profile and t̂ the unit tangent of an edge in the running direction of its contour:
+
+1. **The height decides the regime.** Where the height of the translation over the plane of the profile (the shortest travel of a point from plane to plane times v̂ · N) reaches the minimum size, the profile moves through its plane, as in rule 3: the front of the sheet is the right of its contour seen from N, whichever way the motion goes. Where it does not, a profile with a face fails as `TooShort` (it sweeps no volume), a profile of curves moves within its plane, rule 2.
+2. **Within the plane** a point of an edge moves across the edge by c = (t̂ × v) · N = t̂ · (v × N): the strip the edge sweeps is as wide, and lies in the plane. c must reach the minimum size at every point (`TooShort` with the narrowest width otherwise: the edge runs along the motion somewhere), and have one sign over the whole profile (`Folds` otherwise: the strips of two edges, or of two places of one, lie on each other: a hook that turns back across the motion, a circle). c is bounded per cell of an edge by the cone of its tangents and halved where it is not clear of both signs.
+3. **The front** of a sheet that lies in its plane is the product of its contour with the motion, t̂ × v (the loop of the lane of a side face then runs counterclockwise seen from the front, as everywhere). A contour run the other way, or a motion reversed, gives the other front. The sign of c is that of (t̂ × v) · N.
+4. **Corners.** The faces of a segment next to a corner end on the plane of the corner, which cuts a profile in its plane in a line, not in copies of its edges: such a segment is not built (`PathCorner`).
+
+| Profile | Motion | Result |
+|---|---|---|
+| curves, height over the plane reaches the minimum size | translation | through the plane: front right of the contour (rule 3), as before |
+| curves, height below the minimum size | translation across every edge to one side, c ≥ minimum size | a sheet in the plane: one planar face per edge (neighbouring ones on one plane become one), front t̂ × v |
+| curves, height below the minimum size | an edge runs along the motion, or c < minimum size somewhere | `TooShort` with the narrowest width |
+| curves, height below the minimum size | the contour crosses the motion to both sides | `Folds` |
+| curves, height below the minimum size | translation of a segment next to a corner | `PathCorner` |
+| curves, height below the minimum size | a turn or a curved piece whose points stay in the plane (a curve about an axis across its plane, along an arc in its plane) | not built: `CrossesAxis` or `Folds` as before |
+| a face, height below the minimum size | translation | `TooShort`: no volume |
+
+The extrude of surfaces takes this where its direction lies in the plane of the sketch ([extrude-start-draft.md](extrude-start-draft.md), section 7); the sweep along a path piece that lies in the plane of the profile takes it as the translation along the straight piece.
 
 ### 4. Where the path starts
 
@@ -81,6 +106,8 @@ A closed path brings the profile back turned about the tangent at its start by t
 | edge whose copy on the mitre has no exact form (curve on a surface, rational or periodic spline) | | `Unsupported` |
 | profile oblique to the path | the frame carries it | `Folds`, where J becomes zero or changes its sign |
 | profile off the path | the frame carries it | as for oblique |
+| curves moved by a straight piece within their plane, across every edge to one side | a sheet in the plane, front t̂ × v (section 3a) | |
+| the same, an edge along the piece, or the contour across it to both sides | | `TooShort`, `Folds` |
 | rotation with the axis in the plane of the profile, profile on both sides | | `CrossesAxis` |
 | rotation with the axis outside the plane (revolve, circular arc without twist) | surfaces of revolution where analytic, otherwise sweep surfaces along a circle about the axis | `CrossesAxis`, where J changes its sign |
 | edge on the line along which a rotation about an axis outside the plane moves the points in the plane | valid, its surface touches the plane of the profile | `CrossesAxis`, if its surface would be a sweep surface |

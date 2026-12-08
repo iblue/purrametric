@@ -6,9 +6,9 @@ use std::sync::Arc;
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Circle, Curve, CurveEval, Frame};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, cos, sin};
 
-use crate::constraint::GeometricConstraint as G;
+use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedEntity, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{EntityGeometry, FixedCurveEntity, LineEntity};
@@ -27,6 +27,19 @@ fn circle() -> Curve {
     Curve::Circle(Circle::new(ground(), 5.0))
 }
 
+/// The edit that converts `sources` together into what `derived` yields.
+fn conversion(sources: &[Name], derived: Derived) -> SketchEdit {
+    SketchEdit::AddDerivation {
+        kind: DerivationKind::Convert,
+        sources: sources
+            .iter()
+            .map(|s| Reference::restore(EntityKind::Edge, s.clone()))
+            .collect(),
+        construction: true,
+        derived,
+    }
+}
+
 /// The edit that converts `sources` together into a spatial sketch as the whole circle, a fixed curve without ends.
 fn converted(sources: &[Name]) -> SketchEdit {
     let mut derived = Derived::in_space(SketchSpace::Spatial);
@@ -40,15 +53,27 @@ fn converted(sources: &[Name]) -> SketchEdit {
             on_faces: None,
         }),
     );
-    SketchEdit::AddDerivation {
-        kind: DerivationKind::Convert,
-        sources: sources
-            .iter()
-            .map(|s| Reference::restore(EntityKind::Edge, s.clone()))
-            .collect(),
-        construction: true,
-        derived,
-    }
+    conversion(sources, derived)
+}
+
+/// The edit that converts `sources` together into a spatial sketch as the part of the circle over [t0, t1], a fixed
+/// curve with its ends, which are two points of the derivation.
+fn converted_over(sources: &[Name], t0: f64, t1: f64) -> SketchEdit {
+    let mut derived = Derived::in_space(SketchSpace::Spatial);
+    let curve = circle();
+    let start = derived.point(DerivedKey::new(Token::Start, sources.to_vec()), curve.eval(t0));
+    let end = derived.point(DerivedKey::new(Token::End, sources.to_vec()), curve.eval(t1));
+    derived.entity(
+        DerivedKey::new(Token::Projected, sources.to_vec()),
+        EntityGeometry::FixedCurve(FixedCurveEntity {
+            curve: Arc::new(curve),
+            t0,
+            t1,
+            ends: Some([start, end]),
+            on_faces: None,
+        }),
+    );
+    conversion(sources, derived)
 }
 
 /// The edit that yields a point from `sources` together at `at` in a planar sketch, as where an edge pierces its plane.
@@ -96,6 +121,55 @@ fn a_point_held_on_a_curve_converted_from_an_edge_lies_on_that_edge() {
     assert_eq!(on[0].source, model(1));
     let at = s.point(on[0].point).position;
     assert!(circle().project(at, 0.0, std::f64::consts::TAU).1 < SOLVED, "{at:?}");
+}
+
+/// A quarter of the circle, from (5, 0) to (0, 5).
+const QUARTER: f64 = std::f64::consts::FRAC_PI_2;
+
+#[test]
+fn every_condition_that_holds_a_point_on_a_converted_edge_puts_it_on_that_edge() {
+    // A quarter of the circle with its two ends, which the derivation yields from the edge alone, and a point held on it
+    // by a constraint of its own: the middle of the curve, the point a third along it; neither is `PointOnCurve`.
+    let held = |holding: SketchEdit| {
+        let s = solved(&[
+            converted_over(&[model(1)], 0.0, QUARTER),
+            point(Vec3::new(3.5, 3.5, 0.0)),
+            holding,
+        ]);
+        let on = s.points_on_sources();
+        assert_eq!(on.len(), 3, "the two ends and the held point: {on:?}");
+        assert!(on.iter().all(|p| p.source == model(1)));
+        // The points come sorted by ID: the ends of the derivation, then the point added by the edit.
+        s.point(on[2].point).position
+    };
+    let middle = held(condition(G::Midpoint {
+        point: created(1, 0),
+        curve: created(0, 1),
+    }));
+    let expected = Vec3::new(5.0 * cos(QUARTER / 2.0), 5.0 * sin(QUARTER / 2.0), 0.0);
+    assert!(middle.dist(expected) < SOLVED, "{middle:?}");
+    let third = held(SketchEdit::AddConstraint {
+        constraint: Constraint::Value(V::CurveFraction {
+            point: created(1, 0),
+            curve: created(0, 1),
+            value: 1.0 / 3.0,
+        }),
+    });
+    let expected = Vec3::new(5.0 * cos(QUARTER / 3.0), 5.0 * sin(QUARTER / 3.0), 0.0);
+    assert!(third.dist(expected) < SOLVED, "{third:?}");
+}
+
+#[test]
+fn the_middle_of_a_curve_converted_from_two_objects_together_lies_on_neither() {
+    let s = solved(&[
+        converted_over(&[model(1), model(2)], 0.0, QUARTER),
+        point(Vec3::new(3.5, 3.5, 0.0)),
+        condition(G::Midpoint {
+            point: created(1, 0),
+            curve: created(0, 1),
+        }),
+    ]);
+    assert_eq!(s.points_on_sources(), Vec::<PointOnSource>::new());
 }
 
 #[test]

@@ -10,7 +10,7 @@
 )]
 #![allow(dead_code, reason = "ported solver: parts serve the fills still to be ported")]
 
-use pm_numerics::{acos, cos, sin};
+use pm_numerics::{Comparison, acos, classify, cos, sin};
 
 use super::*;
 
@@ -123,7 +123,9 @@ impl Sides {
 /// chain's best fit and its faces' mean normal, tilted up to `Policy::tilt_max`:
 /// the one whose projection shortens the chain least (a stretch seen
 /// end-on, e.g. a round's section starting along the wall it leaves, would
-/// fold the chain into a cusp over the plane), without crossing itself;
+/// fold the chain into a cusp over the plane), without crossing itself and
+/// enclosing an area (a chain that lies on itself, as a line and the same line
+/// back, encloses none over any plane and has no domain);
 /// nearer the first ones where it matters little. With the best score of
 /// the untilted planes.
 pub(super) fn fill_plane(
@@ -161,7 +163,10 @@ pub(super) fn fill_plane(
     let polys_at = |dm: &Domain| polys_of(loops, &pts.iter().map(|&p| dm.at(p)).collect::<Vec<_>>());
     let wedges = wedges_at_corners(src, chain, prev);
     let kept_at = |dm: &Domain, area: f64| kept_over(chain, prev, next, pts, &wedges, dm, area);
-    let (domain, flat_best) = best_domain(cands, centre, &polys_at, &kept_at, four_sided);
+    // The area a fill of this size cannot tell from none: its tolerance times its size.
+    let size = diagonal(pts);
+    let least_area = tol_of(size) * size;
+    let (domain, flat_best) = best_domain(cands, centre, &polys_at, &kept_at, four_sided, least_area);
     (domain.map(|d| d.0), flat_best)
 }
 
@@ -351,16 +356,18 @@ pub(super) fn kinks_of(src: &MeowSource, chain: &[FillEdge], prev: &[usize], dm:
 /// The plane a fill is made over, of the candidates (normal, tilt): the
 /// best by what of the chain it keeps (`kept_at`, of the plane and the
 /// chain's signed area over it, less the tilt's cost)
-/// without folding it (`polys_at`), tilted only where the untilted ones do
-/// not hold it well; with the best score of the untilted planes. A
-/// four-sided chain (`four_sided`) stops looking where the untilted planes
-/// fold it (it is filled over its rectangle).
+/// without folding it (`polys_at`: crossing itself, or enclosing no more than
+/// `least_area`, the area a fill cannot tell from none), tilted only where
+/// the untilted ones do not hold it well; with the best score of the untilted
+/// planes. A four-sided chain (`four_sided`) stops looking where the untilted
+/// planes fold it (it is filled over its rectangle).
 fn best_domain(
     cands: Vec<(Vec3, f64)>,
     centre: Vec3,
     polys_at: &dyn Fn(&Domain) -> Loops2,
     kept_at: &dyn Fn(&Domain, f64) -> f64,
     four_sided: bool,
+    least_area: f64,
 ) -> (Option<(Domain, f64, f64)>, f64) {
     let mut domain: Option<(Domain, f64, f64)> = None;
     let mut flat_best = f64::MIN;
@@ -373,7 +380,8 @@ fn best_domain(
         let polys = polys_at(&dm);
         let area = polys.area();
         let score = kept_at(&dm, area) - th * Policy::DEFAULT.tilt_cost;
-        if th == 0.0 && !tangled(&polys) {
+        let folded = tangled(&polys) || !encloses(area, least_area);
+        if th == 0.0 && !folded {
             flat_best = flat_best.max(score);
         }
         // (a four-sided chain the untilted planes do not hold: over its
@@ -390,7 +398,7 @@ fn best_domain(
         {
             break;
         }
-        if domain.as_ref().is_some_and(|d| d.1 >= score) || tangled(&polys) {
+        if domain.as_ref().is_some_and(|d| d.1 >= score) || folded {
             continue;
         }
         // (counter-clockwise, holes clockwise: the plane's normal the fill's
@@ -410,6 +418,16 @@ fn best_domain(
         ));
     }
     (domain, flat_best)
+}
+
+/// Whether polygons of the signed area `area` enclose an area: more than `least_area` of either sign. An area that
+/// a fill cannot tell from none (a chain that lies on itself, a line and the same line back) is a clean failure, as
+/// none.
+fn encloses(area: f64, least_area: f64) -> bool {
+    match classify(area.abs(), least_area) {
+        Comparison::Greater => true,
+        Comparison::Within | Comparison::Less => false,
+    }
 }
 
 /// Whether a chain's polygons over a plane cross themselves or each other

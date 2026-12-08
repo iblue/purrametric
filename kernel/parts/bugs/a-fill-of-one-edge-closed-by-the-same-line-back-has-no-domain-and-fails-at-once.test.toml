@@ -1,0 +1,67 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A fill (G2) of one straight edge of a sheet: its chain, closed by a line between its ends, lies on itself and bounds no domain. It refined a grid over the line for tens of seconds and ended as Surface."
+
+[fails]
+feature = "MeowNurbs 3"
+error = "Operation.Meow.NoDomain"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 8238.147725986628
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹TrimSurface 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1) ‹TrimSurface 1: Piece, Rank 2›)›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 8238.147725328039
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 24841.021379982805
+
+[[bodies]]
+name = "MeowNurbs 2 · Body()"
+shells = 1
+faces = 1
+edges = 5
+vertices = 5
+genus = 0
+area = 1928.9423267539482
+
+[[bodies]]
+name = "Mirror 1 · Copy(MeowNurbs 2 · Body())"
+shells = 1
+faces = 1
+edges = 5
+vertices = 5
+genus = 0
+area = 1928.9423267539482
+
+[[bodies]]
+name = "Extrude 8 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1199.999999947856
+
+[budget]
+curve_evaluations = 150000
+surface_evaluations = 100000
+
+[budget.time_ms]
+"MeowNurbs 3" = 100

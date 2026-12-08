@@ -2,9 +2,10 @@
 //! features can cut an edge where a point of a sketch lies on it.
 //!
 //! **Rule.** A point lies on an object outside the sketch by what the sketch says if a derivation yields it from that
-//! object alone (e.g. where an edge pierces the plane of the sketch), or if it is held on a curve a derivation yields
-//! from that object alone (a point on a converted edge, also the end of a curve held there). The object is named as
-//! the derivation names its source. A point yielded from several sources together, or held on a curve yielded so,
+//! object alone (e.g. where an edge pierces the plane of the sketch), or if it lies on a curve a derivation yields
+//! from that object alone by the structure of the sketch ([`Sketch::points_on`]: a point a constraint holds on the
+//! curve, as `PointOnCurve`, `Midpoint` and `CurveFraction` do, of a converted edge, also the end of a curve held
+//! there). The object is named as the derivation names its source. A point yielded from several sources together, or held on a curve yielded so,
 //! lies on none of them alone, and a point that only lies near such a curve lies on nothing: the sketch says it, a
 //! search for coincidences does not. Whether the point lies on the object in space (a point on the projection of an
 //! edge into the plane of a sketch lies on the edge only where the edge lies in that plane) is for whoever knows the
@@ -14,7 +15,6 @@
 
 use pm_naming::{Name, NameBody};
 
-use crate::constraint::{Constraint, GeometricConstraint};
 use crate::id::SketchPointId;
 use crate::sketch::Sketch;
 
@@ -96,14 +96,14 @@ impl Sketch {
             .filter(|(_, p)| p.derivation.is_some())
             .filter_map(|(point, p)| one_source(&p.name).map(|source| PointOnSource { point, source }))
             .collect();
-        for (_, c) in self.constraints() {
-            if let Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve }) = c.constraint {
-                let e = self.entity(curve);
-                if e.derivation.is_some()
-                    && let Some(source) = one_source(&e.name)
-                {
-                    found.push(PointOnSource { point, source });
-                }
+        for (entity, e) in self.own_entities() {
+            if e.derivation.is_some()
+                && let Some(source) = one_source(&e.name)
+            {
+                found.extend(self.points_on(entity).map(|point| PointOnSource {
+                    point,
+                    source: source.clone(),
+                }));
             }
         }
         found.sort_by(|a, b| a.point.cmp(&b.point).then_with(|| a.source.cmp(&b.source)));
