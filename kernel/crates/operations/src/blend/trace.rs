@@ -89,7 +89,7 @@ use pm_trace::{Module, Span, Trace};
 use super::cap::{
     CapAgainst, CapCut, CapEnd, CapPointOn, CapSeam, EdgeCrossing, MitreEnd, PieceCap, SideWay, cap_points, side_way,
 };
-use super::definition::{Chain, RunOut, ends_in_a_crease, smooth_for_ball};
+use super::definition::{Chain, End, RunOut, ends_in_a_crease, smooth_for_ball};
 use super::sheet::{
     AcrossTheData, CornerOn, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses,
     band_region, centre_side, inside, mitre_limit, reversed, tight_band_region, widened_band_region,
@@ -268,15 +268,25 @@ fn step_extended(world: &World, traced: &[TracedPiece]) {
     });
 }
 
-/// The blend of an edge between the faces of its lanes: its surface with its contact and cross curves, and which face
-/// is the left and the right support.
+/// The blend of an edge: its surface with its contact and cross curves, which face of the edge is the left and the right
+/// one, and the faces the ball stands on.
+///
+/// Invariant: `supports` are `faces` and `passed` is empty, except where the blend on the faces of the edge has no
+/// cross section and the ball stands on the faces its neighbour at a joint gives it ([`seeded_blend_of_edge`]): there a
+/// side whose support is another face passes the faces of the way from the face of the edge to that support. Established
+/// by [`blend_of_edge`] and [`seeded_blend_of_edge`].
 pub(super) struct EdgeBlended {
     /// The blend surface over the edge, folded where the types allow it.
     pub blended: Blended,
-    /// The faces left and right of the blend, see [`SupportSide`].
+    /// The faces of the edge left and right of the blend, see [`SupportSide`].
     pub faces: [FaceId; 2],
     /// The lanes of the edge in these faces.
     pub lanes: [LaneId; 2],
+    /// The faces the ball rolls on, left and right: the surfaces of `blended`.
+    pub supports: [FaceId; 2],
+    /// Per side the faces the ball passes without standing on them, in the order of the way from the face of the edge
+    /// to its support ([`TracedPiece::passed`]).
+    pub passed: [Vec<FaceId>; 2],
     /// Where the band crosses the axis of its folded blend, beyond which it folds: the band is trimmed there where
     /// the chain goes on at both ends of the edge ([`trimmed_folds`]).
     pub apex: Option<BandApex>,
@@ -295,8 +305,10 @@ pub(super) struct EdgeBlended {
 /// kept with the apex; whether it may be trimmed there decides [`trimmed_folds`], which knows the ends of the piece.
 ///
 /// # Errors
-/// [`BlendError::TooBig`] where there is no cross section, or where the band between the contact curves folds
-/// ([`Blended::band_folds`]) other than beyond the axis it crosses once.
+/// [`Unblended::NoSection`] with [`BlendError::TooBig`] where there is no cross section on the faces of the edge, or
+/// with [`BlendUnsupported::RunOut`] where the blend runs out at an end; [`Unblended::Fails`] with
+/// [`BlendError::TooBig`] where the band between the contact curves folds ([`Blended::band_folds`]) other than beyond
+/// the axis it crosses once, and with the other failures of the surface.
 ///
 /// # Cost
 /// Folded O(1); otherwise the fit of the blend surface over the edge and its check for running backwards.
@@ -305,19 +317,62 @@ pub(super) fn blend_of_edge(
     edge: EdgeId,
     chain: &Chain,
     along: &Continuations,
-) -> Result<EdgeBlended, BlendError> {
+) -> Result<EdgeBlended, Unblended> {
     let e = world.edge(edge);
-    let [left, right] = support_lanes(e, chain.convex);
+    let faces = support_lanes(e, chain.convex).map(|lane| lane.face().id());
     let run_outs = chain.run_outs[&edge];
     let range = (e.t0(), e.t1());
     let section = chain.section_along(edge);
     let blended = edge_blend(world, edge, range, &section, chain.convex, run_outs, along).map_err(|why| match why {
         BlendSurfaceError::NoSection(_) if run_outs.iter().any(Option::is_some) => {
-            BlendError::Unsupported(BlendUnsupported::RunOut(edge))
+            Unblended::NoSection(BlendError::Unsupported(BlendUnsupported::RunOut(edge)))
         }
-        _ => surface_failure(edge, why),
+        BlendSurfaceError::NoSection(_) => Unblended::NoSection(surface_failure(edge, why)),
+        BlendSurfaceError::TooNarrow(_) | BlendSurfaceError::Unsupported => {
+            Unblended::Fails(surface_failure(edge, why))
+        }
     })?;
-    let apex = match blended.band_folds(range.0, range.1) {
+    edge_blended(world, (edge, chain), blended, (faces, [Vec::new(), Vec::new()])).map_err(Unblended::Fails)
+}
+
+/// Why the blend of an edge on the faces of the edge failed ([`blend_of_edge`]).
+#[derive(Debug)]
+pub(super) enum Unblended {
+    /// The blend has no cross section on the faces of the edge somewhere along it: the ball may stand on the faces its
+    /// neighbour at a joint gives it ([`seeded_blend_of_edge`]).
+    NoSection(BlendError),
+    /// Any other failure.
+    Fails(BlendError),
+}
+
+impl Unblended {
+    /// The failure of the operation.
+    pub(super) fn failure(self) -> BlendError {
+        match self {
+            Unblended::NoSection(failure) | Unblended::Fails(failure) => failure,
+        }
+    }
+}
+
+/// The blend `blended` of the edge `edge` of `chain` standing on `supports` and passing `passed`
+/// ([`EdgeBlended::supports`], [`EdgeBlended::passed`]), with the apex of its band where it folds beyond the axis of
+/// its folded blend.
+///
+/// # Errors
+/// [`BlendError::TooBig`] where the band between the contact curves folds ([`Blended::band_folds`]) other than beyond
+/// the axis it crosses once.
+///
+/// # Cost
+/// The check of the blend over the edge for running backwards.
+fn edge_blended(
+    world: &World,
+    (edge, chain): (EdgeId, &Chain),
+    blended: Blended,
+    (supports, passed): ([FaceId; 2], [Vec<FaceId>; 2]),
+) -> Result<EdgeBlended, BlendError> {
+    let e = world.edge(edge);
+    let [left, right] = support_lanes(e, chain.convex);
+    let apex = match blended.band_folds(e.t0(), e.t1()) {
         None => None,
         Some(t) => Some(blended.apex().ok_or(BlendError::TooBig(edge, t))?),
     };
@@ -325,8 +380,10 @@ pub(super) fn blend_of_edge(
         blended,
         faces: [left.face().id(), right.face().id()],
         lanes: [left.id(), right.id()],
+        supports,
+        passed,
         apex,
-        run_outs,
+        run_outs: chain.run_outs[&edge],
     })
 }
 
@@ -372,15 +429,9 @@ pub(super) fn edge_blend(
         BlendStart::Edge(seeds(t0))
     } else {
         let middle = (t0 + t1) / 2.0;
-        let end = |k: usize, t: f64| {
-            run_outs[k].map(|how| match how {
-                RunOut::Tangent => RunOutEnd::Tangent(seeds(t)),
-                RunOut::Point | RunOut::Section(_) => RunOutEnd::Meets,
-            })
-        };
         BlendStart::RunOuts(BlendRunOuts {
             start: RunOutStart::Grown(middle, seeds(middle)),
-            ends: [end(0, t0), end(1, t1)],
+            ends: run_out_ends(run_outs, seeds, (t0, t1)),
         })
     };
     Surface::blend_opening(
@@ -394,6 +445,27 @@ pub(super) fn edge_blend(
         Some(left.inward(t0) + right.inward(t0)),
         along.of(e),
     )
+}
+
+/// How the blend of an edge over (t0, t1) ends at its ends where it runs out there (`run_outs`, by phase A): where the
+/// supports become tangent ([`RunOut::Tangent`]) in the limit of its cross section, whose system is seeded by `seeds` at
+/// that end, the places of the edge on the faces whose touch it is; where a contact curve meets the edge while they still
+/// open, at the cross section solved there ([`RunOutEnd::Meets`]).
+///
+/// # Cost
+/// O(1) and `seeds` at an end that becomes tangent.
+fn run_out_ends(
+    run_outs: [Option<RunOut>; 2],
+    seeds: impl Fn(f64) -> [Vec2; 2],
+    (t0, t1): (f64, f64),
+) -> [Option<RunOutEnd>; 2] {
+    let end = |k: usize, t: f64| {
+        run_outs[k].map(|how| match how {
+            RunOut::Tangent => RunOutEnd::Tangent(seeds(t)),
+            RunOut::Point | RunOut::Section(_) => RunOutEnd::Meets,
+        })
+    };
+    [end(0, t0), end(1, t1)]
 }
 
 /// The support of the blend of an edge in the face of `lane`, one of its [`support_lanes`]: the surface of the face
@@ -3499,6 +3571,9 @@ fn trace_reaching(
     // if no corner ([`standing_corner`]) takes them.
     let mut standing: Vec<(usize, EdgeId, BlendError)> = Vec::new();
     let mut rolling = Vec::with_capacity(edges.len());
+    // The edges whose blend has no cross section on their faces, with that failure: the ball stands on the faces a
+    // neighbour at a joint gives it, where one has a blend ([`seeded_blend_of_edge`]).
+    let mut unseeded: Vec<(usize, EdgeId, BlendError)> = Vec::new();
     for &(c, edge) in &edges {
         match Trace::span(Span::BlendOfEdge, Module::Operations, || {
             blend_of_edge(world, edge, &chains[c], along)
@@ -3507,13 +3582,48 @@ fn trace_reaching(
                 blends.push(blend);
                 rolling.push((c, edge));
             }
-            Err(failure @ (BlendError::TooBig(..) | BlendError::Unsupported(BlendUnsupported::RunOut(_))))
-                if !rounds_under_a_standing_ball(world, edge, &chains[c]).is_empty() =>
-            {
-                standing.push((c, edge, failure));
+            Err(unblended) => {
+                let sectionless = matches!(unblended, Unblended::NoSection(_));
+                let failure = unblended.failure();
+                if matches!(
+                    failure,
+                    BlendError::TooBig(..) | BlendError::Unsupported(BlendUnsupported::RunOut(_))
+                ) && !rounds_under_a_standing_ball(world, edge, &chains[c]).is_empty()
+                {
+                    standing.push((c, edge, failure));
+                } else if sectionless {
+                    unseeded.push((c, edge, failure));
+                } else {
+                    return Err(failure);
+                }
             }
-            Err(failure) => return Err(failure),
         }
+    }
+    // An edge seeded by a neighbour is the neighbour of the next one along the chain: the seeds go round until none
+    // is found.
+    loop {
+        let mut seeded = false;
+        let mut left = Vec::with_capacity(unseeded.len());
+        for (c, edge, failure) in unseeded {
+            let blend = Trace::span(Span::BlendOfEdge, Module::Operations, || {
+                seeded_blend_of_edge(world, options, (edge, &chains[c]), (&rolling, &blends), along)
+            })?;
+            match blend {
+                Some(blend) => {
+                    blends.push(blend);
+                    rolling.push((c, edge));
+                    seeded = true;
+                }
+                None => left.push((c, edge, failure)),
+            }
+        }
+        unseeded = left;
+        if !seeded {
+            break;
+        }
+    }
+    if let Some((_, _, failure)) = unseeded.into_iter().next() {
+        return Err(failure);
     }
     let mut edges = rolling;
     let index_of: BTreeMap<EdgeId, usize> = edges.iter().enumerate().map(|(i, &(_, e))| (e, i)).collect();
@@ -5266,7 +5376,8 @@ fn strip_crossing(
 
 /// The edge of `face` that the straight line in its parameter plane from `from` to `to` crosses first, and where
 /// along the line (0 at `from`, 1 at `to`); none if the line stays inside. The edge `entered`, which the line starts
-/// on, does not count. For the blend of the edge `blended`.
+/// on, does not count, nor does a place where the line passes into the face: a line that starts on the boundary, at a
+/// vertex of `entered`, enters there and crosses the edge it leaves by. For the blend of the edge `blended`.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] if the crossings fail.
@@ -5288,6 +5399,7 @@ fn line_crossing(
         .map_err(|why| BlendError::IntersectionFailed(BlendCell::Blend(blended), super::SewPartner::Face(face), why))?;
     Ok(crossings
         .iter()
+        .filter(|c| c.kind != Transition::Entering)
         .flat_map(|c| c.lanes.iter().map(move |span| (span, c.t0)))
         .map(|(span, t)| (on.lane_at(span.lane).edge().id(), t))
         .find(|&(e, _)| e != entered))
@@ -5319,6 +5431,214 @@ fn support_stations(world: &World, support: FaceId, edge: EdgeId, over: Range, r
     places.sort_by(|a, b| compare_exact(*a, *b, "parameters on an edge sorted to find the spans between them"));
     places.dedup_by(|a, b| same_parameter(*a, *b));
     places.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect()
+}
+
+/// The blend of `edge` of `chain` whose blend on the faces of the edge has no cross section somewhere along it
+/// ([`Unblended::NoSection`]), seeded by a neighbour at a joint: the place of the contact comes from the cross section
+/// of the neighbour there, and the ball stands on the face on which its contact point lies ([`seeded_at`]). `rolling`
+/// are the edges that have a blend and `blends` those blends, in the same order. The joint at the start of the edge is
+/// asked before the one at its end; the blend is the first that runs from the cross section of its joint over the whole
+/// edge.
+///
+/// Empty where no joint of the edge has a neighbour with a blend, or where no blend from a joint reaches over the edge.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the crossings of a line of the way fail.
+///
+/// # Cost
+/// Per joint with a neighbour one cross section of it, and per face of the way the crossings of a line in its parameter
+/// plane and the fit of a blend surface over the edge.
+fn seeded_blend_of_edge(
+    world: &World,
+    options: &BlendOptions,
+    (edge, chain): (EdgeId, &Chain),
+    (rolling, blends): (&[(usize, EdgeId)], &[EdgeBlended]),
+    along: &Continuations,
+) -> Result<Option<EdgeBlended>, BlendError> {
+    for at_end in [false, true] {
+        for joint in &chain.joints {
+            let [first, second] = joint.ends;
+            let Some(other) = [(first, second), (second, first)]
+                .into_iter()
+                .find(|&(mine, _)| mine == (edge, at_end))
+                .map(|(_, other)| other)
+            else {
+                continue;
+            };
+            let Some(n) = rolling.iter().position(|&(_, x)| x == other.0) else {
+                continue;
+            };
+            if let Some(blend) = seeded_at(world, options, (edge, chain, at_end), (other, &blends[n]), along)? {
+                return Ok(Some(blend));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The blend of `edge` of `chain` seeded by the neighbour `neighbour`, the blend of the end `other` of the edge joined to
+/// the end of `edge` at its end if `at_end` (its start otherwise), [`seeded_blend_of_edge`].
+///
+/// The contact points of the cross section of the neighbour at the joint are the places of the contact on its supports,
+/// both sides swapped where the two edges meet the vertex with the same end and so run against each other. Per side
+/// the ball stands on the face on which its place lies, the face of the edge first: a place on the edge between the
+/// face of the neighbour and the face of the edge lies on the face of the edge, as the corner of a joint lies on the
+/// edge between both supports ([`on_edge_within`]). Where the place lies off its face, the way goes on along the
+/// straight line in the parameter plane of that face from where the way entered it (the edge of the neighbour at the
+/// joint, then the edge crossed last) to the place, over the first edge the line crosses, onto the face beyond if the
+/// ball goes over that edge ([`goes_over_smooth_edge`]); on that face the place is that of the contact point of the
+/// ball that stands on it at the joint, the cross section of a blend of `edge` on the faces reached, started from the
+/// place where the line crossed into the face. As for a piece that stands beyond its support from the start
+/// ([`cliff_from_start`]). The blend of `edge` on the faces reached starts at the cross section of the joint and runs
+/// over the edge (where it runs out at an end, it closes there as on the faces of the edge, [`run_out_ends`]). A side
+/// whose face reached is not the face of the edge passes that face and the faces left behind on the way
+/// ([`EdgeBlended::passed`]).
+///
+/// Empty where the neighbour has no cross section at the joint, the way meets an edge the ball does not go over or
+/// comes back to a face it left, a blend of the way has no cross section over the edge, or the blend reached folds.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the crossings of a line fail.
+///
+/// # Cost
+/// One cross section of the neighbour; per face of the way the crossings of a line and the fit of a blend surface over
+/// the edge, and one more fit where the way is empty.
+fn seeded_at(
+    world: &World,
+    options: &BlendOptions,
+    (edge, chain, at_end): (EdgeId, &Chain, bool),
+    ((neighbour_edge, neighbour_at_end), neighbour): (End, &EdgeBlended),
+    along: &Continuations,
+) -> Result<Option<EdgeBlended>, BlendError> {
+    let e = world.edge(edge);
+    let n = world.edge(neighbour_edge);
+    let t = if at_end { e.t1() } else { e.t0() };
+    let u = if neighbour_at_end { n.t1() } else { n.t0() };
+    let Some(places) = neighbour.blended.start_places(u) else {
+        return Ok(None);
+    };
+    // Both edges meet the vertex with their starts or both with their ends: they run against each other.
+    let theirs = |side: usize| if at_end == neighbour_at_end { 1 - side } else { side };
+    let mut on: [FaceId; 2] = std::array::from_fn(|side| neighbour.supports[theirs(side)]);
+    let mut place: [Vec2; 2] = std::array::from_fn(|side| places[theirs(side)]);
+    let mut entered = [(neighbour_edge, u); 2];
+    let mut left: [Vec<FaceId>; 2] = [Vec::new(), Vec::new()];
+    let section = chain.section_along(edge);
+    let lanes = support_lanes(e, chain.convex);
+    // The way starts at the face of the edge: a contact point on the edge between the face of the neighbour and the
+    // face of the edge lies on the face of the edge, as the corner of a joint lies on the edge between both supports.
+    for side in 0..2 {
+        let own = lanes[side].face().id();
+        if on[side] == own || !on_support(world, (on[side], place[side])) {
+            continue;
+        }
+        let Ok(point) = neighbour
+            .blended
+            .contact_at([SupportSide::Left, SupportSide::Right][theirs(side)], u)
+        else {
+            return Ok(None);
+        };
+        let between = world.face(own).lanes().map(|lane| lane.edge()).find_map(|x| {
+            x.lane_in(on[side])?;
+            // The contact point of a solved cross section is exact to the linear resolution.
+            on_edge_within(x, point, (LINEAR_RESOLUTION, chain.radius)).map(|t| (x, t))
+        });
+        if let Some((x, t)) = between
+            && let Some(lane) = x.lane_in(own)
+        {
+            on[side] = own;
+            place[side] = lane.pcurve().eval(t);
+            entered[side] = (x.id(), t);
+        }
+    }
+    let blend = |on: [FaceId; 2], seeds: [Vec2; 2]| {
+        let support = |f: FaceId| {
+            let face = world.face(f);
+            BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
+        };
+        let run_outs = chain.run_outs[&edge];
+        let start = if run_outs.iter().all(Option::is_none) {
+            BlendStart::Section(t, seeds)
+        } else {
+            BlendStart::RunOuts(BlendRunOuts {
+                start: RunOutStart::Section(t, seeds),
+                ends: run_out_ends(run_outs, |s| lanes.map(|l| l.pcurve().eval(s)), (e.t0(), e.t1())),
+            })
+        };
+        Surface::blend_opening(
+            &support(on[0]),
+            &support(on[1]),
+            &section,
+            e.curve(),
+            (e.t0(), e.t1()),
+            false,
+            start,
+            None,
+            along.of(e),
+        )
+        .ok()
+    };
+    let mut blended = None;
+    while let Some(side) = (0..2).find(|&side| !on_support(world, (on[side], place[side]))) {
+        let Some(lane) = world.edge(entered[side].0).lane_in(on[side]) else {
+            return Ok(None);
+        };
+        let surface = world.face(on[side]).surface();
+        let from = lane.pcurve().eval(entered[side].1);
+        let to = surface.unrolled(place[side], from);
+        // A straight line in the parameter plane is exact on its surface: its tolerance is the linear resolution.
+        let Some((out, along_line)) =
+            line_crossing(world, on[side], (from, to), LINEAR_RESOLUTION, (entered[side].0, edge))?
+        else {
+            return Ok(None);
+        };
+        let over = world.edge(out);
+        let next = over.faces().map(|f| f.id()).find(|&f| f != on[side]);
+        let Some(next) = next.filter(|f| !left[side].contains(f)) else {
+            return Ok(None);
+        };
+        if !goes_over_smooth_edge(world, options, chain.convex, over, on[side], along) {
+            return Ok(None);
+        }
+        let crossed = from + (to - from) * along_line;
+        let (s, _) = over
+            .curve()
+            .project(surface.eval(crossed.x, crossed.y), over.t0(), over.t1());
+        let Some(beyond) = over.lane_in(next) else {
+            return Ok(None);
+        };
+        left[side].push(on[side]);
+        on[side] = next;
+        entered[side] = (out, s);
+        let mut seeds = place;
+        seeds[side] = beyond.pcurve().eval(s);
+        let Some(found) = blend(on, seeds) else {
+            return Ok(None);
+        };
+        let Some(at_joint) = found.start_places(t) else {
+            return Ok(None);
+        };
+        place = at_joint;
+        blended = Some(found);
+    }
+    let Some(blended) = blended.or_else(|| blend(on, place)) else {
+        return Ok(None);
+    };
+    // The faces of the way from the face of the edge to the support: the face of the edge, then those left behind.
+    let passed: [Vec<FaceId>; 2] = std::array::from_fn(|side| {
+        let own = lanes[side].face().id();
+        if on[side] == own {
+            return Vec::new();
+        }
+        let mut way = vec![own];
+        for &f in &left[side] {
+            if f != on[side] && !way.contains(&f) {
+                way.push(f);
+            }
+        }
+        way
+    });
+    Ok(edge_blended(world, (edge, chain), blended, (on, passed)).ok())
 }
 
 /// What a ball stands on from the start where its strip overflows a support ([`cliff_from_start`]).
@@ -7253,8 +7573,8 @@ impl<'w> Builder<'w> {
             blended,
             range,
             rolls_on: [None; 2],
-            passed: [Vec::new(), Vec::new()],
-            supports: blend.faces,
+            passed: blend.passed.clone(),
+            supports: blend.supports,
             width,
             reach: largest_exact(
                 reach,
@@ -14635,3 +14955,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "trace_seed_tests.rs"]
+mod seed_tests;

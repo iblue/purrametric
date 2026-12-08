@@ -1,0 +1,13 @@
+# Checked against closed forms of the Body before and of the cross sections of the round, see the description.
+description = "A block of 40 × 30 × 10 mm whose top rim is rounded with 3 mm (the four top Edges, mitred at the corners), with a blind bore of radius 1.5 mm along y from the plane y = 0 out through the front wall y = 15, its axis at z = 6: its rim at the front runs on the front wall and, from z = 7 up to 7.5, on the round of the top front Edge, tangent to the wall along a smooth Edge. The Fillet of 1 mm of both rims of the bore. The contact curve of the piece of the front rim on the wall leaves the wall across that smooth Edge near both ends of the piece and runs on on the round, where the support changes (three Faces of that piece). The Body before the Fillet: 11633.9345 mm³ against 11633.9317 mm³ from closed forms (the block, less the rounds of the top rim, (1 − π/4) R² along each Edge shortened at both mitres by twice the offset of the centroid of the spandrel, 0.2234 R, less the bore up to the front surface, integrated over its disc). The Fillet removes 1.67794 mm³ against 1.67655 mm³: at the front rim 3.3979 mm³ from the cross sections between the bore, the wall, the round and the ball in the planes across the motion of the ball on the exact surfaces, swept along their centroids, less what the concave round of the bottom of the bore adds, 2π (1.5 − 0.2234) (1 − π/4) = 1.7213 mm³."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 17
+edges = 35
+vertices = 20
+genus = 0
+volume = 11632.256573841387
+area = 3746.6901122223767
+centroid = [-0.000000000000005244145372463852, -0.0726052801137899, 4.894015856046526]
