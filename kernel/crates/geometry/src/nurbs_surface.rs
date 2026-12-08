@@ -1663,11 +1663,11 @@ impl NurbsSurface {
         };
         let (pu, pv) = pair(&transition);
         let patch = self.patch(&pu, &pv);
-        let start = |patch: &Patch| {
+        let start = |region: Box2| {
             let (a, b) = if across == 0 {
-                (patch.region.min.x, patch.region.max.x)
+                (region.min.x, region.max.x)
             } else {
-                (patch.region.min.y, patch.region.max.y)
+                (region.min.y, region.max.y)
             };
             if end == End::Max { a - e } else { e - b }
         };
@@ -1733,47 +1733,57 @@ impl NurbsSurface {
     /// over the whole of `patch` ([`side_of`]), at every depth: the rounding of a coefficient of a part comes from
     /// the points of `patch`, whose differences it forms, and does not shrink with the part, while the coefficients
     /// do (by a quarter per halving, so that the resolution lies far below them down to the greatest depth).
-    fn unproven(&self, patch: &Patch, m: Vec3, start: &impl Fn(&Patch) -> f64) -> Option<f64> {
+    ///
+    /// `start` gives the start in s of a piece from its region in the parameter plane.
+    ///
+    /// # Cost
+    /// The numerator of the normal of every piece looked at; a piece is cut from its parent only when it is looked at,
+    /// so the quarters that start no earlier than the earliest unproven piece are never cut.
+    fn unproven(&self, patch: &Patch, m: Vec3, start: &impl Fn(Box2) -> f64) -> Option<f64> {
         let mut earliest = f64::INFINITY;
         let size = self.normals(patch).size();
         self.search_unproven(patch, m, size, 0, start, &mut earliest);
         earliest.is_finite().then_some(earliest)
     }
 
+    /// The search of [`NurbsSurface::unproven`] below `patch`, at the depth `depth` of halvings, lowering `earliest` to
+    /// the start of every unproven piece at the greatest depth it finds. `patch` starts before `earliest`.
     fn search_unproven(
         &self,
         patch: &Patch,
         m: Vec3,
         size: f64,
         depth: usize,
-        start: &impl Fn(&Patch) -> f64,
+        start: &impl Fn(Box2) -> f64,
         earliest: &mut f64,
     ) {
-        if compare_exact(
-            start(patch),
-            *earliest,
-            "starts in s of pieces of one side: one no earlier than the earliest unproven adds nothing",
-        ) != Ordering::Less
-        {
-            return;
-        }
         if self.normals(patch).coefficients().all(|c| proves_positive(c, m, size)) {
             return;
         }
         if depth == REGULARITY_MAX_DEPTH {
-            *earliest = start(patch);
+            *earliest = start(patch.region);
             return;
         }
-        let mut children = patch.region.quarters().map(|q| patch.subdivided(q));
-        children.sort_by(|a, b| {
+        let mut quarters = patch.region.quarters();
+        quarters.sort_by(|&a, &b| {
             compare_exact(
                 start(a),
                 start(b),
                 "starts in s of the quarters of one patch sorted exactly; a tie keeps the order of the quarters",
             )
         });
-        for child in &children {
-            self.search_unproven(child, m, size, depth + 1, start, earliest);
+        for quarter in quarters {
+            // The quarters come in the order of their starts, and `earliest` only falls: once one starts no earlier
+            // than it, so do all after it.
+            if compare_exact(
+                start(quarter),
+                *earliest,
+                "starts in s of pieces of one side: one no earlier than the earliest unproven adds nothing",
+            ) != Ordering::Less
+            {
+                break;
+            }
+            self.search_unproven(&patch.subdivided(quarter), m, size, depth + 1, start, earliest);
         }
     }
 
