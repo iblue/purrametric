@@ -15,7 +15,6 @@ use crate::complex::{Complex, ComplexFace, SideEdge};
 use crate::frame::{CAP_DEGREE, FRAME_DEGREE};
 use crate::joints::LISTING_REVERSED;
 use crate::layout::{Geometry, Layout};
-use pm_geometry::SurfaceEval;
 
 /// The greatest density of the view: a side of a cell of level 1 has at most this many segments.
 pub const SUBD_DENSITY_MAX: u32 = 16;
@@ -204,7 +203,11 @@ impl Layout {
     /// `density` is a power of two and at least 2^(top level − 1), so that every side of a cell has a segment.
     ///
     /// # Cost
-    /// One evaluation of the surface with its first derivatives per point of the grids; allocation of the meshes only.
+    /// Per face the basis of the surface once per parameter of the grid in each direction ([`NurbsSurface::grid`]), and
+    /// per point the sum over the (p + 1)(q + 1) control points of its piece with the rows it shares with the points
+    /// beside it weighed once; allocation of the meshes and of the bases of a face only.
+    ///
+    /// [`NurbsSurface::grid`]: pm_geometry::NurbsSurface::grid
     ///
     /// # Examples
     /// ```
@@ -246,7 +249,7 @@ impl Layout {
     /// are unchanged and so are their edges).
     ///
     /// # Cost
-    /// The meshes of the faces that changed.
+    /// The meshes of the faces that changed, and the list of the meshes of the faces, O(faces) shared references.
     ///
     /// # Examples
     /// ```
@@ -300,44 +303,49 @@ impl Layout {
         let data = &self.patches[patch];
         let face: &ComplexFace = &complex.faces[patch];
         let q = Layout::segments(data.level, density);
-        let (m, n, faces): (usize, usize, Vec<u32>) = match &data.geometry {
-            Geometry::Rectangle { size, faces, .. } => (size[0], size[1], faces.clone()),
-            Geometry::Cell { .. } => (1, 1, vec![data.cage_faces[0]]),
+        let (m, n, faces): (usize, usize, &[u32]) = match &data.geometry {
+            Geometry::Rectangle { size, faces, .. } => (size[0], size[1], faces),
+            Geometry::Cell { .. } => (1, 1, &data.cage_faces[..1]),
         };
         let range = face.surface.knot_range();
         let (u0, v0) = (range.min.x, range.min.y);
         let (nu, nv) = (m * q + 1, n * q + 1);
-        let mut positions = Vec::with_capacity(nu * nv);
-        let mut normals = Vec::with_capacity(nu * nv);
         let sign = if face.reversed { -1.0 } else { 1.0 };
-        for i in 0..nu {
-            for j in 0..nv {
-                let (u, v) = (u0 + i as f64 / q as f64, v0 + j as f64 / q as f64);
-                let at = face.surface.derivatives(u, v, 1);
-                positions.push(at.at(0, 0));
-                let normal = at.at(1, 0).cross(at.at(0, 1)).normalized().unwrap_or(Vec3::ZERO);
-                normals.push(normal * sign);
-            }
-        }
+        let us: Vec<f64> = (0..nu).map(|i| u0 + i as f64 / q as f64).collect();
+        let vs: Vec<f64> = (0..nv).map(|j| v0 + j as f64 / q as f64).collect();
+        let mut positions = vec![Vec3::ZERO; nu * nv];
+        let mut normals = vec![Vec3::ZERO; nu * nv];
+        face.surface.grid(&us, &vs, 1).for_each(|i, j, at| {
+            positions[i * nv + j] = at.at(0, 0);
+            let normal = at.at(1, 0).cross(at.at(0, 1)).normalized().unwrap_or(Vec3::ZERO);
+            normals[i * nv + j] = normal * sign;
+        });
         // The points along the sides are those of the edges, so that the faces beside an edge agree to the bit.
         for (side, list) in face.sides.iter().enumerate() {
             for use_of in list {
                 place_on_edge(complex, face, side, use_of, Grid { q, nu, nv }, &mut positions);
             }
         }
+        // The two triangles of every quad, row by row along u, the cells of the rectangle in the order of its net.
         let mut triangles = Vec::with_capacity(2 * m * n * q * q);
         let mut cage_faces = Vec::with_capacity(2 * m * n * q * q);
         let index = |i: usize, j: usize| (i * nv + j) as u32;
-        for i in 0..m * q {
-            for j in 0..n * q {
-                let cage_face = self.cage.face_numbers[faces[(i / q) * n + j / q] as usize];
-                let (a, b, c, d) = (index(i, j), index(i + 1, j), index(i + 1, j + 1), index(i, j + 1));
-                if face.reversed {
-                    triangles.extend([[a, c, b], [a, d, c]]);
-                } else {
-                    triangles.extend([[a, b, c], [a, c, d]]);
+        for cell_i in 0..m {
+            for step_i in 0..q {
+                let i = cell_i * q + step_i;
+                for cell_j in 0..n {
+                    let cage_face = self.cage.face_numbers[faces[cell_i * n + cell_j] as usize];
+                    for step_j in 0..q {
+                        let j = cell_j * q + step_j;
+                        let (a, b, c, d) = (index(i, j), index(i + 1, j), index(i + 1, j + 1), index(i, j + 1));
+                        if face.reversed {
+                            triangles.extend([[a, c, b], [a, d, c]]);
+                        } else {
+                            triangles.extend([[a, b, c], [a, c, d]]);
+                        }
+                        cage_faces.extend([cage_face, cage_face]);
+                    }
                 }
-                cage_faces.extend([cage_face, cage_face]);
             }
         }
         FaceMesh {
@@ -357,40 +365,84 @@ pub(crate) struct Grid {
     pub(crate) nv: usize,
 }
 
-/// The places in the grid of the points along the piece of a side that an edge covers, in the order of the edge: the point
-/// k of the piece, k from 0 to the number of segments, at the place `slots[k]`.
+/// The places in the grid of the points along the piece of a side that an edge covers, in the order of the edge: the
+/// point k of the piece, k from 0 to the number of segments, at the place [`PieceSlots::slot`] of k.
+///
+/// Invariant: the places are those of a piece of the side of a grid of `nu` × `nv` points that holds `segments`
+/// segments and starts at the point `from` of the side; established by [`piece_slots`].
+///
+/// # Cost
+/// 64 bytes, `Copy`.
+#[derive(Clone, Copy)]
+pub(crate) struct PieceSlots {
+    side: usize,
+    segments: usize,
+    from: usize,
+    /// The points of a side that closes on itself, a ring, before its last point is its first; none for a side that
+    /// does not close.
+    ring: Option<usize>,
+    /// Whether the places run in the direction of the edge along the side.
+    same_direction: bool,
+    nu: usize,
+    nv: usize,
+}
+
+impl PieceSlots {
+    /// The number of segments of the piece: one less than its points.
+    pub(crate) fn segments(&self) -> usize {
+        self.segments
+    }
+
+    /// The place in the grid of the point `k` of the piece, k from 0 to the number of segments, in the order of the edge.
+    ///
+    /// # Preconditions
+    /// k ≤ the number of segments.
+    pub(crate) fn slot(&self, k: usize) -> usize {
+        let j = if self.same_direction { k } else { self.segments - k };
+        // A side that closes is a ring of grid points; a piece of it may run on past its end.
+        let along = match self.ring {
+            Some(ring) => (self.from + j) % ring,
+            None => self.from + j,
+        };
+        match self.side {
+            0 => along * self.nv,
+            1 => (self.nu - 1) * self.nv + along,
+            2 => along * self.nv + (self.nv - 1),
+            _ => along,
+        }
+    }
+
+    /// The places of all the points of the piece, in the order of the edge.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..=self.segments).map(|k| self.slot(k))
+    }
+}
+
+/// The places in the grid of the points along the piece of a side that an edge covers.
 ///
 /// # Parameters
 /// - `face`: the face the grid belongs to.
 /// - `side`: the side of the face.
 /// - `use_of`: the use of the edge by the side.
 /// - `grid`: the grid.
-pub(crate) fn piece_slots(face: &ComplexFace, side: usize, use_of: &SideEdge, grid: Grid) -> Vec<usize> {
+pub(crate) fn piece_slots(face: &ComplexFace, side: usize, use_of: &SideEdge, grid: Grid) -> PieceSlots {
     let Grid { q, nu, nv } = grid;
-    let same_direction = use_of.forward != LISTING_REVERSED[side];
     let (lo, hi) = (use_of.range.lo(), use_of.range.hi());
-    let segments = ((hi - lo) * q as f64).round() as usize;
-    let from = (lo * q as f64).round() as usize;
-    // A side that closes is a ring of grid points; a piece of it may run on past its end.
     let along_u = side.is_multiple_of(2);
     let periodic = if along_u {
         face.surface.u_knots().is_periodic()
     } else {
         face.surface.v_knots().is_periodic()
     };
-    let ring = if along_u { nu - 1 } else { nv - 1 };
-    let slot_along = |k: usize| {
-        let along = if periodic { (from + k) % ring } else { from + k };
-        match side {
-            0 => along * nv,
-            1 => (nu - 1) * nv + along,
-            2 => along * nv + (nv - 1),
-            _ => along,
-        }
-    };
-    (0..=segments)
-        .map(|j| slot_along(if same_direction { j } else { segments - j }))
-        .collect()
+    PieceSlots {
+        side,
+        segments: ((hi - lo) * q as f64).round() as usize,
+        from: (lo * q as f64).round() as usize,
+        ring: periodic.then(|| if along_u { nu - 1 } else { nv - 1 }),
+        same_direction: use_of.forward != LISTING_REVERSED[side],
+        nu,
+        nv,
+    }
 }
 
 /// Sets the points of the grid along the piece of a side to the points of its edge: the vertices at its ends and the
@@ -405,8 +457,8 @@ fn place_on_edge(
 ) {
     let edge = &complex.edges[use_of.edge];
     let slots = piece_slots(face, side, use_of, grid);
-    let segments = slots.len() - 1;
-    for (j, &slot) in slots.iter().enumerate() {
+    let segments = slots.segments();
+    for (j, slot) in slots.iter().enumerate() {
         positions[slot] = match edge.ends {
             Some([start, _]) if j == 0 => complex.vertices[start],
             Some([_, end]) if j == segments => complex.vertices[end],
@@ -417,8 +469,8 @@ fn place_on_edge(
         };
     }
     // A ring closes on itself: its last point is its first.
-    if edge.ends.is_none() && slots.len() > 1 {
-        positions[slots[segments]] = positions[slots[0]];
+    if edge.ends.is_none() && segments > 0 {
+        positions[slots.slot(segments)] = positions[slots.slot(0)];
     }
 }
 

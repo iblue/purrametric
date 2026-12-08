@@ -458,6 +458,7 @@ impl Basis {
     ///
     /// # Preconditions
     /// k ≤ the order the basis was computed with; r ≤ the degree.
+    #[inline]
     pub fn at(&self, k: usize, r: usize) -> f64 {
         assert!(
             k <= self.order,

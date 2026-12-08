@@ -17,6 +17,7 @@ use crate::complex::{Complex, ComplexEdge, ComplexFace, Component};
 use crate::frame::{CAP_DEGREE, CAP_ORDER, CellPoints, FRAME_DEGREE, FRAME_ORDER, FanPoints, Frames, SpokePoints};
 use crate::ids::CageFaceId;
 use crate::layout::{FanData, Geometry, Layout, RECTANGLE_DEGREE};
+use crate::store::PointStore;
 use crate::subd_error::SubdError;
 
 /// The knots of the clamped surface of one cell in a direction: one interval from 0 to 1.
@@ -62,13 +63,21 @@ fn direction_knots(
 /// - `net`: the control points row by row along u: (m + 3) × (n + 3), or m (n) points in a periodic direction.
 /// - `size`: the number of cells m and n.
 /// - `periodic`: the directions in which the band closes.
+/// - `previous`: the surface of the same rectangle before a move of some of its points, if there is one: its proofs of
+///   regularity are taken where the points are the same.
 ///
 /// # Errors
 /// [`NurbsError::Singular`] where the surface is not regular.
 ///
 /// # Cost
-/// The knot insertions at the ends (a few points per row and column) and the regularity check of the surface.
-fn rectangle_surface(net: &[Vec3], size: [usize; 2], periodic: [bool; 2]) -> Result<NurbsSurface, NurbsError> {
+/// The knot insertions at the ends (a few points per row and column) and the regularity check of the pairs of knot
+/// intervals that `previous` does not prove.
+fn rectangle_surface(
+    net: &[Vec3],
+    size: [usize; 2],
+    periodic: [bool; 2],
+    previous: Option<&NurbsSurface>,
+) -> Result<NurbsSurface, NurbsError> {
     let count = |cells: usize, periodic: bool| if periodic { cells } else { cells + RECTANGLE_DEGREE };
     let (nu, nv) = (count(size[0], periodic[0]), count(size[1], periodic[1]));
     assert_eq!(net.len(), nu * nv, "a rectangle has its net");
@@ -90,18 +99,60 @@ fn rectangle_surface(net: &[Vec3], size: [usize; 2], periodic: [bool; 2]) -> Res
     let nv = rows[0].len();
     let ordered: Vec<Vec3> = rows.iter().flat_map(|row| row.iter().map(|point| point.0)).collect();
     debug_assert_eq!(ordered.len(), nu * nv);
-    NurbsSurface::new(u_knots, v_knots, ordered, Vec::new())
+    surface_of(previous, u_knots, v_knots, ordered)
+}
+
+/// The surface of the knots and control points, taking the proofs of regularity from `previous` where it has the same
+/// piece (an update of a face: the surface of the same face before the move).
+fn surface_of(
+    previous: Option<&NurbsSurface>,
+    u_knots: Arc<KnotVector>,
+    v_knots: Arc<KnotVector>,
+    points: Vec<Vec3>,
+) -> Result<NurbsSurface, NurbsError> {
+    match previous {
+        Some(previous) => NurbsSurface::new_from(previous, u_knots, v_knots, points, Vec::new()),
+        None => NurbsSurface::new(u_knots, v_knots, points, Vec::new()),
+    }
+}
+
+/// Where the points of the store of a layout are read from while the faces are made: from a list of all of them, made
+/// at once where every point is read, or computed from the positions of the vertices where only some are.
+///
+/// Invariant: a point is the same from either, to the bit: the sum of the terms of its stencil in their order.
+#[derive(Clone, Copy)]
+enum Points<'a> {
+    /// The points of the store, all of them.
+    All(&'a [Vec3]),
+    /// The stencils of the store and the positions they are applied to as a point is asked for.
+    Asked {
+        store: &'a PointStore,
+        positions: &'a [Vec3],
+    },
+}
+
+impl Points<'_> {
+    /// The point `point` of the store.
+    ///
+    /// # Cost
+    /// O(1) from a list, O(the terms of its stencil) where asked for.
+    fn at(&self, point: u32) -> Vec3 {
+        match self {
+            Points::All(points) => points[point as usize],
+            Points::Asked { store, positions } => store.position(point as usize, positions),
+        }
+    }
 }
 
 /// The caps of the fans of a layout at some positions, made on first use.
 struct Caps<'a> {
     layout: &'a Layout,
-    points: &'a [Vec3],
+    points: Points<'a>,
     made: Vec<Option<Cap<Vec3>>>,
 }
 
 impl<'a> Caps<'a> {
-    fn new(layout: &'a Layout, points: &'a [Vec3]) -> Caps<'a> {
+    fn new(layout: &'a Layout, points: Points<'a>) -> Caps<'a> {
         Caps {
             layout,
             points,
@@ -114,7 +165,7 @@ impl<'a> Caps<'a> {
         let (layout, points) = (self.layout, self.points);
         self.made[fan].get_or_insert_with(|| {
             let data: &FanData = &layout.fans[fan];
-            let at = |p: u32| points[p as usize];
+            let at = |p: u32| points.at(p);
             let spokes = data
                 .spokes
                 .iter()
@@ -149,14 +200,21 @@ impl Layout {
             .collect()
     }
 
-    /// The surface of one face for the points of the store.
-    fn face_surface(&self, patch: usize, points: &[Vec3], caps: &mut Caps<'_>) -> Result<NurbsSurface, SubdError> {
+    /// The surface of one face for the points of the store, taking the proofs of regularity from the surface of the
+    /// same face before (`previous`) where the points of a piece are the same.
+    fn face_surface(
+        &self,
+        patch: usize,
+        points: Points<'_>,
+        caps: &mut Caps<'_>,
+        previous: Option<&NurbsSurface>,
+    ) -> Result<NurbsSurface, SubdError> {
         let result = match &self.patches[patch].geometry {
             Geometry::Rectangle {
                 size, periodic, net, ..
             } => {
-                let net: Vec<Vec3> = net.iter().map(|&p| points[p as usize]).collect();
-                rectangle_surface(&net, *size, *periodic)
+                let net: Vec<Vec3> = net.iter().map(|&p| points.at(p)).collect();
+                rectangle_surface(&net, *size, *periodic, previous)
             }
             Geometry::Cell { fan, cell } => {
                 let cell = *cell as usize;
@@ -164,21 +222,16 @@ impl Layout {
                     Cap::Quintic(nets) => {
                         let net: Vec<Vec3> = nets[cell].iter().flatten().copied().collect();
                         debug_assert_eq!(net.len(), CAP_ORDER * CAP_ORDER);
-                        NurbsSurface::new(
-                            single_interval(CAP_DEGREE),
-                            single_interval(CAP_DEGREE),
-                            net,
-                            Vec::new(),
-                        )
+                        surface_of(previous, single_interval(CAP_DEGREE), single_interval(CAP_DEGREE), net)
                     }
                     Cap::Frames(nets) => {
                         let net: Vec<Vec3> = nets[cell].iter().flatten().copied().collect();
                         debug_assert_eq!(net.len(), FRAME_ORDER * FRAME_ORDER);
-                        NurbsSurface::new(
+                        surface_of(
+                            previous,
                             single_interval(FRAME_DEGREE),
                             single_interval(FRAME_DEGREE),
                             net,
-                            Vec::new(),
                         )
                     }
                 }
@@ -198,83 +251,78 @@ impl Layout {
         }
     }
 
-    /// The face of the complex for a patch.
+    /// The face of the complex for a patch; `previous` is the face of the patch before a move, if there is one.
     fn face(
         &self,
         patch: usize,
-        points: &[Vec3],
+        points: Points<'_>,
         caps: &mut Caps<'_>,
         reversed: bool,
+        previous: Option<&ComplexFace>,
     ) -> Result<Arc<ComplexFace>, SubdError> {
         let data = &self.patches[patch];
         Ok(Arc::new(ComplexFace {
-            surface: self.face_surface(patch, points, caps)?,
+            surface: self.face_surface(patch, points, caps, previous.map(|face| &face.surface))?,
             key: data.key,
             kind: data.kind,
-            sides: data.sides.clone(),
+            sides: Arc::clone(&data.sides),
             reversed,
         }))
     }
 
-    /// The signed volume of every component of the cage (zero where the component has a boundary: it is of no use there)
-    /// and its size, the diagonal of its box.
-    fn component_volumes(&self, positions: &[Vec3]) -> Vec<(f64, f64)> {
-        let components = self.cage.component_closed.len();
-        let mut six_volumes = vec![0.0; components];
-        for f in 0..self.cage.face_count() {
-            let corners = self.cage.face_corners(f);
+    /// Whether the faces of component `component` of the cage are to be reversed: its signed volume is negative. A
+    /// component with a boundary has no volume and is not reversed.
+    ///
+    /// # Errors
+    /// [`SubdError::ZeroVolume`] for a closed component whose volume is zero within the resolution of the volume of its
+    /// size (the diagonal of its box), with its first face.
+    ///
+    /// # Cost
+    /// O(the faces of the component).
+    fn component_reversed(&self, component: usize, positions: &[Vec3]) -> Result<bool, SubdError> {
+        if !self.cage.component_closed[component] {
+            return Ok(false);
+        }
+        let faces = self.inverse.component_faces.of(component);
+        let mut six_volume = 0.0;
+        let mut around: Option<Box3> = None;
+        for &f in faces {
+            let corners = self.cage.face_corners(f as usize);
             let first = positions[corners[0] as usize];
             let sum: f64 = corners[1..]
                 .windows(2)
                 .map(|pair| first.dot(positions[pair[0] as usize].cross(positions[pair[1] as usize])))
                 .sum();
-            six_volumes[self.cage.face_component[f] as usize] += sum;
-        }
-        let mut boxes: Vec<Option<Box3>> = vec![None; components];
-        for f in 0..self.cage.face_count() {
-            let component = self.cage.face_component[f] as usize;
-            let corners = self.cage.face_corners(f).iter().map(|&v| positions[v as usize]);
-            let around = Box3::from_points(corners);
-            boxes[component] = Some(match boxes[component] {
-                Some(known) => known.union(&around),
-                None => around,
+            six_volume += sum;
+            let face_box = Box3::from_points(corners.iter().map(|&v| positions[v as usize]));
+            around = Some(match around {
+                Some(known) => known.union(&face_box),
+                None => face_box,
             });
         }
-        six_volumes
-            .iter()
-            .zip(&boxes)
-            .map(|(&six, b)| (six / SIX, b.map_or(0.0, |b| b.diagonal())))
-            .collect()
+        let volume = six_volume / SIX;
+        let size = around.map_or(0.0, |b| b.diagonal());
+        // A volume is a length times an area: its resolution is the linear resolution times the area of the size.
+        match classify(volume, LINEAR_RESOLUTION * size * size) {
+            Comparison::Greater => Ok(false),
+            Comparison::Less => Ok(true),
+            Comparison::Within => Err(SubdError::ZeroVolume {
+                face: self.cage.face_ids[*faces.first().expect("a component has a face") as usize],
+            }),
+        }
     }
 
     /// Whether the faces of every component are to be reversed, or the first closed component that has no volume.
     fn orientation(&self, positions: &[Vec3]) -> Result<Vec<bool>, SubdError> {
-        let mut reversed = Vec::new();
-        for (component, &(volume, size)) in self.component_volumes(positions).iter().enumerate() {
-            if !self.cage.component_closed[component] {
-                reversed.push(false);
-                continue;
-            }
-            // A volume is a length times an area: its resolution is the linear resolution times the area of the size.
-            match classify(volume, LINEAR_RESOLUTION * size * size) {
-                Comparison::Greater => reversed.push(false),
-                Comparison::Less => reversed.push(true),
-                Comparison::Within => {
-                    let face = (0..self.cage.face_count())
-                        .find(|&f| self.cage.face_component[f] as usize == component)
-                        .expect("a component has a face");
-                    return Err(SubdError::ZeroVolume {
-                        face: self.cage.face_ids[face],
-                    });
-                }
-            }
-        }
-        Ok(reversed)
+        (0..self.cage.component_closed.len())
+            .map(|component| self.component_reversed(component, positions))
+            .collect()
     }
 
-    /// The faces of the cage with two vertices that coincide: their cells have no extent.
-    fn degenerate_faces(&self, positions: &[Vec3]) -> Vec<CageFaceId> {
-        (0..self.cage.face_count())
+    /// The faces among `faces`, which are dense indices in ascending order, with two vertices that coincide: their
+    /// cells have no extent.
+    fn degenerate_faces(&self, positions: &[Vec3], faces: impl Iterator<Item = usize>) -> Vec<CageFaceId> {
+        faces
             .filter(|&f| {
                 let corners = self.cage.face_corners(f);
                 corners.iter().enumerate().any(|(k, &a)| {
@@ -336,27 +384,36 @@ impl Layout {
             self.cage.vertex_ids.len(),
             "a position per vertex of the cage"
         );
-        let degenerate = self.degenerate_faces(positions);
+        let degenerate = self.degenerate_faces(positions, 0..self.cage.face_count());
         if !degenerate.is_empty() {
             return Err(SubdError::Degenerate { faces: degenerate });
         }
         let reversed = self.orientation(positions)?;
-        let points = Arc::new(self.store.positions(positions));
-        let mut caps = Caps::new(self, &points);
+        let points = self.store.positions(positions);
+        let mut caps = Caps::new(self, Points::All(&points));
         let mut faces = Vec::with_capacity(self.patches.len());
         for (index, patch) in self.patches.iter().enumerate() {
-            faces.push(self.face(index, &points, &mut caps, reversed[patch.component as usize])?);
+            faces.push(self.face(
+                index,
+                Points::All(&points),
+                &mut caps,
+                reversed[patch.component as usize],
+                None,
+            )?);
         }
         let edges: Vec<Arc<ComplexEdge>> = (0..self.edges.len()).map(|e| Arc::new(self.edge(e, &faces))).collect();
         let vertices = (0..self.vertices.len()).map(|v| self.vertex(v, &faces)).collect();
-        Ok(self.assemble(faces, edges, vertices, points, reversed))
+        Ok(self.assemble(faces, edges, vertices, reversed))
     }
 
     /// The complex of the cage after the vertices `moved` moved, from the complex before.
     ///
-    /// Every point whose stencil reads a moved vertex is computed again, every face that reads such a point is built
-    /// again, and so is every edge and vertex of such a face; all the others are those of `previous`, shared. The result is
-    /// that of [`Layout::surface`] for `positions`, bit by bit: the points are sums of the same terms in the same order.
+    /// Every face that reads a point whose stencil reads a moved vertex is built again, taking the proofs of regularity
+    /// of its pieces from the face before where their control points are the same, and so is every edge and vertex of
+    /// such a face; all the others are those of `previous`, shared. Only the faces of the cage at a moved vertex are
+    /// checked for coinciding corners, and only the components of the cage with a moved vertex for their volume. The
+    /// result is that of [`Layout::surface`] for `positions`, bit by bit: the points are sums of the same terms in the
+    /// same order.
     ///
     /// # Parameters
     /// - `previous`: the complex of the cage before the move, made by this layout.
@@ -370,8 +427,11 @@ impl Layout {
     /// `previous` was made by this layout; every vertex whose position differs is in `moved`.
     ///
     /// # Cost
-    /// A copy of the points of the layout, the terms of the points the moved vertices reach, and the faces, edges and
-    /// vertices those points reach; for a drag of a hundred vertices of a cage of 10⁴ faces a few hundred faces.
+    /// The faces, edges and vertices the moved vertices reach, each made again from the points its stencils give; the
+    /// proof of regularity only for the pieces of a face whose control points moved; for a drag of a hundred vertices
+    /// of a cage of 10⁴ faces a few hundred faces. A copy of the lists of the faces, the edges and the vertices of the
+    /// complex before, O(faces + edges) shared references; the components with a moved vertex have their volume
+    /// summed again, O(their faces).
     ///
     /// # Examples
     /// ```
@@ -408,60 +468,80 @@ impl Layout {
             self.patches.len(),
             "the complex before was made by this layout"
         );
-        let degenerate = self.degenerate_faces(positions);
+        // A face of the cage the moved vertices are not at has the corners it had, which did not coincide.
+        let mut at_moved: Vec<u32> = moved
+            .iter()
+            .flat_map(|&v| self.inverse.vertex_faces.of(v).iter().copied())
+            .collect();
+        at_moved.sort_unstable();
+        at_moved.dedup();
+        let degenerate = self.degenerate_faces(positions, at_moved.iter().map(|&f| f as usize));
         if !degenerate.is_empty() {
             return Err(SubdError::Degenerate { faces: degenerate });
         }
-        let reversed = self.orientation(positions)?;
-        let mut points = (*previous.points).clone();
+        // The volume of a component changes only where a vertex of it moved.
+        let mut moved_components: Vec<u32> = at_moved.iter().map(|&f| self.cage.face_component[f as usize]).collect();
+        moved_components.sort_unstable();
+        moved_components.dedup();
+        let mut reversed = previous.component_reversed.clone();
+        let mut turned: Vec<u32> = Vec::new();
+        for &component in &moved_components {
+            let now = self.component_reversed(component as usize, positions)?;
+            if now != reversed[component as usize] {
+                reversed[component as usize] = now;
+                turned.push(component);
+            }
+        }
         let mut touched_points: Vec<u32> = moved
             .iter()
             .flat_map(|&v| self.inverse.vertex_points.of(v).iter().copied())
             .collect();
         touched_points.sort_unstable();
         touched_points.dedup();
-        for &p in &touched_points {
-            points[p as usize] = self.store.position(p as usize, positions);
-        }
         let mut touched_patches: Vec<u32> = touched_points
             .iter()
             .flat_map(|&p| self.inverse.point_patches.of(p as usize).iter().copied())
             .collect();
-        for (index, patch) in self.patches.iter().enumerate() {
-            if reversed[patch.component as usize] != previous.component_reversed[patch.component as usize] {
-                touched_patches.push(index as u32);
+        // Every face of a component that turned over is made again.
+        if !turned.is_empty() {
+            for range in &self.components {
+                if turned.contains(&self.patches[range.start].component) {
+                    touched_patches.extend(range.start as u32..range.end as u32);
+                }
             }
         }
         touched_patches.sort_unstable();
         touched_patches.dedup();
 
-        let points = Arc::new(points);
-        let mut caps = Caps::new(self, &points);
+        let points = Points::Asked {
+            store: &self.store,
+            positions,
+        };
+        let mut caps = Caps::new(self, points);
         let mut faces = previous.faces.clone();
-        let mut rebuilt = vec![false; faces.len()];
         for &patch in &touched_patches {
             let index = patch as usize;
             faces[index] = self.face(
                 index,
-                &points,
+                points,
                 &mut caps,
                 reversed[self.patches[index].component as usize],
+                Some(&previous.faces[index]),
             )?;
-            rebuilt[index] = true;
         }
         let mut edges = previous.edges.clone();
-        for (e, edge) in self.edges.iter().enumerate() {
-            if rebuilt[edge.owner as usize] {
-                edges[e] = Arc::new(self.edge(e, &faces));
-            }
-        }
         let mut vertices = previous.vertices.clone();
-        for (v, vertex) in self.vertices.iter().enumerate() {
-            if rebuilt[vertex.patch as usize] {
-                vertices[v] = self.vertex(v, &faces);
+        for &patch in &touched_patches {
+            for &e in self.inverse.patch_edges.of(patch as usize) {
+                edges[e as usize] = Arc::new(self.edge(e as usize, &faces));
             }
         }
-        Ok(self.assemble(faces, edges, vertices, points, reversed))
+        for &patch in &touched_patches {
+            for &v in self.inverse.patch_vertices.of(patch as usize) {
+                vertices[v as usize] = self.vertex(v as usize, &faces);
+            }
+        }
+        Ok(self.assemble(faces, edges, vertices, reversed))
     }
 
     /// The edge `edge` of the complex: the iso-curve of the surface of its owner along the side it lies on, and the
@@ -477,7 +557,8 @@ impl Layout {
             _ => (ParameterAxis::V, range.min.x),
         };
         let curve: NurbsCurve = match surface.parameter_line(axis, at) {
-            Some(Curve::Nurbs(curve)) => (*curve).clone(),
+            // The iso-curve was made for this edge: nobody else holds it, and it is taken without a copy.
+            Some(Curve::Nurbs(curve)) => Arc::try_unwrap(curve).unwrap_or_else(|shared| (*shared).clone()),
             other => Bug::raise(
                 BugKind::Check,
                 Module::Subd,
@@ -513,7 +594,6 @@ impl Layout {
         faces: Vec<Arc<ComplexFace>>,
         edges: Vec<Arc<ComplexEdge>>,
         vertices: Vec<Vec3>,
-        points: Arc<Vec<Vec3>>,
         component_reversed: Vec<bool>,
     ) -> Complex {
         let components = self
@@ -529,7 +609,6 @@ impl Layout {
             faces,
             edges,
             vertices,
-            points,
             component_reversed,
         }
     }

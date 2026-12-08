@@ -152,6 +152,7 @@ impl SurfaceDerivatives {
     ///
     /// # Preconditions
     /// i + j ≤ `order`.
+    #[inline]
     pub fn at(&self, i: usize, j: usize) -> Vec3 {
         assert!(
             i + j <= self.order,

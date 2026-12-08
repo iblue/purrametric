@@ -24,7 +24,7 @@ fn clamped(degree: usize, inner: &[f64]) -> Arc<KnotVector> {
 }
 
 /// A bicubic wave over [0, 3] × [0, 2] with two spans in u and one in v.
-fn wave() -> NurbsSurface {
+pub(crate) fn wave() -> NurbsSurface {
     let (u, v) = (clamped(3, &[0.5]), clamped(3, &[]));
     let mut points = Vec::new();
     for i in 0..5 {
@@ -38,7 +38,7 @@ fn wave() -> NurbsSurface {
 
 /// A quarter of the cylinder of radius 2 about z, rational of degree 2 in u (the arc from x to y) and 1 in v (z from 0
 /// to 3).
-fn quarter_cylinder() -> NurbsSurface {
+pub(crate) fn quarter_cylinder() -> NurbsSurface {
     let (u, v) = (clamped(2, &[]), clamped(1, &[]));
     let arc = [
         Vec3::new(2.0, 0.0, 0.0),
@@ -58,7 +58,7 @@ fn quarter_cylinder() -> NurbsSurface {
 
 /// A bicubic cap whose row at v = 0 is one point (a pole), like a cone towards its apex. The apex is one point with
 /// zeros of one sign; 0 · sin of a negative angle would be −0.
-fn cap() -> NurbsSurface {
+pub(crate) fn cap() -> NurbsSurface {
     let (u, v) = (clamped(3, &[]), clamped(3, &[]));
     let mut points = Vec::new();
     for i in 0..4 {
@@ -73,7 +73,7 @@ fn cap() -> NurbsSurface {
 }
 
 /// A tube periodic in u (four control points around) and open, cubic, in v.
-fn tube() -> NurbsSurface {
+pub(crate) fn tube() -> NurbsSurface {
     let u = Arc::new(KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0], true).expect("periodic"));
     let v = clamped(3, &[]);
     let ring = [(3.0, 0.0), (1.0, 2.5), (-2.0, 1.5), (-2.5, -1.5), (1.0, -3.0)];
@@ -1296,4 +1296,74 @@ fn the_two_halves_of_a_restriction_meet_in_the_same_line() {
         assert!(low.eval(0.35, v).dist(high.eval(0.35, v)) < 1e-12);
         assert!(low.eval(0.35, v).dist(wave.eval(0.35, v)) < 1e-12);
     }
+}
+
+/// A bicubic net of 7 × 7 control points over four equal knot intervals in each direction: a gentle wave, regular, with
+/// room for a moved control point to fold it.
+fn net_of_seven() -> (Arc<KnotVector>, Vec<Vec3>) {
+    let knots = clamped(3, &[0.25, 0.5, 0.75]);
+    let points = (0..7 * 7)
+        .map(|k| {
+            let (i, j) = ((k / 7) as f64, (k % 7) as f64);
+            Vec3::new(i, j, 0.3 * ((i * 1.7 + j * 0.9) % 2.0))
+        })
+        .collect();
+    (knots, points)
+}
+
+#[test]
+fn a_surface_made_from_a_previous_one_is_the_surface_made_without_it() {
+    // Control points moved by up to a net's width: some edits fold the surface, the others do not. The result, and the
+    // error where there is one, are those of the constructor without a previous surface.
+    let (knots, net) = net_of_seven();
+    let previous = NurbsSurface::new(knots.clone(), knots.clone(), net.clone(), Vec::new()).expect("regular");
+    let mut random = pm_numerics::SplitMix64::new(7);
+    let (mut regular, mut folded) = (0, 0);
+    for _ in 0..200 {
+        let mut points = net.clone();
+        for _ in 0..1 + random.below(3) {
+            let at = random.below(points.len() as u64) as usize;
+            points[at] = points[at]
+                + Vec3::new(
+                    random.between(-4.0, 4.0),
+                    random.between(-4.0, 4.0),
+                    random.between(-4.0, 4.0),
+                );
+        }
+        let fresh = NurbsSurface::new(knots.clone(), knots.clone(), points.clone(), Vec::new());
+        let reused = NurbsSurface::new_from(&previous, knots.clone(), knots.clone(), points, Vec::new());
+        match (fresh, reused) {
+            (Ok(fresh), Ok(reused)) => {
+                assert_eq!(fresh, reused);
+                regular += 1;
+            }
+            (Err(fresh), Err(reused)) => {
+                assert_eq!(fresh, reused);
+                folded += 1;
+            }
+            (fresh, reused) => panic!("a previous surface changed the result: {fresh:?} against {reused:?}"),
+        }
+    }
+    assert!(
+        regular > 20 && folded > 20,
+        "{regular} regular and {folded} folded edits"
+    );
+}
+
+#[test]
+fn a_surface_made_from_a_previous_one_of_other_knots_proves_everything() {
+    // A previous surface of other knots proves nothing about the new one: a fold is found as without it.
+    let (knots, mut net) = net_of_seven();
+    let coarse = clamped(3, &[]);
+    let coarse_net: Vec<Vec3> = (0..16)
+        .map(|k| Vec3::new((k / 4) as f64, (k % 4) as f64, 0.0))
+        .collect();
+    let other = NurbsSurface::new(coarse.clone(), coarse, coarse_net, Vec::new()).expect("regular");
+    // Two neighbouring control points swapped far apart turn the surface over between them.
+    net.swap(3 * 7 + 3, 3 * 7 + 4);
+    net[3 * 7 + 3] = net[3 * 7 + 3] + Vec3::new(0.0, 5.0, 0.0);
+    let fresh = NurbsSurface::new(knots.clone(), knots.clone(), net.clone(), Vec::new());
+    let reused = NurbsSurface::new_from(&other, knots.clone(), knots.clone(), net, Vec::new());
+    assert!(fresh.is_err());
+    assert_eq!(fresh, reused);
 }

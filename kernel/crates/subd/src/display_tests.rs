@@ -66,7 +66,7 @@ fn check_shared_points(name: &str, cage: &Cage, density: Option<u32>) {
                 let slots = piece_slots(face, side, &face.sides[side][k], grid);
                 slots
                     .iter()
-                    .map(|&slot| {
+                    .map(|slot| {
                         let p = mesh.faces[f].positions[slot];
                         [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]
                     })
@@ -86,7 +86,7 @@ fn check_shared_points(name: &str, cage: &Cage, density: Option<u32>) {
             let grid = grid_of(&layout, f, density);
             let slots = piece_slots(face, side, &face.sides[side][k], grid);
             let range = face.surface.knot_range();
-            for &slot in &slots {
+            for slot in slots.iter() {
                 let (i, j) = (slot / grid.nv, slot % grid.nv);
                 let on_surface = face.surface.eval(
                     range.min.x + i as f64 / grid.q as f64,
@@ -209,4 +209,62 @@ fn an_updated_mesh_is_the_mesh_of_the_updated_complex() {
         .filter(|(a, b)| Arc::ptr_eq(a, b))
         .count();
     assert!(shared > 0 && shared < meshes.faces.len());
+}
+
+/// The points and normals of a mesh are the surface at the places of the grid, to the bit: the normal everywhere, the
+/// point everywhere but along the sides, where it is that of the edge.
+fn check_mesh_is_the_surface(name: &str, cage: &Cage, option: SubdFaces, density: u32) {
+    let layout = cage.layout(option).expect("a layout");
+    let complex = layout.surface(&cage.positions()).expect("a surface");
+    let mesh = layout.mesh(&complex, density);
+    let mut compared = 0;
+    for (f, face) in complex.faces().iter().enumerate() {
+        let Grid { q, nu, nv } = grid_of(&layout, f, density);
+        let range = face.surface.knot_range();
+        let sign = if face.reversed { -1.0 } else { 1.0 };
+        for i in 0..nu {
+            for j in 0..nv {
+                let (u, v) = (range.min.x + i as f64 / q as f64, range.min.y + j as f64 / q as f64);
+                let at = face.surface.derivatives(u, v, 1);
+                let normal = at.at(1, 0).cross(at.at(0, 1)).normalized().unwrap_or(Vec3::ZERO) * sign;
+                let bits = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+                let slot = i * nv + j;
+                assert_eq!(
+                    bits(mesh.faces[f].normals[slot]),
+                    bits(normal),
+                    "{name}: the normal of face {f} at ({i}, {j})"
+                );
+                let inside = (1..nu - 1).contains(&i) && (1..nv - 1).contains(&j);
+                if inside {
+                    assert_eq!(
+                        bits(mesh.faces[f].positions[slot]),
+                        bits(at.at(0, 0)),
+                        "{name}: the point of face {f} at ({i}, {j})"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 0 || density == 1, "{name}: some point lies inside a face");
+}
+
+#[test]
+fn the_points_and_normals_of_a_mesh_are_the_surface_at_the_grid_to_the_bit() {
+    let flat = jittered(&grid(6, 6, |i, j| 0.2 * ((i + j) % 3) as f64), 0.05, 1);
+    let semi = tagged(&flat, 6, &[((2, 3), (3, 3)), ((3, 3), (4, 3))], Sharpness::Semi(2.5));
+    for option in [SubdFaces::Merged, SubdFaces::PerCageFace] {
+        check_mesh_is_the_surface("semi-sharp", &semi, option, 8);
+        check_mesh_is_the_surface("sphere", &jittered(&sphere(8, 5, 1.0), 0.03, 2), option, 4);
+        check_mesh_is_the_surface("cube", &jittered(&cube(), 0.05, 4), option, 4);
+        // A tube is periodic in one direction: its rectangles wrap, and a point may lie beyond one period.
+        check_mesh_is_the_surface("tube", &jittered(&tube(6, 3, 1.0, 2.0), 0.03, 5), option, 4);
+        let op = CageOp::Box(box_parameters([2.0, 2.0, 2.0], [3, 3, 3]));
+        check_mesh_is_the_surface(
+            "box",
+            &jittered(&Cage::new().apply(&op, &NoGeometry).expect("a box").cage, 0.03, 6),
+            option,
+            2,
+        );
+    }
 }
