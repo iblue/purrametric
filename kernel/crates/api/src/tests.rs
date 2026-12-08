@@ -35,6 +35,7 @@ mod evaluate;
 mod subd;
 mod subd_codes;
 mod subd_frames;
+mod subd_intersection_path;
 mod subd_session;
 mod subd_tools;
 mod subd_tools_cases;

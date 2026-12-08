@@ -77,6 +77,17 @@ pub struct SweepRail {
 /// under the linear constraints that keep every face facing its nominal side, the rule by which every created shape is
 /// placed, and they leave the samples near those faces.
 ///
+/// **Where the swept surface is regular.** A point of a profile at the offset u from the path point, carried in the frame
+/// that does not turn about the tangent, moves per unit of arc of the path by (1 − κ u · N) along the tangent and by at
+/// most κ |u| across it (κ the curvature of the path and N its principal normal). A profile whose farthest point from the
+/// path point is within a share f of the smallest radius of curvature of the path therefore moves between 1 − f and 1 + f
+/// times as fast as the path, and the spans of the rows of a column differ from one to the next by at most
+/// (1 + f) / (1 − f). A point beyond the plane through the centre of curvature across N (u · N above the radius) moves
+/// backwards, and where the factor 1 − κ u · N changes its sign along the path or across the profile the swept surface has
+/// a cusp edge. The Sweep does not look for it: rows that see the cusp edge make a limit surface that folds, which the
+/// surface check of the cage reports, and rows that step over it make a surface through the samples that is none of the
+/// swept surface.
+///
 /// # Examples
 /// ```
 /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};

@@ -13,6 +13,7 @@ use pm_protocol::subd::{
 };
 use pm_subd::GeometrySource;
 
+use super::subd_intersection_path::{Path, near_profile};
 use super::subd_session::{Answer, Cage3, state_of, vertex};
 use super::subd_tools::{Model, Seen};
 use super::subd_tools_cases::pulled;
@@ -220,6 +221,20 @@ impl Source {
         }
     }
 
+    /// The curvature of the sharpest point of the Edge, in 1/mm, as the comb of the session reads it.
+    fn peak_curvature(&self, model: &mut Model) -> f64 {
+        let ReplyBody::Comb { combs, .. } = model.cage.ui.send(RequestBody::Comb {
+            view: ViewKind::Main,
+            objects: vec![self.edge],
+            density: COMB_TEETH,
+            lines: 1,
+            directions: IsolineDirections::U,
+        }) else {
+            panic!("a comb")
+        };
+        combs[0].peak.expect("the Edge is curved").curvature
+    }
+
     /// The length of the Edge and the largest sag of a chord of it over one of `spans` equal parts of its length: the
     /// curvature of its sharpest point times the square of the length of the part over eight, which no curve of that
     /// curvature exceeds.
@@ -233,16 +248,7 @@ impl Source {
         let MeasureItemView::Edge { length, .. } = measure.items[0] else {
             panic!("an Edge")
         };
-        let ReplyBody::Comb { combs, .. } = model.cage.ui.send(RequestBody::Comb {
-            view: ViewKind::Main,
-            objects: vec![self.edge],
-            density: COMB_TEETH,
-            lines: 1,
-            directions: IsolineDirections::U,
-        }) else {
-            panic!("a comb")
-        };
-        let curvature = combs[0].peak.expect("the Edge is curved").curvature;
+        let curvature = self.peak_curvature(model);
         let part = length / f64::from(spans);
         curvature * part * part / SAG_DIVISOR
     }
@@ -601,5 +607,210 @@ fn from_faces_follows_a_face_of_a_loft_and_of_a_fillet_and_the_four_of_each_toge
                 k + 1
             );
         }
+    }
+}
+
+/// The ends of the line of the sketch of curves, as `Model::build` draws it, in mm.
+const SKETCH_LINE: [Vec3; 2] = [Vec3::new(30.0, 0.0, 0.0), Vec3::new(40.0, 5.0, 0.0)];
+
+/// The share of the smallest radius of curvature of a path that the reach of a profile may take for the profile to be
+/// well within it: a half, at which no point of the profile moves slower than half, or faster than one and a half times,
+/// the path.
+const WELL_WITHIN: f64 = 0.5;
+
+/// What the speed factor of a carried point may fall below its bound 1 − r κ by: 10⁻⁹. The bound is attained, up to
+/// rounding of the order of 10⁻¹⁵, by the end of the profile of the fixture, which lies along the principal normal at the
+/// start of the path.
+const FACTOR_ROUNDING: f64 = 1e-9;
+
+/// The curvature that the comb of the session reads at the sharpest point of the intersection curve and the curvature of
+/// its closed form may differ by, relative to it: a hundredth of a percent. The comb stands at the nearest of its 1000
+/// teeth and the Edge is a fit of the curve.
+const CURVATURE_AGREEMENT: f64 = 1e-4;
+
+/// The profiles of the Sweeps along the intersection curve of the part.
+#[derive(Clone, Copy, Debug)]
+enum Profile {
+    /// A short line on the plane across the path at its start, 1 to 4 mm from it along its principal normal.
+    Near,
+    /// The Edge of the block along x, 20 mm long, from (0, 0, 0) to (20, 0, 0).
+    BlockEdge,
+    /// The line of the sketch of curves, 11.2 mm long.
+    SketchLine,
+}
+
+impl Profile {
+    /// The ends of the profile in the model.
+    fn ends(self) -> [Vec3; 2] {
+        match self {
+            Profile::Near => near_profile(),
+            Profile::BlockEdge => [Vec3::ZERO, Vec3::new(20.0, 0.0, 0.0)],
+            Profile::SketchLine => SKETCH_LINE,
+        }
+    }
+
+    /// A Sweep of the profile along the intersection curve with `faces` faces along the profile and along the path, in a
+    /// model of its own.
+    fn swept(self, faces: [u32; 2]) -> (Model, Answer) {
+        let mut model = Model::build();
+        let source = Source::of(&mut model, Which::Intersection);
+        let curve = match self {
+            Profile::Near => model.near_line,
+            Profile::BlockEdge => source.partner.0,
+            Profile::SketchLine => model.line,
+        };
+        let swept = model.cage.edit(vec![SubdOp::Sweep {
+            profiles: vec![curve],
+            path: vec![source.edge],
+            rail: None,
+            faces,
+        }]);
+        (model, swept)
+    }
+}
+
+/// The code of the error of an answer, if it has one.
+fn error_code(answer: &Answer) -> Option<&str> {
+    answer.view.error.as_ref().map(|e| e.code.as_str())
+}
+
+#[test]
+fn the_reference_of_the_intersection_curve_has_the_curvature_the_session_reads_from_the_edge() {
+    let mut model = Model::build();
+    let source = Source::of(&mut model, Which::Intersection);
+    let peak = source.peak_curvature(&mut model);
+    let sharpest = 1.0 / Path::new().smallest_radius();
+    assert!(
+        (peak - sharpest).abs() < CURVATURE_AGREEMENT * sharpest,
+        "the comb reads {peak}, the closed form {sharpest}"
+    );
+}
+
+#[test]
+fn a_profile_within_half_the_smallest_radius_swept_along_the_intersection_curve_is_carried_rigidly_row_by_row() {
+    // The reach of the profile from the start of the path, the point it is carried about, against the smallest radius of
+    // curvature of the path, 5 √3 = 8.66 mm at its two ends. A point at the distance r moves, per unit of arc of the path,
+    // by 1 − κ u · N along the tangent and by at most κ r across it, so by between 1 − r κ and 1 + r κ: with r at most a half
+    // of the radius, between a half and one and a half of the path, and the spans of the rows of one column differ from one
+    // to the next by at most 1.5 / 0.5 = 3, below the ratio 3.4 up to which no face of a created cage turns over.
+    let path = Path::new();
+    let profile = Profile::Near.ends();
+    let reach = profile.iter().map(|p| p.dist(path.start().point)).fold(0.0, f64::max);
+    let share = reach / path.smallest_radius();
+    assert!(
+        share <= WELL_WITHIN,
+        "the reach {reach} is {share} of the smallest radius"
+    );
+    let factors = path.fold_factors(&path.carry(&profile));
+    let slowest = factors.iter().flatten().copied().fold(f64::INFINITY, f64::min);
+    assert!(
+        slowest > 1.0 - share - FACTOR_ROUNDING,
+        "every point keeps at least {} of the speed of the path, {slowest}",
+        1.0 - share
+    );
+    let ratio_bound = (1.0 + share) / (1.0 - share);
+    for faces in [[3, 6], [3, 3], [3, 8], [2, 12], [1, 20]] {
+        let (mut model, swept) = Profile::Near.swept(faces);
+        assert_eq!(created_faces(&swept), (faces[0] * faces[1]) as usize, "{faces:?}");
+        assert!(swept.view.error.is_none(), "{faces:?}: {:?}", swept.view.error);
+        let points = Points::of(&mut model.cage);
+        let columns = faces[0] as usize + 1;
+        assert_eq!(points.cage.len(), columns * (faces[1] as usize + 1), "{faces:?}");
+        // The first section is the profile.
+        for (column, point) in points.limit[..columns].iter().enumerate() {
+            let want = profile[0] + (profile[1] - profile[0]) * (column as f64 / faces[0] as f64);
+            assert!(
+                point.dist(want) < ON_TARGET,
+                "{faces:?}: the limit point of column {column} of the first section is {} from the profile",
+                point.dist(want)
+            );
+        }
+        // Every section is the profile carried to its place by an independent frame along the closed form of the curve:
+        // no face of the cage turned over, so the limit points are the samples and not the nearest of them.
+        let rows = path.rows(&profile, faces[1] as usize);
+        for (row, carried) in rows.iter().enumerate() {
+            for column in 0..columns {
+                let want = carried[0] + (carried[1] - carried[0]) * (column as f64 / faces[0] as f64);
+                let got = points.limit[row * columns + column];
+                assert!(
+                    got.dist(want) < ON_TARGET,
+                    "{faces:?}: the limit point of row {row}, column {column} is {} from its sample",
+                    got.dist(want)
+                );
+            }
+        }
+        // The rows are even enough: the spans of a column differ from one to the next by less than the bound.
+        for column in 0..columns {
+            let spans: Vec<f64> = (0..faces[1] as usize)
+                .map(|row| points.limit[row * columns + column].dist(points.limit[(row + 1) * columns + column]))
+                .collect();
+            for pair in spans.windows(2) {
+                let ratio = pair[0].max(pair[1]) / pair[0].min(pair[1]);
+                assert!(
+                    ratio < ratio_bound,
+                    "{faces:?}: column {column}: spans {} and {}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_profile_that_reaches_past_the_centre_of_curvature_swept_along_the_intersection_curve_folds_and_is_refused() {
+    // The Edge of the block along x runs from (0, 0, 0) to (20, 0, 0). The path starts at (10 √3, 0, −10) = (17.32, 0, −10)
+    // with the principal normal (1/2, 0, √3/2) and the radius 5 √3 = 8.66 mm, so the centre of curvature is at
+    // (21.65, 0, −2.5). The profile lies in the plane across the path there, and the point at x has the offset
+    // (x − 17.32, 0, 10), whose component along the normal is (x − 17.32) / 2 + 5 √3, from 0 at x = 0 to 10.0 at x = 20.
+    // It passes the radius 8.66 at x = 17.32, straight above the start of the path. The speed of the point along the path
+    // is 1 − κ u · N = 1 at x = 0 and 1 − 10 / 8.66 = −0.155 at x = 20: it changes its sign within the profile, so
+    // the carried profile turns round on the plane through the centre of curvature across the normal, and the swept
+    // surface has a cusp edge along the first section itself: no cage has that surface, and the limit surface of any
+    // cage through rows near it folds.
+    let path = Path::new();
+    let profile = Profile::BlockEdge.ends();
+    let first = &path.fold_factors(&path.carry(&profile))[0];
+    assert!(
+        first[0] > 0.9 && first[1] < -0.1,
+        "the speed at the two ends of the profile: {first:?}"
+    );
+    for faces in [[3, 6], [3, 3], [3, 8], [2, 12]] {
+        let (_, swept) = Profile::BlockEdge.swept(faces);
+        assert_eq!(error_code(&swept), Some("Surface.Fold"), "{faces:?}");
+    }
+}
+
+#[test]
+fn a_profile_beyond_the_centre_of_curvature_swept_along_the_intersection_curve_folds_twice_and_is_refused_where_the_rows_see_it()
+ {
+    // The line of the sketch lies 15 and 20 mm from the start of the path along its principal normal at the start (the
+    // components of the offsets (12.68, 0, 10) and (22.68, 5, 10) along (1/2, 0, √3/2)), beyond the radius 8.66 mm: the
+    // speed of both its ends along the path is negative at the first row (−0.73 and −1.31), so the carried profile runs
+    // backwards there. The principal normal turns on along the path, which takes the ends out of
+    // the half space beyond the plane through the centre of curvature: the speed changes its sign once on the way
+    // out, at 8.7 and 9.1 mm of the 32.0 mm of the path, and once on the way back in, at 23.3 and 22.9 mm. The
+    // swept surface has two cusp edges, between the rows 1 and 2 and the rows 4 and 5 of a sweep of 6 rows. With rows
+    // that see them (8 or more) the limit surface folds and the sweep is refused; with 6 the rows step over the cusp
+    // edges, and the surface through them is none of the swept surface.
+    let path = Path::new();
+    let profile = Profile::SketchLine.ends();
+    let factors = path.fold_factors(&path.carry(&profile));
+    assert!(
+        factors[0].iter().all(|&f| f < 0.0),
+        "backwards at the first row: {:?}",
+        factors[0]
+    );
+    for end in 0..2 {
+        let cusps = path.cusp_arcs(&factors, end);
+        assert_eq!(cusps.len(), 2, "end {end}: {cusps:?}");
+        assert!(
+            (cusps[0] + cusps[1] - path.length()).abs() < 1.0,
+            "end {end}: symmetric about the middle: {cusps:?}"
+        );
+    }
+    for faces in [[3, 8], [2, 12], [1, 20]] {
+        let (_, swept) = Profile::SketchLine.swept(faces);
+        assert_eq!(error_code(&swept), Some("Surface.Fold"), "{faces:?}");
     }
 }

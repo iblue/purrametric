@@ -8,6 +8,7 @@ use pm_protocol::model::{BodyView, CurveKind};
 use pm_protocol::sketch::FrameView;
 use pm_protocol::subd::{SubdAnchor, SubdCaps, SubdKind, SubdOp, SubdPlacement};
 
+use super::subd_intersection_path::near_profile;
 use super::subd_session::{Answer, Cage3, WORLD};
 use super::*;
 
@@ -19,6 +20,9 @@ pub(super) struct Model {
     pub(super) arc: NameId,
     pub(super) ellipse: NameId,
     pub(super) spline: NameId,
+    /// The line of a sketch on the plane y = 0 beside the start of the intersection curve: a short profile for a sweep
+    /// along it ([`near_profile`]).
+    pub(super) near_line: NameId,
     /// The sketch of the curves and its feature.
     pub(super) curves_sketch: NameId,
     /// The Faces: a planar one (the lid of the block, z = 10), the mantle of a cylinder of radius 20 about the y axis
@@ -209,6 +213,43 @@ impl Model {
         // The sheets of the spline and of the ellipse, 4 mm high.
         seen.insert(&mut ui, surface(vec![spline], 4.0));
         seen.insert(&mut ui, surface(vec![ellipse], 4.0));
+        // The sketch of the profile beside the start of the intersection curve, on the plane y = 0 across the curve there:
+        // the Front plane, whose x is X and y is Z.
+        let (part_view, _) = seen.insert(
+            &mut ui,
+            FeatureSpec::Sketch {
+                placement: PlaneChoice::Base {
+                    plane: BasePlane::Front,
+                },
+                flip: false,
+            },
+        );
+        let near_sketch = part_view.features.last().expect("the sketch").name;
+        ui.send(RequestBody::OpenSketch {
+            feature: near_sketch,
+            quality: None,
+        });
+        let [near_from, near_to] = near_profile();
+        let near_line = draw(
+            &mut ui,
+            vec![
+                SketchOp::AddPoint {
+                    position: [near_from.x, near_from.z, 0.0],
+                },
+                SketchOp::AddPoint {
+                    position: [near_to.x, near_to.z, 0.0],
+                },
+                SketchOp::AddEntity {
+                    geometry: EntitySpec::Line {
+                        start: created(0),
+                        end: created(1),
+                    },
+                    construction: false,
+                },
+            ],
+            2,
+        );
+        part(ui.send(RequestBody::FinishSketch { quality: None }));
         let (cage, view) = seen.open(ui);
         let mut faces = Vec::new();
         let mut edges: Vec<(NameId, CurveKind, usize)> = Vec::new();
@@ -257,6 +298,7 @@ impl Model {
             arc,
             ellipse,
             spline,
+            near_line,
             curves_sketch,
             lid,
             mantle,
