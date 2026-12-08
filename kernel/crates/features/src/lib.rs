@@ -203,6 +203,8 @@ mod spline_tests;
 #[cfg(test)]
 mod split_line_tests;
 #[cfg(test)]
+mod subd_names_tests;
+#[cfg(test)]
 mod subd_tests;
 #[cfg(test)]
 mod surface_extrude_tests;

@@ -17,11 +17,11 @@ use crate::seed_tests::{along_x, mirror, pattern};
 use crate::tests::Collect;
 use crate::{Feature, FeatureError, Part, Seed, State, SubdFailure, SubdFeature};
 
-fn new_part() -> Part {
+pub(crate) fn new_part() -> Part {
     Part::new(Arc::new(Collect::default()))
 }
 
-fn box_cage(corner: Vec3, size: f64, faces: u32) -> Cage {
+pub(crate) fn box_cage(corner: Vec3, size: f64, faces: u32) -> Cage {
     let op = CageOp::Box(BoxParameters {
         placement: Placement {
             frame: Frame::new(corner, Vec3::Z, Vec3::X).expect("an axis and a direction"),
@@ -49,14 +49,14 @@ fn plane_cage(corner: Vec3, size: f64, faces: u32) -> Cage {
 }
 
 /// Inserts a Subd feature with `cage` and regenerates it; its index or the error.
-fn subd(part: &mut Part, cage: Cage) -> Result<usize, FeatureError> {
+pub(crate) fn subd(part: &mut Part, cage: Cage) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::Subd);
     let at = part.insert(Feature::Subd(SubdFeature::new(name, Arc::new(cage), SubdFaces::Merged)));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
 /// Replaces the cage of the Subd feature at `at` and regenerates.
-fn edit(part: &mut Part, at: usize, cage: Cage) -> Result<(), FeatureError> {
+pub(crate) fn edit(part: &mut Part, at: usize, cage: Cage) -> Result<(), FeatureError> {
     let Feature::Subd(feature) = part.features()[at].clone() else {
         panic!("a Subd feature");
     };
@@ -64,12 +64,12 @@ fn edit(part: &mut Part, at: usize, cage: Cage) -> Result<(), FeatureError> {
     part.regenerate(at).map_err(|f| f.error)
 }
 
-fn last(part: &Part) -> &State {
+pub(crate) fn last(part: &Part) -> &State {
     part.state_after(part.features().len() - 1).expect("computed")
 }
 
 /// The names of all faces, edges and vertices of the state, each list sorted.
-fn names(state: &State) -> (Vec<Name>, Vec<Name>, Vec<Name>) {
+pub(crate) fn names(state: &State) -> (Vec<Name>, Vec<Name>, Vec<Name>) {
     let world = state.world();
     let sorted = |mut names: Vec<Name>| {
         names.sort();
