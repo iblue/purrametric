@@ -119,7 +119,7 @@ describe('a click', () => {
 });
 
 describe('a box', () => {
-  it('selects what the viewer finds in it among the visible elements, vertices first', async () => {
+  it('selects what the viewer finds in it, hidden elements too, vertices first', async () => {
     const context = await started();
     const { controller, viewer } = context;
     viewer.cageBox = { vertices: [0, 1], edges: [], faces: [0] };
@@ -127,10 +127,7 @@ describe('a box', () => {
     controller.pointerMove(at(110, 90));
     controller.pointerUp(at(110, 90));
     expect(viewer.boxes).toHaveLength(1);
-    expect(viewer.boxes[0]).toMatchObject({
-      rectangle: { left: 10, top: 10, right: 110, bottom: 90 },
-      visibleOnly: true,
-    });
+    expect(viewer.boxes[0]).toMatchObject({ rectangle: { left: 10, top: 10, right: 110, bottom: 90 } });
     expect(selected(context)).toEqual([
       ['vertex', 1],
       ['vertex', 2],

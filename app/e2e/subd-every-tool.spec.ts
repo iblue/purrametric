@@ -1372,13 +1372,17 @@ test('[select-similar] the creased, semi-sharp and boundary edges, the irregular
   expect(box.findings.irregularVertices).toBe(8);
 });
 
+/** The vertices and the edges of the box a tab makes (its faces are `BOX_FACES`). */
+const BOX_VERTICES = 26;
+const BOX_EDGES = 48;
+
 /** How far from the vertex seen farthest to the right, in pixels, a rectangle starts: clear of the box, on empty space. */
 const RECTANGLE_OUTSIDE_PX = 24;
 
 /** How far past that vertex, in pixels, the rectangle ends: past it, short of the next vertices of the box. */
 const RECTANGLE_INSIDE_PX = 10;
 
-test('[select-pick] the kinds a click selects switch with their commands, and a rectangle selects what lies in it', async ({
+test('[select-pick] the kinds a click selects switch with their commands, and a rectangle selects what lies in it, hidden or not', async ({
   page,
   kernel,
 }) => {
@@ -1444,6 +1448,30 @@ test('[select-pick] the kinds a click selects switch with their commands, and a 
   await page.mouse.up();
   await settled(page);
   expect((await cage(page)).selection).toEqual([{ kind: 'vertex', number: vertex.number }]);
+
+  // A rectangle round the whole box takes every vertex, the ones the box hides from the view as well as those it shows.
+  await selectElements(page, []);
+  const dragRectangle = async (): Promise<void> => {
+    // Where the vertices are seen now: the camera may have moved since they were last looked at.
+    const now = await screensOf(page, places);
+    const [left, right] = [Math.min(...now.map((at) => at.x)), Math.max(...now.map((at) => at.x))];
+    const [upper, lower] = [Math.min(...now.map((at) => at.y)), Math.max(...now.map((at) => at.y))];
+    await page.mouse.move(left - reach, upper - reach);
+    await page.mouse.down();
+    await page.mouse.move(right + reach, lower + reach, { steps: 8 });
+    await page.mouse.up();
+    await settled(page);
+  };
+  await dragRectangle();
+  expect(selectedSizes(await cage(page))).toEqual({ ...NOTHING, vertices: BOX_VERTICES });
+
+  // With all three kinds on it takes every edge and face as well: those whose vertices are all inside.
+  await choose(page, 'subd.kindEdges');
+  await choose(page, 'subd.kindFaces');
+  expect((await cage(page)).kinds).toEqual({ vertices: true, edges: true, faces: true });
+  await selectElements(page, []);
+  await dragRectangle();
+  expect(selectedSizes(await cage(page))).toEqual({ vertices: BOX_VERTICES, edges: BOX_EDGES, faces: BOX_FACES });
 });
 
 test('[display-check] the display of the cage changes with its commands and keys, and Check lists what the conversion will find', async ({

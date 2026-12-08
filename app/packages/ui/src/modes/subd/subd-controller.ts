@@ -101,9 +101,9 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
     return hit === null ? null : feed.elementOf(hit.kind, hit.id);
   };
 
-  /** The elements in a rectangle among the kinds that are on, hidden ones left out. */
+  /** The elements in a rectangle among the kinds that are on, hidden ones too: the model does not hide from a box. */
   const elementsIn = (rectangle: ScreenRectangle): readonly Revived<SubdElement>[] => {
-    const hits = viewer.pickCageBox(rectangle, kinds(), true);
+    const hits = viewer.pickCageBox(rectangle, kinds());
     return [
       ...elementsOfHits(feed, PICK_KINDS.vertex, hits.vertices),
       ...elementsOfHits(feed, PICK_KINDS.edge, hits.edges),

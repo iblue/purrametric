@@ -162,7 +162,7 @@ Outside the mode each of these inserts a new feature `Subd` with the result as i
 | Select Between | the shortest chain of elements between two selected ones |
 | Select Similar | all creased edges, semi-sharp edges, boundary edges, irregular vertices, faces that are not quads |
 | Select All, Invert, Linked | everything, the complement, the components of the selection |
-| Box Select | everything inside a dragged rectangle, visible elements only or all |
+| Box Select | everything of the kinds that are on inside a dragged rectangle, vertices by position, edges and faces when all their vertices are inside; the object does not hide anything from it, so what lies behind is taken as what lies in front (a click takes the nearest visible element) |
 | Freeze, Unfreeze | selected vertices are locked: no tool moves or removes them |
 | Display | Box (the cage with flat faces), Smooth (the surface), Both (the surface with the cage over it) |
 | Show Patches | the surface coloured by the Faces it will become |
@@ -833,7 +833,7 @@ The viewer gains a cage layer, drawn in WebGL as the model is (the overlay canno
 - `setCage(cage | null)` and `updateCage(changes)`: edges as lines (smooth, semi-sharp tinted by sharpness, crease and boundary each in their mark), vertices as dots (corner, frozen and on-plane in their marks), faces flat-shaded in Box, invisible but pickable in Both, absent in Smooth.
 - `setSubdSurface(meshes)` and its update by id: drawn with the shading of faces; analysis shading (zebra, curvature) applies to it as to a preview.
 - `setCageEmphasis(selected, hovered)`.
-- `pickCage(screen, kinds)` → the nearest vertex within its pick radius, else edge, else face under the pointer, each of the kinds asked; in Smooth the face is the cage face of the surface triangle hit, and vertices and edges are picked at their limit positions' projections where the cage is hidden. `pickCageBox(rectangle, kinds, visibleOnly)`.
+- `pickCage(screen, kinds)` → the nearest vertex within its pick radius, else edge, else face under the pointer, each of the kinds asked; in Smooth the face is the cage face of the surface triangle hit, and vertices and edges are picked at their limit positions' projections where the cage is hidden. `pickCageBox(rectangle, kinds)` → the vertices, and the edges and faces all of whose vertices lie in the rectangle, hidden by the cage or the surface or not.
 - Marks and colours follow the rules of the viewer's palette; images of a symmetry are drawn dimmed.
 
 ### 9.6 Text and icons

@@ -168,7 +168,7 @@ describe('pickCage: what is hidden is not taken', () => {
     const at = screenOf(ISOMETRIC, position);
     expect(pickCage(wire, camera(ISOMETRIC), at, kinds('cageVertex'), null)?.id).toBe(vertexId(vertex));
     const everything = { left: 0, top: 0, right: 1000, bottom: 1000 };
-    expect(pickCageBox(wire, camera(ISOMETRIC), everything, ALL, true, null).vertices.length).toBe(8);
+    expect(pickCageBox(wire, camera(ISOMETRIC), everything, ALL, null).vertices.length).toBe(8);
   });
 
   it('takes the top edge, not the bottom one that lies under it, from above in box', () => {
@@ -230,7 +230,7 @@ describe('pickCageBox', () => {
 
   it('takes every vertex inside the rectangle and every edge and face whose vertices are all inside', () => {
     const scene = sceneOf('box');
-    const all = pickCageBox(scene, camera(ISOMETRIC), everything, ALL, false, null);
+    const all = pickCageBox(scene, camera(ISOMETRIC), everything, ALL, null);
     expect(all.vertices.length).toBe(8);
     expect(all.edges.length).toBe(12);
     expect(all.faces.length).toBe(6);
@@ -248,12 +248,12 @@ describe('pickCageBox', () => {
       top: Math.min(...corners.map((c) => c.y)) - 3,
       bottom: Math.max(...corners.map((c) => c.y)) + 3,
     };
-    const top = pickCageBox(scene, camera(TOP), rectangle, ALL, false, null);
+    const top = pickCageBox(scene, camera(TOP), rectangle, ALL, null);
     // From above the bottom vertices lie under the top ones: all eight are inside, so are all edges and faces.
     expect(top.vertices.length).toBe(8);
     // A rectangle around half of the cube takes only what is entirely in it.
     const half = { ...rectangle, right: (rectangle.left + rectangle.right) / 2 };
-    const left = pickCageBox(scene, camera(TOP), half, ALL, false, null);
+    const left = pickCageBox(scene, camera(TOP), half, ALL, null);
     expect(left.vertices.length).toBe(4);
     expect(left.edges.length).toBe(4);
     expect(left.faces.length).toBe(1);
@@ -261,42 +261,31 @@ describe('pickCageBox', () => {
 
   it('takes only the kinds asked, and none from an empty rectangle', () => {
     const scene = sceneOf('box');
-    const vertices = pickCageBox(scene, camera(ISOMETRIC), everything, kinds('cageVertex'), false, null);
+    const vertices = pickCageBox(scene, camera(ISOMETRIC), everything, kinds('cageVertex'), null);
     expect([vertices.vertices.length, vertices.edges.length, vertices.faces.length]).toEqual([8, 0, 0]);
-    const none = pickCageBox(scene, camera(ISOMETRIC), { left: 0, top: 0, right: 3, bottom: 3 }, ALL, false, null);
+    const none = pickCageBox(scene, camera(ISOMETRIC), { left: 0, top: 0, right: 3, bottom: 3 }, ALL, null);
     expect([none.vertices, none.edges, none.faces]).toEqual([[], [], []]);
   });
 
-  it('with visibleOnly leaves out what the cage faces hide in box: the far vertex, its edges, the faces behind', () => {
+  it('takes what the surface or the faces of the cage hide as it takes what they show, in every display', () => {
     const { vertex } = hiddenCorner();
-    const hits = pickCageBox(sceneOf('box'), camera(ISOMETRIC), everything, ALL, true, null);
-    expect(hits.vertices.length).toBe(7);
-    expect(hits.vertices).not.toContain(vertexId(vertex));
-    // The three edges at the hidden vertex are hidden by the faces in front of them.
-    expect(hits.edges.length).toBe(9);
-    // Three faces turn their fronts to the viewer; the three behind them are hidden.
-    expect(hits.faces.length).toBe(3);
-  });
-
-  it('with visibleOnly takes everything where nothing hides it: in both without a surface', () => {
-    const hits = pickCageBox(sceneOf('both'), camera(ISOMETRIC), everything, ALL, true, null);
-    expect([hits.vertices.length, hits.edges.length, hits.faces.length]).toEqual([8, 12, 6]);
-  });
-
-  it('with visibleOnly is hidden by the surface in both and smooth', () => {
+    // A slab through the middle of the cube hides the four bottom vertices from above, in both and in smooth.
     const slabs = [slab(1, 5, 1)];
-    for (const display of ['both', 'smooth'] as const) {
-      const hits = pickCageBox(sceneOf(display, slabs), camera(TOP), everything, kinds('cageVertex'), true, null);
-      // From above the slab through the middle hides the four bottom vertices.
-      expect(hits.vertices.length).toBe(4);
-      expect(hits.vertices).toContain(vertexId(4));
-      expect(hits.vertices).not.toContain(vertexId(0));
+    for (const display of ['box', 'both', 'smooth'] as const) {
+      const scene = sceneOf(display, slabs);
+      const hits = pickCageBox(scene, camera(ISOMETRIC), everything, ALL, null);
+      // The vertex the faces hide from the viewer, the three edges at it and the faces behind are taken with the rest.
+      expect([display, hits.vertices.length, hits.edges.length, hits.faces.length]).toEqual([display, 8, 12, 6]);
+      expect(hits.vertices).toContain(vertexId(vertex));
+      const above = pickCageBox(scene, camera(TOP), everything, kinds('cageVertex'), null);
+      expect([display, above.vertices.length]).toEqual([display, 8]);
+      expect(above.vertices).toContain(vertexId(0));
     }
   });
 
   it('takes no element a section cuts away', () => {
     const section = { normal: [0, 0, 1] as Vec3, offset: 8 };
-    const hits = pickCageBox(sceneOf('both'), camera(ISOMETRIC), everything, kinds('cageVertex'), false, section);
+    const hits = pickCageBox(sceneOf('both'), camera(ISOMETRIC), everything, kinds('cageVertex'), section);
     expect(hits.vertices.length).toBe(4);
     expect(hits.vertices).not.toContain(vertexId(4));
   });

@@ -402,7 +402,7 @@ class ViewerImpl implements Viewer {
     return pickCage({ model, surface, display, facesHide }, camera, at, new Set(kinds), this.section);
   }
 
-  pickCageBox(rectangle: ScreenRectangle, kinds: readonly CagePickKind[], visibleOnly: boolean): CageBoxHits {
+  pickCageBox(rectangle: ScreenRectangle, kinds: readonly CagePickKind[]): CageBoxHits {
     const model = this.scene.cage.model;
     if (model === null || kinds.length === 0) {
       return { vertices: [], edges: [], faces: [] };
@@ -412,7 +412,7 @@ class ViewerImpl implements Viewer {
     const { surface, display } = this.scene.cage;
     const facesHide = this.displayStyle !== 'wireframe';
     const scene = { model, surface, display, facesHide };
-    return pickCageBox(scene, camera, rectangle, new Set(kinds), visibleOnly, this.section);
+    return pickCageBox(scene, camera, rectangle, new Set(kinds), this.section);
   }
 
   occluded(point: Vec3): boolean {

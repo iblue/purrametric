@@ -1,6 +1,7 @@
-// What of a SubD cage lies under the pointer or in a rectangle: vertices and edges by their distance on the screen,
-// faces by the ray through the pointer, in this order, each only where the visible surface does not hide it. The
-// surface that hides is the cage's own faces in the display `box` and the surface of the cage in the others.
+// What of a SubD cage lies under the pointer or in a rectangle. Under the pointer: vertices and edges by their distance
+// on the screen, faces by the ray through the pointer, in this order, each only where the visible surface does not hide
+// it; the surface that hides is the cage's own faces in the display `box` and the surface of the cage in the others. In
+// a rectangle: every element whose image lies in it, hidden or not.
 import type {
   CageBoxHits,
   CageDisplay,
@@ -13,7 +14,6 @@ import type {
 } from '../api';
 import { element } from '../bug';
 import { ScreenProjection, pixelSize, screenRay } from '../camera/camera';
-import { DepthRaster, NO_DEPTH } from '../math/depth-raster';
 import type { Ray } from '../math/ray';
 import { pointOnRay } from '../math/ray';
 import { dot, lerp, pointAt, sub } from '../math/vec3';
@@ -37,8 +37,7 @@ export const CAGE_VERTEX_PICK_RADIUS = POINT_PICK_RADIUS;
 /** How near the pointer an edge of a cage is taken, in CSS pixels: as the edges of the model are. */
 export const CAGE_EDGE_PICK_RADIUS = EDGE_PICK_RADIUS;
 
-/** The corners of a triangle, and the components of a point. */
-const TRIANGLE_CORNERS = 3;
+/** The components of a point. */
 const AXES = 3;
 
 /** The vertices of an edge. */
@@ -208,117 +207,27 @@ function pickFace(scene: CagePickScene, ray: Ray, section: Section | null, toler
 }
 
 /**
- * Draws the visible meshes into a depth raster over a rectangle: every triangle with a corner in the section's kept
- * half space, projected by `projection`. Pieces whose boxes lie outside the rectangle are skipped.
- */
-function rasterOfVisibleMeshes(
-  scene: CagePickScene,
-  projection: ScreenProjection,
-  rectangle: ScreenRectangle,
-  section: Section | null,
-  tolerance: number,
-): DepthRaster {
-  const raster = new DepthRaster(rectangle);
-  for (const mesh of visibleMeshes(scene)) {
-    const { positions, triangles, bounds } = mesh;
-    if (bounds === null || !boxTouches(projection, bounds, rectangle)) {
-      continue;
-    }
-    for (let i = 0; i + 2 < triangles.length; i += TRIANGLE_CORNERS) {
-      const a = element(triangles, i) * AXES;
-      const b = element(triangles, i + 1) * AXES;
-      const c = element(triangles, i + 2) * AXES;
-      if (section !== null && allCut(positions, a, b, c, section, tolerance)) {
-        continue;
-      }
-      raster.addTriangle(
-        projection.x(element(positions, a), element(positions, a + 1), element(positions, a + 2)),
-        projection.y(element(positions, a), element(positions, a + 1), element(positions, a + 2)),
-        projection.depth(element(positions, a), element(positions, a + 1), element(positions, a + 2)),
-        projection.x(element(positions, b), element(positions, b + 1), element(positions, b + 2)),
-        projection.y(element(positions, b), element(positions, b + 1), element(positions, b + 2)),
-        projection.depth(element(positions, b), element(positions, b + 1), element(positions, b + 2)),
-        projection.x(element(positions, c), element(positions, c + 1), element(positions, c + 2)),
-        projection.y(element(positions, c), element(positions, c + 1), element(positions, c + 2)),
-        projection.depth(element(positions, c), element(positions, c + 1), element(positions, c + 2)),
-      );
-    }
-  }
-  return raster;
-}
-
-/** Whether all three points of `positions` (at the offsets `a`, `b`, `c`) lie beyond the section, within `tolerance`. */
-function allCut(
-  positions: ArrayLike<number>,
-  a: number,
-  b: number,
-  c: number,
-  section: Section,
-  tolerance: number,
-): boolean {
-  const [nx, ny, nz] = section.normal;
-  for (const offset of [a, b, c]) {
-    const along =
-      nx * element(positions, offset) + ny * element(positions, offset + 1) + nz * element(positions, offset + 2);
-    if (along <= section.offset + tolerance) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Whether the screen image of a box overlaps a rectangle (the box of its eight corners' images does). */
-function boxTouches(
-  projection: ScreenProjection,
-  bounds: { readonly min: Vec3; readonly max: Vec3 },
-  rectangle: ScreenRectangle,
-): boolean {
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
-  for (const x of [bounds.min[0], bounds.max[0]]) {
-    for (const y of [bounds.min[1], bounds.max[1]]) {
-      for (const z of [bounds.min[2], bounds.max[2]]) {
-        const sx = projection.x(x, y, z);
-        const sy = projection.y(x, y, z);
-        left = Math.min(left, sx);
-        right = Math.max(right, sx);
-        top = Math.min(top, sy);
-        bottom = Math.max(bottom, sy);
-      }
-    }
-  }
-  return left <= rectangle.right && right >= rectangle.left && top <= rectangle.bottom && bottom >= rectangle.top;
-}
-
-/**
  * The ids of the elements of the kinds asked that lie in a rectangle of the screen: the vertices whose positions do,
- * the edges and faces all of whose vertices do (none cut away by `section`). With `visibleOnly` only those the visible
- * surface does not hide: the visible meshes are drawn into a depth raster of the rectangle, and a vertex counts by its
- * position, an edge by its middle, a face by the mean of its corners, each hidden where the raster is nearer by more
- * than the tolerance of the occlusion.
+ * the edges and faces all of whose vertices do (none cut away by `section`). Nothing hides an element from a rectangle:
+ * neither the faces of the cage nor the surface, in any display; the rectangle takes what lies behind them as it takes
+ * what lies in front. A section cuts away what it cuts away: those elements are not shown and so are not taken.
  *
  * # Preconditions
  * The rectangle's `left` ≤ `right` and `top` ≤ `bottom`; `section`, if any, has a unit normal.
  *
  * # Cost
- * O(v + e + f + c) for the vertices, edges, faces and corners; with `visibleOnly` also the triangles of the visible
- * meshes whose boxes touch the rectangle, and four bytes per pixel of the rectangle.
+ * O(v + e + f + c) for the vertices, edges, faces and corners; no allocation per element.
  */
 export function pickCageBox(
   scene: CagePickScene,
   camera: PickCamera,
   rectangle: ScreenRectangle,
   kinds: ReadonlySet<CagePickKind>,
-  visibleOnly: boolean,
   section: Section | null,
 ): CageBoxHits {
   const { model } = scene;
   const projection = new ScreenProjection(camera.pose, camera.viewport);
   const tolerance = occlusionTolerance(pixelSize(camera.pose, camera.viewport));
-  const raster =
-    visibleOnly && scene.facesHide ? rasterOfVisibleMeshes(scene, projection, rectangle, section, tolerance) : null;
   const inside = (v: number): boolean => {
     const x = projection.x(
       element(model.positions, v * AXES),
@@ -333,16 +242,6 @@ export function pickCageBox(
     return x >= rectangle.left && x <= rectangle.right && y >= rectangle.top && y <= rectangle.bottom;
   };
   const kept = (point: Vec3): boolean => keeps(section, point, tolerance);
-  const visible = (point: Vec3): boolean => {
-    if (!kept(point)) {
-      return false;
-    }
-    if (raster === null) {
-      return true;
-    }
-    const nearest = raster.depthAt(projection.x(...point), projection.y(...point));
-    return nearest === NO_DEPTH || projection.depth(...point) >= nearest - tolerance;
-  };
   const vertices: number[] = [];
   const edges: number[] = [];
   const faces: number[] = [];
@@ -352,7 +251,7 @@ export function pickCageBox(
   }
   if (kinds.has('cageVertex')) {
     for (let v = 0; v < model.vertexCount; v++) {
-      if (element(vertexInside, v) === 1 && visible(pointAt(model.positions, v))) {
+      if (element(vertexInside, v) === 1 && kept(pointAt(model.positions, v))) {
         vertices.push(element(model.vertexIds, v));
       }
     }
@@ -364,7 +263,7 @@ export function pickCageBox(
       if (
         element(vertexInside, from) === 1 &&
         element(vertexInside, to) === 1 &&
-        visible(lerp(pointAt(model.positions, from), pointAt(model.positions, to), 1 / 2))
+        kept(lerp(pointAt(model.positions, from), pointAt(model.positions, to), 1 / 2))
       ) {
         edges.push(element(model.edgeIds, e));
       }
@@ -385,7 +284,7 @@ export function pickCageBox(
         y += element(model.positions, v * AXES + 1);
         z += element(model.positions, v * AXES + 2);
       }
-      if (all && visible([x / count, y / count, z / count])) {
+      if (all && kept([x / count, y / count, z / count])) {
         faces.push(element(model.faceIds, f));
       }
     }

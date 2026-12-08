@@ -890,14 +890,14 @@ export interface Viewer {
   pickCage(at: ScreenPoint, kinds: readonly CagePickKind[]): CageHit | null;
   /**
    * The elements of the asked kinds inside a rectangle: vertices by their positions, edges and faces when all of
-   * their vertices are inside. With `visibleOnly` only those not hidden by the visible surface (as for `pickCage`): a
-   * vertex by its position, an edge by its middle, a face by the mean of its corners.
+   * their vertices are inside. Nothing hides an element from a rectangle, neither the faces of the cage nor the
+   * surface: what lies behind them is taken as what lies in front. A section cuts away what lies beyond it, and those
+   * elements are not taken.
    *
    * # Cost
-   * O(v + e + f) for the elements, and with `visibleOnly` one pass over the triangles that can hide them, drawn into a
-   * depth raster of the rectangle's size.
+   * O(v + e + f) for the elements.
    */
-  pickCageBox(rectangle: ScreenRectangle, kinds: readonly CagePickKind[], visibleOnly: boolean): CageBoxHits;
+  pickCageBox(rectangle: ScreenRectangle, kinds: readonly CagePickKind[]): CageBoxHits;
   /** Adds a painter for the overlay; returns the function that removes it. */
   addOverlay(painter: OverlayPainter): () => void;
   /** Turns the camera to look along a standard direction and fits the model. */
