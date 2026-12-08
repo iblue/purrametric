@@ -2311,6 +2311,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Schnitt {n0} und der nächste gehen durch denselben Punkt, es läuft keine Kurve hindurch.',
   'subd.error.Cage.CrossesAxis': 'Ein Profil kreuzt die Achse oder berührt sie abseits seiner Enden.',
   'subd.error.Cage.PathUnsupported': 'Für {parameter} gibt es kein Bezugssystem, das ein Profil entlang führt.',
+  'subd.error.Cage.SweepFolds':
+    'Das Profil erreicht den Krümmungsmittelpunkt des Pfads oder liegt dahinter, die überstrichene Fläche faltet sich deshalb über sich selbst.',
   'subd.error.Cage.RailDegenerate':
     'Der markierte Punkt liegt auf dem Pfad oder die Schiene geht durch den Pfad, das Profil kann der Schiene nicht folgen.',
   'subd.error.Cage.ZeroVolume': 'Das geschlossene Ergebnis schließt kein Volumen ein.',

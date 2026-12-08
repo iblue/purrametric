@@ -42,14 +42,14 @@ use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, JointKind, Line, PCurve, ParameterAxis, Plane,
-    SurfaceEval, SweepMotion, SweepSurface, Twist, Winding,
+    CarriedCurve, ChainPiece, Circle, Curve, CurveChain, CurveEval, FOLD_HALVINGS, Frame, JointKind, Line, PCurve,
+    ParameterAxis, Plane, PlaneCrossing, SurfaceEval, SweepMotion, SweepSurface, Twist, Winding,
 };
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, UpperBound,
-    Vec2, Vec3, acos, atan2, clamp_exact, classify, compare_exact, compare_with_tolerance, cross_of_ranges,
-    larger_exact, largest_exact, sin_cos, smaller_exact,
+    ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, Vec2, Vec3,
+    acos, atan2, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, largest_exact, sin_cos,
+    smaller_exact,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneSpec, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
@@ -540,12 +540,6 @@ enum Motion {
     Along(Box<SweepMotion>, f64),
 }
 
-/// How often the cells of the profile and of a segment are halved at most in the search for a fold
-/// ([`forward_side`]): 2⁻¹² of an edge and of the segment, finer than a profile that comes within the tolerance of a
-/// fold (the centre of curvature, the plane of its own side lines) needs to be told from one that reaches it; a cell
-/// that is still not clear of it counts as folding. Depends on nothing else.
-const FOLD_HALVINGS: usize = 12;
-
 /// The pieces each edge of the profile is cut into to bound the span of the profile in the height a screw keeps from
 /// the boxes of the pieces ([`turns_apart`]): the bound exceeds the span by about the reach of a box, 1/64 of the edge,
 /// as a box of a smooth piece is about as large as the piece. Depends on nothing else.
@@ -744,24 +738,10 @@ fn reach_from(world: &World, p: &Profile, place: &Transform, from: Vec3, along: 
 
 /// The side to which `motion`, run up to `to` in the direction `forward` (1 along the parameter of its spine, −1
 /// against it), carries every point of the edges `edges` of the profile `p` (moved by `place`) through the plane of the
-/// profile: by the
-/// sign of the speed J of its points along the normal of the profile as it turns with the frame, per length of the
-/// path in the direction of travel ([`SweepMotion::normal_speed`]). True if J lies above zero everywhere by more than
-/// the tolerance of the profile times the rate at which the frame turns over the part of the segment, |w|_max + |rate|
-/// with w the rates of the turn of the frame ([`SweepMotion::turn_rates`]; in a plane (0, κ, 0)) (J over that rate is
-/// a length: for a profile across the path the distance from the centre of curvature, for a turn the distance from the
-/// axis); false if below zero everywhere so; none where J lies within that tolerance of zero somewhere or
-/// takes both signs: there the profile reaches the centre of curvature, crosses the axis of a turn, or turns faster by
-/// the twist than it moves, and the result would fold over itself. A point whose speed through the plane lies within
-/// that tolerance but which moves (its velocity, [`SweepMotion::velocity`], beyond the tolerance) moves along the
-/// plane: it lies on the boundary of a profile on one side (an edge on the line where a turn about an axis off the
-/// plane moves along it), and takes neither side, where the surface of its edge stays regular there: on an edge whose
-/// surface is analytic (`analytic`, a surface of revolution), or where the velocity crosses the edge, its part across
-/// the unit tangent beyond the tolerance, which keeps a sweep surface regular. Decided per cell of an edge of the
-/// profile and a part of the segment, from the box of the edge in the frame at the start of the motion; a cell that is
-/// not clear, or over whose part of the segment the turn of the frame has no bound (a range of a spine off the plane
-/// across its direction whose box of P′ reaches the line of the direction), is quartered, up to [`FOLD_HALVINGS`]
-/// times, and folds if it is still not clear then.
+/// profile, decided by [`SweepMotion::plane_crossing`] on the curves of the edges: true if forward, false if backward,
+/// none where the surface would fold over itself or no point leaves the plane (a profile that moves only along its plane
+/// sweeps nothing). `analytic` tells which edges have a surface that stays regular where its points move along the
+/// plane.
 #[allow(
     clippy::too_many_arguments,
     reason = "the profile and its edges asked about, the motion as placed and run, which surfaces stay regular, and \
@@ -777,71 +757,23 @@ fn forward_side(
     analytic: impl Fn(EdgeId) -> bool,
     tol: f64,
 ) -> Option<bool> {
-    let local = motion.start().to_world().inverse();
-    let normal = local.apply_vector(place.apply_vector(p.normal));
-    let along = Range::spanning(motion.at(), to);
-    let (v0, v1) = (along.lo(), along.hi());
-    let mut cells: Vec<(EdgeId, Curve, f64, f64, f64, f64, usize)> = edges
+    let curves: Vec<CarriedCurve> = edges
         .iter()
         .map(|&e| {
             let edge = world.edge(e);
-            let curve = edge.curve().transformed(place).transformed(&local);
-            (e, curve, edge.t0(), edge.t1(), v0, v1, 0)
+            CarriedCurve {
+                curve: edge.curve().transformed(place),
+                t0: edge.t0(),
+                t1: edge.t1(),
+                analytic: analytic(e),
+            }
         })
         .collect();
-    let (mut ahead, mut back) = (false, false);
-    while let Some((e, curve, u0, u1, a, b, depth)) = cells.pop() {
-        let cell = curve.bounding_box(u0, u1);
-        let quartered = |cells: &mut Vec<_>| {
-            let (um, vm) = ((u0 + u1) / 2.0, (a + b) / 2.0);
-            for (c0, c1) in [(u0, um), (um, u1)] {
-                for (d0, d1) in [(a, vm), (vm, b)] {
-                    cells.push((e, curve.clone(), c0, c1, d0, d1, depth + 1));
-                }
-            }
-        };
-        let (Some(rates), Some(speed)) = (motion.turn_rates(a, b), motion.normal_speed(&cell, normal, a, b)) else {
-            if depth == FOLD_HALVINGS {
-                return None;
-            }
-            quartered(&mut cells);
-            continue;
-        };
-        let lever = tol * (UpperBound::length_over(rates).value() + motion.rate().abs());
-        let speed = speed.scaled(forward);
-        // A component of the velocity, or of its part across the edge, beyond the tolerance at the lever of the turn of
-        // the frame: the point moves, across the edge.
-        let beyond = |v: [Range; 3]| {
-            v.iter()
-                .any(|c| classify(c.distance_to(0.0), lever) == Comparison::Greater)
-        };
-        let moves = || {
-            motion.velocity(&cell, a, b).is_some_and(|velocity| {
-                let tangent = curve.tangent_cone(u0, u1).coordinate_ranges();
-                beyond(velocity) && (analytic(e) || beyond(cross_of_ranges(velocity, tangent)))
-            })
-        };
-        // The speed against the tolerance at the lever of the turn of the frame: beyond it the cell moves to one side;
-        // within it on one end, and moving, it moves along the plane there and to that side or along it elsewhere.
-        match (classify(speed.lo(), lever), classify(speed.hi(), lever)) {
-            (Comparison::Greater, _) => ahead = true,
-            (_, Comparison::Less) => back = true,
-            (Comparison::Within, Comparison::Within) if moves() => {}
-            (Comparison::Within, Comparison::Greater) if moves() => ahead = true,
-            (Comparison::Less, Comparison::Within) if moves() => back = true,
-            (Comparison::Less | Comparison::Within, Comparison::Within | Comparison::Greater) => {
-                if depth == FOLD_HALVINGS {
-                    return None;
-                }
-                quartered(&mut cells);
-            }
-        }
-        if ahead && back {
-            return None;
-        }
+    match motion.plane_crossing(&curves, place.apply_vector(p.normal), (to, forward), tol) {
+        PlaneCrossing::Forward => Some(true),
+        PlaneCrossing::Backward => Some(false),
+        PlaneCrossing::Along | PlaneCrossing::Folds => None,
     }
-    // A profile that moves only along its plane sweeps nothing.
-    (ahead || back).then_some(ahead)
 }
 
 /// Per joint of the path with `motions` whether the side faces of the segments before and after it join tangentially

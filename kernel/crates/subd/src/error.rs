@@ -377,6 +377,10 @@ pub enum CageError {
     /// The path of the parameter has no frame that carries a profile along it: a curve that is no curve of the sweeps of
     /// the kernel (a rational NURBS curve, a curve on a surface that is no helix).
     PathUnsupported(Parameter),
+    /// The frame that carries a profile along the path carries a point of it backwards through its plane, or past the
+    /// centre of curvature of the path, so the surface it sweeps folds over itself: a part of the profile reaches the
+    /// centre of curvature of the path or lies beyond it.
+    SweepFolds,
     /// The marked point of a profile lies on the path, or the rail passes through the path: the profile cannot be scaled
     /// and turned to keep the point on the rail.
     RailDegenerate,
@@ -508,6 +512,7 @@ impl CageError {
             | CageError::SectionsTouch(_)
             | CageError::CrossesAxis
             | CageError::PathUnsupported(_)
+            | CageError::SweepFolds
             | CageError::RailDegenerate
             | CageError::ZeroVolume
             | CageError::NotFourSided(_)
@@ -632,6 +637,7 @@ impl CageError {
             | CageError::SectionsTouch(_)
             | CageError::CrossesAxis
             | CageError::PathUnsupported(_)
+            | CageError::SweepFolds
             | CageError::RailDegenerate
             | CageError::ZeroVolume
             | CageError::NotFourSided(_)

@@ -18,12 +18,12 @@
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_4;
 
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Placement, Range, Transform, compare_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Placement, Range, Transform, Vec3, compare_exact};
 
 use crate::curve::CurvePlane;
 use crate::curve_chain::{ChainPiece, CurveChain};
 use crate::eval::CurveEval;
-use crate::sweep_surface::{SweepMotion, Twist};
+use crate::sweep_surface::{CarriedCurve, PlaneCrossing, SweepMotion, Twist};
 
 /// The widest half angle of the tangent cone of a part of a piece in space that is carried by one motion: a half of the
 /// right angle [`SweepMotion::minimizing`] needs the cone to stay under, so that the reference direction taken across the
@@ -221,6 +221,73 @@ impl ChainCarriage {
         }
         let stage = found.expect("a piece of the chain has a stage");
         stage.entry.then(&stage.motion.transform(t))
+    }
+
+    /// The side of the plane of a profile to which the carriage carries its points over the whole chain: the decision of
+    /// [`SweepMotion::plane_crossing`] for every stage, the profile moved by the motion that carries it to where the stage
+    /// begins and its normal turned with it.
+    ///
+    /// The result is [`PlaneCrossing::Folds`] if the decision is for any stage, or if one stage carries the profile
+    /// forward and another backward (the surface would fold back on itself where they meet); else the side of the stages
+    /// that cross the plane; [`PlaneCrossing::Along`] if every stage moves the profile along its plane.
+    ///
+    /// # Parameters
+    /// - `profile`: the curves of the profile, where it lies at the start of the chain.
+    /// - `normal`: the unit normal of the plane of the profile, there; its sign names the side that is forward.
+    /// - `tol`: the tolerance of the profile, a length.
+    ///
+    /// # Preconditions
+    /// As [`SweepMotion::plane_crossing`] for the profile at the start of the chain.
+    ///
+    /// # Cost
+    /// One decision per stage; the carriage of a closed chain is the open chain once round.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CarriedCurve, ChainCarriage, ChainPiece, Circle, Curve, CurveChain, Frame, Line, PlaneCrossing};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    ///
+    /// // A quarter of the circle of radius 2 about the origin from (2, 0, 0), run along +y: a segment across the path
+    /// // that stops short of the centre of curvature moves forward, one that passes the centre folds.
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let chain = CurveChain::new(vec![ChainPiece::new(circle, 0.0, 1.5, false)], false);
+    /// let carriage = ChainCarriage::new(&chain).expect("a circle is carried");
+    /// let across = |from: f64, to: f64| {
+    ///     let line = Curve::Line(Line::new(Vec3::new(from, 0.0, 0.0), Vec3::X));
+    ///     [CarriedCurve { curve: line, t0: 0.0, t1: to - from, analytic: false }]
+    /// };
+    /// let side = |profile: &[CarriedCurve]| carriage.plane_crossing(profile, Vec3::Y, LINEAR_RESOLUTION);
+    /// assert_eq!(side(&across(0.5, 1.5)), PlaneCrossing::Forward);
+    /// assert_eq!(side(&across(-1.0, 1.0)), PlaneCrossing::Folds);
+    /// ```
+    pub fn plane_crossing(&self, profile: &[CarriedCurve], normal: Vec3, tol: f64) -> PlaneCrossing {
+        let mut side = PlaneCrossing::Along;
+        for stage in &self.stages {
+            let placed: Vec<CarriedCurve> = profile
+                .iter()
+                .map(|c| CarriedCurve {
+                    curve: c.curve.transformed(&stage.entry),
+                    ..c.clone()
+                })
+                .collect();
+            let (to, forward) = if stage.reversed {
+                (stage.lo, -1.0)
+            } else {
+                (stage.hi, 1.0)
+            };
+            let crossing = stage
+                .motion
+                .plane_crossing(&placed, stage.entry.apply_vector(normal), (to, forward), tol);
+            side = match (side, crossing) {
+                (_, PlaneCrossing::Folds) | (PlaneCrossing::Forward, PlaneCrossing::Backward) => {
+                    return PlaneCrossing::Folds;
+                }
+                (PlaneCrossing::Backward, PlaneCrossing::Forward) => return PlaneCrossing::Folds,
+                (side, PlaneCrossing::Along) => side,
+                (_, crossing) => crossing,
+            };
+        }
+        side
     }
 
     /// The motion that carries what lies at the start of the chain to its end; for a carriage that turns at corners and a

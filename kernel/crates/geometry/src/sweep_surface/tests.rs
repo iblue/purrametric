@@ -1431,3 +1431,76 @@ fn the_bounds_of_a_minimizing_sweep_hold() {
         check_surface_transform(&s, &reflection(), 2.0, at + 0.3);
     }
 }
+
+/// A segment along x from `from` to `to` in the plane y = 0, as the curve of a profile.
+fn segment_along_x(from: f64, to: f64) -> [CarriedCurve; 1] {
+    let line = Curve::Line(Line::new(Vec3::new(from, 0.0, 0.0), Vec3::X));
+    [CarriedCurve {
+        curve: line,
+        t0: 0.0,
+        t1: to - from,
+        analytic: false,
+    }]
+}
+
+/// The motion along the circle of radius 2 about the origin in z = 0 from (2, 0, 0) along +y, whose centre of curvature
+/// is the origin, 2 from the start along the principal normal, −x.
+fn round_motion() -> SweepMotion {
+    let spine = Curve::Circle(Circle::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        2.0,
+    ));
+    SweepMotion::new(spine, Vec3::Z, 0.0, Twist::Rate(0.0))
+}
+
+#[test]
+fn a_profile_short_of_the_centre_of_curvature_moves_forward_one_beyond_it_backward_and_one_that_reaches_it_folds() {
+    let motion = round_motion();
+    let side = |from: f64, to: f64, run: (f64, f64)| {
+        motion.plane_crossing(&segment_along_x(from, to), Vec3::Y, run, LINEAR_RESOLUTION)
+    };
+    // The point at x of the plane y = 0 lies 2 − x from the start along the principal normal, so it moves per length of
+    // the path by 1 − (2 − x) / 2 = x / 2 along the tangent: forward for x above 0 (the centre), backward below it.
+    assert_eq!(side(0.5, 1.5, (1.0, 1.0)), PlaneCrossing::Forward);
+    assert_eq!(
+        side(1.0, 3.0, (1.0, 1.0)),
+        PlaneCrossing::Forward,
+        "outside the circle, faster"
+    );
+    assert_eq!(side(-2.0, -1.0, (1.0, 1.0)), PlaneCrossing::Backward);
+    assert_eq!(
+        side(-1.0, 1.0, (1.0, 1.0)),
+        PlaneCrossing::Folds,
+        "the segment passes the centre"
+    );
+    assert_eq!(
+        side(0.0, 1.0, (1.0, 1.0)),
+        PlaneCrossing::Folds,
+        "the segment ends at the centre"
+    );
+    // Run against the parameter of the spine the points move the other way through the plane.
+    assert_eq!(side(0.5, 1.5, (-1.0, -1.0)), PlaneCrossing::Backward);
+    assert_eq!(side(-1.0, 1.0, (-1.0, -1.0)), PlaneCrossing::Folds);
+}
+
+#[test]
+fn a_profile_that_moves_only_along_its_plane_is_along_and_one_carried_along_itself_folds() {
+    // A segment in the plane z = 0 of the circle moves along that plane, across itself: a flat ribbon.
+    let motion = round_motion();
+    let ribbon = motion.plane_crossing(&segment_along_x(0.5, 1.5), Vec3::Z, (1.0, 1.0), LINEAR_RESOLUTION);
+    assert_eq!(ribbon, PlaneCrossing::Along);
+    // Translated along z, a segment in the plane z = 0 leaves it forward; a segment along z is carried along itself and
+    // sweeps nothing: its points move, but not across it.
+    let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    let translation = SweepMotion::new(spine, Vec3::Y, 0.0, Twist::Rate(0.0));
+    let leaves = translation.plane_crossing(&segment_along_x(0.5, 1.5), Vec3::Z, (2.0, 1.0), LINEAR_RESOLUTION);
+    assert_eq!(leaves, PlaneCrossing::Forward);
+    let tangent = [CarriedCurve {
+        curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)),
+        t0: 0.0,
+        t1: 1.0,
+        analytic: false,
+    }];
+    let along_itself = translation.plane_crossing(&tangent, Vec3::X, (2.0, 1.0), LINEAR_RESOLUTION);
+    assert_eq!(along_itself, PlaneCrossing::Folds);
+}

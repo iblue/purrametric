@@ -265,6 +265,7 @@ pub fn cage_error_code(error: &CageError) -> (&'static str, Option<&'static str>
         CageError::SectionsTouch { .. } => ("SectionsTouch", None),
         CageError::CrossesAxis => ("CrossesAxis", None),
         CageError::PathUnsupported(which) => ("PathUnsupported", Some(parameter(which))),
+        CageError::SweepFolds => ("SweepFolds", None),
         CageError::RailDegenerate => ("RailDegenerate", None),
         CageError::ZeroVolume => ("ZeroVolume", None),
         CageError::NotFourSided { .. } => ("NotFourSided", None),

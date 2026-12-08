@@ -14,7 +14,7 @@ use pm_protocol::subd::{
 use pm_subd::GeometrySource;
 
 use super::subd_intersection_path::{Path, near_profile};
-use super::subd_session::{Answer, Cage3, state_of, vertex};
+use super::subd_session::{Answer, Cage3, state_of, subd_error, vertex};
 use super::subd_tools::{Model, Seen};
 use super::subd_tools_cases::pulled;
 use super::*;
@@ -55,14 +55,6 @@ impl Points {
             .collect();
         Points { cage, limit }
     }
-}
-
-/// The distance of `point` from the segment `a` to `b`.
-fn distance_from_segment(point: Vec3, a: Vec3, b: Vec3) -> f64 {
-    let along = b - a;
-    let at = (point - a).dot(along) / along.dot(along);
-    let foot = a + along * at.clamp(0.0, 1.0);
-    point.dist(foot)
 }
 
 /// The Faces of the part as targets, as Pull measures against them.
@@ -304,28 +296,26 @@ fn a_sweep_along_an_edge_or_of_an_edge_is_regular_and_its_first_section_is_the_p
         );
         assert_eq!(source.curve.count(&points.limit), 4, "{which:?}: the first section");
     }
-    // The partner is carried along the Edge as a rigid profile: the first section is the partner. The Edges of the sheet are
-    // the paths here, planar curves whose frames carry the vertical Edge without turning it over.
+    // The partner is carried along an Edge of the sheet as a rigid profile and the Sweep is refused: the Edges of the sheet
+    // are the cubic x = 10 t, y through (0, 40), (1, 50), (2, 45), (3, 55) at t = 0 … 3 (the spline of the sketch), in a
+    // plane, whose frame turns with the tangent, so that the point of the profile at the offset u from the start of the
+    // path moves along the path by 1 − κ a with a = u · N the same all along it. The vertical Edge of the block is 44 mm
+    // from the start (0, 40): a = −32.5 mm, and the curvature runs from −0.018 to −0.137 at t = 1 and to 0.137 at t = 2,
+    // so the speed is 1 + 32.5 κ: 5.4 at the most and −3.4 at the least; it changes its sign (at κ = −0.031) and the
+    // surface folds.
     for which in [Which::SheetBottom, Which::SheetTop] {
         let mut model = Model::build();
         let source = Source::of(&mut model, which);
-        let (_, from, to) = source.partner;
-        let swept = model.cage.edit(vec![SubdOp::Sweep {
-            profiles: vec![source.partner.0],
-            path: vec![source.edge],
-            rail: None,
-            faces: [3, 6],
-        }]);
-        assert_eq!(created_faces(&swept), 18, "{which:?}");
-        assert!(swept.view.error.is_none(), "{which:?}: {:?}", swept.view.error);
-        let points = Points::of(&mut model.cage);
-        assert_eq!(points.cage.len(), 4 * 7, "{which:?}");
-        let on_partner = points
-            .limit
-            .iter()
-            .filter(|&&p| distance_from_segment(p, from, to) < ON_TARGET)
-            .count();
-        assert_eq!(on_partner, 4, "{which:?}: the first section");
+        let refused = model.cage.refused(RequestBody::EditSubd {
+            ops: vec![SubdOp::Sweep {
+                profiles: vec![source.partner.0],
+                path: vec![source.edge],
+                rail: None,
+                faces: [3, 6],
+            }],
+            quality: None,
+        });
+        assert_eq!(subd_error(refused).code, SWEEP_FOLDS, "{which:?}");
     }
 }
 
@@ -650,8 +640,8 @@ impl Profile {
     }
 
     /// A Sweep of the profile along the intersection curve with `faces` faces along the profile and along the path, in a
-    /// model of its own.
-    fn swept(self, faces: [u32; 2]) -> (Model, Answer) {
+    /// model of its own; the answer, or the error code the session refuses it with.
+    fn swept(self, faces: [u32; 2]) -> (Model, Result<Answer, String>) {
         let mut model = Model::build();
         let source = Source::of(&mut model, Which::Intersection);
         let curve = match self {
@@ -659,20 +649,24 @@ impl Profile {
             Profile::BlockEdge => source.partner.0,
             Profile::SketchLine => model.line,
         };
-        let swept = model.cage.edit(vec![SubdOp::Sweep {
-            profiles: vec![curve],
-            path: vec![source.edge],
-            rail: None,
-            faces,
-        }]);
+        let swept = model
+            .cage
+            .try_answer(RequestBody::EditSubd {
+                ops: vec![SubdOp::Sweep {
+                    profiles: vec![curve],
+                    path: vec![source.edge],
+                    rail: None,
+                    faces,
+                }],
+                quality: None,
+            })
+            .map_err(|error| subd_error(error).code);
         (model, swept)
     }
 }
 
-/// The code of the error of an answer, if it has one.
-fn error_code(answer: &Answer) -> Option<&str> {
-    answer.view.error.as_ref().map(|e| e.code.as_str())
-}
+/// The code of the refusal of a Sweep whose frame carries a point of the profile backwards through its plane.
+const SWEEP_FOLDS: &str = "Cage.SweepFolds";
 
 #[test]
 fn the_reference_of_the_intersection_curve_has_the_curvature_the_session_reads_from_the_edge() {
@@ -711,6 +705,7 @@ fn a_profile_within_half_the_smallest_radius_swept_along_the_intersection_curve_
     let ratio_bound = (1.0 + share) / (1.0 - share);
     for faces in [[3, 6], [3, 3], [3, 8], [2, 12], [1, 20]] {
         let (mut model, swept) = Profile::Near.swept(faces);
+        let swept = swept.unwrap_or_else(|code| panic!("{faces:?}: refused with {code}"));
         assert_eq!(created_faces(&swept), (faces[0] * faces[1]) as usize, "{faces:?}");
         assert!(swept.view.error.is_none(), "{faces:?}: {:?}", swept.view.error);
         let points = Points::of(&mut model.cage);
@@ -777,12 +772,12 @@ fn a_profile_that_reaches_past_the_centre_of_curvature_swept_along_the_intersect
     );
     for faces in [[3, 6], [3, 3], [3, 8], [2, 12]] {
         let (_, swept) = Profile::BlockEdge.swept(faces);
-        assert_eq!(error_code(&swept), Some("Surface.Fold"), "{faces:?}");
+        assert_eq!(swept.err().as_deref(), Some(SWEEP_FOLDS), "{faces:?}");
     }
 }
 
 #[test]
-fn a_profile_beyond_the_centre_of_curvature_swept_along_the_intersection_curve_folds_twice_and_is_refused_where_the_rows_see_it()
+fn a_profile_beyond_the_centre_of_curvature_swept_along_the_intersection_curve_folds_twice_and_is_refused_at_every_count_of_rows()
  {
     // The line of the sketch lies 15 and 20 mm from the start of the path along its principal normal at the start (the
     // components of the offsets (12.68, 0, 10) and (22.68, 5, 10) along (1/2, 0, √3/2)), beyond the radius 8.66 mm: the
@@ -790,9 +785,9 @@ fn a_profile_beyond_the_centre_of_curvature_swept_along_the_intersection_curve_f
     // backwards there. The principal normal turns on along the path, which takes the ends out of
     // the half space beyond the plane through the centre of curvature: the speed changes its sign once on the way
     // out, at 8.7 and 9.1 mm of the 32.0 mm of the path, and once on the way back in, at 23.3 and 22.9 mm. The
-    // swept surface has two cusp edges, between the rows 1 and 2 and the rows 4 and 5 of a sweep of 6 rows. With rows
-    // that see them (8 or more) the limit surface folds and the sweep is refused; with 6 the rows step over the cusp
-    // edges, and the surface through them is none of the swept surface.
+    // swept surface has two cusp edges, between the rows 1 and 2 and the rows 4 and 5 of a sweep of 6 rows. The Sweep
+    // refuses it whatever the number of rows, 6 included: the rows of 6 step over the cusp edges, and the decision does
+    // not depend on the rows.
     let path = Path::new();
     let profile = Profile::SketchLine.ends();
     let factors = path.fold_factors(&path.carry(&profile));
@@ -809,8 +804,8 @@ fn a_profile_beyond_the_centre_of_curvature_swept_along_the_intersection_curve_f
             "end {end}: symmetric about the middle: {cusps:?}"
         );
     }
-    for faces in [[3, 8], [2, 12], [1, 20]] {
+    for faces in [[3, 6], [3, 3], [3, 8], [2, 12], [1, 20]] {
         let (_, swept) = Profile::SketchLine.swept(faces);
-        assert_eq!(error_code(&swept), Some("Surface.Fold"), "{faces:?}");
+        assert_eq!(swept.err().as_deref(), Some(SWEEP_FOLDS), "{faces:?}");
     }
 }

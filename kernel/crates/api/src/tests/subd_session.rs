@@ -284,6 +284,14 @@ impl Cage3 {
 
     /// Sends a request that is answered with a view.
     pub(super) fn answer(&mut self, body: RequestBody) -> Answer {
+        match self.try_answer(body) {
+            Ok(answer) => answer,
+            Err(error) => panic!("refused: {error:?}"),
+        }
+    }
+
+    /// Sends a request that is answered with a view or refused.
+    pub(super) fn try_answer(&mut self, body: RequestBody) -> Result<Answer, RequestError> {
         let (reply, _, envelope) = self.ui.send_raw(body);
         match reply.result {
             ReplyResult::Ok {
@@ -295,16 +303,16 @@ impl Cage3 {
                         deviation,
                         views,
                     },
-            } => Answer {
+            } => Ok(Answer {
                 view: *subd,
                 created,
                 selection,
                 deviation,
                 views,
                 envelope,
-            },
+            }),
             ReplyResult::Ok { body } => panic!("not a view of the cage: {body:?}"),
-            ReplyResult::Failed { error } => panic!("refused: {error:?}"),
+            ReplyResult::Failed { error } => Err(error),
         }
     }
 

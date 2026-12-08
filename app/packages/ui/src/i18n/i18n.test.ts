@@ -642,6 +642,7 @@ describe('the texts of the errors of the open cage', () => {
     'Cage.SectionsTouch',
     'Cage.CrossesAxis',
     'Cage.PathUnsupported',
+    'Cage.SweepFolds',
     'Cage.RailDegenerate',
     'Cage.ZeroVolume',
     'Cage.NotFourSided',

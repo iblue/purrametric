@@ -225,6 +225,8 @@ pub use spline_map::{SPLINE_MAP_DEGREE, SPLINE_MAP_SUPPORT, SplineMap, SplineWei
 pub use straight_surface::StraightSurface;
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
 pub use surface_curve::{SurfaceCurve, Winding};
-pub use sweep_surface::{SWEEP_SPAN_ANGLE, SweepMotion, SweepSurface, Twist};
+pub use sweep_surface::{
+    CarriedCurve, FOLD_HALVINGS, PlaneCrossing, SWEEP_SPAN_ANGLE, SweepMotion, SweepSurface, Twist,
+};
 pub use torus::Torus;
 pub use wave::{Wave, WaveZeros};

@@ -70,6 +70,7 @@ export const SUBD_ERROR_CODES: readonly string[] = [
   'Cage.SharpnessOutOfRange',
   'Cage.SizeNotPositive.Length',
   'Cage.StitchCounts',
+  'Cage.SweepFolds',
   'Cage.SymmetricComponent',
   'Cage.SymmetryAnchorMissing',
   'Cage.SymmetryBroken',

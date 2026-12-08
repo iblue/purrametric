@@ -1,6 +1,6 @@
 //! Tests of the tool Sweep.
 
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::sync::Arc;
 
 use pm_geometry::{
@@ -276,4 +276,39 @@ fn what_cannot_be_built_is_refused_with_its_parameter() {
         Line::new(Vec3::ZERO, Vec3::X),
         Circle::new(frame_at(Vec3::ZERO, Vec3::Z), 1.0).eval(0.0),
     );
+}
+
+#[test]
+fn a_profile_that_reaches_the_centre_of_curvature_of_the_path_is_refused_before_any_row_is_sampled() {
+    // A quarter of the circle of radius 5 about the origin from (5, 0, 0) along +y: the centre of curvature is the origin.
+    // A segment across the path in the plane y = 0 from x = 5 to x = 7 lies outside the circle and moves faster than the
+    // path; one from x = 1 to x = 5 is short of the centre and moves slower; one from x = 5 to x = −1 passes the centre,
+    // where the points do not move at all, and the surface folds; one wholly beyond the centre, from x = −1 to x = −2,
+    // runs backwards throughout and does not fold.
+    let path = arc(Vec3::ZERO, Vec3::Z, 5.0, 0.0, FRAC_PI_2);
+    let across = |from: f64, to: f64| line(Vec3::new(from, 0.0, 0.0), Vec3::new(to, 0.0, 0.0));
+    let base = Cage::new();
+    for (from, to) in [(5.0, 7.0), (5.0, 1.0), (-1.0, -2.0)] {
+        built(&base, sweep(vec![across(from, to)], path.clone(), [3, 6]));
+    }
+    for (from, to) in [(5.0, -1.0), (5.0, 0.0), (6.0, -2.0)] {
+        assert_eq!(
+            fails(&base, sweep(vec![across(from, to)], path.clone(), [3, 6])),
+            CageError::SweepFolds,
+            "from {from} to {to}"
+        );
+    }
+    // A segment along z stays at the same distance from the centre in the plane across the path: a cylinder, no fold.
+    let along_axis = line(Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 2.0));
+    built(&base, sweep(vec![along_axis], path, [3, 6]));
+}
+
+#[test]
+fn a_profile_of_a_plane_the_path_runs_in_is_a_flat_ribbon_and_is_not_refused() {
+    // The arc of radius 1 about the start of a path in the plane z = 0, from 45° to 135°, lies in that plane and nowhere
+    // along the direction the path carries its points: the path moves it along the plane, across itself, and the surface
+    // it sweeps is the flat ribbon between the arcs.
+    let path = arc(Vec3::ZERO, Vec3::Z, 10.0, 0.0, FRAC_PI_2);
+    let profile = arc(Vec3::new(10.0, 0.0, 0.0), Vec3::Z, 1.0, FRAC_PI_4, 3.0 * FRAC_PI_4);
+    built(&Cage::new(), sweep(vec![profile], path, [3, 6]));
 }

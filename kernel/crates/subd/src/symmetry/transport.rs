@@ -1170,6 +1170,7 @@ impl CageError {
             | CageError::SectionsTouch(_)
             | CageError::CrossesAxis
             | CageError::PathUnsupported(_)
+            | CageError::SweepFolds
             | CageError::RailDegenerate
             | CageError::ZeroVolume
             | CageError::NotFourSided(_)

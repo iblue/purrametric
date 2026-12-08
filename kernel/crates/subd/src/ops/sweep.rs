@@ -1,7 +1,7 @@
 //! Sweep: profiles carried along a path in the frame the sweeps of the kernel use for a rigid profile, optionally scaled
 //! and turned to keep a marked point on a second rail.
 
-use pm_geometry::{ChainCarriage, CurveChain, Frame};
+use pm_geometry::{CarriedCurve, ChainCarriage, Curve, CurveChain, CurveEval, CurvePlane, Frame, PlaneCrossing};
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, atan2, classify};
 
 use crate::cage::Cage;
@@ -83,10 +83,13 @@ pub struct SweepRail {
 /// path point is within a share f of the smallest radius of curvature of the path therefore moves between 1 − f and 1 + f
 /// times as fast as the path, and the spans of the rows of a column differ from one to the next by at most
 /// (1 + f) / (1 − f). A point beyond the plane through the centre of curvature across N (u · N above the radius) moves
-/// backwards, and where the factor 1 − κ u · N changes its sign along the path or across the profile the swept surface has
-/// a cusp edge. The Sweep does not look for it: rows that see the cusp edge make a limit surface that folds, which the
-/// surface check of the cage reports, and rows that step over it make a surface through the samples that is none of the
-/// swept surface.
+/// backwards, and where the speed changes its sign the swept surface folds. The Sweep refuses such a profile
+/// ([`CageError::SweepFolds`]) before the profile is fitted and any row of it built: each piece of a profile that lies in a plane (a straight
+/// piece in the plane through it that the path crosses most squarely at its start) is judged by the side of that plane
+/// to which the carriage carries its points, the decision of the solid Sweep ([`ChainCarriage::plane_crossing`]): a
+/// point that moves backwards through the plane, or a piece that moves forward in one place and backward in another,
+/// folds. A piece that lies in no plane is not judged, and neither is a sweep with a second rail or along a closed path
+/// whose frame returns turned about the tangent, whose motions are no carriage of the path alone.
 ///
 /// # Examples
 /// ```
@@ -162,6 +165,72 @@ pub(crate) struct Carried {
     pub rows: Vec<Transform>,
     /// The mitre of every row at a corner of a path that turns at its corners; none for the others.
     pub mitres: Vec<Option<Mitre>>,
+    /// The carriage of the fitted path, without the twist and the rail.
+    pub carriage: ChainCarriage,
+    /// The unit tangent of the path at its start.
+    pub tangent: Vec3,
+    /// The angle by which the carriage of a closed path returns turned about the tangent, spread along the path as a
+    /// twist; 0 for an open path.
+    pub turn: f64,
+}
+
+impl Carried {
+    /// Refuses a profile whose surface the carriage folds over itself, before any row of it is sampled.
+    ///
+    /// Each piece of the profile is judged by the side of its plane to which the carriage carries its points
+    /// ([`ChainCarriage::plane_crossing`]), the plane being the one the piece lies in; a straight piece lies in every
+    /// plane through it, and is judged in the one the path crosses most squarely at its start, whose normal is the part of
+    /// the tangent of the path across the piece. A piece that lies in no plane is not judged. The carriage is that of the
+    /// rows only without the twist of a closed path and without a second rail, so a path with a twist beyond the angular
+    /// resolution, or a sweep with a rail, is not judged either.
+    ///
+    /// # Errors
+    /// [`CageError::SweepFolds`] if the carriage carries a point of a piece backwards through its plane, or reaches the
+    /// centre of curvature of the path with it, or carries the piece forward in one place and backward in another.
+    ///
+    /// # Cost
+    /// One decision of [`ChainCarriage::plane_crossing`] per piece of the profile.
+    pub(crate) fn refuse_folds(&self, profile: &CurveChain, rail: Option<&SweepRail>) -> Result<(), CageError> {
+        if rail.is_some() || classify(self.turn.abs(), ANGULAR_RESOLUTION) != Comparison::Within {
+            return Ok(());
+        }
+        for piece in profile.pieces() {
+            let Some(normal) = piece_normal(&piece.curve, piece.t0, self.tangent) else {
+                continue;
+            };
+            let carried = [CarriedCurve {
+                curve: piece.curve.clone(),
+                t0: piece.t0,
+                t1: piece.t1,
+                analytic: false,
+            }];
+            if self.carriage.plane_crossing(&carried, normal, LINEAR_RESOLUTION) == PlaneCrossing::Folds {
+                return Err(CageError::SweepFolds);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The unit normal of the plane a piece of a profile is judged in, given the unit tangent of the path at its start: the
+/// normal of the plane the curve lies in; for a straight curve the part of the tangent across it, the normal of the plane
+/// through it that the path crosses most squarely.
+///
+/// # Returns
+/// None for a curve in no plane, and for a straight one along the tangent of the path (within the angular resolution),
+/// which lies in no plane the path crosses.
+fn piece_normal(curve: &Curve, at: f64, tangent: Vec3) -> Option<Vec3> {
+    match curve.plane(LINEAR_RESOLUTION) {
+        CurvePlane::In(plane) => Some(plane.frame().z()),
+        CurvePlane::Straight => {
+            let direction = curve.derivative(at).normalized()?;
+            let across = tangent - direction * tangent.dot(direction);
+            across
+                .normalized()
+                .filter(|_| classify(across.length(), ANGULAR_RESOLUTION) == Comparison::Greater)
+        }
+        CurvePlane::Spatial => None,
+    }
 }
 
 /// The angle by which the carriage of a closed path returns turned about the tangent at its start.
@@ -287,7 +356,14 @@ pub(crate) fn carry_along(
         }
         rows.push(motion);
     }
-    Ok(Carried { path, rows, mitres })
+    Ok(Carried {
+        path,
+        rows,
+        mitres,
+        carriage,
+        tangent,
+        turn,
+    })
 }
 
 /// Adds the lattice of a profile carried along a path to a blueprint.
@@ -334,7 +410,8 @@ pub(crate) fn add_swept(blueprint: &mut Blueprint, profile: &FittedChain, carrie
 /// - `_context`: the geometry of other features, which the tool does not use.
 ///
 /// # Errors
-/// [`CageError::EmptySelection`] for no profile; the errors of [`fit_chain`](crate::fit_chain) with
+/// [`CageError::EmptySelection`] for no profile; [`CageError::SweepFolds`] for a profile the carriage folds over itself;
+/// the errors of [`fit_chain`](crate::fit_chain) with
 /// [`Parameter::Profiles`] for a profile and [`Parameter::Path`] for the path, and of [`Parameter::Rail`] for the rail;
 /// [`CageError::PathUnsupported`] for a path that no frame carries along; [`CageError::RailDegenerate`];
 /// [`CageError::NotFinite`] with [`Parameter::Mark`] for a marked point that is not finite;
@@ -358,6 +435,9 @@ pub(crate) fn run(
         }
     }
     let carried = carry_along(&parameters.path, parameters.faces[1], parameters.rail.as_ref(), false)?;
+    for profile in &parameters.profiles {
+        carried.refuse_folds(profile, parameters.rail.as_ref())?;
+    }
     let mut blueprint = Blueprint::new();
     for profile in &parameters.profiles {
         let fitted = fit_chain(profile, parameters.faces[0], Parameter::Profiles)?;

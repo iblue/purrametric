@@ -117,6 +117,7 @@ fn cage_errors() -> Vec<CageError> {
         CageError::SectionsTouch(1),
         CageError::CrossesAxis,
         CageError::PathUnsupported(p),
+        CageError::SweepFolds,
         CageError::RailDegenerate,
         CageError::ZeroVolume,
         CageError::NotFourSided(1),

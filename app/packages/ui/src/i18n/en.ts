@@ -2207,6 +2207,8 @@ export const en = {
     'The section {n0} and the next pass through the same point, so no curve runs through them.',
   'subd.error.Cage.CrossesAxis': 'A profile crosses the axis or touches it away from its ends.',
   'subd.error.Cage.PathUnsupported': 'The {parameter} has no frame that carries a profile along it.',
+  'subd.error.Cage.SweepFolds':
+    'The profile reaches the centre of curvature of the path or lies beyond it, so the surface it sweeps folds over itself.',
   'subd.error.Cage.RailDegenerate':
     'The marked point lies on the path or the rail passes through the path, so the profile cannot follow the rail.',
   'subd.error.Cage.ZeroVolume': 'The closed result encloses no volume.',
