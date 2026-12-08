@@ -535,7 +535,7 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 | From Faces | a grid of sample points on each four-sided Face (transfinite interpolation of its four sides in its parameter plane), then Interpolate so that the limit points are the samples; adjacent Faces share the vertices on their common Edge when their counts agree. Fails with `NotFourSided` |
 | Import Mesh | faces by index; fails with `NotManifold` or `NotOrientable` naming the faces; orientation made consistent per component from its first face; optionally edges whose two faces do not share vertex indices in the file become creases after welding |
 
-**The disc of a ring of n faces.** A Disc without a hole has n ≥ 3 vertices on its circle and every count is accepted: the number of faces around is not restricted to even numbers.
+**The disc of a ring of n faces** (signed off by the user on 2026-12-08). A Disc without a hole has n ≥ 3 vertices on its circle and every count is accepted: the number of faces around is not restricted to even numbers.
 
 **Rule: the middle is a polygon of k vertices, k the largest even number not above n (k = 2 ⌊n / 2⌋) and at least 3, meshed as a grid of p × q quads with p + q = k / 2 and the sides differing by at most one. The first ring has one face on every edge of the circle: a quad over each edge of the outline of the middle, and for odd n one triangle on the one edge of the circle that is left over, whose apex is a vertex of the outline. Every further ring is n quads. The apex lies on a line of symmetry of the grid, and the ring is turned so that the middle of the base of the triangle lies in the direction of the apex: the whole disc is mirror-symmetric about that line.**
 
