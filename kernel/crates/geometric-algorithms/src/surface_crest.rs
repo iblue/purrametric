@@ -2622,15 +2622,40 @@ impl<'s> Crest<'s> {
     /// The spline of [`Crest::spline`] through the points `nodes` of the crest, over the range from the first to the
     /// last of them; empty for fewer than two, or where they lie too close for a spline.
     ///
+    /// Of points that lie within the tolerance τ of each other on P, in space, the spline passes through one: they are
+    /// the same point. A point within τ of the one taken before it is left out, and of the last two the one before
+    /// the last; the first and the last are always taken, so the spline runs over the whole range. Through both, the
+    /// spline would take the rounding of their places over the short span between them for its curvature: it is C3,
+    /// and its third derivative there, of the order of that rounding over the cube of the span, sets the second
+    /// derivatives of the spans beside it.
+    ///
     /// # Preconditions
     /// The points ascend in their parameter along the crest.
     ///
     /// # Cost
-    /// O(points): a tridiagonal system per coordinate; a few allocations.
+    /// O(points): an evaluation of P per point and a tridiagonal system per coordinate; a few allocations.
     fn spline_through(&self, nodes: &[Node]) -> Option<PCurve> {
         if nodes.len() < 2 {
             return None;
         }
+        let point = |n: &Node| {
+            let uv = self.uv(n.s, n.t);
+            self.gap.surface.eval(uv.x, uv.y)
+        };
+        let last = nodes.len() - 1;
+        let mut taken: Vec<(Node, Vec3)> = vec![(nodes[0], point(&nodes[0]))];
+        for node in &nodes[1..last] {
+            let p = point(node);
+            if !p.coincides(taken[taken.len() - 1].1, self.tol) {
+                taken.push((*node, p));
+            }
+        }
+        let end = point(&nodes[last]);
+        if taken.len() > 1 && end.coincides(taken[taken.len() - 1].1, self.tol) {
+            taken.pop();
+        }
+        taken.push((nodes[last], end));
+        let nodes: Vec<Node> = taken.into_iter().map(|(node, _)| node).collect();
         let stops: Vec<f64> = nodes.iter().map(|n| n.s).collect();
         let values: Vec<Vec2> = nodes.iter().map(|n| self.uv(n.s, n.t)).collect();
         let rates: Vec<Vec2> = nodes.iter().map(|n| self.uv(1.0, n.turn)).collect();
@@ -2804,8 +2829,8 @@ impl<'s> Crest<'s> {
             let (first, last) = (piece[0], piece[piece.len() - 1]);
             // Between the ends of a free piece its points, but those the crest does not tell from the rim of a cut:
             // within its accuracy of that rim they say nothing the cut does not, and a point a rounding beside a cut
-            // leaves a piece of the spline too short to be a curve. A point within the resolution of an end is that
-            // end.
+            // leaves a piece of the spline too short to be a curve. A point within the tolerance of an end is that end
+            // ([`Crest::spline_through`]).
             let at_cut = |n: &Node| {
                 cuts.iter().flatten().any(|&rim| {
                     compare_exact(
@@ -2821,7 +2846,6 @@ impl<'s> Crest<'s> {
                 piece[1..piece.len() - 1]
                     .iter()
                     .filter(|n| !(first.held == Held::Free && at_cut(n)))
-                    .filter(|n| !same_parameter(n.s, first.s) && !same_parameter(n.s, last.s))
                     .copied(),
             );
             if same_parameter(first.s, last.s) {
@@ -4558,6 +4582,60 @@ mod tests {
             move |x, y| (x - slant * y) * (x - slant * y) / 50.0,
             vec![-5.0, -2.5, 0.0, 2.5, 5.0],
         )
+    }
+
+    /// A crest followed from a start a few nanometres before the end of the range along it: its last step, to that
+    /// end, is far shorter than the tolerance in space, its other steps a good part of the range. Its curve runs from
+    /// end to end on the crest within the accuracy of the crest, as that of the same crest followed from the middle of
+    /// the range does.
+    #[test]
+    fn the_curve_of_a_crest_whose_last_step_is_shorter_than_the_tolerance_lies_on_the_crest_from_end_to_end() {
+        use pm_geometry::PCurveEval;
+        // A trough whose crest bends in the parameter plane: along x = 0.1 y + 0.02 y².
+        let bent = |y: f64| 0.1 * y + 0.02 * y * y;
+        let surface = graph(
+            move |x, y| (x - bent(y)) * (x - bent(y)) / 50.0,
+            vec![-5.0, -2.5, 0.0, 2.5, 5.0],
+        );
+        let plane = ground(0.0);
+        let level = plane.implicit().expect("a signed distance");
+        let end = 2.0;
+        let range = Box2::new(Vec2::new(-5.0, -2.0), Vec2::new(5.0, end));
+        let curve_from = |y: f64| {
+            let start = Vec2::new(bent(y), y);
+            let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
+            let crest = Crest::follow(gap, across, start, range, [None; 2], ANYWHERE, TOL).expect("a crest");
+            assert_eq!(crest.range(), (-2.0, end));
+            let pieces = crest.curves_over(-2.0, end);
+            let [(a, b, CrestCurve::Spline(curve))] = &pieces[..] else {
+                panic!("one spline: {pieces:?}");
+            };
+            assert_eq!((*a, *b), (-2.0, end));
+            // On the crest within its accuracy, at the narrowest zone of the touch: ∂ₜₜ g = 2 / 50 throughout.
+            let accuracy = CREST_ACCURACY * sqrt(2.0 * TOL * 25.0);
+            for k in 0..=400 {
+                let y = -2.0 + (end + 2.0) * f64::from(k) / 400.0;
+                let off = (curve.eval(y) - crest.at(y)).length();
+                assert!(
+                    off < accuracy,
+                    "{off} off the crest at {y}, starting {} before the end",
+                    end - start.y
+                );
+            }
+            (crest.nodes.len(), curve.clone())
+        };
+        // The general case: steps that are a good part of the range.
+        let (_, general) = curve_from(0.3);
+        for before in [5e-9, 2e-9, 7e-10] {
+            // The last step is the one to the end: a node at its middle and one at the end, within 10⁻⁸ of the start.
+            let (count, curve) = curve_from(end - before);
+            assert!(count >= 3, "{count} nodes");
+            for k in 0..=40 {
+                let y = -2.0 + (end + 2.0) * f64::from(k) / 40.0;
+                let apart = (curve.eval(y) - general.eval(y)).length();
+                assert!(apart < 1e-6, "{apart} from the curve of the general case at {y}");
+            }
+        }
     }
 
     /// The half of the square with x ≥ 0.

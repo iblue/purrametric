@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 1,
     "name": "Fillet 3",
-    "error": "Operation.Blend.IntersectionFailed"
+    "error": "Operation.Blend.Unclosed"
   },
   "bodies": [
     {
@@ -189,22 +189,24 @@
     {
       "feature": "Fillet 3",
       "counters": {
-        "BandParts": 201,
+        "BandParts": 908,
         "BlendSections": 5434,
-        "Classifications": 364,
-        "CurveEvaluations": 93209,
-        "CurveSurfaceIntersections": 179,
-        "Fits": 337,
-        "IsolationParts": 874,
-        "LeafCopies": 86,
-        "NewtonSolves": 19457,
-        "NewtonSteps": 19036,
-        "NotConverged": 72,
-        "Projections": 6966,
-        "RootSteps": 1100,
-        "SurfaceEvaluations": 117841,
-        "SurfaceIntersections": 6,
-        "UncertainRegions": 2
+        "Classifications": 398,
+        "CurveEvaluations": 116183,
+        "CurveSurfaceIntersections": 511,
+        "Fits": 360,
+        "IsolationParts": 4696,
+        "LeafCopies": 113,
+        "MarchingSteps": 37,
+        "NewtonSolves": 34174,
+        "NewtonSteps": 41300,
+        "NotConverged": 80,
+        "Projections": 9058,
+        "QuadratureIntervals": 293,
+        "RootSteps": 1839,
+        "SurfaceEvaluations": 251272,
+        "SurfaceIntersections": 33,
+        "UncertainRegions": 1
       }
     }
   ]

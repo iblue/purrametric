@@ -3143,7 +3143,8 @@ impl<'s> Search<'s> {
     /// as the cuts; the start points on the rims are not traced from.
     ///
     /// A touch along a crest whose curve on the other surface cannot be fitted is an undecided region over the box of
-    /// the crest there.
+    /// the crest there. A stretch of a touch whose ends and middle lie within the minimum size of a feature of each
+    /// other is no object, and gives nothing.
     ///
     /// A stretch of a touch that ends at borders of the band on both sides and holds a point of the hints `touching` is
     /// that point, not a branch: over such a stretch a short touch along a curve and a touch in a point with that zone
@@ -3224,6 +3225,14 @@ impl<'s> Search<'s> {
                 }
                 match *part {
                     CrestPart::Along { s0, s1, gap } => {
+                        // The touch of the pieces: the crest was followed within the range of its side
+                        // ([`Search::unrolled`]), so the stretch lies on the piece, never on the continuation of its
+                        // surface. A stretch whose ends and middle lie within the minimum size of each other is no
+                        // object.
+                        let ends = [s0, (s0 + s1) / 2.0, s1].map(|s| guide(found.crest.at(s)).position);
+                        if ends[0].coincides(ends[2], self.min_size()) && ends[0].coincides(ends[1], self.min_size()) {
+                            continue;
+                        }
                         // A touch along the whole of a crest that comes round is closed.
                         let whole = found.crest.range();
                         let between_borders = !same_parameter(s0, whole.0) && !same_parameter(s1, whole.1);
