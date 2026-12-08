@@ -84,7 +84,7 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     if (!createViewer || !model || !overlay) {
       return;
     }
-    const created = createViewer({ model, overlay });
+    const created = createViewer({ model, overlay }, { motion: ui.getState().motion });
     if (!created) {
       ui.setState({ viewerUnavailable: true });
       return;
@@ -289,6 +289,10 @@ function useViewerState(viewer: Viewer | null) {
   useEffect(() => {
     viewer?.setDisplayStyle(displayStyle);
   }, [viewer, displayStyle]);
+  const motion = useUi((state) => state.motion);
+  useEffect(() => {
+    viewer?.setMotion(motion);
+  }, [viewer, motion]);
   const sketchFeature = mode.kind === 'sketch' ? mode.feature : null;
   useEffect(() => {
     const frame = app.store.getState().sketch?.frame;

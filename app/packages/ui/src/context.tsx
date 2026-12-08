@@ -16,7 +16,7 @@ import {
   type PartTestsState,
 } from '@purrametric/store';
 import type { NameId } from '@purrametric/protocol';
-import type { Viewer, ViewerCanvases } from '@purrametric/viewer/api';
+import type { Viewer, ViewerCanvases, ViewerSettings } from '@purrametric/viewer/api';
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
@@ -46,7 +46,7 @@ export interface UiContextValue {
  * Creates the 3D view on its canvases, or returns none if the browser cannot run it (e.g. without WebGL 2). The
  * composition adapts the viewer's own factory to it, so that the UI needs nothing of the viewer but its interface.
  */
-export type ViewerFactory = (canvases: ViewerCanvases) => Viewer | null;
+export type ViewerFactory = (canvases: ViewerCanvases, settings: ViewerSettings) => Viewer | null;
 
 const UiContext = createContext<UiContextValue | null>(null);
 

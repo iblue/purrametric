@@ -11,9 +11,9 @@ import { exposeViewerInDevelopment } from './debug-handle';
  * # Errors
  * Any other error of the viewer is a bug and propagates.
  */
-export const createWebViewer: ViewerFactory = (canvases) => {
+export const createWebViewer: ViewerFactory = (canvases, settings) => {
   try {
-    const viewer = createViewer(canvases);
+    const viewer = createViewer(canvases, settings);
     exposeViewerInDevelopment(viewer);
     return viewer;
   } catch (error) {

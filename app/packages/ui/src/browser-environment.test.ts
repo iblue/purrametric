@@ -19,7 +19,48 @@ function choose(chosen: Partial<File> | 'cancel'): void {
   });
 }
 
+/**
+ * Gives the page a reduced-motion query that holds as `reduced` says, and returns what changes it as the user does in
+ * the settings of the system.
+ */
+function reducedMotionQuery(reduced: boolean): (reduced: boolean) => void {
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  const query = {
+    matches: reduced,
+    addEventListener: (_type: 'change', listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
+    removeEventListener: (_type: 'change', listener: (event: MediaQueryListEvent) => void) =>
+      listeners.delete(listener),
+  };
+  vi.stubGlobal('matchMedia', (asked: string) => {
+    expect(asked).toBe('(prefers-reduced-motion: reduce)');
+    return query;
+  });
+  return (now) => {
+    query.matches = now;
+    for (const listener of listeners) {
+      // The listeners read only `matches` of the event.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      listener({ matches: now } as MediaQueryListEvent);
+    }
+  };
+}
+
 describe('browserEnvironment', () => {
+  it('asks for the motion the user set in the system, and tells its changes until told to stop', () => {
+    const change = reducedMotionQuery(true);
+    const environment = browserEnvironment('.purr');
+    expect(environment.motion()).toBe('reduced');
+    const told: string[] = [];
+    const stop = environment.onMotionChange((motion) => told.push(motion));
+    change(false);
+    expect(environment.motion()).toBe('full');
+    change(true);
+    stop();
+    change(false);
+    expect(told).toEqual(['full', 'reduced']);
+    vi.unstubAllGlobals();
+  });
+
   it('opens a page in a new tab that cannot reach the app', () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     browserEnvironment('.purr').openPage('/debug/docs/');

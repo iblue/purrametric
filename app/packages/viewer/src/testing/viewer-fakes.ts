@@ -2,7 +2,7 @@
 // files import this module.
 import { vi } from 'vitest';
 
-import type { Viewer } from '../api';
+import type { Viewer, ViewerSettings } from '../api';
 import { createViewer } from '../viewer';
 import { silentContext } from './context';
 import type { FakeGl, FakeGlOptions } from './fake-gl';
@@ -50,7 +50,10 @@ export function frameAsked(): boolean {
  * # Preconditions
  * [`stubAnimationFrames`] was called.
  */
-export function viewerOnFakes(options: FakeGlOptions = ALL_DONE): {
+export function viewerOnFakes(
+  options: FakeGlOptions = ALL_DONE,
+  settings: ViewerSettings = { motion: 'full' },
+): {
   viewer: Viewer;
   fake: FakeGl;
   frames: () => void;
@@ -66,12 +69,15 @@ export function viewerOnFakes(options: FakeGlOptions = ALL_DONE): {
     height: 1000,
     getContext: () => silentContext(),
   };
-  const viewer = createViewer({
-    // The fakes have what the viewer asks of a canvas.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    model: model as unknown as HTMLCanvasElement,
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    overlay: overlay as unknown as HTMLCanvasElement,
-  });
+  const viewer = createViewer(
+    {
+      // The fakes have what the viewer asks of a canvas.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      model: model as unknown as HTMLCanvasElement,
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      overlay: overlay as unknown as HTMLCanvasElement,
+    },
+    settings,
+  );
   return { viewer, fake, frames: () => void runFrame(), model };
 }

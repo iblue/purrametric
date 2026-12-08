@@ -2,6 +2,8 @@
    tree and the feature settings, the bars that resize panels, the 3D view with its floating buttons, the debugger with
    its highlighted source, and the status bar. */
 :root {
+  /* The factor on the time of every transition: 1, or 0 under reduced motion (see `.app[data-motion]`). */
+  --motion: 1;
   --accent: #0b74dc;
   --accent-soft: #e2f0fe;
   --bg: #eef0f3;
@@ -535,7 +537,7 @@ button {
   width: 12px;
   height: 12px;
   display: block;
-  transition: transform 0.12s;
+  transition: transform calc(0.12s * var(--motion));
 }
 .tree-toggle.open svg {
   transform: rotate(90deg);
@@ -1626,7 +1628,7 @@ button {
   border-radius: 9px;
   background: #c6ccd5;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background calc(0.15s * var(--motion));
 }
 .toggle-switch.on {
   background: var(--accent);
@@ -1640,7 +1642,7 @@ button {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 0.15s;
+  transition: transform calc(0.15s * var(--motion));
 }
 .toggle-switch.on .toggle-knob {
   transform: translateX(14px);
@@ -2169,7 +2171,7 @@ p.evaluate-legend {
 .debug-toggle svg {
   width: 14px;
   height: 14px;
-  transition: transform 0.1s;
+  transition: transform calc(0.1s * var(--motion));
 }
 .debug-toggle.open svg {
   transform: rotate(90deg);
@@ -2402,6 +2404,11 @@ p.evaluate-legend {
 }
 
 /* ---------- phones and small tablets ---------- */
+/* Under reduced motion, as the UI's state has it from the user's system, what the style moves changes at once. */
+.app[data-motion='reduced'] {
+  --motion: 0;
+}
+
 @media (max-width: 760px) {
   .main {
     flex-direction: column;

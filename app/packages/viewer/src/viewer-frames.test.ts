@@ -239,4 +239,41 @@ describe('the frames of the viewer', () => {
     expect(viewer.moving()).toBe(false);
     clock.mockRestore();
   });
+
+  it('created for reduced motion, shows a new view at once where a transition of full motion ends', () => {
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const corner: [number, number, number] = [10, 10, 10];
+    const full = viewerOnFakes().viewer;
+    full.turnTo(FROM_ABOVE);
+    now += TRANSITION_MILLISECONDS;
+    const arrived = full.project(corner);
+    const reduced = viewerOnFakes(undefined, { motion: 'reduced' }).viewer;
+    reduced.turnTo(FROM_ABOVE);
+    expect(reduced.moving()).toBe(false);
+    expect(reduced.project(corner)).toEqual(arrived);
+    clock.mockRestore();
+  });
+
+  it('ends a running transition at its end when reduced motion is set, and asks for the frame that shows it', () => {
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const corner: [number, number, number] = [10, 10, 10];
+    const farther: CameraState = { ...FROM_ABOVE, height: 80 };
+    const jumped = viewerOnFakes().viewer;
+    jumped.setCamera(farther);
+    const { viewer, fake } = viewerOnFakes();
+    viewer.setCamera(FROM_ABOVE);
+    runUntilRest();
+    viewer.turnTo(farther);
+    now += TRANSITION_MILLISECONDS / 2;
+    expect(viewer.moving()).toBe(true);
+    const before = drawnFrames(fake);
+    viewer.setMotion('reduced');
+    expect(viewer.moving()).toBe(false);
+    expect(viewer.project(corner)).toEqual(jumped.project(corner));
+    expect(runUntilRest()).toBe(1);
+    expect(drawnFrames(fake)).toBe(before + 1);
+    clock.mockRestore();
+  });
 });

@@ -33,6 +33,7 @@ import type {
   EmphasisSet,
   Lighting,
   Look,
+  Motion,
   OverlayPainter,
   PickHit,
   PickKind,
@@ -45,6 +46,7 @@ import type {
   Vec3,
   Viewer,
   ViewerCanvases,
+  ViewerSettings,
   ViewSelector,
 } from './api';
 import { CameraAnimation } from './camera/camera-animation';
@@ -206,6 +208,8 @@ class ViewerImpl implements Viewer {
   private basePlaneLabels: BasePlaneLabels | null = null;
   private pose: CameraPose = INITIAL_POSE;
   private animation: CameraAnimation | null = null;
+  /** How the camera moves to a new view: in a transition, or at once. */
+  private motion: Motion;
   private viewport: Viewport = { width: 1, height: 1 };
   private pixelRatio = 1;
   private pickable: ReadonlySet<PickKind> = new Set(ALL_PICK_KINDS);
@@ -231,7 +235,11 @@ class ViewerImpl implements Viewer {
    * # Errors
    * Throws `ViewerUnavailableError` without WebGL2, floating-point render targets or a 2D context for the overlay.
    */
-  constructor(private readonly canvases: ViewerCanvases) {
+  constructor(
+    private readonly canvases: ViewerCanvases,
+    settings: ViewerSettings,
+  ) {
+    this.motion = settings.motion;
     this.gl = createContext(canvases.model);
     const overlay = canvases.overlay.getContext('2d');
     if (overlay === null) {
@@ -575,6 +583,14 @@ class ViewerImpl implements Viewer {
     return this.animation !== null && !this.animation.isDone(performance.now());
   }
 
+  setMotion(motion: Motion): void {
+    this.motion = motion;
+    if (motion === 'reduced' && this.animation !== null) {
+      this.animation = null;
+      this.requestRender();
+    }
+  }
+
   onPixelSize(listener: (pixel: number) => void): () => void {
     // A listener added twice is told twice: wrap it, so that each registration has its own identity.
     const registration = (pixel: number) => {
@@ -697,18 +713,18 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
-  /** Moves the camera to `pose` in a smooth transition. */
+  /** Moves the camera to `pose` as the motion says: in a smooth transition, or at once. */
   private animateTo(pose: CameraPose): void {
     this.keepCamera();
     this.glideTo(pose);
   }
 
   /**
-   * Starts the smooth transition to `pose` without telling the view selector: for its own framing, which is not a move
-   * of the user's, and for the two moves of the user's above.
+   * Moves the camera to `pose` as the motion says (a smooth transition, or at once) without telling the view selector:
+   * for its own framing, which is not a move of the user's, and for the two moves of the user's above.
    */
   private glideTo(pose: CameraPose): void {
-    this.animation = new CameraAnimation(this.currentPose(), pose, performance.now());
+    this.animation = this.motion === 'full' ? new CameraAnimation(this.currentPose(), pose, performance.now()) : null;
     this.pose = pose;
     this.requestRender();
   }
@@ -999,4 +1015,4 @@ class ViewerImpl implements Viewer {
  * # Errors
  * Throws `ViewerUnavailableError` without WebGL2, floating-point render targets or a 2D context for the overlay.
  */
-export const createViewer: CreateViewer = (canvases) => new ViewerImpl(canvases);
+export const createViewer: CreateViewer = (canvases, settings) => new ViewerImpl(canvases, settings);

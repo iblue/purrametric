@@ -208,6 +208,13 @@ export interface ViewSelector {
  */
 export type DisplayStyle = 'shadedWithEdges' | 'shadedWithEdgesAndTriangles' | 'shaded' | 'wireframe';
 
+/**
+ * How the view changes between two states. `full`: the camera glides to a new view (`lookAt`, `turnTo`, `fit`, a
+ * standard view, the framing of the view selector), so that the user stays oriented. `reduced`: it is there at once, as
+ * the user's system asks for when moving pictures trouble the user.
+ */
+export type Motion = 'full' | 'reduced';
+
 /** The looks of the library, by their key, which the kernel stores as a look's material. */
 export type LookId =
   | 'abs'
@@ -942,6 +949,11 @@ export interface Viewer {
    */
   moving(): boolean;
   /**
+   * Moves the camera between views as `motion` says (see `Motion`) from now on, as the settings it was created with
+   * said until then. A transition that runs when `reduced` is set is at its end at once.
+   */
+  setMotion(motion: Motion): void;
+  /**
    * Calls `listener` with the size of one CSS pixel on the model, in millimetres, at once and on every animation frame in
    * which it changed, drawn or not (a zoom, every step of a transition, a resize), until the returned function is called. The store derives
    * the quality of the meshes from it.
@@ -990,8 +1002,13 @@ export interface ViewerCanvases {
   readonly overlay: HTMLCanvasElement;
 }
 
-/** Creates the viewer on its canvases. Implemented by the viewer package. */
-export type CreateViewer = (canvases: ViewerCanvases) => Viewer;
+/** How a viewer is to move from its start on; the UI changes it later through the viewer's setter. */
+export interface ViewerSettings {
+  readonly motion: Motion;
+}
+
+/** Creates the viewer on its canvases with its settings. Implemented by the viewer package. */
+export type CreateViewer = (canvases: ViewerCanvases, settings: ViewerSettings) => Viewer;
 
 export { fillArrowHead, paintOriginAxes, strokeScreenPath } from './marks';
 export * as vec3 from './math/vec3';

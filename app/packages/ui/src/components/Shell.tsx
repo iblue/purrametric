@@ -3,7 +3,7 @@
 // column and the source can be resized with the bars beside them. It knows no single feature or command, only the
 // registries.
 import type { App, BugReporter, Debugger, PartTests } from '@purrametric/store';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiEnvironment } from '../commands/command';
@@ -40,6 +40,16 @@ function DocumentLanguage() {
     document.documentElement.lang = locale;
   }, [locale]);
   return null;
+}
+
+/** The element of the whole application, which carries the motion of the UI's state for the style (see `--motion`). */
+function Frame({ children }: { readonly children: ReactNode }) {
+  const motion = useUi((state) => state.motion);
+  return (
+    <div className="app" data-motion={motion}>
+      {children}
+    </div>
+  );
 }
 
 /** Properties of the frame. */
@@ -124,8 +134,10 @@ export function Shell({
       recalled,
       initialEvaluateSettings(preferences),
       initialRecentCommands(preferences),
+      environment.motion(),
     ),
   );
+  useEffect(() => environment.onMotionChange((motion) => ui.setState({ motion })), [environment, ui]);
   useEffect(() => keepEvaluateSettings(ui, preferences), [ui, preferences]);
   useEffect(() => keepRecentCommands(ui, preferences), [ui, preferences]);
   useEffect(() => {
@@ -151,7 +163,7 @@ export function Shell({
       bugReporter={bugReporter}
     >
       <DocumentLanguage />
-      <div className="app">
+      <Frame>
         <TitleBar preferences={preferences} />
         <CommandToolbar />
         <main className="main">
@@ -163,7 +175,7 @@ export function Shell({
         <ContextMenu />
         <BugReportDialog />
         <PartDialogs />
-      </div>
+      </Frame>
     </UiProvider>
   );
 }

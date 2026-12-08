@@ -112,6 +112,27 @@ describe('unwrapMotion', () => {
     expect(ui.getState().unwrapped).toBeNull();
   });
 
+  it('under reduced motion ends every phase in its first frame, where full motion ends it after its time', async () => {
+    const { ui, environment, asked, answer, shown, start } = timed();
+    ui.setState({ motion: 'reduced' });
+    // Unwrap: the last stage is asked at once, and the shadows are in at the frame after the Faces arrived.
+    start({ kind: 'moving', toward: 'flat', stage: null });
+    environment.frame(0);
+    expect(asked).toEqual([1]);
+    await answer();
+    expect(shown()).toEqual({ kind: 'flat', shadows: 0, fading: 'in' });
+    environment.frame(0);
+    expect(shown()).toEqual({ kind: 'flat', shadows: 1, fading: null });
+    // Wrap: the shadows are out at once, and the first stage of the way back is the last one.
+    start({ kind: 'flat', shadows: 1, fading: 'out' });
+    environment.frame(0);
+    expect(shown()).toEqual({ kind: 'moving', toward: 'faces', stage: null });
+    environment.frame(0);
+    expect(asked).toEqual([1, 0]);
+    await answer();
+    expect(ui.getState().unwrapped).toBeNull();
+  });
+
   it('arrives at once where the kernel gives no stage', async () => {
     const { environment, answer, shown, start } = timed(() => true);
     start({ kind: 'moving', toward: 'flat', stage: null });

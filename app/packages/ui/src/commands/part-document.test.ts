@@ -1,6 +1,7 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { PROTOCOL_VERSION, type Request } from '@purrametric/protocol';
 import { createApp, memoryFonts, memoryLibrary, type PartLibrary } from '@purrametric/store';
+import type { Motion } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
 import { SPEC_NAMES } from '../features/registry';
@@ -79,6 +80,12 @@ class Environment implements UiEnvironment {
     return Promise.resolve(false);
   }
   nextFrame(): () => void {
+    return () => undefined;
+  }
+  motion(): Motion {
+    return 'full';
+  }
+  onMotionChange(): () => void {
     return () => undefined;
   }
 }

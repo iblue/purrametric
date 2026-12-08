@@ -1,5 +1,7 @@
 // Files, pages and questions in a browser: a file input to open, a download to save, a new tab for a page, the
-// browser's confirmation dialog, the clipboard, and its frames.
+// browser's confirmation dialog, the clipboard, its frames, and whether the user asked the system to reduce motion.
+import type { Motion } from '@purrametric/viewer/api';
+
 import type { UiEnvironment } from './commands/command';
 
 /** The extension of the font files the kernel reads: TrueType. */
@@ -7,6 +9,14 @@ const FONT_FILE_EXTENSION = '.ttf';
 
 /** The largest font file the kernel takes, in bytes. */
 const MAX_FONT_BYTES = 32 * 1024 * 1024;
+
+/** The media query that holds while the user asked the system to reduce motion. */
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+/** The motion a state of the reduced-motion query asks for. */
+function motionOf(reduced: boolean): Motion {
+  return reduced ? 'reduced' : 'full';
+}
 
 /** Lets the user choose a file with an extension; none if they cancelled. */
 function chosenFile(accept: string): Promise<File | null> {
@@ -72,6 +82,13 @@ export function browserEnvironment(accept: string): UiEnvironment {
     nextFrame(callback) {
       const request = requestAnimationFrame(callback);
       return () => cancelAnimationFrame(request);
+    },
+    motion: () => motionOf(window.matchMedia(REDUCED_MOTION_QUERY).matches),
+    onMotionChange(listener) {
+      const query = window.matchMedia(REDUCED_MOTION_QUERY);
+      const changed = (event: MediaQueryListEvent) => listener(motionOf(event.matches));
+      query.addEventListener('change', changed);
+      return () => query.removeEventListener('change', changed);
     },
   };
 }

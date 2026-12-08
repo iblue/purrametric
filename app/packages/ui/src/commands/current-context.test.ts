@@ -16,6 +16,8 @@ const ENVIRONMENT: UiEnvironment = {
   confirm: () => false,
   copyText: () => Promise.resolve(false),
   nextFrame: () => () => undefined,
+  motion: () => 'full',
+  onMotionChange: () => () => undefined,
 };
 
 /** The context of the commands of an application that has not started, with bug reports. */

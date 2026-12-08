@@ -10,7 +10,7 @@ import {
   type PartTests,
   type PartTestsState,
 } from '@purrametric/store';
-import type { Viewer } from '@purrametric/viewer/api';
+import type { Motion, Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { MessageKey, Translate } from '../i18n/i18n';
@@ -42,6 +42,10 @@ export interface UiEnvironment {
    * clock for every frame); returns what cancels the call. What moves over several frames is timed by it.
    */
   nextFrame(callback: (time: number) => void): () => void;
+  /** The motion the user's system asks for now: `reduced` where the user asked to reduce motion, else `full`. */
+  motion(): Motion;
+  /** Calls `listener` with the motion the user's system asks for whenever it changes, until the returned function is called. */
+  onMotionChange(listener: (motion: Motion) => void): () => void;
 }
 
 /** What came of letting the user choose a file. */

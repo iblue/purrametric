@@ -3,8 +3,10 @@
 // `UNWRAP_MOVE_MS`, and the kernel is asked where the Faces lie at that stage, one question at a time: the view shows
 // the stage it gave last, so a slow answer shows fewer stages, never old ones. Fading, the turns beside the main one
 // come in or go out over `SHADOW_FADE_MS`. Unwrap moves, then fades in; Wrap fades out, then moves back and ends at
-// rest on the Faces. The kernel decides every place; this only chooses when to ask.
+// rest on the Faces. Under reduced motion (see `UiState.motion`) every phase takes no time: its first frame is at its
+// end. The kernel decides every place; this only chooses when to ask.
 import type { Revived, UnwrapStageView } from '@purrametric/protocol';
+import type { Motion } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiEnvironment } from '../../commands/command';
@@ -15,6 +17,17 @@ export const UNWRAP_MOVE_MS = 500;
 
 /** How long the turns beside the main one take to fade in after Unwrap or out before Wrap, in milliseconds. */
 export const SHADOW_FADE_MS = 200;
+
+/** How long a phase takes under each motion, in milliseconds: as above, or no time at all. */
+const DURATIONS: Readonly<Record<Motion, { readonly move: number; readonly fade: number }>> = {
+  full: { move: UNWRAP_MOVE_MS, fade: SHADOW_FADE_MS },
+  reduced: { move: 0, fade: 0 },
+};
+
+/** The share of its time a phase of `duration` ms has gone after `elapsed` ms: 1 from its end on, also at once for none. */
+function shareOf(elapsed: number, duration: number): number {
+  return elapsed >= duration ? 1 : elapsed / duration;
+}
 
 /**
  * The share of the way a movement has gone at the share `t` of its time: smoothstep, 3t² − 2t³, so that it sets out
@@ -100,13 +113,14 @@ export function unwrapMotion({ ui, environment, stageAt }: UnwrapMotionDependenc
       timed = { phase, since: time };
     }
     const { shown } = unwrapped;
+    const durations = DURATIONS[ui.getState().motion];
     if (shown.kind === 'moving') {
-      const share = Math.min(1, (time - timed.since) / UNWRAP_MOVE_MS);
+      const share = shareOf(time - timed.since, durations.move);
       if (!asking) {
         ask(shown.toward === 'flat' ? eased(share) : 1 - eased(share), shown.toward, share === 1);
       }
     } else {
-      const share = Math.min(1, (time - timed.since) / SHADOW_FADE_MS);
+      const share = shareOf(time - timed.since, durations.fade);
       if (share < 1) {
         show(unwrapped, { ...shown, shadows: shown.fading === 'in' ? share : 1 - share });
       } else if (shown.fading === 'in') {

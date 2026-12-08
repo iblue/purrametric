@@ -46,6 +46,9 @@ export default defineConfig<KernelOption>({
     ...devices['Desktop Chrome'],
     baseURL: `http://localhost:${WEB_PORT}`,
     locale: 'en-US',
+    // The camera and the UI reach a new state at once, as for a user who asked the system to reduce motion; a test of
+    // a motion itself asks for it.
+    reducedMotion: 'reduce',
     // WebGL 2 without a GPU: ANGLE on SwiftShader, which headless Chromium only enables when asked.
     launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] },
     trace: 'retain-on-failure',

@@ -62,59 +62,64 @@ async function start(page: Page, url: string): Promise<void> {
   await page.locator('canvas.overlay').click({ position: CANVAS_CORNER });
 }
 
-test('Space shows the selector, a click on a face turns the view, Alt reaches the back', async ({ page, kernel }) => {
-  await start(page, appUrl(kernel));
-  const button = page.getByRole('button', { name: 'View selector', exact: true });
-  const tag = page.getByRole('tooltip');
-  await expect(button).toHaveAttribute('aria-pressed', 'false');
-  await page.keyboard.press('Space');
-  await expect(button).toHaveAttribute('aria-pressed', 'true');
+test.describe('with motion', () => {
+  // The view turns while the pointer rests over it: the tag follows the face that comes under it.
+  test.use({ reducedMotion: 'no-preference' });
 
-  // From the isometric view the pointer finds the side at the front to the lower left of the cube's centre.
-  const centre = await viewCentre(page);
-  expect(await findFace(page, centre, 'Front')).toBe(true);
-  await page.mouse.down();
-  await page.mouse.up();
-  await expect(button).toHaveAttribute('aria-pressed', 'false');
-  await expect(tag).toHaveCount(0);
+  test('Space shows the selector, a click on a face turns the view, Alt reaches the back', async ({ page, kernel }) => {
+    await start(page, appUrl(kernel));
+    const button = page.getByRole('button', { name: 'View selector', exact: true });
+    const tag = page.getByRole('tooltip');
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Space');
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
 
-  // Seen from the front, that side is in the middle of the view and the side at the back behind it.
-  // The pointer rests while the view still turns: the tag follows the face that comes under it.
-  await page.mouse.move(centre.x, centre.y);
-  await page.keyboard.press('Space');
-  await expect(button).toHaveAttribute('aria-pressed', 'true');
-  await expect(tag).toHaveText('Front');
-  await page.keyboard.down('Alt');
-  await expect(tag).toHaveText('Back');
-  await page.keyboard.up('Alt');
-  await expect(tag).toHaveText('Front');
+    // From the isometric view the pointer finds the side at the front to the lower left of the cube's centre.
+    const centre = await viewCentre(page);
+    expect(await findFace(page, centre, 'Front')).toBe(true);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect(tag).toHaveCount(0);
 
-  // Alt and a click reach through the side in front and turn the view to the one at the back.
-  await page.keyboard.down('Alt');
-  await expect(tag).toHaveText('Back');
-  await page.mouse.down();
-  await page.mouse.up();
-  await page.keyboard.up('Alt');
-  await expect(button).toHaveAttribute('aria-pressed', 'false');
-  await page.keyboard.press('Space');
-  await expect(tag).toHaveText('Back');
+    // Seen from the front, that side is in the middle of the view and the side at the back behind it.
+    // The pointer rests while the view still turns: the tag follows the face that comes under it.
+    await page.mouse.move(centre.x, centre.y);
+    await page.keyboard.press('Space');
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(tag).toHaveText('Front');
+    await page.keyboard.down('Alt');
+    await expect(tag).toHaveText('Back');
+    await page.keyboard.up('Alt');
+    await expect(tag).toHaveText('Front');
 
-  // The middle button turns the view under the selector, which stays; Escape puts it away.
-  await page.mouse.down({ button: 'middle' });
-  await page.mouse.move(centre.x + ORBIT_DRAG.x, centre.y + ORBIT_DRAG.y, { steps: 5 });
-  await page.mouse.up({ button: 'middle' });
-  await expect(button).toHaveAttribute('aria-pressed', 'true');
-  await page.keyboard.press('Escape');
-  await expect(button).toHaveAttribute('aria-pressed', 'false');
-  await expect(tag).toHaveCount(0);
+    // Alt and a click reach through the side in front and turn the view to the one at the back.
+    await page.keyboard.down('Alt');
+    await expect(tag).toHaveText('Back');
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Space');
+    await expect(tag).toHaveText('Back');
 
-  // A click beside the faces puts it away as well, without selecting anything.
-  const selection = (await snapshot(page)).selection;
-  await page.keyboard.press('Space');
-  await expect(button).toHaveAttribute('aria-pressed', 'true');
-  await page.locator('canvas.overlay').click({ position: CANVAS_CORNER });
-  await expect(button).toHaveAttribute('aria-pressed', 'false');
-  expect((await snapshot(page)).selection).toEqual(selection);
+    // The middle button turns the view under the selector, which stays; Escape puts it away.
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(centre.x + ORBIT_DRAG.x, centre.y + ORBIT_DRAG.y, { steps: 5 });
+    await page.mouse.up({ button: 'middle' });
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect(tag).toHaveCount(0);
+
+    // A click beside the faces puts it away as well, without selecting anything.
+    const selection = (await snapshot(page)).selection;
+    await page.keyboard.press('Space');
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('canvas.overlay').click({ position: CANVAS_CORNER });
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect((await snapshot(page)).selection).toEqual(selection);
+  });
 });
 
 test('Space stays a character in a field, and Escape in the selector keeps the page of a feature', async ({

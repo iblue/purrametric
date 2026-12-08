@@ -4,7 +4,15 @@
 import type { BasePlane, NameId, Revived, UnwrapStageView } from '@purrametric/protocol';
 import type { StrainQuantity } from '@purrametric/viewer/api';
 import type { Held, SafeStorage } from '@purrametric/store';
-import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, StandardView, Viewer } from '@purrametric/viewer/api';
+import type {
+  CameraState,
+  DebugHit,
+  DisplayStyle,
+  Motion,
+  ScreenPoint,
+  StandardView,
+  Viewer,
+} from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import {
@@ -217,6 +225,11 @@ export interface UiState {
   readonly originShown: boolean;
   /** How the 3D view draws the model's faces and edges. */
   readonly displayStyle: DisplayStyle;
+  /**
+   * How what moves on its own (the camera to a new view, Unwrap and Wrap of a Surface Sketch) reaches its end: over time,
+   * or at once, as the user's system asks for (see `UiEnvironment.motion`).
+   */
+  readonly motion: Motion;
   /** Whether the request log is open. */
   readonly logOpen: boolean;
   /** Whether the Debug tab hides the model, so that the drawn variables are seen without the part. */
@@ -497,7 +510,8 @@ export function keepRecentCommands(ui: StoreApi<UiState>, preferences: Preferenc
 export const DEFAULT_PANELS: PanelSizes = { leftWidth: null, sourceHeight: null };
 
 /**
- * Creates the UI's state, with the view before a reload if one was `recalled`.
+ * Creates the UI's state, with the view before a reload if one was `recalled`, and the motion the user's system asks
+ * for.
  *
  * # Preconditions
  * None.
@@ -508,6 +522,7 @@ export function createUiStore(
   recalled: ViewMemory | null = null,
   evaluateSettings: EvaluateSettings = DEFAULT_EVALUATE_SETTINGS,
   recentCommands: RecentCommands = NO_RECENT_COMMANDS,
+  motion: Motion = 'full',
 ): StoreApi<UiState> {
   return createStore<UiState>()(() => ({
     locale,
@@ -533,6 +548,7 @@ export function createUiStore(
     basePlanesShown: recalled?.basePlanesShown ?? false,
     originShown: recalled?.originShown ?? true,
     displayStyle: recalled?.displayStyle ?? 'shadedWithEdges',
+    motion,
     logOpen: false,
     debugModelHidden: false,
     debugColumn: recalled?.debugColumn ?? 'debugger',

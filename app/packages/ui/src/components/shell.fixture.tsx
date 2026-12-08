@@ -50,6 +50,7 @@ import type {
   FaceAnalysis,
   Lighting,
   Look,
+  Motion,
   OverlayContext,
   OverlayPainter,
   FaceHit,
@@ -975,6 +976,11 @@ export class ViewerDouble implements Viewer {
   moving(): boolean {
     return false;
   }
+  /** How the camera moves to a new view, as the last call of `setMotion` left it. */
+  motion: Motion = 'full';
+  setMotion(motion: Motion): void {
+    this.motion = motion;
+  }
   setCamera(camera: CameraState): void {
     this.calls.push('setCamera');
     this.cameraState = camera;
@@ -1066,6 +1072,25 @@ export class EnvironmentDouble implements UiEnvironment {
       callback(this.time);
     }
   }
+  /** The motion the system asks for; `setMotion` changes it as a user does. */
+  #motion: Motion = 'full';
+  #motionListeners = new Set<(motion: Motion) => void>();
+  motion(): Motion {
+    return this.#motion;
+  }
+  onMotionChange(listener: (motion: Motion) => void): () => void {
+    this.#motionListeners.add(listener);
+    return () => {
+      this.#motionListeners.delete(listener);
+    };
+  }
+  /** Changes the motion the system asks for, as a user does in the settings of the system. */
+  setMotion(motion: Motion): void {
+    this.#motion = motion;
+    for (const listener of this.#motionListeners) {
+      listener(motion);
+    }
+  }
 }
 
 /** The observer of sizes, which the test DOM lacks; the double never reports a change. */
@@ -1095,6 +1120,8 @@ export function renderShell(
     readonly answer?: (request: Request) => ScriptedAnswer;
     /** Where the parts are stored; by default an empty library in memory. */
     readonly library?: PartLibrary;
+    /** The motion the user's system asks for when the frame starts; `full` by default. */
+    readonly motion?: Motion;
   } = {},
 ) {
   // The test DOM has no ResizeObserver, although the browser's types declare it.
@@ -1117,6 +1144,7 @@ export function renderShell(
     specNames: SPEC_NAMES,
   });
   const environment = new EnvironmentDouble();
+  environment.setMotion(options.motion ?? 'full');
   const viewer = options.viewer;
   const createViewer: ViewerFactory | null = viewer === 'unavailable' ? () => null : viewer ? () => viewer : null;
   const rendered = render(

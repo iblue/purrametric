@@ -1081,6 +1081,17 @@ describe('Viewport', () => {
     await waitFor(() => expect(viewer.displayStyle).toBe('shadedWithEdgesAndTriangles'));
   });
 
+  it("moves as the user's system asks, from the start and after the user changed it, the view and the style alike", async () => {
+    const viewer = new ViewerDouble();
+    const { container, environment } = renderShell({ viewer, motion: 'reduced' });
+    await screen.findByRole('button', { name: t('view.displayStyle') });
+    expect(viewer.motion).toBe('reduced');
+    expect(container.querySelector('.app')?.getAttribute('data-motion')).toBe('reduced');
+    act(() => environment.setMotion('full'));
+    await waitFor(() => expect(viewer.motion).toBe('full'));
+    expect(container.querySelector('.app')?.getAttribute('data-motion')).toBe('full');
+  });
+
   it('shows the view selector from its HUD button, until a click on one of its faces or beside them', async () => {
     const viewer = new ViewerDouble();
     const { app, container } = renderShell({ viewer });
