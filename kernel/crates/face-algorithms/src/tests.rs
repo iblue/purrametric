@@ -755,6 +755,206 @@ fn an_edge_joins_smoothly_at_a_place_where_it_is_stored_so_or_its_faces_are_tang
     assert!(!rim.joins_smoothly_at(rim.t0()));
 }
 
+/// The tilt of the control points of the curve of [`two_faces_along_the_y_axis`] off the line of its edge: its end
+/// tangents turn by five times this, 10⁻⁶ rad, the noise of the end tangent of a traced curve cut between its nodes,
+/// while the curve stays within a tenth of the linear resolution of the line.
+const TILT: f64 = 2e-7;
+
+/// A sheet of two faces along the edge from the origin to (0, 1, 0), and that edge: the square [−1, 0] × [0, 1] of the
+/// ground plane (u = x, v = y), and the rectangle [0, `width`] × [0, 1] of the parameter plane of `other`, whose line
+/// u = 0 is that edge with v along it. The curve of the edge is one quintic along it whose second and fifth control
+/// points stand [`TILT`] off the line along x, so that its tangent at both ends turns by 5 · [`TILT`] into the ground
+/// plane; the lanes of the edge are the line u = 0 of both faces.
+fn two_faces_along_the_y_axis(world: &mut World, other: &Surface, width: f64) -> EdgeId {
+    let ground = Surface::Plane(Plane::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+    ));
+    let body = world.add_body(BodyKind::Sheet, name(11));
+    let shell = world.add_shell(body);
+    let points: [Vec3; 6] = std::array::from_fn(|k| {
+        let off = if k == 1 || k == 4 { Vec3::X * TILT } else { Vec3::ZERO };
+        Vec3::Y * (k as f64 / 5.0) + off
+    });
+    let curve = pm_geometry::NurbsCurve::from_c2_quintics(&[0.0, 1.0], &[points], None).expect("regular");
+    let ends = [Vec3::ZERO, Vec3::Y].map(|p| world.add_vertex(p, None, None));
+    let shared = world.add_edge(
+        Curve::Nurbs(Arc::new(curve)),
+        0.0,
+        1.0,
+        Some(ends[0]),
+        Some(ends[1]),
+        None,
+        None,
+    );
+    // Counterclockwise in the parameter plane of each face, with the side on the edge at `at`: up the edge in the
+    // ground, down it in the other face.
+    let mut face = |surface: &Surface, corners: [Vec2; 4], at: usize, n: u32| {
+        let vertices: Vec<VertexId> = corners
+            .iter()
+            .map(|c| match (c.x == 0.0, c.y == 0.0) {
+                (true, true) => ends[0],
+                (true, false) => ends[1],
+                _ => world.add_vertex(surface.eval(c.x, c.y), None, None),
+            })
+            .collect();
+        let lanes = (0..corners.len())
+            .map(|i| {
+                let j = (i + 1) % corners.len();
+                if i == at {
+                    let up = corners[j].y > corners[i].y;
+                    return LaneSpec {
+                        edge: shared,
+                        direction: if up { Direction::Along } else { Direction::Against },
+                        pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.0, 1.0))),
+                    };
+                }
+                let side = corners[j] - corners[i];
+                let pcurve = PCurve::Line2(Line2::new(corners[i], side.normalized().expect("a side with a length")));
+                let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone())));
+                let edge = world.add_edge(
+                    curve,
+                    0.0,
+                    side.length(),
+                    Some(vertices[i]),
+                    Some(vertices[j]),
+                    None,
+                    None,
+                );
+                LaneSpec {
+                    edge,
+                    direction: Direction::Along,
+                    pcurve,
+                }
+            })
+            .collect();
+        world.add_face(
+            shell,
+            surface.clone(),
+            Facing::Outward,
+            name(n),
+            None,
+            vec![LoopSpec { lanes }],
+        );
+    };
+    let ground_corners = [(-1.0, 0.0), (0.0, 0.0), (0.0, 1.0), (-1.0, 1.0)].map(|(u, v)| Vec2::new(u, v));
+    face(&ground, ground_corners, 1, 111);
+    let other_corners = [(0.0, 0.0), (width, 0.0), (width, 1.0), (0.0, 1.0)].map(|(u, v)| Vec2::new(u, v));
+    face(other, other_corners, 3, 112);
+    shared
+}
+
+/// The plane through the y axis that leaves it along (cos φ, 0, −sin φ), at the angle φ to the ground: u along that
+/// direction, v along y.
+fn plane_at(phi: f64) -> Surface {
+    let normal = Vec3::new(sin(phi), 0.0, cos(phi));
+    let across = Vec3::new(cos(phi), 0.0, -sin(phi));
+    Surface::Plane(Plane::new(
+        Frame::new(Vec3::ZERO, normal, across).expect("perpendicular"),
+    ))
+}
+
+/// The cylinder of radius `radius` about an axis parallel to y that holds the y axis and leaves it along
+/// (cos φ, 0, −sin φ), at the angle φ to the ground: u around it from the y axis, v along y.
+fn cylinder_at_angle(phi: f64, radius: f64) -> Surface {
+    let to_axis = Vec3::new(sin(phi), 0.0, cos(phi));
+    let frame = Frame::new(to_axis * -radius, Vec3::Y, to_axis).expect("perpendicular");
+    Surface::Cylinder(Cylinder::new(frame, radius))
+}
+
+/// The tangent of the curve of `edge` at `v`, away from `v`, normalized.
+fn curve_tangent(world: &World, edge: EdgeId, v: VertexId) -> Vec3 {
+    world.edge(edge).leaving(v).1.normalized().expect("a tangent")
+}
+
+#[test]
+fn the_direction_of_an_edge_at_its_vertex_is_where_its_faces_cross_with_the_sense_of_its_curve() {
+    // The edges of a box: lines, whose tangents are the crossings of their planes, away from each vertex.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    for edge in world.body(body).edges() {
+        for v in edge.vertices() {
+            let (t, direction) = edge.direction_at(v.id());
+            assert_eq!(t, edge.leaving(v.id()).0);
+            let direction = direction.expect("a direction");
+            assert!(
+                direction.dist(curve_tangent(&world, edge.id(), v.id())) < 1e-15,
+                "{direction:?}"
+            );
+        }
+    }
+    // Two planes at 0.3 rad and a plane and a cylinder of radius 10 at that angle cross along the y axis, while the
+    // tangent of the curve of the edge is 10⁻⁶ rad off it at both ends: the faces give the direction, the curve its
+    // sense, away from each end.
+    for other in [plane_at(0.3), cylinder_at_angle(0.3, 10.0)] {
+        let edge = two_faces_along_the_y_axis(&mut world, &other, 1.0);
+        let e = world.edge(edge);
+        let (start, end) = (e.start().expect("a start").id(), e.end().expect("an end").id());
+        for (v, away) in [(start, Vec3::Y), (end, -Vec3::Y)] {
+            let curve = curve_tangent(&world, edge, v);
+            assert!(
+                (curve.angle(away) - 5.0 * TILT).abs() < 1e-9,
+                "the curve is off: {curve:?}"
+            );
+            let direction = e.direction_at(v).1.expect("a direction");
+            assert!(direction.dist(away) < 1e-14, "{other:?}: {direction:?}");
+        }
+    }
+}
+
+#[test]
+fn the_direction_of_an_edge_is_the_tangent_of_its_curve_where_its_faces_give_none() {
+    let mut world = World::new();
+    // An edge of one lane, on the rim of a sheet.
+    let (_, rim) = sheet_with_a_side_of_data(&mut world);
+    let v = world.edge(rim).start().expect("a start").id();
+    assert_eq!(world.edge(rim).direction_at(v).1, Some(curve_tangent(&world, rim, v)));
+    // Two faces of one plane: their normals are parallel and cross in no direction.
+    let shared = two_squares(&mut world);
+    let v = world.edge(shared).end().expect("an end").id();
+    assert_eq!(
+        world.edge(shared).direction_at(v).1,
+        Some(curve_tangent(&world, shared, v))
+    );
+    // An edge stored as smooth asks no normals: the tangent of its curve, which on the edge of a box is the direction
+    // where its faces cross, the general case.
+    let body = unit(&mut world);
+    let edge = world.body(body).edges().next().expect("edges").id();
+    let v = world.edge(edge).start().expect("a start").id();
+    let crossing = world.edge(edge).direction_at(v).1.expect("a direction");
+    world.edge_mut(edge).set_smooth(true);
+    assert_eq!(world.edge(edge).direction_at(v).1, Some(curve_tangent(&world, edge, v)));
+    assert!(crossing.dist(curve_tangent(&world, edge, v)) < 1e-15);
+    // The same edge between faces at 0.3 rad, stored as smooth: the tangent of its curve, 10⁻⁶ rad off the crossing.
+    let roof = two_faces_along_the_y_axis(&mut world, &plane_at(0.3), 1.0);
+    world.edge_mut(roof).set_smooth(true);
+    let v = world.edge(roof).start().expect("a start").id();
+    assert_eq!(world.edge(roof).direction_at(v).1, Some(curve_tangent(&world, roof, v)));
+}
+
+#[test]
+fn the_faces_give_the_direction_of_an_edge_where_their_normals_resolve_the_angle_between_them() {
+    // A plane and a cylinder of radius 10 along an edge of the linear resolution as its tolerance τ: the points of its
+    // lanes lie up to 2τ / s from where the surfaces cross, and the normal of the cylinder turns by a tenth of that.
+    // That is below s where s² > 2τ / 10, above about 1.41e-3: the faces give the direction at 2e-3 and 0.3, the curve
+    // at 1e-3 and 1e-4. Two planes do not turn: their crossing gives the direction at every angle above the rounding.
+    let mut world = World::new();
+    for (phi, by_faces) in [(0.3, true), (2e-3, true), (1e-3, false), (1e-4, false)] {
+        let edge = two_faces_along_the_y_axis(&mut world, &cylinder_at_angle(phi, 10.0), 1.0);
+        let v = world.edge(edge).start().expect("a start").id();
+        let direction = world.edge(edge).direction_at(v).1.expect("a direction");
+        let expected = if by_faces {
+            Vec3::Y
+        } else {
+            curve_tangent(&world, edge, v)
+        };
+        assert!(direction.dist(expected) < 1e-14, "at {phi}: {direction:?}");
+        let flat = two_faces_along_the_y_axis(&mut world, &plane_at(phi), 1.0);
+        let v = world.edge(flat).start().expect("a start").id();
+        let direction = world.edge(flat).direction_at(v).1.expect("a direction");
+        assert!(direction.dist(Vec3::Y) < 1e-14, "two planes at {phi}: {direction:?}");
+    }
+}
+
 /// A straight quintic from `a` to `b` over [0, |b − a|], bounded at both ends where its data end: the curve of an
 /// edge that is the data of a branch of an intersection.
 fn data_line(a: Vec3, b: Vec3) -> Curve {

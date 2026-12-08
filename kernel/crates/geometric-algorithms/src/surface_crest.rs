@@ -807,12 +807,7 @@ impl<'s> Gap<'s> {
         });
         // The largest principal curvature of both surfaces: of P by its fundamental forms, of the other one by the
         // second derivative of its distance, whose eigenvalues are its principal curvatures at the foot (and 0).
-        let own = d.fundamental_forms()?.principal();
-        let own = larger_exact(
-            own.k1.abs(),
-            own.k2.abs(),
-            "the magnitudes of two curvatures, the larger of which bounds both",
-        );
+        let own = d.fundamental_forms()?.principal().largest_magnitude();
         let other: f64 = hessian.values.iter().map(|x| x * x).sum();
         let curvature = larger_exact(
             own,

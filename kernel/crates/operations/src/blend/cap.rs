@@ -367,8 +367,7 @@ pub(super) fn side_way<'a>(
 ) -> Option<SideWay> {
     let e = world.edge(edge);
     let v = if k == 0 { e.start() } else { e.end() }?.id();
-    let (_, into) = e.leaving(v);
-    let outwards = (-into).normalized()?;
+    let outwards = -e.direction_at(v).1?;
     let origin = world.vertex(v).point();
     let support = world.face(supports[side]);
     let other = world.face(supports[1 - side]);
@@ -2258,7 +2257,7 @@ impl PieceCap {
         for (n, p) in ends.iter().enumerate() {
             let q = &ends[1 - n];
             let e = world.edge(p.piece.edge);
-            let outwards = (-e.leaving(v).1).normalized();
+            let outwards = e.direction_at(v).1.map(|d| -d);
             let origin = world.vertex(v).point();
             let beyond = |at: Vec3| outwards.map_or(0.0, |d| (at - origin).dot(d));
             let on_mitre = |position: Vec3, tol: f64| CapPoint {
@@ -2439,7 +2438,7 @@ impl PieceCap {
         for (n, &(_, p, k)) in ends.iter().enumerate() {
             let other = ends[1 - n].0;
             let e = world.edge(p.edge);
-            let outwards = (-e.leaving(v).1).normalized();
+            let outwards = e.direction_at(v).1.map(|d| -d);
             let origin = world.vertex(v).point();
             let beyond = |at: Vec3| outwards.map_or(0.0, |d| (at - origin).dot(d));
             // The chain runs from the first meeting of the first piece to its second; the cap of each piece runs

@@ -52,17 +52,17 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 312,
+        "CurveEvaluations": 336,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 360,
+        "CurveEvaluations": 492,
         "NewtonSolves": 8,
         "NewtonSteps": 8,
-        "SurfaceEvaluations": 192
+        "SurfaceEvaluations": 384
       }
     }
   ]

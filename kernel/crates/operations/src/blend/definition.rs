@@ -13,6 +13,7 @@
 //! beyond a place where one contact curve alone crosses the edge stays as it is. A run-out is no joint: pieces that
 //! meet at it end there each for itself, and a chain does not go on through it.
 
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -870,9 +871,10 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 }
 
 /// Whether `f` continues the blend along `e` at their common vertex `v`: `f` is an edge with two lanes in different
-/// faces that is not smooth and opens to the same side at `v`; its tangent continues that of `e` (the angle between
-/// them times the lever L = r / cos(φ/2) at most the tolerance of `v`, at least the angular resolution, with φ the
-/// opening there: by that lever the cross sections of both blends move apart); each of its faces is a face of `e` or
+/// faces that is not smooth and opens to the same side at `v`; its direction at `v` continues that of `e` (the
+/// direction where the faces of each cross, [`FaceAlgorithmsEdgeRef::direction_at`]; the angle between them times the
+/// lever L = r / cos(φ/2) at most the tolerance of `v`, at least the angular resolution, with φ the opening there: by
+/// that lever the cross sections of both blends move apart); each of its faces is a face of `e` or
 /// joins one across smooth edges at `v`, and every other edge at `v` is smooth, a change of support and not an end; or
 /// both faces of `f` lie on the supports of `e`, whatever else ends at `v`.
 /// A stored smooth flag proves the join; without it the geometric opening at `v` decides it, by the same lever as
@@ -891,12 +893,14 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
     if e == f || fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
         return false;
     }
-    let (te, de) = ea.leaving(v);
-    let (tf, df) = fa.leaving(v);
-    let (oe, of) = (ea.convexity(te), fa.convexity(tf));
+    let (oe, of) = (ea.convexity(ea.leaving(v).0), fa.convexity(fa.leaving(v).0));
     let phi = match (oe, of) {
         (Convexity::Convex(a), Convexity::Convex(_)) | (Convexity::Concave(a), Convexity::Concave(_)) => a,
         _ => return false,
+    };
+    // Without a direction at `v` (a curve whose tangent vanishes there) nothing tells that `f` goes on along `e`.
+    let ((_, Some(de)), (_, Some(df))) = (ea.direction_at(v), fa.direction_at(v)) else {
+        return false;
     };
     let lever = radius / cos(phi / 2.0);
     let allowed = larger_exact(
@@ -1011,13 +1015,13 @@ fn one_support(world: &World, a: FaceId, b: FaceId, v: VertexId, radius: f64) ->
 /// `v`, about a dozen Newton solves, and the opening of each such edge at one place.
 fn meet_at_the_cross_section(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
     let (ea, fa) = (world.edge(e), world.edge(f));
-    let (te, de) = ea.leaving(v);
+    let (te, along) = ea.direction_at(v);
     let convex = match ea.convexity(te) {
         Convexity::Convex(_) => true,
         Convexity::Concave(_) => false,
         Convexity::Smooth => return true,
     };
-    let Some(along) = de.normalized() else {
+    let Some(along) = along else {
         return true;
     };
     let supports = support_lanes(ea, convex).map(|lane| lane.face().id());
@@ -1063,8 +1067,7 @@ fn meet_at_the_cross_section(world: &World, e: EdgeId, f: EdgeId, v: VertexId, r
                     Err(_) => return true,
                 },
             }[side];
-            let (tx, dx) = x.leaving(v);
-            let Some(across) = dx.normalized() else {
+            let (tx, Some(across)) = x.direction_at(v) else {
                 continue;
             };
             // An edge along the chain crosses no contact curve, and neither does one the contact point does not
@@ -1129,18 +1132,19 @@ pub(super) fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId, radius: f6
     let own = faces(edge);
     let slight = |angle: f64| compare_with_tolerance(angle, CREASE_ANGLE, ANGULAR_RESOLUTION) != Comparison::Greater;
     let vertex = world.vertex(v);
-    // Whether a face goes on first, which takes no evaluation: at most vertices of a chain one does.
+    // Whether a face goes on first, which takes no evaluation: at most vertices of a chain one does. The direction of
+    // `e` is read once, for the first edge asked. Without a direction at `v` nothing goes on.
+    let direction = OnceCell::new();
     let goes_on = |f: EdgeRef<'_>| {
         f.id() != e
             && f.lanes().count() == 2
             && !f.is_smooth()
             && !f.is_slit()
             && !faces(f).iter().any(|x| own.contains(x))
-            && {
-                let (_, leaving) = edge.leaving(v);
-                let (_, tangent) = f.leaving(v);
-                slight(leaving.angle(-tangent))
-            }
+            && direction
+                .get_or_init(|| edge.direction_at(v).1)
+                .zip(f.direction_at(v).1)
+                .is_some_and(|(leaving, tangent)| slight(leaving.angle(-tangent)))
     };
     let Some(next) = vertex.edges().find(|&f| goes_on(f)) else {
         return false;

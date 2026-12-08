@@ -864,6 +864,23 @@ impl Principal {
         self.k1 * self.k2
     }
 
+    /// The larger magnitude of the two curvatures, max(|k1|, |k2|): the bound of the normal curvature in every
+    /// direction, and of the turn of the unit normal per unit of length moved on the surface in any direction (the
+    /// shape operator, whose eigenvalues are k1 and k2). Taken as |mean| + (k1 − k2) / 2, which is that maximum because
+    /// `k1` ≥ `k2`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::FundamentalForms;
+    ///
+    /// // A cylinder of radius 2 with the normal outwards: −1/2 around it, 0 along the axis.
+    /// let forms = FundamentalForms { e: 4.0, f: 0.0, g: 1.0, l: -2.0, m: 0.0, n: 0.0 };
+    /// assert_eq!(forms.principal().largest_magnitude(), 0.5);
+    /// ```
+    pub fn largest_magnitude(&self) -> f64 {
+        self.mean().abs() + (self.k1 - self.k2) / 2.0
+    }
+
     /// Whether the offset of the surface by `distance` along its normal is a surface at this point: along a principal
     /// direction the offset is the surface scaled by 1 − `distance` · k, so it stays one, not turned inside out, where
     /// that is positive for both curvatures: where the offset moves towards a centre of curvature (`distance` · k > 0),
@@ -1283,6 +1300,34 @@ mod tests {
         assert_eq!(forms.second(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)), forms.m);
         assert_eq!(forms.mean_curvature(), -0.5);
         assert_eq!(forms.gaussian_curvature(), 0.25);
+    }
+
+    #[test]
+    fn the_largest_magnitude_of_the_principal_curvatures_is_that_of_the_one_farther_from_zero() {
+        // Both of one sign, either sign, and a saddle whose negative curvature is the larger in magnitude; the umbilic
+        // case of equal curvatures, where the radius of the eigenvalues is zero, is the general case with k1 = k2.
+        for (k1, k2, largest) in [
+            (0.5, 0.25, 0.5),
+            (-0.25, -0.5, 0.5),
+            (1.0, -3.0, 3.0),
+            (3.0, -1.0, 3.0),
+            (-2.0, -2.0, 2.0),
+            (0.0, 0.0, 0.0),
+        ] {
+            let principal = Principal {
+                k1,
+                k2,
+                d1: Vec2::new(1.0, 0.0),
+                d2: Vec2::new(0.0, 1.0),
+                umbilic: k1 == k2,
+            };
+            assert_eq!(principal.largest_magnitude(), largest, "k1 = {k1}, k2 = {k2}");
+            assert_eq!(
+                principal.negated().largest_magnitude(),
+                largest,
+                "negated, k1 = {k1}, k2 = {k2}"
+            );
+        }
     }
 
     #[test]
