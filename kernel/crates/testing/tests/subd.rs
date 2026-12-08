@@ -1,16 +1,18 @@
 //! The part tests of the bodies of a cage (`parts/subd/`) against what holds of every Subd body: the part files are the
 //! ones the generator writes, the numbers of their expectations are those of a fine mesh of the complex, the edges and
 //! vertices lie on their faces to a hundredth of the linear resolution, the faces join smoothly where the cage does, and
-//! two of the solids come back from STEP.
+//! two of the solids come back from STEP; and the meshes of a flat band of faces whose parameter lines curve, a part of
+//! the bug tests, have no triangle turned over.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
-use pm_analysis::{ContinuityStatus, ContinuityTolerances, EdgeKind};
+use pm_analysis::{ContinuityStatus, ContinuityTolerances, EdgeKind, MeshQuality, Tessellation};
 use pm_features::{Part, State};
 use pm_geometry::{Continuity, CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_oriented_geometry::prelude::*;
 use pm_subd::{FaceKind, SubdFaces};
 use pm_testing::{
     BugFiles, Expectation, PartTest, SUBD_CASES, SUBD_REFUSED, TestRoundTrip, TestRunner, Timing, mesh_measures,
@@ -290,5 +292,70 @@ fn the_step_writer_cuts_a_face_that_meets_itself_along_the_cut_of_a_torus_with_a
             }
             other => panic!("{name}: {other:?}"),
         }
+    }
+}
+
+/// The part of the bug test whose flat bottom is a band of Faces along a crease that ends at a dart: the parameter lines
+/// of the band curve in its plane.
+const FLAT_BAND: &str = "bugs/a-flat-subd-band-whose-parameter-lines-curve";
+
+/// The qualities of the meshes of the views: the steps of the ladder of chords from a millimetre to about a micrometre
+/// at the angle of a view at rest, and the two coarsest also at the angle of a drag.
+const VIEW_QUALITIES: [(f64, f64); 13] = [
+    (1.0, 0.4),
+    (0.5, 0.4),
+    (1.0, 0.2),
+    (0.5, 0.2),
+    (0.25, 0.2),
+    (0.125, 0.2),
+    (0.0625, 0.2),
+    (0.03125, 0.2),
+    (0.015625, 0.2),
+    (0.0078125, 0.2),
+    (0.00390625, 0.2),
+    (0.001953125, 0.2),
+    (0.0009765625, 0.2),
+];
+
+#[test]
+fn no_triangle_of_a_flat_band_whose_parameter_lines_curve_is_turned_over_against_its_face() {
+    // A triangle valid in (u, v) whose facet in space faces against its face covers its neighbours: the depth test
+    // then decides between them pixel by pixel, and the image flickers. Triangles narrower than the chord are left to
+    // the quality, as the tessellation leaves them.
+    let file = repository_parts().join(format!("{FLAT_BAND}.part.json"));
+    let content = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let opened = pm_api::file::read_part(&content, &pm_font::NoFonts).expect("the part reads");
+    let sink = Arc::new(BugFiles::new(
+        std::env::temp_dir().join("pm-subd-test"),
+        "subd".to_string(),
+    ));
+    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    part.regenerate(0).expect("the part builds");
+    let world = state(&part).world();
+    for (chord, angle) in VIEW_QUALITIES {
+        let tessellation = Tessellation::new(world, MeshQuality::new(chord, angle));
+        let mut judged = 0;
+        for &body in state(&part).bodies() {
+            for face in world.body(body).faces() {
+                let mesh = tessellation.face(face.id()).expect("a mesh per face");
+                for (k, corners) in mesh.triangles.chunks(3).enumerate() {
+                    let [a, b, c] = [0, 1, 2].map(|i| mesh.points[corners[i] as usize]);
+                    let facet = (b - a).cross(c - a);
+                    let longest = a.dist(b).max(b.dist(c)).max(c.dist(a));
+                    if facet.length() / longest <= chord {
+                        continue;
+                    }
+                    judged += 1;
+                    let [p, q, r] = [0, 1, 2].map(|i| mesh.uvs[corners[i] as usize]);
+                    let normal = OrientedFaceRef::normal(face, (p + q + r) * (1.0 / 3.0));
+                    assert!(
+                        facet.dot(normal) > 0.0,
+                        "chord {chord}: triangle {k} of {} is turned over: {a:?} {b:?} {c:?}",
+                        face.name().to_text()
+                    );
+                }
+            }
+        }
+        assert!(judged > 0, "chord {chord}: some triangle is wider than the chord");
     }
 }

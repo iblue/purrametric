@@ -1,0 +1,16 @@
+description = "A closed SubD body whose flat bottom has a band of Faces along a crease that ends at a dart: the parameter lines of the band curve in its plane, so that a triangle valid in (u, v) can face against the band in space; its meshes have no such triangle (tested beside the SubD part tests)."
+
+# Checked by hand: one closed component, so one solid of one Shell; Euler 144 - 284 + 142 = 2 (genus 0). The cage is a
+# wall of radius about 10 to 13.9 mm and height 20 mm around a bottom centred near x = 3.6 mm: about the volume of a
+# cylinder of radius 10 mm (6283 mm³), the centroid at half the height and shifted towards the bottom's centre in x.
+
+[[bodies]]
+name = "Subd 2 · Body(Subd 2 / CageFace 1)"
+shells = 1
+faces = 142
+edges = 284
+vertices = 144
+genus = 0
+volume = 6251.7511792015475
+area = 1886.3095082300615
+centroid = [1.0821259386341604, 0.0073085092234776265, 10.042565716985807]
