@@ -22,12 +22,13 @@
 //! 3. The constrained Delaunay triangulation of the polygons in the conformal chart of the surface ([`chart_of`]), in
 //!    which the Delaunay criterion and the angles are those of the surface, then refinement ([`refine`]): a triangle
 //!    whose image deviates from the surface by more than `chord` (at its centre and at the middles of its splittable
-//!    sides, measured to the surface) or whose normals differ by more than `angle` (only if it is at least `chord` long
-//!    in space) gets its side that misses the quality most split at its middle, or else a point at the centre of its
-//!    circle in the chart, as a triangle too thin in the chart does (Delaunay refinement): where that centre would
-//!    crowd a side of a polygon, the side is split instead if it may be (a seam, a pole, together with its copy on
-//!    the other side of the seam), and a lane is left as it is. The longest side in space goes first, on equal length
-//!    the triangle with the smaller number, so that the mesh is deterministic.
+//!    sides, measured to the surface) or whose normals differ by more than `angle` (those of the surface at its corners
+//!    against the one at its centre, only if it is at least `chord` long in space, and that of its facet against it,
+//!    only if it is at least `chord` wide) gets its side that misses the quality most split at its middle, or else a
+//!    point at the centre of its circle in the chart, as a triangle too thin in the chart does (Delaunay refinement):
+//!    where that centre would crowd a side of a polygon, the side is split instead if it may be (a seam, a pole,
+//!    together with its copy on the other side of the seam), and a lane is left as it is. The longest side in space
+//!    goes first, on equal length the triangle with the smaller number, so that the mesh is deterministic.
 //! 4. Every point gets the point and the normal of the face at its (u, v), every lane its polyline with the tangent
 //!    and the curvature of the curve, in the direction of travel of the lane.
 //!
@@ -224,6 +225,8 @@ trait Meshed {
     fn normal(&self, uv: Vec2) -> Vec3;
     /// The surface.
     fn surface(&self) -> &Surface;
+    /// True if counterclockwise in (u, v) is clockwise seen from the side [`Meshed::normal`] points to.
+    fn uv_mirrored(&self) -> bool;
 }
 
 impl Meshed for FaceRef<'_> {
@@ -238,6 +241,10 @@ impl Meshed for FaceRef<'_> {
     fn surface(&self) -> &Surface {
         FaceRef::surface(*self)
     }
+
+    fn uv_mirrored(&self) -> bool {
+        OrientedFaceRef::is_uv_mirrored(self)
+    }
 }
 
 impl Meshed for Surface {
@@ -251,6 +258,11 @@ impl Meshed for Surface {
 
     fn surface(&self) -> &Surface {
         self
+    }
+
+    fn uv_mirrored(&self) -> bool {
+        // The normal of a surface is S_u × S_v: counterclockwise in (u, v) is counterclockwise seen from it.
+        false
     }
 }
 
@@ -2911,8 +2923,9 @@ fn surface_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) 
 /// whether it lies on a lane, and the errors of the sides measured so far, in this look or an earlier one at either
 /// triangle of the side. A coarse triangle ranks its sides by these measures.
 ///
-/// Invariant: `side_errors[i]`, where present, is [`Measured::side_error`] of side i. Established by
-/// [`Refinement::measure`] and [`Measured::side_error`].
+/// Invariant: the corners run counterclockwise in (u, v), as those of the triangulation do; `side_errors[i]`, where
+/// present, is [`Measured::side_error`] of side i. Established by [`Refinement::measure`] and
+/// [`Measured::side_error`].
 struct Measured {
     uv: [Vec2; 3],
     point: [Vec3; 3],
@@ -2923,15 +2936,24 @@ struct Measured {
 
 impl Measured {
     /// True if the triangle does not meet the quality: its image deviates from the surface by more than the chord at
-    /// its centre or at the middle of a side that may be split, or the normals at its corners and its centre differ
-    /// by more than the angle (between corners only across sides that may be split; a lane is already sampled to the
-    /// quality).
+    /// its centre or at the middle of a side that may be split, or the normals of the triangle differ by more than the
+    /// angle: those of the surface at its corners and its centre (between corners only across sides that may be split;
+    /// a lane is already sampled to the quality), and that of its facet, the plane through its three points facing
+    /// as the face, against the one at its centre. The facet is what is drawn: a triangle whose points lie on the
+    /// surface can still be tilted against it or turned over where the map from (u, v) to space bends across it (a
+    /// long triangle on a flat surface whose parameter lines curve, which deviates nowhere from it), and then covers
+    /// its neighbours.
     ///
     /// The angle counts only for a triangle or a side at least as long in space as the chord. Where the normal jumps,
     /// at the apex of a cone (whose normal there depends on the direction from which it is approached), no triangle at
     /// the apex meets the angle however small it is, and the refinement would split towards the apex without end; a
     /// smaller triangle deviates from the surface by less than the chord anyway, so that a mesh of the quality needs
-    /// no more.
+    /// no more. For the same reason the facet counts only for a triangle at least as wide in space as the chord (its
+    /// height over its longest side): a narrower one lies within the chord of that side whichever way it faces. A
+    /// triangle on a lane whose third corner lies within the sagitta of the chord of the lane is turned over wherever
+    /// the lane bends away from the face, and no point put beside the lane, which is left as it is, can right it; it is
+    /// no wider than the sagitta, which is within the chord. A facet without area has the angle 0 against every
+    /// normal ([`Vec3::angle`]).
     ///
     /// # Cost
     /// One measure on the surface ([`foot`]) for the centre and one per side that may be split, up to the first that
@@ -2958,8 +2980,21 @@ impl Measured {
         );
         beyond_chord(longest, quality) && {
             let n_centre = normal_at_foot(face, quality, centre, &found);
+            let facet = self.facet(face.uv_mirrored());
+            // Twice the area over the longest side: the height of the triangle, its width across that side.
+            let wide = beyond_chord(2.0 * facet.length() / longest, quality);
             self.normal.iter().any(|&n| beyond_angle(n, n_centre, quality))
+                || (wide && beyond_angle(facet, n_centre, quality))
         }
+    }
+
+    /// The area vector of the facet, the plane through the three points: normal to it, as long as its area, towards
+    /// the side from which the corners run counterclockwise in (u, v), or the other side if `mirrored`
+    /// ([`Meshed::uv_mirrored`]), so that it points where the normal of the face does on a triangle that is not
+    /// turned over. Zero where the points lie on a line.
+    fn facet(&self, mirrored: bool) -> Vec3 {
+        let area = Vec3::area_vector(self.point);
+        if mirrored { -area } else { area }
     }
 
     /// How far side `i` (opposite corner i) misses the quality, as a multiple of it: the larger of the deviation of
@@ -3044,9 +3079,9 @@ fn mesh_edge(lane: LaneRef<'_>, flat: &[(u32, f64)]) -> MeshEdge {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, TAU};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
-    use pm_geometry::{Cone, Cylinder, Frame, Sphere, Torus};
+    use pm_geometry::{Cone, Cylinder, Frame, KnotVector, NurbsSurface, Sphere, Torus};
     use pm_numerics::Newton;
 
     use super::*;
@@ -3137,7 +3172,7 @@ mod tests {
     }
 
     #[test]
-    fn a_triangle_is_coarse_if_its_centre_a_side_or_the_normal_at_its_centre_misses() {
+    fn a_triangle_is_coarse_if_its_centre_a_side_the_normal_at_its_centre_or_its_facet_misses() {
         let quality = MeshQuality::new(0.0625, 0.2);
         let mut seen = [0; 2];
         for (surface, uv) in measured_triangles() {
@@ -3149,12 +3184,75 @@ mod tests {
             let sides = [0, 1, 2].map(|i| misses_quality(triangle.measure_side(&surface, quality, i)));
             let n_centre = normal_at_foot(&surface, quality, centre, &found);
             let long = (0..3).any(|i| beyond_chord(triangle.point[i].dist(triangle.point[(i + 1) % 3]), quality));
-            let bent = long && triangle.normal.iter().any(|&n| beyond_angle(n, n_centre, quality));
+            let [a, b, c] = triangle.point;
+            let facet = (b - a).cross(c - a);
+            let longest = [a.dist(b), b.dist(c), c.dist(a)].into_iter().fold(0.0, f64::max);
+            let wide = beyond_chord(facet.length() / longest, quality);
+            let bent = long
+                && (triangle.normal.iter().any(|&n| beyond_angle(n, n_centre, quality))
+                    || (wide && beyond_angle(facet, n_centre, quality)));
             let coarse = off || sides.contains(&true) || bent;
             assert_eq!(triangle.is_coarse(&surface, quality), coarse, "{uv:?} on {surface:?}");
             seen[usize::from(coarse)] += 1;
         }
         assert!(seen[0] > 0 && seen[1] > 0, "both outcomes occur: {seen:?}");
+    }
+
+    /// A flat quarter of an annulus around the z axis from radius 1 (v = 0) to 10 (v = 1), u along the quarter turn
+    /// from the x axis to the y axis: rational quadratic in u, linear in v. Its parameter lines in u are arcs, so a
+    /// triangle long in u has its points on the surface and its facet in its plane, but not the shape it has in (u, v).
+    fn flat_annulus() -> Surface {
+        let u = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("one quadratic span"));
+        let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("one linear span"));
+        let mut points = Vec::new();
+        let mut weights = Vec::new();
+        for (corner, weight) in [((1.0, 0.0), 1.0), ((1.0, 1.0), FRAC_1_SQRT_2), ((0.0, 1.0), 1.0)] {
+            for radius in [1.0, 10.0] {
+                points.push(Vec3::new(corner.0 * radius, corner.1 * radius, 0.0));
+                weights.push(weight);
+            }
+        }
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::new(u, v, points, weights).expect("a regular quarter annulus"),
+        ))
+    }
+
+    #[test]
+    fn a_triangle_whose_facet_turns_over_against_the_surface_is_coarse_though_it_lies_in_it() {
+        let quality = MeshQuality::new(0.03125, 0.2);
+        let surface = flat_annulus();
+        // Two corners on the inner arc, a lane between them, and the third a little way out at the end of the quarter
+        // turn: counterclockwise in (u, v), but the inner arc bends so far between them that the third corner lies on
+        // the other side of the line through the first two in space.
+        let inner = [Vec2::new(0.0, 0.0), Vec2::new(0.3, 0.0)];
+        let over = measured(&surface, [inner[0], inner[1], Vec2::new(1.0, 0.15)]);
+        // The same two corners with the third straight out from them: the triangle the right way round.
+        let along = measured(&surface, [inner[0], inner[1], Vec2::new(0.15, 0.5)]);
+        for (mut triangle, turned) in [(over, true), (along, false)] {
+            triangle.fixed[2] = true;
+            let uv = triangle.uv;
+            let [a, b, c] = triangle.point;
+            let facet = (b - a).cross(c - a);
+            let n = Meshed::normal(&surface, uv[0]);
+            assert_eq!(facet.dot(n) < 0.0, turned, "{uv:?}");
+            let longest = [a.dist(b), b.dist(c), c.dist(a)].into_iter().fold(0.0, f64::max);
+            assert!(
+                beyond_chord(facet.length() / longest, quality),
+                "wider than the chord: {uv:?}"
+            );
+            // Every measure but the facet is met: the centre and the middles of the sides off the lane lie in the
+            // plane of the surface, all its normals are one.
+            let centre = (a + b + c) * (1.0 / 3.0);
+            let found = foot(&surface, quality, centre, (uv[0] + uv[1] + uv[2]) * (1.0 / 3.0));
+            assert!(!beyond_chord(found.deviation, quality), "{uv:?}");
+            for i in 0..2 {
+                assert!(!misses_quality(triangle.measure_side(&surface, quality, i)), "{uv:?}");
+            }
+            for normal in triangle.normal {
+                assert!(!beyond_angle(normal, n, quality), "{uv:?}");
+            }
+            assert_eq!(triangle.is_coarse(&surface, quality), turned, "{uv:?}");
+        }
     }
 
     #[test]
