@@ -81,7 +81,7 @@ describe('the cage layer of the viewer', () => {
     const { viewer } = viewerOnFakes();
     viewer.setCamera(FROM_ABOVE);
     expect(viewer.pickCage({ x: 500, y: 500 }, ['cageFace'])).toBeNull();
-    expect(viewer.pickCageBox({ left: 0, top: 0, right: 1000, bottom: 1000 }, ['cageVertex'], false)).toEqual({
+    expect(viewer.pickCageBox({ left: 0, top: 0, right: 1000, bottom: 1000 }, ['cageVertex'])).toEqual({
       vertices: [],
       edges: [],
       faces: [],
@@ -274,7 +274,6 @@ describe('a cage of 2 · 10⁴ edges', () => {
         bottom: at([9.5, 9.5, 0]).y,
       },
       ['cageVertex', 'cageEdge', 'cageFace'],
-      true,
     );
     expect(box.vertices.length).toBe(11 * 11);
     expect(box.faces.length).toBe(10 * 10);

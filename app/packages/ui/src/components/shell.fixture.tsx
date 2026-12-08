@@ -795,11 +795,10 @@ export class ViewerDouble implements Viewer {
   /** What `pickCage` finds wherever it is asked, and what `pickCageBox` finds. */
   cageHit: CageHit | null = null;
   cageBox: CageBoxHits = { vertices: [], edges: [], faces: [] };
-  /** The rectangles `pickCageBox` was asked about, with the kinds and whether only what is visible counts. */
+  /** The rectangles `pickCageBox` was asked about, with the kinds. */
   readonly boxes: {
     readonly rectangle: ScreenRectangle;
     readonly kinds: readonly string[];
-    readonly visibleOnly: boolean;
   }[] = [];
   /** Where the UI takes a press with Alt itself, as the last call of `setAltPressTaken` left it. */
   altPressTaken: ((at: ScreenPoint) => boolean) | null = null;
@@ -827,8 +826,8 @@ export class ViewerDouble implements Viewer {
   pickCage(): CageHit | null {
     return this.cageHit;
   }
-  pickCageBox(rectangle: ScreenRectangle, kinds: readonly string[], visibleOnly: boolean): CageBoxHits {
-    this.boxes.push({ rectangle, kinds, visibleOnly });
+  pickCageBox(rectangle: ScreenRectangle, kinds: readonly string[]): CageBoxHits {
+    this.boxes.push({ rectangle, kinds });
     return this.cageBox;
   }
   setAltPressTaken(taken: ((at: ScreenPoint) => boolean) | null): void {

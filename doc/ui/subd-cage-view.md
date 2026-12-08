@@ -11,7 +11,7 @@ The terms of the rule:
 - **Visible surface:** the faces of the cage in the display `box`, the pieces of the surface of the cage in `both` and `smooth`. It is what is drawn shaded and what hides.
 - **Lines and dots:** an edge is a line segment, a vertex a dot with a ring for each of its tags. Both carry their own colour and width from their kind and tags; only emphasis (hover, selection) replaces them by the colours and widths of emphasis, which are those of the model.
 - **Faint:** drawn over everything first, with a share of the opacity and of the width (those of the marks of the analyses behind faces), then in full where nothing lies in front.
-- **Taken:** found by the pointer (`pickCage`) or by a rectangle (`pickCageBox` with `visibleOnly`).
+- **Taken:** found by the pointer (`pickCage`, what is seen) or by a rectangle (`pickCageBox`, everything inside it, seen or not).
 
 ## The displays
 
@@ -64,7 +64,7 @@ In `smooth` the caller gives the positions of the cage's vertices as the limit p
 
 ## What a rectangle finds
 
-`pickCageBox` takes the vertices whose positions lie in the rectangle, and the edges and faces all of whose vertices do. With `visibleOnly` the visible surface is drawn into a depth raster of the rectangle (see `DepthRaster`), and an element is taken if it is visible there: a vertex by its position, an edge by its middle, a face by the mean of its corners.
+`pickCageBox` takes the vertices whose positions lie in the rectangle, and the edges and faces all of whose vertices do, of the kinds asked. The rule is the same in every display and in a wireframe: nothing hides an element from a rectangle. The faces of the cage in `box` and the surface in `both` and `smooth` are treated as not there, so that the rectangle takes what lies behind them as it takes what lies in front (the click is the other rule: it takes what is seen, above). A section is the one thing that removes an element from the rectangle: what it cuts away is not shown, so it is not taken, an edge by its middle and a face by the mean of its corners.
 
 ## Emphasis
 
@@ -88,9 +88,7 @@ Picking runs on the CPU over the arrays the viewer holds: O(V + E) for vertices 
 
 ## Limits
 
-- **Hidden test of a rectangle:** the depth of the raster is read at the centre of the pixel of an element. An element on the silhouette of what hides it, or on a line of sight with it, may be taken as visible or hidden.
-- **Section:** a triangle of the surface with at least one corner on the kept side is drawn into the raster whole.
-- **Wireframe:** neither faces nor surface are drawn, and nothing hides: every vertex and edge is seen and taken, and a rectangle with `visibleOnly` takes all in it. A face is still found by the ray.
+- **Wireframe:** neither faces nor surface are drawn, and nothing hides: every vertex and edge is seen and taken by the pointer. A face is still found by the ray.
 - **Faces that lie on each other:** a face of the cage and a piece of the surface never meet in a frame (one display shows one of them); the surface does not take part in the stripes of the faces of the model.
 
 ## Where it is in the code
@@ -104,7 +102,7 @@ Picking runs on the CPU over the arrays the viewer holds: O(V + E) for vertices 
 - `render/shaders/line.ts`: the line program with the style of a segment's own (`STYLED_LINE_VERTEX`).
 - `render/renderer.ts`: the passes (`drawFaceSet`, `drawCage`).
 - `pick/cage-picking.ts`: `pickCage` and `pickCageBox`.
-- `math/polygon.ts`, `math/depth-raster.ts`: the triangles of a polygon and the depth raster.
+- `math/polygon.ts`: the triangles of a polygon.
 
 ## Constants
 
