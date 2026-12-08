@@ -73,6 +73,9 @@ pub struct SweepRail {
 /// the surface pass through the samples of the profile at the samples of the path, and the path of a vertex passes
 /// through the fitted path where the profile has a point on it. Between the samples the surface is the cubic spline
 /// through them.
+/// This holds where no face of that cage turns over; where one would, the limit points are the nearest to the samples
+/// under the linear constraints that keep every face facing its nominal side, the rule by which every created shape is
+/// placed, and they leave the samples near those faces.
 ///
 /// # Examples
 /// ```

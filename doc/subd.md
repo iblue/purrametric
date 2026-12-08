@@ -1,6 +1,6 @@
 # SubD modelling
 
-**Status: signed off on 2026-12-07 by the model, on the user's instruction to sign the plan off itself and to coordinate its implementation. Nothing is built yet. Open points are at the end; a stage that meets one of them stops and reports instead of adding a rule.**
+**Status: signed off on 2026-12-07 by the model, on the user's instruction to sign the plan off itself and to coordinate its implementation. Built (2026-12-08): every stage of section 12 and every tool of section 2; where the code differs from a section, its "as built" notes say so. Open points are at the end; work that meets one of them stops and reports instead of adding a rule.**
 
 It covers the tools, the data structures, the algorithms, the Surfaces, the protocol, the UI, the costs, the tests and the stages of the implementation. The other surface features are in [surface-features.md](surface-features.md), the fill that closes holes in sheets in [meownurbs.md](meownurbs.md), the continuity measurement the tests use in the tab Evaluate (`pm-analysis`, module `continuity`). How code is documented is in [writing-docs.md](writing-docs.md).
 
@@ -608,7 +608,7 @@ Of the 52 combinations the deviation fell by more than a tenth in 36, rose by mo
 
 | Case | Constraints | Result |
 |---|---|---|
-| no face of the cage of the nominal places turns over (every flat disc, cap, flat end of a Pipe, every round end whose bands are not far wider than the rings) | not built | that cage, bit for bit |
+| no face of the cage of the nominal places turns over (every flat disc, cap, flat end of a Pipe, every round end whose bands are not far wider than the rings) | none | that cage, bit for bit |
 | some face of it turns over (the ratio above) | those of every face with a nominal polygon that has a side and is star-shaped about its mean | the minimum of the squared misses of the limit points under them; the limit points of the vertices around the rim leave their places, those far from it stay near theirs |
 | a face with a nominal polygon that has no side or is not star-shaped | none | not part of the decision and not constrained |
 | a corner of a face that is not solved for (a vertex that stays) | its position enters as a constant | |
@@ -955,7 +955,7 @@ The cage layer of the viewer, the mode in the store, the controller, the page, t
 - **The icons** were signed off by the user on 2026-12-08 ([ui/icons.md](ui/icons.md)).
 - **A refused preview leaves no preview.** When the kernel refuses the values of a tool in a preview, the kernel still holds the preview of the values before; the store then ends it, so that the cage shown is the one the history has, beside the reason of the refusal. A newer preview that is already waiting is not touched. The commands of the selection queries are enabled by what each needs selected (Grow, Shrink and Linked need an element, Select between two of one kind), not only by whether they have a question to ask.
 - **Every command of the tab has an end-to-end test.** The module comment of `app/e2e/subd-every-tool.spec.ts` lists every command and the test that drives it against both kernels; a unit test of the UI reads the table and the registry and fails for a command without a test.
-- **Measured: a Boolean of a SubD box with a cylinder whose cap lies in the bottom plane of the box fails** with `Operation.Boolean.IntersectionFailed.Coincident`, most likely because the bottom of the cage is flat in the middle, so that its NURBS Surface coincides with the plane of the cap. The end-to-end test uses a cylinder that crosses the face.
+- **A Boolean of a SubD box with a cylinder whose cap lies in the bottom plane of the box** failed at stage 6 with `Operation.Boolean.IntersectionFailed.Coincident`: the bottom of the cage is flat in the middle, so its NURBS Surface coincides with the plane of the cap. Since the contact of two Surfaces is classified on the pieces over their ranges (the band method of the intersection), coincident and tangent contact are no errors and these Booleans build: the part tests `boolean/pebble-united-with-a-cylinder-on-its-bottom` and its siblings in [subd-interop.md](subd-interop.md). The end-to-end test still uses a cylinder that crosses the face.
 
 ## 10. Costs and performance
 
