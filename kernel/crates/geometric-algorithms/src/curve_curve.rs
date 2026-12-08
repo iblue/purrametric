@@ -1254,7 +1254,8 @@ impl Pair<'_> {
     }
 
     /// The overlap of `a` over [ta, tb] with `b`, if the curves lie within the tolerance of each other there in both
-    /// directions and the section is longer than the tolerance; the parameters of `b` at the ends by projection.
+    /// directions and the section is longer than the tolerance on both of them; the parameters of `b` at the ends by
+    /// projection.
     fn overlap(&self, ta: f64, tb: f64) -> Option<CurveOverlap> {
         let (sa, _) = project(self.b, self.a.eval(ta), self.s0, self.s1);
         let (sb, _) = project(self.b, self.a.eval(tb), self.s0, self.s1);
@@ -1298,6 +1299,12 @@ impl Pair<'_> {
         let (lo, hi) = section.second_range(self.b.period());
         // The checks of the largest distance need a range on the second curve; how long it is in space they decide.
         if compare_exact(lo, hi, "the ordered ends on the second curve, equal ones no range") != Ordering::Less {
+            return None;
+        }
+        // A section is a stretch of both curves: one that is a point on `b` is where `a` crosses it, however long its
+        // run within the tolerance on `a` is (a crossing at the end of the range of `a`: the whole run, a tolerance
+        // long, within the tolerance of the foot).
+        if !is_longer_than(self.b, lo, hi, self.tol) {
             return None;
         }
         // The ends of a run lie where the distance reaches the tolerance, known to the target of the root search.
@@ -3318,6 +3325,51 @@ mod tests {
         let result = agree(&a, &b, (0.0, 3.635998623505826), (0.0, 1.6984151843862663));
         assert!(result.points.is_empty(), "{result:?}");
         assert_eq!(result.overlaps.len(), 1, "{result:?}");
+    }
+
+    /// The pair of an ellipse `a` that ends just past the place where a line `b` starting 4 · 10⁻⁷ before it crosses
+    /// it at a right angle, with a tolerance of 3.115 · 10⁻⁴: the shape of a vertex where an edge on a cylinder (a line
+    /// along it) leaves the end of the edge across it.
+    fn crossing_at_the_end_of_the_range_of_an_ellipse() -> (Curve, Curve, f64, (f64, f64), (f64, f64)) {
+        let (major, minor, tol) = (70.7, 50.0, 3.115e-4);
+        let line = line(at(0.0, 0.0), dir(0.0, -1.0));
+        let ellipse = ellipse(0.0, -4.0e-7 + minor, major, minor);
+        let range = (-FRAC_PI_2 - 0.2, -FRAC_PI_2 + 2.0e-7);
+        (ellipse, line, tol, range, (0.0, 100.0))
+    }
+
+    #[test]
+    fn a_run_within_the_tolerance_of_a_point_of_the_other_curve_is_no_overlap() {
+        let (ellipse, line, tol, (t0, t1), (s0, s1)) = crossing_at_the_end_of_the_range_of_an_ellipse();
+        let pair = Pair {
+            a: &ellipse,
+            b: &line,
+            t0,
+            t1,
+            s0,
+            s1,
+            tol,
+            plane: None,
+            beyond: [&nothing_beyond; 2],
+            zones: &[],
+        };
+        // The run of the ellipse within the tolerance of the line: from where the ellipse is a tolerance short of the
+        // line, along it, to the end of its range. Longer than the tolerance on the ellipse, but both ends lie at the
+        // foot of the crossing on the line: a point of it.
+        let (start, end) = (-FRAC_PI_2 - 4.4e-6, t1);
+        assert!(
+            is_longer_than(&ellipse, start, end, tol),
+            "the run is longer than the tolerance"
+        );
+        assert_eq!(pair.overlap(start, end), None);
+        // The crossing is what the intersection reports, in either order.
+        for x in [
+            intersect_curve(&ellipse, &line, t0, t1, s0, s1, tol).expect("converges"),
+            intersect_curve(&line, &ellipse, s0, s1, t0, t1, tol).expect("converges"),
+        ] {
+            assert!(x.overlaps.is_empty() && x.points.len() == 1, "{x:?}");
+            assert_eq!(x.points[0].contact, Contact::Transversal);
+        }
     }
 
     #[test]
