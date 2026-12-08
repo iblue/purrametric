@@ -4,6 +4,8 @@ The Command Toolbar is the bar of tool buttons under the tabs. This document spe
 
 ## Rule
 
+**Signed off by the user on 2026-12-08** (the rule, the panels of every tab, the key S for the search and Shift+S for a sketch).
+
 **A tab is a list of panels; a panel is a group of commands under a name, shows the few commands it promotes as buttons, and lists every command of the group in the menu under its name. No tab scrolls in a window of 1280 px or wider.**
 
 The terms of the rule:
