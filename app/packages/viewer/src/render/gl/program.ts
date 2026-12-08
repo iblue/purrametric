@@ -277,4 +277,12 @@ export class ProgramVariants<U extends string> {
     }
     return request.program;
   }
+
+  /** Releases every variant requested; a variant asked for again is requested anew. */
+  dispose(): void {
+    for (const request of this.variants.values()) {
+      this.cache.release(request);
+    }
+    this.variants.clear();
+  }
 }

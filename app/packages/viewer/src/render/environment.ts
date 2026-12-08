@@ -259,8 +259,11 @@ export class StudioLight {
     return this.prefiltered;
   }
 
-  /** Releases the textures. */
+  /** Releases the textures, and the programs of the prefiltering if it has not run. */
   dispose(): void {
+    for (const request of [this.studio, this.prefilter, this.irradiance, this.table, this.resample]) {
+      this.cache.release(request);
+    }
     const textures = this.prefiltered;
     if (textures !== null) {
       this.gl.deleteTexture(textures.specular);

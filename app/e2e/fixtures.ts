@@ -1,18 +1,37 @@
-// The fixtures of the end-to-end tests: which kernel the page talks to, reading what the store holds (the part as the
-// kernel reported it, the main view's bodies and faces, the part as a document) through the app the development build
-// exposes, and opening and downloading part files as a user does.
+// The fixtures of the end-to-end tests: which kernel the page talks to and how it renders, reading what the store holds
+// (the part as the kernel reported it, the main view's bodies and faces, the part as a document) through the app the
+// development build exposes, and opening and downloading part files as a user does.
 import { expect as baseExpect, type FileChooser, type Locator, type Page, test as base } from '@playwright/test';
 
 import type { DevelopmentHandle } from '../apps/web/src/debug-handle';
+import { EVALUATE_SETTINGS_KEY } from '../packages/ui/src/evaluate/settings';
 
-/** Which kernel a test project uses: the WebAssembly module in a worker, or the native kernel over HTTP. */
-export interface KernelOption {
+/**
+ * The options of a test: which kernel its project uses (the WebAssembly module in a worker, or the native kernel over
+ * HTTP), and how the page renders the faces. A page renders them basic, as a user on a software GPU would set it, unless
+ * the test checks their shading and asks for `full`.
+ */
+export interface TestOptions {
   readonly kernel: 'wasm' | 'http';
+  readonly rendering: 'full' | 'basic';
 }
 
-/** The tests, with the kernel of their project. */
-export const test = base.extend<KernelOption>({
+/** The tests, with the kernel of their project, on pages that start with the rendering of the test. */
+export const test = base.extend<TestOptions>({
   kernel: ['wasm', { option: true }],
+  rendering: ['basic', { option: true }],
+  page: async ({ page, rendering }, provide) => {
+    // Kept as the user's setting before the page first loads; a page that loads again keeps what it stored itself.
+    await page.addInitScript(
+      ({ key, chosen }) => {
+        if (window.localStorage.getItem(key) === null) {
+          window.localStorage.setItem(key, JSON.stringify({ display: { rendering: chosen } }));
+        }
+      },
+      { key: EVALUATE_SETTINGS_KEY, chosen: rendering },
+    );
+    await provide(page);
+  },
 });
 
 /**
@@ -44,7 +63,7 @@ export async function settled(page: Page): Promise<void> {
 }
 
 /** The address of the app for a kernel. */
-export function appUrl(kernel: KernelOption['kernel']): string {
+export function appUrl(kernel: TestOptions['kernel']): string {
   return kernel === 'http' ? '/?kernel=http' : '/?kernel=worker';
 }
 

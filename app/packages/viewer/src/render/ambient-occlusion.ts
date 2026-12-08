@@ -112,7 +112,7 @@ export class AmbientOcclusion {
   /** Requests the programs. */
   constructor(
     private readonly gl: WebGL2RenderingContext,
-    cache: ProgramCache,
+    private readonly cache: ProgramCache,
   ) {
     this.normalProgram = cache.request({
       vertex: NORMAL_VERTEX,
@@ -244,8 +244,11 @@ export class AmbientOcclusion {
     this.targets = null;
   }
 
-  /** Releases the targets; the programs are released with the cache. */
+  /** Releases the targets and the programs. */
   dispose(): void {
     this.releaseTargets();
+    for (const request of [this.normalProgram, this.occlusionProgram, this.blurProgram]) {
+      this.cache.release(request);
+    }
   }
 }

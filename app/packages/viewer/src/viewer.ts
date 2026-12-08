@@ -12,6 +12,16 @@
 // or not, so that a hit test of the UI never uses a state that the draws lag behind: what it is told of the camera
 // (the size of a pixel on the model), and the overlay, on which the UI paints what it hits, which is painted in every
 // frame in which something it shows changed, whether the model is drawn in it or held back.
+//
+// The rule of rendering: the rendering (`Rendering`) decides one thing, the shading of the faces, in one place (the
+// renderer's shading of the faces). Full shades them physically based in the studio light, with the key light's shadow
+// and ambient occlusion, and plain while that shading is compiled and the light prefiltered; basic shades them plain
+// always: the base colours of their looks in a light fixed to the view. Basic keeps everything the user works with:
+// edges, vertices, curves, the overlay, picking, a section and its caps, the tints of emphasis, the stripes of faces
+// that lie on each other, the ghost, and the analyses the user switches on. It drops the studio light and its
+// reflections, the shadow, the occlusion, the features of the looks (patterns, clear coats, flakes) and glass seen
+// through, and with them their programs and textures: under basic the studio light is never prefiltered, unless the
+// swatch of a look asks for it.
 import type { BasePlaneView, FrameView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {
@@ -35,6 +45,7 @@ import type {
   Look,
   Motion,
   OverlayPainter,
+  Rendering,
   PickHit,
   PickKind,
   ScreenPoint,
@@ -246,7 +257,7 @@ class ViewerImpl implements Viewer {
       throw new ViewerUnavailableError('the overlay canvas has no 2D context');
     }
     this.overlay = overlay;
-    this.renderer = new Renderer(this.gl);
+    this.renderer = new Renderer(this.gl, settings.rendering);
     this.planeBuffers = new PlaneBuffers(this.gl);
     this.resize();
   }
@@ -581,6 +592,11 @@ class ViewerImpl implements Viewer {
 
   moving(): boolean {
     return this.animation !== null && !this.animation.isDone(performance.now());
+  }
+
+  setRendering(rendering: Rendering): void {
+    this.renderer.setRendering(rendering);
+    this.requestRender();
   }
 
   setMotion(motion: Motion): void {

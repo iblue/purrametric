@@ -52,6 +52,7 @@ import type {
   Look,
   Motion,
   OverlayContext,
+  Rendering,
   OverlayPainter,
   FaceHit,
   PickHit,
@@ -861,6 +862,11 @@ export class ViewerDouble implements Viewer {
     this.lighting = lighting;
     this.calls.push('setLighting');
   }
+  /** The rendering of the faces, as the last call of `setRendering` left it; none before. */
+  rendering: Rendering | null = null;
+  setRendering(rendering: Rendering): void {
+    this.rendering = rendering;
+  }
   /** The looks previewed, as the last call of `previewLooks` left them. */
   lookPreview: ReadonlyMap<number, Look> | null = null;
   previewLooks(looks: ReadonlyMap<number, Look> | null): void {
@@ -1090,6 +1096,18 @@ export class EnvironmentDouble implements UiEnvironment {
     for (const listener of this.#motionListeners) {
       listener(motion);
     }
+  }
+}
+
+/** Preferences in memory, as a page keeps them across reloads. */
+export class MemoryPreferences implements Preferences {
+  readonly items = new Map<string, string>();
+  read(key: string): string | null {
+    return this.items.get(key) ?? null;
+  }
+  write(key: string, value: string): boolean {
+    this.items.set(key, value);
+    return true;
   }
 }
 

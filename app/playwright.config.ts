@@ -8,7 +8,7 @@
 // different sessions side by side.
 import { defineConfig, devices } from '@playwright/test';
 
-import type { KernelOption } from './e2e/fixtures';
+import type { TestOptions } from './e2e/fixtures';
 
 /** The port of the kernel's debug server in the tests: away from its default (7001), so that tests run beside it. */
 const KERNEL_PORT = 7101;
@@ -36,7 +36,7 @@ const SERVER_TIMEOUT = 300_000;
  */
 const PAGES_AT_A_TIME = '25%';
 
-export default defineConfig<KernelOption>({
+export default defineConfig<TestOptions>({
   testDir: './e2e',
   timeout: TEST_TIMEOUT,
   fullyParallel: true,

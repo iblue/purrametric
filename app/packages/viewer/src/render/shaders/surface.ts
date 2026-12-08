@@ -624,10 +624,11 @@ void main() {
 export const SURFACE_FRAGMENT = surfaceFragment('');
 
 /**
- * The fragment shader of the faces while the physically based shading is being compiled or the studio light is not
- * prefiltered yet, on the vertices of `SURFACE_VERTEX`: the base colour of the face's look lit by two lights fixed to
- * the view, as the translucent triangles are, and the tint of emphasis. Short, so that it is compiled first and the
- * model shows at once.
+ * The fragment shader of the plain shading of the faces, on the vertices of `SURFACE_VERTEX`: the base colour of the
+ * face's look lit by two lights fixed to the view, as the translucent triangles are, the tint of emphasis and the caps
+ * of a section; faces of different bodies that lie on each other in stripes of both (see `FACE_OVERLAP`). The shading of
+ * the basic rendering, and of the full one while its physically based shading is being compiled or the studio light is
+ * not prefiltered yet. Short, so that it is compiled first and the model shows at once.
  */
 export const PLAIN_FRAGMENT = `${HEADER}
 ${QUADRATIC_NORMAL}
@@ -638,6 +639,8 @@ ${SURFACE_INPUTS}
 ${EMPHASIS_TINT}
 ${SECTION}
 ${SECTION_CAP}
+${SURFACE_DEPTH}
+${FACE_OVERLAP}
 uniform mat3 uViewRotation;
 out vec4 outColor;
 // The light upper left in front, a weaker fill lower right, and the ambient light, as for translucent triangles.
@@ -652,11 +655,15 @@ void main() {
     outColor = vec4(uCapColor, 1.0);
     return;
   }
-  vec3 n = normalize(uViewRotation * quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
+  vec3 world = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
+  // Hidden fragments are discarded at the end, after everything that takes derivatives.
+  float shown = overlapShare(surfaceDepth(vWorld, world, vSag, vBarycentric), bodyNumber(vFlags));
+  vec3 n = normalize(uViewRotation * world);
   if (!gl_FrontFacing) n = -n;
   float lit = AMBIENT + MAIN_STRENGTH * max(dot(n, normalize(MAIN_LIGHT)), 0.0)
     + FILL_STRENGTH * max(dot(n, normalize(FILL_LIGHT)), 0.0);
-  vec3 encoded = encodeSrgb(lookTexel(vLook, 0).rgb * lit);
+  vec3 encoded = encodeSrgb(lookTexel(vLook, 0).rgb * lit * shown);
+  if (shown == 0.0) discard;
   int e = int(vEmphasis);
   outColor = vec4(mix(encoded, uTint[e], e == 0 ? 0.0 : uTintWeight[e]), 1.0);
 }

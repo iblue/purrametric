@@ -248,7 +248,7 @@ describe('the frames of the viewer', () => {
     full.turnTo(FROM_ABOVE);
     now += TRANSITION_MILLISECONDS;
     const arrived = full.project(corner);
-    const reduced = viewerOnFakes(undefined, { motion: 'reduced' }).viewer;
+    const reduced = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full' }).viewer;
     reduced.turnTo(FROM_ABOVE);
     expect(reduced.moving()).toBe(false);
     expect(reduced.project(corner)).toEqual(arrived);

@@ -215,6 +215,14 @@ export type DisplayStyle = 'shadedWithEdges' | 'shadedWithEdgesAndTriangles' | '
  */
 export type Motion = 'full' | 'reduced';
 
+/**
+ * How the faces are rendered. `full`: physically based in the studio light, with the key light's shadow and ambient
+ * occlusion, in every feature of their looks. `basic`: in a plain light fixed to the view, in the base colours of their
+ * looks, for a GPU that is weak or emulated in software; edges, the overlay, picking, a section, emphasis and the
+ * analyses are the same in both.
+ */
+export type Rendering = 'full' | 'basic';
+
 /** The looks of the library, by their key, which the kernel stores as a look's material. */
 export type LookId =
   | 'abs'
@@ -954,6 +962,15 @@ export interface Viewer {
    */
   setMotion(motion: Motion): void;
   /**
+   * Renders the faces as `rendering` says (see `Rendering`) from the next frame on, as the settings it was created with
+   * said until then.
+   *
+   * # Cost
+   * Changing to `full` compiles the physically based shading and prefilters the studio light in the frames that
+   * follow, which show the faces as `basic` meanwhile; changing to `basic` releases them.
+   */
+  setRendering(rendering: Rendering): void;
+  /**
    * Calls `listener` with the size of one CSS pixel on the model, in millimetres, at once and on every animation frame in
    * which it changed, drawn or not (a zoom, every step of a transition, a resize), until the returned function is called. The store derives
    * the quality of the meshes from it.
@@ -1002,9 +1019,10 @@ export interface ViewerCanvases {
   readonly overlay: HTMLCanvasElement;
 }
 
-/** How a viewer is to move from its start on; the UI changes it later through the viewer's setter. */
+/** How a viewer is to move and render from its start on; the UI changes them later through the viewer's setters. */
 export interface ViewerSettings {
   readonly motion: Motion;
+  readonly rendering: Rendering;
 }
 
 /** Creates the viewer on its canvases with its settings. Implemented by the viewer package. */

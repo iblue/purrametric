@@ -7,6 +7,9 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, choose, expect, snapshot, test } from './fixtures';
 
+// The analyses and the looks are switched on over the full shading, whose programs must not block the page.
+test.use({ rendering: 'full' });
+
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
 

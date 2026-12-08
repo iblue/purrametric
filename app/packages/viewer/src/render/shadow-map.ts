@@ -30,7 +30,7 @@ export class ShadowMap {
    */
   constructor(
     private readonly gl: WebGL2RenderingContext,
-    cache: ProgramCache,
+    private readonly cache: ProgramCache,
   ) {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -93,9 +93,10 @@ export class ShadowMap {
     gl.depthFunc(gl.LEQUAL);
   }
 
-  /** Releases the map; the program is released with the cache. */
+  /** Releases the map and the program. */
   dispose(): void {
     this.gl.deleteFramebuffer(this.framebuffer);
     this.gl.deleteTexture(this.texture);
+    this.cache.release(this.program);
   }
 }

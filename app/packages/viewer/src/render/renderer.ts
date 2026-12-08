@@ -22,7 +22,7 @@
 // studio light are ready, then the shadow and the occlusion as their programs come. What waits for the browser (programs
 // being compiled, the swatches of looks asked for, offscreen) advances in `Renderer.advance`, once per animation frame,
 // whether the frame is drawn or not: a frame is drawn only when something it shows has changed.
-import type { DisplayStyle, FaceAnalysis, Lighting, Look, MarkStyle, Section, Vec3 } from '../api';
+import type { DisplayStyle, FaceAnalysis, Lighting, Look, MarkStyle, Rendering, Section, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
@@ -310,13 +310,14 @@ export class Renderer {
   private readonly regionColors = packColors(REGION_FILL);
 
   /**
-   * Requests the programs; none is compiled or asked for here.
+   * Requests the programs for the rendering `rendering` (see `FaceShading`); none is compiled or asked for here.
    *
    * # Errors
    * Throws `ViewerBug` if a target is incomplete.
    */
   constructor(
     private readonly gl: WebGL2RenderingContext,
+    rendering: Rendering,
     /** How swatches are encoded as images; with 2D canvases of the document unless a test gives another way. */
     encode: EncodeSwatch = encodeSwatch,
   ) {
@@ -359,9 +360,19 @@ export class Renderer {
         'uSection',
       ],
     });
-    this.faces = new FaceShading(gl, programs);
+    this.faces = new FaceShading(gl, programs, rendering);
     this.analysis = new FaceAnalysisShading(gl, programs);
     this.swatches = new Swatches(gl, this.faces, encode);
+  }
+
+  /**
+   * Shades the faces as `rendering` says from the next frame on (see `FaceShading.setRendering`).
+   *
+   * # Cost
+   * Changing to full requests the programs of the physically based shading and of the studio light.
+   */
+  setRendering(rendering: Rendering): void {
+    this.faces.setRendering(rendering);
   }
 
   /**

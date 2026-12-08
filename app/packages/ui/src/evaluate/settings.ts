@@ -7,6 +7,7 @@ import {
   DEFAULT_LIGHTING,
   type Lighting,
   LIGHTING_RANGES,
+  type Rendering,
   type Vec3,
 } from '@purrametric/viewer/api';
 
@@ -100,11 +101,13 @@ export interface ContinuitySettings {
   readonly plotScale: number;
 }
 
-/** How the 3D view renders the part: with the looks of its appearance or plain, and in which light. */
+/** How the 3D view renders the part: with the looks of its appearance or plain, in which light, and how fully. */
 export interface DisplaySettings {
   /** Whether faces are shown in the looks of the part's appearance; plain otherwise. */
   readonly materials: boolean;
   readonly lighting: Lighting;
+  /** The full studio rendering of the faces, or the basic one for a weak or emulated GPU (see `Rendering`). */
+  readonly rendering: Rendering;
 }
 
 /** The settings of all Evaluate tools and of the rendering that are kept. */
@@ -140,7 +143,7 @@ const UP: Vec3 = [0, 0, 1];
 
 /** The settings until the user changes them. */
 export const DEFAULT_EVALUATE_SETTINGS: EvaluateSettings = {
-  display: { materials: true, lighting: DEFAULT_LIGHTING },
+  display: { materials: true, lighting: DEFAULT_LIGHTING, rendering: 'full' },
   zebra: { mode: 'reflection', stripes: 16, width: 0.5, turned: false, light: UP },
   draft: { pull: UP, angle: wireValue('angle', 1) },
   comb: { density: 50, scale: 1, flipped: false, label: true, directions: 'both', lines: 5 },
@@ -236,6 +239,9 @@ export const CONTINUITY_OPTIONS: readonly ChoiceOption<ContinuityLevel>[] = CONT
   label: CONTINUITY_NAMES[value],
 }));
 
+/** The renderings of the faces a stored setting may name. */
+const RENDERINGS: readonly Rendering[] = ['full', 'basic'];
+
 /** The stored display settings, each field checked; a number of the lighting must lie in its range. */
 function displayOf(stored: unknown): DisplaySettings {
   const d = DEFAULT_EVALUATE_SETTINGS.display;
@@ -245,6 +251,7 @@ function displayOf(stored: unknown): DisplaySettings {
   const lit = d.lighting;
   return {
     materials: flag(s.materials) ?? d.materials,
+    rendering: oneOf(s.rendering, RENDERINGS) ?? d.rendering,
     lighting: {
       exposure: within(l.exposure, r.exposure.min, r.exposure.max) ?? lit.exposure,
       keyAzimuth: within(l.keyAzimuth, r.keyAzimuth.min, r.keyAzimuth.max) ?? lit.keyAzimuth,

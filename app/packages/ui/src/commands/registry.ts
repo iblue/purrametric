@@ -794,6 +794,17 @@ const VIEW_COMMANDS: readonly Command[] = [
     }),
   ),
   command({
+    id: 'basicRendering',
+    icon: 'lighting',
+    label: 'command.basicRendering',
+    tip: 'tip.basicRendering',
+    active: ({ uiState }) => uiState.evaluateSettings.display.rendering === 'basic',
+    run: ({ ui, uiState }) =>
+      changeEvaluateSettings(ui, 'display', {
+        rendering: uiState.evaluateSettings.display.rendering === 'basic' ? 'full' : 'basic',
+      }),
+  }),
+  command({
     id: 'materials',
     icon: 'appearance',
     label: 'command.materials',

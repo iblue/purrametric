@@ -9,6 +9,9 @@ import type { Locator, Page } from '@playwright/test';
 
 import { appUrl, choose, choosePreviewMode, downloadPart, expect, openFile, snapshot, test } from './fixtures';
 
+// The relief of a thread shows in the full shading of the faces.
+test.use({ rendering: 'full' });
+
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
 /** The scan for the point of the hole: pixels either side of the middle of the view, and between two probes. */

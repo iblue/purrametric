@@ -3,7 +3,15 @@
 // of a section at its plane. The shading is drawn in the variant that has the features of the looks shown (their
 // patterns, clear coats, flakes, glass); until that variant is compiled, in the base variant, which draws every look
 // without them; until that one and the studio light are ready, in the plain shading.
-import type { Lighting } from '../api';
+//
+// The rendering decides between the two (see `Rendering`): the faces are drawn in the studio shading (the physically
+// based one with the studio light, the shadow and the occlusion) where the rendering is full and that shading is ready,
+// else in the plain shading. The basic rendering keeps of the faces what tells about the model (the base colour of their
+// looks, the tints of emphasis, the caps of a section, the stripes of faces that lie on each other) and drops what only
+// renders it (the studio light and its reflections, the key light and its shadow, the occlusion, the features of the
+// looks, glass seen through). The studio shading's programs, the prefiltered light and its targets exist only while
+// the rendering is full or a swatch of a look asked for them, and are released when the rendering becomes basic.
+import type { Lighting, Rendering } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { cameraBasis } from '../camera/camera';
 import type { Bounds } from '../math/bounds';
@@ -157,7 +165,15 @@ const SURFACE_UNIFORMS: readonly SurfaceUniforms[] = [
 ];
 
 type PlainUniforms =
-  'uViewProjection' | 'uSlotStates' | 'uLooks' | 'uTint' | 'uTintWeight' | 'uViewRotation' | 'uSection' | 'uCapColor';
+  | 'uViewProjection'
+  | 'uSlotStates'
+  | 'uLooks'
+  | 'uTint'
+  | 'uTintWeight'
+  | 'uViewRotation'
+  | 'uSection'
+  | 'uCapColor'
+  | OverlapUniforms;
 
 const PLAIN_UNIFORMS: readonly PlainUniforms[] = [
   'uViewProjection',
@@ -168,6 +184,7 @@ const PLAIN_UNIFORMS: readonly PlainUniforms[] = [
   'uViewRotation',
   'uSection',
   'uCapColor',
+  ...OVERLAP_UNIFORMS,
 ];
 
 type FaceDepthUniforms =
@@ -527,15 +544,59 @@ export class GlassPass {
 }
 
 /**
- * The shading of the faces: its programs, the studio light, the shadow map, the occlusion, the look table, the passes
- * of glass, of the depth of caps and of the faces that lie on each other. Invariant: the look table on the GPU is that
- * of the table last given to [`FaceShading.setLooks`].
+ * The physically based shading of the faces in the studio light: the variants of its program, the studio light, the key
+ * light's shadow map and the ambient occlusion. Invariant: its programs are requested from the cache it was created
+ * with, and released by [`StudioShading.dispose`] with its textures and targets.
+ */
+class StudioShading {
+  readonly studio: StudioLight;
+  readonly shadowMap: ShadowMap;
+  readonly occlusion: AmbientOcclusion;
+  readonly surfaces: ProgramVariants<SurfaceUniforms>;
+
+  /** Requests the base variant of the shading, the programs of the studio light, the shadow and the occlusion. */
+  constructor(gl: WebGL2RenderingContext, programs: ProgramCache) {
+    this.surfaces = new ProgramVariants(programs, (key) => ({
+      vertex: SURFACE_VERTEX,
+      fragment: surfaceFragment(key),
+      uniforms: SURFACE_UNIFORMS,
+    }));
+    this.surfaces.variant('');
+    this.studio = new StudioLight(gl, programs);
+    this.shadowMap = new ShadowMap(gl, programs);
+    this.occlusion = new AmbientOcclusion(gl, programs);
+  }
+
+  /**
+   * The shading for looks with the features of `key`: that variant, else the base one while it is being compiled; none
+   * while that one is being compiled too.
+   */
+  surfaceFor(key: string): { readonly program: Program<SurfaceUniforms>; readonly key: string } | null {
+    const variant = this.surfaces.variant(key);
+    if (variant !== null) {
+      return { program: variant, key };
+    }
+    const base = this.surfaces.variant('');
+    return base === null ? null : { program: base, key: '' };
+  }
+
+  /** Releases the programs, the prefiltered light, the shadow map and the targets of the occlusion. */
+  dispose(): void {
+    this.surfaces.dispose();
+    this.studio.dispose();
+    this.shadowMap.dispose();
+    this.occlusion.dispose();
+  }
+}
+
+/**
+ * The shading of the faces: the plain shading, the studio shading while the rendering is full (see the module comment),
+ * the look table, the passes of glass, of the depth of caps and of the faces that lie on each other. Invariant: the
+ * look table on the GPU is that of the table last given to [`FaceShading.setLooks`]; the studio shading exists while
+ * the rendering is full, and under the basic one only once a swatch asked for it.
  */
 export class FaceShading {
-  private readonly studio: StudioLight;
-  private readonly occlusion: AmbientOcclusion;
-  private readonly shadowMap: ShadowMap;
-  private readonly surfaces: ProgramVariants<SurfaceUniforms>;
+  private studioShading: StudioShading | null = null;
   private readonly plain: ProgramRequest<PlainUniforms>;
   private readonly depth: FaceDepth;
   private readonly image: ProgramRequest<'uImage' | 'uViewport'>;
@@ -547,21 +608,19 @@ export class FaceShading {
   private readonly tints = new Float32Array(FACE_TINT.flat());
   private readonly tintWeights = new Float32Array(FACE_TINT_WEIGHT);
 
-  /** Requests the programs: the plain shading first, then the base variant of the physically based one. */
+  /**
+   * Requests the programs: the plain shading first, then, for the full rendering, those of the studio shading (its
+   * base variant first).
+   */
   constructor(
     private readonly gl: WebGL2RenderingContext,
-    programs: ProgramCache,
+    private readonly programs: ProgramCache,
+    private rendering: Rendering,
   ) {
     this.plain = programs.request({ vertex: SURFACE_VERTEX, fragment: PLAIN_FRAGMENT, uniforms: PLAIN_UNIFORMS });
-    this.surfaces = new ProgramVariants(programs, (key) => ({
-      vertex: SURFACE_VERTEX,
-      fragment: surfaceFragment(key),
-      uniforms: SURFACE_UNIFORMS,
-    }));
-    this.surfaces.variant('');
-    this.studio = new StudioLight(gl, programs);
-    this.shadowMap = new ShadowMap(gl, programs);
-    this.occlusion = new AmbientOcclusion(gl, programs);
+    if (rendering === 'full') {
+      this.studioShading = new StudioShading(gl, programs);
+    }
     this.depth = new FaceDepth(
       gl,
       programs.request({
@@ -594,22 +653,53 @@ export class FaceShading {
     this.lookTexture = new FloatTableTexture(gl, LOOK_TEXELS);
   }
 
+  /**
+   * Shades the faces as `rendering` says from the next draw on. Under the full rendering the studio shading is
+   * requested (if it is not there yet); under the basic one it is released with the targets of the glass.
+   *
+   * # Cost
+   * Changing to full requests the programs of the studio shading, whose compiling and prefiltering the frames that
+   * follow wait for, drawing the faces plain meanwhile.
+   */
+  setRendering(rendering: Rendering): void {
+    this.rendering = rendering;
+    switch (rendering) {
+      case 'full':
+        this.studio();
+        break;
+      case 'basic':
+        this.studioShading?.dispose();
+        this.studioShading = null;
+        this.glass.dispose();
+        break;
+    }
+  }
+
+  /** The studio shading, requested now if it is not there. */
+  private studio(): StudioShading {
+    this.studioShading ??= new StudioShading(this.gl, this.programs);
+    return this.studioShading;
+  }
+
   /** A pass of glass of its own, e.g. for offscreen images, sharing the programs of the depths and of the backdrop. */
   glassPass(): GlassPass {
     return new GlassPass(this.gl, this.depth, this.image);
   }
 
-  /** The prefiltered studio light, prefiltered now if its programs were linked since; none until then. */
+  /**
+   * The prefiltered studio light, prefiltered now if its programs were linked since; none until then. Requests the
+   * studio shading if it is not there, whatever the rendering: e.g. for the swatches of looks.
+   */
   studioTextures(): StudioTextures | null {
-    return this.studio.textures();
+    return this.studio().studio.textures();
   }
 
   /**
-   * The variant of the physically based shading for looks with the features of `key`, requested now if it was not;
-   * none while it is being compiled.
+   * The variant of the physically based shading for looks with the features of `key`, requested now if it was not (with
+   * the studio shading, whatever the rendering); none while it is being compiled.
    */
   exactSurface(key: string): Program<SurfaceUniforms> | null {
-    return this.surfaces.variant(key);
+    return this.studio().surfaces.variant(key);
   }
 
   /**
@@ -624,19 +714,6 @@ export class FaceShading {
       this.lookTexture.upload(table.data, table.count);
       this.table = table;
     }
-  }
-
-  /**
-   * The physically based shading for looks with the features of `key`: that variant, else the base one while it is
-   * being compiled; none while that one is being compiled too.
-   */
-  surfaceFor(key: string): { readonly program: Program<SurfaceUniforms>; readonly key: string } | null {
-    const variant = this.surfaces.variant(key);
-    if (variant !== null) {
-      return { program: variant, key };
-    }
-    const base = this.surfaces.variant('');
-    return base === null ? null : { program: base, key: '' };
   }
 
   /**
@@ -655,36 +732,44 @@ export class FaceShading {
   }
 
   /**
-   * Draws the faces of `buffers` shaded in `lighting`: the shadow (if on), the occlusion (if on), the opaque faces
-   * (those of different bodies that lie on each other in stripes of both, see [`FaceOverlap`]) and the glass (see
-   * [`GlassPass`]). Leaves the default framebuffer bound with the viewport at the drawing buffer, the
-   * depth test on (LEQUAL), blending off. Returns the depth of the nearest glass, by which the caps and a restored
-   * depth of the faces tell the glass from the opaque faces (see [`FaceShading.capSection`]); none if no glass was
-   * drawn.
+   * Draws the faces of `buffers`: in the studio shading where the rendering is full and that shading is ready (its
+   * base variant linked and the studio light prefiltered), else in the plain shading (see the module comment). The
+   * studio shading draws in `lighting` the shadow (if on), the occlusion (if on), the opaque faces and the glass (see
+   * [`GlassPass`]); both show the faces of different bodies that lie on each other in stripes of both (see
+   * [`FaceOverlap`]). Leaves the default framebuffer bound with the viewport at the drawing buffer, the depth test on
+   * (LEQUAL), blending off. Returns the depth of the nearest glass, by which the caps and a restored depth of the faces
+   * tell the glass from the opaque faces (see [`FaceShading.capSection`]); none if no glass was drawn.
    *
    * # Preconditions
    * A look table was given ([`FaceShading.setLooks`]) that holds every row the slot states of the faces refer to.
    *
    * # Cost
-   * Three draws of the faces (shadow, occlusion, shading), a few fullscreen passes; for faces of two or more bodies
-   * two more draws without shading; with glass three depth-only draws of the faces, a copy of the image and
-   * [`GLASS_LAYERS`] + 1 draws of the faces with as many copies of the image.
+   * Plain: one draw of the faces. Studio: three draws of the faces (shadow, occlusion, shading), a few fullscreen
+   * passes; with glass three depth-only draws of the faces, a copy of the image and [`GLASS_LAYERS`] + 1 draws of the
+   * faces with as many copies of the image. For faces of two or more bodies two more draws without shading in both.
    */
   draw(view: ShadingView, buffers: ShadedFaces, faceBounds: Bounds, lighting: Lighting): WebGLTexture | null {
+    const table = this.table;
+    // Before the passes below: prefiltering the studio light leaves the viewport and the depth test as it used them.
+    const studio = this.rendering === 'full' ? this.studio() : null;
+    const textures = studio?.studio.textures() ?? null;
+    const surface = textures === null || table === null ? null : (studio?.surfaceFor(table.features) ?? null);
+    if (studio === null || textures === null || table === null || surface === null) {
+      this.drawPlain(view, buffers);
+      return null;
+    }
     const gl = this.gl;
     const drawFaces = (): void => {
       buffers.faces.draw(gl.TRIANGLES);
     };
-    // Before the passes below: prefiltering the studio light leaves the viewport and the depth test as it used them,
-    // and the shadow and the occlusion set both for the faces.
-    const studio = this.studio.textures();
+    // The shadow and the occlusion set the viewport and the depth test for the faces.
     const basis = cameraBasis(view.pose);
     const shadow = shadowProjection(keyLightWorld(basis, keyDirection(lighting)), faceBounds, SHADOW_MAP_SIZE);
-    this.shadowMap.render(shadow.viewProjection, view.width, view.height, view.section, lighting.shadows, drawFaces);
+    studio.shadowMap.render(shadow.viewProjection, view.width, view.height, view.section, lighting.shadows, drawFaces);
     const halfHeight = view.pose.height / 2;
     const halfWidth = halfHeight * (view.viewport.width / view.viewport.height);
     const devicePixel = view.pose.height / view.height;
-    const occlusion = this.occlusion.render(
+    const occlusion = studio.occlusion.render(
       {
         width: view.width,
         height: view.height,
@@ -699,21 +784,15 @@ export class FaceShading {
       lighting.ambientOcclusion,
       drawFaces,
     );
-    const table = this.table;
-    const surface = studio === null || table === null ? null : this.surfaceFor(table.features);
-    if (studio === null || table === null || surface === null) {
-      this.drawPlain(view, buffers);
-      return null;
-    }
     const s = surface.program;
     const nearGlass =
       table.transmissive && transmits(surface.key)
         ? this.glass.prepare(view, buffers, this.lookTexture.texture, null)
         : null;
     const overlap = this.overlap.prepare(view, buffers, buffers.faceBodies, this.lookTexture.texture, nearGlass, null);
-    const shadowInput = { texture: this.shadowMap.texture, matrix: shadow.textureMatrix, texel: shadow.texel };
+    const shadowInput = { texture: studio.shadowMap.texture, matrix: shadow.textureMatrix, texel: shadow.texel };
     const looks = this.lookTexture.texture;
-    this.bindSurface(s, view, buffers, faceBounds, studio, shadowInput, occlusion, looks, lighting, overlap);
+    this.bindSurface(s, view, buffers, faceBounds, textures, shadowInput, occlusion, looks, lighting, overlap);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
     drawFaces();
@@ -889,8 +968,11 @@ export class FaceShading {
   }
 
   /**
-   * The faces in the plain shading, while the physically based one or the studio light is not ready; nothing while
-   * the plain one is being compiled too.
+   * The faces in the plain shading, those of different bodies that lie on each other in stripes of both; nothing while
+   * the plain shading is being compiled.
+   *
+   * # Cost
+   * One draw of the faces; for faces of two or more bodies two more draws without shading (see [`FaceOverlap`]).
    */
   private drawPlain(view: ShadingView, buffers: ShadedFaces): void {
     const p = this.plain.program;
@@ -898,6 +980,7 @@ export class FaceShading {
       return;
     }
     const gl = this.gl;
+    const overlap = this.overlap.prepare(view, buffers, buffers.faceBodies, this.lookTexture.texture, null, null);
     const u = p.uniforms;
     gl.useProgram(p.handle);
     gl.uniformMatrix4fv(u.uViewProjection, false, view.viewProjection);
@@ -910,10 +993,12 @@ export class FaceShading {
     gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
     bindTexture(gl, UNIT_LOOKS, gl.TEXTURE_2D, this.lookTexture.texture);
     gl.uniform1i(u.uLooks, UNIT_LOOKS);
+    bindOverlap(gl, u, view, overlap);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
     buffers.faces.draw(gl.TRIANGLES);
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    unbindOverlap(gl);
     unbindTextures(gl, [
       [UNIT_LOOKS, gl.TEXTURE_2D],
       [UNIT_SLOT_STATES, gl.TEXTURE_2D],
@@ -922,9 +1007,8 @@ export class FaceShading {
 
   /** Releases the textures and targets; the programs are released with the cache. */
   dispose(): void {
-    this.studio.dispose();
-    this.occlusion.dispose();
-    this.shadowMap.dispose();
+    this.studioShading?.dispose();
+    this.studioShading = null;
     this.lookTexture.dispose();
     this.glass.dispose();
     this.overlap.dispose();

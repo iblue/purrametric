@@ -13,6 +13,6 @@ function canvasWithoutContexts(): HTMLCanvasElement {
 describe('createWebViewer', () => {
   it('gives no viewer where the browser has no WebGL 2, instead of throwing', () => {
     const canvases = { model: canvasWithoutContexts(), overlay: canvasWithoutContexts() };
-    expect(createWebViewer(canvases, { motion: 'full' })).toBeNull();
+    expect(createWebViewer(canvases, { motion: 'full', rendering: 'full' })).toBeNull();
   });
 });

@@ -84,7 +84,10 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     if (!createViewer || !model || !overlay) {
       return;
     }
-    const created = createViewer({ model, overlay }, { motion: ui.getState().motion });
+    const created = createViewer(
+      { model, overlay },
+      { motion: ui.getState().motion, rendering: ui.getState().evaluateSettings.display.rendering },
+    );
     if (!created) {
       ui.setState({ viewerUnavailable: true });
       return;
@@ -586,7 +589,7 @@ function Hud() {
         context={context}
         label="view.displayStyle"
         icon={displayStyleIcon(context.uiState.displayStyle)}
-        commands={hasLooks ? [...DISPLAY_STYLE_COMMANDS, SEPARATOR, 'materials'] : DISPLAY_STYLE_COMMANDS}
+        commands={[...DISPLAY_STYLE_COMMANDS, SEPARATOR, 'basicRendering', ...(hasLooks ? ['materials'] : [])]}
       />
       <CommandButton id="basePlanes" context={context} look="hud" />
       <CommandButton id="origin" context={context} look="hud" />

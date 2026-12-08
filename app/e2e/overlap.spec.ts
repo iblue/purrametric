@@ -8,6 +8,9 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, expect, snapshot, test } from './fixtures';
 
+// The stripes are measured in the colours of the full shading.
+test.use({ rendering: 'full' });
+
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
 /** How long the view may take to show the stripes, in ms: the programs of the shading compile in the background. */

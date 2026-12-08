@@ -32,7 +32,7 @@ function cageFrame(
   options: { surface?: boolean; style?: DisplayStyle; emphasis?: CageEmphasis } = {},
 ) {
   const fake = fakeGl({ parallel: true, complete: () => true });
-  const renderer = new Renderer(fake.gl);
+  const renderer = new Renderer(fake.gl, 'full');
   const buffers = new CageBuffers(fake.gl);
   buffers.setDisplay(display);
   buffers.loadCage(new CageModel(cubeCage()));
@@ -124,7 +124,7 @@ describe('the frame of a cage', () => {
       turned: false,
     };
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const buffers = new CageBuffers(fake.gl);
     buffers.loadCage(new CageModel(cubeCage()));
     buffers.loadSurface(

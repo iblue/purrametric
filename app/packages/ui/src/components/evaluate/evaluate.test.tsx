@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { translate } from '../../i18n/i18n';
-import { barCommand, CONTINUITY_EDGES, renderShell, ViewerDouble } from '../shell.fixture';
+import { EVALUATE_SETTINGS_KEY, parseEvaluateSettings } from '../../evaluate/settings';
+import { barCommand, CONTINUITY_EDGES, MemoryPreferences, renderShell, ViewerDouble } from '../shell.fixture';
 
 afterEach(cleanup);
 
@@ -182,5 +183,18 @@ describe('rendering', () => {
     // The test part has no look: the menu of the display styles has no switch of the materials.
     fireEvent.click(screen.getByRole('button', { name: 'Display style' }));
     expect(screen.queryByRole('button', { name: 'Material rendering' })).toBeNull();
+  });
+
+  it('renders the faces fully until the basic rendering is switched on in the menu of the display styles, and keeps it', async () => {
+    const preferences = new MemoryPreferences();
+    const { viewer } = await openTool('Material and Light', { preferences });
+    await waitFor(() => expect(viewer.rendering).toBe('full'));
+    fireEvent.click(screen.getByRole('button', { name: 'Display style' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Basic rendering' }));
+    await waitFor(() => expect(viewer.rendering).toBe('basic'));
+    expect(parseEvaluateSettings(preferences.read(EVALUATE_SETTINGS_KEY)).display.rendering).toBe('basic');
+    fireEvent.click(screen.getByRole('button', { name: 'Display style' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Basic rendering' }));
+    await waitFor(() => expect(viewer.rendering).toBe('full'));
   });
 });

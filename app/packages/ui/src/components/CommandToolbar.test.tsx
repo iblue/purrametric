@@ -8,25 +8,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { RECENT_COMMANDS_KEY } from '../commands/recent-commands';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 import type { Preferences } from '../ui-store';
-import { renderShell, ViewerDouble } from './shell.fixture';
+import { MemoryPreferences, renderShell, ViewerDouble } from './shell.fixture';
 
 afterEach(cleanup);
 
 /** A text in the language the tests render in. */
 function t(key: MessageKey, params?: MessageParams): string {
   return translate('en', key, params);
-}
-
-/** Preferences in memory. */
-class MemoryPreferences implements Preferences {
-  readonly items = new Map<string, string>();
-  read(key: string): string | null {
-    return this.items.get(key) ?? null;
-  }
-  write(key: string, value: string): boolean {
-    this.items.set(key, value);
-    return true;
-  }
 }
 
 /** The frame in English, once the part is shown. */

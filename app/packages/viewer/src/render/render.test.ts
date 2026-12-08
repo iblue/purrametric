@@ -40,10 +40,16 @@ import {
 } from './palette';
 import type { FrameInput } from './renderer';
 import { drawsTriangleSides, FRAMES_IN_FLIGHT, Renderer } from './renderer';
-import { REFLECTANCE_TABLE_FRAGMENT } from './shaders/environment';
+import {
+  IRRADIANCE_FRAGMENT,
+  PREFILTER_FRAGMENT,
+  REFLECTANCE_TABLE_FRAGMENT,
+  RESAMPLE_FRAGMENT,
+  STUDIO_FRAGMENT,
+} from './shaders/environment';
 import { BACKGROUND_FRAGMENT } from './shaders/flat';
 import { LINE_FRAGMENT } from './shaders/line';
-import { OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
+import { BLUR_FRAGMENT, OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
 import {
   DEPTH_FRAGMENT,
   FACE_DEPTH_FRAGMENT,
@@ -280,7 +286,7 @@ const isDrawnBy = (fragment: string) => (draw: FakeDraw) => draw.fragment === fr
 describe('Renderer', () => {
   it('asks for no status of a program in the first frame, and draws nothing but the cleared buffer then', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = cubeFrame(fake.gl);
     fake.calls.length = 0;
     drawFrame(renderer, frame);
@@ -292,7 +298,7 @@ describe('Renderer', () => {
 
   it('advances without drawing: the programs are asked and their delivery is told, the default framebuffer is left', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = cubeFrame(fake.gl);
     // The first draw falls back from every program: they are asked for.
     drawFrame(renderer, frame);
@@ -307,7 +313,7 @@ describe('Renderer', () => {
 
   it('takes no draw while the GPU has not finished two frames, and takes one again when it has', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = cubeFrame(fake.gl);
     fake.holdFences = true;
     expect(renderer.acceptsFrame).toBe(true);
@@ -328,7 +334,7 @@ describe('Renderer', () => {
   it('draws the background and the plain faces while the physically based shading is being compiled', () => {
     const ready = new Set([BACKGROUND_FRAGMENT, PLAIN_FRAGMENT, LINE_FRAGMENT]);
     const fake = fakeGl({ parallel: true, complete: (fragment) => ready.has(fragment) });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = cubeFrame(fake.gl);
     drawFrame(renderer, frame);
     drawFrame(renderer, frame);
@@ -340,7 +346,7 @@ describe('Renderer', () => {
 
   it('shades the faces physically once the shading and the studio light are ready, with shadow and occlusion', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = cubeFrame(fake.gl);
     drawFrame(renderer, frame);
     fake.used.length = 0;
@@ -354,7 +360,7 @@ describe('Renderer', () => {
 
   it('draws the faces at the size of the frame in the frame that prefilters the studio light', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = cubeFrame(fake.gl);
     drawFrame(renderer, frame);
     fake.drawn.length = 0;
@@ -373,13 +379,112 @@ describe('Renderer', () => {
 
   it('shades physically without the shadow while the shadow pass is being compiled', () => {
     const fake = fakeGl({ parallel: true, complete: (fragment) => fragment !== DEPTH_FRAGMENT });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = cubeFrame(fake.gl);
     drawFrame(renderer, frame);
     drawFrame(renderer, frame);
     expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(true);
     expect(fake.used.some(isOf(DEPTH_FRAGMENT))).toBe(false);
     expect(renderer.pending).toBe(true);
+  });
+});
+
+/** The programs of the studio shading: the base variant, the studio light, the shadow and the occlusion. */
+const STUDIO_PROGRAMS = [
+  SURFACE_FRAGMENT,
+  STUDIO_FRAGMENT,
+  PREFILTER_FRAGMENT,
+  IRRADIANCE_FRAGMENT,
+  REFLECTANCE_TABLE_FRAGMENT,
+  RESAMPLE_FRAGMENT,
+  DEPTH_FRAGMENT,
+  OCCLUSION_FRAGMENT,
+  BLUR_FRAGMENT,
+];
+
+/** How many frames a test of the rendering draws: more than the studio shading needs to be ready (two). */
+const FRAMES = 4;
+
+/**
+ * A renderer of `rendering` whose programs are all compiled at once, the fragments of the programs the renderer asked
+ * the status of, and its frame of the cube.
+ */
+function renderingRenderer(rendering: 'full' | 'basic') {
+  const asked = new Set<string>();
+  const fake = fakeGl({
+    parallel: true,
+    complete: (fragment) => {
+      asked.add(fragment);
+      return true;
+    },
+  });
+  const renderer = new Renderer(fake.gl, rendering);
+  return { fake, renderer, asked, frame: cubeFrame(fake.gl) };
+}
+
+describe('the rendering of the faces', () => {
+  it('basic shades the faces plain and asks for no program of the studio shading, where full shades them physically', () => {
+    const full = renderingRenderer('full');
+    const basic = renderingRenderer('basic');
+    for (let i = 0; i < FRAMES; i++) {
+      drawFrame(full.renderer, full.frame);
+      drawFrame(basic.renderer, basic.frame);
+    }
+    expect(STUDIO_PROGRAMS.every((fragment) => full.asked.has(fragment))).toBe(true);
+    expect(STUDIO_PROGRAMS.some((fragment) => basic.asked.has(fragment))).toBe(false);
+    expect(full.fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(true);
+    expect(basic.fake.used.some(isOf(PLAIN_FRAGMENT))).toBe(true);
+    expect(basic.fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(false);
+    expect(basic.renderer.pending).toBe(false);
+  });
+
+  it('basic never prefilters the studio light, full prefilters it once', () => {
+    const full = renderingRenderer('full');
+    const basic = renderingRenderer('basic');
+    for (let i = 0; i < FRAMES; i++) {
+      drawFrame(full.renderer, full.frame);
+      drawFrame(basic.renderer, basic.frame);
+    }
+    expect(full.fake.drawn.filter(isDrawnBy(REFLECTANCE_TABLE_FRAGMENT))).toHaveLength(1);
+    for (const fragment of [STUDIO_FRAGMENT, PREFILTER_FRAGMENT, IRRADIANCE_FRAGMENT, REFLECTANCE_TABLE_FRAGMENT]) {
+      expect(basic.fake.drawn.some(isDrawnBy(fragment))).toBe(false);
+    }
+  });
+
+  it('releases the studio shading when it becomes basic, and prefilters the light once again when it is full again', () => {
+    const { fake, renderer, frame } = renderingRenderer('full');
+    for (let i = 0; i < FRAMES; i++) {
+      drawFrame(renderer, frame);
+    }
+    fake.calls.length = 0;
+    renderer.setRendering('basic');
+    // The prefiltered light (three textures), the shadow map; the programs not yet released after the prefiltering.
+    expect(count(fake.calls, 'deleteTexture')).toBeGreaterThanOrEqual(4);
+    expect(count(fake.calls, 'deleteProgram')).toBeGreaterThan(0);
+    fake.used.length = 0;
+    drawFrame(renderer, frame);
+    expect(fake.used.some(isOf(PLAIN_FRAGMENT))).toBe(true);
+    expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(false);
+    fake.drawn.length = 0;
+    fake.used.length = 0;
+    renderer.setRendering('full');
+    for (let i = 0; i < FRAMES; i++) {
+      drawFrame(renderer, frame);
+    }
+    expect(fake.drawn.filter(isDrawnBy(REFLECTANCE_TABLE_FRAGMENT))).toHaveLength(1);
+    expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(true);
+  });
+
+  it('basic shows the faces of two bodies that lie on each other in stripes, as full does', () => {
+    const basic = renderingRenderer('basic');
+    const frame = sheetOnCubeFrame(basic.fake.gl);
+    drawFrame(basic.renderer, frame);
+    basic.fake.used.length = 0;
+    drawFrame(basic.renderer, frame);
+    const bodies = basic.fake.used.indexOf(OVERLAP_BODIES_FRAGMENT);
+    expect(bodies).toBeGreaterThanOrEqual(0);
+    expect(basic.fake.used.indexOf(PLAIN_FRAGMENT)).toBeGreaterThan(bodies);
+    expect(PLAIN_FRAGMENT).toContain(FACE_OVERLAP);
   });
 });
 
@@ -399,7 +504,7 @@ describe('FloatTableTexture', () => {
 describe('the marks of a renderer', () => {
   it('draws each style of marks once, and those that show behind the faces twice', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const marks = new MarkBuffers(fake.gl);
     marks.upload(
       assembleMarks({
@@ -471,7 +576,7 @@ function readyRenderer(
   frame: FrameInput;
 } {
   const fake = fakeGl({ parallel: true, complete: (fragment) => !pending.includes(fragment) });
-  const renderer = new Renderer(fake.gl);
+  const renderer = new Renderer(fake.gl, 'full');
   const frame = { ...cubeFrame(fake.gl), looks: table };
   for (let i = 0; i < 3; i++) {
     drawFrame(renderer, frame);
@@ -600,7 +705,7 @@ describe('the caps of a section', () => {
 
   it('are moved to the plane of the section, marked in the stencil, shaded or in an analysis', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = cubeFrame(fake.gl);
     for (let i = 0; i < 3; i++) {
       drawFrame(renderer, frame);
@@ -632,7 +737,7 @@ describe('the caps of a section', () => {
 describe('the lighting of a renderer', () => {
   it('leaves out the shadow and the occlusion when they are off, and compiles nothing for any setting', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = cubeFrame(fake.gl);
     for (let i = 0; i < 3; i++) {
       drawFrame(renderer, frame);
@@ -664,7 +769,7 @@ describe('the lighting of a renderer', () => {
 describe('the looks of a renderer', () => {
   it('uploads only the look table when a continuous setting of a look changes, and compiles nothing', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl);
+    const renderer = new Renderer(fake.gl, 'full');
     const frame = { ...cubeFrame(fake.gl), looks: new LookTable([look('aluBrushed', { roughness: 0.2 })]) };
     for (let i = 0; i < 3; i++) {
       drawFrame(renderer, frame);

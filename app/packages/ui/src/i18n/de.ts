@@ -2134,6 +2134,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'section.right': 'Rechts',
   'command.materials': 'Material-Darstellung',
   'tip.materials': 'Die Flächen im Aussehen ihrer Materialien zeigen, oder schlicht.',
+  'command.basicRendering': 'Einfache Darstellung',
+  'tip.basicRendering':
+    'Die Flächen in einfachem Licht schattieren, ohne Spiegelungen, Schatten und Texturen: für eine schwache Grafikkarte oder einen Remote-Desktop.',
   'lighting.exposure': 'Helligkeit',
   'lighting.stops': '{stops} EV',
   'lighting.keyAzimuth': 'Licht von der Seite',

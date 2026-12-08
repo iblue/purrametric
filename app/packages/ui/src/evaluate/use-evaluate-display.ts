@@ -132,5 +132,6 @@ export function useEvaluateDisplay(viewer: Viewer | null): void {
   useEffect(() => {
     viewer?.setMaterialsShown(display.materials);
     viewer?.setLighting(display.lighting);
+    viewer?.setRendering(display.rendering);
   }, [viewer, display]);
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { RECENT_COMMANDS_KEY, recentCommand, withRecentCommand } from './commands/recent-commands';
+import { MemoryPreferences } from './components/shell.fixture';
 import {
   createUiStore,
   DEFAULT_PANELS,
@@ -17,18 +18,6 @@ import {
   type Unwrapped,
   withCommandTab,
 } from './ui-store';
-
-/** Preferences in memory. */
-class MemoryPreferences implements Preferences {
-  readonly items = new Map<string, string>();
-  read(key: string): string | null {
-    return this.items.get(key) ?? null;
-  }
-  write(key: string, value: string): boolean {
-    this.items.set(key, value);
-    return true;
-  }
-}
 
 describe('the tabs of the command toolbar', () => {
   it('start on Features, where new features build solids', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { look } from '../testing/looks';
 
+import type { Rendering } from '../api';
 import { ViewerBug } from '../bug';
 import { cameraBasis } from '../camera/camera';
 import { element } from '../bug';
@@ -19,6 +20,21 @@ import {
 import { GLASS_LAYERS } from './face-shading';
 import { IMAGE_FRAGMENT } from './shaders/flat';
 import { cubeFrame, drawFrame } from '../testing/frames';
+
+/** Encodes every image as the same empty PNG, for tests that compare swatches by what they are made of. */
+const encodeEmpty = (): string => 'data:image/png;base64,';
+
+/** A gold swatch of a renderer of `rendering`, and the programs the renderer used to draw it in a few frames. */
+async function swatchOf(rendering: Rendering): Promise<{ readonly swatch: string; readonly used: readonly string[] }> {
+  const fake = fakeGl({ parallel: true, complete: () => true });
+  const renderer = new Renderer(fake.gl, rendering, encodeEmpty);
+  const swatch = renderer.lookSwatch(look('gold'), 8);
+  const frame = cubeFrame(fake.gl);
+  for (let i = 0; i < 6; i++) {
+    drawFrame(renderer, frame);
+  }
+  return { swatch: await swatch, used: fake.used };
+}
 
 describe('sphereMesh', () => {
   it('lays its points on the sphere, along their normals, closed from pole to pole', () => {
@@ -68,7 +84,7 @@ describe('the swatches of a renderer', () => {
     let ready = false;
     const fake = fakeGl({ parallel: true, complete: (fragment) => fragment !== brushed || ready });
     const encoded: [number, number][] = [];
-    const renderer = new Renderer(fake.gl, (_pixels, side, size) => {
+    const renderer = new Renderer(fake.gl, 'full', (_pixels, side, size) => {
       encoded.push([side, size]);
       return 'data:image/png;base64,';
     });
@@ -96,7 +112,7 @@ describe('the swatches of a renderer', () => {
   it('gives the same promise for the same look at the same size, rendered once', async () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     let encodings = 0;
-    const renderer = new Renderer(fake.gl, () => {
+    const renderer = new Renderer(fake.gl, 'full', () => {
       encodings++;
       return 'data:image/png;base64,';
     });
@@ -115,10 +131,17 @@ describe('the swatches of a renderer', () => {
     expect(encodings).toBe(3);
   });
 
+  it('renders a swatch under the basic rendering as under the full one, in the studio light it then prefilters', async () => {
+    const full = await swatchOf('full');
+    const basic = await swatchOf('basic');
+    expect(basic.swatch).toBe(full.swatch);
+    expect(basic.used).toContain(surfaceFragment(''));
+  });
+
   it('renders a few swatches per frame, in the order asked for', async () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     let encodings = 0;
-    const renderer = new Renderer(fake.gl, () => {
+    const renderer = new Renderer(fake.gl, 'full', () => {
       encodings++;
       return 'data:image/png;base64,';
     });
@@ -142,7 +165,7 @@ describe('the swatches of a renderer', () => {
   it('renders one swatch per frame where each takes longer than the budget of a frame', async () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     let encodings = 0;
-    const renderer = new Renderer(fake.gl, () => {
+    const renderer = new Renderer(fake.gl, 'full', () => {
       encodings++;
       return 'data:image/png;base64,';
     });
@@ -167,7 +190,7 @@ describe('the swatches of a renderer', () => {
 
   it('renders the swatch of a glass through its layers over the backdrop', async () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
-    const renderer = new Renderer(fake.gl, () => 'data:image/png;base64,');
+    const renderer = new Renderer(fake.gl, 'full', () => 'data:image/png;base64,');
     const swatch = renderer.lookSwatch(look('glassTinted'), 8);
     const frame = cubeFrame(fake.gl);
     drawFrame(renderer, frame);
@@ -181,7 +204,7 @@ describe('the swatches of a renderer', () => {
 
   it('rejects a swatch of no size, and the waiting ones when disposed', async () => {
     const fake = fakeGl({ parallel: true, complete: () => false });
-    const renderer = new Renderer(fake.gl, () => '');
+    const renderer = new Renderer(fake.gl, 'full', () => '');
     expect(() => renderer.lookSwatch(look('gold'), 0)).toThrow(ViewerBug);
     const swatch = renderer.lookSwatch(look('gold'), 4);
     renderer.dispose();

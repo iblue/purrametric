@@ -12,6 +12,7 @@ describe('parseEvaluateSettings', () => {
   it('reads back what was stored', () => {
     const stored = {
       ...DEFAULT_EVALUATE_SETTINGS,
+      display: { ...DEFAULT_EVALUATE_SETTINGS.display, rendering: 'basic' },
       zebra: { mode: 'isophote', stripes: 32, width: 0.3, turned: true, light: [1, 0, 0] },
       curvature: { ...DEFAULT_EVALUATE_SETTINGS.curvature, auto: false, fixed: { radius: { min: 1, max: 9 } } },
     };
@@ -21,6 +22,7 @@ describe('parseEvaluateSettings', () => {
   it('replaces every invalid field by its default and keeps the valid ones', () => {
     const settings = parseEvaluateSettings(
       JSON.stringify({
+        display: { rendering: 'cheap', materials: false },
         zebra: { stripes: 1000, width: 1, light: [0, 0, 0], turned: true },
         draft: { angle: 2, pull: [0, 1] },
         comb: { density: 12.5, directions: 'w', lines: 3 },
@@ -29,6 +31,7 @@ describe('parseEvaluateSettings', () => {
       }),
     );
     const d = DEFAULT_EVALUATE_SETTINGS;
+    expect(settings.display).toEqual({ ...d.display, materials: false });
     expect(settings.zebra).toEqual({ ...d.zebra, turned: true });
     expect(settings.draft).toEqual(d.draft);
     expect(settings.comb).toEqual({ ...d.comb, lines: 3 });

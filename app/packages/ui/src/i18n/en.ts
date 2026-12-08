@@ -2036,6 +2036,9 @@ export const en = {
   'section.right': 'Right',
   'command.materials': 'Material rendering',
   'tip.materials': 'Show the faces in the looks of their materials, or plain.',
+  'command.basicRendering': 'Basic rendering',
+  'tip.basicRendering':
+    'Shade the faces in a simple light, without reflections, shadows and textures: for a weak graphics card or a remote desktop.',
   'lighting.exposure': 'Brightness',
   'lighting.stops': '{stops} EV',
   'lighting.keyAzimuth': 'Light from the side',
