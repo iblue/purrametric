@@ -6489,6 +6489,81 @@ fn two_rounds_whose_other_supports_meet_in_a_slight_crease_meet_in_a_mitre_that_
 }
 
 #[test]
+fn two_rounds_whose_other_contact_curves_reach_a_hollow_crease_before_the_other_round_meet_in_a_mitre_on_it() {
+    // A footprint of 40 by 10 whose front side bends inwards by a slight corner at the origin, extruded 10 up along a
+    // direction slanted by half the height in x: the two front faces meet in a hollow crease along that direction,
+    // the left one overhanging the top and the right one leaning back from it, and the two front edges of the top
+    // meet at the top end of the crease, a vertex of three edges. Both rounded with r = 1. The contact curve of each
+    // round on its front face reaches the crease before it meets the other round, the two 0.02 mm apart at 1°: the
+    // rim of the one round ends on the crease 1.5·10⁻⁴ mm from the other round, 6.1·10⁻⁴ mm at 2°, which is Y of
+    // their mitre; at 3° 1.4·10⁻³ mm, beyond the largest local tolerance, and the ends stay open for the sewing to
+    // cut the two rounds with each other, the general case. Either way the rounds take the spandrel of their wedge
+    // along each edge, the end faces slanted alike, and turn by the corner where they meet, by at most r³ times the
+    // corner.
+    let (r, (length, depth, height), slant) = (1.0, (40.0, 10.0, 10.0), 0.5);
+    // The area a round of radius `r` takes from the cross section of a wedge of the angle `angle`.
+    let spandrel_of = |angle: f64| r * r * (cos(angle / 2.0) / sin(angle / 2.0) - (PI - angle) / 2.0);
+    for degrees in [1.0_f64, 2.0, 3.0] {
+        let corner = degrees.to_radians();
+        let half = length / 2.0;
+        let mut world = World::new();
+        let points = [
+            Vec3::new(-half, -half * tan(corner), 0.0),
+            Vec3::ZERO,
+            Vec3::new(half, -half * tan(corner), 0.0),
+            Vec3::new(half, depth, 0.0),
+            Vec3::new(-half, depth, 0.0),
+        ];
+        let count = points.len();
+        let loops = [ProfileLoop {
+            segments: (0..count)
+                .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
+                .collect(),
+            corners: points.to_vec(),
+        }];
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let up = Vec3::new(slant * height, 0.0, height);
+        let body = boolean_tests::extruded_along(&mut world, 1, frame, &loops, up);
+        name_all(&mut world);
+        let top = slant * height;
+        let front: Vec<EdgeId> = world
+            .body(body)
+            .edges()
+            .filter(|e| {
+                let ends: Vec<Vec3> = e.vertices().map(|v| v.point()).collect();
+                ends.iter().all(|p| (p.z - height).abs() < 1e-9 && p.y < depth / 2.0)
+                    && ends.iter().any(|p| p.coincides(Vec3::new(top, 0.0, height), 1e-9))
+            })
+            .map(|e| e.id())
+            .collect();
+        assert_eq!(front.len(), 2, "the two front edges of the top at {degrees}°");
+        fillet(&mut world, body, &[(front, r)]).expect("both rounds");
+        assert_eq!(
+            world.body(body).faces().count(),
+            9,
+            "the prism and two rounds, at {degrees}°"
+        );
+        // Each front face holds the direction of its half of the footprint and the slanted direction of the extrusion.
+        let wedge = |along: Vec3| {
+            let normal = along.cross(up).normalized().expect("not parallel");
+            PI - normal.angle(Vec3::Z)
+        };
+        let (left, right) = (
+            wedge(Vec3::new(cos(corner), sin(corner), 0.0)),
+            wedge(Vec3::new(cos(corner), -sin(corner), 0.0)),
+        );
+        let prism = height * (length * depth + half * half * tan(corner));
+        let expected = prism - (spandrel_of(left) + spandrel_of(right)) * half / cos(corner);
+        let volume = world.body(body).mass_properties(1e-9).expect("a solid").volume;
+        assert!(
+            (volume - expected).abs() <= r * r * r * corner,
+            "at {degrees}°: {volume} against {expected}"
+        );
+        assert_valid_with_volume(&mut world, body, volume);
+    }
+}
+
+#[test]
 fn two_rounds_whose_contact_curves_meet_on_the_creases_at_their_vertex_meet_in_a_mitre() {
     // A square turned by 45° in the ground plane, swept up along z and on along a line turned about y by a slight
     // corner: the two faces beside its corner (0, 5) crease at the corner of the path, one as a ridge and one as a
