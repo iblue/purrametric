@@ -124,14 +124,36 @@ fn verdict(x: &Result<SurfaceIntersection, IntersectionError>) -> String {
     }
 }
 
-/// The cell of `a` against `b` over `region` without hints.
-fn ask(name: String, wanted: &'static str, a: &Surface, b: &Surface, region: &SearchRegion) -> Cell {
-    let (x, cost) = costed(|| a.intersect(b, region, &Hints::default(), TOL));
-    Cell {
+/// A cell of the matrix before it is measured: its name, the verdict wanted, and the question it asks.
+struct Question {
+    name: String,
+    wanted: &'static str,
+    a: Surface,
+    b: Surface,
+    region: SearchRegion,
+}
+
+impl Question {
+    /// The cell measured: the intersection of `a` and `b` over `region` without hints.
+    fn answered(&self) -> Cell {
+        let (x, cost) = costed(|| self.a.intersect(&self.b, &self.region, &Hints::default(), TOL));
+        Cell {
+            name: self.name.clone(),
+            wanted: self.wanted,
+            got: verdict(&x),
+            cost,
+        }
+    }
+}
+
+/// The cell of `a` against `b` over `region` without hints, asked by [`check`].
+fn ask(name: String, wanted: &'static str, a: &Surface, b: &Surface, region: &SearchRegion) -> Question {
+    Question {
         name,
         wanted,
-        got: verdict(&x),
-        cost,
+        a: a.clone(),
+        b: b.clone(),
+        region: *region,
     }
 }
 
@@ -162,8 +184,10 @@ fn today(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Prints the cells and asserts that each gives its verdict of today ([`today`]).
-fn check(cells: &[Cell]) {
+/// Asks the questions side by side on the threads of the pool, prints the cells in their order and asserts that each
+/// gives its verdict of today ([`today`]).
+fn check(questions: &[Question]) {
+    let cells = &pm_trace::map_parallel(questions, pm_trace::threads(), |_, question| question.answered());
     print(cells);
     let changed: Vec<String> = cells
         .iter()
@@ -467,7 +491,7 @@ fn analytic_pairs() -> Vec<(&'static str, Kind, Placed)> {
 }
 
 /// The cells of the analytic pairs at every displacement.
-fn analytic_cells() -> Vec<Cell> {
+fn analytic_cells() -> Vec<Question> {
     let mut cells = Vec::new();
     for (name, kind, placed) in analytic_pairs() {
         for k in SHIFTS {
@@ -510,7 +534,7 @@ const LIFT_RATE: f64 = 0.01;
 
 /// The cells of the procedural surfaces without a construction: NURBS graphs touching a plane along a line and in a
 /// point, a NURBS graph and its refinement, one lying on a plane over a part, and a flat crossing of a planar NURBS.
-fn nurbs_cells() -> Vec<Cell> {
+fn nurbs_cells() -> Vec<Question> {
     let region = SearchRegion {
         uv_a: rect((-5.0, 5.0), (-5.0, 5.0)),
         uv_b: rect((-6.0, 6.0), (-6.0, 6.0)),
@@ -565,7 +589,7 @@ fn the_matrix_of_nurbs_surfaces_touching_or_lying_on_a_plane() {
 /// The cells of flat crossings of analytic surfaces: two planes at a thousandth of a radian, and a plane through the
 /// line along which a cylinder lies on it turned about that line by a hundredth, which cuts the cylinder there and
 /// again a fiftieth of a millimetre away (far outside the band of each, τ / sin θ).
-fn flat_cells() -> Vec<Cell> {
+fn flat_cells() -> Vec<Question> {
     let mut cells = Vec::new();
     let (s, c) = sin_cos(1e-3);
     let region = SearchRegion {
@@ -728,7 +752,7 @@ fn more_supports() -> Vec<OnSupport> {
 /// than a plane moved so lies off its old place by the displacement times the cosine of the angle between its normal
 /// there and at the middle, which over the contact curves of the matrix stays above 0.9: the verdicts at 0.9 and 1.5
 /// tolerances hold.
-fn support_cells() -> Vec<Cell> {
+fn support_cells() -> Vec<Question> {
     let mut cells = Vec::new();
     for s in on_supports().into_iter().chain(more_supports()) {
         let (u0, u1) = s.range;
@@ -795,7 +819,7 @@ fn band_of_with(s: &Surface, range: (f64, f64), margin: f64) -> Box2 {
 
 /// The cells of two blends at the cross circle they share at a joint of their chain, of a corner sphere and the
 /// rounds beside it, of a blend that runs out against its supports, and of the same set of points under two values.
-fn joint_cells() -> Vec<Cell> {
+fn joint_cells() -> Vec<Question> {
     let mut cells = Vec::new();
     // The round of radius 1 along the rim of a cylinder of radius 5 about z under its top z = 3, over a quarter of
     // the rim from u = 0, and the round of the edge of the plane x = 5 that continues the mantle tangentially at u = 0

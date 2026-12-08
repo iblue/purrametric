@@ -306,7 +306,39 @@ fn measure(cage: &Cage, option: SubdFaces, bounds: &Bounds) {
 }
 
 #[test]
-fn the_layout_and_the_surface_of_a_large_cage_stay_within_the_counters_of_their_work() {
+fn the_merged_layout_and_surface_of_a_large_cage_stay_within_the_counters_of_their_work() {
+    // The values measured on the large cage; `counter_bound` adds the margin.
+    let merged = Bounds {
+        faces: counter_bound(1350),
+        points: counter_bound(38650),
+        terms: counter_bound(241450),
+        control_points: counter_bound(105750),
+        scattered_faces: counter_bound(455),
+        scattered_control_points: counter_bound(51823),
+        region_faces: counter_bound(33),
+        region_control_points: counter_bound(2965),
+    };
+    measure(&checked_large_cage(), SubdFaces::Merged, &merged);
+}
+
+#[test]
+fn the_layout_and_surface_of_a_large_cage_with_a_face_per_cage_face_stay_within_the_counters_of_their_work() {
+    // The values measured on the large cage; `counter_bound` adds the margin.
+    let per_cage_face = Bounds {
+        faces: counter_bound(15000),
+        points: counter_bound(38650),
+        terms: counter_bound(241450),
+        control_points: counter_bound(329400),
+        scattered_faces: counter_bound(2338),
+        scattered_control_points: counter_bound(51370),
+        region_faces: counter_bound(246),
+        region_control_points: counter_bound(5358),
+    };
+    measure(&checked_large_cage(), SubdFaces::PerCageFace, &per_cage_face);
+}
+
+/// The large cage, checked to be valid and to have its 200 irregular vertices.
+fn checked_large_cage() -> Cage {
     let cage = large_cage();
     cage.check().expect("a valid cage");
     let irregular = (0..cage.topology().vertex_count())
@@ -319,27 +351,5 @@ fn the_layout_and_the_surface_of_a_large_cage_stay_within_the_counters_of_their_
         irregular
     );
     assert_eq!(irregular, 200);
-    // The values measured on the large cage; `counter_bound` adds the margin.
-    let merged = Bounds {
-        faces: counter_bound(1350),
-        points: counter_bound(38650),
-        terms: counter_bound(241450),
-        control_points: counter_bound(105750),
-        scattered_faces: counter_bound(455),
-        scattered_control_points: counter_bound(51823),
-        region_faces: counter_bound(33),
-        region_control_points: counter_bound(2965),
-    };
-    let per_cage_face = Bounds {
-        faces: counter_bound(15000),
-        points: counter_bound(38650),
-        terms: counter_bound(241450),
-        control_points: counter_bound(329400),
-        scattered_faces: counter_bound(2338),
-        scattered_control_points: counter_bound(51370),
-        region_faces: counter_bound(246),
-        region_control_points: counter_bound(5358),
-    };
-    measure(&cage, SubdFaces::Merged, &merged);
-    measure(&cage, SubdFaces::PerCageFace, &per_cage_face);
+    cage
 }

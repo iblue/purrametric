@@ -730,9 +730,9 @@ fn what_runs_through_the_vertices_of_the_side_of_a_fitted_round_is_answered_with
 
 #[test]
 fn the_touch_of_a_round_along_its_side_is_answered_over_the_range_of_its_knots() {
-    for (name, pair) in PAIRS {
+    pm_trace::map_parallel(&PAIRS, pm_trace::threads(), |_, &(name, pair)| {
         asked(within_the_knots(pair()), name);
-    }
+    });
 }
 
 /// Over the regions the import asked before, with the touch along a knot line inside the range: the search ends
@@ -741,9 +741,7 @@ fn the_touch_of_a_round_along_its_side_is_answered_over_the_range_of_its_knots()
 /// elsewhere, and ending it at the junction aborted.
 #[test]
 fn the_touch_of_a_round_along_its_side_is_answered_over_its_continuation_too() {
-    for (name, pair) in PAIRS {
-        asked(pair(), name);
-    }
+    pm_trace::map_parallel(&PAIRS, pm_trace::threads(), |_, &(name, pair)| asked(pair(), name));
 }
 
 /// Two pipe bends of one tube radius whose centre circles cross in two points 11.8 apart, over a whole turn of both:

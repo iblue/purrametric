@@ -887,7 +887,12 @@ fn a_round_keeping_the_rim_of_a_hole_goes_on_up_to_near_its_axis() {
         assert_eq!(result.faces.len(), 3, "r = {radius}");
         world.body(body).mass_properties(1e-3).expect("measures").volume
     };
-    let volumes = [5.9, 5.94, 5.98].map(volume_at);
+    // Each radius rounds a block of its own on a thread of its own, which leaves its checks out for itself alone.
+    let volumes = std::thread::scope(|scope| {
+        [5.9, 5.94, 5.98]
+            .map(|radius| scope.spawn(move || volume_at(radius)))
+            .map(|thread| thread.join().unwrap_or_else(|abort| std::panic::resume_unwind(abort)))
+    });
     let (first, second) = (volumes[1] - volumes[0], volumes[2] - volumes[1]);
     assert!((first - second).abs() < 0.2 * first.abs(), "{volumes:?}");
 }

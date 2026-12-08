@@ -14,9 +14,9 @@ use pm_numerics::{Vec3, atan2, sin, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
 use pm_subd::SubdFaces;
 use pm_testing::{
-    PartTest, TestRunner, Timing, VOLUME_TOLERANCE, barrel_cage, interop_cases, interop_part_file, mesh_measures,
-    mesh_triangles, pebble_cage, processors, repository_parts, saddle_cage, step_round_trip_report, step_round_trips,
-    step_round_trips_agree,
+    PartTest, TestRunner, Timing, VOLUME_TOLERANCE, barrel_cage, in_parallel, interop_cases, interop_part_file,
+    mesh_measures, mesh_triangles, pebble_cage, processors, repository_parts, saddle_cage, step_round_trip_report,
+    step_round_trips, step_round_trips_agree,
 };
 
 mod interop_support;
@@ -168,7 +168,8 @@ fn columns_of(cage: &pm_subd::Cage) -> Columns {
 #[test]
 fn every_case_has_its_part_test_and_the_files_are_what_the_generator_writes() {
     let tests = PartTest::discover(&repository_parts()).expect("the tests can be read");
-    for name in interop_cases() {
+    // The cases are independent: each is generated and compared on a thread of its own.
+    in_parallel(&interop_cases(), processors(), |&name| {
         let file = repository_parts().join(format!("subd/{name}.part.json"));
         let content = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
         assert_eq!(content, interop_part_file(name).expect("a case"), "{name}");
@@ -176,7 +177,7 @@ fn every_case_has_its_part_test_and_the_files_are_what_the_generator_writes() {
             tests.iter().any(|test| test.name == format!("subd/{name}")),
             "{name} has a test"
         );
-    }
+    });
 }
 
 /// A tool that cuts the pebble: where along z it reaches at (x, y), the rectangle of the plane xy that holds it, and

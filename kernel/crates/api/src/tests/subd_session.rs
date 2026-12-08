@@ -1312,10 +1312,9 @@ fn cost_of(option: pm_protocol::feature::SubdFaces, bounds: &Bounds) {
 }
 
 #[test]
-fn a_cage_of_ten_thousand_faces_costs_in_time_and_bytes() {
+fn a_cage_of_ten_thousand_faces_merged_costs_in_time_and_bytes() {
     // The values measured. With `Merged` a regular grid is one Face, so every request rebuilds and sends all of it: the
-    // bound pins that the cost of a request is that of one Face. With `PerCageFace` a drag and an Insert Loop send the
-    // 400 Faces around what changed, not the 10⁴ of the cage.
+    // bound pins that the cost of a request is that of one Face.
     cost_of(
         pm_protocol::feature::SubdFaces::Merged,
         &Bounds {
@@ -1333,6 +1332,11 @@ fn a_cage_of_ten_thousand_faces_costs_in_time_and_bytes() {
             },
         },
     );
+}
+
+#[test]
+fn a_cage_of_ten_thousand_faces_with_a_face_per_cage_face_costs_in_time_and_bytes() {
+    // The values measured. A drag and an Insert Loop send the 400 Faces around what changed, not the 10⁴ of the cage.
     cost_of(
         pm_protocol::feature::SubdFaces::PerCageFace,
         &Bounds {

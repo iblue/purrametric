@@ -13,7 +13,7 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_features::Part;
 use pm_numerics::LINEAR_RESOLUTION;
-use pm_testing::{BugFiles, repository_parts};
+use pm_testing::{BugFiles, in_parallel, processors, repository_parts};
 
 /// The chord of the tessellation of the estimate, in mm: the Faces of the box curve with radii from about 5 mm, so
 /// the mesh lies within a few thousandths of a millimetre of them.
@@ -100,14 +100,16 @@ fn the_hollow_of_the_first_report_is_the_box_less_its_offset_and_what_its_mesh_e
 
 #[test]
 fn the_hollows_open_at_other_faces_enclose_what_their_meshes_enclose() {
-    for name in [
+    let names = [
         "bugs/report-001849-hollow-of-a-subd-box-open-at-many-faces",
         "subd/hollow/box-open-at-a-bottom-face",
         "subd/hollow/box-open-at-a-side-face",
         "subd/hollow/box-open-at-a-cap-face",
         "subd/hollow/box-open-at-a-strip-face",
-    ] {
+    ];
+    // The parts are independent: each is built and measured on a thread of its own.
+    in_parallel(&names, processors(), |&name| {
         let (part, volume) = hollow(name);
         assert_near(name, mesh_volume(&part), volume, MESH_VOLUME_TOLERANCE);
-    }
+    });
 }
