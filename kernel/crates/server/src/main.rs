@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use pm_server::{DEFAULT_PORT, DirectorySink, KERNEL_PATH, SESSION_HEADER, Sessions};
+use pm_server::{DEFAULT_PORT, DirectorySink, KERNEL_PATH, SESSION_HEADER, Sessions, log};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 
 /// The interface the server listens on: loopback, so that only the machine itself reaches it.
@@ -81,14 +81,17 @@ fn main() {
     let options = match options() {
         Ok(options) => options,
         Err(message) => {
-            eprintln!("{message}");
+            log(format_args!("{message}"));
             std::process::exit(STATUS_USAGE);
         }
     };
     let sink = match DirectorySink::new(&options.bugs) {
         Ok(sink) => sink,
         Err(error) => {
-            eprintln!("cannot use {} for reproduction files: {error}", options.bugs.display());
+            log(format_args!(
+                "cannot use {} for reproduction files: {error}",
+                options.bugs.display()
+            ));
             std::process::exit(STATUS_START_FAILED);
         }
     };
@@ -96,15 +99,15 @@ fn main() {
     let server = match Server::http(&address) {
         Ok(server) => server,
         Err(error) => {
-            eprintln!("cannot listen on {address}: {error}");
+            log(format_args!("cannot listen on {address}: {error}"));
             std::process::exit(STATUS_START_FAILED);
         }
     };
-    eprintln!(
+    log(format_args!(
         "pm-server {} on http://{address}{KERNEL_PATH}, reproduction files in {}",
         pm_api::KERNEL_VERSION,
         options.bugs.display()
-    );
+    ));
     let sessions = Sessions::new(Arc::new(sink));
     let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     std::thread::scope(|scope| {
@@ -122,7 +125,7 @@ fn serve(server: &Server, sessions: &Sessions) {
         let response = catch_unwind(AssertUnwindSafe(|| respond(sessions, &mut request)))
             .unwrap_or_else(|_| status(STATUS_INTERNAL_ERROR, "the request panicked"));
         if let Err(error) = request.respond(response) {
-            eprintln!("cannot answer: {error}");
+            log(format_args!("cannot answer: {error}"));
         }
     }
 }
@@ -149,12 +152,12 @@ fn respond(sessions: &Sessions, request: &mut tiny_http::Request) -> Response<st
     }
     let start = Instant::now();
     let reply = sessions.handle(&session, &body);
-    eprintln!(
+    log(format_args!(
         "{session}: {} bytes -> {} bytes in {:.1} ms",
         body.len(),
         reply.len(),
         start.elapsed().as_secs_f64() * MILLIS_PER_SECOND
-    );
+    ));
     let content_type = Header::from_bytes("Content-Type", "application/octet-stream").expect("a valid header");
     Response::from_data(reply)
         .with_status_code(StatusCode(STATUS_OK))

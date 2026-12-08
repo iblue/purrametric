@@ -16,7 +16,9 @@
 pub mod debug;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,6 +45,22 @@ const BUG_FILE_SUFFIX: &str = ".json";
 
 /// The first number of a bug in an empty directory.
 const FIRST_BUG: u64 = 1;
+
+/// Writes a line to the server's log on standard error.
+///
+/// The log is for the developer and never changes an answer: a line that cannot be written is dropped, and the request
+/// it reports is answered all the same. Standard error may refuse a write when it is closed, or when it is a pipe that
+/// a parent process left non-blocking and its reader lags behind until the pipe is full (a runtime that reads the
+/// output of the server does so).
+pub fn log(line: fmt::Arguments<'_>) {
+    write_line(&mut io::stderr().lock(), line);
+}
+
+/// Writes a line to `out`, or drops it if `out` refuses; see [`log`].
+fn write_line(out: &mut impl Write, line: fmt::Arguments<'_>) {
+    // A refused line is dropped, as `log` describes.
+    let _ = writeln!(out, "{line}");
+}
 
 /// Writes every reproduction file into a directory, as `bug-<number>.json`, numbered on from the files already there.
 ///
@@ -94,8 +112,12 @@ impl BugSink for DirectorySink {
         };
         let path = self.path(id);
         match fs::write(&path, write_bug(&file)) {
-            Ok(()) => eprintln!("bug {}: reproduction file {}", id.number, path.display()),
-            Err(error) => eprintln!("bug {}: cannot write {}: {error}", id.number, path.display()),
+            Ok(()) => log(format_args!("bug {}: reproduction file {}", id.number, path.display())),
+            Err(error) => log(format_args!(
+                "bug {}: cannot write {}: {error}",
+                id.number,
+                path.display()
+            )),
         }
         id
     }
@@ -188,6 +210,31 @@ mod tests {
     fn header(envelope: &[u8]) -> String {
         let parts = split_envelope(envelope).expect("an envelope");
         String::from_utf8(parts.header.to_vec()).expect("UTF-8")
+    }
+
+    /// A log that refuses every write, as a full non-blocking pipe does.
+    struct Full;
+
+    impl Write for Full {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+    }
+
+    #[test]
+    fn a_line_of_the_log_ends_with_a_line_break() {
+        let mut out = Vec::new();
+        write_line(&mut out, format_args!("s1: {} bytes", 7));
+        assert_eq!(out, b"s1: 7 bytes\n");
+    }
+
+    #[test]
+    fn a_line_the_log_refuses_is_dropped_without_a_panic() {
+        write_line(&mut Full, format_args!("s1: {} bytes", 7));
     }
 
     #[test]
