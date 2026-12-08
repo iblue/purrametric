@@ -5,6 +5,7 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+use pm_analysis::MassProperties;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
@@ -2761,88 +2762,118 @@ fn all_edges_of_a_cube_end_in_spheres_at_every_corner() {
     assert_valid_with_volume(&mut world, body, 1000.0 - removed);
 }
 
-/// Compares a cube rounded in several calls with the same twelve rounds made together, including its eight
-/// spherical corners. The surviving original edges are the sharp edges between the original planar supports.
-fn assert_cube_rounds_in_batches(batches: &[Vec<usize>]) {
-    let mut together = World::new();
-    let body = cube(&mut together);
-    let edges: Vec<_> = together.body(body).edges().map(|e| e.id()).collect();
-    let originals: Vec<_> = edges
-        .iter()
-        .map(|&e| {
-            let e = together.edge(e);
-            (e.curve().clone(), e.t0(), e.t1())
-        })
-        .collect();
-    let mut separate = together.clone();
-    fillet(&mut together, body, &[(edges, 2.0)]).expect("all twelve edges");
-    for batch in batches {
-        let selected: Vec<_> = separate
-            .body(body)
-            .edges()
-            .filter(|e| {
-                e.faces().all(|f| matches!(f.surface(), Surface::Plane(_)))
-                    && batch.iter().any(|&i| {
-                        let (curve, t0, t1) = &originals[i];
-                        curve.project(e.middle(), *t0, *t1).1 < 1e-8
-                    })
+/// The cube whose twelve edges are rounded with r = 2 in batches, and what every way of rounding them is compared with:
+/// the same twelve rounds made in one call.
+struct CubeRounds {
+    /// The cube before any round, its edges and vertices named.
+    cube: World,
+    /// The cube in `cube`.
+    body: BodyId,
+    /// The curve and the range of every original edge, in the order of the edges of the cube.
+    originals: Vec<(Curve, f64, f64)>,
+    /// The area and the mass properties of the cube with all twelve edges rounded in one call.
+    together: (f64, MassProperties),
+}
+
+impl CubeRounds {
+    /// The cube and the reference of its twelve rounds made in one call.
+    fn new() -> CubeRounds {
+        let mut cube_world = World::new();
+        let body = cube(&mut cube_world);
+        let edges: Vec<_> = cube_world.body(body).edges().map(|e| e.id()).collect();
+        let originals: Vec<_> = edges
+            .iter()
+            .map(|&e| {
+                let e = cube_world.edge(e);
+                (e.curve().clone(), e.t0(), e.t1())
             })
-            .map(|e| e.id())
             .collect();
-        if batch.len() == 6 {
-            assert_eq!(selected.len(), batch.len(), "the requested original edges: {batches:?}");
+        let mut rounded = cube_world.clone();
+        fillet(&mut rounded, body, &[(edges, 2.0)]).expect("all twelve edges");
+        let together = rounded
+            .body(body)
+            .area_and_mass_properties(VOLUME_TARGET, VOLUME_TARGET)
+            .expect("measurable");
+        CubeRounds {
+            cube: cube_world,
+            body,
+            originals,
+            together,
         }
-        // Propagation can already have rounded a later original edge while going around an earlier round's cap.
-        if selected.is_empty() {
-            continue;
+    }
+
+    /// Asserts that the cube rounded in several calls, the original edges `batches[k]` (indices into
+    /// [`CubeRounds::originals`]) in call k, is the cube with the same twelve rounds made together, including its eight
+    /// spherical corners. The surviving original edges are the sharp edges between the original planar supports.
+    fn assert_in_batches(&self, batches: &[Vec<usize>]) {
+        let (body, originals) = (self.body, &self.originals);
+        let mut separate = self.cube.clone();
+        for batch in batches {
+            let selected: Vec<_> = separate
+                .body(body)
+                .edges()
+                .filter(|e| {
+                    e.faces().all(|f| matches!(f.surface(), Surface::Plane(_)))
+                        && batch.iter().any(|&i| {
+                            let (curve, t0, t1) = &originals[i];
+                            curve.project(e.middle(), *t0, *t1).1 < 1e-8
+                        })
+                })
+                .map(|e| e.id())
+                .collect();
+            if batch.len() == 6 {
+                assert_eq!(selected.len(), batch.len(), "the requested original edges: {batches:?}");
+            }
+            // Propagation can already have rounded a later original edge while going around an earlier round's cap.
+            if selected.is_empty() {
+                continue;
+            }
+            name_all(&mut separate);
+            fillet(&mut separate, body, &[(selected, 2.0)])
+                .unwrap_or_else(|e| panic!("batch {batch:?} of {batches:?}: {e:?}"));
         }
         name_all(&mut separate);
-        fillet(&mut separate, body, &[(selected, 2.0)])
-            .unwrap_or_else(|e| panic!("batch {batch:?} of {batches:?}: {e:?}"));
+        assert_eq!(separate.deep_check(Some(body)), vec![], "{batches:?}");
+        let spheres = separate
+            .body(body)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
+            .count();
+        assert_eq!(
+            spheres, 8,
+            "every corner has the same spherical transition: {batches:?}"
+        );
+        let expected = self.together;
+        let actual = separate
+            .body(body)
+            .area_and_mass_properties(VOLUME_TARGET, VOLUME_TARGET)
+            .expect("measurable");
+        assert!(
+            (expected.0 - actual.0).abs() < 1e-6,
+            "equal area: {expected:?}, {actual:?}, {batches:?}"
+        );
+        assert!(
+            (expected.1.volume - actual.1.volume).abs() < 1e-6,
+            "equal volume: {expected:?}, {actual:?}, {batches:?}"
+        );
     }
-    name_all(&mut separate);
-    assert_eq!(separate.deep_check(Some(body)), vec![], "{batches:?}");
-    let spheres = separate
-        .body(body)
-        .faces()
-        .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
-        .count();
-    assert_eq!(
-        spheres, 8,
-        "every corner has the same spherical transition: {batches:?}"
-    );
-    let expected = together
-        .body(body)
-        .area_and_mass_properties(VOLUME_TARGET, VOLUME_TARGET)
-        .expect("measurable");
-    let actual = separate
-        .body(body)
-        .area_and_mass_properties(VOLUME_TARGET, VOLUME_TARGET)
-        .expect("measurable");
-    assert!(
-        (expected.0 - actual.0).abs() < 1e-6,
-        "equal area: {expected:?}, {actual:?}, {batches:?}"
-    );
-    assert!(
-        (expected.1.volume - actual.1.volume).abs() < 1e-6,
-        "equal volume: {expected:?}, {actual:?}, {batches:?}"
-    );
 }
 
 #[test]
 fn equal_radius_cube_rounds_are_independent_of_every_six_plus_six_partition() {
     // All 924 subsets of six original edges, including the opposite order of each partition. Each rounds a cube of
-    // its own, so they run beside each other on the threads of the machine.
+    // its own, so they run beside each other on the threads of the machine; all compare with one reference.
+    let rounds = CubeRounds::new();
     let subsets: Vec<u16> = (0u16..(1 << 12)).filter(|mask| mask.count_ones() == 6).collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     std::thread::scope(|scope| {
         for thread in 0..threads {
-            let subsets = &subsets;
+            let (subsets, rounds) = (&subsets, &rounds);
             scope.spawn(move || {
                 for mask in subsets.iter().skip(thread).step_by(threads) {
                     let first = (0..12).filter(|i| mask & (1 << i) != 0).collect();
                     let second = (0..12).filter(|i| mask & (1 << i) == 0).collect();
-                    assert_cube_rounds_in_batches(&[first, second]);
+                    rounds.assert_in_batches(&[first, second]);
                 }
             });
         }
@@ -2851,9 +2882,10 @@ fn equal_radius_cube_rounds_are_independent_of_every_six_plus_six_partition() {
 
 #[test]
 fn equal_radius_cube_rounds_also_complete_corners_over_many_calls() {
-    assert_cube_rounds_in_batches(&(0..12).map(|i| vec![i]).collect::<Vec<_>>());
-    assert_cube_rounds_in_batches(&(0..12).rev().map(|i| vec![i]).collect::<Vec<_>>());
-    assert_cube_rounds_in_batches(&[vec![0, 2, 6], vec![1, 3, 7], vec![4, 8, 10], vec![5, 9, 11]]);
+    let rounds = CubeRounds::new();
+    rounds.assert_in_batches(&(0..12).map(|i| vec![i]).collect::<Vec<_>>());
+    rounds.assert_in_batches(&(0..12).rev().map(|i| vec![i]).collect::<Vec<_>>());
+    rounds.assert_in_batches(&[vec![0, 2, 6], vec![1, 3, 7], vec![4, 8, 10], vec![5, 9, 11]]);
 }
 
 #[test]
