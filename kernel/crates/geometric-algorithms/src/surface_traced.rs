@@ -2170,7 +2170,7 @@ impl<'s> Search<'s> {
             return self.traced_as_tubes(&tubes, hints, &zones);
         }
         let mut touches = Vec::new();
-        let mut found = FoundTouches::default();
+        let mut found = self.known_found(hints);
         let (starts, candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
         // The balls the subdivision found are zones and candidates as those about the points of the hints.
         let zones: Vec<KnownTouch> = zones
@@ -4049,13 +4049,13 @@ impl<'s> Search<'s> {
                     Ok((starts, candidates))
                 }
                 Ok(None) => {
-                    *found = FoundTouches::default();
+                    *found = self.known_found(hints);
                     self.uncertain.borrow_mut().truncate(before);
                     self.start_points_without_sections(zones, hints, touches, found)
                 }
                 Err(e) => {
                     self.step_declined(|| format!("a search of its rims failed: {e:?}"));
-                    *found = FoundTouches::default();
+                    *found = self.known_found(hints);
                     self.uncertain.borrow_mut().truncate(before);
                     self.start_points_without_sections(zones, hints, touches, found)
                 }
@@ -5456,6 +5456,38 @@ impl<'s> Search<'s> {
             }
         }
         Ok(())
+    }
+
+    /// What a search knows of the touches along the rims before it looks for any: those tangential branches of the
+    /// hints `known` ([`Search::touches_along`]) that run along a rim of the range of both surfaces
+    /// ([`Search::common_rim`]), as a touch found along the rims would ([`Search::search_known_touches`]). The pairs on
+    /// both sides of such a touch hold nothing but the touch ([`Search::beside_common_rim`]), wherever the touch is
+    /// known from: the edge two faces share is a known branch of the Boolean, not found again along the rims.
+    ///
+    /// # Cost
+    /// Per tangential branch of `known` [`Search::common_rim`]: its curves and both surfaces at a few places.
+    fn known_found(&self, hints: &Hints) -> FoundTouches {
+        FoundTouches {
+            rims: hints
+                .known
+                .iter()
+                .filter(|k| self.touches_along(k))
+                .filter_map(|k| {
+                    let ends = (k.t0, k.t1);
+                    let closed = matches!(k.ends, crate::BranchEnds::Closed);
+                    let raw = Raw::exact(
+                        k.curve.clone(),
+                        k.pcurve_a.clone(),
+                        k.pcurve_b.clone(),
+                        ends,
+                        closed,
+                        k.contact,
+                    );
+                    self.common_rim(&raw)
+                })
+                .collect(),
+            ..FoundTouches::default()
+        }
     }
 
     /// The strips about the tangential branches of the hints `known`, see [`Strip`] and [`Search::strip_along`]: at
@@ -13967,5 +13999,49 @@ mod tests {
             search.settled(Err(IntersectionError::NotConverged(at))),
             Err(IntersectionError::NotConverged(p)) if p == at
         ));
+    }
+
+    #[test]
+    fn a_known_touch_along_a_rim_of_both_ranges_drops_the_pairs_beside_it_as_a_found_one_does() {
+        // The halves of the dome that share the rim x = 0, with that rim as a known branch along which they touch, as
+        // the Boolean gives the edge of one face that lies on the other: the pairs on both sides of it hold nothing
+        // but the touch, as when the touch is found along the rims (the general case, without the hint).
+        let (a, b) = (dome_part((0.0, 0.5), (0.0, 1.0)), dome_part((0.5, 1.0), (0.0, 1.0)));
+        let curve = a.parameter_line(ParameterAxis::V, 1.0).expect("a line of the patch");
+        let rim = |u: f64| PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::Y));
+        let ends = [curve.eval(0.0), curve.eval(1.0)];
+        let known = crate::IntersectionBranch {
+            curve,
+            pcurve_a: rim(1.0),
+            pcurve_b: rim(0.0),
+            t0: 0.0,
+            t1: 1.0,
+            ends: BranchEnds::Open(0, 1),
+            contact: Contact::Tangential,
+            deviation: 0.0,
+        };
+        let hints = Hints {
+            through: ends.to_vec(),
+            known: vec![known],
+            ..Hints::default()
+        };
+        let region = pieces_region(&a, &b);
+        let search = Search::new(&a, &b, &region, &hints, TOL).expect("a region");
+        assert_eq!(
+            search.known_found(&hints).rims.len(),
+            1,
+            "the known touch runs along a rim of both ranges"
+        );
+        let with = a.intersect(&b, &region, &hints, TOL).expect("decided");
+        let without = a.intersect(&b, &region, &Hints::default(), TOL).expect("decided");
+        for x in [&with, &without] {
+            assert!(x.uncertain.is_empty() && x.regions.is_empty(), "{x:?}");
+            assert_eq!(x.branches.len(), 1, "{x:?}");
+            assert_eq!(x.branches[0].contact, Contact::Tangential);
+            for t in [x.branches[0].t0, x.branches[0].t1] {
+                let end = x.branches[0].curve.eval(t);
+                assert!(ends.iter().any(|e| e.coincides(end, TOL)), "{end:?}");
+            }
+        }
     }
 }

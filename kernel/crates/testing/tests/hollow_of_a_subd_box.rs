@@ -104,6 +104,8 @@ fn the_hollows_open_at_other_faces_enclose_what_their_meshes_enclose() {
         "bugs/report-001849-hollow-of-a-subd-box-open-at-many-faces",
         "subd/hollow/box-open-at-a-bottom-face",
         "subd/hollow/box-open-at-a-side-face",
+        "subd/hollow/box-open-at-a-cap-face",
+        "subd/hollow/box-open-at-a-strip-face",
     ] {
         let (part, volume) = hollow(name);
         assert_near(name, mesh_volume(&part), volume, MESH_VOLUME_TOLERANCE);
