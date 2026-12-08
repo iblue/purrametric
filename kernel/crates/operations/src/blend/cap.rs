@@ -1150,7 +1150,8 @@ fn way_over(faces: usize, turns: &[Turn]) -> Result<Vec<usize>, bool> {
 struct MitreMeeting {
     /// The place.
     position: Vec3,
-    /// The tolerance of the contact curve there.
+    /// The tolerance of the contact curve there; at the end of the rim on an Edge, that of the curve and the Edge, or
+    /// the distance of the end from the other blend where that is larger.
     tol: f64,
     /// How well the place is known along the contact curve: its tolerance over the sine of the angle at which the
     /// curve pierces the other blend, at least `tol`, and at most the largest local tolerance, what a vertex there can
@@ -1160,9 +1161,11 @@ struct MitreMeeting {
     /// its other side.
     inside: bool,
     /// The crossing of the contact curve with an Edge of its support that the place is, where the curve crosses an
-    /// Edge within the reach of the place where it pierces the other blend ([`PieceCap::mitred`]).
+    /// Edge within the reach of the place where it pierces the other blend on its support, or where the curve leaves
+    /// its support across that Edge before it pierces the other blend ([`PieceCap::mitred`]).
     on_edge: Option<EdgeCrossing>,
-    /// Where the curve pierces the other blend: the place, or within its reach of it where it is on an Edge.
+    /// Where the curve pierces the other blend: the place, within its reach of it where it is on an Edge, or beyond
+    /// the support where the place is the end of the rim.
     pierces: Vec3,
 }
 
@@ -2081,6 +2084,12 @@ impl PieceCap {
     /// the contact curve of p ends on the Edge, and the cap of q runs from Y along the Edge to its cap point on it
     /// ([`edge_segment`]).
     ///
+    /// Beyond its support the contact curve is no rim. Where it leaves its support across an Edge before it pierces
+    /// the other blend (the other supports of both meet in a crease that each contact curve reaches before the other
+    /// band), the rim ends on that Edge, and its end is Y where it lies on the other blend within the largest local
+    /// tolerance, a distance a Vertex holds: Y is that crossing, and its tolerance holds the distance as well. Whether
+    /// the cut of both blends or the section ends the mitre there is decided with that tolerance as above.
+    ///
     /// None where the contact curves meet the other band nowhere or more than once, none meets it inside but both
     /// meet it on its rim at different places, the first face of the way of q is not the other support of p, the
     /// mitre has no branch from X to Y, or a cut or the cap of one of them fails as at an end of a chain
@@ -2094,10 +2103,10 @@ impl PieceCap {
     /// [`BlendError::IntersectionFailed`] where an intersection fails.
     ///
     /// # Cost
-    /// Per piece one intersection of a contact curve with the other blend, and where its place is known worse than the
-    /// largest local tolerance the crossings of the curve with the boundary of its support; the tracing of the mitre
-    /// between two points and of one cut per face of the way of q ([`PieceCap::traced`]), or of one plane section and
-    /// the fit of its curve on the other blend.
+    /// Per piece one intersection of a contact curve with the other blend, the crossings of the curve with the boundary
+    /// of its support, and per place where it pierces the other blend beyond its support one projection of the end of
+    /// the rim onto it; the tracing of the mitre between two points and of one cut per face of the way of q
+    /// ([`PieceCap::traced`]), or of one plane section and the fit of its curve on the other blend.
     pub fn mitred(
         world: &World,
         ends: [MitreEnd<'_>; 2],
@@ -2151,12 +2160,39 @@ impl PieceCap {
             // the blend of q within the tolerance of the curve. Elsewhere a place known worse than the largest local
             // tolerance is none that could be told.
             let crossings = p.piece.edge_crossings(world, outer)?;
-            let mut found = Vec::new();
-            for h in &x.points {
+            // The crossing of the curve with an Edge of its support next to the place t towards the piece, the end of
+            // the rim there, with its parameters on the blend of q and its distance from it.
+            let towards_the_piece = if p.k == 0 {
+                Comparison::Less
+            } else {
+                Comparison::Greater
+            };
+            let end_of_rim = |t: f64| {
+                let mut towards = crossings.iter().filter(|c| {
+                    let order = compare_parameters(t, c.u);
+                    order == towards_the_piece || order == Comparison::Within
+                });
+                let c = if p.k == 0 { towards.next() } else { towards.next_back() }?;
+                let (uv, _) = blend.project(c.position, q.piece.band());
+                Some((*c, uv, c.position.dist(blend.eval(uv.x, uv.y))))
+            };
+            // The places where the rim meets the blend of q, each with its parameters on the blend of q; `inside` is
+            // told from them below. First the pierces on the support.
+            let at = |position: Vec3, tol: f64, reach: f64, on_edge: Option<EdgeCrossing>, h: &CurveSurfacePoint| {
+                MitreMeeting {
+                    position,
+                    tol,
+                    reach,
+                    inside: false,
+                    on_edge,
+                    pierces: h.position,
+                }
+            };
+            let mut places: Vec<(Vec2, MitreMeeting)> = Vec::new();
+            for h in x.points.iter().filter(|h| on_support(h.t)) {
                 let Some(reach) = reach_at(h) else {
                     continue;
                 };
-                let grazing = exceeds_local_tolerance(reach);
                 let on_edge = crossings
                     .iter()
                     .find(|c| c.position.coincides(h.position, reach + c.tol))
@@ -2166,19 +2202,35 @@ impl PieceCap {
                     });
                 // On an Edge the place is that point, known along the curve as well as before, but one with another
                 // place or a rim only as far as a tolerance can hold their distance.
-                let (position, uv, tol, reach, on_edge) = match on_edge {
-                    Some((c, uv)) => (c.position, uv, c.tol, capped_tolerance(reach), Some(c)),
-                    None if !grazing && on_support(h.t) => (h.position, h.uv, tol, reach, None),
+                places.push(match on_edge {
+                    Some((c, uv)) => (uv, at(c.position, c.tol, capped_tolerance(reach), Some(c), h)),
+                    None if !exceeds_local_tolerance(reach) => (h.uv, at(h.position, tol, reach, None, h)),
                     None => continue,
+                });
+            }
+            // Beyond its support the curve is no rim: the rim ended before, on the Edge it crossed last towards the
+            // pierce. It meets the blend of q at that end where the curve pierces q first beyond the end and the end
+            // lies on q within the largest local tolerance, the distance a Vertex holds, which its tolerance then
+            // holds as well; unless the rim met q there on its support already.
+            for h in x.points.iter().filter(|h| !on_support(h.t)) {
+                let (Some(reach), Some((c, uv, distance))) = (reach_at(h), end_of_rim(h.t)) else {
+                    continue;
                 };
-                let meeting = |inside: bool| MitreMeeting {
-                    position,
-                    tol,
-                    reach,
-                    inside,
-                    on_edge,
-                    pierces: h.position,
+                let (lo, hi) = if p.k == 0 { (h.t, c.u) } else { (c.u, h.t) };
+                let between = |g: &CurveSurfacePoint| {
+                    compare_parameters(lo, g.t) == Comparison::Less && compare_parameters(g.t, hi) == Comparison::Less
                 };
+                let met = places
+                    .iter()
+                    .any(|(_, m)| m.on_edge.is_some_and(|e| e.edge == c.edge && same_parameter(e.u, c.u)));
+                let tol = larger_tolerance(c.tol, distance);
+                if met || x.points.iter().any(between) || exceeds_local_tolerance(tol) {
+                    continue;
+                }
+                places.push((uv, at(c.position, tol, capped_tolerance(reach), Some(c), h)));
+            }
+            let mut found = Vec::new();
+            for (uv, meeting) in places {
                 // Within that reach of the rim of the other side of q, from either side of it, the place lies on that
                 // rim: which side it was found on says nothing.
                 let place = q
@@ -2188,18 +2240,18 @@ impl PieceCap {
                     .x;
                 let on_far_rim = q
                     .piece
-                    .beyond_contact(1 - q.common, place, position)
-                    .is_some_and(|d| match classify(d, reach) {
+                    .beyond_contact(1 - q.common, place, meeting.position)
+                    .is_some_and(|d| match classify(d, meeting.reach) {
                         Comparison::Less | Comparison::Within => true,
                         Comparison::Greater => false,
                     });
-                let found_here = match q.piece.locate(uv, position, tol) {
-                    PiecePlace::OnRim(PieceRim::Contact(side)) if side != q.common => Some(meeting(false)),
-                    PiecePlace::Inside | PiecePlace::Outside if on_far_rim => Some(meeting(false)),
-                    PiecePlace::Inside => Some(meeting(true)),
+                let inside = match q.piece.locate(uv, meeting.position, meeting.tol) {
+                    PiecePlace::OnRim(PieceRim::Contact(side)) if side != q.common => Some(false),
+                    PiecePlace::Inside | PiecePlace::Outside if on_far_rim => Some(false),
+                    PiecePlace::Inside => Some(true),
                     PiecePlace::OnRim(_) | PiecePlace::Outside => None,
                 };
-                found.extend(found_here);
+                found.extend(inside.map(|inside| MitreMeeting { inside, ..meeting }));
             }
             Ok(found)
         };

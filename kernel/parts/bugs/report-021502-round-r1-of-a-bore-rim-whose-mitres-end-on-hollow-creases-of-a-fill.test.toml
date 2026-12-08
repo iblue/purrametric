@@ -1,0 +1,13 @@
+description = 'Bug report 2026-11-30-021502 ("Fillet 2 not building"): the rim of a bore through a thickened sheet, across a round of r = 4 and a G0 fill, rounded with r = 1. Where the rim crosses the two hollow Edges between the round and the fill (12.6 degrees), its chains end and their rounds meet in mitres. Each contact curve on its other support reaches that Edge before it meets the other round, 0.026 mm beside the other one: the rim of the narrower round ends on the Edge within 4e-4 mm of the wider round, that end is Y of the mitre, and the wider round is capped along the Edge.'
+# Removes 5.2470 mm³ from the Body of 152618.5256 mm³.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 35
+vertices = 22
+genus = 0
+volume = 152613.27851538098
+area = 33713.02858579106
+centroid = [1.369463001906234, -5.9608632662179755, 54.79591606734]
