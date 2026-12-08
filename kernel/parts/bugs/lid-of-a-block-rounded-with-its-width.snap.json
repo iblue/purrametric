@@ -46,24 +46,24 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 304,
+        "CurveEvaluations": 336,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 80,
-        "CurveEvaluations": 5898,
-        "NewtonSolves": 170,
-        "Projections": 1042,
-        "SurfaceEvaluations": 3340
+        "Classifications": 140,
+        "CurveEvaluations": 4696,
+        "NewtonSolves": 90,
+        "Projections": 1446,
+        "SurfaceEvaluations": 1900
       }
     }
   ]

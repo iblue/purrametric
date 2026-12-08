@@ -6598,6 +6598,98 @@ fn a_ball_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edges
     }
 }
 
+#[test]
+fn a_ball_that_stands_beyond_its_support_from_the_start_stands_where_its_other_side_holds_its_support() {
+    // A cube of 10 made of four prisms, united and not merged, its top edge along y at x = 0 rounded with r = 1; the
+    // edge runs from (0, 10, 10) to (0, 0, 10), and d below is the distance from its start. The top is a strip 0.3 wide
+    // along the edge (its face), and beyond it a triangle that reaches x = 1 up to d = 2 and the rest of the top: the
+    // contact line x = 1 lies beyond the strip over the whole edge, on the triangle up to d = 2 and on the rest beyond.
+    // The wall x = 0 is cut along the line from (0, 10, 8.8) to the end (0, 0, 10) of the edge: its contact line z = 9
+    // lies on the part that holds the edge up to d = 5/3 and on the other part beyond. The strip keeps its shape
+    // between its corners at d = 0, 6 and 10; at its first station, d = 3, the contact point on the top lies on the rest
+    // of the top, while the one on the wall lies off the face of the edge. Stood there, the piece held its two supports
+    // nowhere (the wall leaves its face at 5/3, the top comes onto the rest at 2): the part kept up to 5/3 stood on the
+    // rest with its contact curve on the triangle all along, the triangle was never cut, and the round failed with
+    // `Unclosed`. Stood where the wall holds its face, on the triangle, every part stands on the faces its contact
+    // curves lie on, and the body is the cube with that edge rounded, as on the cube of one Face per side.
+    let r = 1.0;
+    let rounded = |pieces: bool| {
+        let mut world = World::new();
+        let body = if pieces {
+            let prism = |world: &mut World, n: u32, (normal, axis): (Vec3, Vec3), points: &[Vec3], by: Vec3| {
+                let frame = Frame::new(Vec3::ZERO, normal, axis).expect("not parallel");
+                let count = points.len();
+                let loops = [ProfileLoop {
+                    segments: (0..count)
+                        .map(|i| segment(points[i], points[(i + 1) % count], i as u32 + 1))
+                        .collect(),
+                    corners: points.to_vec(),
+                }];
+                boolean_tests::extruded_along(world, n, frame, &loops, by)
+            };
+            let across = (Vec3::X, Vec3::Y);
+            let up = (Vec3::Z, Vec3::X);
+            let wall = |y: f64, z: f64| Vec3::new(0.0, y, z);
+            let top = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+            let strip = Vec3::new(0.3, 0.0, 0.0);
+            let height = Vec3::new(0.0, 0.0, 10.0);
+            let holding = prism(
+                &mut world,
+                1,
+                across,
+                &[wall(10.0, 8.8), wall(10.0, 10.0), wall(0.0, 10.0)],
+                strip,
+            );
+            let below = prism(
+                &mut world,
+                2,
+                across,
+                &[wall(0.0, 0.0), wall(10.0, 0.0), wall(10.0, 8.8), wall(0.0, 10.0)],
+                strip,
+            );
+            let triangle = prism(
+                &mut world,
+                3,
+                up,
+                &[top(0.3, 10.0), top(0.3, 4.0), top(1.35, 10.0)],
+                height,
+            );
+            let rest = prism(
+                &mut world,
+                4,
+                up,
+                &[
+                    top(1.35, 10.0),
+                    top(0.3, 4.0),
+                    top(0.3, 0.0),
+                    top(10.0, 0.0),
+                    top(10.0, 10.0),
+                ],
+                height,
+            );
+            world
+                .boolean(holding, &[below, triangle, rest], BoolOp::Unite)
+                .expect("four prisms side by side");
+            holding
+        } else {
+            block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0))
+        };
+        name_all(&mut world);
+        let faces = world.body(body).faces().count();
+        assert_eq!(faces, if pieces { 15 } else { 6 }, "the faces of the cube");
+        let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 10.0, 10.0));
+        fillet(&mut world, body, &[(vec![edge], r)]).expect("the round of the top edge");
+        assert_valid_with_volume(&mut world, body, 1000.0 - (1.0 - PI / 4.0) * r * r * 10.0);
+        world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .centroid
+    };
+    let (general, special) = (rounded(false), rounded(true));
+    assert!(general.dist(special) < 1e-6, "centroids {special:?} and {general:?}");
+}
+
 /// The slope per unit of height at which the front split of [`parallelepiped_cut_beside_a_vertex`] leans, and the
 /// slope per unit of y at which its top split leans, both towards the end of the edge (x grows).
 const TOP_LEAN: f64 = 0.5;
