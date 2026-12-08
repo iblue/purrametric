@@ -13407,12 +13407,12 @@ mod tests {
     enum WithinTheTarget {
         /// The cut, within the data.
         Cut,
-        /// [`IntersectionError::Tangential`] at the place where the cut touches the end (x = 0 in space): the march
-        /// steps onto the end there, where the cut only comes within the target of the corrector of it, the node there
-        /// gets a rate out of the domain, the piece before it cannot be proven to lie in the domain, and the branch
-        /// ends as singular. A clean failure instead of data beyond the end; the touch of a rim within the tolerance
-        /// belongs to the band at the rim, which resolves it.
-        Tangential,
+        /// The whole region undecided ([`UncertainReason::Flat`]): the march steps onto the end where the cut only
+        /// comes within the target of the corrector of it, the node there gets a rate out of the domain, the piece
+        /// before it cannot be proven to lie in the domain, and the branch ends as singular, a touch nothing explains.
+        /// No data beyond the end; the touch of a rim within the tolerance belongs to the band at the rim, which
+        /// resolves it.
+        Undecided,
     }
 
     /// The cuts of `surface` (a) with `cutter(gap)` over `region` for each of [`GAPS_TO_THE_END`], each touching the
@@ -13431,11 +13431,14 @@ mod tests {
         let end = region.uv_a.min.component(axis);
         for gap in GAPS_TO_THE_END {
             let x = surface.intersect(&cutter(gap), region, &Hints::default(), TOL);
-            if gap <= pm_numerics::CORRECTOR_TARGET && matches!(within, WithinTheTarget::Tangential) {
-                let Err(IntersectionError::Tangential(p)) = x else {
-                    panic!("{gap}: tangential at the touch, got {x:?}");
+            if gap <= pm_numerics::CORRECTOR_TARGET && matches!(within, WithinTheTarget::Undecided) {
+                let x = x.unwrap_or_else(|e| panic!("{gap}: undecided at the touch, got {e:?}"));
+                assert!(x.branches.is_empty() && x.points.is_empty(), "{gap}: {x:?}");
+                let [undecided] = x.uncertain.as_slice() else {
+                    panic!("{gap}: one undecided region, got {x:?}");
                 };
-                assert!(p.x.abs() <= TOL, "{gap}: at the touch, got {p:?}");
+                assert_eq!(undecided.reason, UncertainReason::Flat, "{gap}");
+                assert_eq!(undecided.uv_a, region.uv_a, "{gap}: over the whole region");
                 continue;
             }
             let x = x.unwrap_or_else(|e| panic!("a transversal cut at {gap}, got {e:?}"));
@@ -13508,7 +13511,7 @@ mod tests {
         // whole cylinder of the round, its parameter v along the spine x, the angle u about it. The plane of the round
         // cuts it in the closed ellipse v = gap + 1 + cos(u + c), which touches the end v = 0 of the spine at gap = 0;
         // beyond it the spine is not evaluated. Within the target of the corrector the march steps onto the end, the
-        // piece before cannot be proven in the domain, and the cut fails as tangential at the touch: before the
+        // piece before cannot be proven in the domain, and the region is undecided at the touch: before the
         // surfaces on curves were held at the ends of their data, it came back with its curve on the sweep up to
         // 6.8·10⁻⁹ beyond the end of the spine.
         let axis = Frame::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X, Vec3::Y).expect("not parallel");
@@ -13524,7 +13527,7 @@ mod tests {
             uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
             space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
         };
-        cuts_touching_the_end_lie_in_it(&sweep, cut_of_the_round, &region, 1, WithinTheTarget::Tangential);
+        cuts_touching_the_end_lie_in_it(&sweep, cut_of_the_round, &region, 1, WithinTheTarget::Undecided);
     }
 
     #[test]
