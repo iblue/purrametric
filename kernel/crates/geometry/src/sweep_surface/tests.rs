@@ -1457,7 +1457,7 @@ fn round_motion() -> SweepMotion {
 fn a_profile_short_of_the_centre_of_curvature_moves_forward_one_beyond_it_backward_and_one_that_reaches_it_folds() {
     let motion = round_motion();
     let side = |from: f64, to: f64, run: (f64, f64)| {
-        motion.plane_crossing(&segment_along_x(from, to), Vec3::Y, run, LINEAR_RESOLUTION)
+        motion.plane_crossing(&segment_along_x(from, to), Vec3::Y, run, None, LINEAR_RESOLUTION)
     };
     // The point at x of the plane y = 0 lies 2 − x from the start along the principal normal, so it moves per length of
     // the path by 1 − (2 − x) / 2 = x / 2 along the tangent: forward for x above 0 (the centre), backward below it.
@@ -1487,13 +1487,13 @@ fn a_profile_short_of_the_centre_of_curvature_moves_forward_one_beyond_it_backwa
 fn a_profile_that_moves_only_along_its_plane_is_along_and_one_carried_along_itself_folds() {
     // A segment in the plane z = 0 of the circle moves along that plane, across itself: a flat ribbon.
     let motion = round_motion();
-    let ribbon = motion.plane_crossing(&segment_along_x(0.5, 1.5), Vec3::Z, (1.0, 1.0), LINEAR_RESOLUTION);
+    let ribbon = motion.plane_crossing(&segment_along_x(0.5, 1.5), Vec3::Z, (1.0, 1.0), None, LINEAR_RESOLUTION);
     assert_eq!(ribbon, PlaneCrossing::Along);
     // Translated along z, a segment in the plane z = 0 leaves it forward; a segment along z is carried along itself and
     // sweeps nothing: its points move, but not across it.
     let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
     let translation = SweepMotion::new(spine, Vec3::Y, 0.0, Twist::Rate(0.0));
-    let leaves = translation.plane_crossing(&segment_along_x(0.5, 1.5), Vec3::Z, (2.0, 1.0), LINEAR_RESOLUTION);
+    let leaves = translation.plane_crossing(&segment_along_x(0.5, 1.5), Vec3::Z, (2.0, 1.0), None, LINEAR_RESOLUTION);
     assert_eq!(leaves, PlaneCrossing::Forward);
     let tangent = [CarriedCurve {
         curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)),
@@ -1501,6 +1501,6 @@ fn a_profile_that_moves_only_along_its_plane_is_along_and_one_carried_along_itse
         t1: 1.0,
         analytic: false,
     }];
-    let along_itself = translation.plane_crossing(&tangent, Vec3::X, (2.0, 1.0), LINEAR_RESOLUTION);
+    let along_itself = translation.plane_crossing(&tangent, Vec3::X, (2.0, 1.0), None, LINEAR_RESOLUTION);
     assert_eq!(along_itself, PlaneCrossing::Folds);
 }

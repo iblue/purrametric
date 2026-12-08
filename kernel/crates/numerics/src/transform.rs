@@ -105,18 +105,25 @@ impl Transform {
             .then(&Transform::from_translation(point))
     }
 
-    /// The rotation about `centre` by the smallest angle that turns the direction `from` to the direction `to`: about the
-    /// axis `from` × `to`. Where the two are parallel within [`ANGULAR_RESOLUTION`] (their cross product is shorter than
-    /// it) there is no such axis: the identity if they point the same way, a half turn about an axis across them if
-    /// they point against each other.
+    /// The rotation about `centre` by the smallest angle that turns the direction `from` to the direction `to`. It is
+    /// the same rotation as [`crate::Jet3::similarity_onto`] takes, in one of its two ways:
+    ///
+    /// - about the axis `about`, where `from` and `to` lie in the plane across it: by the signed angle atan2(`about` ·
+    ///   (`from` × `to`), `from` · `to`), which passes a half turn like any other angle, so that two directions against
+    ///   each other turn by a half turn about `about`;
+    /// - without an axis, about the axis `from` × `to`; where the two are parallel within [`ANGULAR_RESOLUTION`] (their
+    ///   cross product is shorter than it) there is no such axis: the identity if they point the same way, a half turn
+    ///   about an axis across them if they point against each other.
     ///
     /// # Parameters
     /// - `centre`: the point that stays.
     /// - `from`: the direction to turn.
     /// - `to`: the direction it is turned to.
+    /// - `about`: the unit vector of the axis about which the directions turn, or none.
     ///
     /// # Preconditions
-    /// `from` and `to` are unit vectors.
+    /// `from` and `to` are unit vectors; `about` is a unit vector, and `from` and `to` lie in the plane across it within
+    /// the tolerance of their place.
     ///
     /// # Cost
     /// O(1).
@@ -126,15 +133,23 @@ impl Transform {
     /// use pm_numerics::{Transform, Vec3};
     ///
     /// // The turn from x to y about the point (1, 0, 0) carries the point (2, 0, 0) to (1, 1, 0).
-    /// let turn = Transform::from_turn_between(Vec3::new(1.0, 0.0, 0.0), Vec3::X, Vec3::Y);
+    /// let turn = Transform::from_turn_between(Vec3::new(1.0, 0.0, 0.0), Vec3::X, Vec3::Y, None);
     /// assert!(turn.apply_point(Vec3::new(2.0, 0.0, 0.0)).dist(Vec3::new(1.0, 1.0, 0.0)) < 1e-12);
     /// assert!(turn.apply_vector(Vec3::X).dist(Vec3::Y) < 1e-12);
+    /// // From x to −x in the plane across z the half turn is about z: y goes to −y, as the limit of the turns from x to
+    /// // directions that come near −x on either side.
+    /// let half = Transform::from_turn_between(Vec3::ZERO, Vec3::X, -Vec3::X, Some(Vec3::Z));
+    /// assert!(half.apply_vector(Vec3::Y).dist(-Vec3::Y) < 1e-12);
     /// ```
-    pub fn from_turn_between(centre: Vec3, from: Vec3, to: Vec3) -> Transform {
+    pub fn from_turn_between(centre: Vec3, from: Vec3, to: Vec3, about: Option<Vec3>) -> Transform {
         assert!(
             from.is_unit() && to.is_unit(),
             "directions are turned as unit vectors, got {from:?} and {to:?}"
         );
+        if let Some(axis) = about {
+            assert!(axis.is_unit(), "a turn about an axis takes a unit vector, got {axis:?}");
+            return Transform::from_rotation_about(centre, axis, atan2(axis.dot(from.cross(to)), from.dot(to)));
+        }
         let axis = from.cross(to);
         if let Some(unit) = axis.normalized()
             && classify(axis.length(), ANGULAR_RESOLUTION) == Comparison::Greater
@@ -380,7 +395,7 @@ impl Transform {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::FRAC_PI_2;
+    use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
 
@@ -405,7 +420,7 @@ mod tests {
     fn a_turn_between_two_directions_is_the_smallest_rotation() {
         let (from, to) = (Vec3::X, Vec3::new(1.0, 1.0, 1.0).normalized().expect("a direction"));
         let centre = Vec3::new(0.5, -2.0, 1.0);
-        let turn = Transform::from_turn_between(centre, from, to);
+        let turn = Transform::from_turn_between(centre, from, to, None);
         assert!(turn.apply_vector(from).dist(to) < 1e-12);
         assert!(turn.apply_point(centre).dist(centre) < 1e-15, "the centre stays");
         // The axis is across both directions: a vector along it stays.
@@ -415,13 +430,46 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_about_an_axis_is_the_smallest_rotation_and_passes_the_half_turn() {
+        let axis = Vec3::new(1.0, 2.0, 2.0).normalized().expect("an axis");
+        let centre = Vec3::new(0.5, -2.0, 1.0);
+        let u = axis
+            .any_perpendicular()
+            .cross(axis)
+            .normalized()
+            .expect("across the axis");
+        let v = axis.cross(u);
+        // Directions across the axis, by angles from the first: the turn about the axis is the smallest rotation.
+        let across = |angle: f64| u * crate::cos(angle) + v * crate::sin(angle);
+        for (from, to) in [(0.3, 1.9), (1.9, 0.3), (0.0, 3.0), (3.0, 0.0), (-1.0, 1.0)] {
+            let (from, to) = (across(from), across(to));
+            let about = Transform::from_turn_between(centre, from, to, Some(axis));
+            let space = Transform::from_turn_between(centre, from, to, None);
+            assert!(about.apply_vector(from).dist(to) < 1e-12);
+            for probe in [Vec3::X, Vec3::Y, Vec3::Z] {
+                assert!(about.apply_vector(probe).dist(space.apply_vector(probe)) < 1e-12);
+            }
+        }
+        // Against each other: the half turn about the axis, the limit of the turns to directions on either side of the
+        // opposite, where the turn in space has the axis of an arbitrary perpendicular.
+        let (from, opposite) = (across(0.7), across(0.7 + PI));
+        let half = Transform::from_turn_between(centre, from, opposite, Some(axis));
+        assert!(half.apply_vector(from).dist(opposite) < 1e-12);
+        assert!(half.apply_vector(axis).dist(axis) < 1e-12, "the axis stays");
+        for side in [-1e-6, 1e-6] {
+            let near = Transform::from_turn_between(centre, from, across(0.7 + PI + side), Some(axis));
+            assert!(near.apply_vector(across(2.0)).dist(half.apply_vector(across(2.0))) < 1e-5);
+        }
+    }
+
+    #[test]
     fn a_turn_between_parallel_directions_is_the_identity_and_between_opposite_ones_a_half_turn() {
         let centre = Vec3::new(1.0, 2.0, 3.0);
         assert_eq!(
-            Transform::from_turn_between(centre, Vec3::Y, Vec3::Y),
+            Transform::from_turn_between(centre, Vec3::Y, Vec3::Y, None),
             Transform::IDENTITY
         );
-        let half = Transform::from_turn_between(centre, Vec3::Y, -Vec3::Y);
+        let half = Transform::from_turn_between(centre, Vec3::Y, -Vec3::Y, None);
         assert!(half.apply_vector(Vec3::Y).dist(-Vec3::Y) < 1e-12);
         assert!(half.apply_point(centre).dist(centre) < 1e-12);
         assert!(half.is_rigid() && !half.is_mirror());

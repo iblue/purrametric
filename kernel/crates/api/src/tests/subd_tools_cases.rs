@@ -2,6 +2,7 @@
 //! [`super::subd_tools::Model`]: Interpolate, Thicken, Pull, the tools that take curves, Match, From Faces and the
 //! refusals of the resolution of the names.
 
+use pm_numerics::LINEAR_RESOLUTION;
 use pm_protocol::error::RequestError;
 use pm_protocol::model::CurveKind;
 use pm_protocol::subd::{
@@ -239,6 +240,19 @@ fn a_sweep_with_a_second_rail_takes_the_rail_as_a_chain_of_curves() {
         faces: [3, 6],
     }]);
     assert_eq!(Model::faces_created(&swept), 18);
+    assert!(swept.view.error.is_none(), "{:?}", swept.view.error);
+    // The marked point of the profile, its end (40, 5, 0), stays on the rail: the vertices are numbered along the profile
+    // first, four to a section, so that vertex 4 is the marked point of the first section and vertex 28 that of the last;
+    // they lie at the start (0, 40, 0) and at the end (30, 55, 0) of the spline. The rest of a section is the profile
+    // scaled and turned about the start of the path to bring its marked point there.
+    for (number, wanted) in [(4, [0.0, 40.0, 0.0]), (28, [30.0, 55.0, 0.0])] {
+        let held = at(&model.cage, number).map(f64::from);
+        let off = pm_numerics::Vec3::new(held[0] - wanted[0], held[1] - wanted[1], held[2] - wanted[2]).length();
+        assert!(
+            off < 2.0 * LINEAR_RESOLUTION,
+            "vertex {number} lies {off} from the rail: {held:?}"
+        );
+    }
 }
 
 #[test]

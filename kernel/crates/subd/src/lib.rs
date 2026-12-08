@@ -328,8 +328,8 @@ mod fit_tests;
 mod symmetry_curves_tests;
 
 pub use fit::{
-    ChainSampler, FittedChain, Fitter, Sample, Strand, apportion, fit_chain, fit_chain_as, is_cyclic, nearest_place,
-    restarted_at, run_count,
+    FittedChain, Fitter, Sample, Strand, apportion, fit_chain, fit_chain_as, is_cyclic, nearest_place, restarted_at,
+    run_count,
 };
 pub use ops::extrude_curves::ExtrudeCurvesParameters;
 pub use ops::from_faces::{FROM_FACES_SIDES, FaceSource, FromFacesParameters, SidePiece};

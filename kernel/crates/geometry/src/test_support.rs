@@ -6,10 +6,9 @@
 //! `test-support`, which only the dev-dependencies of the crates above enable, for their tests, so that a check or a
 //! shape both need is written once. What only the tests of this crate need stays visible to the crate alone.
 
-#[cfg(test)]
 use std::f64::consts::PI;
 
-use pm_numerics::{Box2, Box3, InnerProductSpace, OrientedBox, Range, Transform, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, InnerProductSpace, OrientedBox, Range, Transform, Vec2, Vec3, sqrt, tan};
 #[cfg(test)]
 use pm_numerics::{JetScalar, UpperBound, cos};
 
@@ -17,8 +16,8 @@ use pm_numerics::{JetScalar, UpperBound, cos};
 use crate::eval::{AnalyticSurface, PCurveEval};
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::{
-    Curve, FirstOrderEnclosures, Frame, HigherDerivativeBounds, MAX_DERIVATIVE_ORDER, NormalCone, Nurbs, NurbsCurve,
-    NurbsCurve2, PCurve, Plane, Surface, SurfaceDerivatives,
+    ChainPiece, Circle, Curve, CurveChain, FirstOrderEnclosures, Frame, HigherDerivativeBounds, Line,
+    MAX_DERIVATIVE_ORDER, NormalCone, Nurbs, NurbsCurve, NurbsCurve2, PCurve, Plane, Surface, SurfaceDerivatives,
 };
 
 pub mod blend_fixtures;
@@ -238,6 +237,73 @@ pub fn plane(origin: Vec3, normal: Vec3) -> Surface {
     Surface::Plane(Plane::new(
         Frame::new(origin, normal, normal.any_perpendicular()).expect("a frame"),
     ))
+}
+
+/// The radius of the arcs that round the corners of [`rounded_skew_quadrilateral`], in mm.
+pub const CORNER_RADIUS: f64 = 1.0;
+
+/// The arc of the circle about `centre` in the plane with the normal `axis`, from the point `from` through the angle
+/// `angle`, counterclockwise about the axis.
+pub fn arc_from(centre: Vec3, axis: Vec3, from: Vec3, angle: f64) -> ChainPiece {
+    let x = (from - centre).normalized().expect("a point off the centre");
+    let frame = Frame::new(centre, axis, x).expect("a frame");
+    ChainPiece::new(
+        Curve::Circle(Circle::new(frame, (from - centre).length())),
+        0.0,
+        angle,
+        false,
+    )
+}
+
+/// The closed chain of lines along z, w = −(1, 1, 1) / √3, x and y of the lengths 10, 10√3, 10 and 10 (so that it closes),
+/// its corners rounded by arcs of the radius [`CORNER_RADIUS`], each in the plane of its two lines: every joint is
+/// tangent and the pieces lie in four planes, so that the frame that does not turn about the tangent comes back turned.
+/// It starts at the origin, up the line along z; the last arc, from the line along y into that along z, ends there, its
+/// centre of curvature at (0, −1, 0).
+pub fn rounded_skew_quadrilateral() -> CurveChain {
+    let w = Vec3::new(-1.0, -1.0, -1.0).normalized().expect("not zero");
+    let directions = [Vec3::Z, w, Vec3::X, Vec3::Y];
+    let lengths = [10.0, 10.0 * sqrt(3.0), 10.0, 10.0];
+    let n = directions.len();
+    // The trim of a corner from a to b along each of its lines: the radius times the tangent of half its angle.
+    let trim = |a: Vec3, b: Vec3| CORNER_RADIUS * tan(a.angle(b) / 2.0);
+    let mut corner = Vec3::Z * -trim(directions[n - 1], directions[0]);
+    let mut pieces = Vec::new();
+    for k in 0..n {
+        let (d, next) = (directions[k], directions[(k + 1) % n]);
+        let start = corner + d * trim(directions[(k + n - 1) % n], d);
+        corner = corner + d * lengths[k];
+        let end = corner - d * trim(d, next);
+        pieces.push(ChainPiece::new(
+            Curve::Line(Line::new(start, d)),
+            0.0,
+            start.dist(end),
+            false,
+        ));
+        let axis = d.cross(next).normalized().expect("no two lines parallel");
+        let centre = end + axis.cross(d) * CORNER_RADIUS;
+        pieces.push(arc_from(centre, axis, end, d.angle(next)));
+    }
+    CurveChain::new(pieces, true)
+}
+
+/// The closed chain of the half circle of radius 2 about the origin in z = 0 from (2, 0, 0) to (−2, 0, 0), the half
+/// circle of radius 1 about (−2, 0, 1) in the plane x = −2 from there to (−2, 0, 2), and the line back to the start: the
+/// first two join tangentially (both run along −y at (−2, 0, 0)), the others at corners. The carriage turns by half a turn
+/// about z and then about x, so that it returns the tangent at the start, along y, turned by half a turn about it.
+pub fn two_half_circles_and_a_line() -> CurveChain {
+    let flat = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let first = ChainPiece::new(Curve::Circle(Circle::new(flat, 2.0)), 0.0, PI, false);
+    let second = arc_from(Vec3::new(-2.0, 0.0, 1.0), -Vec3::X, Vec3::new(-2.0, 0.0, 0.0), PI);
+    let from = Vec3::new(-2.0, 0.0, 2.0);
+    let back = (Vec3::new(2.0, 0.0, 0.0) - from).normalized().expect("two points");
+    let line = ChainPiece::new(
+        Curve::Line(Line::new(from, back)),
+        0.0,
+        from.dist(Vec3::new(2.0, 0.0, 0.0)),
+        false,
+    );
+    CurveChain::new(vec![first, second, line], true)
 }
 
 /// The quality of a bound of a derivative in closed form, exact, against the samples: the derivatives of the analytic

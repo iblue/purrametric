@@ -12,17 +12,29 @@
 //! before it. The frame that does not turn about the tangent is unique up to its start, so the parts together are the same
 //! carriage as one motion over the whole piece would give.
 //!
+//! **The twist that closes a closed chain.** The frame that does not turn about the tangent comes back from once round a
+//! closed chain turned about the tangent at its start by the holonomy of the chain (0 for a chain in a plane).
+//! [`ChainCarriage::closed_by_twist`] takes that turn away evenly over the arc length of the chain: every motion of a
+//! piece or part is run with the twist of the constant rate −turn / length of the chain about its tangent
+//! ([`SweepMotion`] with [`Twist::Rate`]), so that the carriage comes back to where it started and the same motions
+//! serve the decision on the side of the plane of a profile to which they carry its points
+//! ([`ChainCarriage::plane_crossing`]).
+//!
 //! **Cost:** a chain of n pieces holds a motion per piece or part; an evaluation finds its part by a linear search and
 //! evaluates one motion.
 
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_4;
 
-use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, Placement, Range, Transform, Vec3, compare_exact};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec3, atan2, classify,
+    compare_exact,
+};
 
 use crate::curve::CurvePlane;
 use crate::curve_chain::{ChainPiece, CurveChain};
 use crate::eval::CurveEval;
+use crate::row_fit::{FitRun, RowFit};
 use crate::sweep_surface::{CarriedCurve, PlaneCrossing, SweepMotion, Twist};
 
 /// The widest half angle of the tangent cone of a part of a piece in space that is carried by one motion: a half of the
@@ -46,13 +58,22 @@ pub enum CarriageError {
         /// The piece, by its position in the chain.
         piece: usize,
     },
+    /// The carriage of a closed chain does not come back to the start with the tangent it started with, within the
+    /// linear resolution over the length of the chain: there is no turn about the tangent for a twist to take away
+    /// ([`ChainCarriage::closed_by_twist`]).
+    NotClosed,
+    /// The twist of constant rate about the tangent that takes away the turn of the frame does not bring the carriage
+    /// back to the start: a corner of the chain at which the carriage does not turn leaves what is carried off the
+    /// tangent of the chain after it, so that the twist, about that tangent, no longer undoes the turn about the tangent
+    /// at the start ([`ChainCarriage::closed_by_twist`]).
+    TwistOpen,
 }
 
 /// One motion over a part of a piece: from where the part begins in the direction of travel to where it ends.
 ///
 /// Invariant: `lo` < `hi` are parameters of the curve of the piece; the part is run from `lo` to `hi`, or from `hi` to `lo`
 /// if `reversed`; `motion` is the identity at its start; `entry` carries what lies at the start of the chain to where
-/// the part begins.
+/// the part begins; `arc` is the arc length of the chain from its start to where the part begins.
 #[derive(Clone, Debug)]
 struct Stage {
     piece: usize,
@@ -61,17 +82,29 @@ struct Stage {
     reversed: bool,
     motion: SweepMotion,
     entry: Transform,
+    arc: f64,
+}
+
+impl Stage {
+    /// Where the stage is run to, a parameter of the curve of its piece, and the direction of travel along that
+    /// parameter: the end `hi` and 1, or the start `lo` and −1 if the stage is reversed.
+    fn run_to(&self) -> (f64, f64) {
+        if self.reversed { (self.lo, -1.0) } else { (self.hi, 1.0) }
+    }
 }
 
 /// The carriage of a chain: [`ChainCarriage::at`] is the rigid motion that carries what lies at the start of the chain to
 /// the point at a parameter of one of its pieces.
 ///
 /// Invariant: `stages` run in the direction of travel along the chain, each beginning where the one before ends, and each
-/// piece has at least one stage. Established by [`ChainCarriage::new`].
+/// piece has at least one stage; the arcs of the stages are the lengths of the stages before them added up, `length` the
+/// sum of all; every motion is run with the twist `rate`, and the entry of a stage is what the stages before it carry,
+/// the twist included. Established by [`ChainCarriage::new`] with the rate 0, by [`ChainCarriage::closed_by_twist`]
+/// with the rate that closes the chain.
 ///
 /// # Cost
-/// A motion (the curve and 48 bytes, caches of arc length and turn per span once evaluated) and a transform (96 bytes) per
-/// stage.
+/// A motion (the curve and 48 bytes, caches of arc length and turn per span once evaluated), a transform (96 bytes) and a
+/// number per stage, and a clone of the chain.
 ///
 /// # Examples
 /// ```
@@ -87,8 +120,12 @@ struct Stage {
 /// ```
 #[derive(Clone, Debug)]
 pub struct ChainCarriage {
+    chain: CurveChain,
+    turning: bool,
     stages: Vec<Stage>,
     end: Transform,
+    length: f64,
+    rate: f64,
 }
 
 impl ChainCarriage {
@@ -105,7 +142,7 @@ impl ChainCarriage {
     /// # Cost
     /// A motion per stage; a tangent cone per part tried.
     pub fn new(chain: &CurveChain) -> Result<ChainCarriage, CarriageError> {
-        ChainCarriage::build(chain, false)
+        ChainCarriage::build(chain, false, 0.0)
     }
 
     /// The carriage of `chain` that turns at its corners: at a joint where the tangent changes direction, what is carried
@@ -142,13 +179,15 @@ impl ChainCarriage {
     /// assert!(carriage.at(1, 1.0).apply_vector(Vec3::X).dist(Vec3::Y) < 1e-12);
     /// ```
     pub fn turning_at_corners(chain: &CurveChain) -> Result<ChainCarriage, CarriageError> {
-        ChainCarriage::build(chain, true)
+        ChainCarriage::build(chain, true, 0.0)
     }
 
-    /// The carriage, with or without the turns at the joints.
-    fn build(chain: &CurveChain, turning: bool) -> Result<ChainCarriage, CarriageError> {
+    /// The carriage, with or without the turns at the joints, every motion run with the twist of the rate `rate` per
+    /// length of the chain about its tangent.
+    fn build(chain: &CurveChain, turning: bool, rate: f64) -> Result<ChainCarriage, CarriageError> {
         let mut stages = Vec::new();
         let mut entry = Transform::IDENTITY;
+        let mut arc = 0.0;
         let pieces = chain.pieces();
         let direction = |p: &ChainPiece, at: f64| p.tangent_at(at).normalized().expect("a piece of a chain is regular");
         for (piece, p) in pieces.iter().enumerate() {
@@ -161,7 +200,7 @@ impl ChainCarriage {
                     direction(before, before.end_parameter()),
                     direction(p, p.start_parameter()),
                 );
-                entry = entry.then(&Transform::from_turn_between(p.start(), from, to));
+                entry = entry.then(&Transform::from_turn_between(p.start(), from, to, None));
             }
             let mut ascending = parts(p);
             if p.reversed {
@@ -169,8 +208,10 @@ impl ChainCarriage {
             }
             for (lo, hi) in ascending {
                 let (from, to) = if p.reversed { (hi, lo) } else { (lo, hi) };
-                let motion = SweepMotion::minimizing(p.curve.clone(), (lo, hi), from, Twist::Rate(0.0));
+                let motion = SweepMotion::minimizing(p.curve.clone(), (lo, hi), from, Twist::Rate(rate));
                 let next = entry.then(&motion.transform(to));
+                // The motion starts at `from`, so its signed arc length at `to` is the length of the part.
+                let run = motion.spine_length(to).abs();
                 stages.push(Stage {
                     piece,
                     lo,
@@ -178,7 +219,9 @@ impl ChainCarriage {
                     reversed: p.reversed,
                     motion,
                     entry,
+                    arc,
                 });
+                arc += run;
                 entry = next;
             }
         }
@@ -188,9 +231,16 @@ impl ChainCarriage {
                 direction(last, last.end_parameter()),
                 direction(first, first.start_parameter()),
             );
-            entry = entry.then(&Transform::from_turn_between(first.start(), from, to));
+            entry = entry.then(&Transform::from_turn_between(first.start(), from, to, None));
         }
-        Ok(ChainCarriage { stages, end: entry })
+        Ok(ChainCarriage {
+            chain: chain.clone(),
+            turning,
+            stages,
+            end: entry,
+            length: arc,
+            rate,
+        })
     }
 
     /// The motion that carries what lies at the start of the chain to the point of the piece `piece` at the parameter `t`
@@ -206,6 +256,16 @@ impl ChainCarriage {
     /// # Cost
     /// One evaluation of the motion of the stage that holds `t`.
     pub fn at(&self, piece: usize, t: f64) -> Transform {
+        let stage = self.stage_at(piece, t);
+        stage.entry.then(&stage.motion.transform(t))
+    }
+
+    /// The stage of the piece `piece` that holds the parameter `t`: the first whose run does not end before it, the last
+    /// of the piece where `t` lies beyond all of them.
+    ///
+    /// # Preconditions
+    /// `piece` is a piece of the chain.
+    fn stage_at(&self, piece: usize, t: f64) -> &Stage {
         let mut found: Option<&Stage> = None;
         for stage in self.stages.iter().filter(|s| s.piece == piece) {
             found = Some(stage);
@@ -219,13 +279,46 @@ impl ChainCarriage {
                 break;
             }
         }
-        let stage = found.expect("a piece of the chain has a stage");
-        stage.entry.then(&stage.motion.transform(t))
+        found.expect("a piece of the chain has a stage")
+    }
+
+    /// The unit normal of the plane in which the rows of the stage of the piece `piece` that holds the parameter `t` lie,
+    /// scaled and turned to the rail of `fit`, if there is one: the carriage of the stage is untwisted and turns about
+    /// that normal, and the rail and the carried marked point lie in the plane ([`SweepMotion::fit_plane`]). The smallest
+    /// rotation that takes the carried marked point onto the rail point then turns about it
+    /// ([`Transform::from_turn_between`]), through a half turn as through any other angle.
+    ///
+    /// # Parameters
+    /// - `piece`: the piece, by its position in the chain.
+    /// - `t`: the parameter of its curve, within its range.
+    /// - `fit`: the scale and turn of the rows to a second rail.
+    /// - `tol`: the tolerance of the profile, a length.
+    ///
+    /// # Preconditions
+    /// `piece` is a piece of the chain; `t` lies in its range.
+    ///
+    /// # Cost
+    /// That of [`SweepMotion::fit_plane`].
+    pub fn fit_plane(&self, piece: usize, t: f64, fit: &RowFit, tol: f64) -> Option<Vec3> {
+        let stage = self.stage_at(piece, t);
+        let (to, _) = stage.run_to();
+        stage.motion.fit_plane(&self.run(stage, fit), to, tol)
+    }
+
+    /// The fit `fit` as the motion of `stage` meets it ([`FitRun`]).
+    fn run<'a>(&self, stage: &Stage, fit: &'a RowFit) -> FitRun<'a> {
+        FitRun {
+            fit,
+            mark: stage.entry.apply_point(fit.mark()),
+            start: stage.arc,
+            path_length: self.length,
+        }
     }
 
     /// The side of the plane of a profile to which the carriage carries its points over the whole chain: the decision of
     /// [`SweepMotion::plane_crossing`] for every stage, the profile moved by the motion that carries it to where the stage
-    /// begins and its normal turned with it.
+    /// begins and its normal turned with it; the twist that closes the chain and the scale and turn of a second rail are
+    /// part of the motion that is judged.
     ///
     /// The result is [`PlaneCrossing::Folds`] if the decision is for any stage, or if one stage carries the profile
     /// forward and another backward (the surface would fold back on itself where they meet); else the side of the stages
@@ -234,13 +327,15 @@ impl ChainCarriage {
     /// # Parameters
     /// - `profile`: the curves of the profile, where it lies at the start of the chain.
     /// - `normal`: the unit normal of the plane of the profile, there; its sign names the side that is forward.
+    /// - `fit`: the scale and turn of the rows to a second rail, if the profile is carried with them; the share of the
+    ///   rail a row has run is the share of the chain it has run.
     /// - `tol`: the tolerance of the profile, a length.
     ///
     /// # Preconditions
     /// As [`SweepMotion::plane_crossing`] for the profile at the start of the chain.
     ///
     /// # Cost
-    /// One decision per stage; the carriage of a closed chain is the open chain once round.
+    /// One decision per stage.
     ///
     /// # Examples
     /// ```
@@ -256,11 +351,17 @@ impl ChainCarriage {
     ///     let line = Curve::Line(Line::new(Vec3::new(from, 0.0, 0.0), Vec3::X));
     ///     [CarriedCurve { curve: line, t0: 0.0, t1: to - from, analytic: false }]
     /// };
-    /// let side = |profile: &[CarriedCurve]| carriage.plane_crossing(profile, Vec3::Y, LINEAR_RESOLUTION);
+    /// let side = |profile: &[CarriedCurve]| carriage.plane_crossing(profile, Vec3::Y, None, LINEAR_RESOLUTION);
     /// assert_eq!(side(&across(0.5, 1.5)), PlaneCrossing::Forward);
     /// assert_eq!(side(&across(-1.0, 1.0)), PlaneCrossing::Folds);
     /// ```
-    pub fn plane_crossing(&self, profile: &[CarriedCurve], normal: Vec3, tol: f64) -> PlaneCrossing {
+    pub fn plane_crossing(
+        &self,
+        profile: &[CarriedCurve],
+        normal: Vec3,
+        fit: Option<&RowFit>,
+        tol: f64,
+    ) -> PlaneCrossing {
         let mut side = PlaneCrossing::Along;
         for stage in &self.stages {
             let placed: Vec<CarriedCurve> = profile
@@ -270,14 +371,15 @@ impl ChainCarriage {
                     ..c.clone()
                 })
                 .collect();
-            let (to, forward) = if stage.reversed {
-                (stage.lo, -1.0)
-            } else {
-                (stage.hi, 1.0)
-            };
-            let crossing = stage
-                .motion
-                .plane_crossing(&placed, stage.entry.apply_vector(normal), (to, forward), tol);
+            let (to, forward) = stage.run_to();
+            let run = fit.map(|fit| self.run(stage, fit));
+            let crossing = stage.motion.plane_crossing(
+                &placed,
+                stage.entry.apply_vector(normal),
+                (to, forward),
+                run.as_ref(),
+                tol,
+            );
             side = match (side, crossing) {
                 (_, PlaneCrossing::Folds) | (PlaneCrossing::Forward, PlaneCrossing::Backward) => {
                     return PlaneCrossing::Folds;
@@ -295,6 +397,107 @@ impl ChainCarriage {
     /// itself.
     pub fn end(&self) -> Transform {
         self.end
+    }
+
+    /// The arc length of the chain, the sum of the lengths of its stages.
+    pub fn length(&self) -> f64 {
+        self.length
+    }
+
+    /// The rate of the twist, in radians per length of the chain, about its tangent: 0 unless the carriage is closed by
+    /// a twist ([`ChainCarriage::closed_by_twist`]).
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+
+    /// The angle by which the carriage of the closed chain comes back turned about the tangent at the start of the
+    /// chain: the angle from a vector across the tangent to the same vector carried once round, about the tangent, in the
+    /// right-handed sense.
+    ///
+    /// # Errors
+    /// [`CarriageError::NotClosed`] if the carriage does not come back to the start with the tangent it started with,
+    /// within the linear resolution over the length of the chain.
+    ///
+    /// # Preconditions
+    /// The chain is closed.
+    fn closing_turn(&self) -> Result<f64, CarriageError> {
+        let first = &self.chain.pieces()[0];
+        let start = first.start();
+        let tangent = first
+            .tangent_at(first.start_parameter())
+            .normalized()
+            .expect("a piece of a chain is regular");
+        if !self.end.apply_point(start).coincides(start, LINEAR_RESOLUTION)
+            || !self
+                .end
+                .apply_direction(tangent)
+                .is_same_direction_within(tangent, self.length, LINEAR_RESOLUTION)
+        {
+            return Err(CarriageError::NotClosed);
+        }
+        let across = tangent.any_perpendicular();
+        let carried = self.end.apply_direction(across);
+        Ok(atan2(tangent.dot(across.cross(carried)), across.dot(carried)))
+    }
+
+    /// The carriage of the closed chain with the least twist about the tangent that brings it back to where it started:
+    /// the turn by which the frame comes back (the angle from a vector across the tangent to the same vector carried once
+    /// round, about the tangent) taken away evenly over the arc length, every stage run with a twist of the constant rate
+    /// −turn / length ([`Twist::Rate`], right-handed about the direction of travel). A turn within the angular
+    /// resolution is none (a chain in a plane, whose frames turn about its normal alone): the carriage is returned as it
+    /// is.
+    ///
+    /// The twist of every stage is about the tangent of the chain there. It undoes the turn about the tangent at the start
+    /// where the carriage carries that tangent along the tangent of the chain, as it does along a chain whose pieces join
+    /// tangentially and where it turns at the corners ([`ChainCarriage::turning_at_corners`]); the carriage that came
+    /// back is checked.
+    ///
+    /// # Errors
+    /// [`CarriageError::NotClosed`] if the carriage does not come back with the tangent it started with; [`CarriageError::TwistOpen`] if the twisted
+    /// carriage does not come back to the start with the frame it started with, within the angular resolution: a corner
+    /// that the carriage does not turn at.
+    ///
+    /// # Preconditions
+    /// The chain is closed and this carriage has no twist (it is the result of [`ChainCarriage::new`] or
+    /// [`ChainCarriage::turning_at_corners`]).
+    ///
+    /// # Cost
+    /// The carriage built once more, with its motions.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometry::{ChainCarriage, ChainPiece, Circle, Curve, CurveChain, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A circle in a plane: its frames come back as they left, there is no twist.
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let chain = CurveChain::new(vec![ChainPiece::new(circle, 0.0, TAU, false)], true);
+    /// let carriage = ChainCarriage::new(&chain).expect("a circle is carried").closed_by_twist().expect("it closes");
+    /// assert_eq!(carriage.rate(), 0.0);
+    /// ```
+    pub fn closed_by_twist(&self) -> Result<ChainCarriage, CarriageError> {
+        assert!(self.chain.is_closed(), "only a closed chain has a turn to take away");
+        assert!(
+            compare_exact(
+                self.rate,
+                0.0,
+                "a rate as constructed: exactly 0 is a carriage without twist"
+            ) == Ordering::Equal,
+            "the twist that closes a chain is added to a carriage without one, got the rate {}",
+            self.rate
+        );
+        let turn = self.closing_turn()?;
+        match classify(turn.abs(), ANGULAR_RESOLUTION) {
+            Comparison::Within => return Ok(self.clone()),
+            Comparison::Less | Comparison::Greater => {}
+        }
+        let twisted = ChainCarriage::build(&self.chain, self.turning, -turn / self.length)?;
+        match twisted.closing_turn().map(|left| classify(left, ANGULAR_RESOLUTION)) {
+            Ok(Comparison::Within) => Ok(twisted),
+            Ok(Comparison::Less | Comparison::Greater) | Err(_) => Err(CarriageError::TwistOpen),
+        }
     }
 }
 

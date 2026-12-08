@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
+    Bounded, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
     binomial, classify, compare_exact, compare_parameters, composed, equal_exact, is_sliver, larger_exact,
     same_parameter, smaller_exact, total_order_key,
 };
@@ -960,29 +960,6 @@ fn identity<T: JetScalar, const N: usize>() -> [Jet3<T, N>; 3] {
     })
 }
 
-/// The columns of the similarity M that turns and scales the chord `d` into the chord `e` (see the module), as jets:
-/// M x = [(d · e) x + k × x + (k · x) k / (|d| |e| + d · e)] / |d|² with k = d × e, column i the image of the axis i.
-///
-/// Over `f64` the chord `d` is not zero and `e` does not point against it; over ranges a divisor that holds 0 gives an
-/// unbounded enclosure.
-fn similarity<T: JetScalar, const N: usize>(d: Jet3<T, N>, e: Jet3<T, N>) -> [Jet3<T, N>; 3] {
-    let dd = d.dot(d);
-    let de = d.dot(e);
-    let k = d.cross(e);
-    let w = dd.times(e.dot(e)).root().plus(de);
-    let scale = Jet::constant(T::constant(1.0)).over(dd);
-    let per_w = Jet::constant(T::constant(1.0)).over(w);
-    std::array::from_fn(|i| {
-        let mut axis = [T::constant(0.0); 3];
-        axis[i] = T::constant(1.0);
-        let unit = Jet3::constant(axis);
-        unit.times(de)
-            .plus(k.cross(unit))
-            .plus(k.times(k.coordinate(i).times(per_w)))
-            .times(scale)
-    })
-}
-
 /// The columns of the affine map that carries the columns `c` onto `f`, M = F C⁻¹, with C⁻¹ = adj(C) / det(C): its
 /// rows are c₁ × c₂, c₂ × c₀ and c₀ × c₁ over c₀ · (c₁ × c₂). The columns of C are independent.
 fn carrying<T: JetScalar, const N: usize>(c: [Jet3<T, N>; 3], f: [Jet3<T, N>; 3]) -> [Jet3<T, N>; 3] {
@@ -1379,7 +1356,7 @@ impl GuidedLoftSurface {
     /// deviation by `deviation`. A ring: M the similarity of the chord to the centre D into E = D − δ + n (δ · n) /
     /// |n|². A stretch: M the affine map of its chords Dᵢ onto Eᵢ = Dᵢ + δᵢ − δ̄ that keeps the normal (see the
     /// module), and where it may miss an anchor of the piece the rests there.
-    fn motion<T: JetScalar, const N: usize>(
+    fn motion<T: Bounded, const N: usize>(
         &self,
         weighted: impl Fn(&[Vec3]) -> Jet3<T, N>,
         deviation: impl Fn(&Deviation) -> Jet3<T, N>,
@@ -1398,7 +1375,7 @@ impl GuidedLoftSurface {
                 Motion {
                     anchor,
                     moved,
-                    map: similarity(d, d.minus(moved).plus(lift)),
+                    map: d.similarity_onto(d.minus(moved).plus(lift), None),
                     rest: None,
                 }
             }

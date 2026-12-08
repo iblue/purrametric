@@ -6,7 +6,10 @@
 //! both the derivatives of what it defines and the boxes of those derivatives, e.g. for a surface moved by a
 //! similarity that depends on its parameter.
 
+use std::cmp::Ordering;
+
 use crate::bernstein::{VectorSpace, binomial};
+use crate::compare::compare_exact;
 use crate::math::{sin_cos, sqrt};
 use crate::range::Range;
 use crate::vector::Vec3;
@@ -401,6 +404,14 @@ impl<T: JetScalar, const N: usize> Jet3<T, N> {
         Jet3::new(coordinates.map(Jet::constant))
     }
 
+    /// The jet of the unit vector along the axis `axis` (0, 1, 2).
+    ///
+    /// # Preconditions
+    /// `axis` < 3; N ≥ 1.
+    fn unit(axis: usize) -> Jet3<T, N> {
+        Jet3::constant(std::array::from_fn(|i| T::constant(if i == axis { 1.0 } else { 0.0 })))
+    }
+
     /// The jet of coordinate `k`.
     ///
     /// # Preconditions
@@ -459,6 +470,134 @@ impl<T: JetScalar, const N: usize> Jet3<T, N> {
             .times(self.coordinates[0])
             .plus(columns[1].times(self.coordinates[1]))
             .plus(columns[2].times(self.coordinates[2]))
+    }
+}
+
+/// Whether the least value of a divisor lies above 0: its quotient is bounded where it does (an exact 0 stays 0
+/// against an unbounded quotient, so that the ranges of the quotient do not tell it alone).
+fn positive<T: Bounded, const N: usize>(divisor: Jet<T, N>) -> bool {
+    compare_exact(
+        divisor.least(),
+        0.0,
+        "the least value of a divisor against 0: its quotient is bounded where that lies above",
+    ) == Ordering::Greater
+}
+
+/// The columns with no bound in any place: infinite over numbers, the whole line over ranges, as the quotient by 0.
+fn unbounded<T: JetScalar, const N: usize>() -> [Jet3<T, N>; 3] {
+    [Jet3::new([Jet::new([T::constant(1.0).over(T::constant(0.0)); N]); 3]); 3]
+}
+
+impl<T: Bounded, const N: usize> Jet3<T, N> {
+    /// The columns of the similarity M that turns this vector d into the vector `to` = e, as jets, column i the image of
+    /// the axis i: the rotation by the smallest angle that takes the direction of d to that of e, times the scale
+    /// |e| / |d|, so that M d = e. A formula written once on jets: over numbers M and its derivatives, over ranges their
+    /// enclosures. The rotation is computed in one of two ways, which give the same M and the same derivatives where
+    /// both are defined:
+    ///
+    /// - **The turn about a fixed axis** n, where d and e and their derivatives all lie in the plane across n: the
+    ///   smallest rotation is the turn about n by the signed angle α with cos α = d · e / (|d| |e|) and sin α =
+    ///   n · (d × e) / (|d| |e|), so M x = [(d · e) (x − (n · x) n) + n · (d × e) (n × x) + |d| |e| (n · x) n] / |d|².
+    ///   It divides by |d|² alone: the angle passes a half turn smoothly, cos α and sin α with it, so that M and its
+    ///   derivatives, and their enclosures over a range that holds a half turn, are bounded.
+    /// - **The rotation in space**, without an axis: M x = [(d · e) x + k × x + (k · x) k / (|d| |e| + d · e)] / |d|²
+    ///   with k = d × e. With unit vectors u = d / |d|, v = e / |e|, c = u × v and the cosine g = u · v it is |e| / |d| ·
+    ///   (g x + c × x + (c · x) c / (1 + g)), the rotation of Rodrigues about c, and |d| |e| + d · e = |d| |e| (1 + g).
+    ///   It divides by 1 + g: where e lies against d the axis c is undefined and the rotation, in space, jumps, so that
+    ///   the enclosure over a range that holds that is unbounded.
+    ///
+    /// Where the chosen way has no bound (|d|² may be 0, or without an axis |d| |e| + d · e may be), every entry of every
+    /// column is unbounded in every place: infinite over numbers, the whole line over ranges. It is not left to the
+    /// quotients to say so, since an exact 0 times an unbounded range is 0 in interval arithmetic.
+    ///
+    /// # Parameters
+    /// - `to`: the vector e that M takes d to.
+    /// - `about`: the unit vector n of the axis about which d and e turn, or none for the rotation in space. Whoever
+    ///   passes it knows, from what d and e are made of, that d, e and their derivatives lie in the plane across n
+    ///   (within the tolerance that plane is known to). The ranges of d and e do not tell it: their boxes have width
+    ///   across every plane that no coordinate axis lies across, and the box of a tangent over a part of a curve leaves
+    ///   its plane by the angle of the part.
+    ///
+    /// # Returns
+    /// The three columns of M, each a vector of jets.
+    ///
+    /// # Preconditions
+    /// `about` is a unit vector, and d, e and their derivatives lie in the plane across it: a part of them out of it,
+    /// within a tolerance, turns M away from the rotation in space by that tolerance over |d| and over |e|, in angle.
+    ///
+    /// # Cost
+    /// Some three hundred operations on jets for N = 2; the turn about an axis about two thirds of that.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Jet3, Vec3};
+    ///
+    /// // The turn from x to y, scaled by 3: x goes to 3 y and y to −3 x.
+    /// let d: Jet3<f64, 1> = Jet3::constant([1.0, 0.0, 0.0]);
+    /// let e = Jet3::constant([0.0, 3.0, 0.0]);
+    /// let [x, y, z] = d.similarity_onto(e, None);
+    /// assert_eq!((x.at(0).y, y.at(0).x, z.at(0).z), (3.0, -3.0, 3.0));
+    /// // A vector against d, in the plane across z, turns by a half turn about z; in space it has no smallest rotation.
+    /// let against = Jet3::constant([-2.0, 0.0, 0.0]);
+    /// let [x, y, z] = d.similarity_onto(against, Some(Vec3::Z));
+    /// assert_eq!((x.at(0).x, y.at(0).y, z.at(0).z), (-2.0, -2.0, 2.0));
+    /// assert!(d.similarity_onto(against, None)[0].at(0).x.is_infinite());
+    /// ```
+    pub fn similarity_onto(self, to: Jet3<T, N>, about: Option<Vec3>) -> [Jet3<T, N>; 3] {
+        if !positive(self.dot(self)) {
+            return unbounded();
+        }
+        match about {
+            Some(axis) => self.turn_about(to, axis),
+            None => self.rotation_in_space(to),
+        }
+    }
+
+    /// The columns of M as the turn about the fixed axis `axis`, for d and e in the plane across it (the first way of
+    /// [`Jet3::similarity_onto`]).
+    ///
+    /// # Preconditions
+    /// `axis` is a unit vector; |d|² lies above 0.
+    fn turn_about(self, to: Jet3<T, N>, axis: Vec3) -> [Jet3<T, N>; 3] {
+        let d = self;
+        let (dd, de) = (d.dot(d), d.dot(to));
+        let n = Jet3::constant([axis.x, axis.y, axis.z].map(T::constant));
+        let triple = n.dot(d.cross(to));
+        let lengths = dd.times(to.dot(to)).root();
+        let per = Jet::constant(T::constant(1.0)).over(dd);
+        std::array::from_fn(|i| {
+            let along = n.coordinate(i);
+            Jet3::unit(i)
+                .minus(n.times(along))
+                .times(de)
+                .plus(n.cross(Jet3::unit(i)).times(triple))
+                .plus(n.times(along.times(lengths)))
+                .times(per)
+        })
+    }
+
+    /// The columns of M as the rotation about d × e, unbounded where |d| |e| + d · e may be 0 (the second way of
+    /// [`Jet3::similarity_onto`]).
+    ///
+    /// # Preconditions
+    /// |d|² lies above 0.
+    fn rotation_in_space(self, to: Jet3<T, N>) -> [Jet3<T, N>; 3] {
+        let d = self;
+        let (dd, de) = (d.dot(d), d.dot(to));
+        let w = dd.times(to.dot(to)).root().plus(de);
+        if !positive(w) {
+            return unbounded();
+        }
+        let k = d.cross(to);
+        let one = Jet::constant(T::constant(1.0));
+        let (scale, per_w) = (one.over(dd), one.over(w));
+        std::array::from_fn(|i| {
+            Jet3::unit(i)
+                .times(de)
+                .plus(k.cross(Jet3::unit(i)))
+                .plus(k.times(k.coordinate(i).times(per_w)))
+                .times(scale)
+        })
     }
 }
 
@@ -684,6 +823,261 @@ mod tests {
         // The map with the columns of the identity times t is the vector times t.
         let columns = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| Jet3::of([e * t, e, Vec3::ZERO]));
         assert_eq!(a.mapped(&columns).at(1), a.at(1) * t + a.at(0));
+    }
+
+    /// The vector with the coordinates `a` at the variable t of a straight line: a + t · b, as a jet of the order N − 1.
+    fn line_of<T: JetScalar, const N: usize>(a: Vec3, b: Vec3, t: T) -> Jet3<T, N> {
+        let at = |k: usize| {
+            let mut derivatives = [T::constant(0.0); N];
+            derivatives[0] = T::constant(a.component(k)).plus(t.scaled(b.component(k)));
+            if N > 1 {
+                derivatives[1] = T::constant(b.component(k));
+            }
+            Jet::new(derivatives)
+        };
+        Jet3::new([at(0), at(1), at(2)])
+    }
+
+    #[test]
+    fn the_similarity_onto_a_vector_is_the_smallest_turn_scaled() {
+        let (d, e) = (Vec3::new(1.0, 2.0, -0.5), Vec3::new(-0.3, 0.7, 2.0));
+        let m = line_of::<f64, 1>(d, Vec3::ZERO, 0.0).similarity_onto(line_of::<f64, 1>(e, Vec3::ZERO, 0.0), None);
+        let columns = m.map(|c| c.at(0));
+        let apply = |x: Vec3| columns[0] * x.x + columns[1] * x.y + columns[2] * x.z;
+        let scale = e.length() / d.length();
+        // M d = e, and M is the scale times a rotation: its columns are orthogonal of the length of the scale, right-handed.
+        assert!(apply(d).dist(e) < 1e-12);
+        for (i, c) in columns.iter().enumerate() {
+            assert!((c.length() - scale).abs() < 1e-12, "column {i}");
+            assert!(c.dot(columns[(i + 1) % 3]).abs() < 1e-12);
+        }
+        assert!((columns[0].cross(columns[1]).dot(columns[2]) - scale * scale * scale).abs() < 1e-12);
+        // It turns about d × e, which it leaves along itself, by the angle between d and e: the trace of a rotation is
+        // 1 + 2 cos of its angle.
+        let axis = d.cross(e);
+        assert!(apply(axis).dist(axis * scale) < 1e-12);
+        let trace = columns[0].x + columns[1].y + columns[2].z;
+        assert!((trace / scale - (1.0 + 2.0 * crate::cos(d.angle(e)))).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_derivative_of_a_similarity_is_that_of_its_columns_and_its_enclosure_holds_every_sample() {
+        // d(t) = d0 + t a and e(t) = e0 + t b at t = 0.3: the columns of the jet against central differences of the
+        // columns at points.
+        let (d0, a) = (Vec3::new(1.0, 2.0, -0.5), Vec3::new(0.2, -0.4, 0.3));
+        let (e0, b) = (Vec3::new(-0.3, 0.7, 2.0), Vec3::new(0.5, 0.1, -0.2));
+        let columns_at = |t: f64| {
+            line_of::<f64, 1>(d0, a, t)
+                .similarity_onto(line_of::<f64, 1>(e0, b, t), None)
+                .map(|c| c.at(0))
+        };
+        let t = 0.3;
+        let jet = line_of::<f64, 2>(d0, a, t).similarity_onto(line_of::<f64, 2>(e0, b, t), None);
+        let h = 1e-6;
+        let (before, after) = (columns_at(t - h), columns_at(t + h));
+        for i in 0..3 {
+            let slope = (after[i] - before[i]) * (0.5 / h);
+            assert!(jet[i].at(1).dist(slope) < 1e-7, "column {i}");
+        }
+        // Over t in [0.2, 0.4] the enclosure of the jet holds the value and the slope at every sample.
+        let range = Range::new(0.2, 0.4);
+        let boxed = line_of::<Range, 2>(d0, a, range).similarity_onto(line_of::<Range, 2>(e0, b, range), None);
+        for step in 0..=10 {
+            let t = 0.2 + 0.02 * f64::from(step);
+            let point = line_of::<f64, 2>(d0, a, t).similarity_onto(line_of::<f64, 2>(e0, b, t), None);
+            for i in 0..3 {
+                for derivative in 0..2 {
+                    let (value, ranges) = (point[i].at(derivative), boxed[i].ranges(derivative));
+                    for (k, r) in ranges.iter().enumerate() {
+                        let (lo, hi) = r.ends();
+                        let x = value.component(k);
+                        assert!(
+                            lo <= x && x <= hi,
+                            "column {i}, derivative {derivative}, coordinate {k}"
+                        );
+                    }
+                }
+            }
+        }
+        // Where the target may lie against the vector there is no smallest turn: the enclosure is unbounded.
+        let spread = |x: f64| [Range::point(x), Range::new(-1e-3, 1e-3), Range::new(-1e-3, 1e-3)];
+        let along: Jet3<Range, 2> = Jet3::constant(spread(1.0));
+        let against: Jet3<Range, 2> = Jet3::constant(spread(-2.0));
+        let [x, ..] = along.similarity_onto(against, None);
+        assert_eq!(x.coordinate(0).value(), Range::ALL);
+    }
+
+    /// The vector a + t · b in the plane spanned by the vectors `basis` (coordinates `a` and `b` in them), as a jet of
+    /// the order N − 1.
+    fn in_plane<T: JetScalar, const N: usize>(basis: [Vec3; 2], a: [f64; 2], b: [f64; 2], t: T) -> Jet3<T, N> {
+        let at = |k: usize| {
+            let mut derivatives = [T::constant(0.0); N];
+            let (u, v) = (basis[0].component(k), basis[1].component(k));
+            derivatives[0] = T::constant(a[0] * u + a[1] * v).plus(t.scaled(b[0] * u + b[1] * v));
+            if N > 1 {
+                derivatives[1] = T::constant(b[0] * u + b[1] * v);
+            }
+            Jet::new(derivatives)
+        };
+        Jet3::new([at(0), at(1), at(2)])
+    }
+
+    /// The unit vector across a plane that no coordinate axis lies across, and an orthonormal basis of the plane.
+    fn tilted_plane() -> (Vec3, [Vec3; 2]) {
+        let n = Vec3::new(1.0, 2.0, 2.0).normalized().expect("not zero");
+        let u = n.any_perpendicular().cross(n).normalized().expect("across n");
+        (n, [u, n.cross(u)])
+    }
+
+    /// Whether every sample of the exact columns lies in the ranges of `columns`, in every place.
+    fn encloses_samples(columns: &[Jet3<Range, 2>; 3], samples: &[[Jet3<f64, 2>; 3]]) -> bool {
+        samples.iter().all(|exact| {
+            (0..3).all(|i| {
+                (0..2).all(|k| {
+                    columns[i]
+                        .ranges(k)
+                        .iter()
+                        .enumerate()
+                        .all(|(j, r)| r.lo() <= exact[i].at(k).component(j) && exact[i].at(k).component(j) <= r.hi())
+                })
+            })
+        })
+    }
+
+    #[test]
+    fn the_turn_about_the_axis_of_a_plane_is_the_smallest_rotation_where_both_are_defined() {
+        // d(t) and e(t) in a tilted plane, e at about 70° from d, away from a half turn.
+        let (n, basis) = tilted_plane();
+        let (a, b) = ([1.0, 0.3], [0.1, -0.2]);
+        let (c, w) = ([0.3, 1.1], [-0.4, 0.2]);
+        let t = 0.3;
+        let (d, e) = (in_plane::<f64, 2>(basis, a, b, t), in_plane::<f64, 2>(basis, c, w, t));
+        let (about, general) = (d.similarity_onto(e, Some(n)), d.similarity_onto(e, None));
+        for i in 0..3 {
+            for k in 0..2 {
+                assert!(
+                    about[i].at(k).dist(general[i].at(k)) < 1e-12,
+                    "column {i}, derivative {k}"
+                );
+            }
+        }
+        // Over ranges: both enclose every sample of the exact columns, in a plane across a coordinate axis, where the
+        // turn lies within the rotation in space, and in the tilted plane, where the boxes have width across the axis.
+        let range = Range::new(0.2, 0.4);
+        let samples = |basis: [Vec3; 2]| -> Vec<[Jet3<f64, 2>; 3]> {
+            (0..=10)
+                .map(|step| {
+                    let t = 0.2 + 0.02 * f64::from(step);
+                    in_plane::<f64, 2>(basis, a, b, t).similarity_onto(in_plane::<f64, 2>(basis, c, w, t), None)
+                })
+                .collect()
+        };
+        for (axis, basis) in [(Vec3::Z, [Vec3::X, Vec3::Y]), (n, basis)] {
+            let (d, e) = (
+                in_plane::<Range, 2>(basis, a, b, range),
+                in_plane::<Range, 2>(basis, c, w, range),
+            );
+            let (about, general) = (d.similarity_onto(e, Some(axis)), d.similarity_onto(e, None));
+            let exact = samples(basis);
+            assert!(encloses_samples(&about, &exact), "about {axis:?}");
+            assert!(encloses_samples(&general, &exact), "general, axis {axis:?}");
+        }
+        // The plane is known to a tolerance: a part ε out of it moves the turn by ε over the length of d, in angle.
+        let epsilon = 1e-6;
+        let lifted = |jet: Jet3<f64, 2>| {
+            let z = Jet::new([epsilon, 0.0]);
+            Jet3::new([jet.coordinate(0), jet.coordinate(1), z])
+        };
+        let xy = [Vec3::X, Vec3::Y];
+        let (d, e) = (in_plane::<f64, 2>(xy, a, b, t), in_plane::<f64, 2>(xy, c, w, t));
+        let (about, general) = (
+            d.similarity_onto(e, Some(Vec3::Z)),
+            lifted(d).similarity_onto(lifted(e), None),
+        );
+        let size = d.at(0).length();
+        for i in 0..3 {
+            assert!(
+                about[i].at(0).dist(general[i].at(0)) < 10.0 * epsilon / size * about[i].at(0).length(),
+                "{i}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_turn_about_the_axis_of_a_plane_passes_a_half_turn_where_the_rotation_in_space_has_no_bound() {
+        // d = (1, 0, 0) and e(t) = (−2, t, 0) in the plane z = 0: e lies against d at t = 0 and the angle passes π.
+        // The columns of M are (−2, t, 0), (−t, −2, 0) and (0, 0, |e|), smooth in t.
+        let xy = [Vec3::X, Vec3::Y];
+        let (d, e) = (
+            |t: f64| in_plane::<f64, 2>(xy, [1.0, 0.0], [0.0, 0.0], t),
+            |t: f64| in_plane::<f64, 2>(xy, [-2.0, 0.0], [0.0, 1.0], t),
+        );
+        for t in [-1e-3, 0.0, 1e-3, 0.2] {
+            let [x, y, z] = d(t).similarity_onto(e(t), Some(Vec3::Z));
+            let length = crate::sqrt(4.0 + t * t);
+            assert!(
+                x.at(0).dist(Vec3::new(-2.0, t, 0.0)) < 1e-12 && x.at(1).dist(Vec3::Y) < 1e-12,
+                "x at {t}"
+            );
+            assert!(
+                y.at(0).dist(Vec3::new(-t, -2.0, 0.0)) < 1e-12 && y.at(1).dist(-Vec3::X) < 1e-12,
+                "y at {t}"
+            );
+            assert!(z.at(0).dist(Vec3::new(0.0, 0.0, length)) < 1e-12, "z at {t}");
+            assert!(z.at(1).dist(Vec3::new(0.0, 0.0, t / length)) < 1e-12, "z at {t}");
+        }
+        // Over a range that holds the half turn the enclosure is bounded and holds the exact columns, where the
+        // rotation in space has none.
+        let range = Range::new(-0.5, 0.5);
+        let (dr, er) = (
+            in_plane::<Range, 2>(xy, [1.0, 0.0], [0.0, 0.0], range),
+            in_plane::<Range, 2>(xy, [-2.0, 0.0], [0.0, 1.0], range),
+        );
+        let unbounded = dr.similarity_onto(er, None);
+        assert!(unbounded.iter().all(|c| c.ranges(0).iter().all(|r| *r == Range::ALL)));
+        let columns = dr.similarity_onto(er, Some(Vec3::Z));
+        assert!((0..3).all(|i| (0..2).all(|k| {
+            columns[i]
+                .ranges(k)
+                .iter()
+                .all(|r| r.lo().is_finite() && r.hi().is_finite())
+        })));
+        let exact: Vec<_> = (0..=10)
+            .map(|step| {
+                let t = -0.5 + 0.1 * f64::from(step);
+                d(t).similarity_onto(e(t), Some(Vec3::Z))
+            })
+            .collect();
+        assert!(encloses_samples(&columns, &exact));
+    }
+
+    #[test]
+    fn a_similarity_has_no_bound_where_the_vector_may_be_zero_or_the_axis_of_the_rotation_is_not_fixed() {
+        let unbounded = |columns: [Jet3<Range, 2>; 3]| {
+            columns
+                .iter()
+                .all(|c| (0..2).all(|k| c.ranges(k).iter().all(|r| *r == Range::ALL)))
+        };
+        // The vector exactly 0 (not 0 as the exact 0 times an unbounded quotient is), or holding 0, with or without an
+        // axis.
+        let zero: Jet3<Range, 2> = Jet3::constant([Range::point(0.0); 3]);
+        let e = Jet3::constant([Range::point(1.0), Range::point(0.0), Range::point(0.0)]);
+        let holds_zero = Jet3::constant([Range::new(-1.0, 1.0), Range::point(0.0), Range::point(0.0)]);
+        for about in [None, Some(Vec3::Z)] {
+            assert!(unbounded(zero.similarity_onto(e, about)));
+            assert!(unbounded(holds_zero.similarity_onto(e, about)));
+        }
+        // A pair exactly against each other, without an axis, over ranges and at a point.
+        let against = Jet3::constant([Range::point(-2.0), Range::point(0.0), Range::point(0.0)]);
+        assert!(unbounded(e.similarity_onto(against, None)));
+        let at_a_point: [Jet3<f64, 1>; 3] =
+            Jet3::constant([1.0, 0.0, 0.0]).similarity_onto(Jet3::constant([-2.0, 0.0, 0.0]), None);
+        assert!(at_a_point.iter().all(|c| c.at(0).x.is_infinite()));
+        // Against each other within a box that spreads in space: the axis of the rotation swings.
+        let spread = |x: f64| [Range::point(x), Range::new(-1e-3, 1e-3), Range::new(-1e-3, 1e-3)];
+        let (along, against): (Jet3<Range, 2>, Jet3<Range, 2>) =
+            (Jet3::constant(spread(1.0)), Jet3::constant(spread(-2.0)));
+        assert!(unbounded(along.similarity_onto(against, None)));
     }
 
     #[test]

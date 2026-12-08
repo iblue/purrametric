@@ -85,6 +85,7 @@ mod knots;
 mod line;
 mod line2;
 mod loft_surface;
+mod measured_chain;
 mod metric;
 mod normal_cone;
 mod nurbs;
@@ -108,6 +109,7 @@ mod pieces;
 mod plane;
 mod revolution;
 mod ribbon;
+mod row_fit;
 mod singularity;
 mod sinusoid2;
 mod sphere;
@@ -195,6 +197,7 @@ pub use knots::{
 pub use line::Line;
 pub use line2::Line2;
 pub use loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
+pub use measured_chain::{MeasuredChain, place_at_arc};
 pub use metric::{
     ARC_UNKNOWNS, CurveJet, FlatMetric, MeasuredLength, MetricForm, MetricLength, PlaneMetric, SEGMENT_UNKNOWNS,
     SymmetricForm2,
@@ -218,6 +221,7 @@ pub use pieces::{
 pub use plane::Plane;
 pub use revolution::CUBIC_SPLINE_ERROR;
 pub use ribbon::{RIBBON_MAX_ORDER, RIBBON_POINTS, Ribbon};
+pub use row_fit::{FitRun, RowFit};
 pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};
 pub use sinusoid2::Sinusoid2;
 pub use sphere::Sphere;

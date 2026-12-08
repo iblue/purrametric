@@ -2208,7 +2208,7 @@ export const en = {
   'subd.error.Cage.CrossesAxis': 'A profile crosses the axis or touches it away from its ends.',
   'subd.error.Cage.PathUnsupported': 'The {parameter} has no frame that carries a profile along it.',
   'subd.error.Cage.SweepFolds':
-    'The profile reaches the centre of curvature of the path or lies beyond it, so the surface it sweeps folds over itself.',
+    'The profile does not pass through its plane to one side as it is carried along the path: a part of it reaches the centre of the motion (the centre of curvature of the path, the axis of a turn, the centre of the scale and turn to the rail) or runs the other way than another part, so the surface it sweeps folds over itself.',
   'subd.error.Cage.RailDegenerate':
     'The marked point lies on the path or the rail passes through the path, so the profile cannot follow the rail.',
   'subd.error.Cage.ZeroVolume': 'The closed result encloses no volume.',

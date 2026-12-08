@@ -3,10 +3,11 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::sync::Arc;
 
+use pm_geometry::test_support::{rounded_skew_quadrilateral, two_half_circles_and_a_line};
 use pm_geometry::{
     ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, KnotVector, Line, NurbsCurve, SurfaceCurve,
 };
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3};
 
 use crate::curve_test_support::{
     arc, built, circle, corner, distance_to, frame_at, limits, line, line_piece, radius_of,
@@ -311,4 +312,202 @@ fn a_profile_of_a_plane_the_path_runs_in_is_a_flat_ribbon_and_is_not_refused() {
     let path = arc(Vec3::ZERO, Vec3::Z, 10.0, 0.0, FRAC_PI_2);
     let profile = arc(Vec3::new(10.0, 0.0, 0.0), Vec3::Z, 1.0, FRAC_PI_4, 3.0 * FRAC_PI_4);
     built(&Cage::new(), sweep(vec![profile], path, [3, 6]));
+}
+
+/// The unit vector across z that is −y turned about z by `degrees`.
+fn across_z(degrees: f64) -> Vec3 {
+    Transform::from_rotation_about(Vec3::ZERO, Vec3::Z, degrees * PI / 180.0).apply_vector(-Vec3::Y)
+}
+
+/// A strip along the closed path of lines and arcs of radius 1 whose frame comes back turned by 60°
+/// ([`rounded_skew_quadrilateral`]), of a segment of the length `length` from its start along the unit vector `direction`
+/// across the path there.
+fn strip_along_the_skew_loop(direction: Vec3, length: f64) -> CageOp {
+    sweep(
+        vec![line(Vec3::ZERO, direction * length)],
+        rounded_skew_quadrilateral(),
+        [2, 200],
+    )
+}
+
+#[test]
+fn a_closed_path_whose_frame_comes_back_turned_closes_by_a_twist_that_is_judged_with_it() {
+    let base = Cage::new();
+    // A segment of 0.9 across the path, short of the centre of every arc of radius 1, builds a closed strip: the twist
+    // takes the turn of the frame away along the path, so that the last row meets the first. Every row has its far end
+    // within 2.5 spacings of the rows along the path of the far end of the row before it, the last of them to the
+    // first as well; without the twist the last row would stand turned by 60° about the path, its far end 0.9 away
+    // from where the first expects it, against a spacing of 0.27.
+    let cage = built(&base, strip_along_the_skew_loop(-Vec3::Y, 0.9)).cage;
+    assert_eq!((cage.vertex_count(), cage.face_count()), (3 * 200, 2 * 200));
+    assert_eq!(characteristic(&cage), 0, "a closed strip: a ring");
+    let limit = limits(&cage);
+    let spacing = rounded_skew_quadrilateral().length().expect("a length") / 200.0;
+    for row in 0..200 {
+        let next = (row + 1) % 200;
+        let step = limit[row * 3 + 2].dist(limit[next * 3 + 2]);
+        assert!(
+            step < 2.5 * spacing,
+            "row {row} to {next}: {step} against the spacing {spacing}"
+        );
+    }
+    // A segment of 1.5 along the vector turned from −y by −120° about z: carried along the path by the frame with the
+    // twist, a part of 0.73 of it lies along the radius of some arc, so that it passes the centre of curvature
+    // (1.5 · 0.73 above the radius 1) and the surface folds; without the twist that part would be 0.26 and it would not
+    // ([`ChainCarriage::closed_by_twist`], tested there). The refusal comes before the rows: with 7 or 2000 of them alike.
+    for rows in [7, 200] {
+        let op = sweep(
+            vec![line(Vec3::ZERO, across_z(-120.0) * 1.5)],
+            rounded_skew_quadrilateral(),
+            [2, rows],
+        );
+        assert_eq!(fails(&base, op), CageError::SweepFolds, "{rows} rows");
+    }
+    // Turned by 60° it lies along the radius by at most 0.53 with the twist, 1.00 without it: a segment of 1.0 builds, which
+    // the judgement of the carriage without its twist would have refused (1.0 · 1.00 reaches the radius).
+    built(&base, strip_along_the_skew_loop(across_z(60.0), 1.0));
+}
+
+#[test]
+fn a_corner_the_frame_is_not_turned_at_leaves_a_twist_that_closes_the_path_unsupported() {
+    // Two half circles and a line back, the frame returned turned by half a turn about the tangent at the start, the corners
+    // of the line at which the frame does not turn: the twist about the tangent of the line is no turn about the tangent
+    // at the start, and the path is refused as no frame carries it along.
+    let path = two_half_circles_and_a_line();
+    let profile = line(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.5));
+    assert_eq!(
+        fails(&Cage::new(), sweep(vec![profile], path, [2, 24])),
+        CageError::PathUnsupported(Parameter::Path)
+    );
+}
+
+#[test]
+fn a_second_rail_that_takes_the_profile_through_its_plane_one_way_builds_and_both_ways_is_refused() {
+    // A profile along x from (1, 0, 2) to (2, 0, 2), in the plane z = 2, carried along z for 2, with the marked point (1, 0, 2)
+    // at its start. Where the rail point is P(s) + σ(s) (1, 0, 2), a scale about the path point P(s) = (0, 0, s) with no
+    // turn, a point of the profile at x moves to (σ x, 0, s + 2 σ): along the normal z at the speed 1 + 2 σ′, the same
+    // for all of them. The rail along z + r (1, 0, 2) per length of the path has σ′ = r: for r = 0.1 the speed is 1.2,
+    // forward everywhere, and the sweep builds with the marked point on the rail.
+    let profile = line(Vec3::new(1.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0));
+    let path = line(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0));
+    let mark = Vec3::new(1.0, 0.0, 2.0);
+    let direction = |r: f64| Vec3::Z + mark * r;
+    let with_rail = |rail: CurveChain, rows: u32| {
+        CageOp::Sweep(SweepParameters {
+            profiles: vec![profile.clone()],
+            path: path.clone(),
+            rail: Some(SweepRail { chain: rail, mark }),
+            faces: [2, rows],
+        })
+    };
+    let steady = line(mark, mark + direction(0.1) * 2.0);
+    let cage = built(&Cage::new(), with_rail(steady.clone(), 4)).cage;
+    let limit = limits(&cage);
+    for row in 0..5 {
+        assert!(
+            distance_to(&steady, limit[row * 3]) < LINEAR_RESOLUTION,
+            "the marked point of row {row}"
+        );
+    }
+    // A rail that runs z + 0.1 (1, 0, 2) for the first half of the path and z − 0.9 (1, 0, 2) for the second: the speed 1.2
+    // and then −0.8, forward and then backward through the plane, so that the surface folds at the middle of the
+    // path. The two legs have the length of √1.45 per length of the path each, so the share of the path is the share of
+    // the rail; σ = 1 + 0.1 s then 1.1 − 0.9 (s − 1), 0.2 at the end, above 0. The decision is on the motion, not on the
+    // rows: with rows on both sides of the fold (4), with one at it (2) and with none between its sides (3).
+    let corner = mark + direction(0.1);
+    let folding = CurveChain::new(
+        [(mark, corner), (corner, corner + direction(-0.9))]
+            .map(|(from, to)| line_piece(from, to))
+            .to_vec(),
+        false,
+    );
+    for rows in [2, 3, 4] {
+        assert_eq!(
+            fails(&Cage::new(), with_rail(folding.clone(), rows)),
+            CageError::SweepFolds,
+            "{rows} rows"
+        );
+    }
+    // Both ways at once, the speed −0.8 along the whole of a path of 1: the profile runs backwards through its plane and
+    // the surface does not fold.
+    let short = line(Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0));
+    let backwards = CageOp::Sweep(SweepParameters {
+        profiles: vec![profile.clone()],
+        path: short,
+        rail: Some(SweepRail {
+            chain: line(mark, mark + direction(-0.9)),
+            mark,
+        }),
+        faces: [2, 3],
+    });
+    built(&Cage::new(), backwards);
+}
+
+#[test]
+fn a_second_rail_that_takes_the_marked_point_through_a_half_turn_in_the_plane_of_the_path_builds_with_it_on_the_rail() {
+    // The path is the arc of radius 10 about the origin in z = 0 from (10, 0, 0) through 1.0 rad, the profile the segment
+    // from (10, 0, 0) to (14, 0, 0) with its end as the marked point, and the rail the line from (6, 1, 0) to (4, 3, 0):
+    // the offset of the carried marked point from the path point, 4 (cos t, sin t, 0), and that of the rail point from it
+    // turn about z, and the angle from the first to the second grows from 2.90 to 3.46 and passes π at t = 0.13, so
+    // that the smallest rotation in space has no axis there. The speed of the profile through its plane is below −0.15
+    // along the whole path (by central differences of the exact rows), so that the surface does not fold, and the sweep
+    // builds with the marked point on the rail at every row.
+    let path = arc(Vec3::ZERO, Vec3::Z, 10.0, 0.0, 1.0);
+    let profile = line(Vec3::new(10.0, 0.0, 0.0), Vec3::new(14.0, 0.0, 0.0));
+    let rail = line(Vec3::new(6.0, 1.0, 0.0), Vec3::new(4.0, 3.0, 0.0));
+    let op = CageOp::Sweep(SweepParameters {
+        profiles: vec![profile],
+        path,
+        rail: Some(SweepRail {
+            chain: rail.clone(),
+            mark: Vec3::new(14.0, 0.0, 0.0),
+        }),
+        faces: [2, 8],
+    });
+    let limit = limits(&built(&Cage::new(), op).cage);
+    for row in 0..9 {
+        assert!(
+            distance_to(&rail, limit[row * 3 + 2]) < LINEAR_RESOLUTION,
+            "the marked point of row {row}"
+        );
+        assert!(
+            limit[row * 3].z.abs() < LINEAR_RESOLUTION,
+            "row {row} stays in the plane"
+        );
+    }
+}
+
+#[test]
+fn rows_whose_marked_point_lies_exactly_against_the_rail_point_turn_by_a_half_turn_about_the_normal_of_the_plane() {
+    // The path the arc of radius 10 about the origin from (10, 0, 0) through 1.2 rad and a rail the concentric arc of
+    // radius 6: for the marked point (14, 0, 0) the offsets from the path point, 4 P̂ and −4 P̂ with P̂ the direction of the
+    // path point, lie against each other at every row. In the plane z = 0 the turn is by π about z: a point q of the
+    // profile goes to 2 P − q, turned with the path, so that the profile from (10, 0, 0) to (14, 3, 0) becomes the
+    // segment from (10, 0, 0) to (6, −3, 0) at the start and turns about the origin with the path point. About an axis
+    // across the offsets, as the turn between two directions against each other takes in space, it would lie at (6, 3, 0).
+    let path = arc(Vec3::ZERO, Vec3::Z, 10.0, 0.0, 1.2);
+    let rail = arc(Vec3::ZERO, Vec3::Z, 6.0, 0.0, 1.2);
+    let profile = line(Vec3::new(10.0, 0.0, 0.0), Vec3::new(14.0, 3.0, 0.0));
+    let op = CageOp::Sweep(SweepParameters {
+        profiles: vec![profile],
+        path,
+        rail: Some(SweepRail {
+            chain: rail,
+            mark: Vec3::new(14.0, 0.0, 0.0),
+        }),
+        faces: [2, 4],
+    });
+    let limit = limits(&built(&Cage::new(), op).cage);
+    for row in 0..5 {
+        let turn = Transform::from_rotation(Vec3::Z, 1.2 * row as f64 / 4.0);
+        for (j, u) in [0.0, 0.5, 1.0].into_iter().enumerate() {
+            let q = Vec3::new(10.0 + 4.0 * u, 3.0 * u, 0.0);
+            let expected = turn.apply_point(Vec3::new(20.0, 0.0, 0.0) - q);
+            assert!(
+                limit[row * 3 + j].dist(expected) < LINEAR_RESOLUTION,
+                "row {row}, point {j}: {:?} against {expected:?}",
+                limit[row * 3 + j]
+            );
+        }
+    }
 }

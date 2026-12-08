@@ -769,7 +769,7 @@ fn forward_side(
             }
         })
         .collect();
-    match motion.plane_crossing(&curves, place.apply_vector(p.normal), (to, forward), tol) {
+    match motion.plane_crossing(&curves, place.apply_vector(p.normal), (to, forward), None, tol) {
         PlaneCrossing::Forward => Some(true),
         PlaneCrossing::Backward => Some(false),
         PlaneCrossing::Along | PlaneCrossing::Folds => None,

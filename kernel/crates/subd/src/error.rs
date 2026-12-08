@@ -375,11 +375,14 @@ pub enum CageError {
     /// A profile of a Revolve crosses the axis, or touches it other than at an end.
     CrossesAxis,
     /// The path of the parameter has no frame that carries a profile along it: a curve that is no curve of the sweeps of
-    /// the kernel (a rational NURBS curve, a curve on a surface that is no helix).
+    /// the kernel (a rational NURBS curve, a curve on a surface that is no helix), a closed path whose frame does not
+    /// come back to the start with its tangent, or one whose frame comes back turned about it but that no twist about
+    /// the tangent of the path closes (a corner that the frame does not turn at).
     PathUnsupported(Parameter),
-    /// The frame that carries a profile along the path carries a point of it backwards through its plane, or past the
-    /// centre of curvature of the path, so the surface it sweeps folds over itself: a part of the profile reaches the
-    /// centre of curvature of the path or lies beyond it.
+    /// The motion of the rows (the frame that carries a profile along the path, the twist that closes a closed path, the
+    /// scale and turn to a second rail) carries a point of the profile backwards through its plane, or to rest, or one
+    /// piece forward in one place and backward in another, so the surface it sweeps folds over itself: a part of the
+    /// profile reaches the centre of the motion (the centre of curvature of the path, the axis of a turn).
     SweepFolds,
     /// The marked point of a profile lies on the path, or the rail passes through the path: the profile cannot be scaled
     /// and turned to keep the point on the rail.

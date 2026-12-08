@@ -24,10 +24,9 @@ use std::cmp::Ordering;
 use std::ops::Range;
 
 use pm_geometric_algorithms::PreparedCurve;
-use pm_geometry::{ChainPiece, CurveChain, CurveEval, JointKind};
+use pm_geometry::{ChainPiece, CurveChain, CurveEval, JointKind, place_at_arc};
 use pm_numerics::{
-    Cholesky, Comparison, LINEAR_RESOLUTION, SymmetricEnvelope, Vec3, clamp_exact, classify, compare_exact,
-    compare_with_tolerance,
+    Cholesky, Comparison, LINEAR_RESOLUTION, SymmetricEnvelope, Vec3, classify, compare_exact, compare_with_tolerance,
 };
 
 use crate::error::{CageError, Parameter};
@@ -488,35 +487,8 @@ fn piece_lengths(pieces: &[ChainPiece], which: Parameter) -> Result<Vec<f64>, Ca
 /// # Errors
 /// [`CageError::CurveNotMeasurable`] with `which` where the search for the parameter does not converge.
 fn locate(pieces: &[ChainPiece], lengths: &[f64], arc: f64, which: Parameter) -> Result<(usize, f64, Vec3), CageError> {
-    let mut before = 0.0;
-    let mut chosen = pieces.len() - 1;
-    for (k, &length) in lengths.iter().enumerate() {
-        let after = before + length;
-        if compare_exact(
-            arc,
-            after,
-            "an arc length against the end of a piece, both sums of the same lengths: the piece that holds the arc",
-        ) != Ordering::Greater
-        {
-            chosen = k;
-            break;
-        }
-        before = after;
-    }
-    let piece = &pieces[chosen];
-    let share = clamp_exact(
-        (arc - before) / lengths[chosen],
-        0.0,
-        1.0,
-        "a share of a piece, rounded a little beyond its ends where the arc lies at a joint",
-    );
-    // The share counts in the direction of travel, the curve measures it from its own start.
-    let along = if piece.reversed { 1.0 - share } else { share };
-    let t = piece
-        .curve
-        .at_length_share(piece.t0, piece.t1, along)
-        .map_err(|_| CageError::CurveNotMeasurable(which))?;
-    Ok((chosen, t, piece.curve.eval(t)))
+    let (chosen, t) = place_at_arc(pieces, lengths, arc).map_err(|_| CageError::CurveNotMeasurable(which))?;
+    Ok((chosen, t, pieces[chosen].curve.eval(t)))
 }
 
 /// The place of a chain nearest to a point: the piece, the parameter of its curve there and the distance.
@@ -580,73 +552,6 @@ pub fn nearest_place(chain: &CurveChain, point: Vec3) -> (usize, f64, f64) {
 pub fn restarted_at(chain: &CurveChain, place: (usize, f64)) -> CurveChain {
     let (open, _) = chain.opened(Some(place));
     CurveChain::new(open.pieces().to_vec(), true)
-}
-
-/// A chain of curves measured once, so that points at given shares of its arc length can be asked for: the point of a rail
-/// that corresponds to a point of a path.
-///
-/// Invariant: `lengths` are the lengths of the pieces of `chain`, each above 0. Established by [`ChainSampler::new`].
-///
-/// # Cost
-/// The chain and a length per piece.
-///
-/// # Examples
-/// ```
-/// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
-/// use pm_numerics::Vec3;
-/// use pm_subd::{ChainSampler, Parameter};
-///
-/// // A line of length 8 along x: the point at the share 3/4 of its length is at x = 6.
-/// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-/// let chain = CurveChain::new(vec![ChainPiece::new(line, 0.0, 8.0, false)], false);
-/// let sampler = ChainSampler::new(&chain, Parameter::Rail).expect("a line");
-/// assert!(sampler.at(0.75).expect("a point").dist(Vec3::new(6.0, 0.0, 0.0)) < 1e-12);
-/// ```
-#[derive(Clone, Debug)]
-pub struct ChainSampler {
-    chain: CurveChain,
-    lengths: Vec<f64>,
-    which: Parameter,
-}
-
-impl ChainSampler {
-    /// The sampler of a chain.
-    ///
-    /// # Parameters
-    /// - `chain`: the chain, closed or open.
-    /// - `which`: the parameter the chain is, for the errors.
-    ///
-    /// # Errors
-    /// [`CageError::CurveNotMeasurable`] with `which` if a length does not converge; [`CageError::CurveTooShort`] if the
-    /// chain is no longer than the linear resolution.
-    pub fn new(chain: &CurveChain, which: Parameter) -> Result<ChainSampler, CageError> {
-        let lengths = piece_lengths(chain.pieces(), which)?;
-        if classify(lengths.iter().sum(), LINEAR_RESOLUTION) != Comparison::Greater {
-            return Err(CageError::CurveTooShort(which));
-        }
-        Ok(ChainSampler {
-            chain: chain.clone(),
-            lengths,
-            which,
-        })
-    }
-
-    /// The point of the chain at the share `share` of its arc length from its start, in its direction of travel.
-    ///
-    /// # Parameters
-    /// - `share`: from 0 (the start) to 1 (the end).
-    ///
-    /// # Errors
-    /// [`CageError::CurveNotMeasurable`] where the search for the parameter does not converge.
-    ///
-    /// # Cost
-    /// One search for the parameter: a closed form on a line and a circle, a few dozen lengths otherwise.
-    pub fn at(&self, share: f64) -> Result<Vec3, CageError> {
-        let total: f64 = self.lengths.iter().sum();
-        let share = clamp_exact(share, 0.0, 1.0, "a share of a chain, rounded a little beyond its ends");
-        let (_, _, point) = locate(self.chain.pieces(), &self.lengths, share * total, self.which)?;
-        Ok(point)
-    }
 }
 
 /// A chain of curves fitted: the samples at equal fractions of its arc length between its kinks, in `faces` faces, and

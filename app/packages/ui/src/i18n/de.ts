@@ -2312,7 +2312,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Cage.CrossesAxis': 'Ein Profil kreuzt die Achse oder berührt sie abseits seiner Enden.',
   'subd.error.Cage.PathUnsupported': 'Für {parameter} gibt es kein Bezugssystem, das ein Profil entlang führt.',
   'subd.error.Cage.SweepFolds':
-    'Das Profil erreicht den Krümmungsmittelpunkt des Pfads oder liegt dahinter, die überstrichene Fläche faltet sich deshalb über sich selbst.',
+    'Das Profil geht beim Führen entlang des Pfads nicht nach einer Seite durch seine Ebene: ein Teil erreicht den Mittelpunkt der Bewegung (Krümmungsmittelpunkt des Pfads, Achse einer Drehung, Mittelpunkt der Skalierung und Drehung zur Schiene) oder läuft anders herum als ein anderer Teil, die überstrichene Fläche faltet sich deshalb über sich selbst.',
   'subd.error.Cage.RailDegenerate':
     'Der markierte Punkt liegt auf dem Pfad oder die Schiene geht durch den Pfad, das Profil kann der Schiene nicht folgen.',
   'subd.error.Cage.ZeroVolume': 'Das geschlossene Ergebnis schließt kein Volumen ein.',

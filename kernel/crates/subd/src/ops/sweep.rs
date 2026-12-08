@@ -1,12 +1,14 @@
 //! Sweep: profiles carried along a path in the frame the sweeps of the kernel use for a rigid profile, optionally scaled
 //! and turned to keep a marked point on a second rail.
 
-use pm_geometry::{CarriedCurve, ChainCarriage, Curve, CurveChain, CurveEval, CurvePlane, Frame, PlaneCrossing};
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, atan2, classify};
+use pm_geometry::{
+    CarriedCurve, ChainCarriage, Curve, CurveChain, CurveEval, CurvePlane, Frame, MeasuredChain, PlaneCrossing, RowFit,
+};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify};
 
 use crate::cage::Cage;
 use crate::error::{CageError, Parameter};
-use crate::fit::{ChainSampler, FittedChain, fit_chain};
+use crate::fit::{FittedChain, fit_chain};
 use crate::ops::lattice::{Lattice, LatticeSpec, add_lattice};
 use crate::ops::round::Blueprint;
 use crate::ops::{Outcome, finite};
@@ -16,7 +18,9 @@ use crate::source::GeometrySource;
 ///
 /// The rail point of a row of the sweep is the point of the rail at the same share of its arc length as the path point of
 /// the row has of the path. At every row the profile, carried along the path, is scaled about the path point and turned
-/// about it by the smallest rotation so that the carried marked point lies on the rail point exactly.
+/// about it by the smallest rotation so that the carried marked point lies on the rail point exactly: the rotation about
+/// the normal of the plane where the path, the rail and the marked point lie in one, which turns the marked point through
+/// a half turn like through any other angle.
 ///
 /// Invariant: the marked point is not on the path at any row and the rail does not pass through the path (the profile
 /// would be scaled to nothing or turned about no axis); checked by the tool, not the type.
@@ -63,9 +67,9 @@ pub struct SweepRail {
 /// the tangent along a piece in space, each piece carrying what the pieces before it carried. The profile may lie where it
 /// likes; it is carried as a rigid body from where it is given. A kink of the profile is a vertex whose edges along the
 /// path are creased, and a kink of the path a row whose edges along the profile are creased. A closed path closes the rows;
-/// a path in space whose frame returns turned about the tangent has the turn spread along it as a twist, so that the last
-/// row meets the first. The faces face along the direction of the profile crossed with that of the path; a closed result
-/// faces outward.
+/// a path in space whose frame returns turned about the tangent has the turn spread evenly along its length as a twist
+/// about the tangent ([`ChainCarriage::closed_by_twist`]), so that the last row meets the first. The faces face along
+/// the direction of the profile crossed with that of the path; a closed result faces outward.
 ///
 /// With a rail the profile is also scaled and turned at every row ([`SweepRail`]).
 ///
@@ -84,12 +88,13 @@ pub struct SweepRail {
 /// times as fast as the path, and the spans of the rows of a column differ from one to the next by at most
 /// (1 + f) / (1 − f). A point beyond the plane through the centre of curvature across N (u · N above the radius) moves
 /// backwards, and where the speed changes its sign the swept surface folds. The Sweep refuses such a profile
-/// ([`CageError::SweepFolds`]) before the profile is fitted and any row of it built: each piece of a profile that lies in a plane (a straight
-/// piece in the plane through it that the path crosses most squarely at its start) is judged by the side of that plane
-/// to which the carriage carries its points, the decision of the solid Sweep ([`ChainCarriage::plane_crossing`]): a
-/// point that moves backwards through the plane, or a piece that moves forward in one place and backward in another,
-/// folds. A piece that lies in no plane is not judged, and neither is a sweep with a second rail or along a closed path
-/// whose frame returns turned about the tangent, whose motions are no carriage of the path alone.
+/// ([`CageError::SweepFolds`]) before the profile is fitted and any row of it built: each piece of a profile that lies
+/// in a plane (a straight piece in the plane through it that the path crosses most squarely at its start) is judged by
+/// the side of that plane to which the rows carry its points, the decision of the solid Sweep
+/// ([`ChainCarriage::plane_crossing`]), on the motion the rows have: the carriage, the twist that closes a closed path
+/// and the scale and turn of a second rail. A point that moves backwards through the plane, a point that comes to rest,
+/// or a piece that moves forward in one place and backward in another, folds. A piece that lies in no plane is not
+/// judged.
 ///
 /// # Examples
 /// ```
@@ -153,11 +158,12 @@ impl Mitre {
     }
 }
 
-/// The path of a sweep fitted, and the rigid motion of every row.
+/// The path of a sweep fitted, and the motion of every row.
 ///
 /// Invariant: `rows` and `mitres` have an entry per sample of `path`; the motion of a row carries what lies at the start of
-/// the path to the row, with the twist and the rail applied; a row with a mitre is placed by it instead. Established by
-/// [`carry_along`].
+/// the path to the row, with the twist that closes a closed path and the scale and turn to the rail applied; a row with a
+/// mitre is placed by it instead; `carriage` is the carriage of the path with that twist, `fit` the scale and turn to the
+/// rail of those rows. Established by [`carry_along`].
 pub(crate) struct Carried {
     /// The path fitted: its samples are the places of the rows.
     pub path: FittedChain,
@@ -165,35 +171,31 @@ pub(crate) struct Carried {
     pub rows: Vec<Transform>,
     /// The mitre of every row at a corner of a path that turns at its corners; none for the others.
     pub mitres: Vec<Option<Mitre>>,
-    /// The carriage of the fitted path, without the twist and the rail.
+    /// The carriage of the fitted path, closed by a twist if the path is closed, without the rail.
     pub carriage: ChainCarriage,
+    /// The scale and turn of the rows to the second rail, if the sweep has one.
+    pub fit: Option<RowFit>,
     /// The unit tangent of the path at its start.
     pub tangent: Vec3,
-    /// The angle by which the carriage of a closed path returns turned about the tangent, spread along the path as a
-    /// twist; 0 for an open path.
-    pub turn: f64,
 }
 
 impl Carried {
-    /// Refuses a profile whose surface the carriage folds over itself, before any row of it is sampled.
+    /// Refuses a profile whose surface the motion of the rows folds over itself, before any row of it is sampled.
     ///
-    /// Each piece of the profile is judged by the side of its plane to which the carriage carries its points
-    /// ([`ChainCarriage::plane_crossing`]), the plane being the one the piece lies in; a straight piece lies in every
-    /// plane through it, and is judged in the one the path crosses most squarely at its start, whose normal is the part of
-    /// the tangent of the path across the piece. A piece that lies in no plane is not judged. The carriage is that of the
-    /// rows only without the twist of a closed path and without a second rail, so a path with a twist beyond the angular
-    /// resolution, or a sweep with a rail, is not judged either.
+    /// Each piece of the profile is judged by the side of its plane to which the motion carries its points
+    /// ([`ChainCarriage::plane_crossing`], the twist that closes the path and the scale and turn to the rail included),
+    /// the plane being the one the piece lies in; a straight piece lies in every plane through it, and is judged in the
+    /// one the path crosses most squarely at its start, whose normal is the part of the tangent of the path across the
+    /// piece. A piece that lies in no plane is not judged.
     ///
     /// # Errors
-    /// [`CageError::SweepFolds`] if the carriage carries a point of a piece backwards through its plane, or reaches the
-    /// centre of curvature of the path with it, or carries the piece forward in one place and backward in another.
+    /// [`CageError::SweepFolds`] if the motion carries a point of a piece backwards through its plane, or reaches the
+    /// centre of the motion with it (the centre of curvature of the path, the axis of a turn, the centre of the scale and
+    /// turn to the rail), or carries the piece forward in one place and backward in another.
     ///
     /// # Cost
     /// One decision of [`ChainCarriage::plane_crossing`] per piece of the profile.
-    pub(crate) fn refuse_folds(&self, profile: &CurveChain, rail: Option<&SweepRail>) -> Result<(), CageError> {
-        if rail.is_some() || classify(self.turn.abs(), ANGULAR_RESOLUTION) != Comparison::Within {
-            return Ok(());
-        }
+    pub(crate) fn refuse_folds(&self, profile: &CurveChain) -> Result<(), CageError> {
         for piece in profile.pieces() {
             let Some(normal) = piece_normal(&piece.curve, piece.t0, self.tangent) else {
                 continue;
@@ -204,7 +206,11 @@ impl Carried {
                 t1: piece.t1,
                 analytic: false,
             }];
-            if self.carriage.plane_crossing(&carried, normal, LINEAR_RESOLUTION) == PlaneCrossing::Folds {
+            if self
+                .carriage
+                .plane_crossing(&carried, normal, self.fit.as_ref(), LINEAR_RESOLUTION)
+                == PlaneCrossing::Folds
+            {
                 return Err(CageError::SweepFolds);
             }
         }
@@ -233,34 +239,25 @@ fn piece_normal(curve: &Curve, at: f64, tangent: Vec3) -> Option<Vec3> {
     }
 }
 
-/// The angle by which the carriage of a closed path returns turned about the tangent at its start.
+/// The rail of a sweep measured, and its marked point: what scales and turns the rows.
 ///
 /// # Errors
-/// [`CageError::PathUnsupported`] if the carriage of the closed path does not return to the start with the tangent it
-/// started with, within the linear resolution over the length of the path.
-fn closing_turn(path: &FittedChain, carriage: &ChainCarriage, start: Vec3, tangent: Vec3) -> Result<f64, CageError> {
-    let end = carriage.end();
-    let length = path
-        .chain
-        .length()
-        .map_err(|_| CageError::CurveNotMeasurable(Parameter::Path))?;
-    if !end.apply_point(start).coincides(start, LINEAR_RESOLUTION)
-        || !end
-            .apply_direction(tangent)
-            .is_same_direction_within(tangent, length, LINEAR_RESOLUTION)
-    {
-        return Err(CageError::PathUnsupported(Parameter::Path));
+/// [`CageError::CurveNotMeasurable`] with [`Parameter::Rail`] if a length of the rail does not converge;
+/// [`CageError::CurveTooShort`] if the rail is no longer than the linear resolution.
+fn measured_rail(rail: &SweepRail) -> Result<RowFit, CageError> {
+    let measured = MeasuredChain::new(&rail.chain).map_err(|_| CageError::CurveNotMeasurable(Parameter::Rail))?;
+    if classify(measured.length(), LINEAR_RESOLUTION) != Comparison::Greater {
+        return Err(CageError::CurveTooShort(Parameter::Rail));
     }
-    let across = tangent.any_perpendicular();
-    let carried = end.apply_direction(across);
-    Ok(atan2(tangent.dot(across.cross(carried)), across.dot(carried)))
+    Ok(RowFit::new(measured, rail.mark))
 }
 
-/// Fits the path and finds the rigid motion of every row.
+/// Fits the path and finds the motion of every row.
 ///
 /// With `mitred` the frame turns at the corners of the path, so that what lies across the path stays across it, and the
 /// row at a corner is the ring cut by the plane that bisects the two legs ([`Mitre`]); without, a corner leaves what is
-/// carried as it is.
+/// carried as it is. A closed path whose frame comes back turned about the tangent has the turn taken away evenly over
+/// its length by a twist ([`ChainCarriage::closed_by_twist`]).
 ///
 /// # Parameters
 /// - `path`: the path.
@@ -270,9 +267,11 @@ fn closing_turn(path: &FittedChain, carriage: &ChainCarriage, start: Vec3, tange
 ///
 /// # Errors
 /// The errors of [`fit_chain`](crate::fit_chain) with [`Parameter::Path`]; [`CageError::PathUnsupported`] for a path
-/// without a carriage ([`ChainCarriage::new`]), a closed one whose carriage does not return, or a mitred one that runs
-/// back the way it came at a corner; [`CageError::RailDegenerate`] where the marked point lies on the path or the rail
-/// passes through it at a row.
+/// without a carriage ([`ChainCarriage::new`]), a closed one whose carriage does not return or that no twist about its
+/// tangent closes ([`ChainCarriage::closed_by_twist`]), or a mitred one that runs back the way it came at a corner;
+/// [`CageError::RailDegenerate`] where the marked point lies on the path or the rail passes through it at a row; the
+/// errors of the measure of the rail ([`CageError::CurveNotMeasurable`], [`CageError::CurveTooShort`], with
+/// [`Parameter::Rail`]).
 pub(crate) fn carry_along(
     path: &CurveChain,
     faces: u32,
@@ -287,38 +286,28 @@ pub(crate) fn carry_along(
         ChainCarriage::new(&path.chain)
     }
     .map_err(unsupported)?;
+    let carriage = if path.chain.is_closed() {
+        carriage.closed_by_twist().map_err(unsupported)?
+    } else {
+        carriage
+    };
     let pieces = path.chain.pieces();
     let first = &pieces[0];
-    let start = first.start();
     let tangent = first
         .tangent_at(first.start_parameter())
         .normalized()
         .ok_or(CageError::PathUnsupported(Parameter::Path))?;
-    let turn = if path.chain.is_closed() {
-        closing_turn(&path, &carriage, start, tangent)?
-    } else {
-        0.0
-    };
-    let sampler = rail
-        .map(|rail| ChainSampler::new(&rail.chain, Parameter::Rail))
-        .transpose()?;
-    // The twist that closes a closed path: the share of the turn a row has run.
-    let twisted = |motion: Transform, point: Vec3, share: f64| {
-        let along = motion.apply_direction(tangent);
-        motion.then(&Transform::from_rotation_about(point, along, -turn * share))
-    };
+    let fit = rail.map(measured_rail).transpose()?;
     let mut rows = Vec::with_capacity(path.samples.len());
     let mut mitres = Vec::with_capacity(path.samples.len());
     for (row, sample) in path.samples.iter().enumerate() {
-        let mut motion = twisted(carriage.at(sample.piece, sample.parameter), sample.point, sample.share);
+        let mut motion = carriage.at(sample.piece, sample.parameter);
         let at_corner = mitred && path.strand.kinks().contains(&row);
         mitres.push(if at_corner {
             // The leg before the corner is the piece before the one that begins here; a closed path begun at a corner
             // has the last piece before the first, and its ring has run the whole path.
             let before = (sample.piece + pieces.len() - 1) % pieces.len();
-            let ring = pieces[before].end_parameter();
-            let share = if row == 0 { 1.0 } else { sample.share };
-            let incoming = twisted(carriage.at(before, ring), sample.point, share);
+            let incoming = carriage.at(before, pieces[before].end_parameter());
             let (along, out) = (incoming.apply_direction(tangent), motion.apply_direction(tangent));
             // Two directions that cancel within the angular resolution are a path that runs back: no plane bisects them.
             let sum = along + out;
@@ -335,9 +324,13 @@ pub(crate) fn carry_along(
         } else {
             None
         });
-        if let (Some(rail), Some(sampler)) = (rail, &sampler) {
-            let wanted = sampler.at(sample.share)? - sample.point;
-            let marked = motion.apply_point(rail.mark) - sample.point;
+        if let Some(fit) = &fit {
+            let rail_point = fit
+                .rail()
+                .at_share(sample.share)
+                .map_err(|_| CageError::CurveNotMeasurable(Parameter::Rail))?;
+            let wanted = rail_point - sample.point;
+            let marked = motion.apply_point(fit.mark()) - sample.point;
             let (Some(from), Some(to)) = (marked.normalized(), wanted.normalized()) else {
                 return Err(CageError::RailDegenerate);
             };
@@ -346,13 +339,13 @@ pub(crate) fn carry_along(
             {
                 return Err(CageError::RailDegenerate);
             }
-            motion =
-                motion
-                    .then(&Transform::from_turn_between(sample.point, from, to))
-                    .then(&Transform::from_scale_about(
-                        sample.point,
-                        wanted.length() / marked.length(),
-                    ));
+            let about = carriage.fit_plane(sample.piece, sample.parameter, fit, LINEAR_RESOLUTION);
+            motion = motion
+                .then(&Transform::from_turn_between(sample.point, from, to, about))
+                .then(&Transform::from_scale_about(
+                    sample.point,
+                    wanted.length() / marked.length(),
+                ));
         }
         rows.push(motion);
     }
@@ -361,8 +354,8 @@ pub(crate) fn carry_along(
         rows,
         mitres,
         carriage,
+        fit,
         tangent,
-        turn,
     })
 }
 
@@ -436,7 +429,7 @@ pub(crate) fn run(
     }
     let carried = carry_along(&parameters.path, parameters.faces[1], parameters.rail.as_ref(), false)?;
     for profile in &parameters.profiles {
-        carried.refuse_folds(profile, parameters.rail.as_ref())?;
+        carried.refuse_folds(profile)?;
     }
     let mut blueprint = Blueprint::new();
     for profile in &parameters.profiles {

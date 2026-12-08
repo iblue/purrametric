@@ -467,6 +467,41 @@ impl Curve {
             },
         }
     }
+
+    /// Whether the part [t0, t1] of the curve lies in `plane` within `tol`: a straight curve where its two ends do, a
+    /// curve in a plane of its own ([`Curve::plane`]) where that plane is the given one: its normal parallel to that of
+    /// `plane` within `tol` over the extent of the part ([`Vec3::is_parallel_within`]) and its origin on `plane` within
+    /// `tol`; a curve in space does not.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both in the domain; `tol` is a length.
+    ///
+    /// # Cost
+    /// That of [`Curve::plane`] and of the box of the part.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, Plane};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    ///
+    /// // A circle of radius 2 about the origin in z = 0 lies in that plane, and not in the plane z = 1.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let at = |z: f64| Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("a frame"));
+    /// assert!(circle.lies_in(&at(0.0), (0.0, 1.0), LINEAR_RESOLUTION));
+    /// assert!(!circle.lies_in(&at(1.0), (0.0, 1.0), LINEAR_RESOLUTION));
+    /// ```
+    pub fn lies_in(&self, plane: &Plane, (t0, t1): (f64, f64), tol: f64) -> bool {
+        match self.plane(tol) {
+            CurvePlane::Straight => [t0, t1].iter().all(|&t| plane.holds(self.eval(t), tol)),
+            CurvePlane::In(own) => {
+                let extent = self.bounding_box(t0, t1).diagonal();
+                own.frame().z().is_parallel_within(plane.frame().z(), extent, tol)
+                    && plane.holds(own.frame().origin(), tol)
+            }
+            CurvePlane::Spatial => false,
+        }
+    }
 }
 
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
@@ -1330,6 +1365,45 @@ mod tests {
         let lifted = |by: f64| bezier([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, by), Vec3::Y]).plane(1e-6);
         assert_eq!(lifted(1e-3), CurvePlane::Spatial);
         assert!(matches!(lifted(1e-8), CurvePlane::In(_)));
+    }
+
+    #[test]
+    fn a_curve_lies_in_a_plane_where_its_own_plane_is_that_plane_or_its_straight_part_has_both_ends_in_it() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("a frame");
+        let plane = Plane::new(frame);
+        let tol = 1e-6;
+        // A circle about the origin of the frame, one about a point of the plane, one shifted off it by more than the
+        // tolerance and one turned about a line through its origin by more than the tolerance over its radius.
+        let circle = |origin: Vec3, axis: Vec3| {
+            Curve::Circle(Circle::new(Frame::new(origin, axis, frame.x()).expect("a frame"), 2.0))
+        };
+        let on = frame.origin() + frame.x() * 5.0;
+        let part = (0.0, 1.0);
+        assert!(circle(frame.origin(), frame.z()).lies_in(&plane, part, tol));
+        assert!(circle(on, frame.z()).lies_in(&plane, part, tol));
+        assert!(!circle(on + frame.z() * 2.0 * tol, frame.z()).lies_in(&plane, part, tol));
+        let tilted = (frame.z() + frame.y() * 1e-3).normalized().expect("not zero");
+        assert!(!circle(frame.origin(), tilted).lies_in(&plane, part, tol));
+        // A line, by the points of the part: along the plane, through it, and parallel above it.
+        let line = |origin: Vec3, direction: Vec3| Curve::Line(Line::new(origin, direction));
+        assert!(line(on, frame.y()).lies_in(&plane, (0.0, 4.0), tol));
+        assert!(!line(on, frame.z()).lies_in(&plane, (0.0, 4.0), tol));
+        assert!(!line(on + frame.z(), frame.y()).lies_in(&plane, (0.0, 4.0), tol));
+        // A curve whose control points lie in the plane, and one with a point off it; a curve in space.
+        let flat = bezier([
+            frame.origin(),
+            frame.origin() + frame.x(),
+            frame.origin() + frame.x() + frame.y(),
+            frame.origin() + frame.y() * 2.0,
+        ]);
+        assert!(flat.lies_in(&plane, part, tol));
+        let raised = bezier([
+            frame.origin(),
+            frame.origin() + frame.x(),
+            frame.origin() + frame.x() + frame.y() + frame.z() * 0.5,
+            frame.origin() + frame.y() * 2.0,
+        ]);
+        assert!(!raised.lies_in(&plane, part, tol));
     }
 
     #[test]

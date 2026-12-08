@@ -55,6 +55,7 @@ use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::periodic::periods_from;
 use crate::piece_memo::PieceMemo;
+use crate::row_fit::FitRun;
 use crate::singularity::{Singularity, SingularityKind, across, canonical, lines_in, seams_in};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -549,6 +550,122 @@ enum Division {
     Inside(Arc<[f64]>),
     /// At every whole step from the anchor, on a span without end along which the frame turns at a constant rate.
     Steps { anchor: f64, step: f64 },
+}
+
+/// What the decision of [`SweepMotion::plane_crossing`] reads of a motion over a cell: a box of points of the profile, in
+/// the frame at the start of the motion, and a range [a, b] of the spine.
+trait CellMotion {
+    /// The range of the speed of the points of `cell` through the plane with the normal `normal` (in that frame), per
+    /// length of the spine in the direction of growing v, and the rate by which the tolerance is multiplied: an upper
+    /// bound of the rate at which the motion turns and scales over [a, b]. None where the motion has no bound over it.
+    fn speed(&self, cell: &Box3, normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)>;
+
+    /// The ranges of the velocity of the points of `cell` over [a, b], and of its part across the unit tangent of the
+    /// profile `tangent` (the ranges of its coordinates in that frame), in one frame. None where the motion has no bound
+    /// over [a, b].
+    fn velocity_across(&self, cell: &Box3, tangent: [Range; 3], a: f64, b: f64) -> Option<([Range; 3], [Range; 3])>;
+}
+
+/// The frame of the spine turned by the twist, as the decision reads it: the velocity in the axes (N, B, T) of the frame
+/// as it turns, in which the profile, and so its tangent, is turned by the twist.
+impl CellMotion for SweepMotion {
+    fn speed(&self, cell: &Box3, normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)> {
+        let rates = self.turn_rates(a, b)?;
+        let speed = self.normal_speed(cell, normal, a, b)?;
+        Some((speed, UpperBound::length_over(rates).value() + self.rate().abs()))
+    }
+
+    fn velocity_across(&self, cell: &Box3, tangent: [Range; 3], a: f64, b: f64) -> Option<([Range; 3], [Range; 3])> {
+        let velocity = self.velocity(cell, a, b)?;
+        let (x, y) = SweepSurface::turned(tangent[0], tangent[1], self.twist_range(a, b));
+        Some((velocity, cross_of_ranges(velocity, [x, y, tangent[2]])))
+    }
+}
+
+/// The decision of [`SweepMotion::plane_crossing`] on the profile `curves`, placed in the frame at the start of the
+/// motion as `placed`, for the motion as `motion` reads it over a cell (the motion itself, or with the scale and turn to
+/// a second rail).
+///
+/// # Parameters
+/// - `motion`: what the decision reads of the motion over a cell.
+/// - `curves`: the curves of the profile, for their `analytic` flags.
+/// - `placed`: the curves in the frame at the start of the motion.
+/// - `normal`: the unit normal of the plane, in that frame.
+/// - `along`: the range of the spine the motion is run over, and the direction of travel along it.
+/// - `tol`: the tolerance of the profile, a length.
+fn decide(
+    motion: &impl CellMotion,
+    curves: &[CarriedCurve],
+    placed: &[Curve],
+    normal: Vec3,
+    (along, forward): (Range, f64),
+    tol: f64,
+) -> PlaneCrossing {
+    /// A part of a curve of the profile and of the range of the spine, and how often it was quartered: the curve by its
+    /// position, its range, the range of the spine.
+    type Cell = (usize, f64, f64, f64, f64, usize);
+    let mut cells: Vec<Cell> = curves
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (i, c.t0, c.t1, along.lo(), along.hi(), 0))
+        .collect();
+    let (mut ahead, mut back) = (false, false);
+    while let Some((i, u0, u1, a, b, depth)) = cells.pop() {
+        let curve = &placed[i];
+        let cell = curve.bounding_box(u0, u1);
+        let quartered = |cells: &mut Vec<Cell>| {
+            let (um, vm) = ((u0 + u1) / 2.0, (a + b) / 2.0);
+            for (c0, c1) in [(u0, um), (um, u1)] {
+                for (d0, d1) in [(a, vm), (vm, b)] {
+                    cells.push((i, c0, c1, d0, d1, depth + 1));
+                }
+            }
+        };
+        let Some((speed, rate)) = motion.speed(&cell, normal, a, b) else {
+            if depth == FOLD_HALVINGS {
+                return PlaneCrossing::Folds;
+            }
+            quartered(&mut cells);
+            continue;
+        };
+        let lever = tol * rate;
+        let speed = speed.scaled(forward);
+        // A component of the velocity, or of its part across the curve, beyond the tolerance at the lever of the turn of
+        // the frame: the point moves, across the curve.
+        let beyond = |v: [Range; 3]| {
+            v.iter()
+                .any(|c| classify(c.distance_to(0.0), lever) == Comparison::Greater)
+        };
+        let moves = || {
+            let tangent = curve.tangent_cone(u0, u1).coordinate_ranges();
+            motion
+                .velocity_across(&cell, tangent, a, b)
+                .is_some_and(|(velocity, across)| beyond(velocity) && (curves[i].analytic || beyond(across)))
+        };
+        // The speed against the tolerance at the lever of the turn of the frame: beyond it the cell moves to one side;
+        // within it on one end, and moving, it moves along the plane there and to that side or along it elsewhere.
+        match (classify(speed.lo(), lever), classify(speed.hi(), lever)) {
+            (Comparison::Greater, _) => ahead = true,
+            (_, Comparison::Less) => back = true,
+            (Comparison::Within, Comparison::Within) if moves() => {}
+            (Comparison::Within, Comparison::Greater) if moves() => ahead = true,
+            (Comparison::Less, Comparison::Within) if moves() => back = true,
+            (Comparison::Less | Comparison::Within, Comparison::Within | Comparison::Greater) => {
+                if depth == FOLD_HALVINGS {
+                    return PlaneCrossing::Folds;
+                }
+                quartered(&mut cells);
+            }
+        }
+        if ahead && back {
+            return PlaneCrossing::Folds;
+        }
+    }
+    match (ahead, back) {
+        (true, _) => PlaneCrossing::Forward,
+        (false, true) => PlaneCrossing::Backward,
+        (false, false) => PlaneCrossing::Along,
+    }
 }
 
 impl SweepSurface {
@@ -1775,15 +1892,29 @@ impl SweepMotion {
     }
 
     /// The side of the plane of a profile to which this motion, run from its start up to `to`, carries the points of
-    /// `curves` (the profile, where it lies in the world, before the motion): by the sign of the speed J of its points along
-    /// the normal of the profile as it turns with the frame, per length of the spine in the direction of travel
+    /// `curves` (the profile, where it lies in the world, before the motion): by the sign of the speed J of its points
+    /// along the normal of the profile as it turns with the frame, per length of the spine in the direction of travel
     /// ([`SweepMotion::normal_speed`]). The profile is [`PlaneCrossing::Forward`] if J lies above zero everywhere by more
-    /// than the tolerance times the rate at which the frame turns over the part of the spine, |w|_max + |rate| with w the
-    /// rates of the turn of the frame ([`SweepMotion::turn_rates`]; in a plane (0, κ, 0)); J over that rate is a length: for
-    /// a profile across a path in a plane the distance from the centre of curvature, for a turn the distance from the
+    /// than the tolerance times the rate at which the motion turns over the part of the spine, |w|_max + |rate| with w the
+    /// rates of the turn of the frame ([`SweepMotion::turn_rates`]; in a plane (0, κ, 0)); J over that rate is a length:
+    /// for a profile across a path in a plane the distance from the centre of curvature, for a turn the distance from the
     /// axis. It is [`PlaneCrossing::Backward`] if J lies below zero everywhere so, and [`PlaneCrossing::Folds`] where J
-    /// lies within that tolerance of zero somewhere or takes both signs: there the profile reaches the centre of curvature,
-    /// crosses the axis of a turn, or turns faster by the twist than it moves, and the surface would fold over itself.
+    /// lies within that tolerance of zero somewhere or takes both signs: there the profile reaches the centre of
+    /// curvature, crosses the axis of a turn, or turns faster by the twist than it moves, and the surface would fold over
+    /// itself.
+    ///
+    /// With `fit` the rows are also scaled and turned to a second rail ([`FitRun`]): a point of the profile carried to X
+    /// is moved to P + S (X − P), with P the point of the spine and S = σ R the similarity that takes the carried marked
+    /// point onto the rail point, and the normal of the plane is turned by R. The speed of a point is then the component
+    /// along R n of P′ + S′ y + S (ω × y) with y = X − P and ω the turn of the frame: the points of the plane move as a
+    /// similarity, scaled at the rate |σ′/σ| and turned at the rate |ω_R| of R besides that of the frame, and the rate by
+    /// which the tolerance is multiplied is the sum of the three: J over it is again a length, the distance from the
+    /// centre of the similarity. S′ is enclosed from the box and the tangent of the rail over the part of the spine
+    /// ([`crate::MeasuredChain::over`]) by jets of ranges; where it has no bound (the carried marked point lies against
+    /// the rail point, so that no smallest rotation in space takes it there, or the rail point comes to the spine) the
+    /// cell is not clear. Where the spine, the rail and the marked point lie in one plane, the smallest rotation is the
+    /// turn about its normal ([`SweepMotion::fit_plane`]), which passes a half turn smoothly, and the cell is bounded
+    /// there.
     ///
     /// A point whose speed through the plane lies within that tolerance but which moves (its velocity,
     /// [`SweepMotion::velocity`], beyond the tolerance) moves along the plane: it lies on the boundary of a profile on one
@@ -1804,15 +1935,18 @@ impl SweepMotion {
     ///   side that is forward.
     /// - `to`: where the motion is run to, a parameter of the spine in its domain.
     /// - `forward`: 1 if `to` lies beyond the start of the motion along the parameter of the spine, −1 if before it.
+    /// - `fit`: the scale and turn to a second rail that the rows take, if they do.
     /// - `tol`: the tolerance of the profile, a length.
     ///
     /// # Preconditions
     /// `normal` is a unit vector; `forward` is ±1 and has the sign of `to` − [`SweepMotion::at`]; the curves meet the
-    /// invariant of [`CarriedCurve`] and lie in the plane of `normal`.
+    /// invariant of [`CarriedCurve`] and lie in the plane of `normal`; `fit` meets its invariant ([`FitRun`]).
     ///
     /// # Cost
-    /// Per cell the range of the turn of the frame, the speed and, near the tolerance, the velocity and a tangent cone; in
-    /// practice a few cells per curve and per span of the spine, at most 4^[`FOLD_HALVINGS`] per curve.
+    /// Per cell the range of the turn of the frame, the speed and, near the tolerance, the velocity and a tangent cone;
+    /// with `fit` in addition the box and the tangent of the rail over the part of the spine and some five hundred
+    /// operations on ranges; in practice a few cells per curve and per span of the spine, at most 4^[`FOLD_HALVINGS`]
+    /// per curve.
     ///
     /// # Examples
     /// ```
@@ -1829,7 +1963,9 @@ impl SweepMotion {
     ///     let line = Curve::Line(Line::new(Vec3::new(from, 0.0, 0.0), Vec3::X));
     ///     [CarriedCurve { curve: line, t0: 0.0, t1: to - from, analytic: false }]
     /// };
-    /// let side = |curves: &[CarriedCurve]| motion.plane_crossing(curves, Vec3::Y, (1.0, 1.0), LINEAR_RESOLUTION);
+    /// let side = |curves: &[CarriedCurve]| {
+    ///     motion.plane_crossing(curves, Vec3::Y, (1.0, 1.0), None, LINEAR_RESOLUTION)
+    /// };
     /// assert_eq!(side(&across(0.5, 1.5)), PlaneCrossing::Forward);
     /// assert_eq!(side(&across(-1.0, 1.0)), PlaneCrossing::Folds);
     /// ```
@@ -1838,76 +1974,19 @@ impl SweepMotion {
         curves: &[CarriedCurve],
         normal: Vec3,
         (to, forward): (f64, f64),
+        fit: Option<&FitRun<'_>>,
         tol: f64,
     ) -> PlaneCrossing {
-        /// A part of a curve of the profile and of the range of the spine, and how often it was quartered: the curve by its
-        /// position, its range, the range of the spine.
-        type Cell = (usize, f64, f64, f64, f64, usize);
         let local = self.start().to_world().inverse();
         let normal = local.apply_vector(normal);
         let placed: Vec<Curve> = curves.iter().map(|c| c.curve.transformed(&local)).collect();
         let along = Range::spanning(self.at(), to);
-        let mut cells: Vec<Cell> = curves
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (i, c.t0, c.t1, along.lo(), along.hi(), 0))
-            .collect();
-        let (mut ahead, mut back) = (false, false);
-        while let Some((i, u0, u1, a, b, depth)) = cells.pop() {
-            let curve = &placed[i];
-            let cell = curve.bounding_box(u0, u1);
-            let quartered = |cells: &mut Vec<Cell>| {
-                let (um, vm) = ((u0 + u1) / 2.0, (a + b) / 2.0);
-                for (c0, c1) in [(u0, um), (um, u1)] {
-                    for (d0, d1) in [(a, vm), (vm, b)] {
-                        cells.push((i, c0, c1, d0, d1, depth + 1));
-                    }
-                }
-            };
-            let (Some(rates), Some(speed)) = (self.turn_rates(a, b), self.normal_speed(&cell, normal, a, b)) else {
-                if depth == FOLD_HALVINGS {
-                    return PlaneCrossing::Folds;
-                }
-                quartered(&mut cells);
-                continue;
-            };
-            let lever = tol * (UpperBound::length_over(rates).value() + self.rate().abs());
-            let speed = speed.scaled(forward);
-            // A component of the velocity, or of its part across the curve, beyond the tolerance at the lever of the turn
-            // of the frame: the point moves, across the curve.
-            let beyond = |v: [Range; 3]| {
-                v.iter()
-                    .any(|c| classify(c.distance_to(0.0), lever) == Comparison::Greater)
-            };
-            let moves = || {
-                self.velocity(&cell, a, b).is_some_and(|velocity| {
-                    let tangent = curve.tangent_cone(u0, u1).coordinate_ranges();
-                    beyond(velocity) && (curves[i].analytic || beyond(cross_of_ranges(velocity, tangent)))
-                })
-            };
-            // The speed against the tolerance at the lever of the turn of the frame: beyond it the cell moves to one side;
-            // within it on one end, and moving, it moves along the plane there and to that side or along it elsewhere.
-            match (classify(speed.lo(), lever), classify(speed.hi(), lever)) {
-                (Comparison::Greater, _) => ahead = true,
-                (_, Comparison::Less) => back = true,
-                (Comparison::Within, Comparison::Within) if moves() => {}
-                (Comparison::Within, Comparison::Greater) if moves() => ahead = true,
-                (Comparison::Less, Comparison::Within) if moves() => back = true,
-                (Comparison::Less | Comparison::Within, Comparison::Within | Comparison::Greater) => {
-                    if depth == FOLD_HALVINGS {
-                        return PlaneCrossing::Folds;
-                    }
-                    quartered(&mut cells);
-                }
+        match fit {
+            None => decide(self, curves, &placed, normal, (along, forward), tol),
+            Some(run) => {
+                let fitted = Fitted::new(self, run, local.apply_point(run.mark), (to, forward), tol);
+                decide(&fitted, curves, &placed, normal, (along, forward), tol)
             }
-            if ahead && back {
-                return PlaneCrossing::Folds;
-            }
-        }
-        match (ahead, back) {
-            (true, _) => PlaneCrossing::Forward,
-            (false, true) => PlaneCrossing::Backward,
-            (false, false) => PlaneCrossing::Along,
         }
     }
 
@@ -2591,6 +2670,9 @@ impl fmt::Display for SweepSurface {
         }
     }
 }
+
+mod rail;
+use rail::Fitted;
 
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
-use pm_numerics::Vec3;
+use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3, atan2};
 
 use crate::chain_carriage::{CarriageError, ChainCarriage};
 use crate::curve::Curve;
@@ -14,6 +14,8 @@ use crate::knots::KnotVector;
 use crate::line::Line;
 use crate::nurbs::NurbsCurve;
 use crate::surface_curve::SurfaceCurve;
+use crate::sweep_surface::{CarriedCurve, PlaneCrossing};
+use crate::test_support::{rounded_skew_quadrilateral, two_half_circles_and_a_line};
 use crate::{Circle, Curve as C};
 
 fn circle_in_z(radius: f64) -> Curve {
@@ -207,5 +209,198 @@ fn the_closing_turn_of_a_closed_chain_is_part_of_its_end() {
             .apply_point(Vec3::new(0.0, 0.7, 0.4))
             .dist(Vec3::new(0.0, 0.7, 0.4))
             < 1e-12
+    );
+}
+
+/// The angle by which `transform` turns a vector across `tangent` about it, right-handed.
+fn turn_about(transform: &Transform, tangent: Vec3) -> f64 {
+    let across = tangent.any_perpendicular();
+    let carried = transform.apply_direction(across);
+    atan2(tangent.dot(across.cross(carried)), across.dot(carried))
+}
+
+/// The arc length of the chain from its start to the parameter `t` of its piece `piece`.
+fn arc_to(chain: &CurveChain, piece: usize, t: f64) -> f64 {
+    let before: f64 = chain.pieces()[..piece]
+        .iter()
+        .map(|p| p.length().expect("a length"))
+        .sum();
+    let p = &chain.pieces()[piece];
+    before + p.curve.length(p.t0, t).expect("a length")
+}
+
+#[test]
+fn a_closed_chain_whose_frame_comes_back_turned_is_closed_by_a_twist_spread_evenly() {
+    let chain = rounded_skew_quadrilateral();
+    let open = ChainCarriage::new(&chain).expect("lines and arcs are carried");
+    let first = &chain.pieces()[0];
+    let (start, tangent) = (first.start(), first.tangent_at(0.0).normalized().expect("a tangent"));
+    let holonomy = turn_about(&open.end(), tangent);
+    assert!(holonomy.abs() > 0.1, "the frame comes back turned by {holonomy}");
+    let closed = open.closed_by_twist().expect("a closed chain with tangent joints");
+    // The twist is of the constant rate that takes the turn away over the length of the chain.
+    let length = chain.length().expect("lengths");
+    assert!((closed.length() - length).abs() < 1e-9 * length);
+    assert!(
+        (closed.rate() + holonomy / length).abs() < 1e-12,
+        "{} against {}",
+        closed.rate(),
+        -holonomy / length
+    );
+    // It comes back as it started.
+    assert!(closed.end().apply_point(start).dist(start) < 1e-9);
+    assert!(turn_about(&closed.end(), tangent).abs() < 1e-9);
+    // At every place the motion is the untwisted one followed by the turn about the carried tangent, which is the tangent
+    // of the chain there, through the point, by −holonomy times the share of the arc length run.
+    let probes = [Vec3::new(0.3, -0.4, 0.2), Vec3::new(-1.0, 0.5, 0.0), Vec3::ZERO];
+    for (piece, share) in [
+        (0, 0.6),
+        (1, 0.5),
+        (2, 0.9),
+        (3, 0.5),
+        (4, 0.2),
+        (5, 0.7),
+        (6, 0.5),
+        (7, 1.0),
+    ] {
+        let p = &chain.pieces()[piece];
+        let t = p.t0 + share * (p.t1 - p.t0);
+        let plain = open.at(piece, t);
+        let along = plain.apply_direction(tangent);
+        assert!(
+            along.dist(p.tangent_at(t).normalized().expect("a tangent")) < 1e-8,
+            "piece {piece}"
+        );
+        let twist =
+            Transform::from_rotation_about(p.curve.eval(t), along, -holonomy * arc_to(&chain, piece, t) / length);
+        let expected = plain.then(&twist);
+        for probe in probes {
+            let (a, b) = (closed.at(piece, t).apply_point(probe), expected.apply_point(probe));
+            assert!(a.dist(b) < 1e-8, "piece {piece}, share {share}: {a:?} against {b:?}");
+        }
+    }
+}
+
+#[test]
+fn a_closed_chain_in_a_plane_has_no_twist_and_one_that_does_not_come_back_has_none_to_take_away() {
+    let ring = CurveChain::new(vec![ChainPiece::new(circle_in_z(2.0), 0.0, 2.0 * PI, false)], true);
+    let carriage = ChainCarriage::new(&ring).expect("a circle is carried");
+    let closed = carriage.closed_by_twist().expect("a circle closes");
+    assert_eq!(closed.rate().to_bits(), 0.0_f64.to_bits());
+    assert!(
+        closed
+            .end()
+            .apply_point(Vec3::new(2.0, 0.0, 1.0))
+            .dist(Vec3::new(2.0, 0.0, 1.0))
+            < 1e-9
+    );
+    // Two half circles in planes across each other: the tangent at the start does not come back.
+    let upright = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("a frame");
+    let across = CurveChain::new(
+        vec![
+            ChainPiece::new(circle_in_z(2.0), 0.0, PI, false),
+            ChainPiece::new(Curve::Circle(Circle::new(upright, 2.0)), PI, 2.0 * PI, false),
+        ],
+        true,
+    );
+    let carriage = ChainCarriage::new(&across).expect("arcs are carried");
+    assert_eq!(carriage.closed_by_twist().err(), Some(CarriageError::NotClosed));
+}
+
+#[test]
+fn a_corner_the_carriage_does_not_turn_at_leaves_the_twist_open_and_one_it_turns_at_does_not() {
+    let chain = two_half_circles_and_a_line();
+    let tangent = Vec3::Y;
+    let plain = ChainCarriage::new(&chain).expect("arcs and a line are carried");
+    let turn = turn_about(&plain.end(), tangent);
+    assert!(
+        (turn.abs() - PI).abs() < 1e-9,
+        "half a turn about the start tangent, got {turn}"
+    );
+    // The carried tangent at the start of the line is along y, the line runs along (4, 0, −2): the twist about the line
+    // is about another axis than the turn it is to take away.
+    assert_eq!(plain.closed_by_twist().err(), Some(CarriageError::TwistOpen));
+    // Where the carriage turns at the corners the carried tangent is that of the chain everywhere and the twist closes it.
+    let turning = ChainCarriage::turning_at_corners(&chain).expect("arcs and a line are carried");
+    let closed = turning.closed_by_twist().expect("a twist about the tangent closes it");
+    let start = chain.pieces()[0].start();
+    assert!(closed.end().apply_point(start).dist(start) < 1e-9);
+    assert!(turn_about(&closed.end(), tangent).abs() < 1e-9);
+}
+
+/// The segment from the start of the closed chain `rounded_skew_quadrilateral` of the length `length` along `direction`,
+/// across the tangent there.
+fn from_the_start(direction: Vec3, length: f64) -> [CarriedCurve; 1] {
+    [CarriedCurve {
+        curve: Curve::Line(Line::new(Vec3::ZERO, direction)),
+        t0: 0.0,
+        t1: length,
+        analytic: false,
+    }]
+}
+
+/// The largest part, over the arcs of `chain`, of the unit vector `direction` of the start of the chain carried by
+/// `carriage` that lies along the radius towards the centre of the arc, at 21 places of each arc. A point of a segment
+/// along `direction` at the offset u from the path moves along the tangent of an arc of the radius r by the factor
+/// 1 − part · u / r, which vanishes where u reaches r / part: a segment of the length ℓ passes the centre of curvature
+/// of an arc where ℓ · part reaches r.
+fn largest_part_along_a_radius(chain: &CurveChain, carriage: &ChainCarriage, direction: Vec3) -> f64 {
+    let mut largest = 0.0_f64;
+    for (piece, p) in chain.pieces().iter().enumerate() {
+        let Curve::Circle(circle) = &p.curve else { continue };
+        for k in 0..=20 {
+            let t = p.t0 + (p.t1 - p.t0) * f64::from(k) / 20.0;
+            let towards_centre = (circle.frame().origin() - p.curve.eval(t))
+                .normalized()
+                .expect("off the centre");
+            let part = carriage.at(piece, t).apply_vector(direction).dot(towards_centre);
+            if part > largest {
+                largest = part;
+            }
+        }
+    }
+    largest
+}
+
+#[test]
+fn the_twist_that_closes_a_chain_is_part_of_the_motion_whose_side_of_a_plane_is_decided() {
+    let chain = rounded_skew_quadrilateral();
+    let open = ChainCarriage::new(&chain).expect("lines and arcs are carried");
+    let closed = open.closed_by_twist().expect("closes");
+    let tol = LINEAR_RESOLUTION;
+    // A segment of the length 1.5 from the start along a unit vector across z: its point at the offset u moves along the
+    // tangent of an arc by 1 − part · u / r with r = 1 and part the part of the carried vector along the radius, so the
+    // surface folds where 1.5 · part reaches 1 at some place of an arc (the segment passes the centre of curvature),
+    // and runs forward everywhere else. The vector turned from −y by −120° about z is carried by the twisted carriage
+    // to a part of 0.73 along the radius of some arc and by the one without twist to at most 0.26; the vector turned by
+    // 60° to at most 0.53 and 1.00: the twist makes up the difference, and is judged.
+    let ell = 1.5;
+    for (degrees, twisted, untwisted) in [(-120.0, 0.73, 0.26), (60.0, 0.53, 1.0)] {
+        let direction =
+            Transform::from_rotation_about(Vec3::ZERO, Vec3::Z, degrees * PI / 180.0).apply_vector(-Vec3::Y);
+        let (with, without) = (
+            largest_part_along_a_radius(&chain, &closed, direction),
+            largest_part_along_a_radius(&chain, &open, direction),
+        );
+        assert!(
+            (with - twisted).abs() < 0.01 && (without - untwisted).abs() < 0.01,
+            "{degrees}°: {with}, {without}"
+        );
+        let side =
+            |carriage: &ChainCarriage| carriage.plane_crossing(&from_the_start(direction, ell), Vec3::Z, None, tol);
+        let expected = |part: f64| {
+            if ell * part > 1.0 {
+                PlaneCrossing::Folds
+            } else {
+                PlaneCrossing::Forward
+            }
+        };
+        assert_eq!(side(&closed), expected(with), "{degrees}° with the twist");
+        assert_eq!(side(&open), expected(without), "{degrees}° without the twist");
+    }
+    // A segment short of the centre of every arc is forward, whatever the part.
+    assert_eq!(
+        closed.plane_crossing(&from_the_start(-Vec3::Y, 0.9), Vec3::Z, None, tol),
+        PlaneCrossing::Forward
     );
 }
