@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The Fillet of 1 mm round the rim of a blind bore (radius 2.388 mm, Remove from the plane x = 0 to x = 10) that opens in the rounded +x wall of a SubD solid of 20 mm whose top Face was deleted, filled with meowNURBS and knitted shut. The rim is a closed chain of four Edges across four Faces of the conversion (three bicubic rectangles and the biquintic cap of a corner of valence 3). The Fillet fails with TooBig on the Edge in the cap, at 1.02 of its parameter: the ball of the blend on the Faces of the Edge has its contact point on the extension of the cap, 0.56 to 0.61 widths beyond its rim where the cap reaches 0.718 widths (the box in which the extension of a cap is proven regular), and the march of the cross section stops there (NotConverged) before the support changes to the Face beyond the smooth Edge. The limit of the extension of a cap beyond its rim and of the seed of the support from the neighbour (the case with no cross section on the Faces of the Edge, signed off and not built); it builds at 0.75 mm and below (64 to 68 Faces) and fails from 1 mm. The Body before the Fillet is the SubD pebble (a cage of 26 vertices, 24 quads), 6672 mm³, less the bore, 168.1 mm³, within 0.02 % of a Catmull-Clark subdivision of the cage (fourth and fifth level, extrapolated with the square of the cell) with a column integration of the bore over the wall."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 56
+edges = 113
+vertices = 59
+genus = 0
+volume = 6503.668036112281
+area = 1943.9385474792762
+centroid = [-0.8885822249096595, -0.21743968308518036, 10.168018588062528]

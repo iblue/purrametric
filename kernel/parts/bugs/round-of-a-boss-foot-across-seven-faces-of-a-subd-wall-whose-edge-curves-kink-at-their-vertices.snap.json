@@ -1,0 +1,182 @@
+{
+  "test": "bugs/round-of-a-boss-foot-across-seven-faces-of-a-subd-wall-whose-edge-curves-kink-at-their-vertices",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 6,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.NoCap"
+  },
+  "bodies": [
+    {
+      "name": "MeowNurbs 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 55,
+      "edges": 112,
+      "vertices": 59,
+      "genus": 0,
+      "volume": 6721.410015725059,
+      "area": 1837.3099657464998,
+      "centroid": [
+        -0.6744210816648806,
+        -0.049967885228962075,
+        10.325309352072885
+      ],
+      "min": [
+        -13.580398791157865,
+        -10.00001,
+        -0.00001
+      ],
+      "max": [
+        10.00001,
+        10.00001,
+        20.025792113981662
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "MeowNurbs 1 · Face(Edge(Subd 3 · Patch(Subd 3 / CageVertex 19, Subd 3 / CageFace 5), Subd 3 · Patch(Subd 3 / CageVertex 22, Subd 3 / CageFace 5)), Edge(Subd 3 · Patch(Subd 3 / CageVertex 21, Subd 3 / CageFace 5), Subd 3 · Patch(Subd 3 / CageVertex 22, Subd 3 / CageFace 5)), Edge(Subd 3 · Patch(Subd 3 / CageVertex 22, Subd 3 / CageFace 5), Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 6)), Edge(Subd 3 · Patch(Subd 3 / CageVertex 22, Subd 3 / CageFace 5), Subd 3 · Patch(Subd 3 / CageVertex 25, Subd 3 / CageFace 7)))",
+        "Subd 3 · Patch(Subd 3 / CageVertex 10, Subd 3 / CageFace 17)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 10, Subd 3 / CageFace 9)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 11, Subd 3 / CageFace 9)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 12, Subd 3 / CageFace 10)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 12, Subd 3 / CageFace 21)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 13, Subd 3 / CageFace 17)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 14, Subd 3 / CageFace 21)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 15, Subd 3 / CageFace 13)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 15, Subd 3 / CageFace 18)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 16, Subd 3 / CageFace 13)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 14)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 17, Subd 3 / CageFace 22)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 19, Subd 3 / CageFace 11)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 19, Subd 3 / CageFace 5)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 2, Subd 3 / CageFace 1)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 2, Subd 3 / CageFace 9)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 21, Subd 3 / CageFace 19)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 21, Subd 3 / CageFace 5)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 23)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 23, Subd 3 / CageFace 6)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 25, Subd 3 / CageFace 15)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 25, Subd 3 / CageFace 7)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 4, Subd 3 / CageFace 1)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 4, Subd 3 / CageFace 17)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 5, Subd 3 / CageFace 1)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 6, Subd 3 / CageFace 2)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 6, Subd 3 / CageFace 21)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 8, Subd 3 / CageFace 13)",
+        "Subd 3 · Patch(Subd 3 / CageVertex 8, Subd 3 / CageFace 3)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 1, Subd 3 / CageFace 1)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 1, Subd 3 / CageFace 17)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 1, Subd 3 / CageFace 9)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 18, Subd 3 / CageFace 11)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 18, Subd 3 / CageFace 19)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 18, Subd 3 / CageFace 5)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 20, Subd 3 / CageFace 12)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 20, Subd 3 / CageFace 23)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 20, Subd 3 / CageFace 6)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 24, Subd 3 / CageFace 15)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 24, Subd 3 / CageFace 20)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 24, Subd 3 / CageFace 7)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 16)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 26, Subd 3 / CageFace 8)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 3, Subd 3 / CageFace 10)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 3, Subd 3 / CageFace 2)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 3, Subd 3 / CageFace 21)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 7, Subd 3 / CageFace 13)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 7, Subd 3 / CageFace 18)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 7, Subd 3 / CageFace 3)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 9, Subd 3 / CageFace 14)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 9, Subd 3 / CageFace 22)",
+        "Subd 3 · VertexCap(Subd 3 / CageVertex 9, Subd 3 / CageFace 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 3",
+      "counters": {
+        "CurveEvaluations": 3336,
+        "SurfaceEvaluations": 3336
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 92,
+        "LeafCopies": 6,
+        "SurfaceEvaluations": 92
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 5754,
+        "Fits": 4,
+        "NewtonSolves": 922,
+        "NewtonSteps": 1400,
+        "Projections": 24,
+        "QuadratureIntervals": 32,
+        "SurfaceEvaluations": 6814
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 112,
+        "Classifications": 2,
+        "CurveEvaluations": 4882,
+        "CurveSurfaceIntersections": 25,
+        "LeafCopies": 20,
+        "NewtonSolves": 646,
+        "NewtonSteps": 1019,
+        "Projections": 552,
+        "RootSteps": 21,
+        "SurfaceEvaluations": 10493
+      }
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "BandParts": 37,
+        "CandidatePairs": 37,
+        "Classifications": 33,
+        "CurveEvaluations": 3020,
+        "CurveSurfaceIntersections": 18,
+        "FaceIntersections": 13,
+        "IsolationParts": 690,
+        "LeafCopies": 27,
+        "MarchingSteps": 144,
+        "NewtonSolves": 609,
+        "NewtonSteps": 1137,
+        "NotConverged": 1,
+        "Projections": 303,
+        "RootSteps": 241,
+        "SubdivisionPairs": 77,
+        "SurfaceEvaluations": 8860,
+        "SurfaceIntersections": 13
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 4694,
+        "Classifications": 114,
+        "CurveEvaluations": 82748,
+        "Fits": 199,
+        "MarchingSteps": 167,
+        "NewtonSolves": 14213,
+        "NewtonSteps": 13123,
+        "Projections": 5869,
+        "RootSteps": 826,
+        "SurfaceEvaluations": 67506
+      }
+    }
+  ]
+}
