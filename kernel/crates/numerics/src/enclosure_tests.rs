@@ -4,11 +4,14 @@
 //! over ranges holds the exact jet of every choice of points of its input ranges. The exact results are expansions,
 //! sums of numbers that do not overlap, as the exact predicates of the plane compute them; a quotient or a square root,
 //! which no expansion holds, is compared by its defining product.
+//!
+//! The inputs of a test come in batches, each drawn from a generator of its own, and the batches are checked side by
+//! side on the threads of the pool.
 
 use std::cmp::Ordering;
 
 use crate::bernstein::binomial;
-use crate::hasher::SplitMix64;
+use crate::hasher::{SplitMix64, StableHasher};
 use crate::jet::Jet;
 use crate::predicates::Large;
 use crate::range::Range;
@@ -16,6 +19,10 @@ use crate::range::Range;
 /// The inputs per operation: a million, so that the rare roundings (a sum exact by cancellation, a product at a
 /// power of two, a quotient by a negative range) all occur.
 const INPUTS: usize = 1_000_000;
+
+/// The batches the inputs of a test are split into: many more than the threads of a machine, so that the threads
+/// finish within about one batch of each other, and few enough that seeding a generator per batch costs nothing.
+const BATCHES: u64 = 100;
 
 /// The seed of the inputs.
 const SEED: u64 = 0x005e_ed0f_4a11_0e17;
@@ -32,6 +39,26 @@ const FRACTION_BITS: u32 = f64::MANTISSA_DIGITS - 1;
 
 /// The places of the jets: the value and three derivatives, the order the surfaces use.
 const PLACES: usize = 4;
+
+/// Runs `check` once per input, [`INPUTS`] times in all: in [`BATCHES`] batches, each drawing from a generator
+/// seeded by the hash of `seed` and the number of the batch, the batches side by side on the threads of the pool. An
+/// assertion of `check` reaches the caller, of several the one of the first batch.
+fn for_every_input(seed: u64, check: impl Fn(&mut Numbers) + Sync) {
+    const {
+        assert!(
+            INPUTS.is_multiple_of(BATCHES as usize),
+            "the batches share the inputs evenly"
+        )
+    };
+    let batches: Vec<u64> = (0..BATCHES).collect();
+    let per_batch = INPUTS / BATCHES as usize;
+    pm_trace::map_parallel(&batches, pm_trace::threads(), |_, &batch| {
+        let mut n = Numbers(SplitMix64::new(StableHasher::hash_one(&(seed, batch))));
+        for _ in 0..per_batch {
+            check(&mut n);
+        }
+    });
+}
 
 /// The generator of the inputs.
 struct Numbers(SplitMix64);
@@ -197,8 +224,7 @@ fn corners(a: Range, b: Range) -> [Exact; 4] {
 
 #[test]
 fn range_arithmetic_encloses_the_exact_result() {
-    let mut n = Numbers(SplitMix64::new(SEED));
-    for _ in 0..INPUTS {
+    for_every_input(SEED, |n| {
         let (a, b) = (n.range(), n.range());
         let ends = |r: Range| [Exact::of(r.lo()), Exact::of(r.hi())];
         let ([alo, ahi], [blo, bhi]) = (ends(a), ends(b));
@@ -213,13 +239,12 @@ fn range_arithmetic_encloses_the_exact_result() {
             &corners(a, Range::point(factor))[..3],
             "the scaled range",
         );
-    }
+    });
 }
 
 #[test]
 fn a_quotient_of_ranges_encloses_the_exact_quotients() {
-    let mut n = Numbers(SplitMix64::new(SEED ^ 1));
-    for _ in 0..INPUTS {
+    for_every_input(SEED ^ 1, |n| {
         let (a, d) = (n.range(), n.divisor());
         let q = a.over(d);
         // lo ≤ x / y for every pair of ends, as lo · y against x by the sign of y; and some x / y below lo + 2 steps.
@@ -244,14 +269,13 @@ fn a_quotient_of_ranges_encloses_the_exact_quotients() {
             (q.hi() == 0.0 && zero) || pairs.iter().any(|&(x, y)| order(hi2, x, y) == Ordering::Greater),
             "{a:?} / {d:?}: {q:?}"
         );
-    }
+    });
     assert_eq!(Range::point(1.0).over(Range::new(-1.0, 1.0)), Range::ALL, "a pole");
 }
 
 #[test]
 fn a_root_of_a_range_encloses_the_exact_roots() {
-    let mut n = Numbers(SplitMix64::new(SEED ^ 2));
-    for _ in 0..INPUTS {
+    for_every_input(SEED ^ 2, |n| {
         let a = if n.bits().is_multiple_of(8) {
             n.range()
         } else {
@@ -279,7 +303,7 @@ fn a_root_of_a_range_encloses_the_exact_roots() {
             below < 0.0 || square(below).against(hi) == Ordering::Less,
             "√{a:?}: {r:?}"
         );
-    }
+    });
 }
 
 /// A jet of ranges and a jet of points in them, one end of each range taken at random.
@@ -323,10 +347,9 @@ fn powers(g: &Exact) -> Vec<Exact> {
 
 #[test]
 fn jets_of_ranges_enclose_the_exact_jets_of_their_points() {
-    let mut n = Numbers(SplitMix64::new(SEED ^ 3));
-    for _ in 0..INPUTS {
-        let (f, x) = jets(&mut n, Numbers::range);
-        let (g, y) = jets(&mut n, Numbers::range);
+    for_every_input(SEED ^ 3, |n| {
+        let (f, x) = jets(n, Numbers::range);
+        let (g, y) = jets(n, Numbers::range);
         let (x, y) = (x.map(Exact::of), y.map(Exact::of));
         let exact = |values: &[Exact]| {
             let values = values.to_vec();
@@ -348,15 +371,14 @@ fn jets_of_ranges_enclose_the_exact_jets_of_their_points() {
             })
             .collect();
         check_jet(f.times(g), exact(&product), "the product");
-    }
+    });
 }
 
 #[test]
 fn reciprocals_quotients_and_roots_of_jets_of_ranges_enclose_the_exact_ones() {
-    let mut n = Numbers(SplitMix64::new(SEED ^ 4));
-    for _ in 0..INPUTS {
-        let (g, y) = jets(&mut n, Numbers::divisor);
-        let (f, x) = jets(&mut n, Numbers::range);
+    for_every_input(SEED ^ 4, |n| {
+        let (g, y) = jets(n, Numbers::divisor);
+        let (f, x) = jets(n, Numbers::range);
         let (x, y) = (x.map(Exact::of), y.map(Exact::of));
         // 1 / g: rₘ = qₘ / g₀^(m+1) with q₀ = 1 and qₘ = −Σₖ₍ₖ<ₘ₎ C(m, k) qₖ gₘ₋ₖ g₀^(m−k−1), from r g = 1.
         let g0 = powers(&y[0]);
@@ -386,7 +408,7 @@ fn reciprocals_quotients_and_roots_of_jets_of_ranges_enclose_the_exact_ones() {
             "the quotient",
         );
         // √h for h > 0: sₘ = √h₀ · pₘ / (2h₀)ᵐ with p₀ = 1 and pₘ = (2h₀)^(m−1) hₘ − ½ Σ₀<ₖ<ₘ C(m, k) pₖ pₘ₋ₖ.
-        let (h, z) = jets(&mut n, Numbers::positive);
+        let (h, z) = jets(n, Numbers::positive);
         let z = z.map(Exact::of);
         let twice = powers(&z[0].scaled(2.0));
         let mut p: Vec<Exact> = vec![Exact::of(1.0)];
@@ -414,5 +436,5 @@ fn reciprocals_quotients_and_roots_of_jets_of_ranges_enclose_the_exact_ones() {
             },
             "the root",
         );
-    }
+    });
 }
