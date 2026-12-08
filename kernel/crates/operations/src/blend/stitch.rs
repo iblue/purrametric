@@ -1294,6 +1294,12 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         rim_anchors: &rim_anchors,
         mitres_beyond: !mitres_beyond.is_empty(),
     };
+    // A face of C5 that does not close is named as the body has it: a piece of a support split off in C4 exists only in
+    // the world of the sewing, which the caller of the blend does not see, so the failure names the support.
+    let of_the_body = |error: BlendError| match error {
+        BlendError::Unclosed(f) => BlendError::Unclosed(origin.get(&f).copied().unwrap_or(f)),
+        other => other,
+    };
     // A rerouted face gives up the edges of its gap, and a face beyond them that the sheet cuts loses them too, though
     // none of its lanes borders a strip: a face with a cut of C2, or with a cap edge, its cut known from phase B (the
     // middle face of a cap over three faces, which meets the strips in the vertex at the end of the chain only).
@@ -1302,7 +1308,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     let mut next = crossing.clone();
     while !next.is_empty() {
         for c in next {
-            match reroute(world, c, &tables, &cuts, &mut on_paths, &mut passed)? {
+            match reroute(world, c, &tables, &cuts, &mut on_paths, &mut passed).map_err(of_the_body)? {
                 true => {
                     rerouted.insert(c);
                 }
@@ -1326,7 +1332,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .map(|f| f.id())
             .collect();
     }
-    let mut lost = spread_lost(world, lost, &strip_edges, &sheet_edges, &on_paths, &rerouted)?;
+    let mut lost = spread_lost(world, lost, &strip_edges, &sheet_edges, &on_paths, &rerouted).map_err(of_the_body)?;
     lost.extend(cavities_in_spandrels(world, traced, body, &cuts));
     // A blend that loses every face of the body fails once the lost faces are known, with the edge of its first piece,
     // unless the regions close by themselves: where the contact curves lie on each other on every support, the regions

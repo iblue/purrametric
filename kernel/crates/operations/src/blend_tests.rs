@@ -18,7 +18,7 @@ use pm_numerics::{
     classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
+use pm_topology::{BodyId, Direction, EdgeId, FaceId, Facing, World};
 
 use std::collections::BTreeMap;
 
@@ -6780,6 +6780,80 @@ fn the_same_round_is_not_built_while_the_faces_of_the_wall_lie_apart() {
     let (body, edge) = block_with_a_pad_beside_its_concave_edge(&mut world, false);
     let failed = fillet(&mut world, body, &[(vec![edge], 6.0)]);
     assert!(matches!(failed, Err(BlendError::Unclosed(_))), "{failed:?}");
+}
+
+/// The solid of the cage of nine quads that closes in both directions around a ring of three corners, the top vertex at
+/// its corner on +x raised to z = 10, as one Face periodic in both directions, cut away above the plane z = 1: a planar
+/// Face between two ring Edges, 1.8 wide on the narrow side of the ring. Returns the body and the outer ring Edge.
+fn subd_ring_cut_at_one(world: &mut World) -> (BodyId, EdgeId) {
+    let positions = [
+        Vec3::new(36.216613595507184, 0.0, 0.0),
+        Vec3::new(16.0, 0.0, 9.99687470534623),
+        Vec3::new(24.216613595507194, 0.0, -3.4641016151377535),
+        Vec3::new(-14.0, 24.2487113059643, 0.0),
+        Vec3::new(-8.0, 13.856406460551034, 3.4641016151377544),
+        Vec3::new(-8.0, 13.85640646055104, -3.464101615137754),
+        Vec3::new(-5.783386404492809, -24.248711305964264, 0.0),
+        Vec3::new(-8.0, -13.856406460551005, 3.4641016151377544),
+        Vec3::new(0.21661359550718018, -13.856406460551003, -3.4641016151377544),
+    ];
+    let quads = [
+        [1, 4, 5, 2],
+        [2, 5, 6, 3],
+        [3, 6, 4, 1],
+        [4, 7, 8, 5],
+        [5, 8, 9, 6],
+        [6, 9, 7, 4],
+        [7, 1, 2, 8],
+        [8, 2, 3, 9],
+        [9, 3, 1, 7],
+    ];
+    let mut builder = pm_subd::CageBuilder::new(&pm_subd::Cage::new());
+    let ids: Vec<_> = positions.iter().map(|&p| builder.add_vertex(p)).collect();
+    for quad in quads {
+        builder.add_face(&quad.map(|k: usize| ids[k - 1]));
+    }
+    let cage = builder.finish().cage;
+    let complex = cage
+        .layout(pm_subd::SubdFaces::Merged)
+        .expect("a layout")
+        .surface(&cage.positions())
+        .expect("a surface");
+    let ring = world.subd_bodies(&complex, |cell| match cell {
+        crate::SubdCell::Body(n) => Name::numbered(None, Token::Body, n as u32 + 1),
+        crate::SubdCell::Face(n) => Name::numbered(None, Token::Face, n as u32 + 1),
+    })[0];
+    let top = block(world, 2, Vec3::new(-40.0, -40.0, 1.0), Vec3::new(40.0, 40.0, 11.0));
+    let body = world.boolean(ring, &[top], BoolOp::Subtract).expect("the cut").bodies[0];
+    name_all(world);
+    let outer = world
+        .body(body)
+        .edges()
+        .filter(|e| e.is_ring())
+        .map(|e| (e.id(), e.space_box().diagonal()))
+        .max_by(|a, b| a.1.partial_cmp(&b.1).expect("finite sizes"))
+        .map(|(e, _)| e)
+        .expect("a ring edge");
+    (body, outer)
+}
+
+#[test]
+fn a_failure_of_the_sewing_names_a_face_of_the_body_and_not_a_piece_of_it() {
+    // The round of r = 1 of the outer rim of the cut: on the narrow side of the ring its contact curve on the cut
+    // crosses the inner rim, over which it is notched, and the face beyond is the Face of the ring, its other support.
+    // Its piece kept beside the contact curve, split off in the sewing, finds no path across the gap at the inner rim.
+    // The failure names the Face of the ring as the body has it.
+    let mut world = World::new();
+    let (body, outer) = subd_ring_cut_at_one(&mut world);
+    let ring: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::Nurbs(_)))
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(ring.len(), 1, "the ring is one Face");
+    let failed = fillet(&mut world, body, &[(vec![outer], 1.0)]);
+    assert_eq!(failed, Err(BlendError::Unclosed(ring[0])));
 }
 
 #[test]
