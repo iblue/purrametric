@@ -94,10 +94,14 @@ ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 1 
 ssi.assemble | 1 branches, points [Junction, Junction, Junction]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching, Touching, Touching]
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points [Touching, Touching, Touching, Touching]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Junction, Junction, Junction]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points [Touching, Junction, Junction]
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points [Touching, Touching, Touching]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching, Touching]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 1 branches, 0 regions
@@ -108,6 +112,8 @@ ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 
 ssi.assemble | 0 branches, points [Touching, Junction, Junction]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Junction, Junction, Junction]
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points [Touching, Touching, Touching]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching, Touching]
 blend.C2 | 26 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(17)), piece 2 x Face(FaceId(5)), piece 2 x Face(FaceId(17)), piece 3 x Face(FaceId(4)), piece 3 x Face(FaceId(6)), piece 4 x Face(FaceId(6)), piece 4 x Face(FaceId(27)), piece 4 x Face(FaceId(30)), piece 5 x Face(FaceId(5)), piece 5 x Face(FaceId(14)), piece 5 x Face(FaceId(17)), piece 6 x Face(FaceId(5)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(14)), piece 6 x Face(FaceId(15)), piece 6 x Face(FaceId(17)), piece 6 x Face(FaceId(17)), piece 0 x Piece(1), piece 0 x Piece(5), piece 1 x Piece(3), piece 3 x Piece(5), piece 4 x Piece(6); 134 points
@@ -209,10 +215,14 @@ ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 1 
 ssi.assemble | 1 branches, points [Junction, Junction, Junction]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching, Touching, Touching]
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points [Touching, Touching, Touching, Touching]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Junction, Junction, Junction]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points [Touching, Junction, Junction]
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points [Touching, Touching, Touching]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching, Touching]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 1 branches, 0 regions
@@ -223,6 +233,8 @@ ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 
 ssi.assemble | 0 branches, points [Touching, Junction, Junction]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Junction, Junction, Junction]
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points [Touching, Touching, Touching]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching, Touching]
 blend.C2 | 26 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(17)), piece 2 x Face(FaceId(5)), piece 2 x Face(FaceId(17)), piece 3 x Face(FaceId(4)), piece 3 x Face(FaceId(6)), piece 4 x Face(FaceId(6)), piece 4 x Face(FaceId(27)), piece 4 x Face(FaceId(30)), piece 5 x Face(FaceId(5)), piece 5 x Face(FaceId(14)), piece 5 x Face(FaceId(17)), piece 6 x Face(FaceId(5)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(14)), piece 6 x Face(FaceId(15)), piece 6 x Face(FaceId(17)), piece 6 x Face(FaceId(17)), piece 0 x Piece(1), piece 0 x Piece(5), piece 1 x Piece(3), piece 3 x Piece(5), piece 4 x Piece(6); 134 points

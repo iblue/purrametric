@@ -1079,11 +1079,15 @@ pub trait GeometricAlgorithmsSurface {
     /// # Returns
     /// The branches, the isolated points, the regions where the surfaces lie on each other, and the regions in which
     /// the search or tracing decided nothing ([`SurfaceIntersection::uncertain`]): a pair of the subdivision left open
-    /// at its limit, a corrector that gives up while tracing, a branch end that no singular point explains. Outside
-    /// those regions the result is complete, over the whole region or, where the hints name them, over the boxes the
-    /// caller asks about ([`Hints::asked`]); a branch that runs into one ends on its rim at a point
-    /// [`PointKind::Uncertain`], and a start point in one is not traced. Whether such a region matters is the caller's
-    /// to decide, who knows which part of the search region it needs (see the intersection of two faces).
+    /// at its limit, a corrector that gives up while tracing, a branch end that no singular point explains, a touch
+    /// along a curve across the region that nothing gives ([`UncertainReason::Flat`]). Outside those regions the result
+    /// is complete, over the whole region or, where the hints name them, over the boxes the caller asks about
+    /// ([`Hints::asked`]); a branch that runs into one ends on its rim at a point [`PointKind::Uncertain`], and a start
+    /// point in one is not traced. Whether such a region matters is the caller's to decide, who knows which part of
+    /// the search region it needs (see the intersection of two faces). Traced, contact is decided on the parts of the
+    /// surfaces over the parameter ranges of the region, never on their continuations: where they lie on each other
+    /// over an area of both, a region where they lie on each other; where they touch along a rim of both, a branch
+    /// `Tangential`; where they share only a corner of a range, a point `Touching`.
     ///
     /// # Preconditions
     /// The parameter ranges of `region` are not empty, its space is finite and not empty, and its range of u is
@@ -1092,8 +1096,8 @@ pub trait GeometricAlgorithmsSurface {
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the intersection of the sections of a closed form fails, or where tracing
-    /// meets values that are no numbers; [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] where
-    /// traced surfaces lie on each other or touch along a curve nobody knows.
+    /// meets values that are no numbers. Contact is no failure: neither [`IntersectionError::Coincident`] nor
+    /// [`IntersectionError::Tangential`] comes from a traced pair.
     ///
     /// # Cost
     /// O(1) for the closed form, plus O(points of the hints · branches) projections for splitting; traced, that of

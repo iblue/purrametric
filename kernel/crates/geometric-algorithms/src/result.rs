@@ -18,8 +18,10 @@ pub enum Contact {
 
 /// Why an intersection failed. A failure, not a bug: the caller reports the pair.
 ///
-/// Only the variants the existing intersections produce are present; tracing intersection curves adds the objects
-/// that lie on each other without a known rim and the surfaces that touch along an unknown curve.
+/// Only the variants the existing intersections produce are present. Contact of two traced surfaces is no failure:
+/// the search uses `Coincident` and `Tangential` only to end itself at a classification, and makes them its result
+/// (a region where the surfaces lie on each other, an undecided region); a caller sees them from the questions it
+/// asks of the results, as a face that lies on another over a stretch.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum IntersectionError {
     /// The solver finds no point near `near`.
@@ -27,7 +29,7 @@ pub enum IntersectionError {
     /// The objects lie on each other near `near` without a known boundary that bounds the region.
     Coincident(Vec3),
     /// Only between surfaces: they touch near `near` along a curve that neither a closed form nor a known branch
-    /// gives.
+    /// gives. Within the search of two surfaces only, which ends at it and makes it an undecided region.
     Tangential(Vec3),
     /// The intersection near `near` needs what the kernel does not have yet: a curve in the parameter plane fitted
     /// to a curve on a procedural surface (an extrusion), or branches of an intersection of surfaces that cross. A failure the caller reports
@@ -492,6 +494,10 @@ pub enum UncertainReason {
     Tracing,
     /// The reckoning of the crossings of the rims of the leaves against the branches does not come out.
     Reckoning,
+    /// The surfaces touch along a curve that runs across the region (the gap stays within the tolerance along one
+    /// direction over all of it), and no known touch, contact curve or crest gives that curve: where on the pieces
+    /// they touch is not known.
+    Flat,
 }
 
 /// A region in which the intersection of two surfaces decided nothing: a point whose parameters lie in `uv_a` on a
@@ -700,8 +706,9 @@ pub enum Orientation {
 
 /// A region where the two surfaces lie on each other, without its boundary: the closed forms recognize where the
 /// surfaces lie on each other (the same plane, coaxial cylinders of equal radius, a common piece of the profiles of
-/// straight surfaces) but not where the faces end. The caller bounds the region with its edges, which it knows from the
-/// questions of lower dimension.
+/// straight surfaces) but not where the faces end, and the search without a closed form gives one where the pieces of
+/// the region overlap over an area on which the surfaces lie on each other. The caller bounds the region with its
+/// edges, which it knows from the questions of lower dimension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CoincidentRegion {
     /// Whether the normals of a and b point the same way there.

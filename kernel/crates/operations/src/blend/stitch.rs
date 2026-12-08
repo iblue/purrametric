@@ -3155,7 +3155,7 @@ fn cut_of_two_pieces(
         match traced {
             // The pieces lie on each other at a point they share: no branch runs through it, and what they have in
             // common is the region in which they lie on each other, which their intersection over the bands gives.
-            Err(IntersectionError::Coincident(_)) => a
+            Ok(x) if !x.regions.is_empty() => a
                 .blended
                 .surface
                 .intersect(&b.blended.surface, &search, &hints, LINEAR_RESOLUTION)

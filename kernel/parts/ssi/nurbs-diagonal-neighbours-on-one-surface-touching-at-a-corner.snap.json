@@ -1,0 +1,38 @@
+{
+  "test": "ssi/nurbs-diagonal-neighbours-on-one-surface-touching-at-a-corner",
+  "outcome": {
+    "type": "intersected",
+    "pieces": [],
+    "points": [
+      {
+        "kind": {
+          "type": "touching"
+        },
+        "position": [
+          0.0,
+          0.0,
+          3.5625
+        ],
+        "hint": null
+      }
+    ]
+  },
+  "counters": [
+    {
+      "feature": "Intersect",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 272,
+        "CurveSurfaceIntersections": 16,
+        "FaceIntersections": 1,
+        "NewtonSolves": 295,
+        "NewtonSteps": 216,
+        "NotConverged": 1,
+        "Projections": 61,
+        "SubdivisionPairs": 137,
+        "SurfaceEvaluations": 3359,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}
