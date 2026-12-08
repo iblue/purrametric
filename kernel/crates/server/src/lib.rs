@@ -3,8 +3,9 @@
 //! body. The kernel runs natively, so it can run under a debugger, and a bug in a feature is caught at its boundary
 //! and leaves a reproduction file in a directory instead of ending the session.
 //!
-//! [`Sessions`] keeps one session per ID; [`DirectorySink`] writes the reproduction files; [`debug`] offers a debugger
-//! the functions that draw the values it holds. The HTTP loop is in the binary.
+//! [`Sessions`] keeps one session per ID and handles the requests of different sessions side by side, those of one
+//! session one after the other; [`DirectorySink`] writes the reproduction files; [`debug`] offers a debugger the
+//! functions that draw the values it holds. The HTTP loop is in the binary.
 //!
 //! The crate embeds gdb's pretty printers of the kernel's common types (`gdb/printers.py`) into every program built
 //! with it, so that gdb loads them with the program, once the program's directory is a safe path of gdb's auto-load.
@@ -17,8 +18,8 @@ pub mod debug;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pm_api::file::write_bug;
 use pm_api::{BugFile, BugId, BugSink, Session, SessionConfig};
@@ -100,12 +101,14 @@ impl BugSink for DirectorySink {
     }
 }
 
-/// The sessions of the server by their IDs.
+/// The sessions of the server by their IDs, shared by the threads that handle requests.
 ///
-/// Invariant: every session was opened by a handshake under its ID. Established by [`Sessions::handle`].
+/// Invariants: every session was opened by a handshake under its ID; a session handles one request at a time. The
+/// first is established by [`Sessions::handle`], the second by the lock of each session. The map is locked only to
+/// find or open a session, never while a request works, so the requests of different sessions run side by side.
 pub struct Sessions {
     sink: Arc<dyn BugSink>,
-    sessions: BTreeMap<String, Session>,
+    sessions: Mutex<BTreeMap<String, Arc<Mutex<Session>>>>,
 }
 
 impl Sessions {
@@ -113,38 +116,50 @@ impl Sessions {
     pub fn new(sink: Arc<dyn BugSink>) -> Sessions {
         Sessions {
             sink,
-            sessions: BTreeMap::new(),
+            sessions: Mutex::new(BTreeMap::new()),
         }
     }
 
     /// Handles a request of the session `id`: a handshake under an unknown ID opens a new session, any other request
     /// under an unknown ID is answered with `SessionLost`, so that the UI opens a new session and restores its part
-    /// (e.g. after the server restarted).
+    /// (e.g. after the server restarted). A session whose request panicked past the guard of the request (a bug of the
+    /// session itself, whose state may then be half changed) is dropped, and its requests are answered with
+    /// `SessionLost` as well.
+    ///
+    /// Requests of one session wait for each other in the order they take its lock; the UI sends them one at a time.
     ///
     /// # Cost
-    /// O(log sessions) to find the session, plus the request.
-    pub fn handle(&mut self, id: &str, request: &[u8]) -> Vec<u8> {
-        if !self.sessions.contains_key(id) {
-            if !Session::opens_session(request) {
-                return Session::lost(request);
+    /// O(log sessions) to find the session under the lock of the map, plus the request under the lock of the session.
+    pub fn handle(&self, id: &str, request: &[u8]) -> Vec<u8> {
+        let session = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            match sessions.get(id) {
+                Some(session) => session.clone(),
+                None => {
+                    if !Session::opens_session(request) {
+                        return Session::lost(request);
+                    }
+                    let session = Arc::new(Mutex::new(Session::new(SessionConfig::new(self.sink.clone()))));
+                    sessions.insert(id.to_string(), session.clone());
+                    session
+                }
             }
-            let session = Session::new(SessionConfig::new(self.sink.clone()));
-            self.sessions.insert(id.to_string(), session);
-        }
-        self.sessions
-            .get_mut(id)
-            .expect("the session exists or was just opened")
-            .handle(request)
+        };
+        let Ok(mut session) = session.lock() else {
+            self.sessions.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+            return Session::lost(request);
+        };
+        session.handle(request)
     }
 
     /// The number of open sessions.
     pub fn len(&self) -> usize {
-        self.sessions.len()
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
     /// True if no session is open.
     pub fn is_empty(&self) -> bool {
-        self.sessions.is_empty()
+        self.len() == 0
     }
 }
 
@@ -177,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_handshake_opens_a_session_and_other_requests_need_one() {
-        let mut sessions = Sessions::new(Arc::new(Unused));
+        let sessions = Sessions::new(Arc::new(Unused));
         assert!(header(&sessions.handle("a", NEW_PART)).contains(r#""type":"sessionLost""#));
         assert!(sessions.is_empty());
         assert!(header(&sessions.handle("a", &hello())).contains(r#""type":"hello""#));
@@ -185,6 +200,41 @@ mod tests {
         assert!(header(&sessions.handle("b", NEW_PART)).contains(r#""type":"sessionLost""#));
         sessions.handle("b", &hello());
         assert_eq!(sessions.len(), 2);
+    }
+
+    #[test]
+    fn sessions_on_several_threads_each_keep_their_own_part() {
+        const THREADS: usize = 8;
+        let sessions = Sessions::new(Arc::new(Unused));
+        std::thread::scope(|scope| {
+            for thread in 0..THREADS {
+                let sessions = &sessions;
+                scope.spawn(move || {
+                    let id = format!("s{thread}");
+                    assert!(header(&sessions.handle(&id, &hello())).contains(r#""type":"hello""#));
+                    assert!(header(&sessions.handle(&id, NEW_PART)).contains(r#""type":"part""#));
+                });
+            }
+        });
+        assert_eq!(sessions.len(), THREADS);
+    }
+
+    #[test]
+    fn a_session_whose_request_panicked_is_lost_and_opens_again_with_a_handshake() {
+        let sessions = Sessions::new(Arc::new(Unused));
+        sessions.handle("a", &hello());
+        let session = sessions.sessions.lock().expect("not poisoned")["a"].clone();
+        std::thread::scope(|scope| {
+            let panicked = scope.spawn(|| {
+                let _guard = session.lock().expect("not poisoned");
+                panic!("a request panics while it holds the session");
+            });
+            assert!(panicked.join().is_err());
+        });
+        assert!(header(&sessions.handle("a", NEW_PART)).contains(r#""type":"sessionLost""#));
+        assert!(sessions.is_empty());
+        sessions.handle("a", &hello());
+        assert!(header(&sessions.handle("a", NEW_PART)).contains(r#""type":"part""#));
     }
 
     #[test]

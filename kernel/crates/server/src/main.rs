@@ -1,11 +1,14 @@
 //! The debug server: `pm-server [--port <port>] [--bugs <directory>]`.
 //!
 //! Listens on the loopback interface only (it is a tool for the developer's machine, without authentication) and
-//! handles one request at a time, as the UI sends them. Every request is logged to standard error with its session,
-//! its size, the size of the reply and the time it took.
+//! handles requests on one thread per hardware thread: the requests of different sessions (pages) side by side, those
+//! of one session one after the other. Every request is logged to standard error with its session, its size, the size
+//! of the reply and the time it took.
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -32,6 +35,8 @@ const STATUS_START_FAILED: i32 = 1;
 const STATUS_OK: u16 = 200;
 /// HTTP status of a request without the session header.
 const STATUS_BAD_REQUEST: u16 = 400;
+/// HTTP status of a request whose handling panicked past the guard of every request.
+const STATUS_INTERNAL_ERROR: u16 = 500;
 /// HTTP status of a request for another path.
 const STATUS_NOT_FOUND: u16 = 404;
 /// HTTP status of a request that is no POST.
@@ -100,9 +105,22 @@ fn main() {
         pm_api::KERNEL_VERSION,
         options.bugs.display()
     );
-    let mut sessions = Sessions::new(Arc::new(sink));
+    let sessions = Sessions::new(Arc::new(sink));
+    let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| serve(&server, &sessions));
+        }
+    });
+}
+
+/// Answers the requests that reach this thread, until the server stops listening. A request whose handling panics is
+/// answered with status 500; the thread goes on with the next one, and the panicked session is dropped (see
+/// [`Sessions::handle`]).
+fn serve(server: &Server, sessions: &Sessions) {
     for mut request in server.incoming_requests() {
-        let response = respond(&mut sessions, &mut request);
+        let response = catch_unwind(AssertUnwindSafe(|| respond(sessions, &mut request)))
+            .unwrap_or_else(|_| status(STATUS_INTERNAL_ERROR, "the request panicked"));
         if let Err(error) = request.respond(response) {
             eprintln!("cannot answer: {error}");
         }
@@ -110,7 +128,7 @@ fn main() {
 }
 
 /// The response to one HTTP request.
-fn respond(sessions: &mut Sessions, request: &mut tiny_http::Request) -> Response<std::io::Cursor<Vec<u8>>> {
+fn respond(sessions: &Sessions, request: &mut tiny_http::Request) -> Response<std::io::Cursor<Vec<u8>>> {
     if request.url() != KERNEL_PATH {
         return status(STATUS_NOT_FOUND, "not found");
     }

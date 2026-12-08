@@ -306,7 +306,7 @@ npm run check   # TypeScript, oxlint, Prettier, Vitest
 npm run e2e     # end-to-end tests in Chromium, against both kernels
 ```
 
-The end-to-end tests against the kernel as WebAssembly run side by side on a quarter of the processors, each page with its own kernel. Those against the native kernel run one after the other: the debug server handles one request after the other.
+The end-to-end tests run side by side on a quarter of the processors, each page with its own kernel: an instance of the WebAssembly module, or a session of the debug server, which handles the requests of different sessions side by side and those of one session one after the other.
 
 For the end-to-end tests Playwright needs its browser once: `npx playwright install chromium`.
 

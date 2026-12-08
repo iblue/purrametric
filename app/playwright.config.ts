@@ -2,8 +2,9 @@
 // and once natively behind the debug server. `npm run e2e` builds the kernel's module first; the configuration starts
 // both servers through the same script a developer uses (`npm run dev:native`), on ports of their own.
 //
-// Every test has a page of its own and shares nothing with another one. With the kernel as WebAssembly several pages
-// run at a time, each with its own kernel; behind the debug server one page runs at a time.
+// Every test has a page of its own and shares nothing with another one. Several pages run at a time, each with its own
+// kernel: a WebAssembly instance in its worker, or a session of the debug server, which handles the requests of
+// different sessions side by side.
 import { defineConfig, devices } from '@playwright/test';
 
 import type { KernelOption } from './e2e/fixtures';
@@ -34,12 +35,6 @@ const SERVER_TIMEOUT = 300_000;
  */
 const PAGES_AT_A_TIME = '25%';
 
-/**
- * How many pages talk to the debug server at a time: it handles one request at a time, so a page would wait for the
- * requests of every other one, beyond what its tests wait for.
- */
-const NATIVE_PAGES_AT_A_TIME = 1;
-
 export default defineConfig<KernelOption>({
   testDir: './e2e',
   timeout: TEST_TIMEOUT,
@@ -56,7 +51,7 @@ export default defineConfig<KernelOption>({
   },
   projects: [
     { name: 'wasm', use: { kernel: 'wasm' } },
-    { name: 'native', use: { kernel: 'http' }, workers: NATIVE_PAGES_AT_A_TIME },
+    { name: 'native', use: { kernel: 'http' } },
   ],
   webServer: {
     command: `node scripts/dev-native.mjs --kernel-port ${KERNEL_PORT} --web-port ${WEB_PORT}`,
