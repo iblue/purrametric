@@ -7,6 +7,6 @@
     "./testing": "./src/testing.ts"
   },
   "scripts": {
-    "generate": "cargo test --manifest-path ../../../kernel/Cargo.toml -p pm-protocol && node scripts/write-index.mjs && prettier --write src/generated/index.ts"
+    "generate": "(cd ../../../kernel && cargo test -p pm-protocol) && node scripts/write-index.mjs && prettier --write src/generated/index.ts"
   }
 }

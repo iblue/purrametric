@@ -15,7 +15,6 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const app = join(import.meta.dirname, '..');
-const manifest = join(app, '..', 'kernel', 'Cargo.toml');
 const kernel = join(app, '..', 'kernel');
 const { values } = parseArgs({
   options: {
@@ -28,9 +27,11 @@ const { values } = parseArgs({
 /** The cargo profile of the kernel under gdb, and the directory of its binaries under `target`. */
 const DEBUG_PROFILE = 'debugging';
 
-// Built first, so that the web app does not start against a kernel that is still compiling.
+// Built first, so that the web app does not start against a kernel that is still compiling. Cargo runs in the kernel's
+// directory, where it reads the kernel's configuration (kernel/.cargo/config.toml) as every other build of the kernel
+// does: a build with another configuration would overwrite theirs and be overwritten by them.
 const profile = values.debug ? ['--profile', DEBUG_PROFILE] : [];
-execFileSync('cargo', ['build', '--manifest-path', manifest, '-p', 'pm-server', ...profile], { stdio: 'inherit' });
+execFileSync('cargo', ['build', '-p', 'pm-server', ...profile], { cwd: kernel, stdio: 'inherit' });
 
 const kernelArgs = values['kernel-port'] === undefined ? [] : ['--port', values['kernel-port']];
 const webArgs = values['web-port'] === undefined ? [] : ['--', '--port', values['web-port'], '--strictPort'];
@@ -55,7 +56,8 @@ const web = spawn('npm', ['run', 'dev', '--workspace', '@purrametric/web', ...we
 const children = values.debug
   ? [web]
   : [
-      spawn('cargo', ['run', '--manifest-path', manifest, '-p', 'pm-server', '--', ...kernelArgs], {
+      spawn('cargo', ['run', '-p', 'pm-server', '--', ...kernelArgs], {
+        cwd: kernel,
         stdio: 'inherit',
       }),
       web,
