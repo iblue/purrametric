@@ -1,7 +1,7 @@
 // Feature previews keep the sharp input shaded and pickable; the new faces of the proposal are a separate ghost over it.
 import { readFile } from 'node:fs/promises';
 
-import { appUrl, choosePreviewMode, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, choosePreviewMode, expect, openFile, snapshot, test, viewShown } from './fixtures';
 
 /** A worker may compile its module on the first connection. */
 const CONNECT_TIMEOUT = 30_000;
@@ -45,6 +45,7 @@ test('None and Ghost keep the original input and only its edges can be picked', 
   const before = await page.evaluate(
     () => window.purrametric?.store.getState().requestLog.filter((entry) => entry.type === 'preview').length,
   );
+  await viewShown(page);
   const none = await canvas.screenshot({ path: testInfo.outputPath('original-none.png') });
   expect(await page.evaluate(() => window.purrametric?.store.getState().mode)).toMatchObject({
     draft: { reference: 'Base', previewMode: 'none' },
@@ -56,6 +57,7 @@ test('None and Ghost keep the original input and only its edges can be picked', 
   ).toBe(before);
   await choosePreviewMode(page, 'Ghost');
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  await viewShown(page);
   const ghost = await canvas.screenshot({ path: testInfo.outputPath('original-ghost.png') });
   expect(ghost.equals(none)).toBe(false);
   const scan = await page.evaluate(
@@ -94,6 +96,8 @@ test('None and Ghost keep the original input and only its edges can be picked', 
   expect(scan.foreign).toEqual([]);
   expect(scan.edgeHits).toBeGreaterThan(0);
   await choosePreviewMode(page, 'Full');
+  await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  await viewShown(page);
   const full = await canvas.screenshot({ path: testInfo.outputPath('full.png') });
   expect(full.equals(ghost)).toBe(false);
 });

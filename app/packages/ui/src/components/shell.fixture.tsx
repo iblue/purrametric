@@ -982,6 +982,10 @@ export class ViewerDouble implements Viewer {
   moving(): boolean {
     return false;
   }
+  /** The double draws nothing: it never waits for a frame. */
+  drawn(): boolean {
+    return true;
+  }
   /** How the camera moves to a new view, as the last call of `setMotion` left it. */
   motion: Motion = 'full';
   setMotion(motion: Motion): void {

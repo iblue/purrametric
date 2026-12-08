@@ -62,6 +62,24 @@ export async function settled(page: Page): Promise<void> {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+/**
+ * How long the view may take to be drawn after a change, in ms: the programs of the full shading compile and the studio
+ * light is prefiltered in the background, on a software GPU on a loaded machine for several seconds.
+ */
+const DRAW_TIMEOUT = 20_000;
+
+/**
+ * Waits until the view shows what the page was told: the kernel answered (see `settled`), and the viewer drew it with
+ * every program it needs compiled and no draw held back (see `Viewer.drawn`). A picture of the view that a test
+ * compares is taken after it.
+ */
+export async function viewShown(page: Page): Promise<void> {
+  await settled(page);
+  await expect
+    .poll(() => page.evaluate(() => window.purrametricViewer?.drawn() ?? false), { timeout: DRAW_TIMEOUT })
+    .toBe(true);
+}
+
 /** The address of the app for a kernel. */
 export function appUrl(kernel: TestOptions['kernel']): string {
   return kernel === 'http' ? '/?kernel=http' : '/?kernel=worker';

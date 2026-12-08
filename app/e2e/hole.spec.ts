@@ -7,7 +7,17 @@ import { readFile } from 'node:fs/promises';
 
 import type { Locator, Page } from '@playwright/test';
 
-import { appUrl, choose, choosePreviewMode, downloadPart, expect, openFile, snapshot, test } from './fixtures';
+import {
+  appUrl,
+  choose,
+  choosePreviewMode,
+  downloadPart,
+  expect,
+  openFile,
+  snapshot,
+  test,
+  viewShown,
+} from './fixtures';
 
 // The relief of a thread shows in the full shading of the faces.
 test.use({ rendering: 'full' });
@@ -82,6 +92,7 @@ async function previewShown(page: Page): Promise<void> {
 async function previewPicture(page: Page, canvas: Locator, mode: 'Ghost' | 'Full', path: string): Promise<Buffer> {
   await choosePreviewMode(page, mode);
   await previewShown(page);
+  await viewShown(page);
   return canvas.screenshot({ path });
 }
 

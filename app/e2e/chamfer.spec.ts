@@ -15,6 +15,7 @@ import {
   snapshot,
   startDrag,
   test,
+  viewShown,
 } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
@@ -117,15 +118,14 @@ test('a chamfer is placed on an edge, measured, swapped, saved, opened, undone a
   await previewShown(page);
   await page.addStyleTag({ content: 'section.viewport canvas.overlay { opacity: 0; }' });
   const canvas = page.locator('section.viewport canvas').first();
+  await viewShown(page);
   const plain = await canvas.screenshot({ path: testInfo.outputPath('plain.png') });
   await page.getByRole('button', { name: 'Swap sides', exact: true }).click();
   expect(await draftMeasure(page)).toEqual({ type: 'twoOffsets', first: 2, second: 4, flip: true });
   await previewShown(page);
-  await expect
-    .poll(async () => (await canvas.screenshot({ path: testInfo.outputPath('swapped.png') })).equals(plain), {
-      message: 'the other side of the chord shows',
-    })
-    .toBe(false);
+  await viewShown(page);
+  const swapped = await canvas.screenshot({ path: testInfo.outputPath('swapped.png') });
+  expect(swapped.equals(plain), 'the other side of the chord shows').toBe(false);
 
   // Confirmed, saved and opened again.
   await page.locator('.pm-ok').click();

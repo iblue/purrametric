@@ -957,6 +957,12 @@ export interface Viewer {
    */
   moving(): boolean;
   /**
+   * Whether the view shows everything it was told: no animation frame waits, neither for a change to draw, nor for a
+   * program being compiled that a draw fell back from, nor for a swatch, nor for a transition. A draw the GPU holds back
+   * (see `FRAMES_IN_FLIGHT`) waits for a frame too.
+   */
+  drawn(): boolean;
+  /**
    * Moves the camera between views as `motion` says (see `Motion`) from now on, as the settings it was created with
    * said until then. A transition that runs when `reduced` is set is at its end at once.
    */

@@ -6,15 +6,13 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, expect, snapshot, test, viewShown } from './fixtures';
 
 // The stripes are measured in the colours of the full shading.
 test.use({ rendering: 'full' });
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
-/** How long the view may take to show the stripes, in ms: the programs of the shading compile in the background. */
-const DRAW_TIMEOUT = 20_000;
 /** The width of a stripe in pixels, as the viewer draws them at a pixel ratio of 1. */
 const STRIPE_PIXELS = 4;
 /** The least difference of a colour component (of 255) between two looks in neighbouring stripes. */
@@ -92,14 +90,16 @@ test('the end of a cylinder on a sheet shows in stripes of both bodies', async (
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'box'), box.toString());
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(1);
   await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
-  await expect.poll(() => stripedPixels(page), { timeout: DRAW_TIMEOUT }).toBeLessThan(MAX_PLAIN);
+  await viewShown(page);
+  expect(await stripedPixels(page)).toBeLessThan(MAX_PLAIN);
 
   // The sheet and the cylinder that ends on it: the end is striped.
   const part = await readFile(ON_A_SHEET);
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'cylinder'), part.toString());
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(2);
   await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
-  await expect.poll(() => stripedPixels(page), { timeout: DRAW_TIMEOUT }).toBeGreaterThan(MIN_STRIPED);
+  await viewShown(page);
+  expect(await stripedPixels(page)).toBeGreaterThan(MIN_STRIPED);
 
   // Every program of the shading linked: a shader that does not compile is an error of the page.
   expect(errors).toEqual([]);

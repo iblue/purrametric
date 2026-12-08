@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, choose, expect, snapshot, test } from './fixtures';
+import { appUrl, choose, expect, snapshot, test, viewShown } from './fixtures';
 
 // The analyses and the looks are switched on over the full shading, whose programs must not block the page.
 test.use({ rendering: 'full' });
@@ -96,7 +96,7 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await takeLongTasks(page);
 
   await openTool(page, 'zebra');
-  await page.waitForTimeout(1000);
+  await viewShown(page);
   const zebraTasks = await takeLongTasks(page);
   await shoot('zebra');
 
@@ -141,11 +141,11 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await takeLongTasks(page);
   await page.getByRole('tab', { name: 'Glass', exact: true }).click();
   await page.getByRole('button', { name: /Glass, tinted/ }).click();
-  await page.waitForTimeout(1000);
-  const appearanceTasks = await takeLongTasks(page);
   // A look of the library is applied at once: the part stores it, and it comes back with the part after a reload.
   const looks = () => page.evaluate(() => window.purrametric?.store.getState().views.Main.looks.size ?? 0);
   await expect.poll(looks).toBe(faces.length);
+  await viewShown(page);
+  const appearanceTasks = await takeLongTasks(page);
   await shoot('appearance');
 
   await page.reload();

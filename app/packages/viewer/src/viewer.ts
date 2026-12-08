@@ -594,6 +594,10 @@ class ViewerImpl implements Viewer {
     return this.animation !== null && !this.animation.isDone(performance.now());
   }
 
+  drawn(): boolean {
+    return this.frameRequest === null;
+  }
+
   setRendering(rendering: Rendering): void {
     this.renderer.setRendering(rendering);
     this.requestRender();

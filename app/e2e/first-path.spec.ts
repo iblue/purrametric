@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { choosePreviewMode, appUrl, expect, openFile, type Snapshot, snapshot, test } from './fixtures';
+import { choosePreviewMode, appUrl, expect, openFile, type Snapshot, snapshot, test, viewShown } from './fixtures';
 
 /** The length of the extrusion as the page proposes it, in mm. */
 const FIRST_LENGTH = 10;
@@ -154,6 +154,7 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   await expect(previewMode).toHaveText('Ghost');
   const modelCanvas = page.locator('section.viewport canvas').first();
   await page.addStyleTag({ content: 'section.viewport canvas.overlay { opacity: 0; }' });
+  await viewShown(page);
   const ghostImage = await modelCanvas.screenshot({ path: testInfo.outputPath('ghost.png') });
   await choosePreviewMode(page, 'None');
   const previewRequests = () =>
@@ -165,10 +166,12 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   await depth.fill(String(SECOND_LENGTH));
   expect(await previewRequests()).toBe(beforeNone);
   expect((await snapshot(page)).preview).toBe('none');
+  await viewShown(page);
   const noneImage = await modelCanvas.screenshot({ path: testInfo.outputPath('none.png') });
   expect(ghostImage.equals(noneImage)).toBe(false);
   await choosePreviewMode(page, 'Full');
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  await viewShown(page);
   const fullImage = await modelCanvas.screenshot({ path: testInfo.outputPath('full.png') });
   expect(fullImage.equals(noneImage)).toBe(false);
   expect(fullImage.equals(ghostImage)).toBe(false);
@@ -221,9 +224,11 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
     .locator('..')
     .hover({ position: { x: 0, y: 0 } });
   await expect.poll(() => page.evaluate(() => window.purrametric?.store.getState().hover ?? null)).toBeNull();
+  await viewShown(page);
   const beforeHover = await modelCanvas.screenshot();
   await sourceRegion.hover();
   await expect.poll(() => page.evaluate(() => window.purrametric?.store.getState().hover ?? null)).not.toBeNull();
+  await viewShown(page);
   const hoveredImage = await modelCanvas.screenshot({ path: testInfo.outputPath('hover.png') });
   expect(hoveredImage.equals(beforeHover)).toBe(false);
   await testInfo.attach('hidden-region-hover', { body: hoveredImage, contentType: 'image/png' });

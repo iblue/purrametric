@@ -117,6 +117,35 @@ describe('the frames of the viewer', () => {
     expect(drawnFrames(fake)).toBe(waiting + 1);
   });
 
+  it('is drawn once no frame waits: not after a change, nor while programs compile, nor while the GPU holds a draw', () => {
+    const compiled = { done: false };
+    const { viewer, fake } = viewerOnFakes({
+      parallel: true,
+      complete: (fragment) => compiled.done || fragment === BACKGROUND_FRAGMENT,
+    });
+    viewer.setCage(cubeCage());
+    expect(viewer.drawn()).toBe(false);
+    for (let i = 0; i < WAITING_FRAMES; i++) {
+      runFrame();
+    }
+    expect(viewer.drawn()).toBe(false);
+    compiled.done = true;
+    runUntilRest();
+    expect(viewer.drawn()).toBe(true);
+    fake.holdFences = true;
+    for (let i = 0; i < FRAMES_IN_FLIGHT; i++) {
+      viewer.requestRender();
+      runFrame();
+    }
+    viewer.requestRender();
+    runFrame();
+    expect(viewer.drawn()).toBe(false);
+    fake.holdFences = false;
+    fake.finishFences();
+    runUntilRest();
+    expect(viewer.drawn()).toBe(true);
+  });
+
   it('gives a GPU that has not finished no more than the frames in flight, and shows the latest state when it has', () => {
     const { viewer, fake } = viewerOnFakes();
     viewer.setCage(cubeCage());
