@@ -4,8 +4,7 @@ import { type AppState, createApp, memoryFonts, memoryLibrary, named } from '@pu
 import { describe, expect, it } from 'vitest';
 
 import { ariaKeyShortcuts, matches, shortcutText } from '../commands/command';
-import { SEPARATOR } from '../commands/command';
-import { COMMAND_TABS, COMMANDS, commandById, featureMenu } from '../commands/registry';
+import { COMMANDS, commandById, commandsOnTab, featureMenu } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
 import {
   DEFAULT_OFFSET,
@@ -74,7 +73,7 @@ import {
   overflowOptions,
 } from './fillet-feature';
 import { newTrimSurface, pickedSheet, withToolKind } from './trim-surface-feature';
-import { featureGroups, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
+import { featurePanels, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
 import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
@@ -442,7 +441,7 @@ describe('the commands', () => {
       }
       for (const id of module.toolbar) {
         for (const tab of module.tabs) {
-          expect(COMMAND_TABS[tab]).toContain(id);
+          expect(commandsOnTab(tab)).toContain(id);
         }
       }
       for (const id of module.treeMenu) {
@@ -450,13 +449,13 @@ describe('the commands', () => {
       }
     }
     // The 3D sketch, which the command toolbar once lacked, starts on both tabs of features.
-    expect(COMMAND_TABS.features).toContain('spatialSketch');
-    expect(COMMAND_TABS.surfaces).toContain('spatialSketch');
+    expect(commandsOnTab('features')).toContain('spatialSketch');
+    expect(commandsOnTab('surfaces')).toContain('spatialSketch');
   });
 
   it('list only commands of the registry in the tabs', () => {
-    for (const ids of Object.values(COMMAND_TABS)) {
-      for (const id of ids.filter((entry) => entry !== SEPARATOR)) {
+    for (const tab of ['features', 'surfaces', 'subd', 'sketch', 'evaluate', 'debug'] as const) {
+      for (const id of commandsOnTab(tab)) {
         expect(commandById(id).id).toBe(id);
       }
     }
@@ -1236,58 +1235,36 @@ describe('newFillet', () => {
 });
 
 describe('the registry of features', () => {
-  it('lists the commands of the Features tab in groups, each group separated', () => {
-    expect(COMMAND_TABS.features).toEqual([
-      'sketch',
-      'spatialSketch',
-      'surfaceSketch',
-      SEPARATOR,
-      'plane',
-      'constructionPoint',
-      'helix',
-      SEPARATOR,
-      'extrude',
-      'revolve',
-      'sweep',
-      'loft',
-      'hole',
-      SEPARATOR,
-      'fillet',
-      'chamfer',
-      SEPARATOR,
-      'hollow',
-      SEPARATOR,
-      'mirror',
-      'linearPattern',
-      'circularPattern',
-      'transform',
-      SEPARATOR,
-      'boolean',
-      'deleteFace',
-      'deleteBody',
-      'splitLine',
+  it('lists the commands of the Features tab in panels, the commands of a panel in one section', () => {
+    expect(featurePanels('features').map((entry) => entry.sections)).toEqual([
+      [['sketch', 'spatialSketch', 'surfaceSketch']],
+      [['plane', 'constructionPoint', 'helix']],
+      [['extrude', 'revolve', 'sweep', 'loft', 'hole']],
+      [['fillet', 'chamfer', 'hollow']],
+      [['mirror', 'linearPattern', 'circularPattern', 'transform']],
+      [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
   });
 
-  it('lists on the Surfaces tab the commands of the features that work with sheets, in groups', () => {
-    expect(featureGroups('surfaces')).toEqual([
-      ['sketch', 'spatialSketch', 'surfaceSketch'],
-      ['plane', 'constructionPoint', 'helix'],
-      ['extrude', 'revolve', 'sweep', 'loft'],
-      ['planarSurface', 'meowNurbs'],
-      ['offsetSurface', 'extendSurface', 'trimSurface', 'knit', 'thicken'],
-      ['mirror', 'linearPattern', 'circularPattern', 'transform'],
-      ['boolean', 'deleteFace', 'deleteBody', 'splitLine'],
+  it('lists on the Surfaces tab the commands of the features that work with sheets, in panels', () => {
+    expect(featurePanels('surfaces').map((entry) => entry.sections)).toEqual([
+      [['sketch', 'spatialSketch', 'surfaceSketch']],
+      [['plane', 'constructionPoint', 'helix']],
+      [['extrude', 'revolve', 'sweep', 'loft']],
+      [['planarSurface', 'meowNurbs']],
+      [['offsetSurface', 'extendSurface', 'trimSurface', 'knit', 'thicken']],
+      [['mirror', 'linearPattern', 'circularPattern', 'transform']],
+      [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
   });
 
   it('lists a feature that only works with sheets on the Surfaces tab alone', () => {
     expect(FEATURES.trimSurface.tabs).toEqual(['surfaces']);
-    expect(COMMAND_TABS.features).not.toContain('trimSurface');
+    expect(commandsOnTab('features')).not.toContain('trimSurface');
     expect(FEATURES.extendSurface.tabs).toEqual(['surfaces']);
-    expect(COMMAND_TABS.features).not.toContain('extendSurface');
+    expect(commandsOnTab('features')).not.toContain('extendSurface');
     expect(FEATURES.fillet.tabs).toEqual(['features']);
-    expect(COMMAND_TABS.surfaces).not.toContain('fillet');
+    expect(commandsOnTab('surfaces')).not.toContain('fillet');
   });
 
   it('offers a sketch and a plane on a plane or a planar face, a point and a blend on an edge, a helix on a circle, nothing on a curved face', () => {
@@ -2229,7 +2206,7 @@ describe('the knit feature', () => {
     expect(FEATURES.knit.complete({ ...knit, bodies: [] })).toBe(false);
     expect(FEATURES.knit.defaultPreview(knit)).toBe('ghost');
     expect(FEATURES.knit.tabs).toEqual(['surfaces']);
-    expect(COMMAND_TABS.features).not.toContain('knit');
+    expect(commandsOnTab('features')).not.toContain('knit');
   });
 
   it('picks surface bodies by a face, each toggled by a pick, and no solid', () => {
@@ -2264,7 +2241,7 @@ describe('the planar surface feature', () => {
     expect(FEATURES.planarSurface.complete({ ...planar, boundary: [] })).toBe(false);
     expect(FEATURES.planarSurface.defaultPreview(planar)).toBe('full');
     expect(FEATURES.planarSurface.tabs).toEqual(['surfaces']);
-    expect(COMMAND_TABS.features).not.toContain('planarSurface');
+    expect(commandsOnTab('features')).not.toContain('planarSurface');
   });
 
   it('picks regions, curves of sketches and edges into one boundary, each toggled by a pick, and no face', () => {
@@ -2320,7 +2297,7 @@ describe('the meowNURBS feature', () => {
     expect(FEATURES.meowNurbs.complete({ ...meow, boundary: [] })).toBe(false);
     expect(FEATURES.meowNurbs.defaultPreview(meow)).toBe('full');
     expect(FEATURES.meowNurbs.tabs).toEqual(['surfaces']);
-    expect(COMMAND_TABS.features).not.toContain('meowNurbs');
+    expect(commandsOnTab('features')).not.toContain('meowNurbs');
   });
 
   it('picks curves of sketches, edges and the pieces of both into the boundary, a new piece in position only', () => {

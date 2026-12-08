@@ -9,12 +9,13 @@ An icon must be legible at every size at which the app shows it (`styles.css`):
 | Place | Size in px |
 |---|---|
 | Command Toolbar (`.cm-btn`), check mark and cross at the edge of the 3D view (`.cc-btn`) | 26 |
+| segments of a panel of the Command Toolbar (`.cm-seg`) | 22 |
 | header of the Feature Settings, dimension editor, title of the bug report | 22 |
 | buttons in the 3D view (`.hud-btn`), title of the debugger | 20 |
 | title bar (`.tb-btn`) | 19 |
 | tabs of the left column, toasts | 18 |
 | feature tree, sections of the Feature Settings, context menu | 17 |
-| small buttons in lists and in the debugger | 14–16 |
+| small buttons in lists and in the debugger, the button of the search of commands (`.cm-search-open`) | 14–16 |
 
 The title bar is dark, everything else light. A disabled button in the Command Toolbar shows its icon with the opacity 0.35.
 
@@ -30,7 +31,7 @@ The icons belong to six families:
 | analyses | flat, with what the analysis shows in the accent | `zebra`, `curvature`, `comb` |
 | sketch and constraints | flat; reference thin and grey (`REFERENCE`), what is created or constrained wide (`ACTION`) in the accent, points as dark discs with a white rim | `line`, `rect`, `polygon`, `circle`, `ellipse`, `arc`, `threePointArc`, `spline`, `controlPointSpline`, `insertSplinePoint`, `raiseSplineDegree`, `convertSpline`, `showHandles`, `bridge`, `sketchText`, `point`, `trim`, `split`, `extend`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `collinear`, `tangent`, `curvatureContinuous`, `g3`, `tangentChain`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `symmetric`, `concentric`, `fix` |
 | operations on bodies | flat like a Venn diagram: the bodies as circles, the reference thin in `REFERENCE`, the result with rim `ACTION` in the accent and filled in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
-| controls | lines in `currentColor` (`LINE_WIDTH`) with at most one accent, so that they also work on the dark title bar | title bar, navigation, feature tree, debugger, e.g. `new`, `open`, `save`, `download`, `exportStep`, `undo`, `fit`, `show`, `edit`, `stepOver`, `debug`, `bugReport` |
+| controls | lines in `currentColor` (`LINE_WIDTH`) with at most one accent, so that they also work on the dark title bar | title bar, navigation, feature tree, debugger, e.g. `new`, `open`, `save`, `download`, `exportStep`, `undo`, `fit`, `show`, `edit`, `search`, `stepOver`, `debug`, `bugReport` |
 | states | fixed signal colors, independent of the theme | `ok`, `cancel`, `warning`, `error`, `info` |
 
 `origin` follows the color rule like the other switches of the view (`planes`): the axes the command shows are in the accent, the origin is a point in `INK`. The origin in the 3D view keeps its own color.

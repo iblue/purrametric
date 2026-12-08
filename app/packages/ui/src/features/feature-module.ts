@@ -152,15 +152,14 @@ export const ON_SURFACES_TAB: readonly FeatureTab[] = ['surfaces'];
 
 /**
  * The groups of features on the tabs of features of the command toolbar, in the order a tab lists them, each as the
- * name it is known by. A tab lists the groups that have a feature on it, separated.
+ * name it is known by. A tab lists the groups that have a feature on it, each as a panel (see `FEATURE_GROUP_PANELS`).
  *
  * - `sketches`: what draws the curves other features are built on (a sketch, a 3D sketch, a sketch on Faces).
  * - `reference`: the construction geometry other features refer to (a plane, a point, a helix).
  * - `shapes`: what builds or cuts a body or a sheet from a profile, a path or a hole position.
  * - `boundaries`: the sheets that are built from boundaries.
- * - `edges`: what rounds or cuts the edges of a solid.
- * - `modify`: what changes a body or a sheet as a whole (a shell, the offset, extension, trim, knit or thickness of
- *   sheets).
+ * - `modify`: what changes a body or a sheet as a whole (the fillet and chamfer of edges, a shell, the offset, extension,
+ *   trim, knit or thickness of sheets).
  * - `copies`: what copies or moves bodies.
  * - `combine`: what combines bodies or takes parts of them away (a boolean, the deletion of Faces or bodies, a split
  *   line).
@@ -170,7 +169,6 @@ export const FEATURE_GROUP_ORDER = [
   'reference',
   'shapes',
   'boundaries',
-  'edges',
   'modify',
   'copies',
   'combine',
@@ -178,6 +176,28 @@ export const FEATURE_GROUP_ORDER = [
 
 /** The group a feature is listed in on the tabs of features (see `FEATURE_GROUP_ORDER`). */
 export type FeatureGroup = (typeof FEATURE_GROUP_ORDER)[number];
+
+/** How a group of features stands as a panel on the tabs of features. */
+export interface FeatureGroupPanel {
+  /** The name the panel stands under. */
+  readonly label: MessageKey;
+  /**
+   * The commands the panel promotes to buttons, in order. A tab promotes those of them that are on it: a group whose
+   * features differ between the tabs names those of both, so that each tab promotes at most as many as a panel may.
+   */
+  readonly promoted: readonly string[];
+}
+
+/** The panel of each group of features. */
+export const FEATURE_GROUP_PANELS: { readonly [G in FeatureGroup]: FeatureGroupPanel } = {
+  sketches: { label: 'panel.sketch', promoted: ['sketch'] },
+  reference: { label: 'panel.reference', promoted: ['plane'] },
+  shapes: { label: 'panel.create', promoted: ['extrude', 'revolve', 'sweep'] },
+  boundaries: { label: 'panel.boundary', promoted: ['planarSurface', 'meowNurbs'] },
+  modify: { label: 'panel.modify', promoted: ['fillet', 'chamfer', 'hollow', 'trimSurface', 'knit', 'thicken'] },
+  copies: { label: 'panel.copies', promoted: ['mirror', 'linearPattern', 'circularPattern'] },
+  combine: { label: 'panel.combine', promoted: ['boolean', 'deleteFace'] },
+};
 
 /** A feature in the UI. */
 export interface FeatureModule<K extends FeatureKind> {

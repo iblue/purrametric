@@ -7,7 +7,7 @@ import type { DisplayStyle } from '@purrametric/viewer/api';
 
 import { addIntoDraft, draftComplete } from '../features/pages';
 import type { FeatureKind } from '../features/feature-module';
-import { FEATURE_COMMANDS, featureGroups, FEATURES, openFeaturePage } from '../features/registry';
+import { FEATURE_COMMANDS, featurePanels, FEATURES, openFeaturePage } from '../features/registry';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import {
@@ -30,7 +30,7 @@ import {
 } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import { flatChangesSomething } from '../modes/sketch/strain-tint';
-import { SUBD_COMMANDS, SUBD_TAB_GROUPS } from '../modes/subd/commands';
+import { SUBD_COMMANDS, SUBD_TAB_PANELS } from '../modes/subd/commands';
 import type { SketchToolId } from '../modes/sketch/tools';
 import {
   changeEvaluateSettings,
@@ -50,14 +50,15 @@ import {
   inModel,
   key,
   SEPARATOR,
-  separated,
+  shift,
   SPACE_KEY,
   type Shortcut,
 } from './command';
+import { type CommandPanel, panel } from './panel';
 import { askName, downloadAs, exportStepAs, storeUnder } from './part-document';
 
 /** Step out: Shift with the key of step into, as in common debuggers. */
-const STEP_OUT_SHORTCUT: Shortcut = { key: 'f11', ctrl: false, shift: true };
+const STEP_OUT_SHORTCUT: Shortcut = shift('f11');
 
 /** The standard views of the view menu, in this order; the view selector offers all of them. */
 const STANDARD_VIEWS = ['front', 'top', 'right', 'isometric'] as const;
@@ -247,6 +248,16 @@ const FILE_COMMANDS: readonly Command[] = [
     run: ({ ui, uiState }) => ui.setState({ logOpen: !uiState.logOpen }),
   }),
 ];
+
+/** The command that opens the search of commands, from anywhere in the application. */
+const SEARCH_COMMAND: Command = command({
+  id: 'searchCommands',
+  icon: 'search',
+  label: 'command.searchCommands',
+  tip: 'tip.searchCommands',
+  shortcut: key('s'),
+  run: ({ ui }) => ui.setState({ commandSearch: true }),
+});
 
 /** The command that chooses a tool of the sketcher. */
 function toolCommand(tool: SketchToolId, icon: IconName, label: MessageKey, tip: MessageKey, shortcut?: Shortcut) {
@@ -992,6 +1003,7 @@ const PART_TEST_COMMANDS: readonly Command[] = [
 /** Every command. */
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
+  SEARCH_COMMAND,
   ...FEATURE_COMMANDS,
   ...PAGE_COMMANDS,
   ...SKETCH_COMMANDS,
@@ -1020,66 +1032,155 @@ export function commandById(id: string): Command {
   return found;
 }
 
+/** The ids of the commands of the constraint kinds, as the Sketch tab names them. */
+function constraints(...kinds: readonly ConstraintKind[]): readonly string[] {
+  return kinds.map((kind) => `constraint.${kind}`);
+}
+
 /**
- * The commands of each tab of the command toolbar in groups, in order: the command toolbar separates the groups. A
- * command is in one group of a tab only.
+ * The panels of each tab of the command toolbar, in order. A command is in one panel of a tab only; a command of a
+ * tab that has no panel is not on the bar, and the search does not find it by its tab.
  */
-export const COMMAND_TAB_GROUPS: { readonly [T in CommandTab]: readonly (readonly string[])[] } = {
+export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandPanel[] } = {
   debug: [
-    ['debug.continue', 'debug.pause'],
-    ['debug.stepOver', 'debug.stepInto', 'debug.stepOut'],
-    ['debug.hideModel'],
-    ['tests.show', 'tests.save', 'tests.approve'],
-    ['debug.docs'],
+    panel({
+      id: 'run',
+      label: 'panel.run',
+      sections: [['debug.continue', 'debug.pause']],
+      promoted: ['debug.continue', 'debug.pause'],
+    }),
+    panel({
+      id: 'step',
+      label: 'panel.step',
+      sections: [['debug.stepOver', 'debug.stepInto', 'debug.stepOut']],
+      promoted: ['debug.stepOver', 'debug.stepInto', 'debug.stepOut'],
+    }),
+    panel({
+      id: 'tests',
+      label: 'panel.tests',
+      sections: [['tests.show', 'tests.save', 'tests.approve']],
+      promoted: ['tests.show', 'tests.save', 'tests.approve'],
+    }),
+    panel({
+      id: 'tools',
+      label: 'panel.tools',
+      sections: [['debug.hideModel', 'debug.docs']],
+      promoted: ['debug.hideModel', 'debug.docs'],
+    }),
   ],
   evaluate: [
-    ['measure', 'massProperties'],
-    ['section'],
-    ['zebra', 'draft', 'curvature', 'comb', 'continuity'],
-    ['appearance', 'xray'],
+    panel({
+      id: 'measure',
+      label: 'panel.measure',
+      sections: [['measure', 'massProperties', 'section']],
+      promoted: ['measure', 'massProperties', 'section'],
+    }),
+    panel({
+      id: 'analyze',
+      label: 'panel.analyze',
+      sections: [['zebra', 'draft', 'curvature', 'comb', 'continuity']],
+      promoted: ['zebra', 'draft', 'curvature'],
+    }),
+    panel({
+      id: 'display',
+      label: 'panel.display',
+      sections: [['appearance', 'xray']],
+      promoted: ['appearance', 'xray'],
+    }),
   ],
-  features: featureGroups('features'),
-  surfaces: featureGroups('surfaces'),
-  subd: SUBD_TAB_GROUPS,
+  features: featurePanels('features'),
+  surfaces: featurePanels('surfaces'),
+  subd: SUBD_TAB_PANELS,
   sketch: [
-    ['surfaceSketch'],
-    ['finishSketch'],
-    [
-      'tool.select',
-      'tool.line',
-      'tool.rect',
-      'tool.centerRect',
-      'tool.slot',
-      'tool.polygon',
-      'tool.circle',
-      'tool.ellipse',
-      'tool.arc',
-      'tool.threePointArc',
-      'tool.tangentArc',
-      'tool.spline',
-      'tool.controlPointSpline',
-      'tool.text',
-      'tool.point',
-    ],
-    ['tool.dimension', ...CONSTRAINT_KINDS.map((kind) => `constraint.${kind}`)],
-    ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.bridge'],
-    ['convertEntities', 'offsetEntities', 'silhouetteEntities', 'intersectionPoints'],
-    ['showHandles', 'tool.insertSplinePoint', 'raiseSplineDegree', 'convertSpline'],
-    ['strainTint', 'strainTintAngles', 'sketchComb'],
-    ['construction', 'grid', 'angleRaster'],
-    ['deleteSelection'],
+    panel({
+      id: 'sketch',
+      label: 'panel.sketch',
+      sections: [['finishSketch', 'tool.select'], ['surfaceSketch']],
+      promoted: ['finishSketch', 'tool.select'],
+    }),
+    panel({
+      id: 'draw',
+      label: 'panel.draw',
+      sections: [
+        ['tool.line', 'tool.rect', 'tool.centerRect', 'tool.slot', 'tool.polygon'],
+        ['tool.circle', 'tool.ellipse', 'tool.arc', 'tool.threePointArc', 'tool.tangentArc'],
+        ['tool.spline', 'tool.controlPointSpline', 'tool.text', 'tool.point'],
+      ],
+      promoted: ['tool.line', 'tool.rect', 'tool.circle'],
+    }),
+    panel({
+      id: 'constrain',
+      label: 'panel.constrain',
+      sections: [
+        ['tool.dimension', ...constraints('equalLength', 'equalRadius')],
+        constraints('horizontal', 'vertical', 'depth', 'parallel', 'perpendicular', 'collinear'),
+        constraints('coincident', 'midpoint', 'pointOnCurve', 'concentric', 'symmetric', 'fix', 'pierce', 'onPlane'),
+        constraints('tangent', 'curvatureContinuous', 'g3'),
+      ],
+      promoted: ['tool.dimension', 'constraint.coincident', 'constraint.tangent'],
+    }),
+    panel({
+      id: 'modify',
+      label: 'panel.modify',
+      sections: [
+        ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.bridge', 'deleteSelection'],
+        ['showHandles', 'tool.insertSplinePoint', 'raiseSplineDegree', 'convertSpline'],
+      ],
+      promoted: ['tool.trim', 'tool.extend', 'tool.fillet'],
+    }),
+    panel({
+      id: 'derive',
+      label: 'panel.derive',
+      sections: [['convertEntities', 'offsetEntities', 'silhouetteEntities', 'intersectionPoints']],
+      promoted: ['convertEntities', 'offsetEntities'],
+    }),
+    panel({
+      id: 'aids',
+      label: 'panel.aids',
+      sections: [
+        ['construction', 'grid', 'angleRaster'],
+        ['sketchComb', 'strainTint', 'strainTintAngles'],
+      ],
+      promoted: ['construction', 'grid', 'sketchComb'],
+    }),
   ],
 };
 
-/** The commands of each tab of the command toolbar, in order, with a separator between the groups. */
-export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
-  debug: separated(COMMAND_TAB_GROUPS.debug),
-  evaluate: separated(COMMAND_TAB_GROUPS.evaluate),
-  features: separated(COMMAND_TAB_GROUPS.features),
-  surfaces: separated(COMMAND_TAB_GROUPS.surfaces),
-  subd: separated(COMMAND_TAB_GROUPS.subd),
-  sketch: separated(COMMAND_TAB_GROUPS.sketch),
-};
+/**
+ * The commands of the panels of a tab, in the order of the panels and their menus.
+ *
+ * # Preconditions
+ * None.
+ */
+export function commandsOnTab(tab: CommandTab): readonly string[] {
+  return COMMAND_TAB_PANELS[tab].flatMap((entry) => entry.sections.flat());
+}
+
+/** A command listed on a tab, with the tab it is shown under. */
+export interface TabCommand {
+  readonly id: string;
+  readonly tab: CommandTab;
+}
+
+/**
+ * The commands listed on the tabs `tabs`, each once, in the order of the tabs, their panels and their menus. A command
+ * that is on several tabs (e.g. Extrude on Features and on Surfaces) is shown under the tab `current` if it is on it,
+ * and under the first tab of `tabs` that lists it otherwise.
+ *
+ * # Preconditions
+ * None.
+ */
+export function tabCommands(tabs: readonly CommandTab[], current: CommandTab): readonly TabCommand[] {
+  const listed = new Map<string, CommandTab>();
+  for (const tab of tabs) {
+    for (const id of commandsOnTab(tab)) {
+      if (!listed.has(id) || tab === current) {
+        listed.set(id, tab);
+      }
+    }
+  }
+  return [...listed].map(([id, tab]) => ({ id, tab }));
+}
 
 /** The commands of the title bar. */
 export const TITLE_COMMANDS: readonly string[] = [

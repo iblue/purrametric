@@ -3,7 +3,7 @@
 // step is checked against what the kernel reported.
 import { readFile } from 'node:fs/promises';
 
-import { appUrl, bodies, clickFirstShown, expect, snapshot, test } from './fixtures';
+import { appUrl, bodies, choose, clickFirstShown, expect, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -34,7 +34,7 @@ test('a face picked in the view is offset as a surface body to either side', asy
   await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Offset surface', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Surfaces', exact: true }).click();
-  await page.getByRole('button', { name: 'Offset surface', exact: true }).click();
+  await choose(page, 'offsetSurface');
   const chosen = page.getByRole('listbox', { name: 'Faces to offset', exact: true });
   await clickFirstShown(page, block.faces);
   await expect(chosen.getByRole('option')).toHaveCount(1);

@@ -14,7 +14,9 @@ import {
   initialLocale,
   initialEvaluateSettings,
   initialPanelSizes,
+  initialRecentCommands,
   keepEvaluateSettings,
+  keepRecentCommands,
   type PanelSizes,
   type Preferences,
   resizePanel,
@@ -121,9 +123,11 @@ export function Shell({
       initialPanelSizes(preferences),
       recalled,
       initialEvaluateSettings(preferences),
+      initialRecentCommands(preferences),
     ),
   );
   useEffect(() => keepEvaluateSettings(ui, preferences), [ui, preferences]);
+  useEffect(() => keepRecentCommands(ui, preferences), [ui, preferences]);
   useEffect(() => {
     void app.actions.start().then(() => restoreView(app, ui, recalled));
   }, [app, ui, recalled]);

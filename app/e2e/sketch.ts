@@ -2,7 +2,7 @@
 // plane on the screen, and drawing in it.
 import type { Page } from '@playwright/test';
 
-import { expect, snapshot } from './fixtures';
+import { choose, expect, snapshot } from './fixtures';
 
 /** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
 const CONNECT_TIMEOUT = 30_000;
@@ -74,7 +74,7 @@ export async function constraintTypes(page: Page): Promise<readonly string[]> {
 export async function measureView(page: Page): Promise<ToPage> {
   await page.waitForTimeout(CAMERA_SETTLES);
   const centre = await viewCentre(page);
-  await page.getByRole('button', { name: 'Point', exact: true }).click();
+  await choose(page, 'tool.point');
   await page.keyboard.down('Control');
   const first = { x: 120, y: 90 };
   const second = { x: 220, y: 90 };

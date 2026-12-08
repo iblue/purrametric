@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, clickObject, CURVE_SCAN_STEP, expect, snapshot, test } from './fixtures';
+import { appUrl, choose, clickObject, CURVE_SCAN_STEP, expect, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -77,7 +77,7 @@ test('the edge of a surface picked in the view is extended by the distance typed
   await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Extend surface', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Surfaces', exact: true }).click();
-  await page.getByRole('button', { name: 'Extend surface', exact: true }).click();
+  await choose(page, 'extendSurface');
   await clickObject(page, await edgeAtHeight(page, HEIGHT), CURVE_SCAN_STEP);
   await expect(page.getByRole('listbox', { name: 'Edges to extend', exact: true }).getByRole('option')).toHaveCount(1);
   const distance = page.getByRole('textbox', { name: 'Distance', exact: true });

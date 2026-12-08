@@ -63,7 +63,7 @@ import type {
   ViewSelector,
 } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 
 import type { OpenedFile, OpenedFont, UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
@@ -1085,6 +1085,8 @@ export function renderShell(
     readonly bugReporter?: (app: App) => BugReporter;
     /** Where the page keeps the view across a reload. */
     readonly memory?: Preferences;
+    /** Where the page keeps its settings across reloads, such as the language and the recent commands of the panels. */
+    readonly preferences?: Preferences;
     /** How the kernel answers; by default as for the test part (`answer`). */
     readonly answer?: (request: Request) => ScriptedAnswer;
     /** Where the parts are stored; by default an empty library in memory. */
@@ -1118,7 +1120,7 @@ export function renderShell(
       app={app}
       createViewer={createViewer}
       environment={environment}
-      preferences={null}
+      preferences={options.preferences ?? null}
       languages={options.languages ?? ['de']}
       memory={options.memory ?? null}
       debugger={options.debugger ?? null}
@@ -1127,4 +1129,75 @@ export function renderShell(
     />,
   );
   return { ...rendered, app, transport, environment, library };
+}
+
+/** Closes the menus of the command toolbar that are open. */
+export function closeMenus(): void {
+  for (const backdrop of document.querySelectorAll('.ctx-back')) {
+    fireEvent.pointerDown(backdrop);
+  }
+}
+
+/** The element of the elements that matches a selector and carries the accessible name `name` as its label, or none. */
+function labelled(root: ParentNode, selector: string, name: string): HTMLElement | null {
+  for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+    if (element.getAttribute('aria-label') === name) {
+      return element;
+    }
+  }
+  return null;
+}
+
+/**
+ * The first button of the page that is labelled `name`, or none. Cheaper than asking for the accessible name of every
+ * element of the page, as the page is large.
+ */
+export function buttonNamed(name: string): HTMLElement | null {
+  return labelled(document, 'button', name);
+}
+
+/**
+ * The element that runs the command named `name` in the command toolbar: its button if its panel promotes it, else its
+ * item in the menu of its panel, which this opens (a click on the item closes the menu). Found by the label the command
+ * carries, which is cheaper than asking for an accessible name of every element of the page, as the page is large.
+ *
+ * # Preconditions
+ * The command is on the tab in front, and no menu is open.
+ */
+export function barCommand(name: string): HTMLElement {
+  const bar = document.querySelector('[role="toolbar"]');
+  if (bar === null) {
+    throw new Error('the command toolbar has no bar');
+  }
+  const button = labelled(bar, 'button', name);
+  if (button) {
+    return button;
+  }
+  for (const opener of bar.querySelectorAll('button[aria-haspopup="menu"]')) {
+    fireEvent.click(opener);
+    const item = labelled(document, '[role="menuitem"]', name);
+    if (item) {
+      return item;
+    }
+    closeMenus();
+  }
+  throw new Error(`no command ${name} in the command toolbar`);
+}
+
+/** Whether the button or the menu item of a command is enabled. */
+export function isEnabled(element: HTMLElement): boolean {
+  return !element.hasAttribute('disabled') && element.getAttribute('aria-disabled') !== 'true';
+}
+
+/**
+ * Whether the command named `name` is enabled now: its button, or its item in the menu of its panel, which is opened
+ * for the look and closed again.
+ *
+ * # Preconditions
+ * The command is on the tab in front, and no menu is open.
+ */
+export function commandEnabled(name: string): boolean {
+  const enabled = isEnabled(barCommand(name));
+  closeMenus();
+  return enabled;
 }

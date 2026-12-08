@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
+import { RECENT_COMMANDS_KEY, recentCommand, withRecentCommand } from './commands/recent-commands';
 import {
   createUiStore,
   DEFAULT_PANELS,
   initialLocale,
   initialPanelSizes,
+  initialRecentCommands,
   isFeatureTab,
+  keepRecentCommands,
   LOCALE_KEY,
   PANEL_KEYS,
   type Preferences,
@@ -76,6 +79,39 @@ describe('panel sizes', () => {
     resizePanel(ui, preferences, 'leftWidth', 350);
     expect(ui.getState().panels.leftWidth).toBe(350);
     expect(initialPanelSizes(preferences).leftWidth).toBe(350);
+  });
+});
+
+describe('the recent commands of the panels', () => {
+  it('start empty without stored ones, and from stored ones that have the shape', () => {
+    const preferences = new MemoryPreferences();
+    expect(initialRecentCommands(null)).toEqual({});
+    expect(initialRecentCommands(preferences)).toEqual({});
+    preferences.write(RECENT_COMMANDS_KEY, JSON.stringify({ subd: { create: 'subd.torus' } }));
+    expect(recentCommand(initialRecentCommands(preferences), 'subd', 'create')).toBe('subd.torus');
+    preferences.write(RECENT_COMMANDS_KEY, '{"subd": 3}');
+    expect(initialRecentCommands(preferences)).toEqual({});
+  });
+
+  it('are kept across reloads whenever they change, until kept no more', () => {
+    const preferences = new MemoryPreferences();
+    const ui = createUiStore('en');
+    const stop = keepRecentCommands(ui, preferences);
+    expect(preferences.read(RECENT_COMMANDS_KEY)).toBeNull();
+    ui.setState({ recentCommands: withRecentCommand(ui.getState().recentCommands, 'sketch', 'draw', 'tool.arc') });
+    expect(recentCommand(initialRecentCommands(preferences), 'sketch', 'draw')).toBe('tool.arc');
+    stop();
+    ui.setState({ recentCommands: withRecentCommand(ui.getState().recentCommands, 'sketch', 'draw', 'tool.slot') });
+    expect(recentCommand(initialRecentCommands(preferences), 'sketch', 'draw')).toBe('tool.arc');
+  });
+
+  it('start the store with the ones it is given, and keep nothing in a page whose storage refuses', () => {
+    const ui = createUiStore('en', DEFAULT_PANELS, null, undefined, { features: { shapes: 'loft' } });
+    expect(recentCommand(ui.getState().recentCommands, 'features', 'shapes')).toBe('loft');
+    const refusing: Preferences = { read: () => null, write: () => false };
+    keepRecentCommands(ui, refusing);
+    ui.setState({ recentCommands: withRecentCommand(ui.getState().recentCommands, 'features', 'shapes', 'hole') });
+    expect(recentCommand(ui.getState().recentCommands, 'features', 'shapes')).toBe('hole');
   });
 });
 

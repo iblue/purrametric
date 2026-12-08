@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, choose, expect, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -65,9 +65,9 @@ async function evaluated(page: Page, kind: string): Promise<string> {
   }, kind);
 }
 
-/** Opens a tool of the Evaluate tab by its command. */
-async function openTool(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name, exact: true }).click();
+/** Opens a tool of the Evaluate tab by the id of its command. */
+async function openTool(page: Page, command: string): Promise<void> {
+  await choose(page, command);
 }
 
 test('every Evaluate tool works on a rounded cube, and analyses switch on without blocking the page', async ({
@@ -92,19 +92,19 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   const parallel = await compilesInParallel(page);
   await takeLongTasks(page);
 
-  await openTool(page, 'Zebra stripes');
+  await openTool(page, 'zebra');
   await page.waitForTimeout(1000);
   const zebraTasks = await takeLongTasks(page);
   await shoot('zebra');
 
-  await openTool(page, 'Draft analysis');
+  await openTool(page, 'draft');
   await shoot('draft');
 
-  await openTool(page, 'Curvature');
+  await openTool(page, 'curvature');
   await expect.poll(() => evaluated(page, 'curvatureMap'), { timeout: EVALUATION_TIMEOUT }).toBe('answered');
   await shoot('curvature');
 
-  await openTool(page, 'Section view');
+  await openTool(page, 'section');
   await page.getByRole('radio', { name: 'Right', exact: true }).click();
   await shoot('section');
   // The section and the curvature map are switched off from the view, where their names stand while they are on.
@@ -112,13 +112,13 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await page.locator('.hud-chip').getByRole('button', { name: 'Switch off' }).first().click();
   await expect(page.locator('.hud-chip')).toHaveCount(0);
 
-  await openTool(page, 'Continuity');
+  await openTool(page, 'continuity');
   await expect.poll(() => evaluated(page, 'continuity'), { timeout: EVALUATION_TIMEOUT }).toBe('answered');
   await expect(page.getByRole('table', { name: 'Edges' })).toBeVisible();
   await shoot('continuity');
 
   await page.evaluate((picked) => window.purrametric?.actions.select(picked), faces.slice(0, 2));
-  await openTool(page, 'Measure');
+  await openTool(page, 'measure');
   await expect.poll(() => evaluated(page, 'measure'), { timeout: EVALUATION_TIMEOUT }).toBe('answered');
   await expect(page.getByRole('table', { name: 'Between both' })).toBeVisible();
   await shoot('measure');
@@ -129,12 +129,12 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
     const arc = [...(view?.faces.values() ?? [])].flatMap((face) => face.edges).find((edge) => edge.curve === 'circle');
     window.purrametric?.actions.select(arc === undefined ? [] : [arc.edge]);
   });
-  await openTool(page, 'Curvature comb');
+  await openTool(page, 'comb');
   await expect.poll(() => evaluated(page, 'comb'), { timeout: EVALUATION_TIMEOUT }).toBe('answered');
   await shoot('comb');
 
   await page.evaluate(() => window.purrametric?.actions.select([]));
-  await openTool(page, 'Material and Light');
+  await openTool(page, 'appearance');
   await takeLongTasks(page);
   await page.getByRole('tab', { name: 'Glass', exact: true }).click();
   await page.getByRole('button', { name: /Glass, tinted/ }).click();
