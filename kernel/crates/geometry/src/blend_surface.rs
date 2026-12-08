@@ -3076,6 +3076,15 @@ impl SurfaceEval for BlendSurface {
         }
     }
 
+    /// [`SurfaceEval::area_density`] at (u, v): the side of the radius is not among the derivatives, so the density is
+    /// computed anew.
+    ///
+    /// # Cost
+    /// That of [`SurfaceEval::area_density`].
+    fn area_density_from(&self, u: f64, v: f64, _d: &SurfaceDerivatives) -> f64 {
+        self.area_density(u, v)
+    }
+
     /// (the period of the edge if it is closed, 2π).
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         (

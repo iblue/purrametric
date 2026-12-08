@@ -1589,6 +1589,11 @@ impl SurfaceEval for Recording {
         self.surface.area_density(u, v)
     }
 
+    fn area_density_from(&self, u: f64, v: f64, d: &SurfaceDerivatives) -> f64 {
+        self.record(u, v);
+        self.surface.area_density_from(u, v, d)
+    }
+
     fn is_same_place(&self, a: Vec2, b: Vec2, reach: f64) -> bool {
         self.record(a.x, a.y);
         self.surface.is_same_place(a, b, reach)

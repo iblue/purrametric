@@ -286,9 +286,10 @@ pub trait AnalysisBodyRef {
     /// As for [`AnalysisBodyRef::area`].
     fn face_areas(self, target: f64) -> Result<Vec<(FaceId, f64)>, SolveError>;
 
-    /// The area and the mass properties of a solid together, the same values as [`AnalysisBodyRef::area`] with
-    /// `area_target` and [`AnalysisBodyRef::mass_properties`] with `mass_target`: both integrals over one
-    /// triangulation per face instead of one each, e.g. for whoever measures every body of a part.
+    /// The area and the mass properties of a solid together, the values of [`AnalysisBodyRef::area`] with
+    /// `area_target` and [`AnalysisBodyRef::mass_properties`] with `mass_target`, each within its target: both
+    /// integrals in one quadrature over one triangulation per face, whose pieces are refined until both meet their
+    /// targets, e.g. for whoever measures every body of a part.
     ///
     /// # Preconditions
     /// As for both.
@@ -297,7 +298,8 @@ pub trait AnalysisBodyRef {
     /// As for both.
     ///
     /// # Cost
-    /// As for both, but one triangulation of every face and one pass of parallel threads.
+    /// One triangulation of every face, one pass of parallel threads, and one quadrature per face with one evaluation
+    /// of the first derivatives per node for both: about what the costlier of the two costs alone.
     fn area_and_mass_properties(self, area_target: f64, mass_target: f64) -> Result<(f64, MassProperties), SolveError>;
 
     /// The area of the body and, for a solid, its mass properties, each to the accuracy of a measurement relative to

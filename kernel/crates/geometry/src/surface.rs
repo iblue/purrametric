@@ -153,6 +153,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.area_density(u, v))
     }
 
+    fn area_density_from(&self, u: f64, v: f64, d: &SurfaceDerivatives) -> f64 {
+        each!(self, s => s.area_density_from(u, v, d))
+    }
+
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         each!(self, s => s.periods())
     }

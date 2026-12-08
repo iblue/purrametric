@@ -60,6 +60,9 @@ const MASS_BOUNDARY_REFINEMENTS: usize = 3;
 /// The number of integrals of the mass properties: the volume, the three first moments and the six second moments.
 const MOMENTS: usize = 10;
 
+/// The number of integrals of the area and the mass properties taken together: the area and the [`MOMENTS`].
+const AREA_AND_MOMENTS: usize = MOMENTS + 1;
+
 /// The volume, the centroid and the inertia of a solid of density 1.
 ///
 /// Invariants: `volume` > 0; `inertia` is symmetric. Established by [`crate::AnalysisBodyRef::mass_properties`].
@@ -262,8 +265,9 @@ pub(crate) fn mass_properties(body: BodyRef<'_>, target: f64) -> Result<MassProp
     })
 }
 
-/// See [`crate::AnalysisBodyRef::area_and_mass_properties`]: both integrals face by face over one triangulation of each
-/// face, each with its own target, so that each is the same as on its own.
+/// See [`crate::AnalysisBodyRef::area_and_mass_properties`]: both integrals face by face in one quadrature over one
+/// triangulation of each face, from one evaluation of the surface per node ([`face_area_and_moments`]), each within its
+/// own target.
 pub(crate) fn area_and_mass_properties(
     body: BodyRef<'_>,
     area_target: f64,
@@ -276,14 +280,10 @@ pub(crate) fn area_and_mass_properties(
         let (centre, size) = (bounds.center(), bounds.diagonal());
         let unit = 1.0 / size;
         let target = mass_target * unit * unit * unit;
-        let mass = |p: Vec3, n: Vec3| moments((p - centre) * unit, n * (unit * unit));
         let faces = faces_of(body);
         let (area_share, mass_share) = (area_target / faces.len() as f64, target / faces.len() as f64);
         let parts = per_face(body, &faces, size, |face, region| {
-            Ok((
-                face_area(face, region, area_share)?,
-                face_integral(face, region, mass_share, &mass)?,
-            ))
+            face_area_and_moments(face, region, (area_share, mass_share), centre, unit)
         });
         let (mut a, mut m) = (0.0, [0.0; MOMENTS]);
         for part in parts {
@@ -292,6 +292,40 @@ pub(crate) fn area_and_mass_properties(
         }
         Ok((a, from_moments(body, m, centre, size)))
     })
+}
+
+/// The area of one face and the integrals of its [`moments`] about `centre` in units of 1 / `unit`, in one quadrature
+/// ([`face_density_integral`]): per node one evaluation of the first derivatives gives the area density
+/// ([`SurfaceEval::area_density_from`]) and the area vector. The area is integrated scaled by the ratio of the targets,
+/// so that one target bounds both: as the error of a piece is that of its worst component, the area meets `targets.0`
+/// and every moment `targets.1`.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] as for [`face_density_integral`].
+fn face_area_and_moments(
+    face: FaceRef<'_>,
+    region: &PlaneRegion<'_>,
+    targets: (f64, f64),
+    centre: Vec3,
+    unit: f64,
+) -> Result<(f64, [f64; MOMENTS]), SolveError> {
+    let (area_target, mass_target) = targets;
+    let scale = mass_target / area_target;
+    let surface = face.surface();
+    let sign = face.facing().normal_sign();
+    let both: [f64; AREA_AND_MOMENTS] =
+        face_density_integral(face, region, QuadratureTarget::absolute(mass_target), &|uv: Vec2| {
+            let d = surface.derivatives(uv.x, uv.y, 1);
+            let m = moments(
+                (d.at(0, 0) - centre) * unit,
+                d.at(1, 0).cross(d.at(0, 1)) * (sign * unit * unit),
+            );
+            std::array::from_fn(|k| match k {
+                0 => surface.area_density_from(uv.x, uv.y, &d) * scale,
+                _ => m[k - 1],
+            })
+        })?;
+    Ok((both[0] / scale, std::array::from_fn(|k| both[k + 1])))
 }
 
 /// Raises the preconditions of the mass properties: a solid and a positive, finite target.

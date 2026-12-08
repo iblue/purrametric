@@ -872,6 +872,15 @@ impl SurfaceEval for StraightSurface {
         }
     }
 
+    /// Inside the box that of the base from `d`, which are the derivatives of the base there; beyond it |S_u × S_v|
+    /// of `d`.
+    fn area_density_from(&self, u: f64, v: f64, d: &SurfaceDerivatives) -> f64 {
+        match self.nearest(u, v) {
+            (_, [None, None]) => self.base.area_density_from(u, v, d),
+            _ => d.at(1, 0).cross(d.at(0, 1)).length(),
+        }
+    }
+
     /// Those of the base.
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         self.base.periods()
