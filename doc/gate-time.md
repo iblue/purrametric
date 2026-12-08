@@ -2,7 +2,9 @@
 
 ## Goal
 
-The four slow steps of the gate together take less than 100 s on the development machine (Ryzen 7 5800X, 8 cores, 16 threads), with a warm build cache and without a test less or a check weaker: `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown` and `npm run e2e` (both kernels). On 2026-12-08 they took 1189 s (130 + 27 + 30 + 1002).
+The four slow steps of the gate together take less than 100 s on the development machine (Ryzen 7 5800X, 8 cores, 16 threads), with a warm build cache and without a test less or a check weaker: `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown` and `npm run e2e`. On 2026-12-08 they took 1189 s (130 + 27 + 30 + 1002), the e2e step then against both kernels.
+
+The e2e step runs the tests against one kernel, the faster one: the user decided so. Both take the same time for the tests (measured 2026-12-08, four pages at a time, each project alone: native 287 s wall and 3011 CPU seconds, WebAssembly 288 s and 3132 CPU seconds, on a machine loaded by other builds), but after a change of the lowest crate the debug server builds in 13 s (16 CPU seconds, incremental) and the WebAssembly module in 200 s (411 CPU seconds). `npm run e2e` therefore runs the project `native`; `npm run e2e:wasm` runs the same tests against the WebAssembly kernel on request.
 
 ## Principle
 

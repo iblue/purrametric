@@ -302,11 +302,12 @@ For external kernel comparisons, `target/release/reference_metrics <part.step>` 
 UI, in the directory `app/`:
 
 ```sh
-npm run check   # TypeScript, oxlint, Prettier, Vitest
-npm run e2e     # end-to-end tests in Chromium, against both kernels
+npm run check      # TypeScript, oxlint, Prettier, Vitest
+npm run e2e        # end-to-end tests in Chromium, against the native kernel behind the debug server
+npm run e2e:wasm   # the same tests against the kernel as WebAssembly in a web worker (builds the module first)
 ```
 
-The end-to-end tests run side by side on a quarter of the processors, each page with its own kernel: an instance of the WebAssembly module, or a session of the debug server, which handles the requests of different sessions side by side and those of one session one after the other.
+The gate runs `npm run e2e`: the tests take as long on either kernel, and the debug server builds in seconds after a change of the kernel, where the WebAssembly module takes minutes. The end-to-end tests run side by side on a quarter of the processors, each page with its own kernel: a session of the debug server, which handles the requests of different sessions side by side and those of one session one after the other, or an instance of the WebAssembly module.
 
 For the end-to-end tests Playwright needs its browser once: `npx playwright install chromium`.
 

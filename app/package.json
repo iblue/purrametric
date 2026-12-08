@@ -21,7 +21,8 @@
     "format": "prettier --check .",
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm run format && npm run test",
-    "e2e": "npm run build:kernel && playwright test",
+    "e2e": "playwright test --project=native",
+    "e2e:wasm": "npm run build:kernel && playwright test --project=wasm",
     "docs": "python3 ../tools/walkthroughs/build.py"
   },
   "devDependencies": {

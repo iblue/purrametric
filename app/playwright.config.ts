@@ -1,6 +1,7 @@
-// The end-to-end tests: the web app in headless Chromium against the real kernel, once as WebAssembly in a web worker
-// and once natively behind the debug server. `npm run e2e` builds the kernel's module first; the configuration starts
-// both servers through the same script a developer uses (`npm run dev:native`), on ports of their own.
+// The end-to-end tests: the web app in headless Chromium against the real kernel, natively behind the debug server
+// (project `native`, `npm run e2e`) or as WebAssembly in a web worker (project `wasm`, `npm run e2e:wasm`, which builds
+// the kernel's module first). The configuration starts both servers through the same script a developer uses
+// (`npm run dev:native`), on ports of their own.
 //
 // Every test has a page of its own and shares nothing with another one. Several pages run at a time, each with its own
 // kernel: a WebAssembly instance in its worker, or a session of the debug server, which handles the requests of
