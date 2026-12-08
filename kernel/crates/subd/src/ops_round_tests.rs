@@ -8,7 +8,7 @@ use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, cos, sin, sqrt}
 
 use crate::cage::Cage;
 use crate::complex::{Complex, SubdFaces};
-use crate::curve_test_support::line;
+use crate::curve_test_support::{arc, line};
 use crate::error::{CageError, Parameter};
 use crate::ids::{FaceIndex, VertexIndex};
 use crate::ops::centre::Centre;
@@ -1380,43 +1380,145 @@ fn the_flat_ends_of_a_pipe_have_no_face_that_turns_over() {
     }
 }
 
-#[test]
-fn the_round_ends_of_a_pipe_whose_bands_are_not_far_wider_than_the_rings_of_the_ends_have_no_face_that_turns_over() {
+/// The faces of the round ends of a pipe: those after the faces of the tube, the end at the start of the path first,
+/// then the one at its end, each of `cap_faces` faces (the order the tool numbers them in).
+fn round_end_faces(cage: &Cage, tube_faces: usize, cap_faces: usize) -> [Vec<usize>; 2] {
+    assert_eq!(cage.face_count(), tube_faces + 2 * cap_faces, "the faces");
+    [
+        (tube_faces..tube_faces + cap_faces).collect(),
+        (tube_faces + cap_faces..tube_faces + 2 * cap_faces).collect(),
+    ]
+}
+
+/// The distance of a point of the surface of a pipe along the z axis of radius 10 from 0 to 25, whose ends are the
+/// half balls about the points of the axis, from its surface.
+fn from_round_pipe(p: Vec3) -> f64 {
+    if p.z < 0.0 {
+        p.dist(Vec3::ZERO) - 10.0
+    } else if p.z > 25.0 {
+        p.dist(Vec3::new(0.0, 0.0, 25.0)) - 10.0
+    } else {
+        rho(p) - 10.0
+    }
+}
+
+/// The counts of faces around the tests of the round ends run: 3 to 16 and larger ones, among them the powers of two.
+fn round_end_counts() -> Vec<u32> {
+    (3..=16).chain([31, 32, 64]).collect()
+}
+
+/// Every face of the round ends of the straight pipes of `bands` bands, for every count of faces around and every
+/// number of rings of the ends, faces away from the middle of its ball.
+fn assert_round_ends_face_outward(bands: u32) {
     let end = Vec3::new(0.0, 0.0, 25.0);
-    for around in fold_counts().into_iter().filter(|&n| n <= 32) {
+    for around in round_end_counts() {
         for cap_rings in FOLD_RINGS {
-            let what = format!("a pipe of {around} faces around, round ends of {cap_rings} rings");
-            let cage = built(straight_pipe(around, 4, PipeEnd::Round, cap_rings));
+            let what = format!("a pipe of {around} faces around, {bands} bands, round ends of {cap_rings} rings");
+            let cage = built(straight_pipe(around, bands, PipeEnd::Round, cap_rings));
             let (cap_faces, _, _) = disc_counts(around as usize, cap_rings as usize);
-            assert_eq!(
-                cage.face_count(),
-                4 * around as usize + 2 * cap_faces,
-                "{what}: the faces"
-            );
-            // A round end faces away from the middle of its ball. Its faces are those that have a vertex after the rows of
-            // the tube, in the order the vertices were made; the end at the base has its centre below the middle of the
-            // pipe.
-            let topology = cage.topology();
-            let tube_vertices = 5 * around as usize;
-            let (mut bottom, mut top) = (Vec::new(), Vec::new());
-            for f in 0..cage.face_count() {
-                let vertices: Vec<usize> = topology.face_vertices(FaceIndex::from_at(f)).map(|v| v.at()).collect();
-                if vertices.iter().any(|&v| v >= tube_vertices) {
-                    let z = vertices.iter().map(|&v| cage.positions()[v].z).sum::<f64>() / vertices.len() as f64;
-                    if z < 12.5 { bottom.push(f) } else { top.push(f) }
-                }
-            }
-            assert_eq!((bottom.len(), top.len()), (cap_faces, cap_faces), "{what}: the ends");
+            let [bottom, top] = round_end_faces(&cage, (bands * around) as usize, cap_faces);
             assert_faces_face(&cage, &bottom, &|p| p, false, &format!("{what}, at the base"));
             assert_faces_face(&cage, &top, &|p| p - end, false, &format!("{what}, at the end"));
-            // The limit points of the vertices of the ends lie on the spheres: those after the rows of the tube.
-            for point in limit_points(&cage).iter().skip(5 * around as usize) {
-                assert!(
-                    (point.dist(Vec3::ZERO) - 10.0).abs() < LINEAR_RESOLUTION
-                        || (point.dist(end) - 10.0).abs() < LINEAR_RESOLUTION,
-                    "{what}: the limit point {point:?} of an end is off its sphere"
+        }
+    }
+}
+
+#[test]
+fn the_round_ends_of_a_pipe_of_one_band_have_no_face_that_turns_over() {
+    assert_round_ends_face_outward(1);
+}
+
+#[test]
+fn the_round_ends_of_a_pipe_of_two_bands_have_no_face_that_turns_over() {
+    assert_round_ends_face_outward(2);
+}
+
+#[test]
+fn the_round_ends_of_a_pipe_of_three_bands_have_no_face_that_turns_over() {
+    assert_round_ends_face_outward(3);
+}
+
+#[test]
+fn the_round_ends_of_a_pipe_of_four_bands_have_no_face_that_turns_over() {
+    assert_round_ends_face_outward(4);
+}
+
+#[test]
+fn the_round_ends_of_a_pipe_along_a_curved_path_have_no_face_that_turns_over() {
+    // A quarter of a circle of radius 20 about the origin in the plane z = 0, from (20, 0, 0) to (0, 20, 0).
+    let centres = [Vec3::new(20.0, 0.0, 0.0), Vec3::new(0.0, 20.0, 0.0)];
+    for around in [3u32, 4, 7, 8, 16, 31, 32] {
+        for bands in [1u32, 2, 4] {
+            for cap_rings in FOLD_RINGS {
+                let what =
+                    format!("a curved pipe of {around} faces around, {bands} bands, round ends of {cap_rings} rings");
+                let cage = built(CageOp::Pipe(PipeParameters {
+                    path: arc(Vec3::ZERO, Vec3::Z, 20.0, 0.0, std::f64::consts::FRAC_PI_2),
+                    radius: 10.0,
+                    faces: [around, bands],
+                    ends: [PipeEnd::Round; 2],
+                    cap_rings,
+                }));
+                let (cap_faces, _, _) = disc_counts(around as usize, cap_rings as usize);
+                let [start, end] = round_end_faces(&cage, (bands * around) as usize, cap_faces);
+                assert_faces_face(
+                    &cage,
+                    &start,
+                    &|p| p - centres[0],
+                    false,
+                    &format!("{what}, at the start"),
                 );
+                assert_faces_face(&cage, &end, &|p| p - centres[1], false, &format!("{what}, at the end"));
             }
+        }
+    }
+}
+
+/// How far the surface of a straight pipe with round ends lies from the nominal shape where the cage of an end had to give
+/// way to keep its faces: the cases whose cage folded when the cage was the solution of the limit points alone, at the
+/// largest deviation of those cases measured over the counts of the tests (0.72 mm).
+const ROUND_END_DEVIATION_MAX: f64 = 0.75;
+
+#[test]
+fn where_the_cage_of_a_round_end_gives_way_to_keep_its_faces_the_surface_stays_near_the_ball() {
+    for (around, bands) in [
+        (10u32, 1u32),
+        (16, 1),
+        (31, 1),
+        (32, 1),
+        (64, 1),
+        (31, 2),
+        (32, 2),
+        (64, 2),
+        (64, 4),
+    ] {
+        for cap_rings in FOLD_RINGS {
+            let what = format!("a pipe of {around} faces around, {bands} bands, round ends of {cap_rings} rings");
+            let cage = built(straight_pipe(around, bands, PipeEnd::Round, cap_rings));
+            let off = worst(&samples(&surface_of(&cage), 6), from_round_pipe);
+            assert!(
+                off < ROUND_END_DEVIATION_MAX,
+                "{what}: the surface is {off} from the pipe"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_round_end_whose_cage_keeps_its_faces_without_help_is_the_unconstrained_solution_and_its_limit_points_lie_on_the_ball()
+ {
+    // A tube whose bands are as long as the rings of the ends are wide has no face that turns over, so the constraints are
+    // inactive: every limit point of an end lies on its sphere to the linear resolution.
+    let end = Vec3::new(0.0, 0.0, 25.0);
+    for (around, bands, cap_rings) in [(8u32, 4u32, 2u32), (12, 4, 1), (16, 4, 3), (24, 4, 2)] {
+        let what = format!("a pipe of {around} faces around, {bands} bands, round ends of {cap_rings} rings");
+        let cage = built(straight_pipe(around, bands, PipeEnd::Round, cap_rings));
+        for point in limit_points(&cage).iter().skip((bands as usize + 1) * around as usize) {
+            assert!(
+                (point.dist(Vec3::ZERO) - 10.0).abs() < LINEAR_RESOLUTION
+                    || (point.dist(end) - 10.0).abs() < LINEAR_RESOLUTION,
+                "{what}: the limit point {point:?} of an end is off its sphere"
+            );
         }
     }
 }

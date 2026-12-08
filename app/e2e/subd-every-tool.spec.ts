@@ -368,6 +368,52 @@ function facesTurnedOver(before: CageState, after: CageState, facing: Point): re
   return turned;
 }
 
+/**
+ * The faces of `state` that belong to a round end of a pipe and turn over: the faces whose middle lies beyond one end of
+ * the path along z (below `low` or above `high`) and whose normal (the area vector of their corners) is not on the side of
+ * the direction from the centre of the ball of the end, `centres[0]` below and `centres[1]` above. The positions are those
+ * the view holds, single precision numbers, so a turn is told from none by the rounding of a coordinate times the length
+ * of the perimeter.
+ */
+function endFacesTurnedOver(
+  state: CageState,
+  low: number,
+  high: number,
+  centres: readonly [Point, Point],
+): readonly number[] {
+  const positions = new Map(state.vertices.map((vertex) => [vertex.number, vertex.position]));
+  const turned: number[] = [];
+  let checked = 0;
+  for (const face of state.faces) {
+    const corners = face.corners.map((number) => positions.get(number) ?? [0, 0, 0]);
+    const middle: Point = [
+      corners.reduce((sum, corner) => sum + corner[0], 0) / corners.length,
+      corners.reduce((sum, corner) => sum + corner[1], 0) / corners.length,
+      corners.reduce((sum, corner) => sum + corner[2], 0) / corners.length,
+    ];
+    const centre = middle[2] < low ? centres[0] : middle[2] > high ? centres[1] : null;
+    if (centre === null) {
+      continue;
+    }
+    checked += 1;
+    const away: Point = [middle[0] - centre[0], middle[1] - centre[1], middle[2] - centre[2]];
+    let [x, y, z, perimeter] = [0, 0, 0, 0];
+    corners.forEach((corner, k) => {
+      const next = corners[(k + 1) % corners.length] ?? corner;
+      x += corner[1] * next[2] - corner[2] * next[1];
+      y += corner[2] * next[0] - corner[0] * next[2];
+      z += corner[0] * next[1] - corner[1] * next[0];
+      perimeter += Math.hypot(next[0] - corner[0], next[1] - corner[1], next[2] - corner[2]);
+    });
+    const along = (x * away[0] + y * away[1] + z * away[2]) / (2 * Math.hypot(...away));
+    if (along <= CLOSE * perimeter) {
+      turned.push(face.number);
+    }
+  }
+  expect(checked, 'the faces of the round ends are checked').toBeGreaterThan(0);
+  return turned;
+}
+
 test('[primitives] a box made from the tab opens the mode, and each primitive adds its component to the cage', async ({
   page,
   kernel,
@@ -1680,6 +1726,9 @@ async function pickedNames(page: Page, id: string): Promise<readonly number[]> {
 /** How far the highest point of the surface of a cage that follows the model may lie from the model's, in mm. */
 const SURFACE_REACH = 0.5;
 
+/** The radius of a new pipe, in mm. */
+const PIPE_RADIUS = 5;
+
 /** Applies the chosen tool and reads the cage it made: a surface that converts, and no refusal. */
 async function applied(page: Page, tool: string): Promise<CageState> {
   await applyTool(page);
@@ -1739,6 +1788,28 @@ test('[curves] extrude curves, revolve, pipe, loft and from faces make cages tha
   const closed = await applied(page, 'pipe');
   expect(euler(closed)).toBe(2);
   expect(closed.faces.length).toBeGreaterThan(open.faces.length);
+  await undo(page);
+
+  // Pipe with round ends, 32 faces around and one band: the band is 30 mm long, the faces around are 1 mm wide and the
+  // rings of an end next to the rim about 1.5 mm, a ratio far above 3 + √3, so the cage that puts every limit point on the
+  // ball turns the faces of the rings next to the rim over (the surface does not show it); no face of the cage of either
+  // end may.
+  await chooseTool(page, 'pipe');
+  await pickAt(page, MODEL.path);
+  await setCount(page, 'Faces around', 32);
+  await setCount(page, 'Faces along the curves', 1);
+  await chooseOption(page, 'Start of the path', 'Round');
+  await chooseOption(page, 'End of the path', 'Round');
+  const round = await applied(page, 'pipe');
+  expect(euler(round)).toBe(2);
+  expect(
+    endFacesTurnedOver(round, 0, PATH_LENGTH, [
+      [MODEL.path[0], 0, 0],
+      [MODEL.path[0], 0, PATH_LENGTH],
+    ]),
+    'the faces of the round ends whose cage turns over',
+  ).toEqual([]);
+  expect(Math.abs((round.surface.top ?? 0) - (PATH_LENGTH + PIPE_RADIUS))).toBeLessThan(SURFACE_REACH);
   await undo(page);
 
   // Loft: the path and the rail are two sections; a strip of 8 faces along and 4 between them.

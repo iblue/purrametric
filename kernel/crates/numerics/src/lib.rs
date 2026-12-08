@@ -48,6 +48,7 @@ mod box_tree;
 mod boxes;
 mod compare;
 mod conjugate;
+mod constrained;
 #[cfg(test)]
 mod enclosure_tests;
 mod exact;
@@ -102,6 +103,7 @@ pub use compare::{
     larger_exact, largest_exact, least_ordered_assignment, nearest_approaches, smaller_exact, smallest_exact,
 };
 pub use conjugate::{CgSolution, ConjugateGradient};
+pub use constrained::{ConstrainedAccuracy, ConstrainedLeastSquares, ConstrainedSolution, LinearInequality};
 pub use extremum::{EXTREMUM_MAX_STEPS, Extremum};
 pub use graphs::bridges;
 pub use hasher::{SplitMix64, StableHasher};

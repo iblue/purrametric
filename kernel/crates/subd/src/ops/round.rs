@@ -16,8 +16,14 @@
 //! ([`add_disc`]), so that every face of such a cage faces the same way, for every count of faces around and every
 //! number of rings.
 //!
-//! **What holds exactly and what approximately.** Exactly, to within the linear resolution of the solve: the limit point of
-//! every vertex lies on the nominal shape, a corner at its place, a ring on its circle. Approximately: between the limit
+//! **The faces keep their sides.** Where the solve would turn a face of the cage over (the places of a round end whose
+//! tube has bands much longer than the arcs of its rings), the limit points are those nearest to their nominal places among
+//! the cages whose faces keep their sides ([`Layout::solve_limit_points_facing`](crate::Layout)); everywhere else the
+//! solve is the plain one.
+//!
+//! **What holds exactly and what approximately.** Exactly, to within the linear resolution of the solve, except at a face
+//! that the previous paragraph names: the limit point of every vertex lies on the nominal shape, a corner at its place, a
+//! ring on its circle. Approximately: between the limit
 //! points the surface is what the rules of the surface make of the cage. A boundary or crease curve through the limit
 //! points of a ring of m vertices is a cubic spline, which lies inside the circle at the middle of a span by
 //! R (1 − (cos(3α/2) + 23 cos(α/2)) · 6 / (24 (4 + 2 cos α))) for α = 2π / m; the inside of a sphere, a torus, a cone tip
@@ -36,6 +42,7 @@ use crate::builder::CageBuilder;
 use crate::cage::{Cage, Elements};
 use crate::error::{CageError, Parameter};
 use crate::ids::{CageVertexId, VertexIndex};
+use crate::limit_solve_facing::FacingFace;
 use crate::ops::centre::Centre;
 use crate::ops::disc_net::DiscNet;
 use crate::ops::embed::barycentric;
@@ -241,6 +248,20 @@ impl Blueprint {
             .collect()
     }
 
+    /// The faces of the blueprint whose sides the cage keeps: each with its corners and their nominal places.
+    ///
+    /// # Parameters
+    /// - `unknowns`: the dense index of every vertex of the blueprint, in the order of the blueprint.
+    fn facing_faces(&self, unknowns: &[VertexIndex]) -> Vec<FacingFace> {
+        self.faces
+            .iter()
+            .map(|face| FacingFace {
+                corners: face.iter().map(|&v| unknowns[v]).collect(),
+                nominal: face.iter().map(|&v| self.nominal[v]).collect(),
+            })
+            .collect()
+    }
+
     /// The positions of the vertices for which their limit points lie at their nominal places.
     ///
     /// The shapes are made so that the cage of a blueprint has a surface and that every nominal place can be reached at
@@ -278,7 +299,12 @@ impl Blueprint {
             .map(|&id| topology.vertex_index(id).expect("the scratch cage holds the vertex"))
             .collect();
         let solution = layout
-            .solve_limit_points(&scratch.positions(), &unknowns, &self.nominal)
+            .solve_limit_points_facing(
+                &scratch.positions(),
+                &unknowns,
+                &self.nominal,
+                &self.facing_faces(&unknowns),
+            )
             .map_err(failed)?;
         Ok(unknowns.iter().map(|vertex| solution.positions[vertex.at()]).collect())
     }

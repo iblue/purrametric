@@ -96,10 +96,71 @@ impl ConjugateGradient {
     /// assert!((solution.x[0] - 1.0 / 11.0).abs() < 1e-12 && (solution.x[1] - 7.0 / 11.0).abs() < 1e-12);
     /// ```
     pub fn solve(
+        apply: impl FnMut(&[f64], &mut [f64]),
+        b: &[f64],
+        start: &[f64],
+        relative_tolerance: f64,
+    ) -> Result<CgSolution, SolveError> {
+        Self::run(apply, b, start, relative_tolerance, None)
+    }
+
+    /// Solves A x = b as [`ConjugateGradient::solve`] does, with the diagonal preconditioner D: the iteration works on D A x
+    /// = D b through the scalar product of D, which for a diagonal D with entries near the diagonal of A lowers the number
+    /// of rounds where the diagonal of A varies much from unknown to unknown (a few unknowns with a stiff term). The
+    /// residual that ends the iteration is that of the system itself, as for `solve`.
+    ///
+    /// # Parameters
+    /// As for `solve`, and
+    /// - `inverse_diagonal`: the diagonal of D, one entry per unknown, each finite and above 0 (the reciprocal of the
+    ///   diagonal of A, or of an estimate of it).
+    ///
+    /// # Preconditions
+    /// As for `solve`; the entries of `inverse_diagonal` are finite and above 0.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] as for `solve`.
+    ///
+    /// # Cost
+    /// As for `solve`, and one more vector of the length of the system.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::ConjugateGradient;
+    ///
+    /// // diag(1, 1000) x = (1, 1000): one round with the preconditioner of its diagonal.
+    /// let apply = |v: &[f64], out: &mut [f64]| {
+    ///     out[0] = v[0];
+    ///     out[1] = 1000.0 * v[1];
+    /// };
+    /// let solution = ConjugateGradient::solve_preconditioned(
+    ///     apply, &[1.0, 1000.0], &[0.0, 0.0], 1e-12, &[1.0, 0.001],
+    /// ).expect("positive definite");
+    /// assert!(solution.settled && solution.rounds <= 1);
+    /// assert!((solution.x[0] - 1.0).abs() < 1e-12 && (solution.x[1] - 1.0).abs() < 1e-12);
+    /// ```
+    pub fn solve_preconditioned(
+        apply: impl FnMut(&[f64], &mut [f64]),
+        b: &[f64],
+        start: &[f64],
+        relative_tolerance: f64,
+        inverse_diagonal: &[f64],
+    ) -> Result<CgSolution, SolveError> {
+        assert_eq!(
+            inverse_diagonal.len(),
+            b.len(),
+            "the preconditioner has the length of the system"
+        );
+        Self::run(apply, b, start, relative_tolerance, Some(inverse_diagonal))
+    }
+
+    /// The method of conjugate gradients, with the preconditioner of a diagonal where given: the residual is multiplied by
+    /// its entries to make the direction, and by 1 (exactly) without one.
+    fn run(
         mut apply: impl FnMut(&[f64], &mut [f64]),
         b: &[f64],
         start: &[f64],
         relative_tolerance: f64,
+        inverse_diagonal: Option<&[f64]>,
     ) -> Result<CgSolution, SolveError> {
         let n = b.len();
         assert_eq!(start.len(), n, "the start has the length of the system");
@@ -107,6 +168,12 @@ impl ConjugateGradient {
             relative_tolerance >= 0.0 && relative_tolerance.is_finite(),
             "the tolerance is a finite fraction"
         );
+        let scaled = |r: &[f64]| -> Vec<f64> {
+            match inverse_diagonal {
+                Some(d) => r.iter().zip(d).map(|(r, d)| r * d).collect(),
+                None => r.to_vec(),
+            }
+        };
         let mut x = start.to_vec();
         let mut applied = vec![0.0; n];
         apply(&x, &mut applied);
@@ -120,8 +187,9 @@ impl ConjugateGradient {
                 settled: true,
             });
         }
-        let mut p = r.clone();
-        let mut rs = dot(&r, &r);
+        let mut z = scaled(&r);
+        let mut p = z.clone();
+        let mut rs = dot(&r, &z);
         let mut rounds = 0;
         while rounds < Self::rounds_max(n) {
             apply(&p, &mut applied);
@@ -140,17 +208,18 @@ impl ConjugateGradient {
                 r[i] -= step * applied[i];
             }
             rounds += 1;
-            let next = dot(&r, &r);
-            if sqrt(next) <= target {
+            if sqrt(dot(&r, &r)) <= target {
                 return Ok(CgSolution {
                     x,
                     rounds,
                     settled: true,
                 });
             }
+            z = scaled(&r);
+            let next = dot(&r, &z);
             let mix = next / rs;
             for i in 0..n {
-                p[i] = r[i] + mix * p[i];
+                p[i] = z[i] + mix * p[i];
             }
             rs = next;
         }
@@ -278,6 +347,30 @@ mod tests {
             ConjugateGradient::solve(apply, &[0.5, 1.0], &[0.0, 0.0], 1e-12),
             Err(SolveError::Singular)
         );
+    }
+
+    #[test]
+    fn a_diagonal_preconditioner_gives_the_same_solution_in_fewer_rounds_where_the_diagonal_varies_much() {
+        // MᵀM + D with a few very stiff unknowns: the plain method needs many rounds, the preconditioned one few.
+        let mut a = random_gram(30, 40, 0.5, 21);
+        for i in (0..30).step_by(7) {
+            a[(i, i)] += 1.0e4;
+        }
+        let b: Vec<f64> = (0..30).map(|k| crate::math::cos(k as f64)).collect();
+        let plain = ConjugateGradient::solve(dense(&a), &b, &[0.0; 30], 1e-10).expect("positive definite");
+        let inverse: Vec<f64> = (0..30).map(|i| 1.0 / a[(i, i)]).collect();
+        let preconditioned = ConjugateGradient::solve_preconditioned(dense(&a), &b, &[0.0; 30], 1e-10, &inverse)
+            .expect("positive definite");
+        assert!(plain.settled && preconditioned.settled);
+        assert!(
+            preconditioned.rounds < plain.rounds,
+            "{} against {}",
+            preconditioned.rounds,
+            plain.rounds
+        );
+        for (x, y) in plain.x.iter().zip(&preconditioned.x) {
+            assert!((x - y).abs() < 1e-8, "{x} {y}");
+        }
     }
 
     #[test]

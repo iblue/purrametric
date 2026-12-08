@@ -106,6 +106,7 @@ mod kinds;
 mod layout;
 mod limit;
 mod limit_solve;
+mod limit_solve_facing;
 mod local;
 mod obj;
 mod objective;

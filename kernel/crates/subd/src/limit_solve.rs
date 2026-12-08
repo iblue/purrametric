@@ -22,7 +22,7 @@ use crate::stencil::{RefinePoint, Stencil};
 /// the limit matrix, whose singular values are not below a hundredth of the largest for the cages of the kernel (the slowest
 /// mode of a regular grid has the singular value 1/9, a face of many sides lowers it to a few hundredths); the residual is
 /// that much smaller than the gap in the slowest mode, so it must fall by a hundredth of the ratio more.
-const NORMAL_RESIDUAL_FRACTION: f64 = LINEAR_RESOLUTION / MODEL_EXTENT / SINGULAR_VALUE_MARGIN;
+pub(crate) const NORMAL_RESIDUAL_FRACTION: f64 = LINEAR_RESOLUTION / MODEL_EXTENT / SINGULAR_VALUE_MARGIN;
 
 /// The ratio of the smallest singular value of the limit matrix that matters to its largest, below which the gap in that
 /// mode is not brought to the linear resolution by [`NORMAL_RESIDUAL_FRACTION`]: a hundredth.
@@ -45,7 +45,7 @@ pub struct LimitSolution {
 ///
 /// Invariant: `start` has one entry more than there are unknowns and rises; the terms of unknown k are
 /// `columns[start[k]..start[k + 1]]` with the weights at the same places. Established by [`Restricted::new`].
-struct Restricted {
+pub(crate) struct Restricted {
     start: Vec<usize>,
     columns: Vec<u32>,
     weights: Vec<f64>,
@@ -56,7 +56,7 @@ impl Restricted {
     ///
     /// # Returns
     /// The restricted matrix, and for every unknown the part of its limit point that the fixed vertices contribute.
-    fn new(layout: &Layout, unknowns: &[VertexIndex], positions: &[Vec3]) -> (Restricted, Vec<Vec3>) {
+    pub(crate) fn new(layout: &Layout, unknowns: &[VertexIndex], positions: &[Vec3]) -> (Restricted, Vec<Vec3>) {
         let mut place = vec![u32::MAX; positions.len()];
         for (k, vertex) in unknowns.iter().enumerate() {
             place[vertex.at()] = u32::try_from(k).expect("a cage has fewer than u32::MAX vertices");
@@ -85,12 +85,21 @@ impl Restricted {
         (restricted, fixed)
     }
 
-    fn unknowns(&self) -> usize {
+    /// The diagonal of Lᵀ L: for each unknown, the sum of the squares of its weights in the rows.
+    pub(crate) fn normal_diagonal(&self) -> Vec<f64> {
+        let mut diagonal = vec![0.0; self.unknowns()];
+        for (column, weight) in self.columns.iter().zip(&self.weights) {
+            diagonal[*column as usize] += weight * weight;
+        }
+        diagonal
+    }
+
+    pub(crate) fn unknowns(&self) -> usize {
         self.start.len() - 1
     }
 
     /// Writes L v into `out`.
-    fn apply(&self, v: &[f64], out: &mut [f64]) {
+    pub(crate) fn apply(&self, v: &[f64], out: &mut [f64]) {
         for (k, row) in out.iter_mut().enumerate().take(self.unknowns()) {
             let mut sum = 0.0;
             for t in self.start[k]..self.start[k + 1] {
@@ -100,8 +109,40 @@ impl Restricted {
         }
     }
 
+    /// Writes L v into `out` for the three coordinates at once: `v` and `out` hold all x, then all y, then all z, each of
+    /// the length of the number of unknowns. The same sums as three calls of [`Restricted::apply`], in one pass over
+    /// the terms.
+    pub(crate) fn apply_axes(&self, v: &[f64], out: &mut [f64]) {
+        let n = self.unknowns();
+        for k in 0..n {
+            let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
+            for t in self.start[k]..self.start[k + 1] {
+                let (w, c) = (self.weights[t], self.columns[t] as usize);
+                x += w * v[c];
+                y += w * v[n + c];
+                z += w * v[2 * n + c];
+            }
+            (out[k], out[n + k], out[2 * n + k]) = (x, y, z);
+        }
+    }
+
+    /// Writes Lᵀ v into `out` for the three coordinates at once, as [`Restricted::apply_axes`] does for L.
+    pub(crate) fn apply_transposed_axes(&self, v: &[f64], out: &mut [f64]) {
+        let n = self.unknowns();
+        out.fill(0.0);
+        for k in 0..n {
+            let (x, y, z) = (v[k], v[n + k], v[2 * n + k]);
+            for t in self.start[k]..self.start[k + 1] {
+                let (w, c) = (self.weights[t], self.columns[t] as usize);
+                out[c] += w * x;
+                out[n + c] += w * y;
+                out[2 * n + c] += w * z;
+            }
+        }
+    }
+
     /// Writes Lᵀ v into `out`, summed in the order of the rows.
-    fn apply_transposed(&self, v: &[f64], out: &mut [f64]) {
+    pub(crate) fn apply_transposed(&self, v: &[f64], out: &mut [f64]) {
         out.fill(0.0);
         for (k, &value) in v.iter().enumerate().take(self.unknowns()) {
             for t in self.start[k]..self.start[k + 1] {
@@ -112,7 +153,7 @@ impl Restricted {
 }
 
 /// The coordinate `axis` of a point.
-fn coordinate(p: Vec3, axis: usize) -> f64 {
+pub(crate) fn coordinate(p: Vec3, axis: usize) -> f64 {
     match axis {
         0 => p.x,
         1 => p.y,

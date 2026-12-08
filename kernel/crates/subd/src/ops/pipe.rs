@@ -45,7 +45,11 @@ pub enum PipeEnd {
 /// What holds exactly: the limit point of every vertex of a ring lies on the circle of the radius about the path point of
 /// its row, across the path, so the limit points of each ring lie at the radius from the path; the rim of a cap lies on
 /// the last ring, a flat cap in the plane of the ring, and the limit points of a round cap on the sphere of the radius about
-/// the path point of the end. Between the limit points the surface is the cubic spline through them.
+/// the path point of the end. Between the limit points the surface is the cubic spline through them. The one exception is
+/// a round end whose cage would have faces turned over, where the bands of the tube are more than about 3.5 times as long
+/// as the arc of the ring of the end next to the rim (a tube of few bands and many faces around): the limit points of the
+/// vertices near the rim then give way, by up to about a millimetre at a radius of 10, so that no face turns over (the
+/// rule of the faces of a round end).
 ///
 /// # Examples
 /// ```
@@ -99,7 +103,8 @@ pub struct PipeParameters {
 ///
 /// # Cost
 /// The fit of the path and of the ring, a carriage per row, the layout of the shape and one least-squares solve of the
-/// positions.
+/// positions; for a round end whose faces would turn over, the convex program of the faces in addition (up to about 100
+/// to 250 ms per end at 64 faces around and one band, a few milliseconds at 16 faces around).
 pub(crate) fn run(
     cage: &Cage,
     parameters: &PipeParameters,
