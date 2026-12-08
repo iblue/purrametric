@@ -168,8 +168,9 @@ export const IRRADIANCE_FRAGMENT = `${HEADER}
 ${MICROFACET}
 ${CUBE_DIRECTION}
 ${SAMPLE_LEVEL}
-// Samples of the hemisphere per texel: the irradiance is smooth, and it is computed once.
-const uint IRRADIANCE_SAMPLES = 512u;
+// Samples of the hemisphere per texel. The irradiance is smooth and evaluated at few texels, which affords the samples
+// that bring its mean error below a hundredth of the studio's radiance.
+const uint IRRADIANCE_SAMPLES = 1024u;
 out vec4 outColor;
 void main() {
   vec3 N = cubeDirection(gl_FragCoord.xy);
@@ -210,6 +211,17 @@ void main() {
   }
   outColor = vec4(A / float(TABLE_SAMPLES), B / float(TABLE_SAMPLES), 0.0, 1.0);
 }
+`;
+
+/**
+ * Copies a cube map into a face of a larger one, filtered bilinearly: a prefiltered texture evaluated at the size its
+ * lobe needs fills a level of a larger size.
+ */
+export const RESAMPLE_FRAGMENT = `${HEADER}
+${CUBE_DIRECTION}
+uniform samplerCube uSource;
+out vec4 outColor;
+void main() { outColor = vec4(textureLod(uSource, cubeDirection(gl_FragCoord.xy), 0.0).rgb, 1.0); }
 `;
 
 /** The fullscreen vertex shader the passes above run with. */

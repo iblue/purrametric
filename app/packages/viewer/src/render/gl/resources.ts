@@ -23,11 +23,19 @@ export function createTexture2d(
   return texture;
 }
 
-/** A cube map with `levels` mip levels of RGBA16F, filtered linearly (between levels too, if it has several). */
-export function createCubeMap(gl: WebGL2RenderingContext, size: number, levels: number): WebGLTexture {
+/**
+ * A cube map with `levels` mip levels of `format` (a floating-point RGBA format), filtered linearly (between levels
+ * too, if it has several).
+ */
+export function createCubeMap(
+  gl: WebGL2RenderingContext,
+  size: number,
+  levels: number,
+  format: typeof gl.RGBA16F | typeof gl.RGBA32F,
+): WebGLTexture {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture);
-  gl.texStorage2D(gl.TEXTURE_CUBE_MAP, levels, gl.RGBA16F, size, size);
+  gl.texStorage2D(gl.TEXTURE_CUBE_MAP, levels, format, size, size);
   gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {

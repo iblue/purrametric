@@ -1,6 +1,9 @@
 // The WebGL2 context of the model canvas, with the capabilities the renderer needs.
 
-/** Thrown when the browser cannot give the viewer what it needs to draw: WebGL2 with floating-point render targets. */
+/**
+ * Thrown when the browser cannot give the viewer what it needs to draw: WebGL2 with floating-point render targets and
+ * linear filtering of full-float textures.
+ */
 export class ViewerUnavailableError extends Error {
   override readonly name = 'ViewerUnavailableError';
 }
@@ -10,8 +13,9 @@ export class ViewerUnavailableError extends Error {
  * (which marks the caps of a section).
  *
  * # Errors
- * Throws `ViewerUnavailableError` without WebGL2 or without rendering into floating-point textures
- * (`EXT_color_buffer_float`), which the prefiltered studio light needs.
+ * Throws `ViewerUnavailableError` without WebGL2, without rendering into floating-point textures
+ * (`EXT_color_buffer_float`) or without filtering full-float textures linearly (`OES_texture_float_linear`), which the
+ * prefiltering of the studio light needs.
  */
 export function createContext(canvas: HTMLCanvasElement): WebGL2RenderingContext {
   const gl = canvas.getContext('webgl2', {
@@ -28,6 +32,9 @@ export function createContext(canvas: HTMLCanvasElement): WebGL2RenderingContext
     throw new ViewerUnavailableError(
       'rendering into floating-point textures (EXT_color_buffer_float) is not available',
     );
+  }
+  if (gl.getExtension('OES_texture_float_linear') === null) {
+    throw new ViewerUnavailableError('filtering full-float textures (OES_texture_float_linear) is not available');
   }
   return gl;
 }

@@ -1,12 +1,20 @@
 // The studio light, prefiltered once on the GPU as soon as its programs are compiled: the reflections by roughness,
 // the diffuse irradiance, and the table of the specular reflectance.
+//
+// A prefiltered texture is a convolution of the studio with a lobe (GGX for the reflections, the cosine for the
+// irradiance), so it is smooth on the scale of its lobe. Each is evaluated at the size at which the lobe spans
+// `LOBE_TEXELS` texels, and a level larger than that is filled from the evaluation by bilinear filtering: the samples
+// of a lobe, not the texels of its level, decide its error, and the texels beyond what the lobe resolves would only
+// repeat the same integral at neighbouring directions.
 import { bindTexture, createCubeMap, createFramebuffer, createTexture2d, drawFullscreen } from './gl/resources';
 import type { Program, ProgramCache, ProgramRequest } from './gl/program';
+import { check } from '../bug';
 import {
   ENVIRONMENT_VERTEX,
   IRRADIANCE_FRAGMENT,
   PREFILTER_FRAGMENT,
   REFLECTANCE_TABLE_FRAGMENT,
+  RESAMPLE_FRAGMENT,
   STUDIO_FRAGMENT,
 } from './shaders/environment';
 
@@ -24,17 +32,48 @@ const SPECULAR_SIZE = 512;
  */
 export const SPECULAR_LEVELS = 7;
 
-/** Levels below this one hold narrow lobes, which need fewer samples than the wide ones. */
-const NARROW_LOBE_LEVELS = 3;
+/** Samples per texel of a level of the reflections, for every roughness. */
+const PREFILTER_SAMPLES = 160;
 
-/** Samples per texel for the narrow lobes. */
-const NARROW_LOBE_SAMPLES = 96;
+/**
+ * How many texels the half-energy angle of a lobe spans at the size a prefiltered texture is evaluated at: two, the
+ * sampling theorem's two samples per width, so that bilinear filtering between the texels reproduces the smooth
+ * result. At fewer texels the filtering adds an error of its own to that of the samples.
+ */
+export const LOBE_TEXELS = 2;
 
-/** Samples per texel for the wide lobes. */
-const WIDE_LOBE_SAMPLES = 160;
+/**
+ * The half-energy angle of the cosine lobe of the irradiance, in radians: half of the cosine-weighted hemisphere lies
+ * within 45° of the normal (the weight within θ grows as sin² θ).
+ */
+const COSINE_HALF_ENERGY_ANGLE = Math.PI / 4;
 
-/** The size of a face of the irradiance, in texels: irradiance is smooth. */
-const IRRADIANCE_SIZE = 32;
+/**
+ * The half-energy angle of the reflections' lobe at a roughness, in radians: GGX holds half of its half vectors within
+ * atan(a) of the normal (a the squared roughness), and the reflected direction turns by twice the half vector's angle.
+ */
+function specularHalfEnergyAngle(roughness: number): number {
+  return 2 * Math.atan(roughness * roughness);
+}
+
+/**
+ * The size of a cube face at which a lobe of the half-energy angle `angle` spans `LOBE_TEXELS` texels (at the centre
+ * of a face, where a texel subtends 2 / size radians): the smallest power of two that does, at most `size`.
+ *
+ * # Preconditions
+ * `size` is a power of two; `angle` is positive.
+ */
+export function lobeSize(angle: number, size: number): number {
+  check(angle > 0, `the angle of a lobe is positive, not ${angle}`);
+  let lobe = size;
+  while (lobe > 1 && (angle * lobe) / 4 >= LOBE_TEXELS) {
+    lobe /= 2;
+  }
+  return lobe;
+}
+
+/** The size of a face of the irradiance, in texels: the size at which its cosine lobe spans `LOBE_TEXELS` texels. */
+const IRRADIANCE_SIZE = lobeSize(COSINE_HALF_ENERGY_ANGLE, SOURCE_SIZE);
 
 /** The size of the reflectance table, in entries per axis. */
 const TABLE_SIZE = 128;
@@ -55,6 +94,7 @@ export interface StudioTextures {
 type StudioUniforms = 'uFace' | 'uSize';
 type PrefilterUniforms = StudioUniforms | 'uSource' | 'uSourceSize' | 'uRoughness' | 'uSamples';
 type IrradianceUniforms = StudioUniforms | 'uSource' | 'uSourceSize';
+type ResampleUniforms = StudioUniforms | 'uSource';
 
 /**
  * The studio light: its programs are requested when it is made, and it is prefiltered in the first frame in which they
@@ -66,6 +106,7 @@ export class StudioLight {
   private readonly prefilter: ProgramRequest<PrefilterUniforms>;
   private readonly irradiance: ProgramRequest<IrradianceUniforms>;
   private readonly table: ProgramRequest<'uSize'>;
+  private readonly resample: ProgramRequest<ResampleUniforms>;
   private prefiltered: StudioTextures | null = null;
 
   /** Requests the programs of the prefiltering. */
@@ -93,6 +134,11 @@ export class StudioLight {
       fragment: REFLECTANCE_TABLE_FRAGMENT,
       uniforms: ['uSize'],
     });
+    this.resample = cache.request({
+      vertex: ENVIRONMENT_VERTEX,
+      fragment: RESAMPLE_FRAGMENT,
+      uniforms: ['uFace', 'uSize', 'uSource'],
+    });
   }
 
   /**
@@ -107,7 +153,8 @@ export class StudioLight {
    * Throws `ViewerBug` if a target is incomplete.
    *
    * # Cost
-   * Once, some ten million shader samples on the GPU and a few megabytes of textures; afterwards nothing.
+   * Once, some twenty million shader samples on the GPU (most of them for the sharpest level of the reflections) and
+   * a few megabytes of textures; afterwards nothing.
    */
   textures(): StudioTextures | null {
     if (this.prefiltered !== null) {
@@ -117,7 +164,8 @@ export class StudioLight {
     const prefilter = this.prefilter.program;
     const irradiance = this.irradiance.program;
     const table = this.table.program;
-    if (studio === null || prefilter === null || irradiance === null || table === null) {
+    const resample = this.resample.program;
+    if (studio === null || prefilter === null || irradiance === null || table === null || resample === null) {
       return null;
     }
     const gl = this.gl;
@@ -155,24 +203,37 @@ export class StudioLight {
       gl.uniform1f(uniforms.uSourceSize, SOURCE_SIZE);
     };
 
-    // The source: the studio with its mip chain, which the filtered importance sampling reads.
-    const source = createCubeMap(gl, SOURCE_SIZE, Math.log2(SOURCE_SIZE) + 1);
+    // The source: the studio with its mip chain, which the filtered importance sampling reads, millions of times. In
+    // full floats, which a software rasterizer filters several times faster than half floats; it is released below.
+    const source = createCubeMap(gl, SOURCE_SIZE, Math.log2(SOURCE_SIZE) + 1, gl.RGBA32F);
     renderFaces(source, SOURCE_SIZE, 0, studio, () => undefined);
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, source);
     gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
 
-    // Level 0 of the reflections is the studio itself; the others are prefiltered from the source.
-    const specular = createCubeMap(gl, SPECULAR_SIZE, SPECULAR_LEVELS);
+    // Level 0 of the reflections is the studio itself; the others are prefiltered from the source at the size their
+    // lobe needs and, where their level is larger, filtered into it.
+    const specular = createCubeMap(gl, SPECULAR_SIZE, SPECULAR_LEVELS, gl.RGBA16F);
     renderFaces(specular, SPECULAR_SIZE, 0, studio, () => undefined);
     for (let level = 1; level < SPECULAR_LEVELS; level++) {
-      renderFaces(specular, SPECULAR_SIZE >> level, level, prefilter, () => {
+      const roughness = level / (SPECULAR_LEVELS - 1);
+      const size = SPECULAR_SIZE >> level;
+      const evaluated = lobeSize(specularHalfEnergyAngle(roughness), size);
+      const lobe = evaluated === size ? null : createCubeMap(gl, evaluated, 1, gl.RGBA16F);
+      renderFaces(lobe ?? specular, evaluated, lobe === null ? level : 0, prefilter, () => {
         bindSource(source, prefilter.uniforms);
-        gl.uniform1f(prefilter.uniforms.uRoughness, level / (SPECULAR_LEVELS - 1));
-        gl.uniform1i(prefilter.uniforms.uSamples, level < NARROW_LOBE_LEVELS ? NARROW_LOBE_SAMPLES : WIDE_LOBE_SAMPLES);
+        gl.uniform1f(prefilter.uniforms.uRoughness, roughness);
+        gl.uniform1i(prefilter.uniforms.uSamples, PREFILTER_SAMPLES);
       });
+      if (lobe !== null) {
+        renderFaces(specular, size, level, resample, () => {
+          bindTexture(gl, 0, gl.TEXTURE_CUBE_MAP, lobe);
+          gl.uniform1i(resample.uniforms.uSource, 0);
+        });
+        gl.deleteTexture(lobe);
+      }
     }
 
-    const irradianceMap = createCubeMap(gl, IRRADIANCE_SIZE, 1);
+    const irradianceMap = createCubeMap(gl, IRRADIANCE_SIZE, 1, gl.RGBA16F);
     renderFaces(irradianceMap, IRRADIANCE_SIZE, 0, irradiance, () => {
       bindSource(source, irradiance.uniforms);
     });
@@ -191,7 +252,7 @@ export class StudioLight {
     gl.deleteFramebuffer(framebuffer);
     gl.deleteFramebuffer(tableFramebuffer);
     gl.deleteTexture(source);
-    for (const request of [this.studio, this.prefilter, this.irradiance, this.table]) {
+    for (const request of [this.studio, this.prefilter, this.irradiance, this.table, this.resample]) {
       this.cache.release(request);
     }
     this.prefiltered = { specular, irradiance: irradianceMap, reflectanceTable };
