@@ -2,7 +2,9 @@
 // of it is seen in the page, selecting and dragging in the 3D view as a hand does, and choosing commands.
 import type { Page } from '@playwright/test';
 
-import { CURVE_SCAN_STEP, expect, pointAtObject, snapshot } from './fixtures';
+import { choose, CURVE_SCAN_STEP, expect, pointAtObject, snapshot } from './fixtures';
+
+export { choose };
 
 /** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
 export const CONNECT_TIMEOUT = 30_000;
@@ -257,11 +259,6 @@ async function seenAt(page: Page, point: Point): Promise<Screen> {
 export async function settled(page: Page): Promise<void> {
   await expect.poll(async () => (await snapshot(page)).busy).toBe(false);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-}
-
-/** Clicks a command of the command toolbar by its id. */
-export async function choose(page: Page, command: string): Promise<void> {
-  await page.locator(`.cm-btn[data-command="${command}"]`).click();
 }
 
 /** Selects the element seen at a point: a click there, after moving there as a hand would. */

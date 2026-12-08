@@ -28,6 +28,59 @@ export async function choosePreviewMode(page: Page, label: 'None' | 'Ghost' | 'F
   await page.getByRole('option', { name: label, exact: true }).click();
 }
 
+/** The command toolbar's bar. */
+const BAR = '.cmdmgr';
+
+/** The button of a command on the bar, which only exists while the panel of the command promotes it. */
+function promotedButton(page: Page, command: string): Locator {
+  return page.locator(`${BAR} [data-command="${command}"]`);
+}
+
+/**
+ * Opens the menu of the panel that holds a command, and resolves with the command's item in it.
+ *
+ * # Preconditions
+ * The command is on the open tab; no menu is open.
+ */
+async function openMenuOf(page: Page, command: string): Promise<Locator> {
+  await page.locator(`${BAR} .cm-panel-label[data-commands~="${command}"]`).click();
+  return page.locator(`${BAR} .ctx-menu [data-command="${command}"]`);
+}
+
+/**
+ * Clicks a command of the command toolbar by its id: its button if its panel promotes it, else its item in the panel's
+ * menu, which this opens.
+ *
+ * # Preconditions
+ * The command is on the open tab.
+ */
+export async function choose(page: Page, command: string): Promise<void> {
+  const button = promotedButton(page, command);
+  if ((await button.count()) > 0) {
+    await button.click();
+  } else {
+    await (await openMenuOf(page, command)).click();
+  }
+}
+
+/**
+ * Whether a command of the command toolbar is enabled now: that of its button or of its item in the menu of its panel,
+ * which is opened for the look and closed again.
+ *
+ * # Preconditions
+ * The command is on the open tab; no menu is open.
+ */
+export async function isEnabled(page: Page, command: string): Promise<boolean> {
+  const button = promotedButton(page, command);
+  if ((await button.count()) > 0) {
+    return button.isEnabled();
+  }
+  const item = await openMenuOf(page, command);
+  const disabled = await item.getAttribute('aria-disabled');
+  await page.keyboard.press('Escape');
+  return disabled !== 'true';
+}
+
 /** Opens a part file as a user does: through the library's dialog, whose "Open file…" lets the user choose it. */
 export async function openFile(page: Page, files: Parameters<FileChooser['setFiles']>[0]): Promise<void> {
   const chooser = page.waitForEvent('filechooser');

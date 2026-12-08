@@ -7,7 +7,7 @@ import type { Request } from '@purrametric/protocol';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { answer, renderShell, SMOOTH_FACES, ViewerDouble } from '../components/shell.fixture';
+import { answer, barCommand, renderShell, SMOOTH_FACES, ViewerDouble } from '../components/shell.fixture';
 import { type MessageKey, translate } from '../i18n/i18n';
 import type { SpecOf } from './feature-module';
 import { FEATURES } from './registry';
@@ -171,7 +171,7 @@ describe('the page of a Surface Sketch', () => {
     const { app, container } = renderShell({ viewer, languages: ['en'] });
     await screen.findByText(`${t('token.Sketch')} 1`);
     fireEvent.click(screen.getByRole('tab', { name: t('tab.sketch') }));
-    fireEvent.click(screen.getByRole('button', { name: t('token.SurfaceSketch') }));
+    fireEvent.click(barCommand(t('token.SurfaceSketch')));
     expect(await screen.findByText(t('surfaceSketch.facesHint'))).toBeDefined();
     expect(draftSpec(app)).toMatchObject({ type: 'surfaceSketch', faces: [] });
     // Without faces the page cannot be confirmed.

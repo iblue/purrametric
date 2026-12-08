@@ -8,6 +8,8 @@ import type { ScriptedAnswer } from '@purrametric/kernel-client/testing';
 import type { Request } from '@purrametric/protocol';
 
 import {
+  barCommand,
+  commandEnabled,
   type EnvironmentDouble,
   renderShell,
   SURFACE_AROUND,
@@ -59,13 +61,16 @@ function shownBase(viewer: ViewerDouble) {
   return base;
 }
 
-/** The button of a command in the command toolbar. */
+/** The button of a command anywhere in the shell, else its item in the menu of its panel in the command toolbar. */
 function commandButton(label: MessageKey): HTMLElement {
-  const [button] = screen.getAllByRole('button', { name: t(label) });
-  if (button === undefined) {
-    throw new Error(`no button ${label}`);
-  }
-  return button;
+  const [button] = screen.queryAllByRole('button', { name: t(label) });
+  return button ?? barCommand(t(label));
+}
+
+/** Whether the command of the button `label` is disabled now; a menu that is opened for the look is closed again. */
+function disabledCommand(label: MessageKey): boolean {
+  const [button] = screen.queryAllByRole('button', { name: t(label) });
+  return button ? button.hasAttribute('disabled') : !commandEnabled(t(label));
 }
 
 /** Whether the command of the button `label` has a button anywhere in the shell. */
@@ -128,7 +133,7 @@ describe('a Surface Sketch wrapped', () => {
     const faded = viewer.emphasis.find((set) => set.emphasis === 'faded')?.names;
     expect(faded).toContain(PLANAR);
     expect(faded).not.toContain(CURVED);
-    expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(false);
+    expect(disabledCommand('command.unwrap')).toBe(false);
     expect(offered('command.wrap')).toBe(false);
   });
 
@@ -209,7 +214,7 @@ async function frameShowing(environment: EnvironmentDouble, elapsed: number, exp
 async function unwrap(viewer: ViewerDouble, environment: EnvironmentDouble): Promise<void> {
   fireEvent.click(commandButton('command.unwrap'));
   expect(offered('command.unwrap')).toBe(false);
-  expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true);
+  expect(disabledCommand('command.wrap')).toBe(true);
   await frameShowing(environment, 0, () => {
     expect(shownBase(viewer).faces.size).toBe(1);
     expect(curvedPositions(viewer)).toEqual(atStage(0));
@@ -238,10 +243,8 @@ async function unwrap(viewer: ViewerDouble, environment: EnvironmentDouble): Pro
   expect(viewer.calls.filter((call) => call === 'lookAt')).toHaveLength(looks + 1);
   environment.frame(0);
   environment.frame(SHADOW_FADE_MS / 2);
-  expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true);
-  await frameShowing(environment, SHADOW_FADE_MS / 2, () =>
-    expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(false),
-  );
+  expect(disabledCommand('command.wrap')).toBe(true);
+  await frameShowing(environment, SHADOW_FADE_MS / 2, () => expect(disabledCommand('command.wrap')).toBe(false));
 }
 
 /** The kernel of the test, but refusing every stage, as for Faces it cannot bend. */
@@ -261,7 +264,7 @@ describe('Unwrap and Wrap', () => {
     // Faces set out from the flat.
     viewer.cameraState = { orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 10 };
     fireEvent.click(commandButton('command.wrap'));
-    expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true);
+    expect(disabledCommand('command.wrap')).toBe(true);
     environment.frame(0);
     expect(viewer.calls).not.toContain('turnTo');
     await frameShowing(environment, SHADOW_FADE_MS, () => expect(viewer.calls).toContain('turnTo'));
@@ -274,7 +277,7 @@ describe('Unwrap and Wrap', () => {
     );
     expect(curvedPositions(viewer)).toEqual([0, 0, 0, 4, 0, 0, 4, 0, 2, 0, 0, 2]);
     expect(transport.requestsOf('unwrapStage').map((request) => request.stage)).toEqual([0, 0.5, 1, 1, 0.5, 0]);
-    expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(false);
+    expect(disabledCommand('command.unwrap')).toBe(false);
     expect(offered('command.wrap')).toBe(false);
   });
 
@@ -291,13 +294,9 @@ describe('Unwrap and Wrap', () => {
     await frameShowing(environment, 0, () => expect(shownBase(viewer).faces.size).toBe(1));
     moveOver(viewer, overlay, [1.5, 0, 0.25]);
     expect(shownCoordinates(container)).toBe('');
-    await frameShowing(environment, UNWRAP_MOVE_MS, () =>
-      expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true),
-    );
+    await frameShowing(environment, UNWRAP_MOVE_MS, () => expect(disabledCommand('command.wrap')).toBe(true));
     environment.frame(0);
-    await frameShowing(environment, SHADOW_FADE_MS, () =>
-      expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(false),
-    );
+    await frameShowing(environment, SHADOW_FADE_MS, () => expect(disabledCommand('command.wrap')).toBe(false));
     // The viewer double finds the plane of the sketch at the screen position itself, whatever face it hits.
     viewer.face = { name: CURVED, point: [1.5, 0, 0.25], triangle: 0 };
     fireEvent.pointerMove(overlay, { clientX: 2, clientY: 1 });
@@ -339,7 +338,7 @@ describe('Unwrap and Wrap', () => {
     fireEvent.doubleClick(await screen.findByText(`${t('token.Sketch')} 1`));
     await waitFor(() => expect(app.store.getState().mode.kind).toBe('sketch'));
     await waitFor(() => expect(shownBase(viewer).faces.get(PLANAR)).toBeDefined());
-    expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(false);
+    expect(disabledCommand('command.unwrap')).toBe(false);
   });
 
   it('end with the sketch while the Faces move: no stage is asked for after it closed', async () => {
@@ -367,9 +366,9 @@ describe('the derivations of a Surface Sketch', () => {
     expect(app.store.getState().selection).toEqual([CURVED]);
     const convert = commandButton('command.convertEntities');
     await waitFor(() => expect(convert.hasAttribute('disabled')).toBe(false));
-    expect(commandButton('command.offsetEntities').hasAttribute('disabled')).toBe(false);
-    expect(commandButton('command.intersectionPoints').hasAttribute('disabled')).toBe(true);
-    expect(commandButton('command.silhouetteEntities').hasAttribute('disabled')).toBe(true);
+    expect(disabledCommand('command.offsetEntities')).toBe(false);
+    expect(disabledCommand('command.intersectionPoints')).toBe(true);
+    expect(disabledCommand('command.silhouetteEntities')).toBe(true);
     fireEvent.click(convert);
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
@@ -387,7 +386,7 @@ async function unwrapped() {
 
 /** Whether the command of the button `label` is disabled. */
 function off(label: MessageKey): boolean {
-  return commandButton(label).hasAttribute('disabled');
+  return disabledCommand(label);
 }
 
 describe('the strain tint of a Surface Sketch', () => {

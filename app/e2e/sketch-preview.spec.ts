@@ -4,17 +4,17 @@
 // reported (the sketch in the store) and the time of the requests, never against pixels.
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, choose, expect, snapshot, test } from './fixtures';
 import { openSketch, viewCentre } from './sketch';
 
 /** The tools and how many clicks each takes before the pointer alone shapes the last parameter. */
 const TOOLS = [
-  { label: 'Circle', clicks: 1 },
-  { label: 'Slot', clicks: 2 },
-  { label: 'Polygon', clicks: 1 },
-  { label: 'Ellipse', clicks: 2 },
-  { label: 'Arc', clicks: 2 },
-  { label: '3-point arc', clicks: 2 },
+  { label: 'Circle', tool: 'tool.circle', clicks: 1 },
+  { label: 'Slot', tool: 'tool.slot', clicks: 2 },
+  { label: 'Polygon', tool: 'tool.polygon', clicks: 1 },
+  { label: 'Ellipse', tool: 'tool.ellipse', clicks: 2 },
+  { label: 'Arc', tool: 'tool.arc', clicks: 2 },
+  { label: '3-point arc', tool: 'tool.threePointArc', clicks: 2 },
 ] as const;
 
 /** Where the first click of a tool goes, in pixels from the centre of the 3D view. */
@@ -58,10 +58,10 @@ async function clickAt(page: Page, offset: { readonly x: number; readonly y: num
   await page.mouse.up();
 }
 
-for (const { label, clicks } of TOOLS) {
+for (const { label, tool, clicks } of TOOLS) {
   test(`the kernel previews the shape of the tool ${label} under the pointer`, async ({ page, kernel }) => {
     await openSketch(page, appUrl(kernel));
-    await page.getByRole('button', { name: label, exact: true }).click();
+    await choose(page, tool);
     const at = (step: number) => ({ x: ROW_START.x + step * CLICK_STEP, y: ROW_START.y });
     const before = await curves(page);
     await clickAt(page, at(0));

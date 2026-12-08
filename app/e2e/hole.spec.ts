@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Locator, Page } from '@playwright/test';
 
-import { appUrl, choosePreviewMode, downloadPart, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, choose, choosePreviewMode, downloadPart, expect, openFile, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -131,7 +131,7 @@ test('a hole is drilled at a point of a sketch, threaded, saved, opened and edit
   await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);
 
   // Started from the Features tab, the hole waits for its point, which is picked in the 3D view.
-  await page.getByRole('button', { name: 'Hole', exact: true }).click();
+  await choose(page, 'hole');
   await expect.poll(async () => (await snapshot(page)).mode).toBe('editFeature');
   expect((await draftHole(page))?.locations).toEqual([]);
   const at = await pointAtThePoint(page);

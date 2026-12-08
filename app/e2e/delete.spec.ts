@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, AREA_SCAN_STEP, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, AREA_SCAN_STEP, choose, expect, openFile, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -99,7 +99,7 @@ test('a face and then the body are deleted by picking them, and the features ope
 
   // The body, picked by one of its faces, goes as a whole; undone, the sheet is back.
   await page.getByRole('tab', { name: 'Surfaces', exact: true }).click();
-  await page.getByRole('button', { name: 'Delete body', exact: true }).click();
+  await choose(page, 'deleteBody');
   await clickAnyFace(page);
   await accept(page);
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(0);

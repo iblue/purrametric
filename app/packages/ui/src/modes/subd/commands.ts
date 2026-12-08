@@ -5,12 +5,13 @@ import type { SubdExport } from '@purrametric/protocol';
 import { isReady, type SubdState } from '@purrametric/store';
 
 import { type Command, command, type CommandContext, DELETE_KEY, key } from '../../commands/command';
+import { type CommandPanel, panel } from '../../commands/panel';
 import type { MessageKey } from '../../i18n/i18n';
 import type { IconName } from '../../icons';
 import { messageKey } from './keys';
 import { canAsk, QUERY_COMMANDS, selectBy, SIMILAR_COMMANDS } from './queries';
 import { applyTool, endTool, finishWithTool, startTool, toolEnabled } from './tool-run';
-import { SUBD_TOOLS, TOOL_GROUPS, toolById } from './tool-registry';
+import { SUBD_TOOLS, TOOL_PANELS, toolById } from './tool-registry';
 
 /** The open cage of the context, or none. */
 function openCage({ state }: CommandContext): SubdState | null {
@@ -214,18 +215,47 @@ export const SUBD_COMMANDS: readonly Command[] = [
 ];
 
 /**
- * The commands of the tab in groups, in order: edit the cage, finish, the tool groups (see `TOOL_GROUPS`), the selection
- * (the kinds of elements, the queries, Select Similar), the display, and Check with the export.
+ * The panels of the tab, in order: the cage (edit it, finish it), the panels of tools (see `TOOL_PANELS`), the selection
+ * (the kinds of elements a click selects, which the bar shows as one control, and the queries and Select Similar,
+ * which the menu adds), the display, and Check with the export.
  */
-export const SUBD_TAB_GROUPS: readonly (readonly string[])[] = [
-  ['editSubd'],
-  ['finishSubd'],
-  ...TOOL_GROUPS.map((group) => group.map((tool) => `subd.${tool.id}`)),
-  [
-    ...KIND_COMMANDS.map((entry) => entry.id),
-    ...QUERY_CLASSES.map((entry) => entry.id),
-    ...SIMILAR.map((entry) => entry.id),
-  ],
-  DISPLAY_COMMANDS.map((entry) => entry.id),
-  [CHECK.id, ...EXPORT_COMMANDS.map((entry) => entry.id)],
+export const SUBD_TAB_PANELS: readonly CommandPanel[] = [
+  panel({
+    id: 'cage',
+    label: 'panel.cage',
+    sections: [['editSubd', 'finishSubd']],
+    promoted: ['editSubd', 'finishSubd'],
+  }),
+  ...TOOL_PANELS.map((entry) =>
+    panel({
+      id: entry.id,
+      label: entry.label,
+      sections: entry.sections.map((section) => section.map((tool) => `subd.${tool.id}`)),
+      promoted: entry.promoted.map((id) => `subd.${id}`),
+    }),
+  ),
+  panel({
+    id: 'select',
+    label: 'panel.select',
+    sections: [
+      KIND_COMMANDS.map((entry) => entry.id),
+      QUERY_CLASSES.map((entry) => entry.id),
+      SIMILAR.map((entry) => entry.id),
+    ],
+    promoted: KIND_COMMANDS.map((entry) => entry.id),
+    look: 'segmented',
+  }),
+  panel({
+    id: 'display',
+    label: 'panel.display',
+    sections: [DISPLAY_COMMANDS.map((entry) => entry.id)],
+    promoted: DISPLAY_COMMANDS.map((entry) => entry.id),
+    look: 'segmented',
+  }),
+  panel({
+    id: 'inspect',
+    label: 'panel.inspect',
+    sections: [[CHECK.id], EXPORT_COMMANDS.map((entry) => entry.id)],
+    promoted: [CHECK.id],
+  }),
 ];

@@ -6,6 +6,7 @@ import type { App, AppState, Spec, SpecNames } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { Command } from '../commands/command';
+import { type CommandPanel, panel } from '../commands/panel';
 import type { FeatureTab, UiState } from '../ui-store';
 import { BOOLEAN_FEATURE } from './boolean-feature';
 import { CHAMFER_FEATURE } from './chamfer-feature';
@@ -17,6 +18,7 @@ import { OFFSET_SURFACE_FEATURE } from './offset-surface-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
 import {
   FEATURE_GROUP_ORDER,
+  FEATURE_GROUP_PANELS,
   type FeatureKind,
   type FeatureModule,
   itemName,
@@ -190,18 +192,25 @@ const MODULES: readonly AnyFeatureModule[] = Object.values(FEATURES);
 export const FEATURE_COMMANDS: readonly Command[] = MODULES.flatMap((module) => module.commands);
 
 /**
- * The groups of commands on a tab of features of the command toolbar (see `FeatureModule.tabs`), in the order of
- * `FEATURE_GROUP_ORDER`: those of the features of each group that are on the tab. A group without a feature on the
- * tab is left out.
+ * The panels of a tab of features of the command toolbar (see `FeatureModule.tabs`), in the order of
+ * `FEATURE_GROUP_ORDER`: a panel for each group that has a feature on the tab, with the commands of those features,
+ * and of its promoted commands those that are on the tab.
  *
  * # Preconditions
- * None.
+ * Every group with a feature on the tab promotes at least one command that is on it.
  */
-export function featureGroups(tab: FeatureTab): readonly (readonly string[])[] {
+export function featurePanels(tab: FeatureTab): readonly CommandPanel[] {
   const modules = MODULES.filter((module) => module.tabs.includes(tab));
-  return FEATURE_GROUP_ORDER.map((group) =>
-    modules.filter((module) => module.group === group).flatMap((module) => module.toolbar),
-  ).filter((commands) => commands.length > 0);
+  return FEATURE_GROUP_ORDER.flatMap((group) => {
+    const commands = modules.filter((module) => module.group === group).flatMap((module) => module.toolbar);
+    if (commands.length === 0) {
+      return [];
+    }
+    const { label, promoted } = FEATURE_GROUP_PANELS[group];
+    return [
+      panel({ id: group, label, sections: [commands], promoted: promoted.filter((id) => commands.includes(id)) }),
+    ];
+  });
 }
 
 /**

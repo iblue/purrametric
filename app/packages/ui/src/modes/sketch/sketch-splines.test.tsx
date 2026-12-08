@@ -12,7 +12,7 @@ import { MODEL_MODE } from '@purrametric/store';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { answer, renderShell, ViewerDouble } from '../../components/shell.fixture';
+import { answer, barCommand, commandEnabled, renderShell, ViewerDouble } from '../../components/shell.fixture';
 import { DEFAULT_EVALUATE_SETTINGS } from '../../evaluate/settings';
 import { type MessageKey, translate } from '../../i18n/i18n';
 import { SKETCH_COMB, sketchCombQuery } from './sketch-comb';
@@ -126,26 +126,26 @@ async function openSketch({
   return { ...rendered, viewer };
 }
 
-/** The button of a command in the command toolbar. */
+/** The button of a command in the command toolbar, or its item in the menu of its panel. */
 function commandButton(label: MessageKey): HTMLElement {
-  const [button] = screen.getAllByRole('button', { name: t(label) });
-  if (button === undefined) {
-    throw new Error(`no button ${label}`);
-  }
-  return button;
+  return barCommand(t(label));
+}
+
+/** Whether a command of the command toolbar is enabled now. */
+function enabled(label: MessageKey): boolean {
+  return commandEnabled(t(label));
 }
 
 describe('Show handles', () => {
   it('is enabled for a selected open spline with an end without a handle, and shows each missing handle', async () => {
     const { app, transport } = await openSketch();
-    const show = commandButton('command.showHandles');
-    expect(show.hasAttribute('disabled')).toBe(true);
+    expect(enabled('command.showHandles')).toBe(false);
     // A line has no handles, and a spline with both of them needs none.
     await act(async () => app.actions.select([LINE, HANDLED_SPLINE]));
-    expect(show.hasAttribute('disabled')).toBe(true);
+    expect(enabled('command.showHandles')).toBe(false);
     await act(async () => app.actions.select([LINE, SPLINE, HANDLED_SPLINE]));
-    await waitFor(() => expect(show.hasAttribute('disabled')).toBe(false));
-    fireEvent.click(show);
+    await waitFor(() => expect(enabled('command.showHandles')).toBe(true));
+    fireEvent.click(commandButton('command.showHandles'));
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
       { type: 'showHandle', entity: { type: 'name', name: SPLINE }, end: { type: 'name', name: 63 } },
@@ -156,14 +156,13 @@ describe('Show handles', () => {
 describe('Raise degree', () => {
   it('is enabled for selected splines by control points, and raises each in one batch', async () => {
     const { app, transport } = await openSketch({ more: [CONTROL_SPLINE_VIEW] });
-    const raise = commandButton('command.raiseSplineDegree');
-    expect(raise.hasAttribute('disabled')).toBe(true);
+    expect(enabled('command.raiseSplineDegree')).toBe(false);
     // A spline through points has no degree to raise.
     await act(async () => app.actions.select([LINE, SPLINE]));
-    expect(raise.hasAttribute('disabled')).toBe(true);
+    expect(enabled('command.raiseSplineDegree')).toBe(false);
     await act(async () => app.actions.select([LINE, SPLINE, CONTROL_SPLINE]));
-    await waitFor(() => expect(raise.hasAttribute('disabled')).toBe(false));
-    fireEvent.click(raise);
+    await waitFor(() => expect(enabled('command.raiseSplineDegree')).toBe(true));
+    fireEvent.click(commandButton('command.raiseSplineDegree'));
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
       { type: 'raiseSplineDegree', entity: { type: 'name', name: CONTROL_SPLINE } },
@@ -174,12 +173,11 @@ describe('Raise degree', () => {
 describe('Convert spline', () => {
   it('is enabled for selected splines of either kind, and converts each in one batch', async () => {
     const { app, transport } = await openSketch({ more: [CONTROL_SPLINE_VIEW] });
-    const convert = commandButton('command.convertSpline');
     await act(async () => app.actions.select([LINE]));
-    expect(convert.hasAttribute('disabled')).toBe(true);
+    expect(enabled('command.convertSpline')).toBe(false);
     await act(async () => app.actions.select([SPLINE, LINE, CONTROL_SPLINE]));
-    await waitFor(() => expect(convert.hasAttribute('disabled')).toBe(false));
-    fireEvent.click(convert);
+    await waitFor(() => expect(enabled('command.convertSpline')).toBe(true));
+    fireEvent.click(commandButton('command.convertSpline'));
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
       { type: 'convertSpline', entity: { type: 'name', name: SPLINE } },

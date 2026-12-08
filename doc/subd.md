@@ -208,7 +208,7 @@ Outside the mode each of these inserts a new feature `Subd` with the result as i
 | the nearest point on Faces and Curves | the certified distance of Measure, projection onto Curves and Surfaces | `pm-analysis` `distance.rs`, `pm-geometric-algorithms` |
 | resolving references to Curves, Edges, Faces | `Regeneration::resolve_among`, `State::curve_of` | `pm-features` |
 | curves of sketches and Edges as chains | the boundary chains of Planar Surface and meowNURBS, `EdgeChain` | `pm-operations` `chains.rs`, `planar.rs` |
-| the tab, the commands, the mode registry, feature modules, the tool registry of the sketcher as a pattern | `COMMAND_TABS`, `MODES`, `ModeController`, `feature-module.ts`, `tool-registry.ts` | `app/packages/ui` |
+| the tab, the commands, the mode registry, feature modules, the tool registry of the sketcher as a pattern | `COMMAND_TAB_PANELS`, `MODES`, `ModeController`, `feature-module.ts`, `tool-registry.ts` | `app/packages/ui` |
 | handles dragged in the 3D view | `handles.ts`, `parameter-marks.ts` | `app/packages/ui/src/modes` |
 | the check of a result | the check at the end of every feature (`pm-topology` `check.rs`, `pm-analysis` `check.rs`), part tests, the STEP round trip, Evaluate › Continuity | `pm-testing` |
 
@@ -795,7 +795,7 @@ pub struct SubdSurfaceMesh { id: u32, key: [u32; 2], kind: SubdFaceKind, positio
 
 ### 9.1 Tab and commands
 
-`CommandTab` gains `'subd'` between `surfaces` and `sketch`, with the commands of section 2 in its groups, separated: Edit SubD, Finish (first, so that it stays in reach on a bar that scrolls), the primitives (Box, Plane, Disc, Cylinder, Cone, Sphere, Quadball, Torus), the tools that make a component from curves, from Faces of the model or from a file, Topology, Shape, Crease, Symmetry, Select, Display, and Check with the export. Outside the mode the creation commands and "Edit SubD" (for a selected `Subd` feature or one of its Bodies) are enabled; a creation command inserts the feature, opens the mode and starts its tool. Inside the mode the tab comes forward as the sketch tab does for a sketch, and the tab the user worked on returns when the mode ends.
+`CommandTab` gains `'subd'` between `surfaces` and `sketch`, with the commands of section 2 in eight panels (Cage with Edit SubD and Finish, Create, Modify, Shape, Symmetry, Select, Display, Inspect; the panels, their promoted commands and their menus are in [ui/command-toolbar.md](ui/command-toolbar.md)). Outside the mode the creation commands and "Edit SubD" (for a selected `Subd` feature or one of its Bodies) are enabled; a creation command inserts the feature, opens the mode and starts its tool. Inside the mode the tab comes forward as the sketch tab does for a sketch, and the tab the user worked on returns when the mode ends.
 
 ### 9.2 The mode
 

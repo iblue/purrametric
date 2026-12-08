@@ -26,7 +26,7 @@ import {
 } from 'react';
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
-import { SEPARATOR, SPACE_KEY } from '../commands/command';
+import { ENTER_KEY, SEPARATOR, SPACE_KEY } from '../commands/command';
 import { CURVE_MENU, DISPLAY_STYLE_COMMANDS, displayStyleIcon, PLANE_MENU, VIEW_MENU } from '../commands/registry';
 import type { CommandContext } from '../commands/command';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
@@ -420,13 +420,13 @@ function useKeyboard(controllers: Controllers) {
       if (event.defaultPrevented || event.isComposing || typing(event.target) || dimension || partDialog) {
         return;
       }
-      // Space belongs to a focused control, which it presses; held down, it must not show and hide the view selector
-      // in turn.
+      // Space and Enter belong to a focused control, which they press; held down, Space must not show and hide the
+      // view selector in turn.
       if (
-        event.key === SPACE_KEY &&
-        (event.repeat ||
-          (event.target instanceof Element &&
-            event.target.closest('button, a[href], summary, [role="button"], dialog, [role="dialog"]') !== null))
+        (event.key === SPACE_KEY && event.repeat) ||
+        ((event.key === SPACE_KEY || event.key === ENTER_KEY) &&
+          event.target instanceof Element &&
+          event.target.closest('button, a[href], summary, [role="button"], dialog, [role="dialog"]') !== null)
       ) {
         return;
       }

@@ -7,6 +7,12 @@ import type { Held, SafeStorage } from '@purrametric/store';
 import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, StandardView, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
+import {
+  NO_RECENT_COMMANDS,
+  parseRecentCommands,
+  RECENT_COMMANDS_KEY,
+  type RecentCommands,
+} from './commands/recent-commands';
 import { wireValue } from './features/expression';
 import {
   DEFAULT_EVALUATE_SETTINGS,
@@ -243,6 +249,13 @@ export interface UiState {
   /** The pointer in the open sketch's coordinates, for the status bar. */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
+  /** Whether the search of commands is open: its field takes the focus. */
+  readonly commandSearch: boolean;
+  /**
+   * The command last run from the menu of each panel of the command toolbar, per tab (see `shownCommands`), kept across
+   * reloads (see `keepRecentCommands`).
+   */
+  readonly recentCommands: RecentCommands;
   /** The open dialog about the part as a document, or none. */
   readonly partDialog: PartDialog | null;
   /** The view selector while the 3D view shows it, or none; never restored across a reload. */
@@ -455,6 +468,31 @@ export function changeEvaluateSettings<K extends keyof EvaluateSettings>(
   ui.setState({ evaluateSettings: { ...settings, [tool]: { ...settings[tool], ...change } } });
 }
 
+/**
+ * The stored recent commands of the panels; none for what is not stored or stored invalid.
+ *
+ * # Preconditions
+ * None.
+ */
+export function initialRecentCommands(preferences: Preferences | null): RecentCommands {
+  return parseRecentCommands(preferences?.read(RECENT_COMMANDS_KEY) ?? null);
+}
+
+/**
+ * Keeps the recent commands of the panels across reloads whenever they change, until the returned function is called.
+ *
+ * # Preconditions
+ * None.
+ */
+export function keepRecentCommands(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
+  return ui.subscribe((state, previous) => {
+    if (state.recentCommands !== previous.recentCommands) {
+      // A storage that refuses them keeps the commands for this page only.
+      preferences?.write(RECENT_COMMANDS_KEY, JSON.stringify(state.recentCommands));
+    }
+  });
+}
+
 /** The sizes of panels nobody dragged: the style's defaults. */
 export const DEFAULT_PANELS: PanelSizes = { leftWidth: null, sourceHeight: null };
 
@@ -469,6 +507,7 @@ export function createUiStore(
   panels: PanelSizes = DEFAULT_PANELS,
   recalled: ViewMemory | null = null,
   evaluateSettings: EvaluateSettings = DEFAULT_EVALUATE_SETTINGS,
+  recentCommands: RecentCommands = NO_RECENT_COMMANDS,
 ): StoreApi<UiState> {
   return createStore<UiState>()(() => ({
     locale,
@@ -506,6 +545,8 @@ export function createUiStore(
     pointerAt: null,
     cursor: null,
     menu: null,
+    commandSearch: false,
+    recentCommands,
     partDialog: null,
     viewSelector: null,
     dimension: null,

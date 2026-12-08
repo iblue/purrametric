@@ -106,7 +106,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, expect, isEnabled, snapshot, test } from './fixtures';
 import {
   buildModel,
   curveAt,
@@ -356,7 +356,7 @@ test('[face] a face is deleted and made again through its corners, and refused a
   expect(fingerprint(closed.after)).toBe(fingerprint(box));
   // The new face is selected by the next click like any other; with fewer than three vertices the tool is not enabled.
   await selectElements(page, [vertexAtPoint(closed.after, [0, 0, 0])]);
-  await expect(page.locator('.cm-btn[data-command="subd.face"]')).toBeDisabled();
+  await expect.poll(() => isEnabled(page, 'subd.face')).toBe(false);
 });
 
 /** A cube of 10 mm as an OBJ file whose faces share no vertex index. */
@@ -779,7 +779,7 @@ test('[edit-unweld] unweld opens a loop of edges into two boundaries, and refuse
   await expect(page.getByRole('alert')).toBeVisible();
   // The loop round the box at half its height opens into two boundaries: two boxes without a lid and a floor.
   await selectElements(page, [edgeBetweenPoints(box, [10, -10, 10], [10, 0, 10])]);
-  await page.locator('.cm-btn[data-command="subd.loop"]').click();
+  await choose(page, 'subd.loop');
   await settled(page);
   expect(selectedSizes(await cage(page))).toEqual({ vertices: 8, edges: 8, faces: 0 });
   await chooseTool(page, 'unweld');
@@ -1313,17 +1313,16 @@ test('[select-queries] loop, ring, face loop, grow, shrink, between, linked, all
   await selectElements(page, []);
   for (const command of ['loop', 'ring', 'faceLoop', 'grow', 'shrink', 'between', 'linked']) {
     // oxlint-disable-next-line no-await-in-loop
-    await expect(
-      page.locator(`.cm-btn[data-command="subd.${command}"]`),
-      `${command} needs a selection`,
-    ).toBeDisabled();
+    await expect
+      .poll(() => isEnabled(page, `subd.${command}`), { message: `${command} needs a selection` })
+      .toBe(false);
   }
   for (const query of QUERIES) {
     // One after the other: each replaces the selection of the one before.
     // oxlint-disable-next-line no-await-in-loop
     await selectElements(page, query.pick(box));
     // oxlint-disable-next-line no-await-in-loop
-    await page.locator(`.cm-btn[data-command="subd.${query.command}"]`).click();
+    await choose(page, `subd.${query.command}`);
     // oxlint-disable-next-line no-await-in-loop
     await settled(page);
     // oxlint-disable-next-line no-await-in-loop
@@ -1363,7 +1362,7 @@ test('[select-similar] the creased, semi-sharp and boundary edges, the irregular
   expect(state.findings.nonQuadFaces).toBe(32);
   for (const [command, selects] of found) {
     // oxlint-disable-next-line no-await-in-loop
-    await page.locator(`.cm-btn[data-command="subd.${command}"]`).click();
+    await choose(page, `subd.${command}`);
     // oxlint-disable-next-line no-await-in-loop
     await settled(page);
     // oxlint-disable-next-line no-await-in-loop
