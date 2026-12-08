@@ -37,8 +37,8 @@ Where the CPU of the kernel's tests goes (each crate's tests alone, `nextest -E 
 3. Fixed waits in the e2e tests (`waitForTimeout`: 1.5 s for the camera after a sketch opens, 1 s twice in `evaluate`) and poll intervals that grow to 1 s.
 4. The start of every e2e page: loading the app from Vite's development server and compiling the 21 MB WebAssembly module, about 1.8 s per test.
 5. The two longest kernel tests (94 s and 84 s under the load of the step) are longer than the budget of the whole step. Alone they take 30 s (`reciprocals_quotients_and_roots_of_jets_of_ranges_enclose_the_exact_ones`, one thread over a million inputs; compressing the exact expansions of its oracle changes nothing, they are short) and about 90 s (`extend`, one thread over the sheets of all part tests).
-7. The studio light is prefiltered by every page (see the budget): about 26 CPU seconds per e2e test on SwiftShader. Open: precompute it, prefilter with fewer samples, or something else; a decision about the rendering.
 6. The CPU of the kernel tests (1473 s): where it goes, which tests compute the same thing, what the kernel can do cheaper.
+7. The studio light is prefiltered by every page (see the budget): about 26 CPU seconds per e2e test on SwiftShader. Open: precompute it, prefilter with fewer samples, or something else; a decision about the rendering.
 
 ## Measurements
 
