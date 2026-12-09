@@ -6,9 +6,6 @@ import { choose, CURVE_SCAN_STEP, expect, pointAtObject, settled, snapshot } fro
 
 export { choose };
 
-/** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
-export const CONNECT_TIMEOUT = 30_000;
-
 /** A point in world coordinates, in mm. */
 export type Point = readonly [number, number, number];
 
@@ -279,7 +276,7 @@ export function dragArrow(page: Page, pivot: Point, axis: 0 | 1 | 2): Promise<vo
 /** Opens the page, waits for the kernel and starts a new part. */
 export async function startNewPart(page: Page, url: string): Promise<void> {
   await page.goto(url);
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await expect.poll(async () => (await snapshot(page)).features).toEqual([]);

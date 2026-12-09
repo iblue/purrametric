@@ -7,8 +7,6 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, clickObject, CURVE_SCAN_STEP, expect, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The height of the walls, where their rim lies, in mm. */
 const HEIGHT = 10;
 /** The rectangle the walls stand over, along x and along y, in mm. */
@@ -63,7 +61,7 @@ async function accept(page: Page): Promise<void> {
 
 test('the edges of a rim picked in the view bound a planar surface', async ({ page, kernel }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(PART);
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'planar'), content.toString());
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(2);

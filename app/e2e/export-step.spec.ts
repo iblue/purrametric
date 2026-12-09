@@ -5,12 +5,9 @@ import { readFile } from 'node:fs/promises';
 
 import { appUrl, expect, openFile, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
-
 test('a part is exported as a STEP file named after it', async ({ page, kernel }, testInfo) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(
     new URL('../../kernel/parts/loft/circle-against-a-crescent.part.json', import.meta.url),
   );

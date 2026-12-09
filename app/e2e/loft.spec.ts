@@ -8,8 +8,6 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, choose, clickObject, downloadPart, expect, openFile, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The faces of the frustum: two caps and four planar sides. */
 const FRUSTUM_FACES = 6;
 /** The sections of the loft: a rectangle on Top and one on the plane above it. */
@@ -45,7 +43,7 @@ test('a loft between two sketches is opened, built again from picked regions, un
   kernel,
 }, testInfo) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(
     new URL('../../kernel/parts/loft/frustum-between-two-rectangles.part.json', import.meta.url),
   );

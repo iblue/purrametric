@@ -11,8 +11,6 @@ import { appUrl, expect, snapshot, test, viewShown } from './fixtures';
 // The stripes are measured in the colours of the full shading.
 test.use({ rendering: 'full' });
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The width of a stripe in pixels, as the viewer draws them at a pixel ratio of 1. */
 const STRIPE_PIXELS = 4;
 /** The least difference of a colour component (of 255) between two looks in neighbouring stripes. */
@@ -83,7 +81,7 @@ test('the end of a cylinder on a sheet shows in stripes of both bodies', async (
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
 
   // No faces on each other: nothing in the view has the rhythm of the stripes.
   const box = await readFile(OPEN_BOX);

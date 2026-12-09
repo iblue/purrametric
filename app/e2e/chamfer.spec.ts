@@ -18,8 +18,6 @@ import {
   viewShown,
 } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The scan for an edge of the box: pixels either side of the middle of the view, and between two probes. */
 const SCAN_REACH = 320;
 const SCAN_STEP = 6;
@@ -75,7 +73,7 @@ test('a chamfer is placed on an edge, measured, swapped, saved, opened, undone a
   kernel,
 }, testInfo) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(new URL('../../kernel/parts/extrude/blind/box.part.json', import.meta.url));
   await openFile(page, { name: 'box.purr', mimeType: 'application/json', buffer: content });
   await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);

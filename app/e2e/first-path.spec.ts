@@ -31,9 +31,6 @@ const SECOND_CORNER = { x: 160, y: -120 } as const;
 /** How far the kernel's model may be from what a check expects, in mm: the meshes are sent as `f32`. */
 const LENGTH_TOLERANCE = 1e-4;
 
-/** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
-const CONNECT_TIMEOUT = 30_000;
-
 /** The centre of the 3D view in page coordinates. */
 async function viewCentre(page: Page): Promise<{ x: number; y: number }> {
   const box = await page.locator('section.viewport canvas').first().boundingBox();
@@ -70,7 +67,7 @@ function persistent(state: Snapshot) {
 /** Opens the page and waits for the kernel. */
 async function start(page: Page, url: string): Promise<void> {
   await page.goto(url);
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   await expect.poll(async () => (await snapshot(page)).features).toBeDefined();
 }
 

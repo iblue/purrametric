@@ -8,16 +8,13 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, expect, openFile, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
-
 /** The faces of the box the test opens. */
 const BOX_FACES = 6;
 
 /** Opens the page and waits for the kernel. */
 async function start(page: Page, url: string): Promise<void> {
   await page.goto(url);
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
 }
 
 /** The names the library's dialog lists, the most recently stored first; closes the dialog again. */

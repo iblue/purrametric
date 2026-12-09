@@ -22,8 +22,6 @@ import {
 // The relief of a thread shows in the full shading of the faces.
 test.use({ rendering: 'full' });
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The scan for the point of the hole: pixels either side of the middle of the view, and between two probes. */
 const SCAN_REACH = 320;
 const SCAN_STEP = 4;
@@ -139,7 +137,7 @@ test('a hole is drilled at a point of a sketch, threaded, saved, opened and edit
   kernel,
 }, testInfo) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   await openFile(page, { name: 'box.purr', mimeType: 'application/json', buffer: await boxWithAPoint() });
   await expect.poll(async () => (await snapshot(page)).features.length).toBe(3);
   await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);

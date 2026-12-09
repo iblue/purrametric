@@ -24,6 +24,14 @@ const WEB_PORT = 5273;
 const TEST_TIMEOUT = 60_000;
 
 /**
+ * How long an assertion waits for what it expects, in ms: `0` is no bound of its own, so that only the test's timeout
+ * bounds it. What a test waits for (the kernel's answer, a module compiled, a draw) takes as long as the work and the
+ * load of the machine make it, not a time that belongs to the assertion; a page that never shows it still fails the
+ * test.
+ */
+const ASSERTION_TIMEOUT = 0;
+
+/**
  * How long the servers may take to start, in ms: the first start compiles the debug server (about a minute on a cold
  * build cache).
  */
@@ -42,6 +50,7 @@ export default defineConfig<TestOptions>({
   timeout: TEST_TIMEOUT,
   fullyParallel: true,
   workers: PAGES_AT_A_TIME,
+  expect: { timeout: ASSERTION_TIMEOUT },
   reporter: 'list',
   use: {
     ...devices['Desktop Chrome'],

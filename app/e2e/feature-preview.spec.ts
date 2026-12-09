@@ -3,8 +3,6 @@ import { readFile } from 'node:fs/promises';
 
 import { appUrl, choosePreviewMode, expect, openFile, snapshot, test, viewShown } from './fixtures';
 
-/** A worker may compile its module on the first connection. */
-const CONNECT_TIMEOUT = 30_000;
 /** A sparse scan across the fitted block crosses original and proposed edge projections. */
 const SCAN_HALF_WIDTH = 240;
 const SCAN_ROW_OFFSET = 60;
@@ -14,7 +12,7 @@ const BLENDS_OF_THE_LID = 4;
 
 test('None and Ghost keep the original input and only its edges can be picked', async ({ page, kernel }, testInfo) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(new URL('../../kernel/parts/fillet/lid-of-a-block.part.json', import.meta.url));
   await openFile(page, { name: 'original.purr', mimeType: 'application/json', buffer: content });
   await expect.poll(async () => (await snapshot(page)).features.length).toBe(3);

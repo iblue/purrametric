@@ -8,8 +8,6 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, clickObject, CURVE_SCAN_STEP, expect, pointAtMarker, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The height of the walls, where their rim lies, in mm. */
 const HEIGHT = 10;
 
@@ -46,7 +44,7 @@ async function continuities(page: Page): Promise<Readonly<Record<number, string>
 
 test('a click on the tag of a piece of the boundary steps its continuity', async ({ page, kernel }, testInfo) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(PART);
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'planar'), content.toString());
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(2);

@@ -7,8 +7,6 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, clickObject, expect, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** Where the second sheet crosses the first, along x, and the ends of the first there, in mm. */
 const CUT = 5;
 const WALL_ENDS = [-15, 15] as const;
@@ -53,7 +51,7 @@ async function accept(page: Page): Promise<void> {
 
 test('a surface is trimmed at a surface picked in the view, on either side of it', async ({ page, kernel }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(PART);
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'trim'), content.toString());
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(2);
@@ -99,7 +97,7 @@ test('a surface is trimmed at a surface picked in the view, on either side of it
 
 test('a surface is trimmed at a plane picked into the field of the tool', async ({ page, kernel }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(PLANE_PART);
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'trim'), content.toString());
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(1);

@@ -10,12 +10,6 @@ import { appUrl, choose, expect, snapshot, test, viewShown } from './fixtures';
 // The analyses and the looks are switched on over the full shading, whose programs must not block the page.
 test.use({ rendering: 'full' });
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
-
-/** How long the kernel may take for an evaluation of the whole cube, in ms. */
-const EVALUATION_TIMEOUT = 30_000;
-
 /**
  * The longest task the page may run while an analysis or a look is switched on, in ms: the browser's own threshold of a
  * long task is 50 ms; a shader that is compiled or linked on the main thread takes hundreds.
@@ -79,7 +73,7 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
 }, testInfo) => {
   await recordLongTasks(page);
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(PART);
   await page.getByRole('tab', { name: 'Evaluate', exact: true }).click();
   // The part is opened through the store, which the build for the tests exposes: the dialogs are tested elsewhere.
@@ -104,7 +98,7 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await shoot('draft');
 
   await openTool(page, 'curvature');
-  await expect.poll(() => evaluated(page, 'curvatureMap'), { timeout: EVALUATION_TIMEOUT }).toBe('answered');
+  await expect.poll(() => evaluated(page, 'curvatureMap')).toBe('answered');
   await shoot('curvature');
 
   await openTool(page, 'section');
@@ -116,13 +110,13 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await expect(page.locator('.hud-chip')).toHaveCount(0);
 
   await openTool(page, 'continuity');
-  await expect.poll(() => evaluated(page, 'continuity'), { timeout: EVALUATION_TIMEOUT }).toBe('answered');
+  await expect.poll(() => evaluated(page, 'continuity')).toBe('answered');
   await expect(page.getByRole('table', { name: 'Edges' })).toBeVisible();
   await shoot('continuity');
 
   await page.evaluate((picked) => window.purrametric?.actions.select(picked), faces.slice(0, 2));
   await openTool(page, 'measure');
-  await expect.poll(() => evaluated(page, 'measure'), { timeout: EVALUATION_TIMEOUT }).toBe('answered');
+  await expect.poll(() => evaluated(page, 'measure')).toBe('answered');
   await expect(page.getByRole('table', { name: 'Between both' })).toBeVisible();
   await shoot('measure');
 
@@ -133,7 +127,7 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
     window.purrametric?.actions.select(arc === undefined ? [] : [arc.edge]);
   });
   await openTool(page, 'comb');
-  await expect.poll(() => evaluated(page, 'comb'), { timeout: EVALUATION_TIMEOUT }).toBe('answered');
+  await expect.poll(() => evaluated(page, 'comb')).toBe('answered');
   await shoot('comb');
 
   await page.evaluate(() => window.purrametric?.actions.select([]));
@@ -149,7 +143,7 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await shoot('appearance');
 
   await page.reload();
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   await expect.poll(looks).toBe(faces.length);
 
   testInfo.annotations.push({

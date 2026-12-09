@@ -5,8 +5,6 @@ import { readFile } from 'node:fs/promises';
 
 import { appUrl, bodies, clickFirstShown, expect, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The walls of the open box. */
 const WALLS = 4;
 /** The faces of the thickened walls: four per side of the walls, and the flat rings at the top and at the bottom. */
@@ -17,7 +15,7 @@ const PART = new URL('../../kernel/parts/thicken/walls-of-an-open-box-in-front.p
 
 test('a surface body picked in the view becomes a solid of a thickness', async ({ page, kernel }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(PART);
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'thicken'), content.toString());
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(1);

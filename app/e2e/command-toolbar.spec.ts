@@ -23,12 +23,9 @@ const WINDOW_WIDTHS = [1280, 1920] as const;
 /** The height of the windows, in CSS pixels. */
 const WINDOW_HEIGHT = 800;
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
-
 /** Waits until the page is connected to the kernel. */
 async function connected(page: Page): Promise<void> {
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
 }
 
 /** The ids of the commands a panel shows as buttons, in order. */

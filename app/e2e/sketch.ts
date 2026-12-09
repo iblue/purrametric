@@ -4,9 +4,6 @@ import type { Page } from '@playwright/test';
 
 import { choose, expect, settled, snapshot } from './fixtures';
 
-/** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
-const CONNECT_TIMEOUT = 30_000;
-
 /** How close solved coordinates are to what the relations demand, in mm: well above the sketch's solver accuracy. */
 export const SOLVED = 1e-6;
 
@@ -35,7 +32,7 @@ export async function viewCentre(page: Page): Promise<{ x: number; y: number }> 
 /** Opens the page, starts a new part and a sketch on Top. */
 export async function openSketch(page: Page, url: string): Promise<void> {
   await page.goto(url);
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await expect.poll(async () => (await snapshot(page)).features).toEqual([]);

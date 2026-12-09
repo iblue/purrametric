@@ -9,8 +9,6 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, choose, clickObject, CURVE_SCAN_STEP, expect, openFile, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The faces of the frustum: two caps and four planar sides. */
 const FRUSTUM_FACES = 6;
 /** The faces of the frustum as a surface: its four sides without the caps. */
@@ -88,7 +86,7 @@ async function accept(page: Page): Promise<void> {
 
 test('a loft is switched to a surface and back, and lofted through open chains of curves', async ({ page, kernel }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(
     new URL('../../kernel/parts/loft/frustum-between-two-rectangles.part.json', import.meta.url),
   );
@@ -151,7 +149,7 @@ test('an extrusion is switched between a surface and a solid, which offers the e
   kernel,
 }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(
     new URL('../../kernel/parts/surface/extruded-contour-of-a-region.part.json', import.meta.url),
   );

@@ -8,8 +8,6 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, AREA_SCAN_STEP, choose, expect, openFile, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The faces of the box, and of the box without one of them. */
 const BOX_FACES = 6;
 const OPEN_BOX_FACES = 5;
@@ -68,7 +66,7 @@ test('a face and then the body are deleted by picking them, and the features ope
   kernel,
 }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(new URL('../../kernel/parts/delete/box-without-its-top.part.json', import.meta.url));
   await openFile(page, { name: 'box.purr', mimeType: 'application/json', buffer: content });
   await expect.poll(async () => (await snapshot(page)).faces).toBe(OPEN_BOX_FACES);

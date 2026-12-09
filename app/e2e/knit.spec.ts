@@ -6,8 +6,6 @@ import { readFile } from 'node:fs/promises';
 
 import { appUrl, bodies, clickFirstShown, clickObject, expect, snapshot, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
 /** The faces of the open box: four walls and the lid. */
 const FACES = 5;
 
@@ -16,7 +14,7 @@ const PART = new URL('../../kernel/parts/planar/lid-on-the-rim-of-four-walls.par
 
 test('surface bodies picked in the view are knit, into a solid only where they close', async ({ page, kernel }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(PART);
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'knit'), content.toString());
   await expect.poll(async () => (await snapshot(page)).bodies).toBe(2);

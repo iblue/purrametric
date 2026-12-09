@@ -17,9 +17,6 @@ interface ViewOffset {
 const FIRST_CLICK: ViewOffset = { x: 40, y: -40 };
 const SECOND_CLICK: ViewOffset = { x: 160, y: -120 };
 
-/** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
-const CONNECT_TIMEOUT = 30_000;
-
 /** Clicks the 3D view at an offset from its centre, after moving there, as a hand would. */
 async function clickView(page: Page, offset: ViewOffset): Promise<void> {
   const box = await page.locator('section.viewport canvas').first().boundingBox();
@@ -73,7 +70,7 @@ test('a plane of every way that takes picks is built from a sketch, the base pla
   kernel,
 }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'New', exact: true }).click();
   expect((await settled(page)).features).toEqual([]);

@@ -4,9 +4,6 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, expect, snapshot, test } from './fixtures';
 
-/** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
-const CONNECT_TIMEOUT = 30_000;
-
 /** A place on the canvas clear of the HUD and of the selector, in CSS pixels from its top left corner. */
 const CANVAS_CORNER = { x: 20, y: 80 };
 
@@ -58,7 +55,7 @@ async function findFace(
 /** Opens the page, waits for the kernel and gives the 3D view the focus. */
 async function start(page: Page, url: string): Promise<void> {
   await page.goto(url);
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   await page.locator('canvas.overlay').click({ position: CANVAS_CORNER });
 }
 

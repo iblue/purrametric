@@ -41,9 +41,6 @@ export const test = base.extend<TestOptions>({
  */
 const POLL_INTERVAL = 16;
 
-/** The timeout of a poll that only the test's own timeout bounds (Playwright's `0`). */
-const UNBOUNDED = 0;
-
 /** Playwright's assertions, with polls that look again every `POLL_INTERVAL` ms unless a poll names its own intervals. */
 export const expect = baseExpect.configure({});
 const poll = expect.poll.bind(expect);
@@ -58,19 +55,12 @@ expect.poll = (generator, messageOrOptions) =>
 /**
  * Waits until the kernel has answered everything sent so far and the page shows it: the page has passed two animation
  * frames, in the first of which the app hands the answers to the viewer, and in the second the viewer paints what the
- * UI hits (the model's draw may still wait for a slow GPU). How long the kernel takes depends on the request and the
- * load of the machine, not on the page, so the wait has no bound of its own: the test's timeout bounds it.
+ * UI hits (the model's draw may still wait for a slow GPU).
  */
 export async function settled(page: Page): Promise<void> {
-  await expect.poll(async () => (await snapshot(page)).busy, { timeout: UNBOUNDED }).toBe(false);
+  await expect.poll(async () => (await snapshot(page)).busy).toBe(false);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
-
-/**
- * How long the view may take to be drawn after a change, in ms: the programs of the full shading compile and the studio
- * light is prefiltered in the background, on a software GPU on a loaded machine for several seconds.
- */
-const DRAW_TIMEOUT = 20_000;
 
 /**
  * Waits until the view shows what the page was told: the kernel answered (see `settled`), and the viewer drew it with
@@ -79,9 +69,7 @@ const DRAW_TIMEOUT = 20_000;
  */
 export async function viewShown(page: Page): Promise<void> {
   await settled(page);
-  await expect
-    .poll(() => page.evaluate(() => window.purrametricViewer?.drawn() ?? false), { timeout: DRAW_TIMEOUT })
-    .toBe(true);
+  await expect.poll(() => page.evaluate(() => window.purrametricViewer?.drawn() ?? false)).toBe(true);
 }
 
 /** The address of the app for a kernel. */

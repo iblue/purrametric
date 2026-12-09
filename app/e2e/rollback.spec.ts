@@ -8,9 +8,6 @@ import type { Page } from '@playwright/test';
 
 import { appUrl, expect, moveToFeature, openFile, snapshot, startDrag, test } from './fixtures';
 
-/** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
-const CONNECT_TIMEOUT = 30_000;
-
 /** The faces of the rectangular block before the hole is cut. */
 const BOX_FACES = 6;
 
@@ -21,7 +18,7 @@ async function rollback(page: Page): Promise<number | null> {
 
 test('one drag crosses several features and the model follows rollback and roll forward', async ({ page, kernel }) => {
   await page.goto(appUrl(kernel));
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   const content = await readFile(new URL('../../kernel/parts/extrude/through-all/hole.part.json', import.meta.url));
   await openFile(page, { name: 'rollback.purr', mimeType: 'application/json', buffer: content });
   await expect.poll(() => rollback(page)).toBe(4);
