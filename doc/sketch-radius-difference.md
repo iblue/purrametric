@@ -196,4 +196,4 @@ UI (Vitest):
 
 The two new documents already link to each other. Links to add in existing files:
 
-- From `README.md`, the bullet "Sketch" (geometric and dimensional constraints): "a radius difference between concentric circles and arcs ([doc/sketch-radius-difference.md](doc/sketch-radius-difference.md))".
+- From `README.md`, the bullet "Sketch" (geometric and dimensional constraints): "a radius difference between concentric circles and arcs (`doc/sketch-radius-difference.md`)".

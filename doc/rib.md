@@ -56,7 +56,7 @@ There is no special case.
 
 ### 3. Names
 
-The Rib is a feature of its own, token `Rib` (the next value of `Token`, appended: 97). Its faces follow from the table of the swept cells of a profile, unchanged (`cell_name` in the tool module):
+The Rib is a feature of its own, token `Rib` (the next free value of `Token`, appended and assigned when it is built, since other features designed beside it also take new tokens). Its faces follow from the table of the swept cells of a profile, unchanged (`cell_name` in the tool module):
 
 | Object in the plane | Its name | Face of the rib |
 |---|---|---|
@@ -110,7 +110,7 @@ Lengths in mm. Invariant: at least one reference of the profile; established by 
 
 - `pm-protocol`: `FeatureSpec::Rib { profile, wall, flip, scope }` with `ThinWallSpec` of the thin features.
 - `pm-api` file: `FeatureFile::Rib { name, suppressed, profile, wall, flip, scope }`, `wall` as `ThinFile`; the mapping spec ↔ feature and the session commands as for every feature.
-- `pm-naming`: `Token::Rib = 97`.
+- `pm-naming`: `Token::Rib`, the next free value when it is built.
 
 ## Algorithm
 

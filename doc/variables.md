@@ -434,4 +434,4 @@ UI (Vitest):
 The two new documents already link to each other. Links to add in existing files:
 
 - From [pattern.md](pattern.md), at `VariedNumber` and `FeatureParameter`: the numbers of a feature are extended to all its numbers in [variables.md](variables.md).
-- From `README.md`, a bullet in the list of features: "Variables and expressions: a table of named numbers per part; every number of a feature and every sketch dimension can follow an expression of them. Principle and cases: [doc/variables.md](doc/variables.md)."
+- From `README.md`, a bullet in the list of features: "Variables and expressions: a table of named numbers per part; every number of a feature and every sketch dimension can follow an expression of them. Principle and cases: `doc/variables.md`."
