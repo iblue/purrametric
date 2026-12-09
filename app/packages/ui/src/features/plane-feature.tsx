@@ -139,7 +139,7 @@ function lineField(
     id,
     label,
     hint,
-    kinds: ['sketchCurve', 'edge'],
+    kinds: ['sketchCurve', 'edge', 'curve'],
     items(spec): readonly PickedItem[] {
       const line = part.get(spec);
       return line === null ? [] : [{ kind: 'name', name: line }];

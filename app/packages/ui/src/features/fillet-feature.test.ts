@@ -107,6 +107,7 @@ function previewing(controls: readonly Revived<ControlMarkerView>[] | null): { r
           instances: [],
           seedParameters: [],
           fillet: controls === null ? null : { controls },
+          curve: null,
           changedObjects: [],
         },
       },

@@ -708,7 +708,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     ],
     planes: [{ name: PLANE, frame: { ...frame, origin: [0, 0, 5] } }],
     points: [],
-    curves: [{ name: HELIX, polyline: empty, middle: [0, 0, 4] }],
+    curves: [{ name: HELIX, polyline: empty, middle: [0, 0, 4], points: [] }],
     edgePieces: [{ name: EDGE_PIECE, edge: 5, polyline: empty, middle: EDGE_PIECE_MIDDLE }],
   });
   return { ...initial, selection, views: { ...initial.views, Main: main } };
@@ -1021,12 +1021,12 @@ describe('newLoft', () => {
     });
   });
 
-  it('takes a vertex, a point of a sketch or the origin as the point it begins or ends in, the same pick clearing it', () => {
+  it('takes a vertex, a point of a sketch or of a construction curve or the origin as the point it begins or ends in, the same pick clearing it', () => {
     const state = stateWithFaces([]);
     const spec = newLoft(state, 'solid');
     const first = FEATURES.loft.fields(spec).find((field) => field.id === 'firstPoint');
     const last = FEATURES.loft.fields(spec).find((field) => field.id === 'lastPoint');
-    expect(first?.kinds).toEqual(['vertex', 'sketchPoint', 'origin']);
+    expect(first?.kinds).toEqual(['vertex', 'sketchPoint', 'curvePoint', 'origin']);
     const apex = last?.pick(spec, { kind: 'sketchPoint', name: 12 }, state);
     expect(apex?.lastPoint).toEqual({ type: 'on', reference: 12 });
     expect(apex && last?.items(apex)).toEqual([{ kind: 'name', name: 12 }]);
@@ -1089,11 +1089,11 @@ describe('newLoft', () => {
     expect(picked && start?.items(picked)).toEqual([{ kind: 'name', name: 12 }]);
   });
 
-  it('takes curves of sketches and edges as guides, a pick toggling one, and no point', () => {
+  it('takes curves of sketches, edges and construction curves as guides, a pick toggling one, and no point', () => {
     const state = stateWithFaces([]);
     const spec = newLoft(state, 'solid');
     const guides = FEATURES.loft.fields(spec).find((field) => field.id === 'guides');
-    expect(guides?.kinds).toEqual(['sketchCurve', 'edge']);
+    expect(guides?.kinds).toEqual(['sketchCurve', 'edge', 'curve']);
     const curve = guides?.pick(spec, { kind: 'sketchCurve', name: 14 }, state);
     expect(curve?.guides).toEqual([14]);
     const both = curve && guides?.pick(curve, { kind: 'edge', name: 15 }, state);
@@ -1274,7 +1274,7 @@ describe('the registry of features', () => {
   it('lists the commands of the Features tab in panels, the commands of a panel in one section', () => {
     expect(featurePanels('features').map((entry) => entry.sections)).toEqual([
       [['sketch', 'spatialSketch', 'surfaceSketch']],
-      [['plane', 'constructionPoint', 'helix']],
+      [['plane', 'constructionPoint', 'helix', 'projectCurve']],
       [['extrude', 'revolve', 'sweep', 'loft', 'hole']],
       [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
@@ -1285,7 +1285,7 @@ describe('the registry of features', () => {
   it('lists on the Surfaces tab the commands of the features that work with sheets, in panels', () => {
     expect(featurePanels('surfaces').map((entry) => entry.sections)).toEqual([
       [['sketch', 'spatialSketch', 'surfaceSketch']],
-      [['plane', 'constructionPoint', 'helix']],
+      [['plane', 'constructionPoint', 'helix', 'projectCurve']],
       [['extrude', 'revolve', 'sweep', 'loft']],
       [['planarSurface', 'meowNurbs']],
       [['offsetSurface', 'extendSurface', 'trimSurface', 'knit', 'thicken']],
@@ -2388,11 +2388,11 @@ describe('the planar surface feature', () => {
     expect(commandsOnTab('features')).not.toContain('planarSurface');
   });
 
-  it('picks regions, curves of sketches and edges into one boundary, each toggled by a pick, and no face', () => {
+  it('picks regions, curves of sketches, edges and construction curves into one boundary, each toggled by a pick, and no face', () => {
     const state = stateWithFaces([]);
     const empty = { ...planar, boundary: [] };
     const [boundary] = FEATURES.planarSurface.fields(empty);
-    expect(boundary?.kinds).toEqual(['region', 'sketchCurve', 'edge']);
+    expect(boundary?.kinds).toEqual(['region', 'sketchCurve', 'edge', 'curve']);
     const line = boundary?.pick(empty, { kind: 'sketchCurve', name: 7 }, state);
     const both = line && boundary?.pick(line, { kind: 'edge', name: 5 }, state);
     expect(both).toEqual(planar);
@@ -2444,12 +2444,12 @@ describe('the meowNURBS feature', () => {
     expect(commandsOnTab('features')).not.toContain('meowNurbs');
   });
 
-  it('picks curves of sketches, edges and the pieces of both into the boundary, a new piece in position only', () => {
+  it('picks curves of sketches, edges, the pieces of both and construction curves into the boundary, a new piece in position only', () => {
     const state = stateWithFaces([]);
     const [boundary, guides] = FEATURES.meowNurbs.fields(meow);
     // Where a curve or an edge is cut, the viewer picks the piece under the pointer; elsewhere the curve or the edge.
-    expect(boundary?.kinds).toEqual(['sketchPiece', 'sketchCurve', 'edgePiece', 'edge']);
-    expect(guides?.kinds).toEqual(['sketchPiece', 'sketchCurve', 'edgePiece', 'edge']);
+    expect(boundary?.kinds).toEqual(['sketchPiece', 'sketchCurve', 'edgePiece', 'edge', 'curve']);
+    expect(guides?.kinds).toEqual(['sketchPiece', 'sketchCurve', 'edgePiece', 'edge', 'curve']);
     const ofEdge = boundary?.pick(meow, { kind: 'edgePiece', name: EDGE_PIECE }, state);
     expect(ofEdge?.boundary).toEqual([...meow.boundary, { piece: EDGE_PIECE, continuity: DEFAULT_CONTINUITY }]);
     expect(guides?.pick(meow, { kind: 'edgePiece', name: EDGE_PIECE }, state)?.guides).toEqual([8, EDGE_PIECE]);

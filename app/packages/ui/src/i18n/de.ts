@@ -180,8 +180,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.showPlane': 'Ebene einblenden',
   'command.hidePoint': 'Punkt ausblenden',
   'command.showPoint': 'Punkt einblenden',
-  'command.hideHelix': 'Helix ausblenden',
-  'command.showHelix': 'Helix einblenden',
+  'command.hideCurve': 'Kurve ausblenden',
+  'command.showCurve': 'Kurve einblenden',
   'command.rollbackHere': 'Vor dieses Feature zurückführen',
   'command.rollbackToEnd': 'Bis zum Ende vorführen',
   'command.deleteFeature': 'Feature löschen',
@@ -225,6 +225,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Einen Konstruktionspunkt auf einer Kante oder einer Kurve eines Sketches erzeugen, bei einem Anteil ihrer Länge.',
   'tip.helix':
     'Eine Helix um die Achse eines Kreises oder Kreisbogens einer Skizze oder einer kreisförmigen Kante erzeugen, die auf ihm beginnt.',
+  'tip.projectCurve':
+    'Kurven einer Skizze oder Konstruktionskurven entlang der Normalen einer Ebene auf Flächen projizieren, als Konstruktionskurve auf ihnen.',
   'tip.plane':
     'Eine Konstruktionsebene erstellen: parallel, durch Punkte, senkrecht zu einer Linie oder Kurve, in der Mitte oder im Winkel.',
   'tip.extrude':
@@ -295,8 +297,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.showPlane': 'Die Ebene in der 3D-Ansicht wieder einblenden.',
   'tip.hidePoint': 'Den Punkt in der 3D-Ansicht ausblenden; Ebenen durch ihn bleiben, wo sie sind.',
   'tip.showPoint': 'Den Punkt in der 3D-Ansicht wieder einblenden.',
-  'tip.hideHelix': 'Die Helix in der 3D-Ansicht ausblenden; was auf ihr aufbaut, bleibt, wie es ist.',
-  'tip.showHelix': 'Die Helix in der 3D-Ansicht wieder einblenden.',
+  'tip.hideCurve': 'Die Kurve in der 3D-Ansicht ausblenden; was auf ihr aufbaut, bleibt, wie es ist.',
+  'tip.showCurve': 'Die Kurve in der 3D-Ansicht wieder einblenden.',
   'tip.rollbackHere': 'Die Rückführleiste über dieses Feature setzen.',
   'tip.rollbackToEnd': 'Die Rückführleiste unter das letzte Feature setzen.',
   'tip.deleteFeature': 'Das Feature löschen.',
@@ -636,7 +638,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'revolve.secondAngle': 'Winkel der Richtung 2',
   'sweep.contoursHint': 'Bereiche oder Kurven einer Skizze, auch einer 3D-Skizze, oder Kanten von Körpern wählen.',
   'sweep.path': 'Pfad',
-  'sweep.pathHint': 'Linien, Bögen, Ellipsen und Splines von Skizzen oder eine Helix wählen, die eine Kette bilden.',
+  'sweep.pathHint':
+    'Linien, Bögen, Ellipsen und Splines von Skizzen oder eine Konstruktionskurve (eine Helix, eine projizierte Kurve) wählen, die eine Kette bilden.',
   'sweep.direction': 'Richtung für Kurven im Raum',
   'sweep.directionHint':
     'Eine Kante, eine Linie oder einen Kreis eines Sketches, eine Fläche oder eine Ebene wählen: Entlang einer Kurve ' +
@@ -670,18 +673,18 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'surfaceSketch.addTangentFaces': 'Tangentiale Flächen hinzufügen',
   'loft.guides': 'Leitkurven',
   'loft.guidesHint':
-    'Optional: Kurven von Skizzen oder Kanten wählen, die den äußeren Rand jedes Querschnitts einmal treffen. Kurven, ' +
-    'die sich berühren, bilden eine Leitkurve und müssen tangential ineinander übergehen. Die Seite der Ausformung ' +
-    'folgt ihnen.',
+    'Optional: Kurven von Skizzen, Konstruktionskurven oder Kanten wählen, die den äußeren Rand jedes Querschnitts ' +
+    'einmal treffen. Kurven, die sich berühren, bilden eine Leitkurve und müssen tangential ineinander übergehen. ' +
+    'Die Seite der Ausformung folgt ihnen.',
   'loft.points': 'Punkte',
   'loft.firstPoint': 'Erster Punkt',
   'loft.firstPointHint':
-    'Optional: einen Vertex, einen Punkt einer Skizze oder den Ursprung vor dem ersten Querschnitt wählen: Die ' +
-    'Ausformung beginnt dort in einer Spitze.',
+    'Optional: einen Vertex, einen Punkt einer Skizze oder einer Konstruktionskurve oder den Ursprung vor dem ' +
+    'ersten Querschnitt wählen: Die Ausformung beginnt dort in einer Spitze.',
   'loft.lastPoint': 'Letzter Punkt',
   'loft.lastPointHint':
-    'Optional: einen Vertex, einen Punkt einer Skizze oder den Ursprung nach dem letzten Querschnitt wählen: Die ' +
-    'Ausformung endet dort in einer Spitze.',
+    'Optional: einen Vertex, einen Punkt einer Skizze oder einer Konstruktionskurve oder den Ursprung nach dem ' +
+    'letzten Querschnitt wählen: Die Ausformung endet dort in einer Spitze.',
   'toolBody.operationSection': 'Ergebnis',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'Neuer Körper',
@@ -806,17 +809,18 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.lineHint':
     'Eine gerade Kante oder eine Linie eines Sketches wählen, oder einen Kreis oder Bogen für seine Achse.',
   'plane.curve': 'Kurve',
-  'plane.curveHint': 'Eine Kante oder eine Kurve eines Sketches wählen.',
+  'plane.curveHint': 'Eine Kante, eine Kurve eines Sketches oder eine Konstruktionskurve wählen.',
   'plane.firstPlane': 'Erste Ebene',
   'plane.secondPlane': 'Zweite Ebene',
   'plane.from': 'Gemessen von',
   'plane.fromHint': 'Optional: eine Ebene, einen Punkt oder eine Linie wählen, von der aus der Winkel gemessen wird.',
   'plane.angle': 'Winkel',
   'plane.otherBisector': 'Die andere Ebene dazwischen',
-  'pointChoice.hint': 'Einen Vertex, einen Punkt eines Sketches, einen Konstruktionspunkt oder den Ursprung wählen.',
+  'pointChoice.hint':
+    'Einen Vertex, einen Punkt eines Sketches oder einer Konstruktionskurve, einen Konstruktionspunkt oder den Ursprung wählen.',
   'point.definitionSection': 'Definition',
   'point.curve': 'Kurve',
-  'point.curveHint': 'Eine Kante oder eine Kurve eines Sketches wählen.',
+  'point.curveHint': 'Eine Kante, eine Kurve eines Sketches oder eine Konstruktionskurve wählen.',
   'point.share': 'Beim Anteil ihrer Länge',
   'helix.definitionSection': 'Definition',
   'helix.circle': 'Kreis',
@@ -835,6 +839,31 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'helix.taper': 'Kegelig',
   'helix.taperAngle': 'Kegelwinkel',
   'helix.taperOutward': 'Nach außen kegelig',
+  'projectCurve.sourceSection': 'Quelle',
+  'projectCurve.source': 'Kurven',
+  'projectCurve.sourceHint':
+    'Linien, Bögen und Splines von Skizzen oder Konstruktionskurven wählen, die eine Kette bilden.',
+  'projectCurve.directionSection': 'Richtung',
+  'projectCurve.along': 'Ebene',
+  'projectCurve.alongHint':
+    'Eine Ebene, eine ebene Fläche oder eine Konstruktionsebene wählen: Die Kurven werden entlang ihrer Normalen projiziert. Ohne sie entlang der Normalen der Ebene, in der die Kurven liegen.',
+  'projectCurve.alongDefault': 'Ebene der Quelle',
+  'projectCurve.sense': 'Sinn',
+  'projectCurve.sense.both': 'Beide Richtungen',
+  'projectCurve.sense.along': 'Entlang der Normalen',
+  'projectCurve.sense.against': 'Gegen die Normale',
+  'projectCurve.facesSection': 'Flächen',
+  'projectCurve.allFaces': 'Alle Flächen',
+  'projectCurve.faces': 'Flächen',
+  'projectCurve.facesHint': 'Die Flächen wählen, auf die projiziert wird.',
+  'curve.resultSection': 'Ergebnis',
+  'curve.pieces': 'Stücke',
+  'curve.corners': 'Ecken',
+  'curve.length': 'Länge',
+  'curve.lengthValue': '{n0} mm',
+  'curve.closed': 'Geschlossen',
+  'curve.closedYes': 'Ja',
+  'curve.closedNo': 'Nein',
   'plane.flip': 'Normale umkehren',
   'boolean.section': 'Körper',
   'boolean.operation': 'Operation',
@@ -924,11 +953,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
-    'Regionen oder Kurven von Skizzen und Kanten von Körpern wählen, die sich in einer Ebene schließen. Kurven einer Skizze und Kanten dürfen eine Kette gemeinsam schließen.',
+    'Regionen oder Kurven von Skizzen, Konstruktionskurven und Kanten von Körpern wählen, die sich in einer Ebene schließen. Kurven einer Skizze und Kanten dürfen eine Kette gemeinsam schließen.',
   'meowNurbs.section': 'meowNURBS',
   'meowNurbs.boundary': 'Grenze',
   'meowNurbs.boundaryHint':
-    'Kanten von Körpern und Kurven von Skizzen wählen, die sich um das zu füllende Loch zu einer Schleife schließen. Kurven einer Skizze und Kanten dürfen sie gemeinsam schließen. Wo Punkte einer Skizze auf einer Kante oder Kurve liegen, wird das Stück zwischen ihnen gewählt.',
+    'Kanten von Körpern, Kurven von Skizzen und Konstruktionskurven wählen, die sich um das zu füllende Loch zu einer Schleife schließen. Kurven einer Skizze und Kanten dürfen sie gemeinsam schließen. Wo Punkte einer Skizze auf einer Kante oder Kurve liegen, wird das Stück zwischen ihnen gewählt.',
   'meowNurbs.continuity': 'Stetigkeit',
   'meowNurbs.allEdges': 'Alle Kanten',
   'meowNurbs.mixed': 'Gemischt',
@@ -946,7 +975,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'G1 bis G3 gelten zur Fläche an der Kante; Kanten ohne Fläche daneben, Kanten zwischen zwei Flächen und Skizzenkurven nur G0.',
   'meowNurbs.guides': 'Leitkurven',
   'meowNurbs.guidesHint':
-    'Optional: Skizzenkurven oder Kanten im Loch wählen. Die Füllung schmiegt sich an sie an, geht aber nicht durch sie hindurch.',
+    'Optional: Skizzenkurven, Konstruktionskurven oder Kanten im Loch wählen. Die Füllung schmiegt sich an sie an, geht aber nicht durch sie hindurch.',
   'meowNurbs.strength': 'Stärke',
   'extendSurface.section': 'Fläche verlängern',
   'extendSurface.edges': 'Zu verlängernde Kanten',
@@ -1332,6 +1361,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Plane': 'Ebene',
   'token.ConstructionPoint': 'Punkt',
   'token.Helix': 'Helix',
+  'token.ProjectCurve': 'Projizierte Kurve',
   'token.SurfaceSketch': 'Flächenskizze',
   'token.Boundary': 'Rand',
   'token.SplitLine': 'Trennlinie',
@@ -1660,6 +1690,25 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Reference.Unclear': 'Eine Referenz ist unklar zwischen {objects}. Das gemeinte wählen.',
   'error.Reference.NotSingle': 'Eine Referenz trifft mehrere Objekte ({objects}). Eines wählen.',
   'error.Reorder.DependsOn': 'Das Feature hängt von {o0} ab und kann nicht davor stehen.',
+  'error.Curve.TurnsBack': 'Die Kurve kehrt am markierten Punkt in sich um, dort kann ihr nichts folgen.',
+  'error.Curve.NotAChain':
+    'An einem Punkt enden mehr als zwei der Kurven {objects}, sie bilden also keine Kette. Kurven wählen, die aufeinander folgen.',
+  'error.Curve.NotOneChain':
+    'Die gewählten Kurven bilden mehrere Ketten (sie beginnen bei {objects}), eine Projektion nimmt eine. Die Kurven einer Kette wählen.',
+  'error.Curve.ProjectionNoDirection':
+    'Die Kurven {objects} liegen in keiner Ebene und geben so keine Richtung. Die Ebene wählen, entlang der projiziert wird.',
+  'error.Curve.SourceAlongDirection':
+    '{o0} verläuft am markierten Punkt entlang der Richtung der Projektion, dort bliebe ihr Bild stehen. Eine andere Ebene wählen.',
+  'error.Curve.SourceImageOverlaps':
+    'Entlang der Richtung gesehen liegen {o0} und {o1} aufeinander. Eine andere Ebene wählen.',
+  'error.Curve.ProjectionMisses': 'Die Projektion trifft keine Fläche: andere Flächen oder einen anderen Sinn wählen.',
+  'error.Curve.ProjectionSeveral':
+    'Die Projektion zerfällt in {n0} Kurven (auf {objects}), sie muss eine sein. Weniger Flächen oder einen Sinn wählen; der markierte Punkt ist das erste lose Ende.',
+  'error.Curve.ProjectionBranches':
+    'Am markierten Punkt treffen sich mehr als zwei Stücke der Projektion (auf {objects}). Weniger Flächen wählen.',
+  'error.Curve.FaceOnProjection':
+    '{o0} liegt entlang der Richtung unter {o1}, die Projektion bedeckt so ein Gebiet davon. Die Fläche weglassen oder eine andere Ebene wählen.',
+  'error.Curve.ProjectionFailed': 'Die Projektion auf {objects} ließ sich nicht berechnen.',
   'error.Subd.Fold':
     'Die Fläche des Käfigs faltet sich bei {objects} über sich selbst: Die Eckpunkte dieser Flächen auseinanderrücken oder glätten.',
   'error.Subd.Degenerate': 'Die Eckpunkte von {objects} fallen zusammen, die Fläche hat keine Ausdehnung.',

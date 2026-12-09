@@ -1227,8 +1227,14 @@ impl State {
                 return Err(FeatureError::Sketch(SketchError::WrongEntityKind(self.name_of(hit))));
             }
             (Located::Region(s, r), Target::Space) => self.region_sources(s, r),
-            (Located::Curve(c), Target::Space) => vec![Source::Curve(Box::new(self.construction_curve_source(c)))],
-            (Located::Region(..) | Located::Curve(_), Target::Flat(_)) => return Err(not_on_faces()),
+            (Located::Curve(c), _) => self.construction_curve_sources(c, target)?,
+            (Located::CurvePoint(c, p), Target::Space) => {
+                vec![Source::Point(
+                    self.curve_point_key(c, p as usize),
+                    self.curve_point(c, p),
+                )]
+            }
+            (Located::Region(..) | Located::CurvePoint(..), Target::Flat(_)) => return Err(not_on_faces()),
             (
                 Located::Body(_)
                 | Located::Sketch(_)
@@ -1240,7 +1246,7 @@ impl State {
             ) => {
                 panic!(
                     "a derivation takes faces, edges, vertices, regions, the entities and points of sketches and \
-                     construction curves"
+                     construction curves and their points"
                 )
             }
         })
@@ -1345,7 +1351,7 @@ impl State {
         let name = self.name_of(Located::Edge(edge.id()));
         let vertex = |v: VertexRef<'_>| self.name_of(Located::Vertex(v.id()));
         let (ends, ring) = match (edge.start(), edge.end()) {
-            (Some(a), Some(b)) => (Some([vertex(a), vertex(b)]), false),
+            (Some(a), Some(b)) => (Some([projected(&vertex(a)), projected(&vertex(b))]), false),
             _ => (None, true),
         };
         let (center, mid) = (role(Token::Center, &name), role(Token::Mid, &name));
@@ -1392,24 +1398,86 @@ impl State {
         self.world().edges_and_vertices(&[face]).0
     }
 
-    /// A construction curve as a curve, taken as an edge is: it is open and has no vertices, so its ends, its centre and
-    /// its middle are keyed by their roles on the curve.
-    fn construction_curve_source(&self, c: u32) -> CurveSource {
+    /// A construction curve as curves, taken as a chain of Edges is: one source per piece, named and keyed `Projected`
+    /// by its piece, its centre and middle keyed by their roles on the piece, its ends at the points of the curve, so
+    /// that the pieces share their joints as Edges share Vertices ([`State::curve_point_key`]). A curve of one piece is
+    /// its only piece, named as the curve. In space every piece is taken; into the flat of a Surface Sketch a piece
+    /// that its feature made on one of the Faces of the sketch, on the Surface it lies on there
+    /// ([`crate::CurveEntry::on`]), is laid through its curve in the parameter plane of that Face as an Edge is
+    /// through its lane, keeping the piece on that Face as its image.
+    ///
+    /// # Errors
+    /// Into a flat, [`SketchError::NotOnFaces`] naming the curve where a piece does not lie on the Faces, and
+    /// [`ParameterError::FlatteningFails`] where its image cannot be laid there.
+    ///
+    /// # Cost
+    /// A clone of every curve; into a flat the image of every piece ([`SurfacePlacement::laid_image`]).
+    fn construction_curve_sources(&self, c: u32, target: Target<'_>) -> Result<Vec<Source>, FeatureError> {
         let entry = self.curve_at(c);
-        let name = entry.name.clone();
-        let (start, end) = (entry.curve.eval(entry.t0), entry.curve.eval(entry.t1));
-        CurveSource {
-            key: projected(&name),
-            ends: Some([(role(Token::Start, &name), start), (role(Token::End, &name), end)]),
-            curve: entry.curve.clone(),
-            t0: entry.t0,
-            t1: entry.t1,
-            tol: LINEAR_RESOLUTION,
-            center: role(Token::Center, &name),
-            mid: role(Token::Mid, &name),
-            name,
-            on_faces: None,
-            faces: Vec::new(),
+        let mut sources = Vec::with_capacity(entry.piece_names().len());
+        for (k, (piece, name)) in entry.chain().pieces().iter().zip(entry.piece_names()).enumerate() {
+            let (a, b) = entry.ends_of(k);
+            let (center, mid) = (role(Token::Center, name), role(Token::Mid, name));
+            let ends = [self.curve_point_key(c, a), self.curve_point_key(c, b)];
+            let Target::Flat(faces) = target else {
+                sources.push(Source::Curve(Box::new(CurveSource {
+                    key: projected(name),
+                    ends: Some([(ends[0].clone(), piece.start()), (ends[1].clone(), piece.end())]),
+                    curve: piece.curve.clone(),
+                    t0: piece.t0,
+                    t1: piece.t1,
+                    tol: entry.piece_tolerance(k),
+                    center,
+                    mid,
+                    name: name.clone(),
+                    on_faces: None,
+                    faces: Vec::new(),
+                })));
+                continue;
+            };
+            let not_on_faces = || FeatureError::Sketch(SketchError::NotOnFaces(entry.name().clone()));
+            let on = entry.on(k).ok_or_else(not_on_faces)?;
+            let f = faces.patch_of(&on.face, &on.surface).ok_or_else(not_on_faces)?;
+            let range = (piece.t0, piece.t1);
+            let middle = (range.0 + range.1) / 2.0;
+            let image = faces.laid_image(f, &on.pcurve, range, middle)?;
+            let laid = laid_in_reach(faces.flattening().turns(), &image, range, middle, || {
+                faces.flattening_fails(f)
+            })?;
+            let kept = CurveOnFaces {
+                face: on.face.clone(),
+                surface: on.surface.clone(),
+                curve: piece.curve.clone(),
+                curve_map: (1.0, 0.0),
+                pcurve: on.pcurve.clone(),
+                pcurve_map: (1.0, 0.0),
+                range,
+                edge: None,
+                ends: [None, None],
+            };
+            sources.extend(chain_sources(
+                name,
+                laid_from(&kept, laid),
+                Some(ends),
+                false,
+                center,
+                mid,
+            ));
+        }
+        Ok(sources)
+    }
+
+    /// The key of the point `index` of the construction curve `c` in a derivation: its start and the end of an open
+    /// curve by their roles on the curve, every other joint `Projected` by its name.
+    fn curve_point_key(&self, c: u32, index: usize) -> DerivedKey {
+        let entry = self.curve_at(c);
+        match (
+            index,
+            index + 1 == entry.point_names().len() && entry.joint(index).is_none(),
+        ) {
+            (0, _) => role(Token::Start, entry.name()),
+            (_, true) => role(Token::End, entry.name()),
+            (_, false) => projected(&entry.point_names()[index]),
         }
     }
 
@@ -1507,7 +1575,7 @@ impl State {
             return Ok(Vec::new());
         };
         let ends = match (c.start, c.end) {
-            (Some(a), Some(b)) => Some([named(a), named(b)]),
+            (Some(a), Some(b)) => Some([projected(&named(a)), projected(&named(b))]),
             _ => None,
         };
         let laid = pieces(&entity.name, &c.curve, c.t0, c.t1)?;
@@ -1590,7 +1658,7 @@ fn laid_into(
 /// Where a piece starts at the end of the one before it (within [`CUT_TOLERANCE`]), they share the point there, keyed
 /// `Corner` by `name` and ranked by the piece that ends there; where it does not (the flat of a Surface Sketch tears
 /// there, at a sharp Edge between two of its Faces), the end is keyed `End` and the start `Start` in the roles of their
-/// pieces. The ends of a curve with the points `ends` are those points, keyed by their names. A `closed` curve closes
+/// pieces. The ends of a curve with the points `ends` are those points, by their keys. A `closed` curve closes
 /// where its last piece meets its first, with no point there for one piece; where it does not close as it is laid (a
 /// ring laid into a band), and at the ends of a curve without points (a stroke of a text), the start of the first
 /// piece is keyed `Start` and the end of the last `End` in their roles, except for a stroke of one piece, which has no
@@ -1604,7 +1672,7 @@ fn laid_into(
 fn chain_sources(
     name: &Name,
     pieces: Vec<LaidCurve>,
-    ends: Option<[Name; 2]>,
+    ends: Option<[DerivedKey; 2]>,
     closed: bool,
     center: DerivedKey,
     mid: DerivedKey,
@@ -1620,7 +1688,7 @@ fn chain_sources(
     if count == 1 {
         let ((curve, t0, t1), on_faces) = pieces.into_iter().next().expect("one piece");
         let ends = match (ends, closed) {
-            (Some([a, b]), _) => Some([(projected(&a), starts[0]), (projected(&b), finishes[0])]),
+            (Some([a, b]), _) => Some([(a, starts[0]), (b, finishes[0])]),
             (None, true) if !meets(0) => Some([
                 (role(Token::Start, name), starts[0]),
                 (role(Token::End, name), finishes[0]),
@@ -1648,12 +1716,12 @@ fn chain_sources(
         .enumerate()
         .map(|(i, ((curve, t0, t1), on_faces))| {
             let start = match (i, &ends) {
-                (0, Some([start, _])) => projected(start),
+                (0, Some([start, _])) => start.clone(),
                 _ if meets(i) => in_role(Token::Corner, (i + last) % count),
                 _ => in_role(Token::Start, i),
             };
             let end = match (i == last, &ends) {
-                (true, Some([_, end])) => projected(end),
+                (true, Some([_, end])) => end.clone(),
                 _ if meets((i + 1) % count) => in_role(Token::Corner, i),
                 _ => in_role(Token::End, i),
             };

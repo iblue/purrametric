@@ -55,6 +55,7 @@ export function canStandOn(state: AppState, on: PickedObject): boolean {
     case 'sketchPoint':
     case 'point':
     case 'curve':
+    case 'curvePoint':
     case 'origin':
     case 'feature':
       return false;
@@ -126,6 +127,54 @@ export function planeChoiceField<S>(
   };
 }
 
+/** Whether the choice `a`, if any, is the plane `b`: the same base plane, or the same Face or construction plane. */
+function samePlane(a: Choice | null, b: Choice): boolean {
+  return (
+    a !== null &&
+    (a.type === 'base' ? b.type === 'base' && a.plane === b.plane : b.type === 'on' && a.reference === b.reference)
+  );
+}
+
+/**
+ * The selection field of an optional choice of a plane, on parameters of type `S` that hold it where `get` and `set`
+ * say: no plane, a base plane, or a planar Face or a construction plane. A pick replaces the plane, or clears it if it
+ * is the same; removing the item clears it.
+ *
+ * # Preconditions
+ * None.
+ */
+export function optionalPlaneChoiceField<S>(
+  texts: Pick<SpecField<S>, 'id' | 'label' | 'hint'>,
+  get: (spec: S) => Choice | null,
+  set: (spec: S, choice: Choice | null) => S,
+): SpecField<S> {
+  return {
+    ...texts,
+    kinds: ['basePlane', 'face', 'plane'],
+    items(spec): readonly PickedItem[] {
+      const choice = get(spec);
+      if (choice === null) {
+        return [];
+      }
+      return choice.type === 'base'
+        ? [{ kind: 'basePlane', plane: choice.plane }]
+        : [{ kind: 'name', name: choice.reference }];
+    },
+    pick(spec, hit) {
+      const choice = pickedChoice(hit);
+      if (choice === null) {
+        return null;
+      }
+      return set(spec, samePlane(get(spec), choice) ? null : choice);
+    },
+    remove: (spec) => set(spec, null),
+    renamed(spec, rename) {
+      const choice = get(spec);
+      return choice?.type === 'on' ? set(spec, { type: 'on', reference: rename(choice.reference) }) : spec;
+    },
+  };
+}
+
 /** A choice of a point in the parameters of a feature. */
 export type PointPick = Revived<PointChoice>;
 
@@ -143,7 +192,7 @@ export function pickedPoint(on: PickedObject): PointPick | null {
   if (on.kind === 'origin') {
     return DEFAULT_POINT_CHOICE;
   }
-  return on.kind === 'vertex' || on.kind === 'sketchPoint' || on.kind === 'point'
+  return on.kind === 'vertex' || on.kind === 'sketchPoint' || on.kind === 'point' || on.kind === 'curvePoint'
     ? { type: 'on', reference: on.name }
     : null;
 }
@@ -163,7 +212,7 @@ export function pointChoiceField<S>(
   return {
     ...texts,
     hint: 'pointChoice.hint',
-    kinds: ['vertex', 'sketchPoint', 'point', 'origin'],
+    kinds: ['vertex', 'sketchPoint', 'point', 'curvePoint', 'origin'],
     items(spec): readonly PickedItem[] {
       const choice = get(spec);
       return choice.type === 'origin' ? [{ kind: 'origin' }] : [{ kind: 'name', name: choice.reference }];
@@ -200,7 +249,7 @@ export function optionalPointChoiceField<S>(
 ): SpecField<S> {
   return {
     ...texts,
-    kinds: ['vertex', 'sketchPoint', 'origin'],
+    kinds: ['vertex', 'sketchPoint', 'curvePoint', 'origin'],
     items(spec): readonly PickedItem[] {
       const choice = get(spec);
       if (choice === null) {

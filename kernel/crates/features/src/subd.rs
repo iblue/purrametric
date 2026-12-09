@@ -26,6 +26,7 @@ use pm_subd::{
 use pm_trace::Module;
 
 use crate::CopyOf;
+use crate::curves::ChainFailure;
 use crate::error::{FeatureError, OperationKind};
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need};
@@ -94,6 +95,17 @@ pub enum SubdFailure {
         /// The elements of the cage the error names.
         elements: Vec<Name>,
     },
+}
+
+impl SubdFailure {
+    /// The failure of a tool of the cage whose curves do not join into the chains it takes:
+    /// [`SubdFailure::NotAChain`] for a branch, [`SubdFailure::NotOneChain`] for none or several chains.
+    pub fn of_chain(failure: ChainFailure) -> FeatureError {
+        FeatureError::Subd(match failure {
+            ChainFailure::Branch(curves) => SubdFailure::NotAChain { curves },
+            ChainFailure::NotOne(chains) => SubdFailure::NotOneChain { chains },
+        })
+    }
 }
 
 /// A Match the feature keeps and applies again whenever it regenerates, so that the boundary of the cage follows its
@@ -382,7 +394,7 @@ impl SubdFeature {
             let input = ctx.input();
             let parameters = MatchParameters {
                 chain,
-                target: input.curve_chain(&hits)?.chain,
+                target: input.curve_chain(&hits, SubdFailure::of_chain)?.chain,
                 continuity: stored.continuity,
             };
             let applied = match stored.continuity {

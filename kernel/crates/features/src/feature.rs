@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use pm_expression::{Expression, Number, NumberKind};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::Transform;
+use pm_numerics::{Transform, Vec3};
 
 use crate::boolean_feature::BooleanFeature;
 use crate::chamfer::ChamferFeature;
@@ -29,6 +29,7 @@ use crate::pattern::{InstanceMarker, PatternFeature};
 use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
 use crate::point_feature::PointFeature;
+use crate::project_curve::ProjectCurveFeature;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
 use crate::sketch_feature::{SketchFeature, SketchPlacement};
@@ -147,6 +148,8 @@ pub enum Feature {
     Point(PointFeature),
     /// A helix, a construction curve.
     Helix(HelixFeature),
+    /// A curve of a sketch or a curve feature projected along a direction onto Faces.
+    ProjectCurve(ProjectCurveFeature),
     /// Bodies mirrored in a plane.
     Mirror(MirrorFeature),
     /// Bodies copied along one or two directions or about an axis.
@@ -199,6 +202,7 @@ impl Feature {
             Feature::Plane(f) => f.header(),
             Feature::Point(f) => f.header(),
             Feature::Helix(f) => f.header(),
+            Feature::ProjectCurve(f) => f.header(),
             Feature::Mirror(f) => f.header(),
             Feature::Pattern(f) => f.header(),
             Feature::DeleteFace(f) => f.header(),
@@ -243,6 +247,7 @@ impl Feature {
             Feature::Plane(_) => Token::Plane,
             Feature::Point(_) => Token::ConstructionPoint,
             Feature::Helix(_) => Token::Helix,
+            Feature::ProjectCurve(_) => Token::ProjectCurve,
             Feature::Mirror(_) => Token::Mirror,
             Feature::Pattern(f) => f.layout().kind(),
             Feature::DeleteFace(_) => Token::DeleteFace,
@@ -288,6 +293,7 @@ impl Feature {
             Feature::Plane(f) => f.header_mut(),
             Feature::Point(f) => f.header_mut(),
             Feature::Helix(f) => f.header_mut(),
+            Feature::ProjectCurve(f) => f.header_mut(),
             Feature::Mirror(f) => f.header_mut(),
             Feature::Pattern(f) => f.header_mut(),
             Feature::DeleteFace(f) => f.header_mut(),
@@ -313,7 +319,7 @@ impl Feature {
     pub fn is_hideable(&self) -> bool {
         matches!(
             self,
-            Feature::Sketch(_) | Feature::Plane(_) | Feature::Point(_) | Feature::Helix(_)
+            Feature::Sketch(_) | Feature::Plane(_) | Feature::Point(_) | Feature::Helix(_) | Feature::ProjectCurve(_)
         )
     }
 
@@ -325,6 +331,7 @@ impl Feature {
             Feature::Plane(f) => f.is_hidden(),
             Feature::Point(f) => f.is_hidden(),
             Feature::Helix(f) => f.is_hidden(),
+            Feature::ProjectCurve(f) => f.is_hidden(),
             Feature::Extrude(_)
             | Feature::Revolve(_)
             | Feature::Sweep(_)
@@ -363,6 +370,7 @@ impl Feature {
             Feature::Plane(f) => f.set_hidden(hidden),
             Feature::Point(f) => f.set_hidden(hidden),
             Feature::Helix(f) => f.set_hidden(hidden),
+            Feature::ProjectCurve(f) => f.set_hidden(hidden),
             other => panic!(
                 "{} is a sketch, a plane, a point or a helix feature, which can be hidden",
                 other.name().to_text()
@@ -398,6 +406,7 @@ impl Feature {
             Feature::Plane(f) => f.references(),
             Feature::Point(f) => f.references(),
             Feature::Helix(f) => f.references(),
+            Feature::ProjectCurve(f) => f.references(),
             Feature::Mirror(f) => f.references(),
             Feature::Pattern(f) => f.references(),
             Feature::DeleteFace(f) => f.references(),
@@ -437,6 +446,7 @@ impl Feature {
             Feature::Plane(f) => f.set_reference(index, reference),
             Feature::Point(f) => f.set_reference(index, reference),
             Feature::Helix(f) => f.set_reference(index, reference),
+            Feature::ProjectCurve(f) => f.set_reference(index, reference),
             Feature::Mirror(f) => f.set_reference(index, reference),
             Feature::Pattern(f) => f.set_reference(index, reference),
             Feature::DeleteFace(f) => f.set_reference(index, reference),
@@ -602,6 +612,7 @@ impl Feature {
             | Feature::PlanarSurface(_)
             | Feature::Knit(_)
             | Feature::SplitLine(_)
+            | Feature::ProjectCurve(_)
             | Feature::Subd(_) => Vec::new(),
         }
     }
@@ -626,6 +637,7 @@ impl Feature {
             | Feature::Plane(_)
             | Feature::Point(_)
             | Feature::Helix(_)
+            | Feature::ProjectCurve(_)
             | Feature::Mirror(_)
             | Feature::Pattern(_)
             | Feature::DeleteFace(_)
@@ -663,6 +675,7 @@ impl Feature {
             | Feature::Plane(_)
             | Feature::Point(_)
             | Feature::Helix(_)
+            | Feature::ProjectCurve(_)
             | Feature::Mirror(_)
             | Feature::Pattern(_)
             | Feature::DeleteFace(_)
@@ -701,6 +714,7 @@ impl Feature {
             | Feature::Plane(_)
             | Feature::Point(_)
             | Feature::Helix(_)
+            | Feature::ProjectCurve(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
@@ -747,6 +761,7 @@ impl Feature {
     /// - A hole consumes the sketches of its points.
     /// - A planar surface consumes the sketches of the regions and curves of its boundary.
     /// - A meowNURBS fill consumes the sketches of the curves of its boundary and of its guides.
+    /// - A projection of curves consumes the sketches of its source; a construction curve of its source stays shown.
     ///
     /// Nothing else consumes: a reference that says where or how far (the axis of a revolution, the end of an
     /// extrusion, the plane of a mirror, the base of a construction plane, the source of a derivation) leaves its
@@ -795,6 +810,7 @@ impl Feature {
             Feature::Revolve(f) => f.profile().iter().collect(),
             Feature::Sweep(f) => f.profile().iter().chain(f.path()).collect(),
             Feature::Loft(f) => f.profile().iter().chain(f.guides()).collect(),
+            Feature::ProjectCurve(f) => f.source().iter().collect(),
             Feature::Hole(f) => f.locations().iter().collect(),
             Feature::PlanarSurface(f) => f.boundary().iter().collect(),
             Feature::MeowNurbs(f) => f.references(),
@@ -858,6 +874,7 @@ impl Feature {
             Feature::Plane(f) => f.regenerate(ctx),
             Feature::Point(f) => f.regenerate(ctx),
             Feature::Helix(f) => f.regenerate(ctx),
+            Feature::ProjectCurve(f) => f.regenerate(ctx),
             Feature::Mirror(f) => f.regenerate(ctx),
             Feature::Pattern(f) => f.regenerate(ctx),
             Feature::DeleteFace(f) => f.regenerate(ctx),
@@ -909,6 +926,7 @@ impl Feature {
             Feature::Sketch(_)
             | Feature::Point(_)
             | Feature::Helix(_)
+            | Feature::ProjectCurve(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
             | Feature::Mirror(_)
@@ -999,6 +1017,21 @@ impl Feature {
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(self, input, earlier, &operation);
         f.markers(&mut ctx).map(Some)
+    }
+
+    /// The direction of a projection of curves in `input`, the state before the feature, after the features
+    /// `earlier`, and a place on its source to show it at ([`ProjectCurveFeature::direction`]); none for the other
+    /// kinds and where the source or the plane does not resolve. The references resolve as in [`Feature::regenerate`].
+    ///
+    /// # Cost
+    /// That of [`ProjectCurveFeature::direction`]; the context clones `input` in O(1).
+    pub fn projection_direction(&self, input: &State, earlier: &[Feature]) -> Option<(Vec3, Vec3)> {
+        let Feature::ProjectCurve(f) = self else {
+            return None;
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, earlier, &operation);
+        f.direction(&mut ctx)
     }
 }
 

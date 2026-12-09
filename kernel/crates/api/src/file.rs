@@ -33,16 +33,17 @@ use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BugSink, BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond,
     ControlPlace, Coordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, DraftFeature,
-    EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
+    EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, FaceScope, Feature,
     FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature, HelixSize, HoleEnd,
     HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
     LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
     ModifiedInstance, Motion, MoveFaceFeature, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature,
-    SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep,
-    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
+    RevolveFeature, Seed, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature,
+    ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -571,6 +572,23 @@ enum FeatureFile {
         left_handed: bool,
         start_angle: f64,
         reverse: bool,
+    },
+    /// Added without a new version of the format: an older kernel refuses a file with a projection as an unknown
+    /// feature. `faces` absent is every Face of the part.
+    ProjectCurve {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow; a projection has no numbers, so it is never written. Read as every
+        /// feature reads it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        hidden: bool,
+        source: Vec<ReferenceFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        along: Option<PlaneChoiceFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        faces: Option<Vec<ReferenceFile>>,
+        sense: ProjectionSenseFile,
     },
     /// The seed is `bodies` with the operation of their copies, or the features of `features` or the planes of
     /// `planes` if one of them holds any ([`NameReader::seed`]); files before features and planes as seeds have
@@ -1446,6 +1464,17 @@ enum KindFile {
     SketchPiece,
     /// Added without a new version of the format, as the pieces of edges.
     EdgePiece,
+    /// Added without a new version of the format, as the points of construction curves.
+    CurvePoint,
+}
+
+/// Which heights over the plane of a projection count.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ProjectionSenseFile {
+    Both,
+    Along,
+    Against,
 }
 
 /// The plane a sketch lies on or a construction plane is offset from.
@@ -3302,6 +3331,23 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             start_angle: f.start_angle(),
             reverse: f.is_reversed(),
         },
+        Feature::ProjectCurve(f) => FeatureFile::ProjectCurve {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            hidden: f.is_hidden(),
+            source: f.source().iter().map(|r| reference_file(r, table)).collect(),
+            along: f.along().map(|choice| choice_file(choice, table)),
+            faces: match f.faces() {
+                FaceScope::Every => None,
+                FaceScope::Chosen(faces) => Some(faces.iter().map(|r| reference_file(r, table)).collect()),
+            },
+            sense: match f.sense() {
+                ProjectionSense::Both => ProjectionSenseFile::Both,
+                ProjectionSense::Along => ProjectionSenseFile::Along,
+                ProjectionSense::Against => ProjectionSenseFile::Against,
+            },
+        },
         Feature::Mirror(f) => FeatureFile::Mirror {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -3966,6 +4012,7 @@ fn kind_file(kind: EntityKind) -> KindFile {
         EntityKind::Curve => KindFile::Curve,
         EntityKind::SketchPiece => KindFile::SketchPiece,
         EntityKind::EdgePiece => KindFile::EdgePiece,
+        EntityKind::CurvePoint => KindFile::CurvePoint,
     }
 }
 
@@ -4630,6 +4677,7 @@ impl NameReader<'_> {
             KindFile::Plane => EntityKind::Plane,
             KindFile::Point => EntityKind::Point,
             KindFile::Curve => EntityKind::Curve,
+            KindFile::CurvePoint => EntityKind::CurvePoint,
             KindFile::SketchPiece => EntityKind::SketchPiece,
             KindFile::EdgePiece => EntityKind::EdgePiece,
         };
@@ -5213,6 +5261,40 @@ impl NameReader<'_> {
                 feature.set_hidden(*hidden);
                 Feature::Helix(feature)
             }
+            FeatureFile::ProjectCurve {
+                name,
+                hidden,
+                source,
+                along,
+                faces,
+                sense,
+                ..
+            } => {
+                if source.is_empty() {
+                    return Err(Refusal::BadRequest(
+                        "a projection of the file without a source".to_string(),
+                    ));
+                }
+                let source = source
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let along = along.as_ref().map(|choice| self.choice(choice)).transpose()?;
+                let faces = match faces {
+                    None => FaceScope::Every,
+                    Some(faces) => {
+                        FaceScope::Chosen(faces.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?)
+                    }
+                };
+                let sense = match sense {
+                    ProjectionSenseFile::Both => ProjectionSense::Both,
+                    ProjectionSenseFile::Along => ProjectionSense::Along,
+                    ProjectionSenseFile::Against => ProjectionSense::Against,
+                };
+                let mut feature = ProjectCurveFeature::new(self.at(*name)?, source, along, faces, sense);
+                feature.set_hidden(*hidden);
+                Feature::ProjectCurve(feature)
+            }
             FeatureFile::Mirror {
                 name,
                 plane,
@@ -5655,6 +5737,9 @@ impl NameReader<'_> {
             suppressed, drivers, ..
         }
         | FeatureFile::Helix {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::ProjectCurve {
             suppressed, drivers, ..
         }
         | FeatureFile::Mirror {

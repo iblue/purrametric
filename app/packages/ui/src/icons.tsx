@@ -130,6 +130,18 @@ const BODIES = {
     `<path d="M6.8 16.5C13.73 16.5 9.4 5 14.6 3" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="6.8" cy="16.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="14.6" cy="3" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A grey block, a curve of a sketch above it, and its image on the top of the block, the projection rays dropped
+  // from its ends: the curve the command makes lies on the faces below the sketch.
+  projectCurve:
+    `<path d="M12 6L20.66 11L12 16L3.34 11Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 11L12 16L12 21.5L3.34 16.5Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.66 11L12 16L12 21.5L20.66 16.5Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 6L20.66 11L20.66 16.5L12 21.5L3.34 16.5L3.34 11Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 11L12 16L20.66 11M12 16L12 21.5" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.32 4.5L7.32 9.5M16.68 7.5L16.68 12.5" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.2 1.2"/>` +
+    `<path d="M7.32 4.5C15.46 3.2 8.54 8.8 16.68 7.5" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M7.32 9.5C15.46 8.2 8.54 13.8 16.68 12.5" stroke="${A}" stroke-width="${ACTION}"/>`,
   // A curved sheet, bent like a cylinder, and a curve drawn on it, which follows its bend.
   surfaceSketch:
     `<path d="M3 9C3 5 9 3.5 12 6.5C15 9.5 21 8 21 4L21 15C21 19 15 20.5 12 17.5C9 14.5 3 16 3 20Z"` +

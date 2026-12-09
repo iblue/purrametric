@@ -202,7 +202,15 @@ describe('viewObjects', () => {
     };
     const curved = { ...mesh(2, 9), planar: false };
     const plane = { name: 70, frame };
-    const helix = { name: 80, polyline: Float32Array.from([0, 0, 0, 1, 0, 1]), middle: [0.5, 0, 0.5] as const };
+    const helix = {
+      name: 80,
+      polyline: Float32Array.from([0, 0, 0, 1, 0, 1]),
+      middle: [0.5, 0, 0.5] as const,
+      points: [
+        { name: 81, position: [0, 0, 0] as const },
+        { name: 82, position: [1, 0, 1] as const },
+      ],
+    };
     const edgePiece = {
       name: 35,
       edge: 30,
@@ -218,6 +226,8 @@ describe('viewObjects', () => {
     expect(objects.get(2)).toEqual({ kind: 'face', planar: false, bodies: new Set([9]) });
     expect(objects.get(70)).toEqual({ kind: 'plane' });
     expect(objects.get(80)).toEqual({ kind: 'curve' });
+    expect(objects.get(81)).toEqual({ kind: 'curvePoint', curve: 80 });
+    expect(objects.get(82)).toEqual({ kind: 'curvePoint', curve: 80 });
     expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle', bodies: new Set([9]) });
     expect(objects.get(40)).toEqual({ kind: 'vertex', bodies: new Set([9]) });
     expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });
@@ -334,6 +344,7 @@ describe('activeView', () => {
     instances: [],
     seedParameters: [],
     fillet: null,
+    curve: null,
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
@@ -373,6 +384,7 @@ describe('shownAnswer', () => {
     instances: [],
     seedParameters: [],
     fillet: null,
+    curve: null,
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };

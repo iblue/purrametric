@@ -190,6 +190,20 @@ pub enum FeatureSpec {
         /// It rises against the normal of the circle instead of along it.
         reverse: bool,
     },
+    /// Curves of sketches or construction curves projected along the normal of a plane onto Faces: a construction
+    /// curve on the Faces.
+    ProjectCurve {
+        /// The curves to project: entities of sketches and construction curves, which join into one chain. Empty
+        /// while a draft awaits them.
+        source: Vec<NameId>,
+        /// The plane whose normal is the direction: a base plane, a planar face or a construction plane; none for the
+        /// plane the source lies in.
+        along: Option<PlaneChoice>,
+        /// The Faces projected onto; none for every Face of the part.
+        faces: Option<Vec<NameId>>,
+        /// Which heights over the plane count.
+        sense: ProjectionSense,
+    },
     /// The mirror images of bodies in a plane.
     Mirror {
         /// The mirror plane: a base plane, a planar face or a construction plane.
@@ -1049,6 +1063,48 @@ pub struct InstanceMarkerView {
     pub index: InstanceIndex,
     /// The centre of the box of the bodies moved by the motion of the instance.
     pub position: [f64; 3],
+}
+
+/// Which heights over the plane of a projection of curves count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ProjectionSense {
+    /// Every height: the Faces on both sides of the plane.
+    Both,
+    /// The heights along the normal of the plane.
+    Along,
+    /// The heights against the normal of the plane.
+    Against,
+}
+
+/// What a changed or inserted curve feature reports for its page, from its curve in the state after it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CurvePreviewView {
+    /// The number of pieces of the curve.
+    pub pieces: u32,
+    /// The number of its joints that are corners.
+    pub corners: u32,
+    /// Its length in millimetres; none where it cannot be measured.
+    pub length: Option<f64>,
+    /// It returns to its start.
+    pub closed: bool,
+    /// The direction of a projection with the place on its source to draw it at; none for other curve features and
+    /// where the source or its plane does not resolve.
+    pub direction: Option<DirectionMarkerView>,
+}
+
+/// A direction drawn as an arrow at a place.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DirectionMarkerView {
+    /// Where the arrow starts, in world coordinates.
+    pub at: [f64; 3],
+    /// The unit direction it points to.
+    pub direction: [f64; 3],
 }
 
 /// The base planes.

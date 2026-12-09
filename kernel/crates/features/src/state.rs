@@ -14,6 +14,7 @@ use pm_sketch::{
 };
 use pm_topology::{BodyId, World};
 
+use crate::curves::CurveEntry;
 use crate::error::{FeatureError, FeatureWarning};
 use crate::index::NameIndex;
 use crate::reference::Located;
@@ -263,20 +264,11 @@ impl<'a> SketchPlace<'a> {
                 pieces.push(ChainPiece::new(curve, t0, t1, piece.reversed));
             }
         }
-        let closed = path.chain.is_closed();
-        let mut corners: Vec<Vec3> = match (closed, pieces.as_slice()) {
-            (true, [_]) => Vec::new(),
-            _ => pieces.iter().map(ChainPiece::start).collect(),
-        };
-        if !closed {
-            corners.push(pieces.last().expect("a path has a piece").end());
-        }
-        Ok(SketchPath {
-            chain: CurveChain::new(pieces, closed),
+        Ok(SketchPath::of_chain(
+            CurveChain::new(pieces, path.chain.is_closed()),
             entities,
             directions,
-            corners,
-        })
+        ))
     }
 }
 
@@ -515,26 +507,6 @@ pub struct PointEntry {
     pub name: Name,
     /// Where it lies in the world.
     pub position: Vec3,
-}
-
-/// A construction curve in a state: a curve of its own with a name (a helix), which a sweep, a sketch and a pierce
-/// point take as they take an edge.
-///
-/// Invariant: `curve` is defined over [`t0`, `t1`], t0 < t1, both finite, and open there: its ends differ. Established
-/// by the feature that makes it.
-///
-/// # Cost
-/// A name, a shared curve and its range, about 60 bytes, shared by the states after the feature.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CurveEntry {
-    /// The name of the feature, e.g. Helix 1.
-    pub name: Name,
-    /// The curve in space.
-    pub curve: Curve,
-    /// The start of its range.
-    pub t0: f64,
-    /// The end of its range.
-    pub t1: f64,
 }
 
 /// The state after a feature: all bodies in one world (one family of IDs), their order as the user sees it, the
@@ -859,17 +831,9 @@ impl State {
         self.points.push(Arc::new(entry));
     }
 
-    /// The construction curves so far, in the order of their features.
-    pub fn curves(&self) -> impl Iterator<Item = &CurveEntry> + '_ {
-        self.curves.iter().map(|c| &**c)
-    }
-
-    /// The construction curve with this index.
-    ///
-    /// # Preconditions
-    /// The index is below the number of curves.
-    pub fn curve_at(&self, index: u32) -> &CurveEntry {
-        &self.curves[index as usize]
+    /// The construction curves so far, in the order of their features ([`State::curves`] reads them).
+    pub(crate) fn curve_entries(&self) -> &[Arc<CurveEntry>] {
+        &self.curves
     }
 
     /// Appends a construction curve.
@@ -878,9 +842,9 @@ impl State {
     /// No curve of the state has its name.
     pub(crate) fn push_curve(&mut self, entry: CurveEntry) {
         assert!(
-            self.curves.iter().all(|c| c.name != entry.name),
+            self.curves.iter().all(|c| c.name() != entry.name()),
             "the curve {} is made once per state",
-            entry.name.to_text()
+            entry.name().to_text()
         );
         self.curves.push(Arc::new(entry));
     }
@@ -955,9 +919,21 @@ impl State {
                 .map(|p| Located::Point(sketch_index(p)))
                 .collect(),
             EntityKind::Curve => (0..self.curves.len())
-                .filter(|&c| shares(&self.curves[c].name))
+                .filter(|&c| shares(self.curves[c].name()))
                 .map(|c| Located::Curve(sketch_index(c)))
                 .collect(),
+            EntityKind::CurvePoint => {
+                let mut found = Vec::new();
+                for (c, entry) in self.curves.iter().enumerate() {
+                    let points = entry.point_names().iter().enumerate();
+                    found.extend(
+                        points
+                            .filter(|(_, point)| shares(point))
+                            .map(|(p, _)| Located::CurvePoint(sketch_index(c), sketch_index(p))),
+                    );
+                }
+                found
+            }
             EntityKind::SketchEntity | EntityKind::SketchPoint | EntityKind::Region | EntityKind::SketchPiece => {
                 let features = name.features();
                 let mut found = Vec::new();
@@ -1057,7 +1033,8 @@ impl State {
             Located::EdgePiece(e, p) => self.edge_piece(e, p).name,
             Located::Plane(p) => self.plane_at(p).name.clone(),
             Located::Point(p) => self.point_at(p).name.clone(),
-            Located::Curve(c) => self.curve_at(c).name.clone(),
+            Located::Curve(c) => self.curve_at(c).name().clone(),
+            Located::CurvePoint(c, p) => self.curve_at(c).point_names()[p as usize].clone(),
         }
     }
 
@@ -1088,8 +1065,13 @@ impl State {
         if let Some(p) = self.points.iter().position(|p| p.name == *name) {
             return Some(Located::Point(sketch_index(p)));
         }
-        if let Some(c) = self.curves.iter().position(|c| c.name == *name) {
+        if let Some(c) = self.curves.iter().position(|c| c.name() == name) {
             return Some(Located::Curve(sketch_index(c)));
+        }
+        for (c, entry) in self.curves.iter().enumerate() {
+            if let Some(p) = entry.point_names().iter().position(|p| p == name) {
+                return Some(Located::CurvePoint(sketch_index(c), sketch_index(p)));
+            }
         }
         // Before the sketches, whose pieces have names of the same form, so that a piece of an edge forms none of them.
         if let Some(piece) = self.locate_edge_piece(name) {
@@ -1138,12 +1120,12 @@ impl State {
     /// The box of an object in `frame` (a transform from the world into the coordinates of the box); empty for a
     /// sketch and for a construction plane: a plane is unbounded, and a box of the square the application draws would
     /// make matching depend on how large it is drawn. Regions and entities are carried from their sketch into the
-    /// world first, a construction curve is carried into `frame`.
+    /// world first, a construction curve and its points are carried into `frame`.
     ///
     /// # Cost
     /// A box per face for a body (plus O(faces of the world) to find them), O(lanes) for a face, O(1) for an edge or
-    /// a vertex, a box per segment for a region, the box of the curve over its range for a construction curve and a
-    /// piece, and for a piece of an edge also the pieces of its edge.
+    /// a vertex, a box per segment for a region, the box of the curve over its range for a piece and of every piece for
+    /// a construction curve, and for a piece of an edge also the pieces of its edge.
     pub(crate) fn box_of(&self, object: Located, frame: &Transform) -> Option<Box3> {
         match object {
             Located::Body(b) => Some(self.world.body(b).bounding_box(frame)),
@@ -1151,10 +1133,8 @@ impl State {
             Located::Edge(e) => Some(self.world.edge(e).bounding_box(frame)),
             Located::Vertex(v) => Some(self.world.vertex(v).bounding_box(frame)),
             Located::Point(p) => Some(Box3::from_points([frame.apply_point(self.point_at(p).position)])),
-            Located::Curve(c) => {
-                let entry = self.curve_at(c);
-                Some(entry.curve.transformed(frame).bounding_box(entry.t0, entry.t1))
-            }
+            Located::Curve(c) => Some(self.curve_at(c).bounding_box(frame)),
+            Located::CurvePoint(c, p) => Some(Box3::from_points([frame.apply_point(self.curve_point(c, p))])),
             Located::Sketch(_) | Located::Plane(_) => None,
             Located::SketchEntity(s, e) => {
                 let entry = self.sketch_at(s);
@@ -1244,14 +1224,16 @@ impl State {
                 Some(at.ok_or_else(|| FeatureError::Sketch(SketchError::LeavesFaces(point.name.clone())))?)
             }
             Located::Point(p) => Some(self.point_at(p).position),
+            Located::CurvePoint(c, p) => Some(self.curve_point(c, p)),
             _ => None,
         })
     }
 
-    /// The curve of an edge, of a piece of one, of an entity of a sketch, of a piece of one or of a construction curve
-    /// in space, with its range, from the start of a line of a sketch to its end (of a piece over its range, in the
-    /// direction of its edge or entity); none for another object, for a point entity, and for an entity of a Surface
-    /// Sketch whose image is a chain across Edges ([`SketchPlace::whole_curve_in_space`]).
+    /// The one curve of an edge, of a piece of one, of an entity of a sketch, of a piece of one or of a construction
+    /// curve of one piece in space, with its range, from the start of a line of a sketch to its end (of a piece over
+    /// its range, in the direction of its edge or entity); none for another object, for a point entity, for an entity
+    /// of a Surface Sketch whose image is a chain across Edges ([`SketchPlace::whole_curve_in_space`]) and for a
+    /// construction curve of several pieces. Whatever takes every curve takes its pieces ([`State::curve_pieces`]).
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] if the entity gives no curve at its solved position, with
@@ -1288,10 +1270,10 @@ impl State {
                 let piece = self.edge_piece(e, p);
                 Ok(Some((self.world.edge(e).curve().clone(), piece.t0, piece.t1)))
             }
-            Located::Curve(c) => {
-                let entry = self.curve_at(c);
-                Ok(Some((entry.curve.clone(), entry.t0, entry.t1)))
-            }
+            Located::Curve(c) => Ok(match self.curve_at(c).chain().pieces() {
+                [piece] => Some((piece.curve.clone(), piece.t0, piece.t1)),
+                _ => None,
+            }),
             _ => Ok(None),
         }
     }

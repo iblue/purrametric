@@ -6,6 +6,7 @@ import type { CombView } from "./CombView";
 import type { ContinuityView } from "./ContinuityView";
 import type { CurvatureAtView } from "./CurvatureAtView";
 import type { CurvatureMapView } from "./CurvatureMapView";
+import type { CurvePreviewView } from "./CurvePreviewView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
@@ -145,7 +146,13 @@ seedParameters: Array<SeedParameterView>,
  * changes, other features, a fillet without controls, and where the state before the fillet is not computed
  * or its controls cannot be placed.
  */
-fillet: FilletPreviewView | null, } | { "type": "sketch", 
+fillet: FilletPreviewView | null, 
+/**
+ * What a changed or inserted curve feature reports, with the direction of a projection, also if the curve
+ * fails where the direction resolves; none for other changes and other features. Boxed, because it is larger
+ * than the rest of a reply needs to be for the many replies without it.
+ */
+curve: CurvePreviewView | null, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */

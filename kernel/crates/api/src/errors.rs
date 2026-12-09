@@ -21,9 +21,9 @@ use pm_exchange::{StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
-    BugReport, CheckError, CheckFailure, DriverRefusal, FeatureError, FeatureParameter as KernelParameter,
-    FeatureWarning, HoleMeasure, LookError, OperationError, OperationFailure, ParameterError, ReferenceError,
-    ReorderError, SubdFailure, VariableRefusal,
+    BugReport, CheckError, CheckFailure, CurveFailure, DriverRefusal, FeatureError,
+    FeatureParameter as KernelParameter, FeatureWarning, HoleMeasure, LookError, OperationError, OperationFailure,
+    ParameterError, ReferenceError, ReorderError, SubdFailure, VariableRefusal,
 };
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
@@ -123,6 +123,10 @@ impl Coded for FeatureError {
                 data.segment("Subd");
                 failure.describe(data);
             }
+            FeatureError::Curve(failure) => {
+                data.segment("Curve");
+                failure.describe(data);
+            }
             FeatureError::Internal(report) => report.describe(data),
             // The copy and the seed feature first, then the error of the seed feature there, so that the UI tells
             // where the error of the seed feature arose and words it as it words the error of any feature.
@@ -136,6 +140,52 @@ impl Coded for FeatureError {
                     None => data.segment("Image").objects([feature]),
                 };
                 error.describe(data);
+            }
+        }
+    }
+}
+
+/// The places of `TurnsBack`, `SourceAlongDirection`, `ProjectionSeveral` and `ProjectionBranches` are the position of
+/// the error, which the preview marks; the number of chains of `ProjectionSeveral` is its number.
+impl Coded for CurveFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            CurveFailure::TurnsBack { at } => {
+                data.segment("TurnsBack");
+                data.position = Some(*at);
+            }
+            CurveFailure::NotAChain { curves } => {
+                data.segment("NotAChain").objects(curves);
+            }
+            CurveFailure::NotOneChain { chains } => {
+                data.segment("NotOneChain").objects(chains);
+            }
+            CurveFailure::ProjectionNoDirection { sources } => {
+                data.segment("ProjectionNoDirection").objects(sources);
+            }
+            CurveFailure::SourceAlongDirection { source, at } => {
+                data.segment("SourceAlongDirection").objects([source]);
+                data.position = Some(*at);
+            }
+            CurveFailure::SourceImageOverlaps { sources } => {
+                data.segment("SourceImageOverlaps").objects(sources);
+            }
+            CurveFailure::ProjectionMisses => {
+                data.segment("ProjectionMisses");
+            }
+            CurveFailure::ProjectionSeveral { faces, count, at } => {
+                data.segment("ProjectionSeveral").objects(faces).index(*count);
+                data.position = Some(*at);
+            }
+            CurveFailure::ProjectionBranches { faces, at } => {
+                data.segment("ProjectionBranches").objects(faces);
+                data.position = Some(*at);
+            }
+            CurveFailure::FaceOnProjection { face, source } => {
+                data.segment("FaceOnProjection").objects([face, source]);
+            }
+            CurveFailure::ProjectionFailed { faces } => {
+                data.segment("ProjectionFailed").objects(faces);
             }
         }
     }

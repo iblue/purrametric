@@ -190,6 +190,7 @@ describe('the marks of the open page', () => {
         instances: [],
         seedParameters: [],
         fillet: null,
+        curve: null,
         changedObjects: [],
       },
     },

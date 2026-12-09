@@ -210,10 +210,12 @@ pub enum Token {
     /// Role: the face of a subdivision surface that caps the surface around the centre of a cage face that is not a
     /// quad.
     FaceCap = 96,
+    /// Feature: a curve of a sketch or a curve feature projected along a direction onto Faces.
+    ProjectCurve = 97,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::FaceCap as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::ProjectCurve as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -314,6 +316,7 @@ impl Token {
         Token::CageFace,
         Token::VertexCap,
         Token::FaceCap,
+        Token::ProjectCurve,
     ];
 
     /// The stored value.
@@ -435,6 +438,7 @@ impl Token {
             Token::CageFace => "CageFace",
             Token::VertexCap => "VertexCap",
             Token::FaceCap => "FaceCap",
+            Token::ProjectCurve => "ProjectCurve",
         }
     }
 }
@@ -510,7 +514,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 96] = [
+    const STORED: [(Token, u16); 97] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -607,6 +611,7 @@ mod tests {
         (Token::CageFace, 94),
         (Token::VertexCap, 95),
         (Token::FaceCap, 96),
+        (Token::ProjectCurve, 97),
     ];
 
     #[test]

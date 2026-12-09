@@ -18,7 +18,7 @@ use pm_features::{Appearance, CurveEntry, PointEntry, State};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Surface};
 use pm_naming::Name;
-use pm_numerics::{Box3, Transform};
+use pm_numerics::{Box3, Transform, Vec3};
 use pm_protocol::model::{
     BodyView, BoundsView, CurveDisplay, EdgePieceView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView,
     PlaneDisplay, PointDisplay, ThreadHoleView, ThreadView, ViewKind,
@@ -166,7 +166,7 @@ impl ViewCache {
             .collect();
         let curves = state
             .curves()
-            .filter(|c| !hidden.contains(&&c.name))
+            .filter(|c| !hidden.contains(&c.name()))
             .map(|c| curve_display(c, quality, names, writer))
             .collect();
         let edge_pieces = edge_piece_views(state, quality, names, writer);
@@ -415,24 +415,50 @@ fn point_display(point: &PointEntry, names: &mut NameTable) -> PointDisplay {
     }
 }
 
-/// A construction curve as the model view shows it: sampled over its range at `quality`.
+/// A construction curve as the model view shows it: every piece sampled over its range at `quality` in the direction
+/// of the chain, joined into one polyline whose joints are points of it, with the middle of the chain by its parameter
+/// and its named points.
 ///
 /// # Cost
-/// The samples of the curve, one buffer of them.
+/// The samples of every piece, one buffer of them.
 fn curve_display(
     curve: &CurveEntry,
     quality: MeshQuality,
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> CurveDisplay {
-    let polyline = curve
-        .curve
-        .polyline(curve.t0, curve.t1, quality.chord(), Some(quality.angle()));
-    let middle = curve.curve.eval((curve.t0 + curve.t1) / 2.0);
+    let chain = curve.chain();
+    let mut polyline: Vec<Vec3> = Vec::new();
+    for piece in chain.pieces() {
+        let mut points = piece
+            .curve
+            .polyline(piece.t0, piece.t1, quality.chord(), Some(quality.angle()));
+        if piece.reversed {
+            points.reverse();
+        }
+        // A piece starts where the one before it ends.
+        let from = usize::from(!polyline.is_empty());
+        polyline.extend_from_slice(&points[from..]);
+    }
+    let (s0, s1) = chain.range();
+    let middle = chain.eval((s0 + s1) / 2.0);
+    let points = curve
+        .point_names()
+        .iter()
+        .enumerate()
+        .map(|(k, name)| {
+            let p = curve.point(k);
+            PointDisplay {
+                name: names.id(name),
+                position: [p.x, p.y, p.z],
+            }
+        })
+        .collect();
     CurveDisplay {
-        name: names.id(&curve.name),
+        name: names.id(curve.name()),
         polyline: writer.push_f32(&flat(&polyline, None)),
         middle: middle.into(),
+        points,
     }
 }
 

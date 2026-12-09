@@ -254,6 +254,7 @@ class FakeKernel {
             instances: [],
             seedParameters: [],
             fillet: null,
+            curve: null,
           },
         };
       }

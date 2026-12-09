@@ -13,7 +13,8 @@ use crate::debug::{DebugField, DebugInspection};
 use crate::envelope::U8Buffer;
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
-    BasePlane, FeatureSpec, FilletPreviewView, InstanceMarkerView, LoftConnectorsView, ParameterView, SeedParameterView,
+    BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, InstanceMarkerView, LoftConnectorsView, ParameterView,
+    SeedParameterView,
 };
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
@@ -710,6 +711,10 @@ pub enum ReplyBody {
         /// changes, other features, a fillet without controls, and where the state before the fillet is not computed
         /// or its controls cannot be placed.
         fillet: Option<FilletPreviewView>,
+        /// What a changed or inserted curve feature reports, with the direction of a projection, also if the curve
+        /// fails where the direction resolves; none for other changes and other features. Boxed, because it is larger
+        /// than the rest of a reply needs to be for the many replies without it.
+        curve: Option<Box<CurvePreviewView>>,
     },
     /// The open sketch changed.
     Sketch {

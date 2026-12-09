@@ -44,6 +44,7 @@ mod patch;
 mod planar;
 mod product;
 mod profile;
+mod projection;
 mod ruled;
 mod sheet;
 mod skin;
@@ -73,6 +74,7 @@ pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowP
 pub use patch::PatchError;
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment};
+pub use projection::{ProjectedEnd, ProjectedPiece, Projection, ProjectionError, ProjectionFace};
 pub use sheet::SheetError;
 pub use skin::{FaceImage, Skin, SkinCell, SkinError, SkinFace};
 pub use solid_offset::SolidOffsetError;
@@ -788,6 +790,43 @@ pub trait OperationsWorld {
         body: Name,
         name: impl FnMut(&World, SweepCell) -> Option<Name>,
     ) -> Result<Vec<BodyId>, SweepError>;
+
+    /// The projection of the open or closed contour `contour` on `plane` along the normal d of the plane onto the
+    /// Faces `faces`, over the heights `heights` = (h0, h1) above the plane: the points of the Faces whose image along
+    /// d lies on the contour and whose height lies in [h0, h1], as one chain of pieces on the Faces in the order of the
+    /// source parameter and the height (the module `projection` says how: the arrangement of the extrusion of the
+    /// contour over the heights with the Faces, phases 1 to 4, in a clone of this World).
+    ///
+    /// # Parameters
+    /// - `plane`: the plane of the contour; its normal is the direction of the projection.
+    /// - `contour`: the image of the source in the plane, one segment per source piece, in the direction of the source.
+    /// - `heights`: the range of heights over the plane that count.
+    /// - `faces`: the Faces projected onto, of solids and sheets.
+    ///
+    /// # Returns
+    /// The chain ([`Projection`]); this World is unchanged.
+    ///
+    /// # Errors
+    /// [`ProjectionError::Profile`] if the contour does not join at a corner; [`ProjectionError::Misses`] for no piece;
+    /// [`ProjectionError::Branches`], [`ProjectionError::Several`] where the pieces make no one chain;
+    /// [`ProjectionError::FaceOnSheet`] for a Face on the extrusion over a region; [`ProjectionError::SourceOverlaps`]
+    /// where the contour lies on itself; [`ProjectionError::Intersection`] where the arrangement fails.
+    ///
+    /// # Preconditions
+    /// The contour lies on `plane` and its segments are regular ([`OperationsWorld::curve_profile`]); h0 < h1, both
+    /// finite, h1 − h0 above the minimum size; every Face lives; at least one Face.
+    ///
+    /// # Cost
+    /// A clone of the World in O(1), a sheet of one Face per segment, and the table of the arrangement of the sheet
+    /// with the Faces ([`crate::OperationsWorld::boolean`] pays the same for the same participants), nothing stamped;
+    /// O(pieces log pieces) for the chain.
+    fn projection(
+        &self,
+        plane: &Plane,
+        contour: &ProfileContour,
+        heights: (f64, f64),
+        faces: &[FaceId],
+    ) -> Result<Projection, ProjectionError>;
 
     /// New sheets in the same world, each named `body`: the curves of `profile` turned about `axis` by `angle`
     /// (counterclockwise looking against the direction of the axis); a full turn for an angle of exactly 2π, or one
@@ -2658,6 +2697,16 @@ impl OperationsWorld for World {
         sweep::extrude_curves(self, profile, vector, body, name)
     }
 
+    fn projection(
+        &self,
+        plane: &Plane,
+        contour: &ProfileContour,
+        heights: (f64, f64),
+        faces: &[FaceId],
+    ) -> Result<Projection, ProjectionError> {
+        projection::projection(self, plane, contour, heights, faces)
+    }
+
     fn revolve_curves(
         &mut self,
         profile: &CurveProfile,
@@ -2880,6 +2929,8 @@ mod nested_tests;
 mod patch_tests;
 #[cfg(test)]
 mod planar_tests;
+#[cfg(test)]
+mod projection_tests;
 #[cfg(test)]
 mod skin_tests;
 #[cfg(test)]
