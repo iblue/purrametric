@@ -122,6 +122,10 @@ const SIDE_CAPACITY: usize = 3 * MAX_NURBS_DEGREE + 1;
 /// A table of partial derivatives, `[i][j]` = ∂u^i ∂v^j S.
 pub(crate) type Table = [[Vec3; TABLE]; TABLE];
 
+/// A row of control points weighed by the basis functions in v ([`NurbsSurface::weigh`]): at place l the sum of the
+/// points (homogeneous if rational) and of their weights by the l-th derivatives.
+pub(crate) type Weighed = [(Vec3, f64); TABLE];
+
 /// The derivatives of the orders up to `order` of a table.
 ///
 /// # Preconditions
@@ -160,6 +164,14 @@ fn wrapped(i: isize, count: usize) -> usize {
 pub(crate) struct AxisSample {
     pub(crate) basis: Basis,
     pub(crate) places: [usize; MAX_NURBS_DEGREE + 1],
+}
+
+impl AxisSample {
+    /// The sample of no function, which [`NurbsSurface::sample_into`] fills.
+    pub(crate) const EMPTY: AxisSample = AxisSample {
+        basis: Basis::EMPTY,
+        places: [0; MAX_NURBS_DEGREE + 1],
+    };
 }
 
 /// The orders of the derivatives a table holds: ∂u^i ∂v^j S for i ≤ `u`, j ≤ `v` and i + j ≤ `total`.
@@ -760,10 +772,9 @@ impl NurbsSurface {
     /// For the degrees p and q: the two bases, (p + 1)(q + 1) control points weighed once per order in v, and p + 1
     /// terms per entry; no allocation.
     fn inside(&self, u: f64, v: f64, iu: usize, jv: usize, total: usize) -> Table {
-        let (bu, bv) = (
-            self.sample(ParameterAxis::U, u, iu),
-            self.sample(ParameterAxis::V, v, jv),
-        );
+        let (mut bu, mut bv) = (AxisSample::EMPTY, AxisSample::EMPTY);
+        self.sample_into(ParameterAxis::U, u, iu, &mut bu);
+        self.sample_into(ParameterAxis::V, v, jv, &mut bv);
         self.combine(&bu, &bv, Orders { u: iu, v: jv, total })
     }
 
@@ -776,29 +787,43 @@ impl NurbsSurface {
     /// # Cost
     /// One basis, no allocation.
     pub(crate) fn sample(&self, axis: ParameterAxis, t: f64, order: usize) -> AxisSample {
+        let mut sample = AxisSample::EMPTY;
+        self.sample_into(axis, t, order, &mut sample);
+        sample
+    }
+
+    /// [`NurbsSurface::sample`] written into `sample`, which a caller keeps in a place of its own instead of moving
+    /// the result there.
+    ///
+    /// # Preconditions
+    /// As for [`NurbsSurface::sample`].
+    ///
+    /// # Cost
+    /// As for [`NurbsSurface::sample`], without the copy of the result.
+    pub(crate) fn sample_into(&self, axis: ParameterAxis, t: f64, order: usize, sample: &mut AxisSample) {
         let (knots, count) = match axis {
             ParameterAxis::U => (&self.u_knots, self.u_knots.count()),
             ParameterAxis::V => (&self.v_knots, self.v_knots.count()),
         };
-        let basis = knots.basis(t, order);
+        knots.basis_into(t, order, &mut sample.basis);
         let other = match axis {
             ParameterAxis::U => self.v_knots.count(),
             ParameterAxis::V => self.u_knots.count(),
         };
-        let degree = knots.degree();
+        let (degree, first) = (knots.degree(), sample.basis.first());
         // A place in u is the offset of a row of the array of control points, in v that of a column in a row: the control
         // point of a row and a column is at the sum of the two places.
-        let places = std::array::from_fn(|k| {
-            if k > degree {
-                return 0;
-            }
-            let at = wrapped(basis.first() + k as isize, count);
-            match axis {
-                ParameterAxis::U => at * other,
-                ParameterAxis::V => at,
-            }
-        });
-        AxisSample { basis, places }
+        for (k, place) in sample.places.iter_mut().enumerate() {
+            *place = if k > degree {
+                0
+            } else {
+                let at = wrapped(first + k as isize, count);
+                match axis {
+                    ParameterAxis::U => at * other,
+                    ParameterAxis::V => at,
+                }
+            };
+        }
     }
 
     /// The table of the derivatives of the orders `orders` at the point whose basis functions in u and v are `bu` and
@@ -806,73 +831,92 @@ impl NurbsSurface {
     ///
     /// # Cost
     /// As [`NurbsSurface::inside`] without the two bases.
+    #[inline]
     pub(crate) fn combine(&self, bu: &AxisSample, bv: &AxisSample, orders: Orders) -> Table {
         let mut a = [[Vec3::ZERO; TABLE]; TABLE];
         let mut w = [[0.0; TABLE]; TABLE];
-        self.accumulate(bu, orders, |l, r| self.weigh(bu.places[r], bv, l), &mut a, &mut w);
+        let highest = orders.v.min(orders.total);
+        self.accumulate(bu, orders, |r| self.weigh(bu.places[r], bv, highest), &mut a, &mut w);
         self.finish(&mut a, &w, orders);
         a
     }
 
     /// The control points of the row at `row` (a place in the array of control points, [`AxisSample::places`] of u)
-    /// weighed by the l-th derivatives of the basis functions in v `bv`: Σ_c N_c^(l)(v) · P_row,c, the homogeneous
-    /// point w · P and the weight Σ_c N_c^(l)(v) · w_row,c for a rational surface (the weight 0 for another).
+    /// weighed by the l-th derivatives of the basis functions in v `bv`, at place l for every l up to `highest`:
+    /// Σ_c N_c^(l)(v) · P_row,c, the homogeneous point w · P and the weight Σ_c N_c^(l)(v) · w_row,c for a rational
+    /// surface (the weight 0 for another); the places above `highest` are 0. Each sum runs over c in ascending order;
+    /// a control point is read once for all of them.
+    ///
+    /// # Preconditions
+    /// `highest` ≤ the order of `bv`.
     ///
     /// # Cost
-    /// q + 1 weighed control points, no allocation.
+    /// q + 1 control points, each weighed once per order; no allocation.
     #[inline]
-    pub(crate) fn weigh(&self, row: usize, bv: &AxisSample, l: usize) -> (Vec3, f64) {
+    pub(crate) fn weigh(&self, row: usize, bv: &AxisSample, highest: usize) -> Weighed {
         let q = self.v_knots.degree();
         let rational = !self.weights.is_empty();
-        let mut inner = Vec3::ZERO;
-        let mut inner_w = 0.0;
+        let mut weighed = [(Vec3::ZERO, 0.0); TABLE];
         for (c, &column) in bv.places.iter().enumerate().take(q + 1) {
             let at = row + column;
-            let n = bv.basis.at(l, c);
             if rational {
                 // The homogeneous control point w · P and its weight.
-                let weight = self.weights[at];
-                inner = inner + self.points[at] * weight * n;
-                inner_w += weight * n;
+                let (weight, homogeneous) = (self.weights[at], self.points[at] * self.weights[at]);
+                for (l, (inner, inner_w)) in weighed.iter_mut().enumerate().take(highest + 1) {
+                    let n = bv.basis.at(l, c);
+                    *inner = *inner + homogeneous * n;
+                    *inner_w += weight * n;
+                }
             } else {
-                inner = inner + self.points[at] * n;
+                let point = self.points[at];
+                for (l, (inner, _)) in weighed.iter_mut().enumerate().take(highest + 1) {
+                    *inner = *inner + point * bv.basis.at(l, c);
+                }
             }
         }
-        (inner, inner_w)
+        weighed
     }
 
     /// Adds to the table `a` of the derivatives of the numerator A and to the table `w` of those of the weight w
-    /// (rational surfaces only) A^(k,l) = Σ_r N_r^(k)(u) · inner(l, r) and w^(k,l) likewise, for the orders `orders`.
-    /// `inner(l, r)` gives the weighed row r for the l-th derivative in v ([`NurbsSurface::weigh`]);
-    /// it is asked once per l and r, in ascending order of l, then r.
+    /// (rational surfaces only) A^(k,l) = Σ_r N_r^(k)(u) · inner_l(r) and w^(k,l) likewise, for the orders `orders`,
+    /// each sum over r in ascending order. `inner(r)` gives the weighed row r for every order l in v at place l
+    /// ([`NurbsSurface::weigh`]); it is asked once per r, in ascending order.
     ///
     /// # Preconditions
-    /// `a` and `w` are zero, or hold what is to be added to.
+    /// `a` and `w` are zero, or hold what is to be added to; `inner` gives the orders up to the least of `orders.v` and
+    /// `orders.total`.
     ///
     /// # Cost
-    /// (p + 1) calls of `inner` per order of l and p + 1 weighed products per entry.
+    /// p + 1 calls of `inner` and p + 1 weighed products per entry.
     #[inline]
     pub(crate) fn accumulate(
         &self,
         bu: &AxisSample,
         orders: Orders,
-        inner: impl Fn(usize, usize) -> (Vec3, f64),
+        inner: impl Fn(usize) -> Weighed,
         a: &mut Table,
         w: &mut [[f64; TABLE]; TABLE],
     ) {
         let Orders { u: iu, v: jv, total } = orders;
         let p = self.u_knots.degree();
         let rational = !self.weights.is_empty();
+        let mut rows = [[(Vec3::ZERO, 0.0); TABLE]; MAX_NURBS_DEGREE + 1];
+        for (r, row) in rows.iter_mut().enumerate().take(p + 1) {
+            *row = inner(r);
+        }
         for l in 0..=jv.min(total) {
-            for r in 0..=p {
-                let (inner, inner_w) = inner(l, r);
-                for k in 0..=iu.min(total - l) {
+            // Each entry summed over r in a local, without a store between two of its terms.
+            for k in 0..=iu.min(total - l) {
+                let (mut sum, mut sum_w) = (a[k][l], w[k][l]);
+                for (r, row) in rows.iter().enumerate().take(p + 1) {
+                    let (inner, inner_w) = row[l];
                     let n = bu.basis.at(k, r);
-                    a[k][l] = a[k][l] + inner * n;
+                    sum = sum + inner * n;
                     if rational {
-                        w[k][l] += inner_w * n;
+                        sum_w += inner_w * n;
                     }
                 }
+                (a[k][l], w[k][l]) = (sum, sum_w);
             }
         }
     }
@@ -881,32 +925,31 @@ impl NurbsSurface {
     /// ([`NurbsSurface::accumulate`]), into that of the surface: it stays as it is for a surface that is not rational,
     /// otherwise S^(k,l) = (A^(k,l) − Σ_{i=1..k} binom(k, i) w^(i,0) S^(k−i,l) − Σ_{j=1..l} binom(l, j) w^(0,j)
     /// S^(k,l−j) − Σ_{i=1..k} binom(k, i) Σ_{j=1..l} binom(l, j) w^(i,j) S^(k−i,l−j)) / w^(0,0) (Piegl–Tiller A4.4), in
-    /// a fixed order.
+    /// a fixed order. In place: the entries are turned in ascending order of k, then l, and each takes only its own
+    /// entry of A and entries of S of no higher order in u and in v, all of them turned before it.
     #[inline]
     pub(crate) fn finish(&self, a: &mut Table, w: &[[f64; TABLE]; TABLE], orders: Orders) {
         if self.weights.is_empty() {
             return;
         }
         let Orders { u: iu, v: jv, total } = orders;
-        let mut s = [[Vec3::ZERO; TABLE]; TABLE];
         for k in 0..=iu.min(total) {
             for l in 0..=jv.min(total - k) {
                 let mut x = a[k][l];
                 for i in 1..=k {
-                    x = x - s[k - i][l] * (binomial(k, i) * w[i][0]);
+                    x = x - a[k - i][l] * (binomial(k, i) * w[i][0]);
                 }
                 for j in 1..=l {
-                    x = x - s[k][l - j] * (binomial(l, j) * w[0][j]);
+                    x = x - a[k][l - j] * (binomial(l, j) * w[0][j]);
                 }
                 for i in 1..=k {
                     for j in 1..=l {
-                        x = x - s[k - i][l - j] * (binomial(k, i) * binomial(l, j) * w[i][j]);
+                        x = x - a[k - i][l - j] * (binomial(k, i) * binomial(l, j) * w[i][j]);
                     }
                 }
-                s[k][l] = x * (1.0 / w[0][0]);
+                a[k][l] = x * (1.0 / w[0][0]);
             }
         }
-        *a = s;
     }
 
     /// The derivatives ∂u^i ∂v^j S with i + j ≤ `order` at any (u, v) of the domain: in the range from the basis

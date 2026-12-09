@@ -447,6 +447,13 @@ pub(crate) struct LocalBasis<const W: usize> {
 }
 
 impl Basis {
+    /// The basis of no function: every value 0, of the order 0. What [`KnotVector::basis_into`] fills.
+    pub(crate) const EMPTY: Basis = Basis {
+        first: 0,
+        order: 0,
+        values: [0.0; BASIS_SLOTS],
+    };
+
     /// The index of the first control point whose function does not vanish. In a periodic direction it may lie
     /// outside [0, count): the control point of index i is that of i modulo count, and a NURBS with a winding moves it
     /// by the winding times the number of periods i lies off.
@@ -881,21 +888,12 @@ impl KnotVector {
         {
             return self.first_interval(first);
         }
-        let (mut low, mut high) = (first, last + 1);
-        while high - low > 1 {
-            let mid = (low + high) / 2;
-            if compare_exact(
-                t,
-                self.knots[mid],
-                "a parameter against a knot: the basis is continuous at it",
-            ) == Ordering::Less
-            {
-                high = mid;
-            } else {
-                low = mid;
-            }
-        }
-        low
+        // Here knot(first) < t < knot(last + 1): the interval is the last knot at or below t, `first` and the knots
+        // between them that are at or below t, found by a binary search.
+        first
+            + self.knots[first + 1..=last].partition_point(|&knot| {
+                compare_exact(knot, t, "a parameter against a knot: the basis is continuous at it") != Ordering::Greater
+            })
     }
 
     /// The last interval of positive width at or before `last`: a periodic period may end with knots of
@@ -936,20 +934,30 @@ impl KnotVector {
     /// # Cost
     /// O(log n + degree² + degree · `order`²) for n knots, without allocation.
     pub fn basis(&self, t: f64, order: usize) -> Basis {
-        let mut basis = Basis {
-            first: 0,
-            order,
-            values: [0.0; BASIS_SLOTS],
-        };
+        let mut basis = Basis::EMPTY;
+        self.basis_into(t, order, &mut basis);
+        basis
+    }
+
+    /// [`KnotVector::basis`] written into `basis`, for a caller that keeps it in a place of its own (the samples of the
+    /// directions of a surface) instead of moving it there: every row, the derivatives above `order` as 0. The places
+    /// of the functions beyond the degree are left as they are.
+    ///
+    /// # Preconditions
+    /// As for [`KnotVector::basis`].
+    ///
+    /// # Cost
+    /// As for [`KnotVector::basis`], without the copy of the result.
+    pub(crate) fn basis_into(&self, t: f64, order: usize, basis: &mut Basis) {
         with_width!(self.degree, W => {
             let local = self.local_basis::<W>(t, order);
             basis.first = local.first;
+            basis.order = order;
             let (rows, _) = basis.values.as_chunks_mut::<{ MAX_NURBS_DEGREE + 1 }>();
             for (row, values) in rows.iter_mut().zip(&local.values) {
                 row[..W].copy_from_slice(values);
             }
         });
-        basis
     }
 
     /// [`KnotVector::basis`] in tables of the width `W`: without derivatives the triangle of the values (A2.2), with

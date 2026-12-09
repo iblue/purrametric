@@ -173,7 +173,7 @@ impl SurfaceGrid<'_> {
     fn visit_all<const ORDER: usize>(&self, mut visit: impl FnMut(usize, usize, SurfaceDerivatives)) {
         let surface = self.surface;
         let (p, order) = (surface.u_knots().degree(), ORDER);
-        let mut weighed = [[(Vec3::ZERO, 0.0); MAX_NURBS_DEGREE + 1]; MAX_DERIVATIVE_ORDER + 1];
+        let mut weighed = [[(Vec3::ZERO, 0.0); MAX_DERIVATIVE_ORDER + 1]; MAX_NURBS_DEGREE + 1];
         let mut start = 0;
         while start < self.u.len() {
             // The parameters from `start` on whose bases weigh the same rows of control points.
@@ -184,15 +184,13 @@ impl SurfaceGrid<'_> {
                     .take_while(|sample| &sample.places == rows)
                     .count();
             for (j, bv) in self.v.iter().enumerate() {
-                for (l, per_order) in weighed.iter_mut().enumerate().take(order + 1) {
-                    for (r, entry) in per_order.iter_mut().enumerate().take(p + 1) {
-                        *entry = surface.weigh(rows[r], bv, l);
-                    }
+                for (r, entry) in weighed.iter_mut().enumerate().take(p + 1) {
+                    *entry = surface.weigh(rows[r], bv, order);
                 }
                 for (i, bu) in self.u.iter().enumerate().take(end).skip(start) {
                     let mut sums = [[Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1]; MAX_DERIVATIVE_ORDER + 1];
                     let mut weights = [[0.0; MAX_DERIVATIVE_ORDER + 1]; MAX_DERIVATIVE_ORDER + 1];
-                    surface.accumulate(bu, Orders::up_to(order), |l, r| weighed[l][r], &mut sums, &mut weights);
+                    surface.accumulate(bu, Orders::up_to(order), |r| weighed[r], &mut sums, &mut weights);
                     surface.finish(&mut sums, &weights, Orders::up_to(order));
                     visit(i, j, derivatives_of(&sums, order));
                 }
