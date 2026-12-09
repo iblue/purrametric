@@ -1,4 +1,4 @@
-Status: signed off, not built.
+Status: signed off, built.
 
 # Variables and expressions
 
@@ -25,7 +25,7 @@ This kernel has none of it. Every number is a value. The UI has its own evaluato
 1. **Expressions name only variables.** They do not name dimensions, features or geometry. So the value of every driven number is a function of the variable table alone.
 2. **Values are applied when the table or an expression changes, not when the part regenerates.** The change sets the new values into the features, as typing them would. The part then regenerates from the first feature whose value changed. Regeneration, preview, rollback, patterns and the file read numbers as they do now.
 3. **Applying a table sets numbers and nothing else.** It is a function of the features and the table: it computes no geometry, solves no sketch and needs no state of the part. So it does the same to a feature that is computed, suppressed, behind the rollback marker or behind a failed feature, and to a part just read from a file, of which nothing is computed yet. For a sketch this rests on what a sketch feature stores: a description, its constraints with their values and the positions its next solve starts from. The stored positions need not satisfy the stored dimensions; the solve of the regeneration makes them meet, in the model the sketch then lies in.
-4. **A change is refused only where the value is no value of its number,** which the number alone decides: a count that is not whole, a sketch dimension outside its range. Whatever depends on the geometry is the matter of regeneration: a value a feature cannot build with, and a sketch that does not solve with its new dimensions, are accepted, and the feature fails when it regenerates, with its own error, as it does after any edit before it that it cannot follow.
+4. **A change is refused only where the value is no value of its number,** which the number alone decides: an expression that has no value under the new table (it divides by zero, or its quantity no longer fits its number), a count that is not whole, a sketch dimension outside its range. The refusal names the feature, and the dimension for a sketch, and leaves the part as it was. Whatever depends on the geometry is the matter of regeneration: a value a feature cannot build with, and a sketch that does not solve with its new dimensions, are accepted, and the feature fails when it regenerates, with its own error, as it does after any edit before it that it cannot follow.
 
 Rule 2 answers the question of evaluating "once per regeneration": the table is evaluated once per change. That is never more often than once per regeneration, and it gives the same values, because they depend on the table alone.
 
@@ -36,7 +36,7 @@ Rule 3 has a consequence worth naming: **the part is a function of its features 
 - A feature keeps the drivers of its numbers in its header.
 - A sketch dimension keeps its expression on its constraint, beside its label.
 
-Both go with their object when it is copied, deleted or undone. No table outside a feature points into it.
+Both go with their object when it is copied, deleted or undone. No table outside a feature points into it. Whoever keeps an expression for a number keeps it under the address the number has where it lives: a client that edits a feature sends the expressions of the numbers its spec has, under their indices in that spec, and the kernel refuses an expression of a number the spec lacks as a bad request.
 
 Rejected alternatives:
 
@@ -67,20 +67,22 @@ Rejected alternatives:
 | 15 | A driven dimension of a sketch changes | The value is set into the dimension of the sketch feature. The sketch solves when it regenerates, from its stored state, as it does when the model before it changed. |
 | 16 | A driven dimension leaves its range | The change is refused with `Sketch.OutOfRange`, naming the sketch and the dimension. |
 | 17 | The sketch does not solve with the new values | The change is accepted, and the sketch feature fails at regeneration with `Sketch.NotConverged` or `Sketch.Overconstrained`. The user undoes the change, or opens the sketch and repairs it. |
-| 18 | A driven value lets the feature fail, e.g. a length of 0 or a Boolean that fails | The change is accepted, and the feature fails at regeneration with its own error. |
-| 19 | A variable that an expression uses is deleted | Refused with `Variable.InUse`, naming the features that use it. |
-| 20 | A variable is renamed | Every expression that names it is rewritten, no value changes and nothing regenerates. |
+| 18 | A driven value lets the feature fail, e.g. a length of 0 or a Boolean that fails | The change is accepted, and the feature fails at regeneration with its own error. A length that has to be above 0 (the thickness of Hollow and Thicken, the distance of Offset Surface, Extend Surface and Move Face) fails with `LengthNotPositive` from `ParameterError::check_length`, as a typed one does; a draft angle outside (0°, 90°) (of a Draft or of the draft of an extrusion) with `DraftAngleOutOfRange` from `ParameterError::check_draft_angle`. |
+| 19 | A variable that an expression uses is deleted | Refused with `Variable.InUse`, naming the first such variable by its row in the table before and the features that use it. |
+| 20 | A variable is renamed | Every expression that names it is rewritten, no value changes and nothing regenerates. Renames apply together, so two variables can swap names. |
 | 21 | A feature is deleted | Its drivers go with it. |
 | 22 | A dimension is deleted in the open sketch | Its expression goes with it. |
-| 23 | A plain value is typed into a driven field | The driver is removed and the value is stored. |
+| 23 | A plain value is typed into a driven field | The driver is removed and the value is stored. In the open sketch `SetValue` removes the expression of the dimension in the same edit. |
 | 24 | The user drags the handle of a driven number | The handle does not drag. A dragged sketch point is solved with the driven dimension held, as with any dimension. |
 | 25 | A feature is suppressed, behind the rollback marker or behind a failed feature | Its drivers are applied all the same (rule 3); a sketch among them solves when it next regenerates. |
 | 26 | A pattern varies a driven number | The variation applies to the copies, and the seed keeps the driven value. |
 | 27 | A file is opened whose stored values differ from the evaluation | The variables are applied as in rows 13 to 15, before anything is computed. |
 | 28 | A file has an expression that does not parse, a table with an error, or a driver on a number the feature lacks | The file is refused with `BadRequest`. |
-| 29 | A field is outside the part (analysis tools, density) or is the number of a sketch tool (sides of a polygon) | It is evaluated once with the current table, and no driver is kept. |
+| 29 | A field is outside the part (analysis tools, density) or is the number of a sketch tool (sides of a polygon, the distance of an offset) | It is evaluated once with the current table, and no driver is kept. |
 | 30 | A sketch or a cage is open | `SetVariables` is refused with `WrongState`, like every other edit of the part. |
 | 31 | Undo or redo | A change of the table is one step of the history. |
+| 32 | A change of the table leaves a driven number without a value of its number: its expression divides by zero, its quantity no longer fits, a count is no longer whole, a dimension leaves its range | Refused (rule 4) with the error of the expression, naming the feature and, for a sketch, the dimension; the part is unchanged. Rows 8 and 16 are cases of it. |
+| 33 | A number of Instances to Vary whose kind is that of a number of the seed: the increment of a varied number, the value of a modified instance | Not drivable: evaluated once like row 29 (Open points). |
 
 ## Definition
 
@@ -185,13 +187,14 @@ A part holds only valid tables. The value of every variable is part of the table
 | Extrude | **Extent**, **First**, **Second**, EndOffset (per end), StartOffset, Draft, SecondDraft |
 | Revolve | **Extent**, **First**, **Second** (angles) |
 | Sweep | **Twist** |
-| Fillet | **Radius(set)**, ConicShape (percent) |
+| Fillet | **Radius(set)**, ConicShape (percent); per control of a set ([fillet-variable.md](fillet-variable.md)) its radius ControlSize(set, control) and on a conic its rho ControlRho(set, control) (percent), where the control has them, and the place of one inside an Edge ControlFraction(set, control) (percent) |
 | Chamfer | **ChamferFirst(set)**, **ChamferSecond(set)**, **ChamferAngle(set)** |
 | Plane | **Distance**, **Angle** |
 | Hole | **HoleDiameter**, **HoleDepth**, **HeadDiameter**, **HeadDepth**, HeadAngle, TipAngle, ThreadDiameter, ThreadPitch, ThreadDepth, Engagement |
 | Helix | Pitch, Height, Revolutions (plain), Taper, StartAngle |
-| Linear and Circular Pattern | Spacing(direction), Count(direction), UpToOffset(direction), ArmAngle; per Instances to Vary entry VaryIncrement(entry, direction), ModifiedValue(entry, instance), ModifiedPlace(entry, direction) |
-| Extend Surface, Offset Surface | Distance |
+| Linear and Circular Pattern | Spacing(direction): a length in a linear pattern, an angle in a circular one (between neighbours, or the total angle of equal spacing); Count(direction); Increment(direction), the increment of the spacing; UpToOffset(direction) of a linear pattern; per entry of Instances to Vary ModifiedPlace(entry, direction), a length or an angle by the layout. A second arm of a circular pattern has numbers of its own only if it is not symmetric. |
+| Extend Surface, Offset Surface, Move Face | Distance |
+| Draft | Draft (the angle) |
 | Thicken, Hollow | Thickness |
 | meowNURBS | Strength (percent) |
 | Transform | **Distance**, **Angle**, Vector(axis), Factor (plain) |
@@ -204,11 +207,15 @@ A part holds only valid tables. The value of every variable is part of the table
 
 Not drivable are the places a user picks in the view rather than types: the connection places of a Loft and the origin of a Surface Sketch. They are positions on an object, not numbers of the feature, and no field shows them.
 
-**Numbers addressed by an index.** The radius of a set of a Fillet, the measures of a set of a Chamfer and the entries of Instances to Vary are addressed by their index in the feature, as `Radius(set)` is today. The drivers of a feature are replaced as a whole with its parameters (`FeatureEdit::Replace` carries all of them), so an edit that removes a set or an entry sends the drivers of the sets that remain under their new indices, and nothing is renumbered in the kernel.
+Not drivable either, for now, are the increments and the values of Instances to Vary (the increment of a varied number per direction, the value of a number in a modified instance). Their kind is the kind of the varied number of the seed feature, not one the pattern has by its own parameters, so the pattern cannot list them with their kinds as `Feature::parameters` requires. Their fields are evaluated once (row 33); see "Open points".
+
+A number set from outside an edit (`FilletFeature::with_radius`, with which the part tests sweep the radius of a fillet) loses its driver, because the number no longer holds the value of its expression.
+
+**Numbers addressed by an index.** The radius of a set of a Fillet, the measures of a set of a Chamfer and the entries of Instances to Vary are addressed by their index in the feature, as `Radius(set)` is today; the numbers of a control of a Fillet by the index of its set and its index in the set. The drivers of a feature are replaced as a whole with its parameters (`FeatureEdit::Replace` carries all of them), so an edit that removes a set, a control or an entry sends the drivers of the ones that remain under their new indices, and nothing is renumbered in the kernel.
 
 **Counts and Instances to Vary.** A count is a number of the feature and can be driven, but it cannot be varied from instance to instance: an increment of a count has no meaning the pattern could build. `seed_numbers` lists the real numbers of the seed features only, and `Vary` refuses a count with the error it has for a number the seed lacks.
 
-**Dimensions.** Every value constraint can be driven. Its kind follows from what it measures:
+**Dimensions.** Every value constraint can be driven. Its kind (`Constraint::number_kind`, which replaces the flag "is an angle"; a seed number of Instances to Vary carries it as `SeedNumber.kind`) follows from what it measures:
 
 - a distance, a radius, a diameter and a radius difference are a length;
 - an angle and the opening angle of an arc are an angle;
@@ -225,11 +232,12 @@ A new crate, `pm-expression` (`kernel/crates/expression`), sits in `kernel/layer
 | `Expression::parse(text) -> Result<Expression, ExpressionError>` | Parses by recursive descent into a postfix program of tokens. It keeps the text as entered, without the leading `=` and outer whitespace, and the spans of the variable names in it. |
 | `Expression::names()` | The variables it uses, sorted and unique. |
 | `Expression::is_constant()` | True if it names no variable. |
-| `Expression::renamed(old, new) -> Expression` | Replaces the spans of `old` by `new` and parses the result again. |
+| `Expression::renamed(&[(old, new)]) -> Expression` | Replaces the spans of every `old` by its `new`, all pairs at once, so that names can swap, and parses the result again. |
 | `Expression::evaluate(&VariableValues) -> Result<Quantity value, ExpressionError>` | Runs the postfix program on a stack. |
 | `NumberKind::accept(value) -> Result<Number, ExpressionError>` | The one conversion from an evaluated value to the stored number (see "The kinds of numbers"). |
-| `VariableTable::evaluate() -> Result<VariableValues, Vec<VariableError>>` | Kahn's algorithm over the references, ties by row index. It reports every error, sorted by row. |
-| `VariableTable::renamed(old, new)` | The rename of a row and of every expression of the table. |
+| `VariableTable::evaluate_rows() -> Vec<Result<Value, VariableError>>` | Kahn's algorithm over the references, ties by row index: per row its value or its error, the live view of the dialog. |
+| `VariableTable::evaluate() -> Result<VariableValues, Vec<VariableError>>` | The values of a valid table, or every error sorted by row; derived from `evaluate_rows`. |
+| `VariableTable::renamed(&[(old, new)])` | The expressions of the table with the renames applied. The rows carry their new names already; a pair applies only where its new name is the valid, unreserved name of exactly one row. |
 
 Trigonometry in degrees is new in `pm-numerics`, beside `sin_cos` and `tan` in `math/trigonometric.rs`, because it computes only with `f64`:
 
@@ -240,11 +248,11 @@ Trigonometry in degrees is new in `pm-numerics`, beside `sin_cos` and `tan` in `
 
 `Part::set_variables(table, renames)` in `pm-features` `part.rs`:
 
-1. **Rename.** Apply `renames`, as pairs (old name, new name) of the previous table, to every driver and every dimension's expression. A rename changes no value. A feature whose drivers change but whose numbers do not keeps its states, because the states depend on values only.
+1. **Rename.** Apply `renames`, as pairs (name in the previous table, name in the new table), all at once, to every driver and every dimension's expression (`Sketch::with_expressions`, which solves nothing). The new table is given in the new names with its expressions renamed already (the dialog takes them from `EvaluateVariables`), so the renames rewrite the features only. A rename changes no value. A feature whose drivers change but whose numbers do not keeps its states, because the states depend on values only.
 2. **Check the table.** Evaluate the table. If there is any error, refuse with the errors.
-3. **Check deletions.** If a variable that any driver or dimension still names is missing from the table, refuse with `InUse`.
+3. **Check deletions.** If a variable that any driver or dimension still names is missing from the table, refuse with `InUse`: the first such variable by its row in the previous table, and the features that name it.
 4. **Collect the changes.** For every feature in order, suppressed or not and on either side of the rollback marker, evaluate its drivers and the expressions of its dimensions. Compare each value with the stored number by `compare_exact`. The reason is that both come from the same deterministic evaluation, so a difference is a different table. Unchanged features are left alone.
-5. **Set the numbers.** For a feature that is no sketch, the changed values give `with_number`, after `NumberKind::accept`; a `NotACount` refuses the change, naming the feature. For a sketch feature, the changed values give `Sketch::with_values`, which sets them into the dimensions and checks each against its range (`Constraint::check_value`); an `OutOfRange` refuses the change, naming the sketch and the dimension. Nothing is solved: the points of the sketch stay where they are, as the start of the solve of the next regeneration.
+5. **Set the numbers.** For a feature that is no sketch, the changed values give `with_number`, after `NumberKind::accept`. For a sketch feature, the changed values give `Sketch::with_values`, which sets them into the dimensions and checks each against its range (`Constraint::check_value`). Any error of step 4 or 5 refuses the change (rule 4, row 32) as a `DriverRefusal` of the feature: a driver of a number the feature lacks (`Missing`, which only content the kernel did not write has), an expression without a value of its number (`Number`), the same for a dimension (`Dimension`), and a value outside the range of its dimension (`OutOfRange`). Nothing is solved: the points of the sketch stay where they are, as the start of the solve of the next regeneration.
 6. **Replace.** If nothing was refused, replace the changed features (`Part::replace`, which drops the cache from the first of them). A refusal leaves the part as it was. Regenerating is the caller's next step, as after every edit.
 
 Rows 13 to 18 and 25 of the table of cases follow from steps 4 to 6: `set_variables` reads no state, so it does not matter which states exist.
@@ -254,22 +262,25 @@ Rows 13 to 18 and 25 of the table of cases follow from steps 4 to 6: `set_variab
 Entering an expression into a field goes through the same functions:
 
 - `FeatureEdit::Insert` and `FeatureEdit::Replace` carry, beside the spec, the expressions entered for its numbers. The session parses each, evaluates it under the part's table and checks it against its number with `NumberKind::accept`; the value replaces the value in the spec. An expression that names a variable is kept as the driver of the number; one that names none leaves no driver (row 1). So the UI sends what was typed and needs no answer of the kernel before it commits; a `Preview` of the edit evaluates the same way.
-- In the open sketch, `SketchOp::SetExpression` evaluates once against the part's table and applies `[SetExpression, SetValue]` in one batch.
-- A plain `SetValue` on a driven dimension applies `[SetExpression(None), SetValue]`.
+- The session applies the expressions of an edit with `with_expressions` in `pm-api`: an expression of a number the feature does not have, or two of one number, is a bad request; an expression without a value of its number refuses the edit with `RequestError::Expression`, which names the number, so that the field marks the error at its place.
+- In the open sketch, `SketchOp::SetExpression` evaluates once against the part's table and becomes one `SketchEdit::SetExpression { constraint, expression: Option<Expression>, value: Value }`: the sketch takes the value by the kind of the dimension (`Constraint::number_kind`, with `NumberKind::accept`) and keeps the expression if it names a variable. The kind is decided in the sketch because only the sketch knows the dimension, also one an earlier op of the same batch created; a value of the wrong quantity is `SketchError::WrongQuantity { dimension, found }`.
+- `SketchEdit::SetValue` on a driven dimension removes its expression in the same edit (row 23).
 
-The new `SketchEdit::SetExpression { constraint, expression: Option<Expression> }` changes only the expression. Like every edit, it is part of a batch that solves once.
+Like every edit, both are part of a batch that solves once.
 
 ### Reading a file
 
-`read_part` does three things:
+`open_part` in `pm-api` reads a file into a part:
 
-- it parses every expression and evaluates the table, refusing a file with any error with `BadRequest`;
-- it checks every driver with `NumberKind::accept`;
-- it passes the table to `Part::restore`.
+- `read_part` parses every expression and every driver (two drivers of one number are a `BadRequest`);
+- `Part::restore` evaluates the table and applies it, and any refusal of it (a table with an error, a driver the feature lacks or without a value of its number, a dimension out of its range) is a `BadRequest`;
+- the looks are set last.
+
+A bug report keeps the table with the part, so that its reproduction opens with the same values.
 
 `Part::restore` takes the table and applies it as steps 4 and 5 of `set_variables` do. It computes nothing, as before: the application regenerates the part afterwards. For a file the kernel wrote, the values are equal and no feature changes. A refusal (`NotACount`, `OutOfRange`) is a file the kernel did not write; `read_part` reports it as `BadRequest`.
 
-**Reading a sketch solves nothing.** Today `Sketch::from_content` ends with a solve of the stored state, and `read_part` refuses a file with a sketch that does not solve. With rule 3 a file may hold a sketch whose stored positions do not satisfy its driven dimensions: the table was changed, and the sketch has not been solved with it in its feature (it solves in the state) or does not solve at all (row 17). Such a part must open as it was saved. So `Sketch::from_content` builds the sketch as stored and analyses it at its stored state (the degrees of freedom and the determined objects, from the Jacobian there); it does not solve, and the errors of the solve are no longer errors of the content. For a sketch that satisfies its constraints, which is every sketch of a file written before variables, the solve it leaves out moved nothing ("because the stored state is the start and the solver is deterministic, a sketch solved while it was edited comes out the same"), so such a file reads as before. A file is then read as it was written, and whether a sketch solves is found where it is solved, at regeneration.
+**Reading a sketch solves nothing.** Today `Sketch::from_content` ends with a solve of the stored state, and `read_part` refuses a file with a sketch that does not solve. With rule 3 a file may hold a sketch whose stored positions do not satisfy its driven dimensions: the table was changed, and the sketch has not been solved with it in its feature (it solves in the state) or does not solve at all (row 17). Such a part must open as it was saved. So `Sketch::from_content` builds the sketch as stored and analyses it at its stored state (the degrees of freedom and the determined objects, from the Jacobian there); it does not solve, and the errors of the solve are no longer errors of the content. What it did besides the solve stays: it releases the relations that have lost their contact and brings the copies of a Surface Sketch up to date with their originals, which move no stored point. For a sketch that satisfies its constraints, which is every sketch of a file written before variables, the solve it leaves out moved nothing ("because the stored state is the start and the solver is deterministic, a sketch solved while it was edited comes out the same"), so such a file reads as before. A file is then read as it was written, and whether a sketch solves is found where it is solved, at regeneration.
 
 ### Tolerances and determinism
 
@@ -290,14 +301,14 @@ The new `SketchEdit::SetExpression { constraint, expression: Option<Expression> 
   - `Tangent` is the tangent at an odd number of quarter turns;
   - `Overflow` is a literal, a sum or a product beyond the range of `f64`.
 - `at` and `len` count characters of the text as entered.
-- `VariableError` has these variants: `BadName { row }`, `Reserved { row }`, `Duplicate { row }`, `Expression { row, error: ExpressionError }`, `Cycle { row }`, `Upstream { row, on: row }` and `InUse { row, users: Vec<Name> }`.
+- `VariableError` has these variants: `BadName { row }`, `Reserved { row }`, `Duplicate { row }`, `Expression { row, error: ExpressionError }`, `Cycle { row }` and `Upstream { row, on: row }`. Whether a variable is in use is no property of the table but of the part, so `InUse` is a refusal of `pm-features`.
 - The invariants of `Expression` are that its program is the parse of its text, and that its names are the spans of variables in it. Only `Expression::parse` establishes them.
 - The invariant of `VariableValues` is one value per row of a valid table. Only `VariableTable::evaluate` establishes it.
 
 `pm-features`:
 
-- `Part::set_variables` returns a `Result` with a `VariableRefusal`. It is one of: the table's errors, `InUse`, a feature's `NotACount` with the feature, or a dimension's `OutOfRange` with the sketch and the dimension. On a refusal the part is unchanged.
-- The preconditions of `Part::set_variables` are that the renames name rows of the current table and target rows of the new one. A violation is a bug of the session.
+- `Part::set_variables` returns a `Result` with a `VariableRefusal`. It is one of: `Table`, the table's errors; `InUse { row, users }`; `Feature { feature, refusal: DriverRefusal }`, with `DriverRefusal` one of `Missing { number }`, `Number { number, error }`, `Dimension { dimension, error }` and `OutOfRange { dimension, range }`. On a refusal the part is unchanged.
+- The preconditions of `Part::set_variables` are that the renames name rows of the current table and target rows of the new one, the old names distinct and the new names distinct. A violation is a bug of the session, which checks the renames of a request and answers a violation with `BadRequest`.
 - The postcondition of `Part::set_variables` and of `Part::restore` is the part invariant of "Drivers". Neither reads or computes a state; `set_variables` drops the cached states from the first feature it replaced and counts one revision.
 
 `pm-sketch`:
@@ -308,11 +319,13 @@ The new `SketchEdit::SetExpression { constraint, expression: Option<Expression> 
 
 On the wire, every error is an `ErrorView`:
 
-- the codes are `Expression.Syntax`, `Expression.UnknownName`, `Expression.Quantities`, `Expression.WrongQuantity.Length`, `Expression.WrongQuantity.Angle`, `Expression.NoValue.<Operation>`, `Expression.NotACount`, `Variable.<variant>`, and `Variable.Expression.<…>` for the error of a row's expression;
-- the numbers are `at`, `len` and `row` in the order of the fields;
-- the objects are the features of `InUse`, or the sketch of a sketch error.
+- the codes are `Expression.Syntax`, `Expression.UnknownName`, `Expression.Quantities`, `Expression.WrongQuantity.<found>`, `Expression.NoValue.<Operation>`, `Expression.NotACount`, `Variable.<variant>`, and `Variable.Expression.<…>` for the error of a row's expression; `found` is any quantity, so `WrongQuantity.Plain` is a code too, although no kind refuses a plain value;
+- the numbers are `at`, `len` and `row` in the order of the fields, the row first for an error of a row;
+- a refused table has the code of its first error; `Variable.InUse` has the features that use the variable as its objects and its row as its number;
+- the refusal of a feature has the feature as its first object, the dimension as the second for a sketch, and then the code of its error: the expression's, `Sketch.OutOfRange`, or `Driver.Missing`;
+- a dimension whose expression is of the wrong quantity in the open sketch is `Sketch.WrongQuantity.<found>`, with the dimension as its object.
 
-The UI takes the name for `UnknownName` from the text it sent. The kernel delivers no text for the user.
+`at` and `len` count characters, as the user typed them; the UI converts them to the units of its strings to mark the place, and takes the name for `UnknownName` from the text it sent. The kernel delivers no text for the user.
 
 ## Costs
 
@@ -330,14 +343,17 @@ The UI takes the name for `UnknownName` from the text it sent. The kernel delive
 
 ## Protocol
 
-The changes to the protocol raise `PROTOCOL_VERSION` from 74 to 75.
+The changes to the protocol raise `PROTOCOL_VERSION` by one (to 76, after the 75 of Move Face).
 
 - `FeatureEdit::Insert` and `FeatureEdit::Replace` get `expressions: Vec<DriverView { number: FeatureParameter, expression: String }>`, the texts entered for numbers of the spec. `FeatureView` reports `drivers: Vec<DriverView>`, those of them the feature kept: the ones that name a variable.
-- `FeatureEdit::SetVariables { variables: Vec<VariableView { name, expression }>, renames: Vec<[String; 2]> }`.
+- `FeatureEdit::SetVariables { variables: Vec<VariableView { name, expression }>, renames: Vec<[String; 2]> }`. The variables are the new table in its new names; a rename is (name in the part's table, name in the new table).
 - `PartView` gets `variables: Vec<VariableValueView { name, expression, value, quantity }>`. The value is in millimetres for a length, in degrees for an angle, and as it is for a plain number, as the dialog shows it.
 - `SketchOp::SetExpression { constraint, expression: String }`, which the session answers by row 1 or 2 as for a number of a feature: the value is set, and the expression is kept if it names a variable. The constraint view gets `expression: Option<String>` beside `label`.
-- `RequestBody::Evaluate { text, kind: NumberKindView }`, where the view is the protocol's copy of `NumberKind`, is answered by `ReplyBody::Evaluated { result: value or ErrorView, names_variable: bool }`. The value is the stored number (radians, a share, a count). The current table of the part is used.
-- `RequestBody::EvaluateVariables { variables }` is answered by `ReplyBody::VariablesEvaluated { rows: Vec<value or ErrorView> }`. It is the live view of the dialog before OK.
+- `RequestBody::Evaluate { text, kind: NumberKindView }`, where the view is the protocol's copy of `NumberKind`, is answered by `ReplyBody::Evaluated { result: EvaluationView, names_variable: bool }`, `EvaluationView` being `Value { value, quantity }` or `Error { error }`. The value is the stored number (radians, a share, a count). The current table of the part is used.
+- `RequestBody::EvaluateVariables { variables, renames }` is answered by `ReplyBody::VariablesEvaluated { rows: Vec<EvaluationView>, expressions: Vec<String> }`: per row its value (in millimetres, degrees or plain, as `PartView.variables`) or its error, and its expression with the renames applied. It is the live view of the dialog before OK.
+- `RequestError::Expression { number: Option<FeatureParameter>, error }` refuses an edit, a preview or a sketch op whose expression has no value of its number; the number is none for a dimension.
+- A `Preview` carries the `FeatureEdit` of the draft, so that a preview evaluates the expressions as the edit does.
+- `SeedParameterView.kind: NumberKindView` replaces the flag `angle` of the numbers Instances to Vary offers.
 
 ## File
 
@@ -352,50 +368,54 @@ The changes to the protocol raise `PROTOCOL_VERSION` from 74 to 75.
 
 **Number fields.** Every field of a number accepts an expression.
 
-- **Commit.** A field whose text is more than a plain number contributes the text to the edit: `expressions` beside the spec, or `SetExpression` in the sketch. The kernel evaluates it within the edit and decides whether a driver is kept. An error refuses the edit, and the field marks it at its place.
-- **Live view.** While the user types, the field asks the kernel with `Evaluate`, on a short debounce, and shows the value or marks the error at its place. Until the answer arrives the field is marked as pending. A commit does not wait for it.
-- **Fields outside the part** (row 29) have no edit that evaluates: they ask `Evaluate` and send the value it answers.
+- **Plain numbers.** A text that is a plain number (digits with a decimal point or comma, and a leading minus) is converted by the field itself, in the unit of the field, as before. Every other text is an expression.
+- **Commit.** A field whose text is more than a plain number contributes the text to the edit: `expressions` beside the spec, or `SetExpression` in the sketch. It goes into the draft as it is typed, so that a commit before the answer of `Evaluate` sends the text. The kernel evaluates it within the edit and decides whether a driver is kept. An error refuses the edit, and the field marks it at its place.
+- **Live view.** While the user types, the field asks the kernel with `Evaluate`, on a short debounce, and shows the value or marks the error at its place. Until the answer arrives the field is marked as pending. A commit does not wait for it. Once the answer is there, the field takes its value into the spec; an expression that names no variable then leaves the draft, which keeps only the value (row 1).
+- **The numbers of a draft.** The draft keeps expressions only for the numbers its spec has: every feature module names them (`FeatureModule.numbers`), and a change of the spec drops the expression of a number that goes, e.g. the length of an end that now runs through all. Removing a set of a Fillet or a Chamfer, a control of a set of a Fillet or an entry of Instances to Vary renumbers the expressions of the later ones as it renumbers their numbers (`withoutIndex`, with the set as the scope of a control). This is the client's side of "Numbers addressed by an index". A number that may be absent, such as the radius of a control of a Fillet that gives only a rho, is absent while its field is empty: an expression typed there goes into the draft once the answer of `Evaluate` made the number present, so a commit before that answer takes the number as absent.
+- **Fields outside the part** (rows 29 and 33) have no edit that evaluates: they ask `Evaluate` and send the value it answers. For a length, an angle or a percentage that is the value on the wire; a plain value is in the unit of the field and is converted as a plain number typed there is (a density from g/cm³ to g/mm³).
 - A driven field shows its value with the mark Σ, and its expression as a tooltip.
 - On focus, a driven field shows `=` and the expression for editing.
 - A driven number's handle in the view is shown but does not drag.
 
 **A sketch that fails with its driven values.** It is shown failed in the tree with the error of its solve, like a sketch whose model changed under it. Opening it shows the stored sketch, as for every failed sketch, here with dimensions its positions do not meet. Every edit of the open sketch solves, so the edits that go through are those that make it solvable: removing a dimension or a constraint the error names, or entering another expression or a value. Undoing the change of the table is the other way back.
 
-The evaluator of the UI (`evaluateExpression`, `enteredWireValue` and its entry conversions) is removed. The kernel's evaluator is the only one. The display conversions (`displayValue`) stay, because the wire carries radians and shares.
+The evaluator of the UI (`evaluateExpression`, `enteredWireValue`, `positiveWireValue` and its entry conversions) is removed. The kernel's evaluator is the only one. The conversions between the unit of a field and the wire (`displayValue`, `wireValue`) stay, because the wire carries radians and shares and the field converts plain numbers.
 
 **Dimension editor.** The sketch's dimension editor (`components/DimensionEditor.tsx`) works like a field. A driven dimension's label shows its value with Σ.
 
-**Equations dialog.** The command `equations` in the panel Tools opens a dialog that lists the variables in their order.
+**Equations dialog.** The command `equations` in the panel Tools of the Features tab opens a dialog that lists the variables in their order.
 
 - **Columns.** Each row has a name, an expression, and the value or the error. The value is shown with its unit: mm, °, or none.
-- **Editing.** Rows are added, with `D1`, `D2` … as the first free name, removed, and moved. Renaming a row is a rename, not a delete and an add.
-- **Live view.** While the user edits, the dialog asks `EvaluateVariables` and shows every row's value or error.
-- **OK.** OK sends `SetVariables`. It is disabled while any row has an error. A refusal (`InUse`, a count that is not whole, a dimension out of its range) is shown with the features it names and keeps the dialog open. A feature that fails with the new values fails in the tree after the dialog closed, like after any edit; one undo takes the change back.
+- **Editing.** Rows are added, with `D1`, `D2` … as the first free name, removed, and moved. Renaming a row is a rename, not a delete and an add: every row remembers the name it has in the part, and the texts stay as the user typed them.
+- **Live view.** While the user edits, the dialog asks `EvaluateVariables` with the renames (name in the part, current name) and shows every row's value or error.
+- **OK.** OK sends `SetVariables` with the expressions of the last answer, which have the renames applied, and the renames. It is disabled while any row has an error or the answer for the current rows is awaited. A refusal (`InUse`, a count that is not whole, a dimension out of its range) is shown with the features it names and keeps the dialog open. A feature that fails with the new values fails in the tree after the dialog closed, like after any edit; one undo takes the change back.
 - **Cancel.** Cancel changes nothing.
 
 i18n keys, English and German:
 
-- `command.equations`, `tip.equations`;
-- `equations.title`, `equations.name`, `equations.expression`, `equations.value`, `equations.add`, `equations.remove`, `equations.note` (explains Σ and `=`), `field.driven` (the tooltip "= {expression}");
-- `error.Expression.Syntax`, `error.Expression.UnknownName`, `error.Expression.Quantities`, `error.Expression.WrongQuantity.Length`, `error.Expression.WrongQuantity.Angle`, `error.Expression.NoValue.Divide`, `error.Expression.NoValue.Power`, `error.Expression.NoValue.Root`, `error.Expression.NoValue.Tangent`, `error.Expression.NoValue.Overflow`, `error.Expression.NotACount`;
-- `error.Variable.BadName`, `error.Variable.Reserved`, `error.Variable.Duplicate`, `error.Variable.Cycle`, `error.Variable.Upstream`, `error.Variable.InUse`.
+- `command.equations`, `tip.equations`, `panel.tools`;
+- `equations.title`, `equations.name`, `equations.expression`, `equations.value`, `equations.add`, `equations.remove`, `equations.moveUp`, `equations.moveDown`, `equations.upSymbol`, `equations.downSymbol`, `equations.empty`, `equations.note` (explains Σ and `=`), `equations.refused`, `field.driven` (the tooltip "= {expression}"), `field.drivenMark`, `dimension.driven`, `expression.unknownName`, and `parameter.<number>` for every number of a feature;
+- `error.Expression.Syntax`, `error.Expression.UnknownName`, `error.Expression.Quantities`, `error.Expression.WrongQuantity.Length`, `error.Expression.WrongQuantity.Angle`, `error.Expression.WrongQuantity.Plain`, `error.Expression.NoValue.Divide`, `error.Expression.NoValue.Power`, `error.Expression.NoValue.Root`, `error.Expression.NoValue.Tangent`, `error.Expression.NoValue.Overflow`, `error.Expression.NotACount`;
+- `error.Variable.BadName`, `error.Variable.Reserved`, `error.Variable.Duplicate`, `error.Variable.Expression`, `error.Variable.Cycle`, `error.Variable.Upstream`, `error.Variable.InUse`, `error.Driver.Missing`, `error.Sketch.WrongQuantity.Length`, `error.Sketch.WrongQuantity.Angle`, `error.Sketch.WrongQuantity.Plain`.
 
 ## Translation of old files
 
 The translator `kernel/crates/testing/src/fwpart.rs` works as follows.
 
-- **The table.** The old `variables` become the table, in file order. Old names and expressions are taken as they are, because the grammar is the old one. A variable the old application could not evaluate (`badName`, `badExpression`, `cyclicVariables`) is left out, with a note in the translation.
+- **The table.** The old `variables` become the table, in file order. Old names and expressions are taken as they are, because the grammar is the old one. A variable the old application could not evaluate either (a bad name, an expression without a value, a cycle, or one that names a variable left out) is left out, with a note in the translation. A variable whose expression mixes quantities, which the old application took, makes the part `Unsupported`.
 - **Feature numbers.** A feature field `"=expr"` becomes a driver of the number the translator puts the field into:
 
   | Old field | Number |
   |---|---|
   | `plane.offset` | Distance |
-  | `extrude.depth`, `surfaceExtrude.depth` | Extent for one side or symmetric; First or Second for two sides |
-  | `hole.depth` | HoleDepth |
-  | `cpattern.count` | Count(First) |
+  | `moveFace.distance` | Distance |
+  | `draft.angle` | Draft, where every drafted Face stands upright to the pull; where Faces lean, the angle of each Draft is the old one plus a measured lean, which is no expression of the old angle, and the part is `Unsupported` ([draft.md](draft.md)) |
+  | `extrude.depth`, `surfaceExtrude.depth` of a blind end | Extent for one side or symmetric; First or Second for two sides |
+  | `hole.depth` | HoleDepth, once the translator translates holes; until then a part with a hole is `Unsupported` |
+  | `cpattern.count`, `lpattern.count` | Count(First) |
 
   The translation from degrees to radians is the language's own, so the text is kept. Where the translator computes the new number from the old one in another way, it composes the expression as text: `-(expr)` for a reversed side, `(expr)/2` for a half. A field it cannot compose is `Unsupported`.
-- **Failed features.** An old feature whose expression failed had failed in the old part too. It is suppressed, like other features that failed there (`after` of the located file).
+- **Failed features.** An old feature whose expression has no value had failed in the old part too, because the old regeneration evaluated every expression of a feature before it built it. The part cannot hold a driver without a value (the part invariant), so such a feature is left out where features follow it, as a failed feature that cannot be translated is, rather than suppressed; as the last feature it makes the part `Unsupported`.
 - **Sketch dimensions.** A sketch constraint's `expr` becomes the expression of the dimension. The distances of the old application are unsigned, `|x_b − x_a| − v`. So are this kernel's, which keep their side from the state. So the text is kept. **This depends on the translation of sketch constraints, which does not exist yet.** Sketches are translated as solved positions without constraints, so the 168 dimension expressions of the corpus cannot be carried over until it does.
 - **Behaviour that changes.** Four things the earlier application accepted are refused or changed here:
   - a unit that mixes quantities (none in the corpus) is `Unsupported`;
@@ -458,9 +478,14 @@ UI (Vitest):
 
 ## Open points
 
-None. Decided at the sign-off:
+Decided at the sign-off:
 
 - **A sketch feature may store dimensions its stored positions do not meet, and the reader of a file no longer solves a sketch** (rule 3, "Reading a file"). It is the only one of the three ways that neither refuses a right change nor depends on which states of the part exist; the two others are under "Rejected alternatives". It changes one existing contract, that of `Sketch::from_content` and with it of `read_part`, and it removes a weakness the kernel has today without variables: a file whose sketch stops solving after a change of the solver would not open at all.
+
+Open since the build:
+
+- **Driving the numbers of Instances to Vary that depend on the seed** (row 33): the increment of a varied number and the value of a modified instance. Their kind is the kind of the varied number in the seed feature. To drive them, `Feature::parameters` of a pattern would have to take the kinds from its seed features, which the pattern names but does not hold; the part has them when it applies the table, so the rule would be a kind looked up across features, a decision that is not taken here.
+- **`hole.depth` of old files** waits for the translation of holes.
 
 A dependency, not a decision:
 
@@ -468,9 +493,17 @@ A dependency, not a decision:
 
 What the draft asked beyond this is decided in the text: no names of dimensions in an expression, the room for further functions and units, and millimetres as the plain length ("The language"); a constant expression stores its value (row 1); a used variable is not deleted (row 19); picked places are not driven, numbers are addressed by index, and a count is not varied ("Drivers"); the field commits without waiting for `Evaluate` ("UI"); `drivers` is a field of every variant ("File"); the numbers of an inserted part and of a Freeform come with those features ("Translation of old files").
 
-## Links to add
+## Corrections made while building
 
-The two new documents already link to each other. Links to add in existing files:
+The text above is the design as built. Against the signed-off text it differs in these points, each following from the principle:
 
-- From [pattern.md](pattern.md), at `VariedNumber` and `FeatureParameter`: the numbers of a feature are extended to all its numbers in [variables.md](variables.md).
-- From `README.md`, a bullet in the list of features: "Variables and expressions: a table of named numbers per part; every number of a feature and every sketch dimension can follow an expression of them. Principle and cases: `doc/variables.md`."
+- Rule 4 names the expression without a value under the new table as the general refusal; row 32 is that case, rows 8 and 16 are instances of it (`DriverRefusal`).
+- `InUse` is a refusal of the part (`VariableRefusal::InUse`), not an error of the table, because whether a variable is used is decided by the features.
+- The numbers of a pattern are `Spacing`, `Count`, `Increment`, `UpToOffset` and `ModifiedPlace` (there is no separate arm angle); the increments and values of Instances to Vary are not drivable yet (row 33, Open points).
+- Renames apply all at once; the table is sent in its new names with its expressions renamed by the kernel, and the renames rewrite the features only.
+- The open sketch takes an expression as one edit `SetExpression` with the evaluated value, and `SetValue` itself removes an expression, instead of batches of two edits: the kind of a dimension is known only in the sketch.
+- `from_content` keeps releasing relations without contact and settling copies; only its solve is replaced by the analysis at the stored state.
+- The client keeps expressions only for the numbers its spec has and renumbers them with a removed set or entry; the distance of an offset in a sketch is a number of a sketch tool (row 29).
+- The translator leaves out a feature whose expression has no value instead of suppressing it, translates `lpattern.count` as `cpattern.count`, reads the depth of an extrude only for a blind end, and cannot carry `hole.depth` while it does not translate holes.
+- Move Face, built beside this row, has its distance as its number (`Distance`, a length) and carries the old `moveFace.distance`. A driven length that is not above 0 goes the way of a typed one: accepted, and the feature fails at regeneration with `ParameterError::check_length` (row 18).
+- Draft, built beside this row, has its angle as its number (`Draft`, an angle, the number the draft of an extrusion has) and carries the old `draft.angle` where its Faces stand upright to the pull. A driven angle outside (0°, 90°) goes the way of a typed one: accepted, and the feature fails at regeneration with `ParameterError::check_draft_angle` (row 18).

@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 
 use pm_errors::{BugId, BugKind, BugPayload};
+use pm_expression::VariableTable;
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
@@ -515,6 +516,31 @@ pub enum ParameterError {
     },
     /// Fillet, chamfer: no edge was blended, because all came from faces and are smooth or open.
     NothingToBlend,
+    /// Fillet: a control of a set with neither a size nor a rho.
+    ControlWithoutValue {
+        /// The index of the set.
+        set: usize,
+        /// The index of the control in the set.
+        control: usize,
+    },
+    /// Fillet: the fraction of a control place inside an edge outside (0, 1), both ends excluded: at the ends the place
+    /// is a vertex.
+    ControlFractionOutOfRange {
+        /// The fraction.
+        fraction: f64,
+    },
+    /// Fillet: two controls of a set name the same place.
+    ControlsCoincide {
+        /// The index of the set.
+        set: usize,
+        /// The indices of the two controls in the set.
+        controls: Vec<usize>,
+    },
+    /// Fillet: a size of a control below 0.
+    LengthNegative {
+        /// The length.
+        length: f64,
+    },
     /// Chamfer: an angle outside (0, π/2), both ends excluded.
     ChamferAngleOutOfRange {
         /// The angle, in rad.
@@ -867,6 +893,8 @@ pub struct BugFile {
     pub version: String,
     /// The features of the part with their parameters and references, to build the model from the start.
     pub features: Vec<Feature>,
+    /// The variables of the part, whose values the driven numbers of the features hold.
+    pub variables: VariableTable,
     /// The index of the feature that failed.
     pub feature: usize,
     /// The state before the feature, to run only this feature; a bug in an earlier feature then does not hide it.

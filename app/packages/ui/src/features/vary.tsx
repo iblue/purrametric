@@ -1,13 +1,22 @@
 // Instances to vary of a pattern of features on its page: numbers of the seed (parameters of seed features, dimensions
 // of the sketches they use) that change from instance to instance by an increment per direction, and instances with
-// numbers of their own. Which numbers a seed feature has,
-// with its values and units, the kernel tells with the preview; the page only lists and edits them.
-import type { FeatureParameter, NameId, Revived, SeedParameterView, VariedNumber, Vary } from '@purrametric/protocol';
+// numbers of their own. Which numbers a seed feature has, with its values and units, the kernel tells with the preview;
+// the page only lists and edits them.
+import type {
+  FeatureParameter,
+  NameId,
+  OfTwo,
+  Revived,
+  SeedParameterView,
+  VariedNumber,
+  Vary,
+} from '@purrametric/protocol';
 import { type AppState, shownAnswer } from '@purrametric/store';
 import { useState } from 'react';
 
-import { useAppState, useNameLabel, useTranslate } from '../context';
-import type { MessageKey } from '../i18n/i18n';
+import { useAppState, useNameLabel, useTranslate, useUiContext } from '../context';
+import type { MessageKey, Translate } from '../i18n/i18n';
+import { unitOfKind } from './expression';
 import { CheckField, ChoiceField, type CodeOption, MeasureField, WholeNumberField } from './fields';
 
 /** Instances to vary in the parameters of a pattern. */
@@ -29,8 +38,8 @@ const FIRST_INDEX = 1;
 type Number = Revived<VariedNumber>;
 
 /**
- * A key that tells numbers of the seed apart: the feature or sketch, and the kind of the parameter with its set, or the
- * dimension.
+ * A key that tells numbers of the seed apart: the feature or sketch, and the kind of the parameter with every field
+ * that tells it apart from the numbers of its kind (its set, its control, its side, …), or the dimension.
  *
  * # Preconditions
  * None.
@@ -40,10 +49,16 @@ export function parameterKey(feature: NameId, number: Number): string {
     return `${feature}:dimension:${number.dimension}`;
   }
   const { parameter } = number;
-  return 'set' in parameter ? `${feature}:${parameter.type}:${parameter.set}` : `${feature}:${parameter.type}`;
+  // Every field besides the type tells numbers of one type apart (the set, the side, the direction, the entry, the
+  // axis), in the order of their names, so that the key does not depend on the order the fields were written in.
+  const fields = Object.entries(parameter)
+    .filter(([field]) => field !== 'type')
+    .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, value]) => String(value));
+  return [String(feature), parameter.type, ...fields].join(':');
 }
 
-/** The text of a number of a feature's parameters, e.g. "Radius 2" for the radius of the second set of a fillet. */
+/** The label of each type of number of a feature's parameters, e.g. "Radius" for the radius of a set of a fillet. */
 const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], MessageKey>> = {
   extent: 'parameter.extent',
   first: 'parameter.first',
@@ -52,6 +67,9 @@ const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], Messa
   chamferFirst: 'parameter.chamferFirst',
   chamferSecond: 'parameter.chamferSecond',
   chamferAngle: 'parameter.chamferAngle',
+  controlSize: 'parameter.controlSize',
+  controlRho: 'parameter.controlRho',
+  controlFraction: 'parameter.controlFraction',
   distance: 'parameter.distance',
   angle: 'parameter.angle',
   twist: 'parameter.twist',
@@ -59,7 +77,81 @@ const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], Messa
   holeDepth: 'parameter.holeDepth',
   headDiameter: 'parameter.headDiameter',
   headDepth: 'parameter.headDepth',
+  endOffset: 'parameter.endOffset',
+  startOffset: 'parameter.startOffset',
+  draft: 'parameter.draft',
+  secondDraft: 'parameter.secondDraft',
+  conicShape: 'parameter.conicShape',
+  headAngle: 'parameter.headAngle',
+  tipAngle: 'parameter.tipAngle',
+  threadDiameter: 'parameter.threadDiameter',
+  threadPitch: 'parameter.threadPitch',
+  threadDepth: 'parameter.threadDepth',
+  engagement: 'parameter.engagement',
+  pitch: 'parameter.pitch',
+  height: 'parameter.height',
+  revolutions: 'parameter.revolutions',
+  taper: 'parameter.taper',
+  startAngle: 'parameter.startAngle',
+  spacing: 'parameter.spacing',
+  count: 'parameter.count',
+  increment: 'parameter.increment',
+  upToOffset: 'parameter.upToOffset',
+  modifiedPlace: 'parameter.modifiedPlace',
+  thickness: 'parameter.thickness',
+  strength: 'parameter.strength',
+  vector: 'parameter.vector',
+  factor: 'parameter.factor',
+  share: 'parameter.share',
 };
+
+/**
+ * The numbers of the modified instances of Instances to Vary of a pattern: the own place of each along each direction
+ * or arm it has one for.
+ *
+ * # Preconditions
+ * None.
+ */
+export function modifiedPlaceNumbers(vary: VarySpec): readonly Revived<FeatureParameter>[] {
+  return vary.modified.flatMap((modified, entry) => [
+    ...(modified.first === null ? [] : [{ type: 'modifiedPlace', entry, direction: 'first' } as const]),
+    ...(modified.second === null ? [] : [{ type: 'modifiedPlace', entry, direction: 'second' } as const]),
+  ]);
+}
+
+/** The number of the first or the second side, direction or arm, as a label counts them. */
+const OF_TWO_NUMBERS: Readonly<Record<OfTwo, number>> = { first: 1, second: 2 };
+
+/**
+ * The text of a number of a feature, e.g. "Radius 2" for the radius of the second set of a fillet, "Radius at control
+ * point 2 1" for the radius of the first control of that set, or "Vector X" for the x coordinate of the vector of a
+ * move: its label, then what tells it apart from the numbers of its type, counted from 1.
+ *
+ * # Preconditions
+ * None.
+ */
+export function parameterText(t: Translate, parameter: Revived<FeatureParameter>): string {
+  const parts = [t(PARAMETER_LABELS[parameter.type])];
+  if ('set' in parameter) {
+    parts.push(String(parameter.set + 1));
+  }
+  if ('control' in parameter) {
+    parts.push(String(parameter.control + 1));
+  }
+  if ('entry' in parameter) {
+    parts.push(String(parameter.entry + 1));
+  }
+  if ('side' in parameter) {
+    parts.push(String(OF_TWO_NUMBERS[parameter.side]));
+  }
+  if ('direction' in parameter) {
+    parts.push(String(OF_TWO_NUMBERS[parameter.direction]));
+  }
+  if ('axis' in parameter) {
+    parts.push(t(`axis.${parameter.axis}`));
+  }
+  return parts.join(' ');
+}
 
 /**
  * The numbers of the seed features of the open page of a pattern, as the kernel reported them with the preview shown
@@ -172,6 +264,7 @@ export interface VaryRowsProps {
  */
 export function VaryRows({ vary, change, twoDirections, placeUnit }: VaryRowsProps) {
   const t = useTranslate();
+  const { app } = useUiContext();
   const nameLabel = useNameLabel();
   const numbers = useAppState(pageSeedParameters);
   const [index, setIndex] = useState({ first: 2, second: 1 });
@@ -181,9 +274,7 @@ export function VaryRows({ vary, change, twoDirections, placeUnit }: VaryRowsPro
     if (number.type === 'dimension') {
       return `${nameLabel(feature)}: ${nameLabel(number.dimension)}`;
     }
-    const { parameter } = number;
-    const set = 'set' in parameter ? ` ${parameter.set + 1}` : '';
-    return `${nameLabel(feature)}: ${t(PARAMETER_LABELS[parameter.type])}${set}`;
+    return `${nameLabel(feature)}: ${parameterText(t, number.parameter)}`;
   };
   const options: readonly CodeOption<string>[] = [
     { value: '', code: t('pattern.varyChoose') },
@@ -200,7 +291,7 @@ export function VaryRows({ vary, change, twoDirections, placeUnit }: VaryRowsPro
     <>
       {numbers.length === 0 && <div className="pm-selhint">{t('pattern.varyHint')}</div>}
       {vary.variations.map((variation, i) => {
-        const unit = find(variation.feature, variation.number)?.angle === true ? 'angle' : 'length';
+        const unit = unitOfKind(find(variation.feature, variation.number)?.kind ?? 'length');
         const set = (next: typeof variation) =>
           change({ ...vary, variations: vary.variations.map((v, k) => (k === i ? next : v)) });
         return (
@@ -241,13 +332,17 @@ export function VaryRows({ vary, change, twoDirections, placeUnit }: VaryRowsPro
           }}
         />
       )}
-      {vary.modified.map((modified) => {
+      {vary.modified.map((modified, entry) => {
         const { first, second } = modified.index;
         return (
           <div key={`${first}-${second}`} className="pm-selwrap">
             <div className="pm-label">
               {t('pattern.instance', { first, second })}
-              {remove(() => change({ ...vary, modified: vary.modified.filter((m) => m !== modified) }))}
+              {remove(() => {
+                // The expressions of the places of later entries follow them to their new indices.
+                app.actions.removeNumbers('entry', entry);
+                change({ ...vary, modified: vary.modified.filter((m) => m !== modified) });
+              })}
             </div>
             {alongs.map((along) => {
               const place = modified[along];
@@ -261,6 +356,7 @@ export function VaryRows({ vary, change, twoDirections, placeUnit }: VaryRowsPro
                   {place !== null && (
                     <MeasureField
                       label="pattern.ownPlace"
+                      number={{ type: 'modifiedPlace', entry, direction: along }}
                       unit={placeUnit}
                       range="any"
                       value={place}
@@ -282,7 +378,7 @@ export function VaryRows({ vary, change, twoDirections, placeUnit }: VaryRowsPro
                   </div>
                   <MeasureField
                     label="pattern.modifiedValue"
-                    unit={number?.angle === true ? 'angle' : 'length'}
+                    unit={unitOfKind(number?.kind ?? 'length')}
                     range="any"
                     value={value.value}
                     change={(next) => {

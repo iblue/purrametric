@@ -10,11 +10,12 @@ import {
   type FeaturePageProps,
   ghostPreview,
   nameListField,
+  noNumbers,
+  ON_BOTH_TABS,
   openPage,
   pickedBody,
   type SelectionField,
   type SpecOf,
-  ON_BOTH_TABS,
 } from './feature-module';
 import { type ResultKind, tabResultKind } from './tool-body';
 
@@ -144,6 +145,7 @@ export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
   kind: 'boolean',
   icon: 'boolean',
   label: 'token.Boolean',
+  numbers: noNumbers,
   fields: (spec) => (spec.operation.type === 'subtract' ? [TARGETS, TOOLS] : [BODIES]),
   previewable: complete,
   previewModes: true,

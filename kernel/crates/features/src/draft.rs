@@ -14,6 +14,7 @@ use pm_topology::{BodyId, FaceId};
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::local_face::{offset_failure, solids_of};
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::plane_choice::PlaneChoice;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
@@ -117,6 +118,11 @@ impl DraftFeature {
     /// Whether the faces joined to those chosen along smooth edges are drafted as well.
     pub fn propagate(&self) -> bool {
         self.propagate
+    }
+
+    /// The numbers the feature has, to read or write: the draft angle.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Draft, NumberSlot::angle(&mut self.angle))]
     }
 
     /// The references: the face or construction plane of the neutral plane ([`PlaneChoice::On`]), then the faces.

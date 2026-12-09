@@ -11,11 +11,13 @@ import type { MeshQualityView } from "./MeshQualityView";
 import type { NameId } from "./NameId";
 import type { NameNode } from "./NameNode";
 import type { NamedBody } from "./NamedBody";
+import type { NumberKindView } from "./NumberKindView";
 import type { SketchOp } from "./SketchOp";
 import type { SubdElement } from "./SubdElement";
 import type { SubdExport } from "./SubdExport";
 import type { SubdOp } from "./SubdOp";
 import type { SubdSelectQuery } from "./SubdSelectQuery";
+import type { VariableView } from "./VariableView";
 import type { ViewKind } from "./ViewKind";
 
 /**
@@ -324,7 +326,25 @@ name: string,
 /**
  * The file of the font (TrueType).
  */
-data: Bytes, } | { "type": "captureBug", 
+data: Bytes, } | { "type": "evaluate", 
+/**
+ * The expression as typed, with or without a leading `=`.
+ */
+text: string, 
+/**
+ * The kind of the number it is typed for.
+ */
+kind: NumberKindView, } | { "type": "evaluateVariables", 
+/**
+ * The table, with the names as the dialog shows them.
+ */
+variables: Array<VariableView>, 
+/**
+ * Variables renamed since the expressions of `variables` were written, as pairs (old name, new name): every
+ * expression that names the first names the second afterwards, where the second is the valid name of exactly
+ * one row.
+ */
+renames: Array<[string, string]>, } | { "type": "captureBug", 
 /**
  * The change of the feature list the user is drafting on a page of a feature, if any. Ignored while a sketch
  * is open: then the attempt is the open sketch.

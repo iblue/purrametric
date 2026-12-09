@@ -3,7 +3,7 @@ import { createApp, memoryFonts, memoryLibrary } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { complete, newBoolean, operationOf } from './boolean-feature';
-import { FEATURES, SPEC_NAMES } from './registry';
+import { FEATURES, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 /** A renaming that moves every name by 100. */
 function plus(name: number): number {
@@ -69,6 +69,7 @@ describe('the boolean feature', () => {
       fonts: memoryFonts(),
       now: () => 0,
       specNames: SPEC_NAMES,
+      specNumbers: SPEC_NUMBERS,
     }).store.getState();
     expect(newBoolean(state, 'solid')).toEqual({ type: 'boolean', operation: { type: 'unite', bodies: [] } });
   });
@@ -81,6 +82,7 @@ describe('the boolean feature', () => {
       fonts: memoryFonts(),
       now: () => 0,
       specNames: SPEC_NAMES,
+      specNumbers: SPEC_NUMBERS,
     }).store.getState();
     expect(newBoolean(state, 'surface')).toEqual({
       type: 'boolean',

@@ -18,7 +18,7 @@ const CLOSED_FORM: f64 = 1e-9;
 fn conic(radius: f64, rho: f64) -> Arc<BlendSection> {
     Arc::new(BlendSection::Conic {
         radius: Law::Constant(radius),
-        rho,
+        rho: Law::Constant(rho),
     })
 }
 

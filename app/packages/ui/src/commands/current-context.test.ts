@@ -2,7 +2,7 @@ import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { createApp, createBugReporter, memoryFonts, memoryLibrary } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import { SPEC_NAMES } from '../features/registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { createUiStore } from '../ui-store';
 import type { UiEnvironment } from './command';
 import { currentCommandContext, runShortcut } from './current-context';
@@ -29,6 +29,7 @@ function context() {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   });
   const reporter = createBugReporter({ app, client: { report: () => Promise.resolve('bug-reports/r') } });
   return { reporter, context: currentCommandContext(app, createUiStore('en'), ENVIRONMENT, null, null, reporter) };

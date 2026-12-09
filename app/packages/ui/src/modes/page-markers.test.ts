@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { FeatureMarker } from '../features/feature-module';
 import { instanceMarkers, toggledSkip } from '../features/pattern';
-import { SPEC_NAMES } from '../features/registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { KNOB_HIT_PX } from './parameter-marks';
 import { markerAt, markerEmphasized, pageMarkers, paintMarker, TAG_HIT_PX } from './page-markers';
 
@@ -68,6 +68,7 @@ function editing(type: 'linearPattern' | 'mirror'): Mode {
       spec,
       awaiting: [],
       previewable: true,
+      expressions: [],
       accepted: null,
       previewMode: 'ghost',
       reference: 'Main',
@@ -78,6 +79,7 @@ function editing(type: 'linearPattern' | 'mirror'): Mode {
         connectors: null,
         instances: ROW,
         seedParameters: [],
+        fillet: null,
         changedObjects: [],
       },
     },
@@ -93,6 +95,7 @@ function stateIn(mode: Mode): AppState {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   }).store.getState();
   return { ...state, mode };
 }

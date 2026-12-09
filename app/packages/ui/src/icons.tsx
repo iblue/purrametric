@@ -325,6 +325,10 @@ const BODIES = {
     ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
     `<circle cx="13" cy="13" r="5.6" stroke="${INK}" stroke-width="1.6"/>` +
     `<path d="M17 17L21.5 21.5" stroke="${INK}" stroke-width="2.6"/>`,
+  equations:
+    `<path d="M17.00 4.00L7.00 4.00L12.60 12.00L7.00 20.00L17.00 20.00" fill="none" stroke="${INK}"` +
+    ` stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M17.00 4.00L17.00 6.60M17.00 20.00L17.00 17.40" fill="none" stroke="${A}" stroke-width="${LINE_WIDTH}"/>`,
   measure:
     `<path d="M12.00 6.80L18.41 10.50L12.00 14.20L5.59 10.50Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M5.59 10.50L12.00 14.20L12.00 21.60L5.59 17.90Z" fill="${GREY_MID}" stroke="none"/>` +

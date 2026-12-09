@@ -5,6 +5,7 @@
 
 use std::cmp::Ordering;
 
+use pm_expression::NumberKind;
 use pm_naming::{Name, Reference};
 use pm_numerics::{Transform, Vec3, compare_exact};
 use pm_topology::{BodyId, ImageError, World};
@@ -13,7 +14,7 @@ use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::copies::{CopyOf, copy_threads, image};
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::parameter::FeatureParameter;
+use crate::parameter::{Coordinate, FeatureParameter, NumberSlot};
 use crate::plane_choice::PointChoice;
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
@@ -299,13 +300,30 @@ impl TransformFeature {
         *slot = reference;
     }
 
-    /// The number of the parameter `parameter`: the distance of a translation along a direction
-    /// ([`FeatureParameter::Distance`]) or the angle of a rotation ([`FeatureParameter::Angle`]); none for any other.
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
-        match (&mut self.motion, parameter) {
-            (Motion::Along { distance, .. }, FeatureParameter::Distance) => Some(distance),
-            (Motion::Rotate { angle, .. }, FeatureParameter::Angle) => Some(angle),
-            _ => None,
+    /// The numbers the transform has as it is, to read or write: the coordinates of the vector of a translation, the
+    /// distance along a direction, the angle of a rotation, the factor of a scaling.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        match &mut self.motion {
+            Motion::Translate(vector) => vec![
+                (
+                    FeatureParameter::Vector(Coordinate::X),
+                    NumberSlot::length(&mut vector.x),
+                ),
+                (
+                    FeatureParameter::Vector(Coordinate::Y),
+                    NumberSlot::length(&mut vector.y),
+                ),
+                (
+                    FeatureParameter::Vector(Coordinate::Z),
+                    NumberSlot::length(&mut vector.z),
+                ),
+            ],
+            Motion::Along { distance, .. } => vec![(FeatureParameter::Distance, NumberSlot::length(distance))],
+            Motion::Rotate { angle, .. } => vec![(FeatureParameter::Angle, NumberSlot::angle(angle))],
+            Motion::Scale { factor, .. } => {
+                vec![(FeatureParameter::Factor, NumberSlot::Real(NumberKind::Plain, factor))]
+            }
+            Motion::Between { .. } => Vec::new(),
         }
     }
 

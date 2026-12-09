@@ -2,6 +2,7 @@
 // plane, so that the part can leave a mould along the pull. The pull is the normal of the neutral plane, away from the
 // material for a planar face, and reversed on request. The faces around them follow, and every face keeps its name;
 // which faces can be drafted and where they meet again, the kernel decides.
+import type { FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -72,6 +73,7 @@ function DraftPage({ spec, failure, change }: FeaturePageProps<'draft'>) {
       <SelectionBox field={FACES} spec={spec} change={change} />
       <MeasureField
         label="draft.angle"
+        number={DRAFT}
         unit="angle"
         range="acute"
         value={spec.angle}
@@ -90,11 +92,18 @@ function DraftPage({ spec, failure, change }: FeaturePageProps<'draft'>) {
   );
 }
 
+/** The number of the draft angle. */
+const DRAFT: Revived<FeatureParameter> = { type: 'draft' };
+
+/** The numbers of a draft: its angle. */
+const ANGLE_NUMBERS: readonly Revived<FeatureParameter>[] = [DRAFT];
+
 /** The draft feature in the registry. */
 export const DRAFT_FEATURE: FeatureModule<'draft'> = {
   kind: 'draft',
   icon: 'draft',
   label: 'token.Draft',
+  numbers: () => ANGLE_NUMBERS,
   fields: () => [NEUTRAL, FACES],
   previewable: complete,
   previewModes: true,

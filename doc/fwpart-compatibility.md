@@ -28,8 +28,8 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | # | What is built | Documents | After | Status |
 |---|---|---|---|---|
 | 1 | The sweep takes every spine: a rational NURBS curve by its higher derivatives, a Curve on a Surface by its fit in space | [pipe-cut.md](pipe-cut.md) (Open points, 2), [curve-features.md](curve-features.md) (principle 6), [sweep.md](sweep.md) | | built |
-| 2 | Variables and expressions | [variables.md](variables.md) | | not built |
-| 3 | Variable fillet, stage 1 | [fillet-variable.md](fillet-variable.md) | | not built |
+| 2 | Variables and expressions | [variables.md](variables.md) | | built |
+| 3 | Variable fillet, stage 1 | [fillet-variable.md](fillet-variable.md) | | built |
 | 4 | Move Face, with the rule of the local face operations | [local-face-operations.md](local-face-operations.md), [move-face.md](move-face.md) | | built |
 | 5 | Draft | [draft.md](draft.md) | 1, 4 | not built |
 | 6 | Dome, with the pole of the sweep Surface before it | [dome.md](dome.md) | 4 | not built |

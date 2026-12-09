@@ -16,6 +16,7 @@
 //!
 //! The copy of an object a seed feature creates is named after the object ([`crate::copies::Creator`]).
 
+use pm_expression::{Number, NumberKind};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Box3, Transform};
 use pm_sketch::{SketchEdit, SketchRef};
@@ -270,26 +271,32 @@ pub struct SeedNumber {
     pub feature: Name,
     /// The number.
     pub number: VariedNumber,
-    /// Its value in the seed, in mm or rad.
+    /// Its value in the seed, in the unit of its kind (mm, rad, a share, plain).
     pub value: f64,
-    /// Whether it is an angle; else a length.
-    pub angle: bool,
+    /// Its kind; never a count.
+    pub kind: NumberKind,
 }
 
-/// The numbers of the seed features `features` in `state`, the state before the pattern: per feature in their order
-/// its parameters ([`Feature::parameters`]), then per sketch they use ([`used_sketches`]) its dimensions in the order of
-/// the sketch.
+/// The real numbers of the seed features `features` in `state`, the state before the pattern: per feature in their
+/// order its parameters ([`Feature::parameters`]) but its counts, then per sketch they use ([`used_sketches`]) its
+/// dimensions in the order of the sketch. A count is no number a pattern varies: an increment of a count from instance
+/// to instance has no meaning the pattern could build.
 ///
 /// # Cost
 /// O(parameters + constraints of the sketches used).
 pub fn seed_numbers(features: &[&Feature], state: &State) -> Vec<SeedNumber> {
     let parameters = features.iter().flat_map(|f| {
-        f.parameters().into_iter().map(|(parameter, value, angle)| SeedNumber {
-            feature: f.name().clone(),
-            number: VariedNumber::Parameter(parameter),
-            value,
-            angle,
-        })
+        f.parameters()
+            .into_iter()
+            .filter_map(|(parameter, kind, number)| match number {
+                Number::Real(value) => Some(SeedNumber {
+                    feature: f.name().clone(),
+                    number: VariedNumber::Parameter(parameter),
+                    value,
+                    kind,
+                }),
+                Number::Count(_) => None,
+            })
     });
     let dimensions = used_sketches(state, features).into_iter().flat_map(|sketch| {
         let entry = state.sketch(&sketch).expect("a used sketch is solved in the state");
@@ -297,12 +304,11 @@ pub fn seed_numbers(features: &[&Feature], state: &State) -> Vec<SeedNumber> {
             .sketch
             .constraints()
             .filter_map(|(_, c)| {
-                let value = c.constraint.value()?;
                 Some(SeedNumber {
                     feature: sketch.clone(),
                     number: VariedNumber::Dimension(c.name.clone()),
-                    value,
-                    angle: c.constraint.is_angle(),
+                    value: c.constraint.value()?,
+                    kind: c.constraint.number_kind()?,
                 })
             })
             .collect::<Vec<_>>()
@@ -315,7 +321,7 @@ pub fn seed_numbers(features: &[&Feature], state: &State) -> Vec<SeedNumber> {
 ///
 /// # Errors
 /// [`ParameterError::VariedNotSeed`] for a feature that is neither; [`ParameterError::NoSuchParameter`] for a number
-/// it does not have.
+/// it does not have, and for a count, which a pattern does not vary.
 pub(crate) fn seed_value(
     features: &[&Feature],
     state: &State,
@@ -333,7 +339,11 @@ pub(crate) fn seed_value(
             .iter()
             .find(|f| f.name() == feature)
             .ok_or_else(not_seed)?
-            .parameter(*parameter)
+            .number(*parameter)
+            .and_then(|number| match number {
+                Number::Real(value) => Some(value),
+                Number::Count(_) => None,
+            })
             .ok_or_else(missing),
         VariedNumber::Dimension(dimension) => {
             if !used_sketches(state, features).contains(feature) {
@@ -549,9 +559,8 @@ fn copy_features(
         feature.carry(motion);
         for (_, number, value) in values.iter().filter(|(name, _, _)| name == seed.name()) {
             if let VariedNumber::Parameter(parameter) = number {
-                *feature
-                    .parameter_mut(*parameter)
-                    .expect("the values of an instance are of parameters its seed features have") = *value;
+                // The values of an instance are of real numbers its seed features have ([`seed_value`]).
+                feature = feature.with_number(*parameter, Number::Real(*value));
             }
         }
         let next = {

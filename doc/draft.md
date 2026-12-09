@@ -78,6 +78,8 @@ The decision of every Edge and Vertex is the table of [local-face-operations.md]
 | a neighbour that runs out partly (a chamfer narrowed to nothing) | `Operation.Offset.Collapses` until the skin builds it | the same table |
 | Faces of several Bodies | each Body drafted; one failure leaves all as they were | one plan, then the Bodies replaced |
 
+*Superseded, not built:* the section "Rounds and chamfers" of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), written after this design was built, takes every round and chamfer that touches a changed Face out of the solid and builds it again on the result. Once it is built, it replaces the two rows of a round above and their tests: a round beside a drafted side follows the side, tangent to it, instead of being cut back or lost. Whether a round in the smooth closure of `propagate` is drafted into a Cone (the row "both drafted") or taken out and built again (rule 2 there) is the one point the two documents decide differently; it is decided there before that section is built (open point 5).
+
 ## Feature definition
 
 **Parameters.**
@@ -104,7 +106,9 @@ A new feature on the page: the neutral plane Top, the selected Faces of solids, 
 
 **As a seed of a pattern or a mirror** ([pattern.md](pattern.md), sections 8 and 17): the Faces are replaced by those of the instance where an earlier seed feature made them (rule 2), and so is a neutral Face; a base plane or a construction plane outside the seed stays where it is and is solved anew (rule 3), and with it the pull. Under a reflection nothing is reversed: a neutral Face takes its side of the material along, and a construction plane that is a seed gets the reflected normal (section 14 there). Where the plane stays and the reflection reverses the pull (a mirror at the neutral plane itself), the instance is therefore drafted along the pull of the seed and is not its mirror image, as an end up to a Face is solved anew for an instance; whoever wants the image mirrors the Body. Like a Fillet, a Draft is patterned only together with the feature that makes its Faces.
 
-**Protocol and file.** `FeatureSpec::Draft { neutral, faces, angle, flip, propagate }` in `pm-protocol` (types generated for the UI); `FeatureFile::Draft { name, suppressed, neutral: PlaneChoiceFile, faces, angle, flip, propagate }` in `pm-api`, with `flip` and `propagate` written only when true.
+**The angle as a number.** The angle is the number `FeatureParameter::Draft` of the feature, an angle, which a variable of the part can drive ([variables.md](variables.md)): the page enters it as every number field does, and the feature lists it in `Feature::parameters`.
+
+**Protocol and file.** `FeatureSpec::Draft { neutral, faces, angle, flip, propagate }` in `pm-protocol` (types generated for the UI); `FeatureFile::Draft { name, suppressed, drivers, neutral: PlaneChoiceFile, faces, angle, flip, propagate }` in `pm-api`, with `drivers` written only where there are any and `flip` and `propagate` only when true.
 
 ## Algorithm
 
@@ -197,7 +201,7 @@ The translator of old part files (today `pm-testing`, module `fwpart`) gets `"dr
 | `id`, `name`, `num`, `suppressed`, the document's `rollback` | key, display name, number, suppression, rollback | as for every feature: a suppressed one is left out, the features of the kernel made from it are kept under the `id`, the kernel names them by their token |
 | `neutral` `{kind: "std" \| "feature" \| "face", id}` | the neutral plane | `Builder::plane_choice`, which gives the `PlaneChoice` and whether its normal runs against the old one (`turned`, only the old top plane) |
 | `faces` | names of Faces | `Builder::faces` per name, by the points of the block `located` |
-| `angle` | degrees, relative to each Face, default 0 | radians, made absolute per Face (below); an expression is refused, as the translator refuses every expression until [variables.md](variables.md) is built, and can follow its variables afterwards only where the angle needs no mapping (β = 0 for every Face) |
+| `angle` | degrees, relative to each Face, default 0 | radians, made absolute per Face (below). An expression of variables ([variables.md](variables.md)) drives the angle where it needs no mapping: where every Face stands upright to the pull (β = 0), the one Draft takes the old angle, and its expression, composed as `-(…)` where the Draft takes the old angle negated. Where Faces lean, the angle of each Draft is the old one plus a measured lean, which is no expression of the old angle: `Unsupported` |
 | `flip` | reverses the pull | `flip` = old `flip` XOR `turned` |
 | `propagate` | the closure by the normals at the middle of each Edge | `propagate` |
 
@@ -263,11 +267,15 @@ Where the old draft found that the topology did not keep, it cut planar drafts t
 
 ## Open points
 
-None. Decided at the sign-off:
+Decided at the sign-off:
 
 2. **The pull from a Face points into the material**, as the earlier application did.
 3. **Faces outside the table are `NotDraftable`**.
 4. **Other draft types** (parting line, step draft) are not part of this feature. A parting line draft is the same rule with the parting Edges as the neutral curve.
+
+Opened after the sign-off:
+
+5. **A round in the smooth closure.** This design drafts it with its side into a Cone tangent to the turned Plane (row "a side Plane tangent to a round, both drafted"); rule 2 of "Rounds and chamfers" in [local-face-operations.md](local-face-operations.md#rounds-and-chamfers) takes a blend whose own image is not the identity out and builds it again between the drafted side and its other support.
 
 ## Links
 

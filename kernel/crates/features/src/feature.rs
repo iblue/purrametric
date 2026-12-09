@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use pm_expression::{Expression, Number, NumberKind};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::Transform;
 
@@ -13,7 +14,7 @@ use crate::draft::DraftFeature;
 use crate::error::FeatureError;
 use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
-use crate::fillet::FilletFeature;
+use crate::fillet::{ControlMarker, FilletFeature};
 use crate::helix_feature::HelixFeature;
 use crate::hole::HoleFeature;
 use crate::hollow::HollowFeature;
@@ -23,7 +24,7 @@ use crate::meownurbs::MeowNurbsFeature;
 use crate::mirror::MirrorFeature;
 use crate::move_face::MoveFaceFeature;
 use crate::offset_surface::OffsetSurfaceFeature;
-use crate::parameter::{FeatureParameter, ParameterLocation};
+use crate::parameter::{FeatureParameter, NumberSlot, ParameterLocation};
 use crate::pattern::{InstanceMarker, PatternFeature};
 use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
@@ -39,22 +40,61 @@ use crate::thicken::ThickenFeature;
 use crate::transform::TransformFeature;
 use crate::trim_surface::TrimSurfaceFeature;
 
-/// What every feature has apart from its parameters: its name and whether it is suppressed.
+/// What every feature has apart from its parameters: its name, whether it is suppressed, and the drivers of its
+/// numbers.
 ///
-/// Invariant: none beyond its fields. Not suppressed when a feature is created.
+/// Invariant: the drivers are sorted by their number, each number once. Established by [`Feature::set_drivers`]. Not
+/// suppressed and without drivers when a feature is created.
+///
+/// # Cost
+/// The name, a flag and a vector of drivers, each a number and a pointer to its expression (24 bytes).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeatureHeader {
     name: Name,
     suppressed: bool,
+    drivers: Vec<(FeatureParameter, Expression)>,
 }
 
 impl FeatureHeader {
-    /// The header of a new feature named `name`, not suppressed.
+    /// The header of a new feature named `name`, not suppressed and without drivers.
     pub(crate) fn new(name: Name) -> FeatureHeader {
         FeatureHeader {
             name,
             suppressed: false,
+            drivers: Vec::new(),
         }
+    }
+
+    /// Per driven number the expression of variables of the part whose value it holds, sorted by the number. The same
+    /// as [`Feature::drivers`] of its feature.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_expression::{Expression, Number, Variable, VariableTable};
+    /// use pm_features::{EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureParameter, ProfileResult,
+    ///     ToolOperation};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// # let region = Reference::restore(EntityKind::Region, Name::numbered(None, Token::Region, 1));
+    /// # let blind = ExtrudeExtent::OneSide(EndCondition::Blind(5.0));
+    /// # let result = ProfileResult::Solid(ToolOperation::NewBody);
+    /// # let name = Name::numbered(None, Token::Extrude, 1);
+    /// let mut extrusion = Feature::Extrude(ExtrudeFeature::new(name, vec![region], blind, false, result));
+    /// let depth = Expression::parse("=h + 1").expect("an expression");
+    /// extrusion.set_drivers(vec![(FeatureParameter::Extent, depth.clone())]);
+    /// let Feature::Extrude(e) = &extrusion else { unreachable!() };
+    /// assert_eq!(e.header().drivers(), extrusion.drivers());
+    /// ```
+    pub fn drivers(&self) -> &[(FeatureParameter, Expression)] {
+        &self.drivers
+    }
+
+    /// Replaces the drivers.
+    ///
+    /// # Preconditions
+    /// Sorted by the number, each number once.
+    pub(crate) fn set_drivers(&mut self, drivers: Vec<(FeatureParameter, Expression)>) {
+        self.drivers = drivers;
     }
 
     /// The name, e.g. Extrude 1.
@@ -230,7 +270,12 @@ impl Feature {
 
     /// Suppresses the feature or brings it back.
     pub fn set_suppressed(&mut self, suppressed: bool) {
-        let header = match self {
+        self.header_mut().set_suppressed(suppressed);
+    }
+
+    /// The header to write.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        match self {
             Feature::Sketch(f) => f.header_mut(),
             Feature::Extrude(f) => f.header_mut(),
             Feature::Revolve(f) => f.header_mut(),
@@ -260,8 +305,7 @@ impl Feature {
             Feature::Draft(f) => f.header_mut(),
             Feature::SplitLine(f) => f.header_mut(),
             Feature::Subd(f) => f.header_mut(),
-        };
-        header.set_suppressed(suppressed);
+        }
     }
 
     /// True if the feature shows an object of its own the user can hide in the views: a sketch, a construction plane,
@@ -413,96 +457,152 @@ impl Feature {
         }
     }
 
-    /// The numbers of the parameters the feature has as it is, with their values and whether they are angles (else
-    /// lengths), in a fixed order: the extent or its sides, the sets of a fillet or a chamfer by their index, the
-    /// distance or angle of a plane, the twist of a sweep, the measures of a hole. E.g. for an application that lets
-    /// the user pick a number of a seed feature to vary in a pattern.
+    /// The numbers the feature has as it is ([`FeatureParameter`]), with their kinds and values, in a fixed order: the
+    /// order each kind of feature lists its numbers in (e.g. the extent or its sides, the offset of the start and the
+    /// drafts of an extrusion; the sets of a fillet or a chamfer by their index). E.g. for an application that lets
+    /// the user pick a number of a seed feature to vary in a pattern, or for the drivers of the numbers.
+    ///
+    /// # Returns
+    /// Per number its kind and its value: a real value in mm, rad, a share or plain as its kind says, or a count.
     ///
     /// # Cost
-    /// A clone of the feature per candidate number.
-    pub fn parameters(&self) -> Vec<(FeatureParameter, f64, bool)> {
-        let fixed = [
-            FeatureParameter::Extent,
-            FeatureParameter::First,
-            FeatureParameter::Second,
-            FeatureParameter::Distance,
-            FeatureParameter::Angle,
-            FeatureParameter::Twist,
-            FeatureParameter::HoleDiameter,
-            FeatureParameter::HoleDepth,
-            FeatureParameter::HeadDiameter,
-            FeatureParameter::HeadDepth,
-        ];
-        let sets: Vec<FeatureParameter> = match self {
-            Feature::Fillet(f) => (0..f.sets().len()).map(FeatureParameter::Radius).collect(),
-            Feature::Chamfer(f) => (0..f.sets().len())
-                .flat_map(|set| {
-                    [
-                        FeatureParameter::ChamferFirst(set),
-                        FeatureParameter::ChamferSecond(set),
-                        FeatureParameter::ChamferAngle(set),
-                    ]
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        fixed
+    /// A clone of the feature and one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_expression::{Number, NumberKind};
+    /// use pm_features::{EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureParameter, ProfileResult,
+    ///     ToolOperation};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let region = Reference::restore(EntityKind::Region, Name::numbered(None, Token::Region, 1));
+    /// let blind = ExtrudeExtent::OneSide(EndCondition::Blind(5.0));
+    /// let result = ProfileResult::Solid(ToolOperation::NewBody);
+    /// let name = Name::numbered(None, Token::Extrude, 1);
+    /// let extrusion = Feature::Extrude(ExtrudeFeature::new(name, vec![region], blind, false, result));
+    /// assert_eq!(extrusion.parameters(), [(FeatureParameter::Extent, NumberKind::Length, Number::Real(5.0))]);
+    /// ```
+    pub fn parameters(&self) -> Vec<(FeatureParameter, NumberKind, Number)> {
+        self.clone()
+            .numbers_mut()
             .into_iter()
-            .chain(sets)
-            .filter_map(|parameter| {
-                let value = self.parameter(parameter)?;
-                let angle = matches!(self, Feature::Revolve(_))
-                    || matches!(
-                        parameter,
-                        FeatureParameter::Angle | FeatureParameter::Twist | FeatureParameter::ChamferAngle(_)
-                    );
-                Some((parameter, value, angle))
-            })
+            .map(|(parameter, slot)| (parameter, slot.kind(), slot.get()))
             .collect()
     }
 
-    /// The number of the parameter `parameter` ([`Feature::parameter_mut`]); none where it has none.
+    /// The number `parameter` of the feature; none where it has none as it is.
+    ///
+    /// # Parameters
+    /// - `parameter`: which number.
+    ///
+    /// # Returns
+    /// Its value, as [`Feature::parameters`] gives it.
+    ///
+    /// # Cost
+    /// As [`Feature::parameters`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_expression::Number;
+    /// use pm_features::{EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureParameter, ProfileResult,
+    ///     ToolOperation};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let region = Reference::restore(EntityKind::Region, Name::numbered(None, Token::Region, 1));
+    /// let blind = ExtrudeExtent::OneSide(EndCondition::Blind(5.0));
+    /// let result = ProfileResult::Solid(ToolOperation::NewBody);
+    /// let name = Name::numbered(None, Token::Extrude, 1);
+    /// let extrusion = Feature::Extrude(ExtrudeFeature::new(name, vec![region], blind, false, result));
+    /// assert_eq!(extrusion.number(FeatureParameter::Extent), Some(Number::Real(5.0)));
+    /// // A one-sided extrusion has no second side.
+    /// assert_eq!(extrusion.number(FeatureParameter::Second), None);
+    /// ```
+    pub fn number(&self, parameter: FeatureParameter) -> Option<Number> {
+        self.clone()
+            .numbers_mut()
+            .into_iter()
+            .find(|(p, _)| *p == parameter)
+            .map(|(_, slot)| slot.get())
+    }
+
+    /// The feature with the number `parameter` set to `number`, everything else as it is; e.g. for an instance of a
+    /// pattern that varies it, or the value of its driver.
+    ///
+    /// # Parameters
+    /// - `parameter`: which number.
+    /// - `number`: its new value, in the unit of its kind.
+    ///
+    /// # Returns
+    /// The changed feature.
+    ///
+    /// # Preconditions
+    /// The feature has the number as it is ([`Feature::parameters`]); `number` is a count for a count and a real value
+    /// for every other kind.
     ///
     /// # Cost
     /// A clone of the feature.
-    pub(crate) fn parameter(&self, parameter: FeatureParameter) -> Option<f64> {
-        self.clone().parameter_mut(parameter).copied()
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_expression::Number;
+    /// use pm_features::{EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureParameter, ProfileResult,
+    ///     ToolOperation};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let region = Reference::restore(EntityKind::Region, Name::numbered(None, Token::Region, 1));
+    /// let blind = ExtrudeExtent::OneSide(EndCondition::Blind(5.0));
+    /// let result = ProfileResult::Solid(ToolOperation::NewBody);
+    /// let name = Name::numbered(None, Token::Extrude, 1);
+    /// let extrusion = Feature::Extrude(ExtrudeFeature::new(name, vec![region], blind, false, result));
+    /// let longer = extrusion.with_number(FeatureParameter::Extent, Number::Real(8.0));
+    /// assert_eq!(longer.number(FeatureParameter::Extent), Some(Number::Real(8.0)));
+    /// ```
+    pub fn with_number(&self, parameter: FeatureParameter, number: Number) -> Feature {
+        let mut feature = self.clone();
+        let slot = feature
+            .numbers_mut()
+            .into_iter()
+            .find(|(p, _)| *p == parameter)
+            .map(|(_, slot)| slot);
+        match slot {
+            Some(slot) => slot.set(number),
+            None => panic!("{} has the number {parameter:?}", self.name().to_text()),
+        }
+        feature
     }
 
-    /// The number of the parameter `parameter` to write ([`FeatureParameter`], as the marks of
-    /// [`Feature::parameter_locations`] name it), e.g. for an instance of a pattern that varies it; none for a
-    /// parameter the feature does not have as it is, and for the kinds without such numbers.
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
+    /// The numbers of the feature as it is, to read or write, in the order of [`Feature::parameters`].
+    fn numbers_mut(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         match self {
-            Feature::Extrude(f) => f.parameter_mut(parameter),
-            Feature::Revolve(f) => f.parameter_mut(parameter),
-            Feature::Sweep(f) => f.parameter_mut(parameter),
-            Feature::Fillet(f) => f.parameter_mut(parameter),
-            Feature::Chamfer(f) => f.parameter_mut(parameter),
-            Feature::Plane(f) => f.parameter_mut(parameter),
-            Feature::Hole(f) => f.parameter_mut(parameter),
-            Feature::Transform(f) => f.parameter_mut(parameter),
+            Feature::Extrude(f) => f.numbers(),
+            Feature::Revolve(f) => f.numbers(),
+            Feature::Sweep(f) => f.numbers(),
+            Feature::Fillet(f) => f.numbers(),
+            Feature::Chamfer(f) => f.numbers(),
+            Feature::Plane(f) => f.numbers(),
+            Feature::Point(f) => f.numbers(),
+            Feature::Helix(f) => f.numbers(),
+            Feature::Hole(f) => f.numbers(),
+            Feature::Pattern(f) => f.numbers(),
+            Feature::ExtendSurface(f) => f.numbers(),
+            Feature::OffsetSurface(f) => f.numbers(),
+            Feature::MeowNurbs(f) => f.numbers(),
+            Feature::Thicken(f) => f.numbers(),
+            Feature::Transform(f) => f.numbers(),
+            Feature::Hollow(f) => f.numbers(),
+            Feature::MoveFace(f) => f.numbers(),
+            Feature::Draft(f) => f.numbers(),
             Feature::Sketch(_)
-            | Feature::Point(_)
-            | Feature::Helix(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
             | Feature::Mirror(_)
-            | Feature::Pattern(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
-            | Feature::ExtendSurface(_)
-            | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
-            | Feature::MeowNurbs(_)
             | Feature::Knit(_)
-            | Feature::Thicken(_)
-            | Feature::Hollow(_)
-            | Feature::MoveFace(_)
-            | Feature::Draft(_)
             | Feature::SplitLine(_)
-            | Feature::Subd(_) => None,
+            | Feature::Subd(_) => Vec::new(),
         }
     }
 
@@ -870,6 +970,29 @@ impl Feature {
         earlier: &[Feature],
     ) -> Result<Option<Vec<InstanceMarker>>, FeatureError> {
         let Feature::Pattern(f) = self else {
+            return Ok(None);
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, earlier, &operation);
+        f.markers(&mut ctx).map(Some)
+    }
+
+    /// The control places of the courses of a fillet in `input`, the state before the feature, after the features
+    /// `earlier`, so that an application can show them with their sizes ([`FilletFeature::markers`]); none for the other
+    /// kinds. The references resolve as in [`Feature::regenerate`], through a context of the feature on `input` whose
+    /// state is dropped afterwards.
+    ///
+    /// # Errors
+    /// Those of [`FilletFeature::markers`].
+    ///
+    /// # Cost
+    /// That of [`FilletFeature::markers`]; the context clones `input` in O(1).
+    pub fn fillet_markers(
+        &self,
+        input: &State,
+        earlier: &[Feature],
+    ) -> Result<Option<Vec<ControlMarker>>, FeatureError> {
+        let Feature::Fillet(f) = self else {
             return Ok(None);
         };
         let operation = Cell::new(None);

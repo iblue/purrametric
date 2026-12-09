@@ -11,6 +11,7 @@ use pm_topology::{BodyId, FaceId};
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::local_face::{offset_failure, solids_of};
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
 
 /// Faces of solids moved along their normals by a distance.
@@ -73,6 +74,11 @@ impl MoveFaceFeature {
     /// The writing access to the header.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the feature has, to read or write: the distance the faces move.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Distance, NumberSlot::length(&mut self.distance))]
     }
 
     /// The references to the faces to move, each resolved with [`crate::Need::Many`].

@@ -179,20 +179,21 @@ describe('the radii of a fillet', () => {
     const fillet: SpecOf<'fillet'> = {
       type: 'fillet',
       sets: [
-        { targets: [1], radius: 1 },
-        { targets: [2], radius: 2 },
+        { targets: [1], radius: 1, controls: [] },
+        { targets: [2], radius: 2, controls: [] },
       ],
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     };
     expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 1 })).toBe(2);
     expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 2 })).toBeNull();
     expect(FILLET_MEASURES.value(fillet, EXTENT)).toBeNull();
     expect(FILLET_MEASURES.withValue(fillet, { type: 'radius', set: 0 }, 5).sets).toEqual([
-      { targets: [1], radius: 5 },
-      { targets: [2], radius: 2 },
+      { targets: [1], radius: 5, controls: [] },
+      { targets: [2], radius: 2, controls: [] },
     ]);
   });
 });

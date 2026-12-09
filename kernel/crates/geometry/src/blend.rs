@@ -72,173 +72,305 @@ pub struct Sample {
 }
 
 /// The course of a parameter of a cross section along its edge, over the fraction of the arc length from 0 to 1 and
-/// continued beyond it.
+/// continued beyond it. Every course is one polynomial in the fraction: a blend surface is fitted in pieces joined C3
+/// along its edge, so it holds a course only as far as the course is smooth, and a course with a kink or a jump of its
+/// curvature is two courses on two edges, split at that place.
 ///
-/// Invariant: the samples of `Linear` ascend strictly in `at`, at least two; `Part` has f0 < f1. Established by
-/// [`Law::linear`] and [`Law::restricted`].
-///
-/// Not covered: the smooth course (a C² cubic spline through the samples). The piecewise linear course has a kink in
-/// its derivative at every inner sample, so its blend surface is only G1 across the cross sections there.
+/// Invariant: the samples of `Linear` and `Smooth` lie in [0, 1], the first strictly before the second (exactly, as
+/// given); `Part` has f0 ≠ f1 and a whole that is neither constant nor a part. Established by [`Law::linear`],
+/// [`Law::smooth`] and [`Law::restricted`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Law {
     /// The same value everywhere.
     Constant(f64),
-    /// Piecewise linear between the samples, the first and the last piece continued as lines.
-    Linear(Vec<Sample>),
-    /// The fraction [f0, f1] of a course over a chain, with the fraction counted anew from 0 to 1 (see
-    /// [`Law::restricted`]).
+    /// The line through the two samples, continued beyond them.
+    Linear(Sample, Sample),
+    /// v₀ + (v₁ − v₀)·(3t² − 2t³) over the share t of the way from the first sample to the second: the cubic with the
+    /// values of the samples and the slope 0 at both, monotone between them, continued beyond them as the same cubic.
+    Smooth(Sample, Sample),
+    /// The fraction [f0, f1] of a course, with the fraction counted anew from 0 at f0 to 1 at f1; f0 > f1 reads the
+    /// course backwards (see [`Law::restricted`]).
     Part(Arc<Law>, f64, f64),
 }
 
 impl Law {
-    /// The piecewise linear course through `samples`.
+    /// The line through `a` and `b`, continued beyond them.
     ///
     /// # Preconditions
-    /// At least two samples, strictly ascending in `at`.
-    pub fn linear(samples: Vec<Sample>) -> Law {
+    /// Both fractions lie in [0, 1], `a` strictly before `b`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Law, Sample};
+    ///
+    /// let law = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
+    /// assert_eq!(law.at(0.5), 2.0);
+    /// assert_eq!(law.at(1.5), 4.0);
+    /// ```
+    pub fn linear(a: Sample, b: Sample) -> Law {
+        Law::assert_samples(a, b);
+        Law::Linear(a, b)
+    }
+
+    /// The smooth transition from `a` to `b`: v₀ + (v₁ − v₀)·(3t² − 2t³) over the share t of the way from `a` to `b`,
+    /// with the slope 0 at both and monotone between them, continued beyond them as the same cubic.
+    ///
+    /// # Preconditions
+    /// Both fractions lie in [0, 1], `a` strictly before `b`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Law, Sample};
+    ///
+    /// let law = Law::smooth(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
+    /// assert_eq!((law.at(0.0), law.at(0.5), law.at(1.0)), (1.0, 2.0, 3.0));
+    /// assert_eq!((law.derivative(0.0), law.derivative(1.0)), (0.0, 0.0));
+    /// ```
+    pub fn smooth(a: Sample, b: Sample) -> Law {
+        Law::assert_samples(a, b);
+        Law::Smooth(a, b)
+    }
+
+    /// The precondition of [`Law::linear`] and [`Law::smooth`].
+    fn assert_samples(a: Sample, b: Sample) {
+        let within = |f: f64| {
+            !f.is_nan()
+                && compare_exact(f, 0.0, "a fraction of a sample as given, checked against its range") != Ordering::Less
+                && compare_exact(f, 1.0, "a fraction of a sample as given, checked against its range")
+                    != Ordering::Greater
+        };
         assert!(
-            samples.len() >= 2
-                && samples.windows(2).all(|w| compare_exact(
-                    w[0].at,
-                    w[1].at,
+            within(a.at)
+                && within(b.at)
+                && compare_exact(
+                    a.at,
+                    b.at,
                     "fractions of the samples as given, whose strict order is the precondition, checked as given"
-                ) == Ordering::Less),
-            "a linear course has at least two samples ascending strictly, got {samples:?}"
+                ) == Ordering::Less,
+            "a course has two samples in [0, 1], the first strictly before the second, got {a:?} and {b:?}"
         );
-        Law::Linear(samples)
     }
 
     /// The same course with every value multiplied by `factor`, the fractions of the arc length kept: e.g. a radius
     /// along an edge that a scaling lengthens, whose fractions stay.
     ///
     /// # Cost
-    /// A copy of the samples; O(1) for a constant.
+    /// O(1) for a constant and a course of two samples; a copy of the whole of a part.
     ///
     /// # Examples
     /// ```
     /// use pm_geometry::{Law, Sample};
     ///
-    /// let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
+    /// let law = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
     /// assert_eq!(law.scaled(2.0).at(0.5), 4.0);
     /// assert_eq!(Law::Constant(1.5).scaled(2.0), Law::Constant(3.0));
     /// ```
     pub fn scaled(&self, factor: f64) -> Law {
+        let sample = |s: &Sample| Sample {
+            at: s.at,
+            value: s.value * factor,
+        };
         match self {
             Law::Constant(value) => Law::Constant(value * factor),
-            Law::Linear(samples) => Law::Linear(
-                samples
-                    .iter()
-                    .map(|s| Sample {
-                        at: s.at,
-                        value: s.value * factor,
-                    })
-                    .collect(),
-            ),
+            Law::Linear(a, b) => Law::Linear(sample(a), sample(b)),
+            Law::Smooth(a, b) => Law::Smooth(sample(a), sample(b)),
             Law::Part(law, f0, f1) => Law::Part(Arc::new(law.scaled(factor)), *f0, *f1),
         }
     }
 
-    /// The value at `fraction` of the arc length of the edge, continued beyond [0, 1].
+    /// The share of the way from `a` to `b` at `fraction`: 0 at `a`, 1 at `b`.
+    fn share(a: &Sample, b: &Sample, fraction: f64) -> f64 {
+        (fraction - a.at) / (b.at - a.at)
+    }
+
+    /// The number at the share `t` of the way from `a` to `b`, measured from the nearer end: exactly `a` at 0, exactly
+    /// `b` at 1, and exactly `a` everywhere where both are equal. So two courses that meet at a sample, and two parts of
+    /// one whole that meet at a fraction of it, give the same value there, to the last bit, and a course between equal
+    /// values is the constant.
+    fn between(a: f64, b: f64, t: f64) -> f64 {
+        match compare_exact(
+            t,
+            0.5,
+            "a share, measured from the nearer of its ends; the middle from the start",
+        ) {
+            Ordering::Less | Ordering::Equal => a + (b - a) * t,
+            Ordering::Greater => b - (b - a) * (1.0 - t),
+        }
+    }
+
+    /// The fraction of the whole of a part [f0, f1] at `fraction` of the part: exactly f0 at 0 and exactly f1 at 1
+    /// ([`Law::between`]).
+    fn of_whole(f0: f64, f1: f64, fraction: f64) -> f64 {
+        Law::between(f0, f1, fraction)
+    }
+
+    /// The value at `fraction` of the arc length of the edge, continued beyond [0, 1]. Exactly the value of a sample at
+    /// its fraction.
+    ///
+    /// # Cost
+    /// O(1); one more evaluation for a part.
     pub fn at(&self, fraction: f64) -> f64 {
         match self {
             Law::Constant(value) => *value,
-            Law::Linear(samples) => {
-                let (a, b) = Law::piece(samples, fraction);
-                a.value + (b.value - a.value) * (fraction - a.at) / (b.at - a.at)
+            Law::Linear(a, b) => Law::between(a.value, b.value, Law::share(a, b, fraction)),
+            Law::Smooth(a, b) => {
+                let t = Law::share(a, b, fraction);
+                Law::between(a.value, b.value, t * t * (3.0 - 2.0 * t))
             }
-            Law::Part(whole, f0, f1) => whole.at(f0 + fraction * (f1 - f0)),
+            Law::Part(whole, f0, f1) => whole.at(Law::of_whole(*f0, *f1, fraction)),
         }
     }
 
-    /// The derivative of the value by the fraction at `fraction`; on a sample of a linear course that of the piece
-    /// after it.
+    /// The derivative of the value by the fraction at `fraction`.
     ///
-    /// The rate at which the radius changes, which tilts the cross section of a blend.
+    /// The rate at which the radius changes along the edge, which the fit of a blend surface takes with its cross
+    /// sections.
     pub fn derivative(&self, fraction: f64) -> f64 {
         match self {
             Law::Constant(_) => 0.0,
-            Law::Linear(samples) => {
-                let (a, b) = Law::piece(samples, fraction);
-                (b.value - a.value) / (b.at - a.at)
+            Law::Linear(a, b) => (b.value - a.value) / (b.at - a.at),
+            Law::Smooth(a, b) => {
+                let t = Law::share(a, b, fraction);
+                (b.value - a.value) * (6.0 * t * (1.0 - t)) / (b.at - a.at)
             }
-            Law::Part(whole, f0, f1) => whole.derivative(f0 + fraction * (f1 - f0)) * (f1 - f0),
+            Law::Part(whole, f0, f1) => whole.derivative(Law::of_whole(*f0, *f1, fraction)) * (f1 - f0),
         }
     }
 
-    /// Whether the course has the same value everywhere.
+    /// The second derivative of the value by the fraction at `fraction`: 0 for a constant and a line.
+    ///
+    /// The change of the rate at which the radius changes along the edge, which the fit of a blend surface takes with
+    /// its cross sections.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Law, Sample};
+    ///
+    /// let law = Law::smooth(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
+    /// assert_eq!((law.second_derivative(0.0), law.second_derivative(0.5)), (12.0, 0.0));
+    /// ```
+    pub fn second_derivative(&self, fraction: f64) -> f64 {
+        match self {
+            Law::Constant(_) | Law::Linear(..) => 0.0,
+            Law::Smooth(a, b) => {
+                let (t, span) = (Law::share(a, b, fraction), b.at - a.at);
+                (b.value - a.value) * (6.0 - 12.0 * t) / (span * span)
+            }
+            Law::Part(whole, f0, f1) => {
+                let span = f1 - f0;
+                whole.second_derivative(Law::of_whole(*f0, *f1, fraction)) * (span * span)
+            }
+        }
+    }
+
+    /// Whether the course has the same value everywhere: a constant, a course whose two samples have the same value
+    /// as given, a part of such a course. A part of any other course is not constant, since its whole is one polynomial
+    /// that is not.
     ///
     /// A constant course lets a blend fold and skips the arc length of its edge.
     pub fn is_constant(&self) -> bool {
         match self {
             Law::Constant(_) => true,
-            Law::Linear(samples) => samples.windows(2).all(|w| {
+            Law::Linear(a, b) | Law::Smooth(a, b) => {
                 compare_exact(
-                    w[0].value,
-                    w[1].value,
+                    a.value,
+                    b.value,
                     "values of the samples as given by the definition, which a constant course repeats exactly",
                 ) == Ordering::Equal
-            }),
+            }
             Law::Part(whole, ..) => whole.is_constant(),
         }
     }
 
-    /// The two samples of the piece of a linear course that holds `fraction`, the first or the last piece beyond them.
-    fn piece(samples: &[Sample], fraction: f64) -> (Sample, Sample) {
-        let i = samples[1..samples.len() - 1].partition_point(|s| {
-            compare_exact(
-                s.at,
-                fraction,
-                "a fraction against the samples, the knots of the course: on a sample the piece after it, where both \
-                 pieces have the same value",
-            ) != Ordering::Greater
-        });
-        (samples[i], samples[i + 1])
-    }
-
-    /// A lower bound of the course over [0, 1], never above its true minimum: the value of a constant course, the
-    /// smallest sample of a linear one (its values on [0, 1] lie between the samples, and beyond the first or last
-    /// sample at most to the value at 0 or 1), the bound of the whole over the fraction of a part.
-    pub fn min(&self) -> f64 {
-        match self {
-            Law::Constant(value) => *value,
-            Law::Linear(samples) => smallest_exact(
-                samples.iter().map(|s| s.value).chain([self.at(0.0), self.at(1.0)]),
+    /// The smallest and the largest value of the course over the fractions between `lo` and `hi`, in either order: the
+    /// values there and, for a smooth course, the values at its samples between them, where it turns.
+    fn bounds_between(&self, lo: f64, hi: f64) -> (f64, f64) {
+        let (a, b) = match self {
+            Law::Constant(value) => return (*value, *value),
+            Law::Part(whole, f0, f1) => {
+                return whole.bounds_between(Law::of_whole(*f0, *f1, lo), Law::of_whole(*f0, *f1, hi));
+            }
+            Law::Linear(a, b) | Law::Smooth(a, b) => (a, b),
+        };
+        let (lo, hi) = (
+            smaller_exact(lo, hi, "the ends of a range of fractions; a tie is one place"),
+            larger_exact(lo, hi, "the ends of a range of fractions; a tie is one place"),
+        );
+        let inside = |s: &Sample| {
+            matches!(self, Law::Smooth(..))
+                && compare_exact(s.at, lo, "a sample against a range of fractions, both given") == Ordering::Greater
+                && compare_exact(s.at, hi, "a sample against a range of fractions, both given") == Ordering::Less
+        };
+        let values = [self.at(lo), self.at(hi)]
+            .into_iter()
+            .chain([a, b].into_iter().filter(|s| inside(s)).map(|s| s.value));
+        (
+            smallest_exact(
+                values.clone(),
                 f64::INFINITY,
                 "values of the course, of which the smallest bounds it; a tie changes nothing",
             ),
-            Law::Part(whole, ..) => whole.min(),
-        }
+            largest_exact(
+                values,
+                f64::NEG_INFINITY,
+                "values of the course, of which the largest bounds it; a tie changes nothing",
+            ),
+        )
+    }
+
+    /// The smallest value of the course over [0, 1]: of a part over the part, not over its whole.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn min(&self) -> f64 {
+        self.bounds_between(0.0, 1.0).0
     }
 
     /// The largest value of the course over [0, 1], the counterpart of [`Law::min`].
     ///
     /// The size of a cross section that bounds the width of its strip.
+    ///
+    /// # Cost
+    /// O(1).
     pub fn max(&self) -> f64 {
-        match self {
-            Law::Constant(value) => *value,
-            Law::Linear(samples) => largest_exact(
-                samples.iter().map(|s| s.value).chain([self.at(0.0), self.at(1.0)]),
-                f64::NEG_INFINITY,
-                "values of the course, of which the largest bounds it; a tie changes nothing",
-            ),
-            Law::Part(whole, ..) => whole.max(),
-        }
+        self.bounds_between(0.0, 1.0).1
     }
 
-    /// The same course on the fraction [f0, f1] of a chain, with the fraction counted anew from 0 to 1: a constant
-    /// course stays itself, every other becomes a part that refers to the whole, so that it stays exactly the same.
+    /// The same course on the fraction [f0, f1], with the fraction counted anew from 0 at f0 to 1 at f1; for f0 > f1
+    /// the part read backwards, e.g. the course over an edge that runs against the run of its course. A constant
+    /// course stays itself, and so does the part [0, 1]; every other part refers to the whole, so that it stays
+    /// exactly the same: the value of the part at 0 is that of the whole at f0 and at 1 that at f1, to the last bit,
+    /// and at f, also beyond [0, 1], that of the whole at f0 + f · (f1 − f0), up to the rounding of that fraction.
     ///
     /// # Preconditions
-    /// f0 < f1.
+    /// f0 ≠ f1.
+    ///
+    /// # Cost
+    /// O(1): a shared reference to the whole.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Law, Sample};
+    ///
+    /// let law = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
+    /// let backwards = law.restricted(0.75, 0.25);
+    /// assert_eq!((backwards.at(0.0), backwards.at(1.0)), (law.at(0.75), law.at(0.25)));
+    /// assert_eq!((backwards.min(), backwards.max()), (1.5, 2.5));
+    /// ```
     pub fn restricted(&self, f0: f64, f1: f64) -> Law {
         assert!(
-            compare_exact(f0, f1, "the ends of a part as given, whose order is the precondition") == Ordering::Less,
-            "a part of a course has f0 < f1, got {f0} and {f1}"
+            compare_exact(f0, f1, "the ends of a part as given, which differ by the precondition") != Ordering::Equal,
+            "a part of a course has f0 ≠ f1, got {f0} and {f1}"
         );
+        let whole = compare_exact(f0, 0.0, "the start of a part as given, exactly 0 for the whole") == Ordering::Equal
+            && compare_exact(f1, 1.0, "the end of a part as given, exactly 1 for the whole") == Ordering::Equal;
         match self {
             Law::Constant(value) => Law::Constant(*value),
-            Law::Part(whole, g0, g1) => Law::Part(whole.clone(), g0 + f0 * (g1 - g0), g0 + f1 * (g1 - g0)),
-            Law::Linear(_) => Law::Part(Arc::new(self.clone()), f0, f1),
+            _ if whole => self.clone(),
+            Law::Part(whole, g0, g1) => {
+                Law::Part(whole.clone(), Law::of_whole(*g0, *g1, f0), Law::of_whole(*g0, *g1, f1))
+            }
+            Law::Linear(..) | Law::Smooth(..) => Law::Part(Arc::new(self.clone()), f0, f1),
         }
     }
 }
@@ -266,29 +398,90 @@ pub enum BlendSection {
     /// supports there whose shoulder lies at the fraction `rho` from the middle of the contact points towards the apex
     /// where the tangents meet ([`crate::ConicArc`]): an ellipse below 1/2, a parabola at 1/2, a hyperbola above.
     ///
-    /// Invariant: 0 < `rho` < 1; the course of the radius is positive. Established by the caller (a feature checks its
-    /// parameters).
+    /// Invariant: the course of `rho` lies in (0, 1), that of the radius is positive. Established by the caller (a
+    /// feature checks its parameters).
     Conic {
         /// The radius of the ball whose feet are the contact points.
         radius: Law,
         /// Where the shoulder lies between the middle of the contact points (0) and the apex (1).
-        rho: f64,
+        rho: Law,
     },
 }
 
 impl BlendSection {
-    /// The fraction [f0, f1] of the chain as a cross section of its own: the same kind, every course restricted to the
-    /// fraction.
-    pub fn restricted(&self, f0: f64, f1: f64) -> Arc<BlendSection> {
-        match self {
-            BlendSection::Circular(radius) => Arc::new(BlendSection::Circular(radius.restricted(f0, f1))),
+    /// The fraction [f0, f1] of the edge as a cross section of its own: the same kind, every course restricted to the
+    /// fraction ([`Law::restricted`]); f0 > f1 reads it backwards. A section whose courses are all constant stays the
+    /// shared section it is.
+    ///
+    /// # Preconditions
+    /// f0 ≠ f1.
+    ///
+    /// # Cost
+    /// O(1) for a constant section; one allocation otherwise.
+    pub fn restricted(section: &Arc<BlendSection>, f0: f64, f1: f64) -> Arc<BlendSection> {
+        if section.is_constant() {
+            return section.clone();
+        }
+        Arc::new(match section.as_ref() {
+            BlendSection::Circular(radius) => BlendSection::Circular(radius.restricted(f0, f1)),
             BlendSection::Chamfer(left, right) => {
-                Arc::new(BlendSection::Chamfer(left.restricted(f0, f1), right.restricted(f0, f1)))
+                BlendSection::Chamfer(left.restricted(f0, f1), right.restricted(f0, f1))
             }
-            BlendSection::Conic { radius, rho } => Arc::new(BlendSection::Conic {
+            BlendSection::Conic { radius, rho } => BlendSection::Conic {
                 radius: radius.restricted(f0, f1),
-                rho: *rho,
-            }),
+                rho: rho.restricted(f0, f1),
+            },
+        })
+    }
+
+    /// The cross section with every course constant at its value at `fraction` of the edge: the cross section of the
+    /// constant blend with the values there, e.g. the ball at a vertex of the edge.
+    ///
+    /// # Cost
+    /// O(1); one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law, Sample};
+    ///
+    /// let course = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
+    /// let section = BlendSection::Conic { radius: course, rho: Law::Constant(0.5) };
+    /// assert_eq!(
+    ///     section.at(0.5),
+    ///     BlendSection::Conic { radius: Law::Constant(2.0), rho: Law::Constant(0.5) }
+    /// );
+    /// ```
+    pub fn at(&self, fraction: f64) -> BlendSection {
+        let constant = |law: &Law| Law::Constant(law.at(fraction));
+        match self {
+            BlendSection::Circular(radius) => BlendSection::Circular(constant(radius)),
+            BlendSection::Chamfer(left, right) => BlendSection::Chamfer(constant(left), constant(right)),
+            BlendSection::Conic { radius, rho } => BlendSection::Conic {
+                radius: constant(radius),
+                rho: constant(rho),
+            },
+        }
+    }
+
+    /// Whether every course of the cross section is constant ([`Law::is_constant`]): the section is the same all along
+    /// its edge, which is what lets a blend fold.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law, Sample};
+    ///
+    /// let rho = Law::linear(Sample { at: 0.0, value: 0.3 }, Sample { at: 1.0, value: 0.6 });
+    /// assert!(!BlendSection::Conic { radius: Law::Constant(2.0), rho }.is_constant());
+    /// assert!(BlendSection::Circular(Law::Constant(2.0)).is_constant());
+    /// ```
+    pub fn is_constant(&self) -> bool {
+        match self {
+            BlendSection::Circular(radius) => radius.is_constant(),
+            BlendSection::Chamfer(left, right) => left.is_constant() && right.is_constant(),
+            BlendSection::Conic { radius, rho } => radius.is_constant() && rho.is_constant(),
         }
     }
 
@@ -323,6 +516,32 @@ impl BlendSection {
         }
     }
 
+    /// The course of the radius of the ball where it varies along the edge: of a circle and of the ball of a conic;
+    /// empty for a constant one, whose ball is the same everywhere, and for a chamfer, which has no ball.
+    ///
+    /// What asks the ball at a place of the edge ([`Law::at`]).
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law, Sample};
+    ///
+    /// let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
+    /// let section = BlendSection::Circular(growing.clone());
+    /// assert_eq!(section.varying_ball(), Some(&growing));
+    /// assert_eq!(BlendSection::Circular(Law::Constant(2.0)).varying_ball(), None);
+    /// ```
+    pub fn varying_ball(&self) -> Option<&Law> {
+        match self {
+            BlendSection::Circular(radius) | BlendSection::Conic { radius, .. } => {
+                (!radius.is_constant()).then_some(radius)
+            }
+            BlendSection::Chamfer(..) => None,
+        }
+    }
+
     /// The radius of the circle where it is the same along the whole edge: of a constant course; empty for a chamfer,
     /// whose two offsets are no radius ([`BlendSection::constant_offsets`]), and for a conic, whose arc is no circle.
     ///
@@ -335,10 +554,10 @@ impl BlendSection {
     }
 
     /// The distances of the centre of the cross section from the left and the right support, where they are the same
-    /// along the whole edge: twice the radius of a constant course (of the ball of a conic too), the two offsets of a
-    /// chamfer whose courses are both constant.
+    /// along the whole edge: twice the radius of a constant course (of the ball of a conic too, whatever its rho), the
+    /// two offsets of a chamfer whose courses are both constant.
     ///
-    /// What decides whether a blend folds, and where its centre lies.
+    /// Where the centre of a blend lies; whether it folds asks [`BlendSection::is_constant`] as well.
     ///
     /// # Returns
     /// The distances [left, right]; empty where a course varies.
@@ -411,7 +630,7 @@ impl BlendSection {
             BlendSection::Circular(radius) => Arc::new(BlendSection::Circular(radius.scaled(factor))),
             BlendSection::Conic { radius, rho } => Arc::new(BlendSection::Conic {
                 radius: radius.scaled(factor),
-                rho: *rho,
+                rho: rho.clone(),
             }),
             BlendSection::Chamfer(left, right) => {
                 let (left, right) = (left.scaled(factor), right.scaled(factor));
@@ -464,7 +683,7 @@ impl BlendSection {
     /// use pm_geometry::{BlendSection, Law};
     ///
     /// assert!(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)).is_chord());
-    /// assert!(!BlendSection::Conic { radius: Law::Constant(1.0), rho: 0.5 }.is_chord());
+    /// assert!(!BlendSection::Conic { radius: Law::Constant(1.0), rho: Law::Constant(0.5) }.is_chord());
     /// ```
     pub fn is_chord(&self) -> bool {
         matches!(self, BlendSection::Chamfer(..))
@@ -1077,7 +1296,7 @@ enum NotFolded {
     EdgeNotOnSupports,
     /// The edge is neither a line nor a circle.
     EdgeWithoutSymmetry,
-    /// The size of the cross section changes along the edge.
+    /// A course of the cross section (its size, or the rho of a conic) changes along the edge.
     CourseNotConstant,
     /// A support changes its shape under the motion along the edge.
     SupportChangesShape,
@@ -1257,7 +1476,12 @@ impl Surface {
     ) -> Result<Result<Blended, BlendSurfaceError>, NotFolded> {
         let symmetry = Symmetry::of(edge).ok_or(NotFolded::EdgeWithoutSymmetry)?;
         let (left_surface, right_surface) = (left.surface(), right.surface());
-        let distances = section.constant_offsets().ok_or(NotFolded::CourseNotConstant)?;
+        if !section.is_constant() {
+            return Err(NotFolded::CourseNotConstant);
+        }
+        let distances = section
+            .constant_offsets()
+            .expect("the courses of the section are constant");
         // A circle has one radius: both distances are it.
         let ball = section.constant_size();
         if ball.is_none() && near.is_some() {
@@ -1391,7 +1615,7 @@ impl Surface {
                 centre: m2,
                 feet: [cl, cr],
                 radius: distances[0],
-                rho: *rho,
+                rho: rho.at(0.0),
             };
             return Surface::fold_conic(&cross, [left_surface, right_surface], e_point, t0, t1);
         }
@@ -3415,10 +3639,10 @@ mod tests {
             support(&top, NormalSide::Negative),
         );
         let line = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
-        let course = Arc::new(BlendSection::Circular(Law::linear(vec![
+        let course = Arc::new(BlendSection::Circular(Law::linear(
             Sample { at: 0.0, value: 1.0 },
             Sample { at: 1.0, value: 2.0 },
-        ])));
+        )));
         let not_folded = |section: &Arc<BlendSection>, edge: &Curve| {
             Surface::fold(&left, &right, section, edge, 0.0, 5.0, None, None).err()
         };
@@ -3539,7 +3763,7 @@ mod tests {
         let round = BlendSection::Circular(Law::Constant(2.0));
         assert_eq!(round.constant_size(), Some(2.0));
         assert_eq!(round.constant_offsets(), Some([2.0, 2.0]));
-        let growing = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 4.0 }]);
+        let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 4.0 });
         let round_growing = BlendSection::Circular(growing.clone());
         assert_eq!(round_growing.constant_offsets(), None);
         let chord = BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(3.0));
@@ -3572,14 +3796,173 @@ mod tests {
 
     #[test]
     fn a_part_of_a_chamfer_is_a_chamfer_with_both_courses_restricted() {
-        let whole = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
-        let section = BlendSection::Chamfer(whole.clone(), Law::Constant(2.0));
-        let part = section.restricted(0.5, 1.0);
+        let whole = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
+        let section = Arc::new(BlendSection::Chamfer(whole.clone(), Law::Constant(2.0)));
+        let part = BlendSection::restricted(&section, 0.5, 1.0);
         let BlendSection::Chamfer(left, right) = part.as_ref() else {
             panic!("a chamfer, got {part:?}")
         };
         assert_eq!(left.at(0.0), whole.at(0.5));
         assert_eq!(left.at(1.0), whole.at(1.0));
         assert_eq!(*right, Law::Constant(2.0));
+        let constant = Arc::new(BlendSection::Circular(Law::Constant(2.0)));
+        assert!(
+            Arc::ptr_eq(&BlendSection::restricted(&constant, 0.25, 0.75), &constant),
+            "a constant section stays the shared one"
+        );
+    }
+
+    // ---- Courses ----
+
+    /// The samples of the courses of the tests: 1 at a fifth of the edge, 3 at four fifths.
+    const FROM: Sample = Sample { at: 0.2, value: 1.0 };
+    const TO: Sample = Sample { at: 0.8, value: 3.0 };
+
+    /// The difference quotient of `f` at x over the step h, both sides.
+    fn slope(f: impl Fn(f64) -> f64, x: f64, h: f64) -> f64 {
+        (f(x + h) - f(x - h)) / (2.0 * h)
+    }
+
+    #[test]
+    fn a_smooth_course_takes_its_sample_values_with_slope_zero_and_is_monotone_between_them() {
+        let law = Law::smooth(FROM, TO);
+        assert_eq!((law.at(FROM.at), law.at(TO.at)), (FROM.value, TO.value));
+        assert_eq!((law.derivative(FROM.at), law.derivative(TO.at)), (0.0, 0.0));
+        let samples: Vec<f64> = part_bounds(FROM.at, TO.at, 200).map(|f| law.at(f)).collect();
+        assert!(samples.windows(2).all(|w| w[1] >= w[0]), "monotone between the samples");
+        assert!((law.at(0.5) - 2.0).abs() < 1e-15, "the middle value halfway");
+        // Beyond the samples the same cubic, which turns back.
+        assert!(law.at(1.0) < TO.value && law.at(0.0) > FROM.value);
+    }
+
+    #[test]
+    fn the_derivatives_of_a_course_are_those_of_its_values() {
+        let h = 1e-5;
+        for law in [
+            Law::smooth(FROM, TO),
+            Law::linear(FROM, TO),
+            Law::smooth(FROM, TO).restricted(0.9, 0.1),
+        ] {
+            for f in [0.0, 0.3, 0.5, 0.77, 1.1] {
+                let first = slope(|x| law.at(x), f, h);
+                assert!((law.derivative(f) - first).abs() < 1e-8, "{law:?} at {f}");
+                let second = slope(|x| law.derivative(x), f, h);
+                assert!((law.second_derivative(f) - second).abs() < 1e-7, "{law:?} at {f}");
+            }
+        }
+        assert_eq!(Law::linear(FROM, TO).second_derivative(0.5), 0.0);
+    }
+
+    #[test]
+    fn a_part_reads_its_whole_also_backwards_and_beyond_its_ends() {
+        for whole in [Law::smooth(FROM, TO), Law::linear(FROM, TO)] {
+            for (f0, f1) in [(0.1, 0.6), (0.6, 0.1), (0.3, 0.9)] {
+                let part = whole.restricted(f0, f1);
+                assert_eq!(part.at(0.0), whole.at(f0), "exactly at its start");
+                assert_eq!(part.at(1.0), whole.at(f1), "exactly at its end");
+                for f in [-0.5, 0.25, 0.5, 1.5] {
+                    let at = f0 + f * (f1 - f0);
+                    assert!(
+                        (part.at(f) - whole.at(at)).abs() < 1e-14,
+                        "{whole:?} on [{f0}, {f1}] at {f}"
+                    );
+                }
+                // A part of a part is a part of the whole.
+                let inner = part.restricted(0.25, 0.75);
+                assert!((inner.at(0.0) - part.at(0.25)).abs() < 1e-15);
+                assert!(matches!(inner, Law::Part(ref w, ..) if **w == whole));
+            }
+            assert_eq!(whole.restricted(0.0, 1.0), whole, "the whole is no part");
+        }
+        assert_eq!(Law::Constant(2.0).restricted(0.3, 0.1), Law::Constant(2.0));
+    }
+
+    #[test]
+    fn two_parts_of_one_course_meet_with_the_same_value_to_the_last_bit() {
+        let whole = Law::smooth(FROM, TO);
+        let at = 0.3718;
+        let (before, after) = (whole.restricted(0.11, at), whole.restricted(at, 0.93));
+        assert_eq!(before.at(1.0), after.at(0.0));
+        let against = whole.restricted(0.93, at);
+        assert_eq!(against.at(1.0), after.at(0.0), "also read backwards");
+    }
+
+    #[test]
+    fn the_bounds_and_the_constancy_of_a_part_are_over_the_part() {
+        let line = Law::linear(FROM, TO);
+        let part = line.restricted(0.5, 0.8);
+        assert_eq!((part.min(), part.max()), (line.at(0.5), 3.0));
+        assert!(!part.is_constant());
+        let smooth = Law::smooth(FROM, TO);
+        // Over [0, 1] the cubic turns at both samples, where it takes their values.
+        assert_eq!((smooth.min(), smooth.max()), (FROM.value, TO.value));
+        let inside = smooth.restricted(0.3, 0.7);
+        assert_eq!((inside.min(), inside.max()), (smooth.at(0.3), smooth.at(0.7)));
+        let backwards = smooth.restricted(0.7, 0.3);
+        assert_eq!((backwards.min(), backwards.max()), (smooth.at(0.3), smooth.at(0.7)));
+        let flat = Law::linear(Sample { at: 0.0, value: 2.0 }, Sample { at: 1.0, value: 2.0 });
+        assert!(
+            flat.restricted(0.2, 0.4).is_constant(),
+            "a part of a line between equal values"
+        );
+    }
+
+    #[test]
+    fn a_smooth_course_between_equal_values_is_the_constant() {
+        let equal = Law::smooth(Sample { at: 0.2, value: 2.5 }, Sample { at: 0.6, value: 2.5 });
+        assert!(equal.is_constant());
+        for f in part_bounds(-0.5, 1.5, 40) {
+            assert_eq!(equal.at(f), Law::Constant(2.5).at(f));
+        }
+        assert_eq!((equal.min(), equal.max()), (2.5, 2.5));
+    }
+
+    #[test]
+    #[should_panic(expected = "the first strictly before the second")]
+    fn a_course_takes_its_samples_in_order() {
+        let _ = Law::smooth(TO, FROM);
+    }
+
+    #[test]
+    fn a_course_takes_the_values_of_its_samples_to_the_last_bit() {
+        // 0.1 + (0.7 − 0.1) is not 0.7 in floating point; a course measures from the nearer sample, so two courses
+        // that meet at a control value give the same value there.
+        for (a, b) in [(0.1, 0.7), (1.3, 0.2), (3.0, 7.1)] {
+            let from = Sample { at: 0.2, value: a };
+            let to = Sample { at: 0.9, value: b };
+            for law in [Law::linear(from, to), Law::smooth(from, to)] {
+                assert_eq!(law.at(0.2), a, "{law:?}");
+                assert_eq!(law.at(0.9), b, "{law:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_section_at_a_fraction_is_constant_with_the_values_there() {
+        let line = Law::linear(FROM, TO);
+        let circle = BlendSection::Circular(line.clone());
+        assert_eq!(circle.at(0.5), BlendSection::Circular(Law::Constant(line.at(0.5))));
+        let chamfer = BlendSection::Chamfer(line.clone(), Law::Constant(4.0));
+        assert_eq!(
+            chamfer.at(0.2),
+            BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(4.0))
+        );
+        let rho = Law::smooth(Sample { at: 0.0, value: 0.3 }, Sample { at: 1.0, value: 0.6 });
+        let conic = BlendSection::Conic {
+            radius: line.clone(),
+            rho: rho.clone(),
+        };
+        let at = conic.at(0.8);
+        assert_eq!(
+            at,
+            BlendSection::Conic {
+                radius: Law::Constant(3.0),
+                rho: Law::Constant(rho.at(0.8))
+            }
+        );
+        assert!(at.is_constant() && !conic.is_constant());
+        for section in [circle, chamfer, conic] {
+            assert!(section.at(0.37).is_constant(), "{section:?}");
+        }
     }
 }

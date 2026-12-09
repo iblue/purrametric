@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_POINT_CHOICE, pickedPoint } from './plane-choice';
 import { DEFAULT_POINT_SHARE, newPoint, POINT_FEATURE, pointComplete } from './point-feature';
-import { SPEC_NAMES } from './registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 const EDGE = 4;
 const CURVE = 7;
@@ -20,6 +20,7 @@ const STATE = createApp({
   fonts: memoryFonts(),
   now: () => 0,
   specNames: SPEC_NAMES,
+  specNumbers: SPEC_NUMBERS,
 }).store.getState();
 
 /** The one field of a point's page. */

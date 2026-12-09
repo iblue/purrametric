@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 pm-arena = { path = "../arena" }
 pm-font = { path = "../font" }
+pm-expression = { path = "../expression" }
 pm-geometric-algorithms = { path = "../geometric-algorithms" }
 pm-geometry = { path = "../geometry" }
 pm-naming = { path = "../naming" }

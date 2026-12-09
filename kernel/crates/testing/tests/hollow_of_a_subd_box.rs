@@ -48,7 +48,14 @@ fn hollow(name: &str) -> (Part, f64) {
         "hollow-of-a-subd-box".to_string(),
     ));
     let opened = pm_api::file::read_part(&content, &pm_font::NoFonts).expect("the part reads");
-    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    let mut part = Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     part.regenerate(0)
         .unwrap_or_else(|failure| panic!("{name} builds: {failure:?}"));
     let state = part.state_after(part.features().len() - 1).expect("computed");

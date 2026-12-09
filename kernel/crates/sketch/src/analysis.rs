@@ -47,6 +47,17 @@ impl SketchAnalysis {
     }
 }
 
+/// The analysis of `sketch` at its stored state, without a solve: from the Jacobian of its system at the stored
+/// coordinates and radii, which need not meet the constraints.
+///
+/// # Cost
+/// One evaluation of the system and [`free_unknowns`].
+pub(crate) fn analyze_stored(sketch: &Sketch) -> SketchAnalysis {
+    let system = System::new(sketch, sketch);
+    let (_, jacobian) = system.evaluate(&system.start());
+    analyze(sketch, &system, &jacobian)
+}
+
 /// The analysis of `sketch` from the Jacobian of its system at the solution.
 ///
 /// # Cost

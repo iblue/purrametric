@@ -13,6 +13,7 @@ use pm_topology::{BodyId, FaceId};
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::local_face::{offset_failure, solids_of};
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
 
 /// On which side of the faces of a solid a hollow feature lays its walls.
@@ -96,6 +97,11 @@ impl HollowFeature {
     /// The writing access to the header.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the feature has, to read or write: the thickness of the walls.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Thickness, NumberSlot::length(&mut self.thickness))]
     }
 
     /// The references to the faces to open, each resolved with [`crate::Need::Many`].

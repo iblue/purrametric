@@ -1,0 +1,14 @@
+# Counts checked: one face up to the cap at the oblique end face, as the constant fillet there. Volume, area and
+# centroid are those of this kernel.
+description = "The top edge of a block whose end face at x = 20 is oblique, rounded from 1 at x = 0 to 2 at x = 20, straight: one face up to the cap, the radius at the cap point that of its place."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 865.1734103824732
+area = 616.7323301942034
+centroid = [8.773332283367946, 4.811998583974783, 2.4757034776370173]

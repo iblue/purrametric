@@ -158,6 +158,9 @@ pub struct Translation {
     pub part: Part,
     /// The failure of the feature at which the translation stopped, or success.
     pub result: Result<(), FeatureFailure>,
+    /// What the translation left out without failing, for the developer: e.g. a variable of an old part the earlier
+    /// code base could not evaluate either.
+    pub notes: Vec<String>,
 }
 
 /// A decided edge of a chamfer with a side: its first face, its other face and whether it needs `flip`.
@@ -418,6 +421,7 @@ impl FeatureScriptTranslator<'_> {
                 return Ok(Translation {
                     part: builder.part,
                     result: Err(failure),
+                    notes: Vec::new(),
                 });
             }
         }
@@ -427,6 +431,7 @@ impl FeatureScriptTranslator<'_> {
         Ok(Translation {
             part: builder.part,
             result: Ok(()),
+            notes: Vec::new(),
         })
     }
 }
@@ -2534,10 +2539,18 @@ impl Builder<'_> {
             },
             _ => FilletCrossSection::Circular,
         };
-        let feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate)
-            .with_propagation(program_propagation(propagate))
-            .with_overflow(overflow)
-            .with_cross_section(cross_section);
+        let feature = FilletFeature::new(
+            name,
+            vec![FilletSet {
+                targets,
+                radius,
+                controls: Vec::new(),
+            }],
+            propagate,
+        )
+        .with_propagation(program_propagation(propagate))
+        .with_overflow(overflow)
+        .with_cross_section(cross_section);
         let at = self.part.insert(Feature::Fillet(feature));
         Ok(self.part.regenerate(at))
     }

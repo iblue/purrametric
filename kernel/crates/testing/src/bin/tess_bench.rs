@@ -226,7 +226,14 @@ fn parts(mode: &str, mut args: impl Iterator<Item = String>) -> Vec<(String, Par
             for file in args {
                 let content = std::fs::read_to_string(&file).expect("a part file reads");
                 let opened = read_part(&content, &pm_font::NoFonts).expect("a part reads");
-                let mut part = Part::restore(sink(), opened.features, opened.rollback, opened.counters);
+                let mut part = Part::restore(
+                    sink(),
+                    opened.features,
+                    opened.rollback,
+                    opened.counters,
+                    opened.variables,
+                )
+                .expect("the variables of the part apply");
                 if part.regenerate(0).is_ok() {
                     parts.push((file, part));
                 }

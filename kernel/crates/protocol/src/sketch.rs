@@ -150,12 +150,22 @@ pub enum SketchOp {
         /// The two ends.
         ends: [BridgeEndSpec; 2],
     },
-    /// Change the value of a dimension; the constraint keeps its name.
+    /// Change the value of a dimension; the constraint keeps its name. A dimension that follows an expression stops
+    /// following it.
     SetValue {
         /// The value constraint.
         constraint: SketchRef,
         /// Its new value, in millimetres or radians as the constraint measures.
         value: f64,
+    },
+    /// Set the value of a dimension to the value of an expression of the variables of the part; the dimension follows
+    /// the expression afterwards if it names a variable ([`DimensionView::expression`]), and stops following one if it
+    /// names none.
+    SetExpression {
+        /// The value constraint.
+        constraint: SketchRef,
+        /// The expression as typed, with or without a leading `=`.
+        expression: String,
     },
     /// Change the string and the font of a text; it keeps its name and its points.
     SetText {
@@ -1241,6 +1251,9 @@ pub struct DimensionView {
     pub anchor: [f64; 3],
     /// Where the user put its label, as the offset from `anchor`; none until placed.
     pub label: Option<[f64; 3]>,
+    /// The expression of variables of the part it follows, whose value `value` is once solved; none if it follows
+    /// none.
+    pub expression: Option<String>,
 }
 
 /// Where a dimension lies, in the sketch's coordinates.

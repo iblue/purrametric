@@ -10,6 +10,7 @@ use pm_topology::{BodyId, BodyKind};
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::offset_surface::skin_objects;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
 
 /// On which side of a sheet a thicken feature adds its thickness.
@@ -83,6 +84,11 @@ impl ThickenFeature {
     /// The writing access to the header.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the feature has, to read or write: the thickness.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Thickness, NumberSlot::length(&mut self.thickness))]
     }
 
     /// The references to the sheets to thicken.

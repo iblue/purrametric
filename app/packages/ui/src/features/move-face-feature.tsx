@@ -1,6 +1,7 @@
 // The move face feature: faces of solids moved along their normals by a distance, out of the material or into it. The
 // faces around them follow, and every face keeps its name. Where the faces meet again and whether they still do, the
 // kernel decides.
+import type { FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -56,6 +57,7 @@ function MoveFacePage({ spec, failure, change }: FeaturePageProps<'moveFace'>) {
       <SelectionBox field={FACES} spec={spec} change={change} />
       <MeasureField
         label="moveFace.distance"
+        number={{ type: 'distance' }}
         unit="length"
         value={spec.distance}
         change={(distance) => change({ ...spec, distance })}
@@ -73,11 +75,15 @@ function MoveFacePage({ spec, failure, change }: FeaturePageProps<'moveFace'>) {
   );
 }
 
+/** The numbers of a move of faces: its distance. */
+const DISTANCE_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'distance' }];
+
 /** The move face feature in the registry. */
 export const MOVE_FACE_FEATURE: FeatureModule<'moveFace'> = {
   kind: 'moveFace',
   icon: 'moveFace',
   label: 'token.MoveFace',
+  numbers: () => DISTANCE_NUMBERS,
   fields: () => [FACES],
   previewable: complete,
   previewModes: true,

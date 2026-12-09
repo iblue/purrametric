@@ -119,6 +119,7 @@ function feature(name: number): Revived<FeatureView> {
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' },
     warnings: [],
   };
@@ -129,6 +130,7 @@ const PART: Revived<PartView> = {
   rollback: 4,
   canUndo: false,
   canRedo: false,
+  variables: [],
   appearance: { part: null, features: [], faces: [] },
 };
 

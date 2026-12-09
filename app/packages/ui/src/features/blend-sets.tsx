@@ -79,20 +79,26 @@ export function newTargets(state: AppState, on: PickedObject | null): readonly N
 /** Properties of the button that removes a set. */
 export interface RemoveSetProps {
   readonly label: MessageKey;
+  /** The index of the set. */
+  readonly index: number;
   /** The parameters without the set. */
   readonly remove: () => void;
 }
 
-/** The button that removes a set; the field of the first set takes over. */
-export function RemoveSetButton({ label, remove }: RemoveSetProps) {
+/**
+ * The button that removes a set; the field of the first set takes over. The expressions typed for the numbers of the
+ * set go with it, and those of the later sets follow their sets to their new indices.
+ */
+export function RemoveSetButton({ label, index, remove }: RemoveSetProps) {
   const t = useTranslate();
-  const { ui } = useUiContext();
+  const { app, ui } = useUiContext();
   return (
     <div className="pm-buttons">
       <button
         className="pm-btn"
         onClick={() => {
           ui.setState({ activeField: setFieldId(0) });
+          app.actions.removeNumbers('set', index);
           remove();
         }}
       >

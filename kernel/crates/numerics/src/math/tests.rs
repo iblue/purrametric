@@ -141,6 +141,40 @@ fn trigonometry_keeps_its_special_values() {
 }
 
 #[test]
+fn trigonometry_in_degrees_is_exact_at_every_quarter_turn() {
+    let values = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
+    for quarters in -8i32..=8 {
+        let degrees = f64::from(quarters) * 90.0;
+        let (s, c) = sin_cos_degrees(degrees);
+        let (es, ec) = values[quarters.rem_euclid(4) as usize];
+        assert!(s == es && c == ec, "{degrees}°: ({s}, {c}), expected ({es}, {ec})");
+        let tangent = tan_degrees(degrees);
+        if quarters % 2 == 0 {
+            assert_eq!(tangent, Some(0.0), "{degrees}°");
+        } else {
+            assert_eq!(tangent, None, "{degrees}°");
+        }
+    }
+}
+
+#[test]
+fn trigonometry_in_degrees_is_that_of_the_converted_angle_elsewhere() {
+    for degrees in samples(-1000.0, 1000.0, N) {
+        let (s, c) = sin_cos_degrees(degrees);
+        let (rs, rc) = (degrees.to_radians().sin(), degrees.to_radians().cos());
+        // The conversion of a large angle to radians rounds by its magnitude; the reduction in degrees does not.
+        let slack = 4.0 * f64::EPSILON * (1.0 + degrees.to_radians().abs());
+        assert!(
+            (s - rs).abs() <= slack && (c - rc).abs() <= slack,
+            "{degrees}°: ({s}, {c}) against ({rs}, {rc})"
+        );
+        let t = tan_degrees(degrees).expect("a sample off the quarter turns");
+        assert!((t - s / c).abs() <= slack * (1.0 + t * t), "{degrees}°: {t}");
+    }
+    assert!(sin_cos_degrees(f64::INFINITY).0.is_nan() && tan_degrees(f64::NAN).is_some_and(f64::is_nan));
+}
+
+#[test]
 fn derivatives_of_cos_and_sin_repeat_every_four() {
     let (s, c) = sin_cos(0.7);
     assert_eq!(cos_sin_derivative(0.7, 0), (c, s));

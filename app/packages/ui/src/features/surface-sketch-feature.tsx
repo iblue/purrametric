@@ -16,6 +16,7 @@ import {
   type FeaturePageProps,
   ghostPreview,
   nameItems,
+  noNumbers,
   ON_BOTH_TABS,
   openPage,
   type PickedObject,
@@ -175,6 +176,7 @@ export const SURFACE_SKETCH_FEATURE: FeatureModule<'surfaceSketch'> = {
   kind: 'surfaceSketch',
   icon: 'surfaceSketch',
   label: 'token.SurfaceSketch',
+  numbers: noNumbers,
   fields: () => [FACES],
   // The kernel lays the Faces flat for the preview: what it refuses, the page does not take.
   previewable: (spec) => spec.faces.length > 0,

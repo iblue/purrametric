@@ -187,6 +187,7 @@ fn rounded() -> (Part, Name, [Name; 2]) {
     let set = FilletSet {
         targets: vec![reference(&part, &vertical)],
         radius: 2.0,
+        controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], true)));
     part.regenerate(at).expect("the edge is rounded");
@@ -275,6 +276,7 @@ fn a_face_across_the_pull_and_a_round_across_it_are_refused_with_the_face() {
     let set = FilletSet {
         targets: vec![reference(&part, &horizontal)],
         radius: 1.0,
+        controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], false)));
     part.regenerate(at).expect("the edge is rounded");

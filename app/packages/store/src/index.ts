@@ -21,6 +21,8 @@ export {
   createApp,
   DRAG_TAG,
   type Inspected,
+  type Evaluated,
+  type EvaluatedVariables,
   type Evaluation,
   type EvaluationAnswer,
   type EvaluationKind,
@@ -35,7 +37,18 @@ export {
   type StepExport,
   SUBD_PREVIEW_TAG,
   type SubdOpResult,
+  type VariablesOutcome,
 } from './app-store';
+export {
+  expressionOf,
+  type IndexField,
+  type IndexScope,
+  sameParameter,
+  type SpecNumbers,
+  withExpression,
+  withNumbers,
+  withoutIndex,
+} from './drivers';
 export { type Font, type FontLibrary, memoryFonts } from './fonts';
 export { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 export {

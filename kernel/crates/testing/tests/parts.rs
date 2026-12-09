@@ -56,7 +56,14 @@ fn the_meshes_around_a_seam_through_windows_enclose_the_solid() {
         std::env::temp_dir().join("pm-parts-test"),
         "test".to_string(),
     ));
-    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    let mut part = Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     assert!(part.regenerate(0).is_ok(), "the part builds");
     let world = part.current().world();
     let tessellation = Tessellation::new(world, MeshQuality::new(0.002, 0.1));
@@ -89,7 +96,14 @@ fn the_fill_of_a_nose_leaves_the_apex_of_its_v_rim_outward() {
         std::env::temp_dir().join("pm-parts-test"),
         "test".to_string(),
     ));
-    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    let mut part = Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     assert!(part.regenerate(0).is_ok(), "the part builds");
     let world = part.current().world();
     let fill = world

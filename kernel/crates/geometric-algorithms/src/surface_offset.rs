@@ -1025,8 +1025,8 @@ mod tests {
 
     #[test]
     fn a_blend_whose_radius_changes_is_offset_by_a_fit() {
-        // The balls of a radius that changes along the edge touch their envelope off their great circles: no round of
-        // one radius, and the offset is the fit of every surface.
+        // The band of a radius that changes along the edge is not tangent to its balls between the contact points: no
+        // round of one radius, and the offset is the fit of every surface.
         let growing = growing_blend();
         let region = Box2::new(Vec2::new(2.0, -0.5), Vec2::new(8.0, 0.5));
         let found = offset(&growing, 0.2, region).expect("far from the centres of curvature");

@@ -81,13 +81,13 @@ fn only_a_run_out_where_the_supports_touch_goes_over_the_spine() {
     let growing = BlendDefinition::new(
         tangent.left().clone(),
         tangent.right().clone(),
-        std::sync::Arc::new(BlendSection::Circular(Law::linear(vec![
+        std::sync::Arc::new(BlendSection::Circular(Law::linear(
             Sample { at: 0.0, value: ROUND },
             Sample {
                 at: 1.0,
                 value: ROUND * 1.5,
             },
-        ]))),
+        ))),
         tangent.edge().clone(),
         (tangent.t0(), tangent.t1()),
         *tangent.start(),

@@ -111,10 +111,12 @@ export type NamingPurpose = 'store' | 'download' | 'exportStep';
 
 /**
  * A dialog about the part as the user's document, which takes the keys while it is open: the library of stored parts
- * to open one from, or the name an unnamed part gets before it is stored, downloaded or exported.
+ * to open one from, the name an unnamed part gets before it is stored, downloaded or exported, or the variables of the
+ * part (the equations).
  */
 export type PartDialog =
   | { readonly kind: 'library' }
+  | { readonly kind: 'equations' }
   | {
       readonly kind: 'naming';
       /** What follows once the part has its name. */

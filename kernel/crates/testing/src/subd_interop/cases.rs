@@ -319,6 +319,7 @@ fn blend(scene: &mut Scene, kind: Blend, edge: Reference, size: f64) -> Result<u
                 vec![FilletSet {
                     targets: vec![edge],
                     radius: size,
+                    controls: Vec::new(),
                 }],
                 true,
             )))

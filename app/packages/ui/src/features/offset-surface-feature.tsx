@@ -1,5 +1,6 @@
 // The offset surface feature: faces moved by a distance along their normals, as a new surface body with their
 // topology. Where the offsets of the faces meet and whether they still do, the kernel decides.
+import type { FeatureParameter, Revived } from '@purrametric/protocol';
 import { type AppState, inputView, viewObjects } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -57,6 +58,7 @@ function OffsetSurfacePage({ spec, failure, change }: FeaturePageProps<'offsetSu
       <SelectionBox field={FACES} spec={spec} change={change} />
       <MeasureField
         label="offsetSurface.distance"
+        number={{ type: 'distance' }}
         unit="length"
         value={spec.distance}
         change={(distance) => change({ ...spec, distance })}
@@ -67,11 +69,15 @@ function OffsetSurfacePage({ spec, failure, change }: FeaturePageProps<'offsetSu
   );
 }
 
+/** The numbers of an offset sheet: its distance. */
+const DISTANCE_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'distance' }];
+
 /** The offset surface feature in the registry. */
 export const OFFSET_SURFACE_FEATURE: FeatureModule<'offsetSurface'> = {
   kind: 'offsetSurface',
   icon: 'offsetSurface',
   label: 'token.OffsetSurface',
+  numbers: () => DISTANCE_NUMBERS,
   fields: () => [FACES],
   previewable: complete,
   previewModes: true,
