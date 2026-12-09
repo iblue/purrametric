@@ -1,6 +1,6 @@
 # Edit Curve: a curve rebuilt from curves and shaped by its control points
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
 This document specifies Edit Curve. It takes picked curves (Edges, sketch curves, curve features) as one chain and rebuilds them as a clean B-spline of a chosen degree and number of control points, or with the fewest control points within a tolerance. The user then moves its control points, and may lay the result into a plane. The result is a construction curve, following the principle of curve features in [curve-features.md](curve-features.md). The rebuild of this document is also the optional rebuild of [project-curve.md](project-curve.md).
 
@@ -21,7 +21,7 @@ This document specifies Edit Curve. It takes picked curves (Edges, sketch curves
 
 The input curves join into one chain. The **base** is the B-spline the rebuild fits to that chain (principle 2). The **moves** displace control points of the base (principle 3). The optional **flattening** projects the control points onto a plane (principle 4). The result is held as its smooth pieces (principle 5). Nothing of the result is stored: the base is fitted anew from the input every time, and the moves are stored relative to it. When the input changes, the edit rides on the new base.
 
-That is what sets the feature apart from a spline by control points of a sketch ([sketch-spline.md](../sketch-spline.md)), whose control points are the user's own: here they follow another curve, and the user's edit is the difference.
+That is what sets the feature apart from a spline by control points of a sketch ([sketch-spline.md](sketch-spline.md)), whose control points are the user's own: here they follow another curve, and the user's edit is the difference.
 
 ### 2. The one rebuild
 
@@ -340,14 +340,14 @@ Part tests (translated from the earlier application's corpus):
 
 No decision of the design is open. Not verified, and to be measured when it is built:
 
-1. **The sweep along the curves of the corpus.** The sweep refuses a NURBS piece whose tangent cone reaches a right angle (`UnsupportedPath`, [sweep.md](../sweep.md)). The classa and the hook curves are gently curved and should stay below it; that is not measured here.
+1. **The sweep along the curves of the corpus.** The sweep refuses a NURBS piece whose tangent cone reaches a right angle (`UnsupportedPath`, [sweep.md](sweep.md)). The classa and the hook curves are gently curved and should stay below it; that is not measured here.
 2. **The rounds of the parameter correction.** Their end rule guarantees that they end; how many a hard input takes (a tight tolerance on a chain of many Edges) is to be measured, and with it whether the tolerance method's cost needs a statement beyond the one above.
 
 ## Links to add
 
 For the coordinator, in existing files:
 
-- [space-curves.md](../space-curves.md), open points: link to this document.
-- [meownurbs.md](../meownurbs.md), guides: an Edit Curve as a guide (see [curve-features.md](curve-features.md), principle 6).
-- [sketch-spline.md](../sketch-spline.md): a link to this document as the place where a curve is shaped by control points outside a sketch.
+- [space-curves.md](space-curves.md), open points: link to this document.
+- [meownurbs.md](meownurbs.md), guides: an Edit Curve as a guide (see [curve-features.md](curve-features.md), principle 6).
+- [sketch-spline.md](sketch-spline.md): a link to this document as the place where a curve is shaped by control points outside a sketch.
 - README.md, list of documents: this document.

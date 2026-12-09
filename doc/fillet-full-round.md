@@ -1,6 +1,6 @@
 # Full round
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
 This document specifies the full round: a round that replaces a set of Faces (the centre) by a band tangent to it and to the Faces on both sides of it, with no radius given. It builds on the rule of [fillet-variable.md](fillet-variable.md) (a cross section is a ball and a curve; the cross section at a place is that of the ball of the place) and on the rules of the band in the bottom-up construction, the chain end design, the blend joint design and the run-out design.
 
@@ -41,7 +41,7 @@ From this follows:
 5. **Ends follow from the walk of the rim.** At the end of the centre strip the rim runs along A to the foot of the Face that ends the strip, across that Face on its cut with the band, and back along B (the bottom-up construction, table "Turns": a contact curve that reaches a sharp Edge of its support goes on on the cut with the Face beyond; a cut that reaches a contact curve of its band closes the end). The two sides need not end at the same place: an end Face oblique to the strip trims the band as it trims any band.
 6. **Where the sides meet, the band ends in a point.** Where side set 1 and side set 2 meet at the end of the centre strip (a rib that tapers to an Edge), all three contacts fall together in the Vertex where the guide ends, the radius is 0 there, and the band closes in that point: the apex of [fillet-variable.md](fillet-variable.md), Principle 7, given by the Vertex and not searched.
 7. **A constant ball folds.** Where the guide Edge and all three supports keep their shape under one motion (`Symmetry::Translation` or `Rotation`), the ball is the same at every place and the band is a cylinder or a torus. This is the special case, tested against the general one, and the old cases are among it.
-8. **No profile.** The cross section is the arc of the ball through three contacts. A conic or a curvature-continuous curve through three contacts is not defined by the principle of [conic-fillet.md](../conic-fillet.md) or of [fillet-profiles.md](fillet-profiles.md), so the full round has no cross-section choice.
+8. **No profile.** The cross section is the arc of the ball through three contacts. A conic or a curvature-continuous curve through three contacts is not defined by the principle of [conic-fillet.md](conic-fillet.md) or of [fillet-profiles.md](fillet-profiles.md), so the full round has no cross-section choice.
 
 **Where there is no ball.** The ball lies on the side of the centre set that the round keeps or removes (in the material for a convex guide, outside it for a concave one) and touches each support on that side. So the Edges of the centre set with both sides have one convexity; a centre between a convex and a concave Edge (a step) has no ball. Where the sides open away from the centre, no ball touches all three. Both fail with `NoFullRound` at the place.
 
@@ -256,9 +256,11 @@ The locator must record the points of the three Faces in `located.faces` under t
 
 ## Open points
 
-1. **Sharp Edges inside a set in the first build.** The rule gives a mitre (Principle 4), which needs the split of the guide at a place found on a far contact. Recommendation: stage 3, after the smooth sets; until then such a round fails with `Unsupported.Overflow`. No old file has one.
-2. **A ridge or a valley of the centre set along the strip** (case 11). The ball would touch one Face of the centre and pass the other, or roll on the Edge (`BlendSupport::Curve`).
-3. **Sides that share no Edge with the centre.** Recommendation: fail (`FullRoundNotAdjacent`). A band between side sets that reach the centre only across other Faces would consume those Faces; the rule gives that (they lie between A and B), but a pick that leaves Faces out is more likely a mistake than a wish.
+None. Decided at the sign-off:
+
+1. **Sharp Edges inside a set are stage 3,** after the smooth sets. The rule gives a mitre (Principle 4), which needs the split of the guide at a place found on a far contact; until then such a round fails with `Unsupported.Overflow`. No old file has one.
+2. **A ridge or a valley of the centre set along the strip** (case 11) is not built. The ball would touch one Face of the centre and pass the other, or roll on the Edge (`BlendSupport::Curve`).
+3. **Sides that share no Edge with the centre fail** (`FullRoundNotAdjacent`). A band between side sets that reach the centre only across other Faces would consume those Faces; the rule gives that (they lie between A and B), but a pick that leaves Faces out is more likely a mistake than a wish.
 
 ## Rejected
 
@@ -268,7 +270,7 @@ The locator must record the points of the three Faces in `located.faces` under t
 
 ## Links to add
 
-- [README.md](../../README.md): the fillet in the feature list, full round, with a link here.
+- [README.md](../README.md): the fillet in the feature list, full round, with a link here.
 - The bottom-up construction, the blend sections: a band whose far support holds no Face of its Edge, and a third support.
 - The blend joint design, Proposal G: a sharp Edge inside a set of a full round.
 - [fillet-variable.md](fillet-variable.md) and [fillet-profiles.md](fillet-profiles.md): cross-links, already present.

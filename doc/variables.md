@@ -1,8 +1,8 @@
-Status: draft, not signed off.
+Status: signed off, not built.
 
 # Variables and expressions
 
-This document specifies the variables of a part and the expressions that drive its numbers. It covers the variable table, the language of expressions, when values are applied and what regenerates, how a sketch dimension takes the value of an expression, how the part file and the protocol carry all of this, and the equations dialog of the UI. It also specifies how the variables and expressions of files of the earlier application (`.fwpart`) are translated. The radius difference, the other sketch dimension the earlier application has and this kernel lacks, is in [sketch-radius-difference.md](sketch-radius-difference.md). How the code is documented is in [writing-docs.md](../writing-docs.md).
+This document specifies the variables of a part and the expressions that drive its numbers. It covers the variable table, the language of expressions, when values are applied and what regenerates, how a sketch dimension takes the value of an expression, how the part file and the protocol carry all of this, and the equations dialog of the UI. It also specifies how the variables and expressions of files of the earlier application (`.fwpart`) are translated. The radius difference, the other sketch dimension the earlier application has and this kernel lacks, is in [sketch-radius-difference.md](sketch-radius-difference.md). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
@@ -458,8 +458,13 @@ UI (Vitest):
 
 ## Open points
 
-1. **A stored sketch that is not solved in itself.** Question for the user: may a sketch feature store dimensions its stored positions do not meet, with the reader of a file no longer solving a sketch? This design says yes (rule 3, "Reading a file"), because it is the only one of the three ways that neither refuses a right change nor depends on which states of the part exist; the two others are under "Rejected alternatives". It changes one existing contract, that of `Sketch::from_content` and with it of `read_part`. Recommendation: yes. It also removes a weakness the kernel has today without variables: a file whose sketch stops solving after a change of the solver would not open at all.
-2. **Sketch constraints of old files** (a dependency, not a decision). The 168 dimension expressions of the corpus carry over only once the translator brings the constraints of a sketch, which is prerequisite 2 of the plan ([fwpart-compatibility.md](fwpart-compatibility.md)). Until then a translated part keeps its table and its feature drivers, and its sketches are solved positions without dimensions.
+None. Decided at the sign-off:
+
+- **A sketch feature may store dimensions its stored positions do not meet, and the reader of a file no longer solves a sketch** (rule 3, "Reading a file"). It is the only one of the three ways that neither refuses a right change nor depends on which states of the part exist; the two others are under "Rejected alternatives". It changes one existing contract, that of `Sketch::from_content` and with it of `read_part`, and it removes a weakness the kernel has today without variables: a file whose sketch stops solving after a change of the solver would not open at all.
+
+A dependency, not a decision:
+
+1. **Sketch constraints of old files.** The 168 dimension expressions of the corpus carry over only once the translator brings the constraints of a sketch, which is prerequisite 2 of the plan ([fwpart-compatibility.md](fwpart-compatibility.md)). Until then a translated part keeps its table and its feature drivers, and its sketches are solved positions without dimensions.
 
 What the draft asked beyond this is decided in the text: no names of dimensions in an expression, the room for further functions and units, and millimetres as the plain length ("The language"); a constant expression stores its value (row 1); a used variable is not deleted (row 19); picked places are not driven, numbers are addressed by index, and a count is not varied ("Drivers"); the field commits without waiting for `Evaluate` ("UI"); `drivers` is a field of every variant ("File"); the numbers of an inserted part and of a Freeform come with those features ("Translation of old files").
 
@@ -467,5 +472,5 @@ What the draft asked beyond this is decided in the text: no names of dimensions 
 
 The two new documents already link to each other. Links to add in existing files:
 
-- From [pattern.md](../pattern.md), at `VariedNumber` and `FeatureParameter`: the numbers of a feature are extended to all its numbers in [variables.md](variables.md).
+- From [pattern.md](pattern.md), at `VariedNumber` and `FeatureParameter`: the numbers of a feature are extended to all its numbers in [variables.md](variables.md).
 - From `README.md`, a bullet in the list of features: "Variables and expressions: a table of named numbers per part; every number of a feature and every sketch dimension can follow an expression of them. Principle and cases: `doc/variables.md`."

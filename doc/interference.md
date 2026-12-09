@@ -1,8 +1,8 @@
 # Interference detection: which bodies share volume
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
-This document specifies interference detection: which pairs of solids of an assembly or of a multi-body part overlap, by how much volume and where, how touching is told apart from overlapping, what is reused of the Boolean, the broad phase, tolerances, costs, how the results are shown, and where the new behaviour differs from the earlier application's. Assemblies are in [assemblies.md](assemblies.md), mates in [mates.md](mates.md). How the code is documented is in [writing-docs.md](../writing-docs.md).
+This document specifies interference detection: which pairs of solids of an assembly or of a multi-body part overlap, by how much volume and where, how touching is told apart from overlapping, what is reused of the Boolean, the broad phase, tolerances, costs, how the results are shown, and where the new behaviour differs from the earlier application's. Assemblies are in [assemblies.md](assemblies.md), mates in [mates.md](mates.md). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 

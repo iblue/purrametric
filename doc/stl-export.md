@@ -1,8 +1,8 @@
 # STL export
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
-This document specifies the export of solids as an STL file, a mesh of triangles, in the new architecture: its rule and its cases, the options, where it lives in the layers, what it needs from the tessellation, its contracts, costs, UI and tests. The STEP export beside it is described in the module of its writer (`kernel/crates/exchange/src/step_write.rs`) and in the [README](../../README.md); the tessellation it builds on in the module of `kernel/crates/analysis/src/tessellate.rs` and in [tessellation-seam.md](../tessellation-seam.md). What the earlier application did is at the end ([The earlier application](#the-earlier-application)).
+This document specifies the export of solids as an STL file, a mesh of triangles, in the new architecture: its rule and its cases, the options, where it lives in the layers, what it needs from the tessellation, its contracts, costs, UI and tests. The STEP export beside it is described in the module of its writer (`kernel/crates/exchange/src/step_write.rs`) and in the [README](../README.md); the tessellation it builds on in the module of `kernel/crates/analysis/src/tessellate.rs` and in [tessellation-seam.md](tessellation-seam.md). What the earlier application did is at the end ([The earlier application](#the-earlier-application)).
 
 ## Goal
 
@@ -20,7 +20,7 @@ Compatibility: a user of the earlier application who exported the part gets, wit
 
 **The file is the kernel's tessellation of the solids at one quality, every point of the mesh the one point of the Body it samples: a Vertex, a sample of an Edge, or a point of a Face. Which points of the mesh are one is decided by the topology, never by a distance. Each point lies on the object of lowest dimension it samples (the point of the Vertex, else the point of the Curve of the Edge at the sample, else the point of the Surface of the Face) and is written once in the numbers of the file; a triangle whose three corners are not three different points of the file is left out. The chord of the tessellation is the deviation asked for less the largest tolerance of the Bodies and the rounding of the numbers of the file, so that the file deviates from the solids by at most the deviation asked for.**
 
-Why the mesh is closed: in a solid every Edge has exactly two Lanes. The meshes of the two Faces sample it at the same parameters, the samples the Faces of an Edge share (decided once for all Faces at it, `Boundaries`), and the refinement never splits a side on a Lane (`Side::Fixed`), so every side on a Lane runs between two consecutive samples and the other Face has the same side running the other way: no T-junction. Inside a Face the mesh is one triangulation of the region of the Face in the parameter plane, in which the plane holds some points of the Face more than once: the two copies of a point on the line where the mesh of a periodic Surface closes (the seam of [tessellation-seam.md](../tessellation-seam.md), whose copies the refinement splits together), the opposite sides and the four corners of the rectangle of a Face around a torus, and the points along a pole. Taking them as one point closes the mesh across the seam and collapses the triangles with two corners on one pole. Such a triangle bounds nothing; leaving it out pairs its two remaining sides, which now run between the same two points in opposite directions, with each other's neighbours. The same holds after the points are rounded to the numbers of the file: two points with the same numbers are one point of the file, and a triangle that then has two corners at one point is left out. Where that leaves a side unpaired (points of different objects of the Body rounding to the same numbers), the file would be open, and the writer refuses it rather than write it.
+Why the mesh is closed: in a solid every Edge has exactly two Lanes. The meshes of the two Faces sample it at the same parameters, the samples the Faces of an Edge share (decided once for all Faces at it, `Boundaries`), and the refinement never splits a side on a Lane (`Side::Fixed`), so every side on a Lane runs between two consecutive samples and the other Face has the same side running the other way: no T-junction. Inside a Face the mesh is one triangulation of the region of the Face in the parameter plane, in which the plane holds some points of the Face more than once: the two copies of a point on the line where the mesh of a periodic Surface closes (the seam of [tessellation-seam.md](tessellation-seam.md), whose copies the refinement splits together), the opposite sides and the four corners of the rectangle of a Face around a torus, and the points along a pole. Taking them as one point closes the mesh across the seam and collapses the triangles with two corners on one pole. Such a triangle bounds nothing; leaving it out pairs its two remaining sides, which now run between the same two points in opposite directions, with each other's neighbours. The same holds after the points are rounded to the numbers of the file: two points with the same numbers are one point of the file, and a triangle that then has two corners at one point is left out. Where that leaves a side unpaired (points of different objects of the Body rounding to the same numbers), the file would be open, and the writer refuses it rather than write it.
 
 Why it deviates by at most d: the refinement keeps every triangle within the chord c of the Surface of its Face (measured at its corners, the middles of its sides and its centre). Moving a corner from the Surface of its Face to the Curve of its Edge or to its Vertex moves it by at most the tolerance t of that Edge or Vertex; rounding it to the numbers of the file moves it by at most r. A triangle moves no further than its corners, so it lies within c + t + r = d of the Surface.
 
@@ -289,7 +289,7 @@ A long export can be cancelled as every request is (the kernel restarts).
 
 ## UI
 
-- **Command** `exportStl` in the registry beside `exportStep`: icon `exportStl` (the file with the arrow of `exportStep`, a triangle of a mesh as its accent; specified in [ui/icons.md](../ui/icons.md)), label `command.exportStl`, tip `tip.exportStl`, enabled in the model when the main view shows a solid (`hasSolid`, as `exportStep`), in the title bar after `exportStep`. Run: an unnamed part is named first (`askName` with the purpose `exportStl`, `naming.titleExportStl`); then the dialog opens.
+- **Command** `exportStl` in the registry beside `exportStep`: icon `exportStl` (the file with the arrow of `exportStep`, a triangle of a mesh as its accent; specified in [ui/icons.md](ui/icons.md)), label `command.exportStl`, tip `tip.exportStl`, enabled in the model when the main view shows a solid (`hasSolid`, as `exportStep`), in the title bar after `exportStep`. Run: an unnamed part is named first (`askName` with the purpose `exportStl`, `naming.titleExportStl`); then the dialog opens.
 - **Dialog** (a `PartDialog` of the kind `exportStl`):
   - Bodies: a check box per solid of the main view, named as the user sees it (`nameLabel`), all on; Export is disabled with none on.
   - Files: "One file" or "One file per Body"; the second only with two or more Bodies on.
@@ -357,18 +357,18 @@ What the new export keeps: binary by default, the file named after the part, the
 
 ## Links to add
 
-- [README.md](../../README.md), section "Status": a bullet "STL export" beside "STEP export" once it is built, linking this document; section "Layout": `exchange` (reading and writing STEP, writing STL).
-- [tessellation-seam.md](../tessellation-seam.md), first paragraph, where the meshes of the two copies of the seam share their points: a link to this document, where the copies are taken as one point of the file.
+- [README.md](../README.md), section "Status": a bullet "STL export" beside "STEP export" once it is built, linking this document; section "Layout": `exchange` (reading and writing STEP, writing STL).
+- [tessellation-seam.md](tessellation-seam.md), first paragraph, where the meshes of the two copies of the seam share their points: a link to this document, where the copies are taken as one point of the file.
 - The tessellation optimization, section 8, where export is named among the users of complete tessellations: a link to this document.
-- [ui/icons.md](../ui/icons.md): the icon `exportStl` in the list of controls, its accent described as that of `exportStep`.
+- [ui/icons.md](ui/icons.md): the icon `exportStl` in the list of controls, its accent described as that of `exportStep`.
 - The description of the package `pm-exchange` (`kernel/crates/exchange/Cargo.toml`) and the comment of its module (`lib.rs`), which name only STEP, once it is built.
 
-[`AnalysisBodyRef::bounding_box`]: ../../kernel/crates/analysis/src/lib.rs
-[`AnalysisBodyRef::mass_properties`]: ../../kernel/crates/analysis/src/lib.rs
-[`AnalysisBodyRef::area`]: ../../kernel/crates/analysis/src/lib.rs
-[`AnalysisFaceRef::mesh`]: ../../kernel/crates/analysis/src/lib.rs
-[`Tessellation::samples`]: ../../kernel/crates/analysis/src/mesh.rs
-[`EdgeRef::largest_tolerance`]: ../../kernel/crates/topology/src/handles.rs
-[`SurfaceEval::poles`]: ../../kernel/crates/geometry/src/eval.rs
-[`pm_numerics::LINEAR_RESOLUTION`]: ../../kernel/crates/numerics/src/accuracy.rs
-[`pm_numerics::classify`]: ../../kernel/crates/numerics/src/compare.rs
+[`AnalysisBodyRef::bounding_box`]: ../kernel/crates/analysis/src/lib.rs
+[`AnalysisBodyRef::mass_properties`]: ../kernel/crates/analysis/src/lib.rs
+[`AnalysisBodyRef::area`]: ../kernel/crates/analysis/src/lib.rs
+[`AnalysisFaceRef::mesh`]: ../kernel/crates/analysis/src/lib.rs
+[`Tessellation::samples`]: ../kernel/crates/analysis/src/mesh.rs
+[`EdgeRef::largest_tolerance`]: ../kernel/crates/topology/src/handles.rs
+[`SurfaceEval::poles`]: ../kernel/crates/geometry/src/eval.rs
+[`pm_numerics::LINEAR_RESOLUTION`]: ../kernel/crates/numerics/src/accuracy.rs
+[`pm_numerics::classify`]: ../kernel/crates/numerics/src/compare.rs

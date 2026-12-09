@@ -1,8 +1,8 @@
 # Draft
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
-This document specifies the feature Draft (in German "Formschräge", in the earlier application `draft`): Faces of a solid tilted to a draft angle against a pull direction, about the curve in which they cross a neutral plane. It is a local face operation; the rule it shares with Move Face and Dome, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md). The draft of an extrusion is a different feature with the same Surface ([extrude-start-draft.md](../extrude-start-draft.md), section 2).
+This document specifies the feature Draft (in German "Formschräge", in the earlier application `draft`): Faces of a solid tilted to a draft angle against a pull direction, about the curve in which they cross a neutral plane. It is a local face operation; the rule it shares with Move Face and Dome, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md). The draft of an extrusion is a different feature with the same Surface ([extrude-start-draft.md](extrude-start-draft.md), section 2).
 
 ## Goal
 
@@ -72,7 +72,7 @@ The decision of every Edge and Vertex is the table of [local-face-operations.md]
 | a side Plane tangent to a round, both drafted | a turned Plane tangent to a Cone along the turned ruling | images agree on the common ruling |
 | a side drafted, its tangent round not | on the side of the neutral plane where the drafted Plane moves into the round, the round is cut back along a sharp Edge that leaves the parting Vertex along the parting Edge of the round (a corner of angle 0 on the round); on the side where it moves away from the round, `Operation.Offset.EdgeLost` | [local-face-operations.md](local-face-operations.md#edges-from-the-images-of-their-points) |
 | a wall that runs into a hole or a boss beside it | the regularization: decomposition at the feature at inner Loops; the hole itself is not offset | [local-face-operations.md](local-face-operations.md#regularization) |
-| the drafted walls around a top meet before the top, the top has three to five Edges | the top vanishes, the walls close over it | Faces that vanish ([hollow.md](../hollow.md#faces-that-vanish)) |
+| the drafted walls around a top meet before the top, the top has three to five Edges | the top vanishes, the walls close over it | Faces that vanish ([hollow.md](hollow.md#faces-that-vanish)) |
 | the same with a top of more Edges, or a drafted boss whose Cone closes below its top | by the rule the top vanishes; today `Operation.Offset.Collapses` or `SurfaceEnds` | [local-face-operations.md](local-face-operations.md#what-the-rule-gives-and-the-skin-does-not-build) |
 | a drafted concave spline wall whose radius ends within the Face | `Operation.Offset.SurfaceEnds` | the fold of the drafted Surface |
 | a neighbour that runs out partly (a chamfer narrowed to nothing) | `Operation.Offset.Collapses` until the skin builds it | the same table |
@@ -100,7 +100,7 @@ A new feature on the page: no neutral plane, no Faces, `angle` = `DEFAULT_DRAFT_
 
 **Suppression and rollback.** Suppressed or rolled back, the feature does nothing; since the drafted Faces keep their names, the references of later features resolve with and without it.
 
-**As a seed of a pattern or a mirror** ([pattern.md](../pattern.md), sections 8 and 17): the Faces are replaced by those of the instance where an earlier seed feature made them (rule 2), and so is a neutral Face; a base plane or a construction plane outside the seed stays where it is and is solved anew (rule 3), and with it the pull. Under a reflection nothing is reversed: a neutral Face takes its side of the material along, and a construction plane that is a seed gets the reflected normal (section 14 there). Where the plane stays and the reflection reverses the pull (a mirror at the neutral plane itself), the instance is therefore drafted along the pull of the seed and is not its mirror image, as an end up to a Face is solved anew for an instance; whoever wants the image mirrors the Body. Like a Fillet, a Draft is patterned only together with the feature that makes its Faces.
+**As a seed of a pattern or a mirror** ([pattern.md](pattern.md), sections 8 and 17): the Faces are replaced by those of the instance where an earlier seed feature made them (rule 2), and so is a neutral Face; a base plane or a construction plane outside the seed stays where it is and is solved anew (rule 3), and with it the pull. Under a reflection nothing is reversed: a neutral Face takes its side of the material along, and a construction plane that is a seed gets the reflected normal (section 14 there). Where the plane stays and the reflection reverses the pull (a mirror at the neutral plane itself), the instance is therefore drafted along the pull of the seed and is not its mirror image, as an end up to a Face is solved anew for an instance; whoever wants the image mirrors the Body. Like a Fillet, a Draft is patterned only together with the feature that makes its Faces.
 
 **Protocol and file.** `FeatureSpec::Draft { neutral, faces, angle, flip, propagate }` in `pm-protocol` (types generated for the UI); `FeatureFile::Draft { name, suppressed, neutral: PlaneChoiceFile, faces, angle, flip, propagate }` in `pm-api`, with `flip` and `propagate` written only when true.
 
@@ -123,7 +123,7 @@ A new feature on the page: no neutral plane, no Faces, `angle` = `DEFAULT_DRAFT_
 | `OperationsWorld::draft_faces(faces, plane, d, α)` | `pm-operations`, new module `draft` | the images of the Faces and the local operation; `DraftError { NoNeutralCurve(FaceId), NotDraftable(FaceId), Offset(SolidOffsetError) }` |
 | `DraftFeature` | `pm-features`, new module `draft` | parameters, references, regeneration, the mapping of `DraftError` |
 
-No Surface is added to `pm-geometry`. The same `sweep_along` gives the sides of a drafted extrusion over ellipses and splines, which `drafted.rs` refuses today for want of a Surface of constant draft over such a curve ([extrude-start-draft.md](../extrude-start-draft.md), open points); that is a stage of the extrude, not of this feature.
+No Surface is added to `pm-geometry`. The same `sweep_along` gives the sides of a drafted extrusion over ellipses and splines, which `drafted.rs` refuses today for want of a Surface of constant draft over such a curve ([extrude-start-draft.md](extrude-start-draft.md), open points); that is a stage of the extrude, not of this feature.
 
 **Tolerances.**
 
@@ -248,19 +248,20 @@ Where the old draft found that the topology did not keep, it cut planar drafts t
 | S4 | block with a through hole Ø10; Draft 5° of the hole, neutral the bottom | the top diameter: 13.49955 expected | the side of the material at holes |
 | S5 | a wall extruded from a spline, drafted 3° | volume against ours | the sweep of the ruling |
 | S6 | a Face of a sphere, a torus, a free-form Face and a Cylinder whose axis leans 20° against the pull, each crossed by the neutral plane | builds or refuses; if it builds, what Surface | the domain: `NotDraftable` |
-| S7 | the block of S2 with a draft, mirrored with the draft as a seed, at a plane along the pull and at the neutral plane | which way the mirrored instance narrows | the rows in [pattern.md](../pattern.md), sections 8 and 17 |
+| S7 | the block of S2 with a draft, mirrored with the draft as a seed, at a plane along the pull and at the neutral plane | which way the mirrored instance narrows | the rows in [pattern.md](pattern.md), sections 8 and 17 |
 | S8 | boss Cylinder r 10, height 20, drafted 30° (it closes at the height 17.32) | a cone up to its apex, or the error | a Face that vanishes at a ring Edge |
 
 ## Open points
 
-1. **Absolute or relative angle.**
-2. **The pull from a Face.**
-3. **Faces outside the table.** The rule needs only the neutral curve, so a Face of any Surface that P crosses in one curve could be drafted about that curve, with the map of the points by the planes perpendicular to it; the curve would come from the intersection of the Surface with P and would have to be a spine of a sweep.
-4. Recommendation: separate features when a part needs them; a parting line draft is the same rule with the parting Edges as the neutral curve.
+None. Decided at the sign-off:
+
+2. **The pull from a Face points into the material**, as the earlier application did.
+3. **Faces outside the table are `NotDraftable`**.
+4. **Other draft types** (parting line, step draft) are not part of this feature. A parting line draft is the same rule with the parting Edges as the neutral curve.
 
 ## Links to add
 
-- [extrude-start-draft.md](../extrude-start-draft.md), open point "Draft over ellipses and splines": the Surface is the sweep of the ruling along the Edge, by `sweep_along` as extended here.
-- [sweep.md](../sweep.md): the forms of a line in `sweep_along`.
-- [pattern.md](../pattern.md), sections 8 and 17: the rows of Draft, Move Face and Dome (Faces by rules 2 and 3, nothing reversed under a reflection).
-- [hollow.md](../hollow.md) and `README.md`: by [local-face-operations.md](local-face-operations.md#links-to-add).
+- [extrude-start-draft.md](extrude-start-draft.md), open point "Draft over ellipses and splines": the Surface is the sweep of the ruling along the Edge, by `sweep_along` as extended here.
+- [sweep.md](sweep.md): the forms of a line in `sweep_along`.
+- [pattern.md](pattern.md), sections 8 and 17: the rows of Draft, Move Face and Dome (Faces by rules 2 and 3, nothing reversed under a reflection).
+- [hollow.md](hollow.md) and `README.md`: by [local-face-operations.md](local-face-operations.md#links-to-add).

@@ -1,6 +1,6 @@
 # Tools along the Edges of a Body
 
-**Status: draft, not signed off.** This document records what the two features of the earlier code base that carry a cross section along Edges of a Body, Lip/Groove (`lip`) and Pipe Cut (`pipeCut`), have in common, why they do not share one construction, and which pieces of the kernel both build on. The features themselves are specified in [lip.md](lip.md) and [pipe-cut.md](pipe-cut.md); how the code is documented is in [writing-docs.md](../writing-docs.md).
+**Status: signed off, not built.** This document records what the two features of the earlier code base that carry a cross section along Edges of a Body, Lip/Groove (`lip`) and Pipe Cut (`pipeCut`), have in common, why they do not share one construction, and which pieces of the kernel both build on. The features themselves are specified in [lip.md](lip.md) and [pipe-cut.md](pipe-cut.md); how the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
@@ -46,6 +46,6 @@ Neither rule needs a Boolean of a tool that lies on the Body.
 
 ## Links to add
 
-- [surface-features.md](../surface-features.md), section Extend Surface: a link to [lip.md](lip.md), which uses the same table for the ends of a band.
-- [hollow.md](../hollow.md): a link to [lip.md](lip.md) as a user of the offset of a solid with steps at every Edge of a band.
-- [sweep.md](../sweep.md): a link to [pipe-cut.md](pipe-cut.md) as a user of the tube about an Edge.
+- [surface-features.md](surface-features.md), section Extend Surface: a link to [lip.md](lip.md), which uses the same table for the ends of a band.
+- [hollow.md](hollow.md): a link to [lip.md](lip.md) as a user of the offset of a solid with steps at every Edge of a band.
+- [sweep.md](sweep.md): a link to [pipe-cut.md](pipe-cut.md) as a user of the tube about an Edge.

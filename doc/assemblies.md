@@ -1,8 +1,8 @@
 # Assemblies: documents of placed parts
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
-This document specifies the assembly document: what an assembly holds (definitions, components, mates, patterns, mirrors, exploded views), how a component is placed and named, how a reference reaches a face of a part placed many times, where the new code lives in the layer order, what the session, the protocol and the UI add, how an assembly is stored, what it costs for hundreds of components, and how the assemblies of the earlier application are translated. How components are placed by mates is in [mates.md](mates.md); which bodies overlap is in [interference.md](interference.md). How the code is documented is in [writing-docs.md](../writing-docs.md).
+This document specifies the assembly document: what an assembly holds (definitions, components, mates, patterns, mirrors, exploded views), how a component is placed and named, how a reference reaches a face of a part placed many times, where the new code lives in the layer order, what the session, the protocol and the UI add, how an assembly is stored, what it costs for hundreds of components, and how the assemblies of the earlier application are translated. How components are placed by mates is in [mates.md](mates.md); which bodies overlap is in [interference.md](interference.md). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
@@ -161,9 +161,9 @@ Every request makes a new document (a cheap clone: the table behind an `Arc`, ea
 
 ### Patterns and mirrors of components
 
-The instance motions M(i, j) of a component pattern are those of the feature pattern (`PatternLayout`), computed by one function: the private `PatternFeature::instances` becomes public as a method of `PatternLayout` that takes the resolved directions or axes and returns the motions, and the feature and the component pattern both call it (DRY; [pattern.md](../pattern.md)). The pose of instance (i, j) of seed s is M(i, j) ∘ P(s). The direction or axis is resolved at the current poses of its occurrence, so an instance moves with the seed and with the component that carries the axis. In the solve, the pose of an instance is a function of those poses: a mate on an instance is an equation on the seed's (and the axis carrier's) unknowns by the chain rule ([mates.md](mates.md), "Cases: what a mate's references may be").
+The instance motions M(i, j) of a component pattern are those of the feature pattern (`PatternLayout`), computed by one function: the private `PatternFeature::instances` becomes public as a method of `PatternLayout` that takes the resolved directions or axes and returns the motions, and the feature and the component pattern both call it (DRY; [pattern.md](pattern.md)). The pose of instance (i, j) of seed s is M(i, j) ∘ P(s). The direction or axis is resolved at the current poses of its occurrence, so an instance moves with the seed and with the component that carries the axis. In the solve, the pose of an instance is a function of those poses: a mate on an instance is an equation on the seed's (and the axis carrier's) unknowns by the chain rule ([mates.md](mates.md), "Cases: what a mate's references may be").
 
-A mirrored component of seed s across the plane Π (a reflection S in the assembly) is an occurrence of the derived definition D′ = S₀(D), the mirror image of the seed's definition D across the Right plane of D (reflection S₀: x ↦ −x, the plane across which a part is conventionally left or right). Its pose is P′ = S ∘ P(s) ∘ S₀, a product of two reflections and a rigid motion, hence proper. For a part D, D′ is built by mirroring every body of D (the operation of the feature Mirror, which keeps the parametrization of every surface and is checked for handedness, [pattern.md](../pattern.md) section 17). For an assembly D, D′ is the assembly of the mirror images of the definitions of its components, each at the pose S₀ ∘ P ∘ S₀ of its component's pose P, so that the rule goes through the nesting and every derived definition is the mirror image of one definition. A definition has one mirror image, however many components mirror it and across whatever planes: the mirror images of D across two planes differ by a rigid motion, which is in the pose. So the plane of D is a constant, not a choice; choosing it by how the seed lay when the mirror was made would let the same assembly hold different definitions depending on the order in which it was built.
+A mirrored component of seed s across the plane Π (a reflection S in the assembly) is an occurrence of the derived definition D′ = S₀(D), the mirror image of the seed's definition D across the Right plane of D (reflection S₀: x ↦ −x, the plane across which a part is conventionally left or right). Its pose is P′ = S ∘ P(s) ∘ S₀, a product of two reflections and a rigid motion, hence proper. For a part D, D′ is built by mirroring every body of D (the operation of the feature Mirror, which keeps the parametrization of every surface and is checked for handedness, [pattern.md](pattern.md) section 17). For an assembly D, D′ is the assembly of the mirror images of the definitions of its components, each at the pose S₀ ∘ P ∘ S₀ of its component's pose P, so that the rule goes through the nesting and every derived definition is the mirror image of one definition. A definition has one mirror image, however many components mirror it and across whatever planes: the mirror images of D across two planes differ by a rigid motion, which is in the pose. So the plane of D is a constant, not a choice; choosing it by how the seed lay when the mirror was made would let the same assembly hold different definitions depending on the order in which it was built.
 
 ### Exploded views
 
@@ -179,7 +179,7 @@ The quantity of a definition is the number of its occurrences that are not suppr
 | Parts only | each part definition anywhere | occurrences of the part through all levels (a part in a sub-assembly used 3 times, inside it twice: 6) |
 | Indented | the tree of definitions | per level, occurrences in the parent |
 
-A row is a definition, by its identity: a part used at several levels of nesting is one row, and two definitions of the same content are two rows. Derived mirror definitions are rows of their own ("opposite hand"). Columns: item number, label, quantity, volume (the part's solids, `MassProperties`), and mass and material once a part has a physical material (the kernel has none yet; open point 1). The earlier application counted bodies of the innermost part and so listed a part of two lumps with twice its quantity; counting occurrences is what every BOM means, and the difference appears only for parts of several bodies. The CSV export (semicolons, as before) is written by the UI from the rows the kernel sends; the header texts come from the i18n.
+A row is a definition, by its identity: a part used at several levels of nesting is one row, and two definitions of the same content are two rows. Derived mirror definitions are rows of their own ("opposite hand"). Columns: item number, label, quantity, volume (the part's solids, `MassProperties`), and mass and material once a part has a physical material (the kernel has none yet; section Open points). The earlier application counted bodies of the innermost part and so listed a part of two lumps with twice its quantity; counting occurrences is what every BOM means, and the difference appears only for parts of several bodies. The CSV export (semicolons, as before) is written by the UI from the rows the kernel sends; the header texts come from the i18n.
 
 ### Editing a part in context
 
@@ -322,7 +322,7 @@ The translator (`kernel/crates/testing/src/fwpart.rs`) gains assemblies. What th
 | `stdRefs` (visibility of the standard planes) | the visibility of the base planes |
 | `exploded { offsets, frozen: true }` | one exploded view with a `Translate` step per key with a non-zero offset |
 | `exploded { frozen: false, factor }` | one exploded view with one `Spread { factor }` step of every occurrence |
-| `material` of a part | the physical material of the definition, once there is one (open point 1); dropped until then |
+| `material` of a part | the physical material of the definition, once there is one (section Open points); dropped until then |
 | `seq`, `counters`, `rollback` of the assembly | not needed: the assembly has no feature order |
 | `ctxFace` plane of a sketch in an inserted part (with its last `frame`) | translated by the part translator as a plane from its frame (the value), which it does not do yet: it needs this case; the link is recorded in the assembly where the face name resolves |
 
@@ -372,14 +372,16 @@ Each of these is left out, and none is needed to open a file of the corpus. Each
 
 ## Open points
 
-1. **Physical material.** The kernel has optical looks only, and the mass properties take a density with the request. Mass and material in the BOM and the mass properties of an assembly need a material per part with a density (the earlier application had one: steel, stainless, aluminium, brass, copper, titanium, ABS, PLA, nylon, POM, rubber, oak). That is a design of its own, for parts first; the BOM shows volumes until it exists. Question for the user: is it to be designed with this group, or after it? Recommendation: after it, because no assembly of the corpus fails to open without it.
+None. Decided at the sign-off:
+
+- **The physical material is a design of its own, after this one.** The kernel has optical looks only, and the mass properties take a density with the request. Mass and material in the BOM and the mass properties of an assembly need a material per part with a density (the earlier application had one: steel, stainless, aluminium, brass, copper, titanium, ABS, PLA, nylon, POM, rubber, oak). It is designed for parts first; no assembly of the corpus fails to open without it, and the BOM shows volumes until it exists.
 
 What the draft asked beyond this is decided in the text: every definition is stored in the file ("Cases: where a definition comes from"); instance numbers are stored and never reused ("Names"); a new component is fixed ("New component"); the BOM counts occurrences ("Bill of materials").
 
 ## Links to add
 
 - README.md, list of features: an entry "Assemblies" linking here, to [mates.md](mates.md) and to [interference.md](interference.md); the structure section: the crate `pm-assembly`.
-- [pattern.md](../pattern.md): component patterns use the same instance motions (section Patterns and mirrors of components here).
-- [transform.md](../transform.md): a component's pose is a rigid motion; moving bodies in a part stays the feature Transform.
-- [performance.md](../performance.md): the costs of opening an assembly and of a drag frame, once measured.
+- [pattern.md](pattern.md): component patterns use the same instance motions (section Patterns and mirrors of components here).
+- [transform.md](transform.md): a component's pose is a rigid motion; moving bodies in a part stays the feature Transform.
+- [performance.md](performance.md): the costs of opening an assembly and of a drag frame, once measured.
 - The module documentation of the translator (`fwpart.rs`): the rows of the table in Translation of old files.

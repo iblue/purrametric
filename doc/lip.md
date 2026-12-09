@@ -1,6 +1,6 @@
 # Lip and Groove
 
-**Status: draft, not signed off.** This document specifies the feature Lip/Groove (in the earlier code base `lip` with `kind: lip | groove`): a band of a rim Face along a chain of its Edges is raised (a lip) or sunk (a groove), so that two halves of a housing mate. It gives the goal, the principle, the tables of cases, the feature, the algorithm, the contracts, the costs, the UI, the translation of old files, the tests and what is open. What it shares with Pipe Cut, and why neither is a Boolean with a swept tool, is in [edge-sweeps.md](edge-sweeps.md). The local face operation it builds on is specified in [local-face-operations.md](local-face-operations.md) and [hollow.md](../hollow.md), the rule for the ends of a moved Edge in [surface-features.md](../surface-features.md) (Extend Surface). How the code is documented is in [writing-docs.md](../writing-docs.md).
+**Status: signed off, not built.** This document specifies the feature Lip/Groove (in the earlier code base `lip` with `kind: lip | groove`): a band of a rim Face along a chain of its Edges is raised (a lip) or sunk (a groove), so that two halves of a housing mate. It gives the goal, the principle, the tables of cases, the feature, the algorithm, the contracts, the costs, the UI, the translation of old files, the tests and what is open. What it shares with Pipe Cut, and why neither is a Boolean with a swept tool, is in [edge-sweeps.md](edge-sweeps.md). The local face operation it builds on is specified in [local-face-operations.md](local-face-operations.md) and [hollow.md](hollow.md), the rule for the ends of a moved Edge in [surface-features.md](surface-features.md) (Extend Surface). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
@@ -65,7 +65,7 @@ The row "an edge between two faces of the sheet" of Extend Surface has no counte
 
 A step is the ruled Surface between the two images of its Edge; on a rim the band is moved along its normal, so the step stands along that normal.
 
-**The Vertices** follow the rules of the skin for Vertices at steps and at sharp Edges ([hollow.md](../hollow.md)):
+**The Vertices** follow the rules of the skin for Vertices at steps and at sharp Edges ([hollow.md](hollow.md)):
 
 | Vertex | Faces around it | By the rule | In the skin today |
 |---|---|---|---|
@@ -155,7 +155,7 @@ The numbers are plain numbers, as in every feature of the kernel today. `Feature
 
 Beyond the changes every local face operation brings ([local-face-operations.md](local-face-operations.md#new-or-changed)):
 
-1. **The rule of steps at a Vertex where an Edge between two Faces without a step ends.** The rule exists ([hollow.md](../hollow.md), Steps): an Edge ends where it meets the image of a step on one of its Faces, otherwise where it meets its neighbours; where the two Edges of a corner of a Face end at different points, the line between them is an Edge of that Face and of the step Face. `step_vertex_plan` takes the points only of the corners that have a step Edge, and fails with `VertexSplits` where an Edge has no such corner at either of its Faces. That holds for the Vertices of a Hollow (a step, a wall and a floor: three Faces). At the end of a band inside the rim four Faces meet, and the Edge between the two walls has no step at either. The rule read for it: every corner has its point (`corner_point`); an Edge whose two corners end at different points ends at the first of them along its curve, and the line to the second is an Edge of the Face whose corner ends there and of the step Face that the line closes. Where both corners of every Edge end at one point, the reading is today's. Without this change every lip on an open chain that ends inside its rim fails; closed chains and ends on an Edge of the rim's boundary are covered by the code as it is (read, not run).
+1. **The rule of steps at a Vertex where an Edge between two Faces without a step ends.** The rule exists ([hollow.md](hollow.md), Steps): an Edge ends where it meets the image of a step on one of its Faces, otherwise where it meets its neighbours; where the two Edges of a corner of a Face end at different points, the line between them is an Edge of that Face and of the step Face. `step_vertex_plan` takes the points only of the corners that have a step Edge, and fails with `VertexSplits` where an Edge has no such corner at either of its Faces. That holds for the Vertices of a Hollow (a step, a wall and a floor: three Faces). At the end of a band inside the rim four Faces meet, and the Edge between the two walls has no step at either. The rule read for it: every corner has its point (`corner_point`); an Edge whose two corners end at different points ends at the first of them along its curve, and the line to the second is an Edge of the Face whose corner ends there and of the step Face that the line closes. Where both corners of every Edge end at one point, the reading is today's. Without this change every lip on an open chain that ends inside its rim fails; closed chains and ends on an Edge of the rim's boundary are covered by the code as it is (read, not run).
 2. **A step Face that cuts another Face fails with `Crosses`, naming the step by its Edge.** Today it ends in a panic ([local-face-operations.md](local-face-operations.md#found-in-the-kernel), item 1). The sides of a lip are step Faces.
 3. **`SkinCell::Face` and `SkinCell::Step` carry the ID of the Face or Edge besides its name.** A caller that split Faces and created Edges in the same feature cannot tell its cells by name: the two pieces of a rim Face carry one name until the namer runs, and a new Edge has none. With the IDs it names the cells by its own record (`Band`).
 
@@ -288,14 +288,16 @@ A tray of 60 × 40 × 20, hollowed with walls of 2 inside and its top opened: th
 
 ## Open points
 
-1. **The side of a lip beside a leaning wall.** The rule continues the wall; the earlier code base stood the side along the normal of the rim.
-2. **The end of a groove at a reflex corner.** The rule ends it flush with the neighbouring wall; the earlier code base ran 0.5 · min(w, h) past it, a margin without a principle.
-3. **Bands across Faces of different Surfaces.** `Offsets` measures on one Surface; a band across a smooth Edge to a Face on another Surface needs geodesics that cross Edges. *Recommendation:* refuse with `LeavesSurface` until a part needs it; the old parts have planar rims.
-4. **Gaps, drafts and the mating pair.** The old parts give the groove a width 0.1 above that of the lip by hand. *Recommendation:* not in this feature now; a draft of the sides and a gap would be parameters of the same rule later (the steps along a direction at an angle, the band of the groove wider by the gap).
+None. Decided at the sign-off:
+
+1. **The side of a lip beside a leaning wall continues the wall** (the rule: no kink, no special case); the earlier code base stood the side along the normal of the rim. The two halves of a housing mate either way: they mate along the outer side of the lip and the outer wall of the groove, which are steps along the normal at the distance w.
+2. **A groove ends flush with the neighbouring wall at a reflex corner** (the rule); the earlier code base ran 0.5 · min(w, h) past it, a margin without a principle. The two old handles and the hair dryer shell, whose grooves run on closed chains, are not affected.
+3. **A band across Faces of different Surfaces is refused with `LeavesSurface`** until a part needs it: `Offsets` measures on one Surface, and a band across a smooth Edge to a Face on another Surface needs geodesics that cross Edges. The old parts have planar rims.
+4. **Gaps, drafts and the mating pair** are not in this feature. The old parts give the groove a width 0.1 above that of the lip by hand; a draft of the sides and a gap would be parameters of the same rule later.
 
 ## Links to add
 
 - README.md, the list of features: an entry "Lip/Groove" with the rule in one sentence and a link to this document.
-- [hollow.md](../hollow.md), Steps: the reading of the rule at a Vertex of four Faces, and a link to this document as its first user; the change of `SkinCell`.
-- [surface-features.md](../surface-features.md), section Extend Surface: a link to this document, which uses its table for the ends of the band (the function lifted out of `extend_edges`).
+- [hollow.md](hollow.md), Steps: the reading of the rule at a Vertex of four Faces, and a link to this document as its first user; the change of `SkinCell`.
+- [surface-features.md](surface-features.md), section Extend Surface: a link to this document, which uses its table for the ends of the band (the function lifted out of `extend_edges`).
 - [edge-sweeps.md](edge-sweeps.md) and [local-face-operations.md](local-face-operations.md) link here already.

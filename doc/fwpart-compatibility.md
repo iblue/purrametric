@@ -1,0 +1,65 @@
+# Opening part files of the earlier application
+
+Status: plan. The feature documents it links are signed off; the table "Order of building" says which are built.
+
+## Goal
+
+Every part file of the earlier application (`.fwpart`, format `formwerk-part`) opens in this application as a part of this kernel that builds the same bodies, and stays editable: its sketches keep their constraints and dimensions, its features their parameters and references, its variables their expressions. Users of the earlier application lose no part and no capability they relied on.
+
+## Principle
+
+**An old file is translated, feature by feature, into features of this kernel that do the same; it is never interpreted by a second implementation.** Where this kernel lacks a feature or an option the earlier application had, the feature is built in this kernel by its own rule, signed off first, and the translation maps onto it. The translator holds no geometry of its own.
+
+The references of an old file name objects by the names of the earlier kernel, whose split and history suffixes (`F15.S.e2~1`, `F65.S.e9@F73.1~8`) follow its own order of computation and cannot be derived from the file. So the earlier kernel regenerates each file once and adds where its references resolved to, in space (the block `located`, described in the module documentation of the translator, `kernel/crates/testing/src/fwpart.rs`); the translator finds the objects of this kernel at those places.
+
+## Open points
+
+### Prerequisites
+
+1. **The locator.** The tool of the earlier code base that writes the block `located` is lost: no file on disk carries one. It is rebuilt in the earlier code base. Besides the faces, sheets, sketch frames and points it wrote, the feature documents need from it: the placements of inserted parts, the elements, signs and held values of mates, the placements of pattern copies and the lumps of exploded keys ([assemblies.md](assemblies.md), [mates.md](mates.md)); the side a rib was built on and the directions of the chains of a thin feature (`located.ribs`, `located.chains`; [rib.md](rib.md), [thin-features.md](thin-features.md)); the curves of curve features (`located.curve`; [curve-features.md](curve-features.md)); the ends of a variable fillet ([fillet-variable.md](fillet-variable.md)); the corners of the net and the positions of the nodes of a Freeform ([freeform.md](freeform.md)). Until it exists, the translation of every feature is tested on small old parts written in the tests, and the part tests on the files of the corpus do not run.
+2. **How a user's file gets its block `located`.** Open, and the user's to decide. The old kernel has to regenerate the file once. Either the new application carries the old kernel as a module of its own that is loaded only when an old file is opened, or a last release of the earlier application writes located files and every user converts every file by hand while that application stays online. Recommendation: the module. The user then loses no part without doing anything, and a file opened once is saved in the new format; the price is the old kernel shipped frozen, which nobody extends.
+3. **Sketch constraints.** The translator brings sketches as solved geometry without constraints and dimensions; it maps them onto the constraints of this kernel (each old constraint has a counterpart; `raddiff` gets one by [sketch-radius-difference.md](sketch-radius-difference.md)). The 168 dimension expressions of the corpus carry over with it ([variables.md](variables.md)).
+4. **The translator in the product.** It moves from `pm-testing` into a crate of the product, reports codes for the i18n instead of English text, keeps a feature that fails in the tree as failed, and `OpenPart` recognises the old format.
+
+### Order of building
+
+Each row is built as one piece of work, by its document, and merged when the gate is green. A row waits for the rows named under "After". At most three rows are in work at a time.
+
+| # | What is built | Documents | After | Status |
+|---|---|---|---|---|
+| 1 | The sweep takes every spine: higher derivatives of a Curve on a Surface and of a rational NURBS curve | [pipe-cut.md](pipe-cut.md) (Open points, 2), [sweep.md](sweep.md) | | not built |
+| 2 | Variables and expressions | [variables.md](variables.md) | | not built |
+| 3 | Variable fillet, stage 1 | [fillet-variable.md](fillet-variable.md) | | not built |
+| 4 | Move Face, with the rule of the local face operations | [local-face-operations.md](local-face-operations.md), [move-face.md](move-face.md) | | not built |
+| 5 | Draft | [draft.md](draft.md) | 1, 4 | not built |
+| 6 | Dome, with the pole of the sweep Surface before it | [dome.md](dome.md) | 4 | not built |
+| 7 | Lip and Groove, with the shared pieces of the tools along Edges | [edge-sweeps.md](edge-sweeps.md), [lip.md](lip.md) | 4 | not built |
+| 8 | Pipe Cut | [pipe-cut.md](pipe-cut.md) | 1, 7 | not built |
+| 9 | Fillet profiles: curvature continuous and chord width | [fillet-profiles.md](fillet-profiles.md) | 3 | not built |
+| 10 | Full round | [fillet-full-round.md](fillet-full-round.md) | 9 | not built |
+| 11 | Freeform and Rebuild Face, the sides map | [freeform.md](freeform.md) | | not built |
+| 12 | Radius difference dimension | [sketch-radius-difference.md](sketch-radius-difference.md) | | not built |
+| 13 | Thin Extrude and Revolve | [thin-features.md](thin-features.md) | | not built |
+| 14 | Rib | [rib.md](rib.md) | 13 | not built |
+| 15 | Curve features, with Project Curve | [curve-features.md](curve-features.md), [project-curve.md](project-curve.md) | 1 | not built |
+| 16 | Edit Curve | [edit-curve.md](edit-curve.md) | 15 | not built |
+| 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points) | 16 | not built |
+| 18 | STL export | [stl-export.md](stl-export.md) | | not built |
+| 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | not built |
+| 20 | Assemblies | [assemblies.md](assemblies.md) | | not built |
+| 21 | Mates | [mates.md](mates.md) | 20 | not built |
+| 22 | Interference detection in assemblies | [interference.md](interference.md) | 19, 20 | not built |
+
+Later stages that the documents name and no old file needs (the apex of a variable fillet, sharp Edges inside the sets of a full round, tube Faces and Edges that follow in a Freeform, Translate and Rotate of Move Face, sheets in the local face operations) are not rows of this table.
+
+### Not yet designed
+
+Options of the earlier application without a counterpart and without a document yet: the vertex chamfer, Extrude from a face, sweep guides (modes scale, stretch, turn), loft start and end conditions, tangency per guide and centre line, the fairings of the old fill (thin plate, minimum variation, minimum curvature, tension), Extend Surface with the shapes linear, soft and reflective and up to a surface, the mutual trim, a knit with its own tolerance, a cutting thicken, Cut With Surface, the plane tangent to a surface, the axis feature, the curve, fill and sketch-driven patterns, Delete Body keeping the bodies named, a mirror of a sheet onto its own image, Insert Part into a part and mates between the bodies of a part, the planes and axes of an assembly, the physical material of a part with its density (mass in the bill of materials), drawings, and the materials `pom` and `nylon`. Features this kernel has and the translator does not map yet: Helix, Hole, rotating Transform, Scale, mirror of bodies, the second direction and skipped instances of a Linear Pattern, the remaining plane modes, appearance and material, names and visibility.
+
+### Links
+
+Each feature document ends with the links that existing documents and `README.md` get when it is built; they are added then, since before that the existing documents describe what is built.
+
+## History
+
+The 22 feature documents were drafted, reviewed against the kernel and the earlier code base, and signed off on 2026-12-09 by the reviewing session on the user's instruction, each with its open points decided in its section "Open points".

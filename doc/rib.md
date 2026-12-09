@@ -1,8 +1,8 @@
 # Rib: material between a sketched chain and the body
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
-This document specifies the feature Rib: a chain of a sketch (a line, a polyline, an arc, a spline) grows in the plane of its sketch to one side until the bodies close it off, as a slab of a thickness about that plane, and is added to the bodies. The wall of a contour that Extrude and Revolve sweep is specified in [thin-features.md](thin-features.md); the operations the Rib reuses (the prism of a profile, the cut of a tool at bodies, Add) are those of Extrude ([extrude-start-draft.md](../extrude-start-draft.md)). How the code is documented is in [writing-docs.md](../writing-docs.md).
+This document specifies the feature Rib: a chain of a sketch (a line, a polyline, an arc, a spline) grows in the plane of its sketch to one side until the bodies close it off, as a slab of a thickness about that plane, and is added to the bodies. The wall of a contour that Extrude and Revolve sweep is specified in [thin-features.md](thin-features.md); the operations the Rib reuses (the prism of a profile, the cut of a tool at bodies, Add) are those of Extrude ([extrude-start-draft.md](extrude-start-draft.md)). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
@@ -280,11 +280,13 @@ The tutorial volumes are those of `tests/tutorial-parts/expected.json` of the ea
 
 ## Open points
 
-1. **A piece that borders the chain and is open: left out with a warning, or the rib fails? (the user's call).** Principle 1 leaves it out (step 8), for the reasons given there: the result does not jump when the end of a line passes through a wall, Goal 2 holds for a line that ends beyond the body, and every rib the earlier code base built is built. The alternative fails the whole rib (`RibOpen`) as soon as one piece along the chain is open. It is the stricter rule and the one an adding Extrude up to the next body follows (`Unreached::Fails`: where part of the profile meets no face, the side has no end), so a user is never left with less rib than drawn without an error; but a line drawn through a wall fails, and an old file with such a line would fail where it built. Recommended: leave out and warn. Whether an old file depends on it is not known until the part tests run.
-2. **The profile: chosen curves, or the sketch as a whole? (the user's call).** Chosen curves are how every other profile of the kernel is given, and a curve added to the sketch later is not part of the rib until the user picks it. Recommended: chosen curves; the UI's command takes every curve of a selected sketch, which covers the usual case, and the translation picks the curves of the old sketch.
+None. Decided at the sign-off:
+
+- **A piece that borders the chain and is open is left out, with a warning** (principle 1, step 8): the result does not jump when the end of a line passes through a wall, Goal 2 holds for a line that ends beyond the body, and every rib the earlier code base built is built. The stricter rule, failing the whole rib (`RibOpen`) as an adding Extrude up to the next body does (`Unreached::Fails`), would fail a line drawn through a wall and an old file with such a line.
+- **The profile is the chosen curves,** as every other profile of the kernel is given; a curve added to the sketch later is not part of the rib until the user picks it. The command of the UI takes every curve of a selected sketch, which covers the usual case, and the translation picks the curves of the old sketch (the earlier code base took the sketch as a whole).
 
 ## Links to add
 
 - `README.md`: an entry Rib in the list of features, with a link to this document.
 - [thin-features.md](thin-features.md) links here; this document links to it.
-- [extrude-start-draft.md](../extrude-start-draft.md): from the end up to the next body to this document (the cut of a tool at bodies serves both; a rib normal to its sketch would be a thin Extrude up to the next body).
+- [extrude-start-draft.md](extrude-start-draft.md): from the end up to the next body to this document (the cut of a tool at bodies serves both; a rib normal to its sketch would be a thin Extrude up to the next body).

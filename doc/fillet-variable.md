@@ -1,6 +1,6 @@
 # Variable fillet: courses of the cross section along a run
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
 This document specifies the variable fillet and the rule it rests on: every value of a cross section (the radius, the rho of a conic, the width of a chord-width fillet, the offsets of a chamfer) may be a course along a run of Edges, and the cross section at a place is the cross section of the constant blend with the values at that place. The full round ([fillet-full-round.md](fillet-full-round.md)) and the profiles "curvature continuous" and "chord width" ([fillet-profiles.md](fillet-profiles.md)) build on the same rule. The rules for the band, its ends, joints, runouts and corners are those of the bottom-up construction, the chain end design, the blend joint design and the run-out design. This document says which inputs of those rules a course changes, and names the two statements of them that a course does change (section "How the signed-off rules take a course").
 
@@ -36,7 +36,7 @@ Every fillet profile is a ball and a curve between the ball's contacts with the 
 | Profile | The ball at a place | The curve between the contacts | Document |
 |---|---|---|---|
 | circular | radius r given | the arc of the ball (Principle 3) | this one |
-| conic | radius r given | the rational quadratic through the contacts with rho, tangent to the supports | [conic-fillet.md](../conic-fillet.md) |
+| conic | radius r given | the rational quadratic through the contacts with rho, tangent to the supports | [conic-fillet.md](conic-fillet.md) |
 | curvature continuous | radius r·q(shape) given | two transitions and a middle arc, G2 (G3) to the supports | [fillet-profiles.md](fillet-profiles.md) |
 | chord width | solved: its contacts lie w apart | the arc of the ball | [fillet-profiles.md](fillet-profiles.md) |
 | full round | solved: it touches a third support | the arc of the ball through the three contacts | [fillet-full-round.md](fillet-full-round.md) |
@@ -184,7 +184,7 @@ The cases follow from four questions: where the control places lie, how the cour
 | 22 | two control places not certainly farther than the minimum size from each other, or one that near to a Vertex | one place | equal values: one control; different values: `ControlsCoincide` |
 | 23 | an Edge of another set continues the run | `ChainConflict` | as today |
 | 24 | the course varies along a cliff edge | the ball rolls along the cliff with the radius of its place | the overflow table |
-| 25 | a conic with a rho course and a radius course | each value its own course over the same places | the conic of [conic-fillet.md](../conic-fillet.md) at each place; `Unsupported.Surface` until the procedural surface knows the conic |
+| 25 | a conic with a rho course and a radius course | each value its own course over the same places | the conic of [conic-fillet.md](conic-fillet.md) at each place; `Unsupported.Surface` until the procedural surface knows the conic |
 | 26 | a straight Edge between two planes, straight radius course (the old domain) | every section lies in the plane across the Edge | procedural; the Surface is a cone over a circle oblique to its axis |
 | 27 | an Edge of the run on which no blend can be built (smooth, laminar), or a run-out inside the run | the course runs on by arc length | the band is cut there; the values beyond are those of the course |
 | 28 | the band of a varying piece folds | `band_folds` | `TooBig(edge, t)` |
@@ -319,7 +319,7 @@ Nothing new is needed in pm-numerics. No spline is solved: a transition is a clo
 
 - **A constant piece** folds where today's blend folds: cylinder, torus, sphere, and extrusion or sweep of the conic.
 - **A varying piece** is the procedural `BlendSurface`. Per station it holds the ball's centre, the two radius vectors, and the parameters of the contacts (today's 13 coordinates), fitted as today in quintic pieces along u. Across, the circle is exact.
-- **A varying conic** is the conic through the contacts with the rho of the place. The procedural surface does not know the conic today (the open point of [conic-fillet.md](../conic-fillet.md)), so it fails with `Unsupported.Surface` until it does.
+- **A varying conic** is the conic through the contacts with the rho of the place. The procedural surface does not know the conic today (the open point of [conic-fillet.md](conic-fillet.md)), so it fails with `Unsupported.Surface` until it does.
 - **A straight course on two planes along a straight Edge** (the old domain) has every section in the plane across the Edge, with a linear radius and a centre that moves on a line: every section is the first one scaled about the point where the radius is 0. That Surface is a rational NURBS of degree 2 across and 1 along, exactly. It is not built as a fold: the exact construction for two planes measured that the cut of a plane with a cone that is not a circle costs as much as the cut with the fitted blend (0.6 to 0.9 ms), so a closed form of the Surface alone gains nothing in phase C. It is the special case to add when a measurement of the operation shows a gain, tested against the procedural surface.
 
 ## Contracts
@@ -472,11 +472,13 @@ Not defects, but what the design replaces: the procedural `BlendSurface` builds 
 
 ## Open points
 
-1. **Frozen section or envelope.** This replaces a definition the kernel has built and tested. The frozen section (Principle 3) is closed at every joint and every control place, is what the old files built, and gives a circular arc of the given radius at every control place. The envelope is the true rolling ball and gives the exact cone on planes, but it has a gap wherever the rate of the radius by the motion of the centre jumps: at every control place of a straight course, at every joint of a line and an arc with a course that is not stationary, at every change of support onto another curvature. Closing those gaps needs a lune of the ball at each of them, a two-sided sliver Face. Recommendation: the frozen section.
-2. **Vertices without a value.** Interpolated or held (Principle 2), or every Vertex of the set a control place that takes the set's value where none is given, as the list of the reference suggests? Recommendation: interpolated. With the default per Vertex a course over a tangent run falls back to the set's value at every inner Vertex.
-3. **Which values the page offers as courses.** The rule takes the offsets of a chamfer and the width of a chord-width fillet as courses unchanged. Recommendation: offer the radius or width and, for a conic, rho, as the old application does, and add the offsets of a chamfer when a user needs them. The shape of a curvature-continuous section stays constant: a course of it would change the ball as well ([fillet-profiles.md](fillet-profiles.md)).
-4. **The apex in the first build.** No old file has a radius of 0 (the old refused it). Recommendation: stage 2, after the positive course, since it needs a new end of the blend surface.
-5. **Corners of three blends with a course.** They fail until the corner patch (the vertex blend design) exists; no old file needs them. Recommendation: accept, and take the varying ball into the design of the corner patch.
+None. Decided at the sign-off:
+
+1. **The frozen section, not the envelope** (Principle 3). It replaces a definition the kernel has built and tested. The frozen section is closed at every joint and every control place, is what the old files built, gives a circular arc of the given radius at every control place, and is tangent to both supports along its rails, since at each place it is the arc of a ball that touches them there. The envelope is the true rolling ball and gives the exact cone on planes, but it has a gap wherever the rate of the radius by the motion of the centre jumps: at every control place of a straight course, at every joint of a line and an arc with a course that is not stationary, at every change of support onto another curvature. Closing those gaps needs a lune of the ball at each of them, a two-sided sliver Face.
+2. **A Vertex without a value is interpolated or held** (Principle 2). With a default per Vertex, a course over a tangent run would fall back to the set's value at every inner Vertex.
+3. **The page offers as courses the radius or the width and, for a conic, rho,** as the old application does. The rule takes the offsets of a chamfer as courses unchanged; the page adds them when a user needs them. The shape of a curvature-continuous section stays constant: a course of it would change the ball as well ([fillet-profiles.md](fillet-profiles.md)).
+4. **The apex, a radius of 0, is stage 2,** after the positive course, since it needs a new end of the blend surface. No old file has one (the old refused it).
+5. **Corners of three blends with a course fail until the corner patch exists** (the vertex blend design); no old file needs them, and the design of the corner patch takes the varying ball.
 
 ## Rejected
 
@@ -489,8 +491,8 @@ Not defects, but what the design replaces: the procedural `BlendSurface` builds 
 
 ## Links to add
 
-- [README.md](../../README.md): the fillet in the feature list, variable radius, with a link here.
-- [conic-fillet.md](../conic-fillet.md), "Open": rho as a course.
+- [README.md](../README.md): the fillet in the feature list, variable radius, with a link here.
+- [conic-fillet.md](conic-fillet.md), "Open": rho as a course.
 - The bottom-up construction, the blend sections: "the ball at its place" for a course; in the tables "Edges" and "Stretches", that the Edge of a cross section between two pieces is smooth where measured so.
 - The blend joint design: a control place is a joint; in "The band of a blend that folds over the part it keeps", that its principle speaks of constant pieces.
 - The run-out design: an apex is a place where both contact curves meet the Edge, given by the course.

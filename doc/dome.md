@@ -1,6 +1,6 @@
 # Dome
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
 This document specifies the feature Dome (in German "Kuppel", in the earlier application `dome`): a circular planar Face of a solid replaced by a sphere cap or a half spheroid of a height, rising out of the material or sunk into it as a recess. It is a local face operation; the rule it shares with Draft and Move Face is in [local-face-operations.md](local-face-operations.md).
 
@@ -24,7 +24,7 @@ The map of F is the identity on its boundary and moves its interior onto D; ever
 
 ### Two computations of the one rule
 
-**What the construction knows is built, and only the rest is asked** (the bottom-up construction, Principle; the decision "direct construction where it is proven, otherwise the difference" of [hollow.md](../hollow.md#decisions)). The construction knows that the rim of D is the rim of F and that the disc of T is F. So:
+**What the construction knows is built, and only the rest is asked** (the bottom-up construction, Principle; the decision "direct construction where it is proven, otherwise the difference" of [hollow.md](hollow.md#decisions)). The construction knows that the rim of D is the rim of F and that the disc of T is F. So:
 
 1. **Where D meets no Face of B but the neighbours of F along the rim, the result is B with F on the Surface D.** F keeps its Loop and its Edges; nothing is intersected and nothing is found again by tolerance. This is the raw image R, embedded.
 2. **Otherwise the result is the Boolean of B and T**, the general case, which gives the same solid in case 1 and is the test of it.
@@ -78,7 +78,7 @@ A new feature on the page: the selected Face if it is one, `height` = `DEFAULT_D
 
 **Suppression and rollback.** Suppressed or rolled back, the feature does nothing; since the dome Face has the name of F, references to F and to its rim resolve with and without it.
 
-**As a seed of a pattern or a mirror** ([pattern.md](../pattern.md), sections 8 and 17): its Face follows rules 2 and 3 there; a reflection reverses nothing, because the side of the dome is that of the material of the Face.
+**As a seed of a pattern or a mirror** ([pattern.md](pattern.md), sections 8 and 17): its Face follows rules 2 and 3 there; a reflection reverses nothing, because the side of the dome is that of the material of the Face.
 
 **Protocol and file.** `FeatureSpec::Dome { face, height, elliptical, reverse }` in `pm-protocol`; `FeatureFile::Dome { name, suppressed, face, height, elliptical, reverse }` in `pm-api`, the two flags written only when true.
 
@@ -213,13 +213,14 @@ The earlier application built the same tool (a revolved profile of the same meri
 
 ## Open points
 
-1. Recommendation: none of them in this stage; `DomeUnsupported` names the Face.
-2. **The pole of the sweep Surface** is a change of the geometry beside this feature; until it is built, an elliptical dome with h ≠ a fails with `Operation.Sweep.Unsupported`. Question: build the pole with this feature, or the Dome first without the elliptical option? Recommendation: with this feature, as a step of its own before it; the old parts need neither (none has a dome), and a Revolve of a half ellipse, which fails today, is the more frequent use of it.
-3. **The spherical dome higher than its radius** (D6): by the rule a cap wider than F, as the earlier application built it. Recommendation: keep it unless D6 shows another Surface, which would then be a third option, not a change of this one.
-4. **Several Faces** in one Dome: each has a tool of its own, and the cases are decided per Face. Recommendation: `face` stays one reference in this stage; a list later changes only the file (`faces`, with `face` still read).
+None. Decided at the sign-off:
+
+2. **The pole of the sweep Surface is built with this feature, as a step of its own before it.** It is a change of the geometry beside the feature; without it an elliptical dome with h ≠ a fails with `Operation.Sweep.Unsupported`. The old parts need neither (none has a dome), and a Revolve of a half ellipse, which fails today, is the more frequent use of it.
+3. **A spherical dome higher than its radius** (D6) is a cap wider than F, as the earlier application built it, unless D6 shows another Surface, which would then be a third option, not a change of this one.
+4. **One Face per Dome** in this stage; a list later changes only the file (`faces`, with `face` still read).
 
 ## Links to add
 
-- [surface-features.md](../surface-features.md), "Revolve and Sweep: the profile at the axis": a curve without an analytic Surface of revolution that ends on the axis (the pole of the sweep Surface).
-- [sweep.md](../sweep.md): the pole of a sweep Surface about a circle.
-- [pattern.md](../pattern.md) and `README.md`: by [local-face-operations.md](local-face-operations.md#links-to-add).
+- [surface-features.md](surface-features.md), "Revolve and Sweep: the profile at the axis": a curve without an analytic Surface of revolution that ends on the axis (the pole of the sweep Surface).
+- [sweep.md](sweep.md): the pole of a sweep Surface about a circle.
+- [pattern.md](pattern.md) and `README.md`: by [local-face-operations.md](local-face-operations.md#links-to-add).

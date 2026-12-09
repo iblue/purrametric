@@ -1,8 +1,8 @@
 # Freeform
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
-This document specifies the feature **Freeform**: the Surfaces of chosen Faces are rebuilt as B-spline nets of a degree and a number of spans the user chooses, and the user moves control points of the net while every Edge of the Face that is held keeps its continuity to the Face beside it. The topology of the Body does not change: every Face, Edge and Vertex keeps its name, only geometry and tolerances change. The same feature without moved control points is the command **Rebuild Face**. It replaces the feature `freeform` of the earlier application, whose files must open with it (section [Translation of old files](#translation-of-old-files)). How the code is documented is in [writing-docs.md](../writing-docs.md).
+This document specifies the feature **Freeform**: the Surfaces of chosen Faces are rebuilt as B-spline nets of a degree and a number of spans the user chooses, and the user moves control points of the net while every Edge of the Face that is held keeps its continuity to the Face beside it. The topology of the Body does not change: every Face, Edge and Vertex keeps its name, only geometry and tolerances change. The same feature without moved control points is the command **Rebuild Face**. It replaces the feature `freeform` of the earlier application, whose files must open with it (section [Translation of old files](#translation-of-old-files)). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
@@ -13,7 +13,7 @@ Two commands in the tab "Surfaces", one feature:
 
 The result is the same Body with the same names. Edits survive regeneration: after an upstream change the Face is rebuilt and the edits are applied again at the same places of the Face, in the same frames (a push of 2 mm along the normal stays a push of 2 mm along the normal of the changed Face).
 
-What is not part of it: several Faces merged into one Surface (that is a fill over the boundary of their union, see [meownurbs.md](../meownurbs.md) and [delete-and-patch.md](../delete-and-patch.md)); a control cage (that is SubD, see [subd.md](../subd.md)); new Edges or Faces of any kind.
+What is not part of it: several Faces merged into one Surface (that is a fill over the boundary of their union, see [meownurbs.md](meownurbs.md) and [delete-and-patch.md](delete-and-patch.md)); a control cage (that is SubD, see [subd.md](subd.md)); new Edges or Faces of any kind.
 
 ## Principle
 
@@ -41,7 +41,7 @@ The rule is the same for one Face and for several, for solids and sheets, for Fa
 
 **Rule: an Edge is held to what is on its other side in the result. For an Edge between a rebuilt Face and a Face that stays, that is the Face that stays. For an Edge between two rebuilt Faces it is the mean of the two input Faces, the same target for both, so that the two results meet each other. For an open Edge (one Face) it is the input Face itself.**
 
-The condition of order k at a sample of the Edge, with d the direction across the Edge in the parameter plane of the net, follows section 2 of [meownurbs.md](../meownurbs.md) (one implementation for both features, see section 8):
+The condition of order k at a sample of the Edge, with d the direction across the Edge in the parameter plane of the net, follows section 2 of [meownurbs.md](meownurbs.md) (one implementation for both features, see section 8):
 
 | Order | Condition | Target |
 |---|---|---|
@@ -56,7 +56,7 @@ The side of a G1 target is given by the orientation of the Lane of the rebuilt F
 
 **Default per Edge:** an open Edge is `Free` (no condition: it moves with the new Surface, section 6). A shared Edge is G1 where its Faces join smoothly by the tangency rule of the kernel (`FaceAlgorithmsEdgeRef::joins_smoothly_along`, the rule the `smooth` flag of an Edge records), G0 where they do not. The user sets any Edge to G0 to G3, and an open Edge also to `Free`; `Free` on a shared Edge fails with `FreeOnSharedEdge { edge }` (an Edge of two Faces cannot follow one of them).
 
-**Vertices.** Where two held Edges of a Face meet at a Vertex, their conditions must be compatible there. The rule is the one of section 3 of [meownurbs.md](../meownurbs.md), shared: the lowest order at which they are not compatible gives way at that Vertex over a relief; position never gives way.
+**Vertices.** Where two held Edges of a Face meet at a Vertex, their conditions must be compatible there. The rule is the one of section 3 of [meownurbs.md](meownurbs.md), shared: the lowest order at which they are not compatible gives way at that Vertex over a relief; position never gives way.
 
 ### 3. The square map: where the net lies on the Face
 
@@ -68,7 +68,7 @@ The net has a domain, the square [0, 1]² extended by `extend` on every side, an
 - **Box map:** every other Face, and every Face with `shrink` off. Q is affine: the smallest rectangle containing the region of the Face (the boxes of its Lanes' PCurves) in an orientation, with `shrink` on; the domain of the Surface with `shrink` off, in each direction where the domain is bounded (the box of the Face where it is not). The orientation is the chord of the `direction` Edge's PCurve, or the u axis of the parameter plane without a `direction`. The PCurves of the Face are carried into the new parameter plane by the inverse of Q with `PCurve::affine_image`: a line stays a line and a NURBS curve a NURBS curve, at the same parameter; a circle becomes an ellipse. Where the image has another parameter than the Edge (an ellipse from conjugate diameters starts elsewhere) or no kind represents it (a sinusoid under a map that turns it), the PCurve is fitted as a `Nurbs2` to the image at the parameter of the Edge, to `FIT_ACCURACY` over the speed of the new Surface there, and what the fit is off enters the tolerance of the Edge.
 - **Tube map** (open point 4): two ring Loops on a periodic Surface (the side of a hole, a zone of a sphere); `face_sides` gives ring, seam, ring, seam. Q is the sides map with the net periodic around (the knots of `KnotVector::new(.., periodic: true)`); the rings are the held sides.
 
-The square map exists only where the input Surface is defined and regular over the whole domain of the net. A pole within it (the apex of a cone, a pole of a sphere) fails with `NoChart { face, reason: Pole }`; a region that winds around a periodic Surface without being a tube fails with `NoChart { face, reason: Wraps }`; a domain beyond the regular range of the Surface (its extension by the rule of [nurbs-extension.md](../nurbs-extension.md)) fails with `NoChart { face, reason: OutsideSurface }`.
+The square map exists only where the input Surface is defined and regular over the whole domain of the net. A pole within it (the apex of a cone, a pole of a sphere) fails with `NoChart { face, reason: Pole }`; a region that winds around a periodic Surface without being a tube fails with `NoChart { face, reason: Wraps }`; a domain beyond the regular range of the Surface (its extension by the rule of [nurbs-extension.md](nurbs-extension.md)) fails with `NoChart { face, reason: OutsideSurface }`.
 
 **Default direction.** Without a `direction` Edge, the sides map takes as its first direction the pair of opposite sides along which the parameter u of the input Surface changes more (the absolute change of u between the corners of each pair, compared with `compare_with_tolerance` at the parameter resolution of the Surface). `Within` means both pairs serve equally: if the degree and the spans are the same in both directions, either gives the same Surface up to the order of its parameters, and the pair with the first Lane of the Loop is taken; if they differ, the feature fails with `DirectionAmbiguous { face }`. As soon as an edit is made, the UI writes the `direction` that was used into the feature (the kernel reports it), so that the frame of the edits never depends on this decision again.
 
@@ -490,11 +490,13 @@ The locator that writes `located` blocks for old parts was not found in this rep
 
 ## Open points
 
-1. **How the base net meets the conditions of Edges through spans, shared with meowNURBS.** On a side of the net nothing is open: its rows are fitted to the Edge and its targets and then stay. Along an Edge through spans the conditions are rows at samples, which compete with the distance to the Face for the same control points. There are two mechanisms. (a) Strict priority: each order within the null space of the orders before, the rank of each order decided by the pivot rule. (b) The mechanism of meowNURBS: positions by multipliers until their residual is within the tolerance, the orders of derivatives as rows whose weight follows from the width of a span. (a) needs no weights, but its rank is a threshold on rows that become nearly dependent wherever an Edge clips the corner of a span, and the result jumps with it. (b) decides no rank, and one implementation of it exists. Recommendation: (b), one solver for both features, taken over when meowNURBS is cleaned up. Build Freeform's sides map first, which does not depend on this decision and covers every Face of the old corpus checked so far.
-2. **The tolerance of continuity in the kernel.** Acceptance of G1 to G3 needs a tolerance the kernel owns (today `ContinuityTolerances` come from the UI, and meowNURBS has the same need). Recommendation: one rule for all orders, the mismatch of order k times lever^k / k! (the gap it makes over the lever, the diagonal of the Face's box) against the tolerance of the tangency rule of the kernel; for G1 that is the rule of `joins_smoothly_along`. To be signed off together with meowNURBS.
-3. **Held Edges and `MAX_LOCAL_TOL`.** The kernel caps the tolerance of an Edge at 1 µm; the old implementation allowed up to 0.01 mm and more. A net of degree 5 with one span along a long arc may miss 1 µm, and 14 of the 16 old features have one span. Three ways: (a) keep the cap; in the mode `Tolerance` the spans grow until the Edges hold, in the mode `Fixed` the feature fails with `EdgeOff` and the gap, and the UI names the spans that hold; (b) the translator raises the spans of an old feature that misses, which changes the net its entries were made on; (c) a World with a wider bound of its tolerances (`World::with_tolerance_bound`), which softens every operation after it. Recommendation: (a), and measure the 15 old parts with the sides map before deciding whether any needs (b).
-4. **Tube Faces.** A periodic net around a tube follows from the rule (the rings are the held sides). Recommendation: build it in a second stage; until then `NoChart { reason: Tube }`, as the earlier implementation refused periodic Faces. No old file contains one.
-5. **Edges that follow.** A held Edge through spans binds every control point of the spans it passes (section 1), so a trimmed Face between held Edges can be edited only away from them, and not at all on a net of few spans. What a kernel does for a sharp Edge instead is to let it follow: the Edge becomes the intersection of the new Surface with the Surface of the Face beside it, which grows or is cut back to it. That is the row "sharp" of the rule for Edges in [local-face-operations.md](local-face-operations.md) (a draft, like this one), with the rebuilt Surface as the image of the Face, and `Free` on an open Edge is the same for one Face. Should a shared sharp Edge get the condition "follows"? Recommendation: yes, as a stage after the local face operations are built, on their skin and not on a mechanism of its own; until then `FreeOnSharedEdge`. A tangent Edge cannot follow (the two Surfaces do not cross there) and stays held.
+None. Decided at the sign-off:
+
+1. **Edges through spans are held by the mechanism of meowNURBS,** one solver for both features: positions by multipliers until their residual is within the tolerance, the orders of derivatives as rows whose weight follows from the width of a span. Strict priority (each order within the null space of the orders before) needs no weights, but its rank is a threshold on rows that become nearly dependent wherever an Edge clips the corner of a span, and the result jumps with it. Freeform's sides map is built first: it does not depend on this, and it covers every Face of the old corpus checked so far. On a side of the net nothing was open: its rows are fitted to the Edge and its targets and then stay.
+2. **The kernel owns the tolerance of continuity,** by one rule for all orders: the mismatch of order k times lever^k / k! (the gap it makes over the lever, the diagonal of the Face's box) against the tolerance of the tangency rule of the kernel; for G1 that is the rule of `joins_smoothly_along`. Freeform is built on it. meowNURBS, which takes `ContinuityTolerances` from the UI today, moves to it with its own design.
+3. **The cap of an Edge's tolerance stays** (`MAX_LOCAL_TOL`, 1 µm; the old implementation allowed 0.01 mm and more). In the mode `Tolerance` the spans grow until the Edges hold; in the mode `Fixed` the feature fails with `EdgeOff` and the gap, and the UI names the spans that hold. A net of degree 5 with one span along a long arc may miss 1 µm, and 14 of the 16 old features have one span: the 15 old parts are measured with the sides map, and only if one misses does its translation raise its spans. A World with a wider bound of its tolerances is rejected: it softens every operation after it.
+4. **Tube Faces are a second stage.** A periodic net around a tube follows from the rule (the rings are the held sides); until it is built such a Face gives `NoChart { reason: Tube }`, as the earlier implementation refused periodic Faces. No old file contains one.
+5. **A shared sharp Edge gets the condition "follows", as a stage after the local face operations are built,** on their skin and not on a mechanism of its own: the Edge becomes the intersection of the new Surface with the Surface of the Face beside it, which grows or is cut back to it (the row "sharp" of the rule for Edges in [local-face-operations.md](local-face-operations.md), with the rebuilt Surface as the image of the Face). Until then `FreeOnSharedEdge`. A held Edge through spans binds every control point of the spans it passes (section 1), so a trimmed Face between held Edges can be edited only away from them. A tangent Edge cannot follow (the two Surfaces do not cross there) and stays held.
 
 ## Rejected
 
@@ -507,9 +509,9 @@ The locator that writes `located` blocks for old parts was not found in this rep
 
 ## Links to add
 
-- [README.md](../../README.md): an entry "Freeform, Rebuild Face" in the list of features of the tab "Surfaces", linking here.
-- [meownurbs.md](../meownurbs.md): in its open points and in its section on layers, that the targets of continuity, the Vertex rule and the solver are shared with Freeform (section 8 here), and open point 1 here.
-- [subd.md](../subd.md): at From Faces, that the four sides and the Coons map move to lower crates and are shared with Freeform; at the manipulator, that it moves to a shared module.
-- [nurbs-extension.md](../nurbs-extension.md): that `extend` and `shrink` off evaluate Surfaces by its rule of the regular range.
-- [delete-and-patch.md](../delete-and-patch.md): that merging Faces into one Surface is not Freeform.
-- [surface-features.md](../surface-features.md): Freeform among the features of the tab "Surfaces".
+- [README.md](../README.md): an entry "Freeform, Rebuild Face" in the list of features of the tab "Surfaces", linking here.
+- [meownurbs.md](meownurbs.md): in its open points and in its section on layers, that the targets of continuity, the Vertex rule and the solver are shared with Freeform (section 8 here), and open point 1 here.
+- [subd.md](subd.md): at From Faces, that the four sides and the Coons map move to lower crates and are shared with Freeform; at the manipulator, that it moves to a shared module.
+- [nurbs-extension.md](nurbs-extension.md): that `extend` and `shrink` off evaluate Surfaces by its rule of the regular range.
+- [delete-and-patch.md](delete-and-patch.md): that merging Faces into one Surface is not Freeform.
+- [surface-features.md](surface-features.md): Freeform among the features of the tab "Surfaces".

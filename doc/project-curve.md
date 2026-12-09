@@ -1,8 +1,8 @@
 # Project Curve: a curve projected onto Faces
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
-This document specifies Project Curve: a curve of a sketch, or a curve feature, projected along a direction onto Faces of the part. The result is a construction curve, following the principle of curve features in [curve-features.md](curve-features.md). [edit-curve.md](edit-curve.md) specifies the rebuild that Project Curve can apply to its result. The Surface Sketch, which lays a sketch onto Faces by flattening them rather than by projecting, is in [surface-sketch.md](../surface-sketch.md). That document names "the Projected Curve, a feature of its own" as the way to project a planar sketch along a direction, and as the way a source that does not lie on the Faces gets into a Surface Sketch (its section 10).
+This document specifies Project Curve: a curve of a sketch, or a curve feature, projected along a direction onto Faces of the part. The result is a construction curve, following the principle of curve features in [curve-features.md](curve-features.md). [edit-curve.md](edit-curve.md) specifies the rebuild that Project Curve can apply to its result. The Surface Sketch, which lays a sketch onto Faces by flattening them rather than by projecting, is in [surface-sketch.md](surface-sketch.md). That document names "the Projected Curve, a feature of its own" as the way to project a planar sketch along a direction, and as the way a source that does not lie on the Faces gets into a Surface Sketch (its section 10).
 
 ## Goal
 
@@ -48,7 +48,7 @@ Two pieces join where they end at one group of the arrangement. That group is th
 
 A Curve on a Surface has no derivatives in closed form: the sweep takes its fit in space ([curve-features.md](curve-features.md), principle 6). The curve feature does not fit it itself: the fit is what one consumer needs, and the Surface Sketch needs the Curve on the Face.
 
-**Rebuilt.** On request, the curve is rebuilt by the rebuild of [edit-curve.md](edit-curve.md) (principle 2), with its ends held and its corners kept, within a tolerance the user gives: every run between two kept corners becomes one B-spline. **A run that is one curve with a form of its own stays as it is:** one piece that is a line, a circle or an ellipse, or several pieces on one such curve (decided by the kernel's coincidence of curves from their definitions, `Coincidence`), is that curve over the run. It lies within every tolerance of itself and is simpler than any B-spline; it is the kernel's rule that a curve is the analytic Curve wherever it is one ([surface-sketch.md](../surface-sketch.md), section 8). It is also what a mitre needs: the sweep joins a corner between straight pieces only ([sweep.md](../sweep.md)), and a line over a roof ridge has to stay two lines. A rebuilt run is a curve in space and no longer a Curve on the Faces; a Surface Sketch refuses it (`NotOnFaces`).
+**Rebuilt.** On request, the curve is rebuilt by the rebuild of [edit-curve.md](edit-curve.md) (principle 2), with its ends held and its corners kept, within a tolerance the user gives: every run between two kept corners becomes one B-spline. **A run that is one curve with a form of its own stays as it is:** one piece that is a line, a circle or an ellipse, or several pieces on one such curve (decided by the kernel's coincidence of curves from their definitions, `Coincidence`), is that curve over the run. It lies within every tolerance of itself and is simpler than any B-spline; it is the kernel's rule that a curve is the analytic Curve wherever it is one ([surface-sketch.md](surface-sketch.md), section 8). It is also what a mitre needs: the sweep joins a corner between straight pieces only ([sweep.md](sweep.md)), and a line over a roof ridge has to stay two lines. A rebuilt run is a curve in space and no longer a Curve on the Faces; a Surface Sketch refuses it (`NotOnFaces`).
 
 A translated old file always asks for the rebuild, because the earlier application always rebuilt (see Translation).
 
@@ -280,13 +280,18 @@ Part tests (translated from the earlier application's corpus):
 
 ## Open points
 
-1. **Nearest only (the user's call).** By principle 1 a line projected onto a full cylindrical Face gives the closed curve over both of its sides, and a projection through a solid whose top and bottom are chosen fails with `ProjectionSeveral`. A user who wants only the side facing the sketch chooses the Faces of that side, or a one-sided sense with the plane between the sides; a Face that closes around the direction cannot be chosen by halves. The alternative is a second meaning of the projection: of every line along d only the first point on the chosen Faces counts. That is a question of visibility (pieces end at silhouettes and where one Face hides another), a computation the kernel does not have, and a different set where a Face hides part of another. No old file needs it: the earlier application projected as principle 1 does.
-2. **The start of a closed curve without a joint (to be settled when it is built).** It is where the parameter of its one Curve starts: for a circle or an ellipse a point of its frame, for a closed Curve on a Surface the point at which the intersection began to trace it. Whether that point stays where it is when the Faces change a little is not verified. Only what refers to the point Start of such a curve depends on it (a plane normal to the curve there). If it is not stable, the rule that replaces it is the first point of the curve in (s, h), which is geometric but needs the place along a piece where s is least; recommended only if the measurement asks for it.
+None is a decision. Decided at the sign-off:
+
+- **The projection has one meaning, principle 1; there is no nearest-only projection.** A line projected onto a full cylindrical Face gives the closed curve over both of its sides, and a projection through a solid whose top and bottom are chosen fails with `ProjectionSeveral`. A user who wants only the side facing the sketch chooses the Faces of that side, or a one-sided sense with the plane between the sides. A projection of which only the first point along each line counts is a question of visibility (pieces end at silhouettes and where one Face hides another), a computation the kernel does not have; no old file needs it, since the earlier application projected as principle 1 does.
+
+To be settled when it is built, by a measurement:
+
+1. **The start of a closed curve without a joint.** It is where the parameter of its one Curve starts: for a circle or an ellipse a point of its frame, for a closed Curve on a Surface the point at which the intersection began to trace it. Whether that point stays where it is when the Faces change a little is not verified. Only what refers to the point Start of such a curve depends on it (a plane normal to the curve there). If it is not stable, the rule that replaces it is the first point of the curve in (s, h), which is geometric but needs the place along a piece where s is least; it is built only if the measurement asks for it.
 
 ## Links to add
 
 For the coordinator, in existing files:
 
-- [surface-sketch.md](../surface-sketch.md), at "It is the Projected Curve, a feature of its own (later)" and in section 10: link to this document.
-- [space-curves.md](../space-curves.md), open points: link to this document.
+- [surface-sketch.md](surface-sketch.md), at "It is the Projected Curve, a feature of its own (later)" and in section 10: link to this document.
+- [space-curves.md](space-curves.md), open points: link to this document.
 - README.md, list of documents: this document.

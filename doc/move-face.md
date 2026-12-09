@@ -1,6 +1,6 @@
 # Move Face
 
-Status: draft, not signed off.
+Status: signed off, not built.
 
 This document specifies the feature Move Face (in German "Fläche verschieben", in the earlier application `moveFace`): Faces of a solid moved along their normals by a distance, the Faces around them following. It is a local face operation; the rule, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md).
 
@@ -12,7 +12,7 @@ The Faces chosen move by a distance out of the material (the solid grows) or int
 
 **Rule: every chosen Face is replaced by its offset by the distance d along its normal, out of the material, or into it with `flip`; every other Face keeps its Surface. The result is the local operation with these images: the offset of the solid with the distance d on the chosen Faces and 0 on all others.**
 
-This is exactly the offset O of Hollow with other distances ([hollow.md](../hollow.md), Principle): Hollow keeps the difference of the solid and O, Move Face keeps O. So the operation exists (`OperationsWorld::offset_solid`), and every case follows from its tables, without a rule of Move Face.
+This is exactly the offset O of Hollow with other distances ([hollow.md](hollow.md), Principle): Hollow keeps the difference of the solid and O, Move Face keeps O. So the operation exists (`OperationsWorld::offset_solid`), and every case follows from its tables, without a rule of Move Face.
 
 ### Cases
 
@@ -23,7 +23,7 @@ This is exactly the offset O of Hollow with other distances ([hollow.md](../holl
 | a Face moved, a tangent neighbour not chosen | a step Face `Side(Edge)` between the old Edge and its image, on the ruled Surface between the two | step |
 | a hole wall moved out of the material by less than its radius | the hole narrows (the material lies outside the Cylinder); the floor of a blind hole is cut back to the new wall | the offset of the Cylinder, sharp Edges |
 | a moved Face runs into a boss or a hole beside it | the regularization: decomposition, then the Boolean | [local-face-operations.md](local-face-operations.md#regularization) |
-| a narrow neighbour with one Loop of three to five Edges runs out entirely (a chamfer whose two long Edges meet) | it vanishes, and the Faces around close over it | Faces that vanish ([hollow.md](../hollow.md#faces-that-vanish)) |
+| a narrow neighbour with one Loop of three to five Edges runs out entirely (a chamfer whose two long Edges meet) | it vanishes, and the Faces around close over it | Faces that vanish ([hollow.md](hollow.md#faces-that-vanish)) |
 | the Boolean of decomposed pieces leaves nothing | `Parameter.NothingLeft` | an empty list from `offset_solid` |
 | the offset falls into several solids (by the Boolean of decomposed pieces) | several Bodies, all with the name of the solid, which the namer distinguishes as pieces | the namer of `pm-features` |
 | a Surface with no offset at d over the Face (a Cone beyond its apex, a Torus beyond its tube) and no Faces around that close over it | `Operation.Offset.SurfaceEnds` | the skin |
@@ -59,7 +59,7 @@ A new feature on the page: the Faces of solids in the selection, `distance` = `D
 
 **Suppression and rollback.** Suppressed or rolled back, the feature does nothing; the moved Faces keep their names, so the references of later features resolve with and without it.
 
-**As a seed of a pattern or a mirror** ([pattern.md](../pattern.md), sections 8 and 17): its Faces follow rules 2 and 3 there, a reflection reverses nothing (the distance is a magnitude along the normal of a Face), and like a Fillet it is patterned only together with the feature that makes its Faces.
+**As a seed of a pattern or a mirror** ([pattern.md](pattern.md), sections 8 and 17): its Faces follow rules 2 and 3 there, a reflection reverses nothing (the distance is a magnitude along the normal of a Face), and like a Fillet it is patterned only together with the feature that makes its Faces.
 
 **Protocol and file.** `FeatureSpec::MoveFace { faces, distance, flip }` in `pm-protocol`; `FeatureFile::MoveFace { name, suppressed, faces, distance, flip }` in `pm-api`, `flip` written only when true.
 
@@ -169,13 +169,15 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes no fea
 
 ## Open points
 
-1. **A step at a tangent neighbour (M1).** The earlier application refused it and asked for the tangent neighbours to be chosen.
-2. **Holes that close, Faces passed over and plates that vanish (M3, M6).** Defined by the rule, not built by the skin; they fail cleanly.
-3. **Translate and Rotate (M5).** The rigid motion row of the table of images ([local-face-operations.md](local-face-operations.md#the-image-of-a-face)): the Face onto its Surface moved, the identity as the map of its parameters, distance 0. Recommendation: a parameter `kind` (`Offset`, `Translate { vector }`, `Rotate { axis, angle }`) in a later stage; the file then writes `kind` only when it is not `Offset`, so files of this stage load unchanged.
-4. **Several distances in one feature.** Recommendation: none, until a part needs it.
-5. **Faces of sheets** ([local-face-operations.md](local-face-operations.md#open-points), item 3).
+None. Decided at the sign-off:
+
+1. **A step at a tangent neighbour is built** (M1). The earlier application refused it and asked for the tangent neighbours to be chosen.
+2. **Holes that close, Faces passed over and plates that vanish** (M3, M6) are defined by the rule and not built by the skin; they fail cleanly and are left to the skin ([local-face-operations.md](local-face-operations.md#open-points), item 2).
+3. **Translate and Rotate** (M5) are a later stage: a parameter `kind` (`Offset`, `Translate { vector }`, `Rotate { axis, angle }`); the file then writes `kind` only when it is not `Offset`, so files of this stage load unchanged.
+4. **One distance per feature,**; the operation takes one per Face, and the feature gets several when a part needs it.
+5. **Faces of sheets** are a later stage ([local-face-operations.md](local-face-operations.md#open-points), item 3).
 
 ## Links to add
 
-- [hollow.md](../hollow.md), Decisions ("suitable for a later Offset Face"): a link here.
-- [pattern.md](../pattern.md) and `README.md`: by [local-face-operations.md](local-face-operations.md#links-to-add).
+- [hollow.md](hollow.md), Decisions ("suitable for a later Offset Face"): a link here.
+- [pattern.md](pattern.md) and `README.md`: by [local-face-operations.md](local-face-operations.md#links-to-add).
