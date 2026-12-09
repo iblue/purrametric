@@ -55,6 +55,7 @@ function fillet(name: number, error: Revived<ErrorView> | null): Revived<Feature
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: error === null ? { type: 'ok' } : { type: 'failed', error },
     warnings: [],
   };
@@ -67,6 +68,7 @@ function partOf(features: readonly Revived<FeatureView>[]): Revived<PartView> {
     rollback: features.length,
     canUndo: false,
     canRedo: false,
+    variables: [],
     appearance: { part: null, features: [], faces: [] },
   };
 }
@@ -88,6 +90,7 @@ function editing(preview: PreviewState): Mode {
       },
       awaiting: [],
       previewable: true,
+      expressions: [],
       accepted: null,
       previewMode: 'ghost',
       reference: 'Base',
@@ -173,6 +176,7 @@ function row(name: number, spec: Revived<FeatureView>['spec']): Revived<FeatureV
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' },
     warnings: [],
   };
@@ -207,6 +211,7 @@ describe('the Surface Sketches of the part', () => {
     rollback: 2,
     canUndo: false,
     canRedo: false,
+    variables: [],
     appearance: { part: null, features: [], faces: [] },
   };
   const views = {

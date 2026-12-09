@@ -2,7 +2,7 @@
 // `withFeature`, which pairs the parameters with the module of their kind, or through the lists and questions here,
 // which collect what the modules declare: their commands, where they are placed, how an existing one opens.
 import type { BasePlane, FeatureView, NameId, Revived } from '@purrametric/protocol';
-import type { App, AppState, Spec, SpecNames } from '@purrametric/store';
+import type { App, AppState, Spec, SpecNames, SpecNumbers } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { Command } from '../commands/command';
@@ -36,6 +36,7 @@ import { LINEAR_PATTERN_FEATURE } from './linear-pattern-feature';
 import { LOFT_FEATURE } from './loft-feature';
 import { MEOW_NURBS_FEATURE } from './meownurbs-feature';
 import { MIRROR_FEATURE } from './mirror-feature';
+import { MOVE_FACE_FEATURE } from './move-face-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
 import { PLANE_FEATURE } from './plane-feature';
 import { POINT_FEATURE } from './point-feature';
@@ -71,6 +72,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   fillet: FILLET_FEATURE,
   chamfer: CHAMFER_FEATURE,
   hollow: HOLLOW_FEATURE,
+  moveFace: MOVE_FACE_FEATURE,
   offsetSurface: OFFSET_SURFACE_FEATURE,
   extendSurface: EXTEND_SURFACE_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
@@ -122,6 +124,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.hole, spec);
     case 'hollow':
       return apply(FEATURES.hollow, spec);
+    case 'moveFace':
+      return apply(FEATURES.moveFace, spec);
     case 'plane':
       return apply(FEATURES.plane, spec);
     case 'point':
@@ -181,6 +185,9 @@ export const SPEC_NAMES: SpecNames = {
       module.fields(typed).reduce((renamed, field) => field.renamed(renamed, rename), typed),
     ),
 };
+
+/** The numbers the parameters of features have, by the module of their kind (see `FeatureModule.numbers`). */
+export const SPEC_NUMBERS: SpecNumbers = (spec) => withFeature(spec, (module, typed) => module.numbers(typed));
 
 /** A module of any kind. */
 type AnyFeatureModule = { readonly [K in FeatureKind]: FeatureModule<K> }[FeatureKind];

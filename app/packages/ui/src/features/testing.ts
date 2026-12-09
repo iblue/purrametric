@@ -5,7 +5,7 @@ import { change } from '@purrametric/protocol/testing';
 import { type AppState, createApp, memoryFonts, memoryLibrary } from '@purrametric/store';
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 
-import { SPEC_NAMES } from './registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 /** The name of the Surface Sketch of `stateWithSketches`. */
 export const SURFACE_SKETCH = 20;
@@ -30,6 +30,7 @@ function featureRow(name: number, spec: Revived<FeatureSpec>) {
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' as const },
     warnings: [],
   };
@@ -47,6 +48,7 @@ export function stateWithSketches(selection: readonly number[], surface = true):
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   }).store.getState();
   const empty = new Float32Array(0);
   const frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
@@ -79,6 +81,7 @@ export function stateWithSketches(selection: readonly number[], surface = true):
     rollback: surface ? 2 : 1,
     canUndo: false,
     canRedo: false,
+    variables: [],
     appearance: { part: null, features: [], faces: [] },
   };
   return { ...initial, views: { ...initial.views, Main: main }, part, selection };

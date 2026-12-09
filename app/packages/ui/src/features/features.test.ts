@@ -9,6 +9,7 @@ import { dimensionBatch } from '../components/DimensionEditor';
 import {
   DEFAULT_OFFSET,
   type DimensionDraft,
+  dimensionExpressionOps,
   existingDimension,
   existingOffsetDraft,
   offsetDraft,
@@ -40,6 +41,7 @@ import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feat
 import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
+import { DEFAULT_MOVE_DISTANCE, newMoveFace } from './move-face-feature';
 import {
   commonContinuity,
   continuityTags,
@@ -73,7 +75,7 @@ import {
   overflowOptions,
 } from './fillet-feature';
 import { newTrimSurface, pickedSheet, withToolKind } from './trim-surface-feature';
-import { featurePanels, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
+import { featurePanels, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
 import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
@@ -320,6 +322,7 @@ describe('the feature modules', () => {
       fonts: memoryFonts(),
       now: () => 0,
       specNames: SPEC_NAMES,
+      specNumbers: SPEC_NUMBERS,
     }).store.getState();
     const once = regions?.pick(extrusion, hit, state);
     expect(once?.profile).toEqual([5]);
@@ -510,6 +513,7 @@ describe('dimensionBatch', () => {
     unit: 'angle',
     range: 'belowHalfTurn',
     value: 0,
+    expression: null,
   };
 
   it('adds a dimension with the entered value in radians', () => {
@@ -525,8 +529,26 @@ describe('dimensionBatch', () => {
       unit: 'length',
       range: 'positive',
       value: 3,
+      expression: null,
     };
     expect(dimensionBatch(existing, '4,5')).toEqual([{ type: 'setValue', constraint: named(7), value: 4.5 }]);
+  });
+
+  it('places a new dimension with the value it measures and then gives the one it created the expression', () => {
+    const measured = { ...draft, value: 0.5 };
+    expect(dimensionExpressionOps(measured, '=a/2')).toEqual([
+      { type: 'addConstraint', constraint: { ...angle, value: 0.5 } },
+      { type: 'setExpression', constraint: { type: 'created', op: 0, index: 0 }, expression: '=a/2' },
+    ]);
+  });
+
+  it('gives an existing dimension the expression by its name, and the distance of an offset none', () => {
+    const existing = existingDimension(7, { type: 'radius', circle: 5, value: 2 }, 'r');
+    expect(existing.expression).toBe('r');
+    expect(dimensionExpressionOps(existing, 'r*2')).toEqual([
+      { type: 'setExpression', constraint: named(7), expression: 'r*2' },
+    ]);
+    expect(dimensionExpressionOps(offsetDraft([20, 21], true), 'w')).toBeNull();
   });
 
   it('refuses what is no number in the range of the dimension', () => {
@@ -559,6 +581,7 @@ describe('dimensionBatch', () => {
       unit: 'length',
       range: 'positive',
       value: -3,
+      expression: null,
     });
     if (existing === null) {
       return;
@@ -573,12 +596,12 @@ describe('dimensionBatch', () => {
 
   it('takes the range of an existing dimension from its kind', () => {
     const arc = { type: 'arcAngle' as const, arc: 5, value: 1 };
-    const opening = existingDimension(8, arc);
+    const opening = existingDimension(8, arc, null);
     expect(opening.range).toBe('belowFullTurn');
     expect(dimensionBatch(opening, '270')).not.toBeNull();
     expect(dimensionBatch(opening, '360')).toBeNull();
-    expect(existingDimension(9, { ...angle, lineA: 1, lineB: 2 }).range).toBe('belowHalfTurn');
-    expect(existingDimension(10, { type: 'radius', circle: 5, value: 2 }).range).toBe('positive');
+    expect(existingDimension(9, { ...angle, lineA: 1, lineB: 2 }, null).range).toBe('belowHalfTurn');
+    expect(existingDimension(10, { type: 'radius', circle: 5, value: 2 }, null).range).toBe('positive');
   });
 
   it('gives a side only to a distance of an offset', () => {
@@ -642,6 +665,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   }).store.getState();
   const empty = new Float32Array(0);
   const edge = {
@@ -1250,7 +1274,7 @@ describe('the registry of features', () => {
       [['sketch', 'spatialSketch', 'surfaceSketch']],
       [['plane', 'constructionPoint', 'helix']],
       [['extrude', 'revolve', 'sweep', 'loft', 'hole']],
-      [['fillet', 'chamfer', 'hollow']],
+      [['fillet', 'chamfer', 'hollow', 'moveFace']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
@@ -1949,6 +1973,7 @@ function featureRow(name: number, spec: Revived<FeatureSpec>) {
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' as const },
     warnings: [],
   };
@@ -2015,6 +2040,7 @@ describe('the seed of a pattern or a mirror', () => {
       rollback: 2,
       canUndo: false,
       canRedo: false,
+      variables: [],
       appearance: { part: null, features: [], faces: [] },
     };
     const state = { ...stateWithFaces([]), part };
@@ -2198,6 +2224,48 @@ describe('the hollow feature', () => {
     const both = { ...hollow, bodies: [9] };
     expect(SPEC_NAMES.names(both)).toEqual([1, 9]);
     expect(SPEC_NAMES.renamed(both, (name) => name + 100)).toEqual({ ...both, faces: [101], bodies: [109] });
+  });
+});
+
+describe('the move face feature', () => {
+  // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11.
+  const moved = { type: 'moveFace' as const, faces: [1], distance: 3, flip: true };
+
+  it('moves the selected faces of solids by the default distance out of the material', () => {
+    expect(DEFAULT_MOVE_DISTANCE).toBe(1);
+    expect(newMoveFace(stateWithFaces([1, 3, 7], true))).toEqual({
+      type: 'moveFace',
+      faces: [1],
+      distance: DEFAULT_MOVE_DISTANCE,
+      flip: false,
+    });
+  });
+
+  it('is complete with a face, stands on the Features tab and shows a ghost over the input', () => {
+    expect(FEATURES.moveFace.complete(moved)).toBe(true);
+    expect(FEATURES.moveFace.previewable(moved)).toBe(true);
+    expect(FEATURES.moveFace.complete({ ...moved, faces: [] })).toBe(false);
+    expect(FEATURES.moveFace.defaultPreview(moved)).toBe('ghost');
+    expect(FEATURES.moveFace.tabs).toEqual(['features']);
+    expect(FEATURES.moveFace.group).toBe('modify');
+  });
+
+  it('takes faces of solids only, a pick toggling one', () => {
+    const state = stateWithFaces([], true);
+    const [faces] = FEATURES.moveFace.fields(moved);
+    expect(faces?.pick(moved, { kind: 'face', name: 2 }, state)).toEqual({ ...moved, faces: [1, 2] });
+    expect(faces?.pick(moved, { kind: 'face', name: 1 }, state)).toEqual({ ...moved, faces: [] });
+    expect(faces?.pick(moved, { kind: 'face', name: 3 }, state)).toBeNull();
+    expect(faces?.pick(moved, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('holds its names in its field', () => {
+    expect(SPEC_NAMES.names({ ...moved, faces: [1, 2] })).toEqual([1, 2]);
+    expect(SPEC_NAMES.renamed(moved, (name) => name + 100)).toEqual({ ...moved, faces: [101] });
+  });
+
+  it('has one number, its distance, which its field enters', () => {
+    expect(SPEC_NUMBERS(moved)).toEqual([{ type: 'distance' }]);
   });
 });
 

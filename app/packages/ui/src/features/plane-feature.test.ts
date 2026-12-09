@@ -15,7 +15,7 @@ import {
   withMiddleKind,
   withPlaneKind,
 } from './plane-feature';
-import { SPEC_NAMES } from './registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 type Definition = Revived<PlaneDefinition>;
 
@@ -40,6 +40,7 @@ const STATE = createApp({
   fonts: memoryFonts(),
   now: () => 0,
   specNames: SPEC_NAMES,
+  specNumbers: SPEC_NUMBERS,
 }).store.getState();
 
 /** The parameters after `hit` was picked into the field `id` of `definition`. */

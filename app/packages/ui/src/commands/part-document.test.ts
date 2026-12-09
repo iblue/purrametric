@@ -4,7 +4,7 @@ import { createApp, memoryFonts, memoryLibrary, type PartLibrary } from '@purram
 import type { Motion } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
-import { SPEC_NAMES } from '../features/registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { translate } from '../i18n/i18n';
 import { createUiStore } from '../ui-store';
 import type { OpenedFile, OpenedFont, UiEnvironment } from './command';
@@ -47,6 +47,7 @@ function answer(request: Request): ScriptedAnswer {
         rollback: 0,
         canUndo: false,
         canRedo: false,
+        variables: [],
         appearance: { part: null, features: [], faces: [] },
       },
       views: [],
@@ -103,6 +104,7 @@ async function started(
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   });
   await app.actions.start();
   const ui = createUiStore('en');

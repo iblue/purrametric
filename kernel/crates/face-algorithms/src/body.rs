@@ -400,8 +400,9 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
         },
     )
 }
-/// See [`crate::FaceAlgorithmsBodyRef::crossing_faces`].
-pub(crate) fn crossing_faces(body: BodyRef<'_>) -> Option<(FaceId, FaceId)> {
+/// See [`crate::FaceAlgorithmsBodyRef::crossing_faces`] and [`crate::FaceAlgorithmsBodyRef::crossing_faces_of`]: the
+/// pairs of which `asked` holds at least one face.
+pub(crate) fn crossing_faces(body: BodyRef<'_>, asked: impl Fn(FaceId) -> bool) -> Option<(FaceId, FaceId)> {
     let mut faces: Vec<_> = body
         .faces()
         .map(|f| {
@@ -412,8 +413,10 @@ pub(crate) fn crossing_faces(body: BodyRef<'_>) -> Option<(FaceId, FaceId)> {
         .collect();
     let mut rest = faces.as_mut_slice();
     while let Some(((a, edges_a, vertices_a), later)) = rest.split_first_mut() {
+        let a_asked = asked(a.face().id());
         for (b, edges_b, vertices_b) in later.iter_mut() {
-            let crosses = edges_a.is_disjoint(edges_b)
+            let crosses = (a_asked || asked(b.face().id()))
+                && edges_a.is_disjoint(edges_b)
                 && vertices_a.is_disjoint(vertices_b)
                 && !a.is_apart_from(b)
                 && a.face()

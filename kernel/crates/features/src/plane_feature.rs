@@ -11,7 +11,7 @@ use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, 
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::plane_choice::{BasePlane, ChosenPlane, PLANE_EXTENT, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
@@ -313,13 +313,19 @@ impl PlaneFeature {
         &mut self.header
     }
 
-    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
-    /// feature does not have as it is (e.g. the second side of a one-sided extent).
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
-        match (&mut self.definition, parameter) {
-            (PlaneDefinition::Offset { distance, .. }, FeatureParameter::Distance) => Some(distance),
-            (PlaneDefinition::AtAngle { angle, .. }, FeatureParameter::Angle) => Some(angle),
-            _ => None,
+    /// The numbers the plane has as it is, to read or write: the distance of an offset plane, the angle of a plane at
+    /// an angle.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        match &mut self.definition {
+            PlaneDefinition::Offset { distance, .. } => {
+                vec![(FeatureParameter::Distance, NumberSlot::length(distance))]
+            }
+            PlaneDefinition::AtAngle { angle, .. } => vec![(FeatureParameter::Angle, NumberSlot::angle(angle))],
+            PlaneDefinition::ThroughPoint { .. }
+            | PlaneDefinition::ThreePoints { .. }
+            | PlaneDefinition::NormalToLine { .. }
+            | PlaneDefinition::NormalToCurve { .. }
+            | PlaneDefinition::Middle { .. } => Vec::new(),
         }
     }
 

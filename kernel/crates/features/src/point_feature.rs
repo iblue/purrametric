@@ -4,12 +4,14 @@
 
 use std::cmp::Ordering;
 
+use pm_expression::NumberKind;
 use pm_geometry::CurveEval;
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Vec3, compare_exact};
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
 use crate::state::PointEntry;
@@ -66,6 +68,15 @@ impl PointFeature {
     /// The header, to suppress the feature or bring it back.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the point has, to read or write: the share of the length of its curve, a share.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        match &mut self.definition {
+            PointDefinition::OnCurve { share, .. } => {
+                vec![(FeatureParameter::Share, NumberSlot::Real(NumberKind::Percent, share))]
+            }
+        }
     }
 
     /// True if the point is hidden: the views of the application do not show it. As for a plane, hiding changes no

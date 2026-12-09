@@ -21,7 +21,10 @@ import {
   type DebugInspection,
   type DimensionCandidate,
   type DimensionPick,
+  type DriverView,
+  type EvaluationView,
   type FeatureEdit,
+  type FeatureParameter,
   type FeatureView,
   type FrameView,
   composeView,
@@ -30,6 +33,7 @@ import {
   type ModelView,
   type ModelViews,
   type NameId,
+  type NumberKindView,
   type PartView,
   type SnapPointView,
   type ReplyBody,
@@ -45,11 +49,20 @@ import {
   type SubdSelectQuery,
   sendsMeshOf,
   type UnwrapStageView,
+  type VariableView,
   viewChanges,
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
+import {
+  type IndexField,
+  type IndexScope,
+  type SpecNumbers,
+  withExpression,
+  withNumbers,
+  withoutIndex,
+} from './drivers';
 import type { Font, FontLibrary } from './fonts';
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewMode, type Spec } from './mode';
 import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
@@ -97,6 +110,9 @@ const SNAP_POINTS_TAG = 'snapPoints';
 
 /** The tag of the questions for a stage of Unwrap and Wrap: one asked while another waits replaces it. */
 const UNWRAP_STAGE_TAG = 'unwrapStage';
+
+/** The tag of the evaluations of a table of variables being edited: only the newest waiting table is sent. */
+const EVALUATE_VARIABLES_TAG = 'evaluateVariables';
 
 /**
  * The prefix of the replace tags of evaluations, one tag per kind: only the newest waiting question of a kind needs
@@ -272,6 +288,31 @@ export type SubdOpResult =
   | { readonly kind: 'failed' };
 
 /** The flows of the application. Every action that talks to the kernel resolves when the kernel answered. */
+/** The kernel's answer to an evaluation of a text as a number (see `AppActions.evaluateNumber`). */
+export interface Evaluated {
+  /** The value as the number stores it, or the error. */
+  readonly result: Revived<EvaluationView>;
+  /** Whether the text names a variable: a number entered with it follows the variable. */
+  readonly namesVariable: boolean;
+}
+
+/** The kernel's answer to an evaluation of a table of variables (see `AppActions.evaluateVariables`). */
+export interface EvaluatedVariables {
+  /** Per row its value or its error. */
+  readonly rows: readonly Revived<EvaluationView>[];
+  /** Per row its expression with the renames applied. */
+  readonly expressions: readonly string[];
+}
+
+/** How a change of the table of variables ended (see `AppActions.setVariables`). */
+export type VariablesOutcome =
+  /** The part has the new table. */
+  | { readonly kind: 'applied' }
+  /** The kernel refused the table; the part is as it was. */
+  | { readonly kind: 'refused'; readonly error: Revived<RequestError> }
+  /** No answer came: no kernel, a lost session, or the request was cancelled or replaced. */
+  | { readonly kind: 'unavailable' };
+
 export interface AppActions {
   /**
    * Connects to the kernel and opens the autosaved part, or a new one if nothing was saved or the autosaved part does
@@ -388,7 +429,8 @@ export interface AppActions {
   restore(held: Held): Promise<void>;
   /**
    * Opens the page of a feature with a draft that awaits the fields `awaiting` (none if not given); previews it if
-   * `preview` is set and it awaits no field.
+   * `preview` is set and it awaits no field. The draft holds `expressions` for numbers of `spec`; without them the
+   * drivers of the feature `target` (none for a new feature).
    */
   beginFeature(
     spec: Spec,
@@ -396,7 +438,43 @@ export interface AppActions {
     preview: boolean,
     awaiting?: readonly string[],
     previewMode?: PreviewMode,
+    expressions?: readonly Revived<DriverView>[],
   ): void;
+  /**
+   * Sets the expression of the number `number` of the draft to `text`, or removes it with none, and previews the
+   * draft as it is previewable. The kernel evaluates it with the preview and the edit.
+   */
+  setExpression(number: Revived<FeatureParameter>, text: string | null): void;
+  /**
+   * Removes the expressions of the numbers of the set, the control or the entry at `index` of the draft (addressed by
+   * `field`, within `scope`, e.g. the set of a control) and moves those of the later ones down by one, as a removal of
+   * that set, control or entry renumbers their numbers; previews nothing. The page changes the parameters right after,
+   * which previews the draft.
+   */
+  removeNumbers(field: IndexField, index: number, scope?: IndexScope): void;
+  /**
+   * The value of `text` as a number of the kind `kind` under the variables of the part, as the number stores it, or
+   * the error at its place, and whether the text names a variable. None if the kernel did not answer.
+   */
+  evaluateNumber(text: string, kind: NumberKindView): Promise<Evaluated | null>;
+  /**
+   * The values or errors of the rows of a table of variables being edited, with the renames `renames` (old name, new
+   * name) applied to its expressions, and the expressions so renamed. Only the newest waiting table is sent; none if
+   * the kernel did not answer or a newer table replaced it.
+   */
+  evaluateVariables(
+    variables: readonly Revived<VariableView>[],
+    renames: readonly (readonly [string, string])[],
+  ): Promise<EvaluatedVariables | null>;
+  /**
+   * Replaces the table of variables of the part, with the renames `renames` (the name in the table of the part, the
+   * name in `variables`), as one step of the history; the part regenerates from the first feature that changed.
+   * Resolves `applied`, or the refusal of the kernel (which the caller shows), or `unavailable`.
+   */
+  setVariables(
+    variables: readonly Revived<VariableView>[],
+    renames: readonly (readonly [string, string])[],
+  ): Promise<VariablesOutcome>;
   /** Changes the display mode of the current edit. None drops queued previews locally and sends no request. */
   setPreviewMode(mode: PreviewMode): void;
   /**
@@ -593,6 +671,8 @@ export interface AppDependencies {
   readonly now: () => number;
   /** The names in the parameters of features, to keep and restore a draft across sessions. */
   readonly specNames: SpecNames;
+  /** The numbers the parameters of features have, to keep the expressions of a draft to those. */
+  readonly specNumbers: SpecNumbers;
 }
 
 const INITIAL_STATE: AppState = {
@@ -739,6 +819,7 @@ export function createApp(dependencies: AppDependencies): App {
             awaiting: mode.draft.awaiting,
             preview: mode.draft.previewable,
             previewMode: mode.draft.previewMode,
+            expressions: mode.draft.expressions,
           }
         : mode;
     return heldNames(held, selection, names, dependencies.specNames);
@@ -1165,7 +1246,7 @@ export function createApp(dependencies: AppDependencies): App {
     if (spec?.type === 'subd' && spec.faces !== open.facesOption) {
       await sendPartChange({
         type: 'edit',
-        edit: { type: 'replace', feature: open.feature, spec: { ...spec, faces: open.facesOption } },
+        edit: { type: 'replace', feature: open.feature, spec: { ...spec, faces: open.facesOption }, expressions: [] },
         quality: shown,
       });
     }
@@ -1190,7 +1271,8 @@ export function createApp(dependencies: AppDependencies): App {
     if (!draft) {
       return;
     }
-    const next = { ...draft, spec, previewable: wanted, awaiting: awaiting ?? draft.awaiting };
+    const expressions = withNumbers(draft.expressions, dependencies.specNumbers(spec));
+    const next = { ...draft, spec, expressions, previewable: wanted, awaiting: awaiting ?? draft.awaiting };
     setDraft(next);
     void preview(next, wanted, decided);
   };
@@ -1489,7 +1571,9 @@ export function createApp(dependencies: AppDependencies): App {
       }
     },
 
-    beginFeature(spec, target, wanted, awaiting = [], previewMode = 'ghost') {
+    beginFeature(spec, target, wanted, awaiting = [], previewMode = 'ghost', expressions) {
+      const drivers =
+        target === null ? [] : (store.getState().part?.features.find((f) => f.name === target)?.drivers ?? []);
       const draft: FeatureDraft = {
         target,
         spec,
@@ -1499,6 +1583,7 @@ export function createApp(dependencies: AppDependencies): App {
         reference: 'Main',
         preview: { status: 'none' },
         accepted: null,
+        expressions: expressions ?? drivers,
       };
       const page = ++featurePageNumber;
       setDraft(draft);
@@ -1525,6 +1610,64 @@ export function createApp(dependencies: AppDependencies): App {
 
     tryDraft(spec, wanted, awaiting) {
       changeDraft(spec, wanted, awaiting, true);
+    },
+
+    setExpression(number, text) {
+      const draft = currentDraft();
+      if (draft === null) {
+        return;
+      }
+      const next = { ...draft, expressions: withExpression(draft.expressions, number, text) };
+      setDraft(next);
+      void preview(next, next.previewable);
+    },
+
+    removeNumbers(field, index, scope = {}) {
+      const draft = currentDraft();
+      if (draft !== null) {
+        setDraft({ ...draft, expressions: withoutIndex(draft.expressions, field, index, scope) });
+      }
+    },
+
+    async evaluateNumber(text, kind) {
+      const outcome = await send({ type: 'evaluate', text, kind }, {}, false);
+      return outcome.kind === 'ok' && outcome.body.type === 'evaluated'
+        ? { result: outcome.body.result, namesVariable: outcome.body.namesVariable }
+        : null;
+    },
+
+    async evaluateVariables(variables, renames) {
+      const outcome = await send(
+        { type: 'evaluateVariables', variables: [...variables], renames: renames.map(([old, now]) => [old, now]) },
+        { replace: EVALUATE_VARIABLES_TAG },
+        false,
+      );
+      return outcome.kind === 'ok' && outcome.body.type === 'variablesEvaluated'
+        ? { rows: outcome.body.rows, expressions: outcome.body.expressions }
+        : null;
+    },
+
+    async setVariables(variables, renames) {
+      const before = store.getState().part;
+      const body: Revived<RequestBody> = {
+        type: 'edit',
+        edit: { type: 'setVariables', variables: [...variables], renames: renames.map(([old, now]) => [old, now]) },
+        quality: shown,
+      };
+      const outcome = await send(body, {}, false);
+      switch (outcome.kind) {
+        case 'ok':
+          applyPartBody(body.type, outcome.body);
+          reportNewFailures(before, store.getState().part);
+          return { kind: 'applied' };
+        case 'failed':
+          return { kind: 'refused', error: outcome.error };
+        case 'cancelled':
+        case 'lost':
+        case 'superseded':
+        case 'unavailable':
+          return { kind: 'unavailable' };
+      }
     },
 
     held: heldNow,
@@ -1561,7 +1704,7 @@ export function createApp(dependencies: AppDependencies): App {
       } else if (mode.kind === 'subd') {
         await openSubd(mode.feature);
       } else if (mode.kind === 'editFeature') {
-        actions.beginFeature(mode.spec, mode.target, mode.preview, mode.awaiting, mode.previewMode);
+        actions.beginFeature(mode.spec, mode.target, mode.preview, mode.awaiting, mode.previewMode, mode.expressions);
       }
       store.setState({ selection: renamed.selection });
     },
@@ -1607,7 +1750,7 @@ export function createApp(dependencies: AppDependencies): App {
     async createSubd() {
       const applied = await sendPartChange({
         type: 'edit',
-        edit: { type: 'insert', spec: { type: 'subd', faces: 'merged' } },
+        edit: { type: 'insert', spec: { type: 'subd', faces: 'merged' }, expressions: [] },
         quality: shown,
       });
       const { part } = store.getState();
@@ -1845,11 +1988,12 @@ function selectionChange(open: SubdState, chosen: SubdState['selection']): Parti
   };
 }
 
-/** The edit that applies a draft. */
+/** The edit that applies a draft, with the expressions of its numbers. */
 function draftEdit(draft: FeatureDraft): Revived<FeatureEdit> {
+  const expressions = [...draft.expressions];
   return draft.target === null
-    ? { type: 'insert', spec: draft.spec }
-    : { type: 'replace', feature: draft.target, spec: draft.spec };
+    ? { type: 'insert', spec: draft.spec, expressions }
+    : { type: 'replace', feature: draft.target, spec: draft.spec, expressions };
 }
 
 /**

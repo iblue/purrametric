@@ -13,6 +13,7 @@
 
 use std::cmp::Ordering;
 
+use pm_expression::NumberKind;
 use pm_geometry::Continuity;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, compare_exact};
@@ -22,6 +23,7 @@ use pm_sketch::SketchError;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
@@ -112,6 +114,14 @@ impl MeowNurbsFeature {
     /// The writing access to the header.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the feature has, to read or write: the strength of the fairing, a share.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(
+            FeatureParameter::Strength,
+            NumberSlot::Real(NumberKind::Percent, &mut self.strength),
+        )]
     }
 
     /// The pieces of the boundary, each resolved with [`Need::Many`] to one of [`MeowNurbsFeature::KINDS`].

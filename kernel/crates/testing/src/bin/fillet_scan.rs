@@ -87,7 +87,14 @@ fn run(content: &str, radius_of: impl Fn(f64) -> f64) -> Option<(f64, String)> {
     opened.features[at] = changed;
     opened.rollback = at + 1;
     let sink = Arc::new(BugFiles::new(std::env::temp_dir().join("pm-scan"), "scan".to_string()));
-    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    let mut part = Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     let result = catch_unwind(AssertUnwindSafe(|| part.regenerate(0)));
     let code = match result {
         Ok(Ok(())) => "Built".to_string(),

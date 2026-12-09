@@ -5,17 +5,15 @@
 //! boundaries meet at the open faces only, put together from their faces ([`OperationsWorld::subtract_nested`]),
 //! otherwise by the boolean ([`OperationsWorld::boolean`]). The result keeps the name of the solid.
 
-use std::cmp::Ordering;
-
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::compare_exact;
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, SkinCell, SolidOffsetError};
+use pm_operations::{BoolOp, FaceImage, SkinCell, SolidOffsetError};
 use pm_topology::{BodyId, BodyKind, FaceId};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::offset_surface::skin_objects;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
@@ -102,6 +100,11 @@ impl HollowFeature {
         &mut self.header
     }
 
+    /// The numbers the feature has, to read or write: the thickness of the walls.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Thickness, NumberSlot::length(&mut self.thickness))]
+    }
+
     /// The references to the faces to open, each resolved with [`Need::Many`].
     pub fn faces(&self) -> &[Reference] {
         &self.faces
@@ -169,13 +172,7 @@ impl HollowFeature {
     /// # Cost
     /// The resolutions, and per solid its offset and a boolean with it.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let positive =
-            compare_exact(self.thickness, 0.0, "a thickness as given, checked against zero") == Ordering::Greater;
-        if !positive || !self.thickness.is_finite() {
-            return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
-                length: self.thickness,
-            }));
-        }
+        ParameterError::check_length(self.thickness).map_err(FeatureError::Parameter)?;
         let mut open: Vec<FaceId> = Vec::new();
         for index in 0..self.faces.len() {
             for hit in ctx.resolve(index, EntityKind::Face, Need::Many)?.hits {
@@ -219,7 +216,13 @@ impl HollowFeature {
         let creator = ctx.creator().clone();
         let open_names: Vec<Name> = open.iter().map(|&f| world.face(f).name().clone()).collect();
         for (body_name, solid) in solids {
-            let distance = |face: FaceId| if open.contains(&face) { 0.0 } else { moved };
+            let image = |face: FaceId| {
+                if open.contains(&face) {
+                    FaceImage::identity()
+                } else {
+                    FaceImage::offset(moved)
+                }
+            };
             let name = |cell: SkinCell<'_>| match cell {
                 SkinCell::Body => body_name.clone(),
                 SkinCell::Face(source) if open_names.contains(source) => {
@@ -230,7 +233,7 @@ impl HollowFeature {
             };
             let offset = ctx
                 .operation(OperationKind::OffsetSolid, |world| {
-                    world.offset_solid(solid, distance, name)
+                    world.offset_solid(solid, image, name)
                 })
                 .map_err(|error| {
                     let world = ctx.state().world();

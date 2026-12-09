@@ -28,6 +28,7 @@ use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchOp, SketchPointView,
     SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
+use pm_protocol::variables::NumberKindView;
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
 use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
 use pm_trace::{Counter, Span, Trace, TraceItem};
@@ -43,6 +44,8 @@ mod subd_tools_cases;
 mod subd_tools_curved;
 mod subd_tools_matches;
 mod subd_tools_wire;
+mod variable_mapping;
+mod variables;
 
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceLevel, monotonic_clock};
 
@@ -261,6 +264,7 @@ fn block(ui: &mut Ui, length: f64) -> (NameId, NameId, Vec<ModelView>) {
     let (extruded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], length),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -298,6 +302,7 @@ fn rounded_block(ui: &mut Ui) -> (NameId, Vec<ModelView>) {
                 cross_section: FilletCrossSection::Circular,
                 transition: FilletTransition::Straight,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -326,6 +331,7 @@ fn rectangle_on_top(ui: &mut Ui) -> (NameId, SketchView) {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -432,6 +438,7 @@ fn faces_tell_whether_they_are_planar() {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -458,6 +465,7 @@ fn faces_tell_whether_they_are_planar() {
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -480,6 +488,7 @@ fn every_name_a_reply_refers_to_is_sent_once() {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -503,6 +512,7 @@ fn previews_report_changed_objects_independently_of_quality_and_leave_other_bodi
     let (part, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 20.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -513,6 +523,7 @@ fn previews_report_changed_objects_independently_of_quality_and_leave_other_bodi
             edit: FeatureEdit::Replace {
                 feature: target,
                 spec: blind(vec![region], 30.0),
+                expressions: Vec::new(),
             },
             quality,
         });
@@ -566,6 +577,7 @@ fn a_fillet_preview_keeps_the_original_sharp_input_and_leaves_its_bottom_unchang
         edit: FeatureEdit::Replace {
             feature: feature.name,
             spec: feature.spec,
+            expressions: Vec::new(),
         },
         quality: None,
     })
@@ -605,6 +617,7 @@ fn a_preview_without_a_new_surface_reports_the_faces_whose_boundary_changes() {
         edit: FeatureEdit::Replace {
             feature: feature.name,
             spec: feature.spec,
+            expressions: Vec::new(),
         },
         quality: None,
     }) else {
@@ -620,6 +633,7 @@ fn previewing_an_earlier_feature_does_not_build_or_show_later_features() {
     ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 20.0),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -627,6 +641,7 @@ fn previewing_an_earlier_feature_does_not_build_or_show_later_features() {
         edit: FeatureEdit::Replace {
             feature: first,
             spec: blind(vec![region], 15.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -647,6 +662,7 @@ fn a_new_length_is_previewed_then_applied_and_keeps_the_names() {
     let edit = FeatureEdit::Replace {
         feature: extrude,
         spec: blind(vec![region], 20.0),
+        expressions: Vec::new(),
     };
     let (previewed, views, parameters) = previewed(ui.send(RequestBody::Preview {
         edit: edit.clone(),
@@ -788,6 +804,7 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
         edit: FeatureEdit::Replace {
             feature: extrude,
             spec: blind(vec![region], 20.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -861,6 +878,7 @@ fn rectangle_sketch(ui: &mut Ui, width: f64, height: f64) -> (NameId, NameId) {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -911,6 +929,7 @@ fn a_consumed_sketch_keeps_what_the_user_set_and_returns_when_nothing_consumes_i
         edit: FeatureEdit::Replace {
             feature: extrude,
             spec: blind(vec![region], 20.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -948,6 +967,7 @@ fn the_views_of_an_edit_show_the_hidden_sketches_the_feature_consumes_and_no_oth
     let (blocked, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -980,6 +1000,7 @@ fn the_views_of_an_edit_show_the_hidden_sketches_the_feature_consumes_and_no_oth
         edit: FeatureEdit::Replace {
             feature: extrude,
             spec: blind(vec![region], 20.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -994,6 +1015,7 @@ fn the_views_of_an_edit_show_the_hidden_sketches_the_feature_consumes_and_no_oth
         edit: FeatureEdit::Replace {
             feature: extrude,
             spec: blind(vec![other_region], 20.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1007,6 +1029,7 @@ fn the_views_of_an_edit_show_the_hidden_sketches_the_feature_consumes_and_no_oth
     let (inserted, views, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: blind(vec![other_region], 2.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1071,6 +1094,7 @@ fn a_saved_part_opens_with_the_same_features_and_names() {
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -1117,6 +1141,7 @@ fn an_extrusion_as_a_surface_builds_sheets_of_regions_and_curves_and_survives_th
     let (extruded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: surface(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1136,6 +1161,7 @@ fn an_extrusion_as_a_surface_builds_sheets_of_regions_and_curves_and_survives_th
     let (both, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: surface(curves.clone(), 4.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1151,6 +1177,7 @@ fn an_extrusion_as_a_surface_builds_sheets_of_regions_and_curves_and_survives_th
     let empty = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: surface(Vec::new(), 4.0),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -1185,6 +1212,7 @@ fn an_extrusion_as_a_surface_builds_sheets_of_regions_and_curves_and_survives_th
                     operation: ToolOperation::NewBody,
                 },
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1238,7 +1266,7 @@ fn unsupported_and_wrong_requests_are_refused() {
     };
     assert!(matches!(
         ui.refused(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec: fillet },
+            edit: FeatureEdit::Insert { spec: fillet, expressions: Vec::new() },
             quality: None,
         }),
         RequestError::BadRequest { detail } if detail == "a fillet has at least one set"
@@ -1295,7 +1323,10 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         transition: FilletTransition::Straight,
     };
     let (rounded, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: fillet(2.0) },
+        edit: FeatureEdit::Insert {
+            spec: fillet(2.0),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(rounded.features[2].status, FeatureStatus::Ok);
@@ -1321,6 +1352,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         edit: FeatureEdit::Replace {
             feature: rounded.features[2].name,
             spec: fillet(-1.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1333,6 +1365,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         edit: FeatureEdit::Replace {
             feature: rounded.features[2].name,
             spec: fillet(20.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1366,7 +1399,7 @@ fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measur
                     sets: Vec::new(),
                     propagate: true,
                     propagates_over: PropagatesOver::BodyAsRounded,
-                },
+                }, expressions: Vec::new()
             },
             quality: None,
         }),
@@ -1386,7 +1419,10 @@ fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measur
         flip: false,
     };
     let (failed, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: chamfer(bad) },
+        edit: FeatureEdit::Insert {
+            spec: chamfer(bad),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     let FeatureStatus::Failed { error } = &failed.features[2].status else {
@@ -1403,6 +1439,7 @@ fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measur
                 second: 2.0,
                 flip: true,
             }),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1431,6 +1468,7 @@ fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measur
             edit: FeatureEdit::Replace {
                 feature: name,
                 spec: chamfer(measure),
+                expressions: Vec::new(),
             },
             quality: None,
         }));
@@ -1474,6 +1512,7 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
     let (by_convexity, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: fillet(Overflow::ByConvexity),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1501,6 +1540,7 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
             edit: FeatureEdit::Replace {
                 feature: by_convexity.features[2].name,
                 spec: fillet(choice),
+                expressions: Vec::new(),
             },
             quality: None,
         }));
@@ -1558,6 +1598,7 @@ fn the_body_whose_tangents_a_blend_follows_survives_an_edit_and_the_file_which_w
         let (rounded, _) = part(ui.send(RequestBody::Edit {
             edit: FeatureEdit::Insert {
                 spec: spec(lid, PropagatesOver::BodyAsRounded),
+                expressions: Vec::new(),
             },
             quality: None,
         }));
@@ -1580,6 +1621,7 @@ fn the_body_whose_tangents_a_blend_follows_survives_an_edit_and_the_file_which_w
             edit: FeatureEdit::Replace {
                 feature: rounded.features[2].name,
                 spec: spec(lid, PropagatesOver::BodyAsGiven),
+                expressions: Vec::new(),
             },
             quality: None,
         }));
@@ -1619,6 +1661,7 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
     let (circle, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: fillet(FilletCrossSection::Circular),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1634,6 +1677,7 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
         edit: FeatureEdit::Replace {
             feature: circle.features[2].name,
             spec: fillet(conic),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1660,17 +1704,15 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
     }
 }
 
-#[test]
-fn a_variable_fillet_fills_in_where_its_place_is_measured_from_reports_its_places_and_survives_the_file() {
-    let mut ui = Ui::new();
-    let (_, _, views) = block(&mut ui, 10.0);
-    let lid = views[0]
+/// An edge of the lid of the block in `view` (the face `· End(`) and its two ends: the vertices of the lid around both
+/// faces of the edge.
+fn lid_edge_and_its_ends(ui: &Ui, view: &ModelView) -> (NameId, [NameId; 2]) {
+    let lid = view
         .faces
         .iter()
         .find(|f| ui.text(f.face).contains("· End("))
         .expect("the lid");
     let edge = lid.edges[0].edge;
-    // The ends of the edge: the vertices of the lid around both faces of the edge.
     let body = |id: NameId| &ui.nodes.iter().find(|n| n.id == id).expect("sent").body;
     let NameBody::Edge { faces } = body(edge) else {
         panic!("an edge of two faces")
@@ -1681,7 +1723,14 @@ fn a_variable_fillet_fills_in_where_its_place_is_measured_from_reports_its_place
         .map(|v| v.vertex)
         .filter(|&v| matches!(body(v), NameBody::Vertex { around } if faces.iter().all(|f| around.contains(f))))
         .collect();
-    assert_eq!(ends.len(), 2, "{ends:?}");
+    (edge, ends.try_into().expect("an edge of the lid has two ends on it"))
+}
+
+#[test]
+fn a_variable_fillet_fills_in_where_its_place_is_measured_from_reports_its_places_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (edge, ends) = lid_edge_and_its_ends(&ui, &views[0]);
     let at_vertex = |vertex: NameId, size: f64| FilletControl {
         place: ControlPlace::Vertex { vertex },
         size: Some(size),
@@ -1709,7 +1758,10 @@ fn a_variable_fillet_fills_in_where_its_place_is_measured_from_reports_its_place
         transition: FilletTransition::Smooth,
     };
     let (rounded, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: fillet(None) },
+        edit: FeatureEdit::Insert {
+            spec: fillet(None),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(rounded.features[2].status, FeatureStatus::Ok);
@@ -1733,6 +1785,7 @@ fn a_variable_fillet_fills_in_where_its_place_is_measured_from_reports_its_place
         edit: FeatureEdit::Replace {
             feature: rounded.features[2].name,
             spec: spec.clone(),
+            expressions: Vec::new(),
         },
         quality: None,
     })
@@ -1802,6 +1855,7 @@ fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is
     part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: fillet(Overflow::ByConvexity),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -1914,6 +1968,7 @@ fn a_value_outside_the_range_of_its_dimension_is_a_sketch_error_and_changes_noth
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -2328,6 +2383,7 @@ fn edges_and_curves_of_sketches_carry_their_middle() {
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -2357,6 +2413,7 @@ fn a_bug_file_carries_a_part_file_up_to_the_feature() {
     let file = BugFile {
         version: crate::KERNEL_VERSION.to_string(),
         features: opened.features,
+        variables: opened.variables,
         feature: 0,
         input: pm_features::State::empty(),
         payload: pm_errors::BugPayload {
@@ -2410,6 +2467,7 @@ fn a_bug_capture_holds_the_part_and_the_attempt_and_changes_nothing() {
     // A drafted extrusion of length 0, which would fail: the attempt has it, the session not.
     let edit = FeatureEdit::Insert {
         spec: blind(vec![region], 0.0),
+        expressions: Vec::new(),
     };
     let (file, attempted) = capture(&mut ui, Some(edit));
     assert_eq!(file, saved);
@@ -2459,6 +2517,7 @@ fn a_region_picked_before_the_sketch_gained_regions_extrudes() {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -2487,6 +2546,7 @@ fn a_region_picked_before_the_sketch_gained_regions_extrudes() {
     let (extruded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 5.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -2522,6 +2582,7 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
     let edit = FeatureEdit::Replace {
         feature: extrude,
         spec: two_sides(region, vertex),
+        expressions: Vec::new(),
     };
     let error = ui.refused(RequestBody::Preview {
         edit: edit.clone(),
@@ -2581,6 +2642,7 @@ fn an_object_deleted_from_a_sketch_before_the_feature_is_lost_not_later() {
         edit: FeatureEdit::Replace {
             feature: extrude,
             spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -2837,7 +2899,9 @@ fn a_sketch_on_a_merged_face_survives_the_part_file() {
         opened.features,
         opened.rollback,
         opened.counters,
-    );
+        opened.variables,
+    )
+    .expect("the variables apply");
     read.regenerate(0).expect("the part read regenerates");
     let again = *read.current().sketches().last().expect("Sketch 3").sketch.frame();
     assert_eq!(again, frame);
@@ -2855,6 +2919,7 @@ fn sketch_beside_a_block(ui: &mut Ui) -> (SketchView, pm_protocol::model::FaceMe
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -3671,6 +3736,7 @@ fn a_spatial_sketch_keeps_its_points_in_space_through_the_file() {
     let (part_view, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::SpatialSketch,
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -3773,6 +3839,7 @@ fn extruded_cylinder(ui: &mut Ui) -> Vec<ModelView> {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -3794,6 +3861,7 @@ fn extruded_cylinder(ui: &mut Ui) -> Vec<ModelView> {
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -3827,6 +3895,7 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
                 faces: vec![mantle, top],
                 origin: near,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -3847,6 +3916,7 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
                     point: [5.0, 0.0, 4.0],
                 },
             },
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -3858,6 +3928,7 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
                 faces: vec![mantle],
                 origin: near,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -4066,6 +4137,7 @@ fn a_ring_around_the_mantle_ends_on_its_point_one_turn_on_and_survives_the_file(
                     point: [5.5, 0.0, 4.0],
                 },
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -4252,6 +4324,7 @@ fn spatial_sketch_after_a_cylinder(ui: &mut Ui) -> (Vec<(NameId, [f64; 3])>, Nam
     let (inserted, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::SpatialSketch,
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -4656,6 +4729,7 @@ fn a_part_file_that_names_the_curve_of_a_midpoint_as_its_line_opens_with_the_mid
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -4844,6 +4918,7 @@ fn a_point_on_a_plane_is_refused_in_a_planar_sketch() {
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -4884,13 +4959,17 @@ fn a_point_on_a_construction_plane_follows_the_plane_when_it_moves() {
         flip: false,
     };
     let (with_plane, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: offset(5.0) },
+        edit: FeatureEdit::Insert {
+            spec: offset(5.0),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     let plane = with_plane.features[0].name;
     let (inserted, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::SpatialSketch,
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -4926,6 +5005,7 @@ fn a_point_on_a_construction_plane_follows_the_plane_when_it_moves() {
         edit: FeatureEdit::Replace {
             feature: plane,
             spec: offset(8.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5017,6 +5097,7 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
     let (empty, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: remove(Vec::new()),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5027,6 +5108,7 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
     let (cut, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: remove(vec![body]),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5057,7 +5139,10 @@ fn an_extrusion_through_all_fails_with_its_codes_builds_through_the_block_and_su
     };
     let failed = |ui: &mut Ui, spec: FeatureSpec, at: usize| {
         let (preview, _, parameters) = previewed(ui.send(RequestBody::Preview {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         assert!(parameters.is_empty(), "an end through all has no length to drag");
@@ -5071,6 +5156,7 @@ fn an_extrusion_through_all_fails_with_its_codes_builds_through_the_block_and_su
     let (extruded, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5080,7 +5166,10 @@ fn an_extrusion_through_all_fails_with_its_codes_builds_through_the_block_and_su
     assert_eq!(behind.numbers.len(), 1, "the distance of the far side of the block");
 
     let (built, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: through(false) },
+        edit: FeatureEdit::Insert {
+            spec: through(false),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[2].status, FeatureStatus::Ok);
@@ -5127,7 +5216,10 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
     };
     let failed = |ui: &mut Ui, spec: FeatureSpec, at: usize| {
         let (preview, _, parameters) = previewed(ui.send(RequestBody::Preview {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         assert!(parameters.is_empty(), "an end up to an object has no length to drag");
@@ -5145,6 +5237,7 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
     let (built, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5169,7 +5262,10 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
     ];
     for end in ends {
         let (built, views) = part(ui.send(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec: up_to(end) },
+            edit: FeatureEdit::Insert {
+                spec: up_to(end),
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         let at = built.features.len() - 1;
@@ -5236,7 +5332,10 @@ fn the_offset_of_an_end_and_the_direction_of_an_extrusion_survive_the_file() {
     };
     let moved = spec(3.0, Some(AxisChoice::Base { axis: BaseAxis::Z }));
     let (built, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: moved.clone() },
+        edit: FeatureEdit::Insert {
+            spec: moved.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[2].status, FeatureStatus::Ok);
@@ -5303,7 +5402,10 @@ fn an_extrusion_up_to_a_face_survives_the_file() {
         },
     };
     let (built, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_ne!(built.features[2].name, extrusion);
@@ -5367,7 +5469,10 @@ fn drafts_of_two_sides_survive_the_file_and_a_second_draft_without_two_sides_is_
     };
     let drafted = spec(two, Some(inward));
     let (built, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: drafted.clone() },
+        edit: FeatureEdit::Insert {
+            spec: drafted.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[1].status, FeatureStatus::Ok);
@@ -5402,6 +5507,7 @@ fn drafts_of_two_sides_survive_the_file_and_a_second_draft_without_two_sides_is_
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: spec(one, Some(inward)),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -5428,7 +5534,10 @@ fn an_extrusion_from_a_start_offset_survives_the_file_which_writes_no_start_at_t
     };
     let offset = from(ExtrudeStart::Offset { distance: -2.0 });
     let (built, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: offset.clone() },
+        edit: FeatureEdit::Insert {
+            spec: offset.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[1].status, FeatureStatus::Ok);
@@ -5456,6 +5565,7 @@ fn an_extrusion_from_a_start_offset_survives_the_file_which_writes_no_start_at_t
         edit: FeatureEdit::Replace {
             feature: built.features[1].name,
             spec: from(ExtrudeStart::Sketch),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5476,6 +5586,7 @@ fn a_boolean_feature_unites_bodies_and_survives_the_file() {
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 5.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5486,6 +5597,7 @@ fn a_boolean_feature_unites_bodies_and_survives_the_file() {
             spec: FeatureSpec::Boolean {
                 operation: BooleanOperation::Unite { bodies },
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5523,7 +5635,10 @@ fn a_mirror_feature_mirrors_a_body_unites_it_and_survives_the_file() {
         propagate: false,
     };
     let (mirrored, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: mirror(false) },
+        edit: FeatureEdit::Insert {
+            spec: mirror(false),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(mirrored.features.len(), 3);
@@ -5543,6 +5658,7 @@ fn a_mirror_feature_mirrors_a_body_unites_it_and_survives_the_file() {
         edit: FeatureEdit::Replace {
             feature,
             spec: mirror(true),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5597,7 +5713,10 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
     };
     // The preview marks every instance but the seed, the skipped one included, for the user to pick.
     let ReplyBody::Previewed { instances, .. } = ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert { spec: linear.clone() },
+        edit: FeatureEdit::Insert {
+            spec: linear.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }) else {
         panic!("a preview")
@@ -5611,7 +5730,10 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         "(2, 2) lies 30 along X from (1, 2)"
     );
     let (patterned, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: linear.clone() },
+        edit: FeatureEdit::Insert {
+            spec: linear.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(patterned.features[2].status, FeatureStatus::Ok);
@@ -5640,7 +5762,10 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         vary: Vary::default(),
     };
     let (patterned, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: circular.clone() },
+        edit: FeatureEdit::Insert {
+            spec: circular.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(patterned.features[3].status, FeatureStatus::Ok);
@@ -5689,7 +5814,10 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
         propagate: false,
     };
     let (mirrored, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: mirror.clone() },
+        edit: FeatureEdit::Insert {
+            spec: mirror.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(mirrored.features[2].status, FeatureStatus::Ok);
@@ -5750,7 +5878,10 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
     };
     // The preview names the numbers of the seed feature to vary: the length of the extrusion.
     let ReplyBody::Previewed { seed_parameters, .. } = ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert { spec: linear.clone() },
+        edit: FeatureEdit::Insert {
+            spec: linear.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }) else {
         panic!("a preview")
@@ -5763,11 +5894,14 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
                 parameter: FeatureParameter::Extent,
             },
             value: 10.0,
-            angle: false,
+            kind: NumberKindView::Length,
         }]
     );
     let (patterned, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: linear },
+        edit: FeatureEdit::Insert {
+            spec: linear,
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(patterned.features[3].status, FeatureStatus::Ok);
@@ -5805,6 +5939,7 @@ fn a_pattern_of_a_construction_plane_makes_planes_that_survive_the_file() {
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5827,7 +5962,10 @@ fn a_pattern_of_a_construction_plane_makes_planes_that_survive_the_file() {
         vary: Vary::default(),
     };
     let (patterned, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: linear.clone() },
+        edit: FeatureEdit::Insert {
+            spec: linear.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(patterned.features[3].status, FeatureStatus::Ok);
@@ -5862,6 +6000,7 @@ fn a_linear_pattern_up_to_a_plane_spreads_its_count_and_survives_the_file() {
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5890,7 +6029,10 @@ fn a_linear_pattern_up_to_a_plane_spreads_its_count_and_survives_the_file() {
         vary: Vary::default(),
     };
     let (patterned, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: linear.clone() },
+        edit: FeatureEdit::Insert {
+            spec: linear.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(patterned.features[3].status, FeatureStatus::Ok);
@@ -5940,6 +6082,7 @@ fn a_pattern_along_a_dimension_with_vary_sketch_survives_the_file() {
     let (extruded, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -5968,6 +6111,7 @@ fn a_pattern_along_a_dimension_with_vary_sketch_survives_the_file() {
     let ReplyBody::Previewed { seed_parameters, .. } = ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: linear(direction(AxisChoice::Base { axis: BaseAxis::X }, false)),
+            expressions: Vec::new(),
         },
         quality: None,
     }) else {
@@ -5982,7 +6126,10 @@ fn a_pattern_along_a_dimension_with_vary_sketch_survives_the_file() {
         .expect("a dimension of the rectangle");
     let spec = linear(direction(AxisChoice::Dimension { dimension }, true));
     let (patterned, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(patterned.features[2].status, FeatureStatus::Ok);
@@ -6031,7 +6178,10 @@ fn a_pattern_unites_coinciding_instances_and_reports_a_plane_without_a_line_as_a
     };
     let failure = |ui: &mut Ui, spec: FeatureSpec| {
         let (preview, _, _) = previewed(ui.send(RequestBody::Preview {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         let FeatureStatus::Failed { error } = &preview.features[2].status else {
@@ -6043,6 +6193,7 @@ fn a_pattern_unites_coinciding_instances_and_reports_a_plane_without_a_line_as_a
     let (preview, views, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: circular(AxisChoice::Base { axis: BaseAxis::Z }, 5, None),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6067,6 +6218,7 @@ fn faces_and_bodies_are_deleted_by_features_that_survive_the_file() {
     let (opened, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: delete_face.clone(),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6082,6 +6234,7 @@ fn faces_and_bodies_are_deleted_by_features_that_survive_the_file() {
     let (deleted, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: delete_body.clone(),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6099,7 +6252,10 @@ fn faces_and_bodies_are_deleted_by_features_that_survive_the_file() {
         FeatureSpec::DeleteBody { bodies: vec![] },
     ] {
         let refused = ui.refused(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         });
         assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
@@ -6131,7 +6287,10 @@ fn a_patch_that_does_not_close_names_its_face_and_the_option_survives_the_file()
         option: DeleteFaceOption::Patch,
     };
     let (patched, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: patch.clone() },
+        edit: FeatureEdit::Insert {
+            spec: patch.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     let FeatureStatus::Failed { error } = &patched.features[2].status else {
@@ -6154,7 +6313,10 @@ fn a_patch_that_does_not_close_names_its_face_and_the_option_survives_the_file()
         option: DeleteFaceOption::Delete,
     };
     part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: delete },
+        edit: FeatureEdit::Insert {
+            spec: delete,
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
@@ -6175,6 +6337,7 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
                 faces: vec![face],
                 option: DeleteFaceOption::Delete,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6190,6 +6353,7 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6203,7 +6367,10 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
     };
     let spec = trim(vec![body], TrimKeep::Front);
     let (trimmed, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(trimmed.features[4].status, FeatureStatus::Ok);
@@ -6225,6 +6392,7 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
                 tool: TrimTool::Bodies { bodies: vec![body] },
                 keep: TrimKeep::Behind,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6244,7 +6412,10 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
         },
     ] {
         let refused = ui.refused(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         });
         assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
@@ -6281,6 +6452,7 @@ fn a_boundary_edge_is_moved_by_a_feature_that_survives_the_file() {
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: surface(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6298,7 +6470,10 @@ fn a_boundary_edge_is_moved_by_a_feature_that_survives_the_file() {
     let extend = |edges: Vec<NameId>, distance: f64| FeatureSpec::ExtendSurface { edges, distance };
     let spec = extend(vec![top], 5.0);
     let (extended, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(extended.features[2].status, FeatureStatus::Ok);
@@ -6321,7 +6496,10 @@ fn a_boundary_edge_is_moved_by_a_feature_that_survives_the_file() {
         ),
     ] {
         let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         let FeatureStatus::Failed { error } = &failed.features[3].status else {
@@ -6333,6 +6511,7 @@ fn a_boundary_edge_is_moved_by_a_feature_that_survives_the_file() {
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: extend(Vec::new(), 5.0),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -6356,6 +6535,7 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: surface(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6370,7 +6550,10 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     // The four edges of the upper rim bound a lid: a body of its own with one face.
     let spec = planar(rim.clone());
     let (built, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[2].status, FeatureStatus::Ok);
@@ -6385,6 +6568,7 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     let (previewed_part, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: planar(vec![region]),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6392,6 +6576,7 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: planar(rim[..3].to_vec()),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6404,6 +6589,7 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: planar(Vec::new()),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -6433,6 +6619,7 @@ fn a_sketch_reports_the_pieces_of_its_curves_and_a_fill_takes_them_through_the_f
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6493,7 +6680,10 @@ fn a_sketch_reports_the_pieces_of_its_curves_and_a_fill_takes_them_through_the_f
         strength: 0.5,
     };
     let (built, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(
@@ -6536,6 +6726,7 @@ fn a_point_held_on_a_converted_edge_cuts_it_into_pieces_a_fill_takes_through_the
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6585,7 +6776,10 @@ fn a_point_held_on_a_converted_edge_cuts_it_into_pieces_a_fill_takes_through_the
         strength: 0.5,
     };
     let (built, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     let fill = built.features.len() - 1;
@@ -6615,6 +6809,7 @@ fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: surface(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6652,6 +6847,7 @@ fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
     let (open, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: meow(&branching, 0.5),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6660,7 +6856,10 @@ fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
     };
     assert!(error.code.starts_with("Operation.Meow."), "{}", error.code);
     let (strong, _, _) = previewed(ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert { spec: meow(&rim, 1.5) },
+        edit: FeatureEdit::Insert {
+            spec: meow(&rim, 1.5),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     let FeatureStatus::Failed { error } = &strong.features[2].status else {
@@ -6671,14 +6870,20 @@ fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
     // The fill keeps its pieces with their continuities, its guide and its strength.
     let spec = meow(&rim, 0.25);
     let (built, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[2].spec, spec);
     assert_eq!(ui.text(built.features[2].name), "MeowNurbs 1");
 
     let refused = ui.refused(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: meow(&[], 0.5) },
+        edit: FeatureEdit::Insert {
+            spec: meow(&[], 0.5),
+            expressions: Vec::new(),
+        },
         quality: None,
     });
     assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
@@ -6699,6 +6904,7 @@ fn box_of_sheets(ui: &mut Ui) -> Vec<NameId> {
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: surface(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6715,6 +6921,7 @@ fn box_of_sheets(ui: &mut Ui) -> Vec<NameId> {
         let (_, views) = part(ui.send(RequestBody::Edit {
             edit: FeatureEdit::Insert {
                 spec: FeatureSpec::PlanarSurface { boundary },
+                expressions: Vec::new(),
             },
             quality: None,
         }));
@@ -6734,6 +6941,7 @@ fn sheets_are_knit_into_a_solid_by_a_feature_that_survives_the_file() {
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: knit(sheets[..2].to_vec(), KnitResult::Solid),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6746,6 +6954,7 @@ fn sheets_are_knit_into_a_solid_by_a_feature_that_survives_the_file() {
     let (_, views, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: knit(sheets[..2].to_vec(), KnitResult::Sheet),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6755,7 +6964,10 @@ fn sheets_are_knit_into_a_solid_by_a_feature_that_survives_the_file() {
     // All three close: one solid of six faces under the name of the first.
     let spec = knit(sheets.clone(), KnitResult::Solid);
     let (built, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[4].status, FeatureStatus::Ok);
@@ -6769,6 +6981,7 @@ fn sheets_are_knit_into_a_solid_by_a_feature_that_survives_the_file() {
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: knit(Vec::new(), KnitResult::Solid),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -6796,6 +7009,7 @@ fn the_faces_of_a_block_are_offset_as_a_surface_body_by_a_feature_that_survives_
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: offset(faces.clone(), 6.0, true),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6808,6 +7022,7 @@ fn the_faces_of_a_block_are_offset_as_a_surface_body_by_a_feature_that_survives_
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: offset(faces.clone(), 0.0, false),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6819,7 +7034,10 @@ fn the_faces_of_a_block_are_offset_as_a_surface_body_by_a_feature_that_survives_
     // Outwards by 2: a surface body of six faces beside the block.
     let spec = offset(faces.clone(), 2.0, false);
     let (built, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[2].status, FeatureStatus::Ok);
@@ -6839,6 +7057,7 @@ fn the_faces_of_a_block_are_offset_as_a_surface_body_by_a_feature_that_survives_
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: offset(Vec::new(), 2.0, false),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -6861,6 +7080,7 @@ fn walls_are_thickened_into_a_solid_by_a_feature_that_survives_the_file() {
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: surface(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6876,6 +7096,7 @@ fn walls_are_thickened_into_a_solid_by_a_feature_that_survives_the_file() {
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: thicken(vec![walls], 0.0, ThickenSide::Front),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6887,6 +7108,7 @@ fn walls_are_thickened_into_a_solid_by_a_feature_that_survives_the_file() {
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: thicken(vec![walls], 6.0, ThickenSide::Behind),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6899,7 +7121,10 @@ fn walls_are_thickened_into_a_solid_by_a_feature_that_survives_the_file() {
     // By 2 on both sides: one solid of ten faces under the name of the walls.
     let spec = thicken(vec![walls], 2.0, ThickenSide::Both);
     let (built, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[2].status, FeatureStatus::Ok);
@@ -6913,6 +7138,7 @@ fn walls_are_thickened_into_a_solid_by_a_feature_that_survives_the_file() {
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: thicken(Vec::new(), 2.0, ThickenSide::Front),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -6944,6 +7170,7 @@ fn a_block_is_hollowed_by_a_feature_that_survives_the_file() {
     let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: hollow(vec![face], Vec::new(), 0.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -6954,7 +7181,10 @@ fn a_block_is_hollowed_by_a_feature_that_survives_the_file() {
 
     let spec = hollow(vec![face], Vec::new(), 1.0);
     let (built, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(built.features[2].status, FeatureStatus::Ok);
@@ -6968,6 +7198,7 @@ fn a_block_is_hollowed_by_a_feature_that_survives_the_file() {
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: hollow(Vec::new(), Vec::new(), 1.0),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -6981,6 +7212,76 @@ fn a_block_is_hollowed_by_a_feature_that_survives_the_file() {
     assert_eq!(reopened.features.len(), 3);
     assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+#[test]
+fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
+    // The block 20 × 10 × 10 with its lid moved 2 out of the material, then into it: the solid keeps its name and its
+    // six faces with theirs. The side is written only where the faces move into the material.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, faces) = (views[0].bodies[0].name, views[0].bodies[0].faces.clone());
+    let lid = face_named(&ui, &views[0], "· End(");
+    let moved = |faces: Vec<NameId>, distance: f64, flip: bool| FeatureSpec::MoveFace { faces, distance, flip };
+
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: moved(vec![lid], 0.0, false),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("{:?}", failed.features[2].status);
+    };
+    assert_eq!(error.code, "Parameter.LengthNotPositive");
+
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: moved(Vec::new(), 2.0, false),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let mut feature: Option<NameId> = None;
+    for flip in [false, true] {
+        let spec = moved(vec![lid], 2.0, flip);
+        let edit = match feature {
+            None => FeatureEdit::Insert {
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+            Some(feature) => FeatureEdit::Replace {
+                feature,
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+        };
+        let (built, views) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+        assert_eq!(built.features[2].status, FeatureStatus::Ok);
+        assert_eq!(built.features[2].spec, spec);
+        assert_eq!(ui.text(built.features[2].name), "MoveFace 1");
+        feature = Some(built.features[2].name);
+        assert_eq!(views[0].bodies.len(), 1);
+        assert_eq!(views[0].bodies[0].name, body);
+        let mut kept = views[0].bodies[0].faces.clone();
+        kept.sort();
+        let mut before = faces.clone();
+        before.sort();
+        assert_eq!(kept, before, "every face keeps its name");
+
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(r#""type":"moveFace""#));
+        assert_eq!(content.contains(r#""flip":true"#), flip, "{content}");
+        let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(reopened.features.len(), 3);
+        assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+        assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    }
 }
 
 #[test]
@@ -7002,6 +7303,7 @@ fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7012,7 +7314,10 @@ fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_
         propagate: false,
     };
     let (apart, _, _) = previewed(ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert { spec: mirror(true) },
+        edit: FeatureEdit::Insert {
+            spec: mirror(true),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     let FeatureStatus::Failed { error } = &apart.features[3].status else {
@@ -7033,6 +7338,7 @@ fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_
                 seed: bodies_seed(Vec::new(), false),
                 propagate: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7042,7 +7348,10 @@ fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_
     assert_eq!(error.code, "Parameter.TooFewBodies");
 
     let (mirrored, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: mirror(false) },
+        edit: FeatureEdit::Insert {
+            spec: mirror(false),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(mirrored.features[3].status, FeatureStatus::Ok);
@@ -7100,6 +7409,7 @@ fn cylinder(ui: &mut Ui) -> NameId {
     let (revolved, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: full_turn(region, Some(line_at_x(&drawn, 0.0))),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7327,6 +7637,7 @@ fn the_next_state_at_a_kept_quality_is_tessellated_from_the_last_state_at_it() {
         RequestBody::Edit {
             edit: FeatureEdit::Insert {
                 spec: blind(vec![region], 5.0),
+                expressions: Vec::new(),
             },
             quality: Some(COARSE),
         },
@@ -7365,7 +7676,7 @@ fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
     let revolve = |axis: Option<NameId>| full_turn(region, axis);
     assert!(matches!(
         ui.refused(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec: revolve(None) },
+            edit: FeatureEdit::Insert { spec: revolve(None), expressions: Vec::new() },
             quality: None,
         }),
         RequestError::BadRequest { detail } if detail == "a revolution turns about an axis"
@@ -7374,6 +7685,7 @@ fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
     let (revolved, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: revolve(Some(axis)),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7421,6 +7733,7 @@ fn swept_through_the_file(twist: f64, direction: Option<AxisChoice>) {
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7457,7 +7770,10 @@ fn swept_through_the_file(twist: f64, direction: Option<AxisChoice>) {
         direction,
     };
     let (swept, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: sweep.clone() },
+        edit: FeatureEdit::Insert {
+            spec: sweep.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(swept.features[2].status, FeatureStatus::Ok);
@@ -7519,6 +7835,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 },
             },
         },
+        expressions: Vec::new(),
     };
     assert_eq!(
         names_in_edit(&extrude),
@@ -7547,6 +7864,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 operation: ToolOperation::NewBody,
             },
         },
+        expressions: Vec::new(),
     };
     assert_eq!(
         names_in_edit(&up_to),
@@ -7555,6 +7873,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
     );
     let new_body = FeatureEdit::Insert {
         spec: blind(vec![n(6)], 1.0),
+        expressions: Vec::new(),
     };
     assert_eq!(names_in_edit(&new_body), vec![n(6)]);
     let subtract = FeatureEdit::Insert {
@@ -7565,6 +7884,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 keep_tools: true,
             },
         },
+        expressions: Vec::new(),
     };
     assert_eq!(names_in_edit(&subtract), [7, 8, 9].map(n));
     let mirror = |plane: PlaneChoice| FeatureEdit::Insert {
@@ -7573,6 +7893,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
             seed: bodies_seed(vec![n(7), n(8)], true),
             propagate: false,
         },
+        expressions: Vec::new(),
     };
     assert_eq!(
         names_in_edit(&mirror(PlaneChoice::On { reference: n(5) })),
@@ -7605,6 +7926,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
             propagate: false,
             vary: Vary::default(),
         },
+        expressions: Vec::new(),
     };
     assert_eq!(
         names_in_edit(&pattern),
@@ -7735,6 +8057,7 @@ fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
                     operation: ToolOperation::NewBody,
                 },
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7755,6 +8078,7 @@ fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7842,6 +8166,7 @@ fn a_sketch_whose_face_is_lost_is_refused_until_it_is_placed_again() {
                 placement: PlaneChoice::On { reference: ends[0] },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7879,6 +8204,7 @@ fn the_preview_of_a_hidden_plane_shows_the_plane_while_it_is_edited() {
     let (inserted, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: offset_plane(front, 10.0, false),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7889,6 +8215,7 @@ fn the_preview_of_a_hidden_plane_shows_the_plane_while_it_is_edited() {
                 placement: PlaneChoice::On { reference: plane },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7901,6 +8228,7 @@ fn the_preview_of_a_hidden_plane_shows_the_plane_while_it_is_edited() {
         edit: FeatureEdit::Replace {
             feature: plane,
             spec: offset_plane(front, 12.0, false),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7916,6 +8244,7 @@ fn the_preview_of_a_hidden_plane_shows_the_plane_while_it_is_edited() {
     let (other, views, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: offset_plane(front, 3.0, false),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7940,6 +8269,7 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
     let (inserted, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: offset_plane(front, 10.0, false),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7956,6 +8286,7 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
         edit: FeatureEdit::Replace {
             feature: plane,
             spec: offset_plane(front, 12.0, false),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7971,6 +8302,7 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
                 placement: on_plane,
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -7994,6 +8326,7 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
     let (extruded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 5.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8054,6 +8387,7 @@ fn a_plane_of_every_kind_is_built_on_a_sketch_and_survives_the_file() {
                 placement: top,
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8126,7 +8460,10 @@ fn a_plane_of_every_kind_is_built_on_a_sketch_and_survives_the_file() {
             flip: false,
         };
         let (inserted, _) = part(ui.send(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec: spec.clone() },
+            edit: FeatureEdit::Insert {
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         let feature = &inserted.features[at + 1];
@@ -8162,6 +8499,7 @@ fn a_construction_point_on_a_line_is_shown_carries_a_plane_hides_and_survives_th
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8185,7 +8523,10 @@ fn a_construction_point_on_a_line_is_shown_carries_a_plane_hides_and_survives_th
         },
     };
     let (inserted, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: spec.clone() },
+        edit: FeatureEdit::Insert {
+            spec: spec.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     let point = inserted.features[1].name;
@@ -8207,7 +8548,10 @@ fn a_construction_point_on_a_line_is_shown_carries_a_plane_hides_and_survives_th
         flip: false,
     };
     let (with_plane, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: through },
+        edit: FeatureEdit::Insert {
+            spec: through,
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert!(with_plane.features.iter().all(|f| f.status == FeatureStatus::Ok));
@@ -8245,6 +8589,7 @@ fn a_construction_point_on_a_line_is_shown_carries_a_plane_hides_and_survives_th
                     share: 0.5,
                 },
             },
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -8264,6 +8609,7 @@ fn a_helix_about_a_circle_is_shown_fails_on_its_size_hides_and_survives_the_file
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8301,6 +8647,7 @@ fn a_helix_about_a_circle_is_shown_fails_on_its_size_hides_and_survives_the_file
     let (inserted, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: helix(circle, 2.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8321,6 +8668,7 @@ fn a_helix_about_a_circle_is_shown_fails_on_its_size_hides_and_survives_the_file
         edit: FeatureEdit::Replace {
             feature: name,
             spec: helix(circle, 0.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8332,6 +8680,7 @@ fn a_helix_about_a_circle_is_shown_fails_on_its_size_hides_and_survives_the_file
         edit: FeatureEdit::Replace {
             feature: name,
             spec: helix(circle, 2.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8383,6 +8732,7 @@ fn a_helix_about_a_circle_is_shown_fails_on_its_size_hides_and_survives_the_file
                 start_angle: 0.0,
                 reverse: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -8398,7 +8748,10 @@ fn a_helix_is_taken_into_a_3d_sketch_as_it_is_and_pierces_a_planar_one() {
     ui.send(RequestBody::NewPart { quality: None });
     let insert = |ui: &mut Ui, spec: FeatureSpec| {
         part(ui.send(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }))
         .0
@@ -8531,7 +8884,10 @@ fn a_wire_swept_along_a_helix_is_a_spring_and_one_thicker_than_the_pitch_fails()
     ui.send(RequestBody::NewPart { quality: None });
     let insert = |ui: &mut Ui, spec: FeatureSpec| {
         part(ui.send(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }))
         .0
@@ -8637,6 +8993,7 @@ fn a_plane_awaiting_its_line_is_refused_with_no_name() {
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -8659,7 +9016,10 @@ fn a_file_with_a_sketch_on_a_face_as_written_before_planes_opens_on_the_face() {
         flip: false,
     };
     let (inserted, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: on_face.clone() },
+        edit: FeatureEdit::Insert {
+            spec: on_face.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(inserted.features[2].status, FeatureStatus::Ok);
@@ -8717,7 +9077,9 @@ fn the_mesh_of_a_thread_that_runs_out_across_the_rim_of_its_cylinder_encloses_th
         opened.features,
         opened.rollback,
         opened.counters,
-    );
+        opened.variables,
+    )
+    .expect("the variables apply");
     part.regenerate(0).expect("the part builds");
     let state = part.current();
     let world = state.world();
@@ -8762,6 +9124,7 @@ fn the_radius_of_a_fillet_on_a_blade_lies_out_of_the_blade() {
         edit: FeatureEdit::Replace {
             feature: fillet.name,
             spec: fillet.spec.clone(),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8792,6 +9155,7 @@ fn sketch_beside_a_cylinder(ui: &mut Ui) -> SketchView {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8813,6 +9177,7 @@ fn sketch_beside_a_cylinder(ui: &mut Ui) -> SketchView {
     part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8823,6 +9188,7 @@ fn sketch_beside_a_cylinder(ui: &mut Ui) -> SketchView {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -8889,6 +9255,7 @@ fn sketch_beside_a_rectangle(ui: &mut Ui) -> SketchView {
                 },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -9018,7 +9385,10 @@ fn sketch_across_the_start_of_a_spline(ui: &mut Ui) -> (NameId, [NameId; 3], Ske
     ui.send(RequestBody::NewPart { quality: None });
     let insert = |ui: &mut Ui, spec: FeatureSpec| {
         let (view, _) = part(ui.send(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         let feature = view.features.last().expect("the inserted feature");
@@ -9191,6 +9561,7 @@ fn a_point_is_put_on_the_nearest_place_a_curve_pierces_the_plane() {
                     placement: PlaneChoice::Base { plane },
                     flip: false,
                 },
+                expressions: Vec::new(),
             },
             quality: None,
         }));
@@ -9476,6 +9847,7 @@ fn two_sketches(ui: &mut Ui, above: Vec<SketchOp>) -> (NameId, SketchView, Sketc
     let (planed, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: offset_plane(top, 10.0, false),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -9486,6 +9858,7 @@ fn two_sketches(ui: &mut Ui, above: Vec<SketchOp>) -> (NameId, SketchView, Sketc
                 placement: PlaneChoice::On { reference: plane },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -9520,7 +9893,10 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
         },
     };
     let (lofted, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: loft.clone() },
+        edit: FeatureEdit::Insert {
+            spec: loft.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(lofted.features[3].status, FeatureStatus::Ok);
@@ -9560,7 +9936,10 @@ fn a_loft_as_a_surface_builds_a_sheet_without_caps_and_survives_the_file() {
         result: ProfileResult::Surface,
     };
     let (lofted, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: loft.clone() },
+        edit: FeatureEdit::Insert {
+            spec: loft.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(lofted.features[3].status, FeatureStatus::Ok);
@@ -9597,7 +9976,10 @@ fn a_loft_through_open_chains_builds_a_sheet_and_previews_fixed_connectors_at_th
         result: ProfileResult::Surface,
     };
     let ReplyBody::Previewed { connectors, .. } = ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert { spec: loft.clone() },
+        edit: FeatureEdit::Insert {
+            spec: loft.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }) else {
         panic!("a preview")
@@ -9616,7 +9998,10 @@ fn a_loft_through_open_chains_builds_a_sheet_and_previews_fixed_connectors_at_th
     }
     ui.send(RequestBody::EndPreview);
     let (lofted, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: loft.clone() },
+        edit: FeatureEdit::Insert {
+            spec: loft.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(lofted.features[3].status, FeatureStatus::Ok);
@@ -9650,7 +10035,10 @@ fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_f
         },
     };
     let ReplyBody::Previewed { connectors, .. } = ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert { spec: loft.clone() },
+        edit: FeatureEdit::Insert {
+            spec: loft.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }) else {
         panic!("a preview")
@@ -9695,7 +10083,10 @@ fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_f
         connectors,
         ..
     } = ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert { spec: loft.clone() },
+        edit: FeatureEdit::Insert {
+            spec: loft.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     })
     else {
@@ -9709,7 +10100,10 @@ fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_f
         "the connector of the connection"
     );
     let (lofted, _) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: loft.clone() },
+        edit: FeatureEdit::Insert {
+            spec: loft.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(lofted.features[3].status, FeatureStatus::Ok);
@@ -9737,6 +10131,7 @@ fn point_on_top(ui: &mut Ui, position: [f64; 3]) -> NameId {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -9795,6 +10190,7 @@ fn the_views_tell_the_threads_of_the_state_they_show_on_the_faces_of_its_bores()
     let (holed, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: hole(point, body, true),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -9834,6 +10230,7 @@ fn the_views_tell_the_threads_of_the_state_they_show_on_the_faces_of_its_bores()
         edit: FeatureEdit::Replace {
             feature: hole_name,
             spec: hole(point, body, false),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -9844,6 +10241,7 @@ fn the_views_tell_the_threads_of_the_state_they_show_on_the_faces_of_its_bores()
         edit: FeatureEdit::Replace {
             feature: hole_name,
             spec: hole(point, body, true),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -9940,6 +10338,7 @@ fn the_mass_properties_of_several_bodies_are_those_of_all_together_or_of_the_one
                 seed: bodies_seed(vec![body], false),
                 propagate: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -10057,7 +10456,10 @@ fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives
         copy: false,
     };
     let (moved, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: up.clone() },
+        edit: FeatureEdit::Insert {
+            spec: up.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(moved.features[2].status, FeatureStatus::Ok);
@@ -10078,7 +10480,10 @@ fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives
         copy: true,
     };
     let (copied, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: turned.clone() },
+        edit: FeatureEdit::Insert {
+            spec: turned.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(copied.features[3].status, FeatureStatus::Ok);
@@ -10092,7 +10497,10 @@ fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives
             copy: false,
         };
         let (preview, _, _) = previewed(ui.send(RequestBody::Preview {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         let FeatureStatus::Failed { error } = &preview.features[4].status else {
@@ -10126,6 +10534,7 @@ fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives
                 },
                 copy: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -10159,7 +10568,10 @@ fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives
     let (shrink, grow) = (scaled(0.5), scaled(2.0));
     for spec in [back.clone(), still.clone(), shrink.clone(), grow.clone()] {
         let (done, _) = part(ui.send(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         assert!(done.features.iter().all(|f| f.status == FeatureStatus::Ok));
@@ -10196,6 +10608,7 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -10331,6 +10744,7 @@ fn a_spline_by_control_points_arrives_with_its_polygon_and_its_pieces_survive_th
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -10464,6 +10878,7 @@ fn a_bridge_arrives_over_the_wire_and_its_constraints_survive_the_part_file() {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -10552,6 +10967,7 @@ fn a_file_with_a_derivative_at_the_end_of_a_spline_opens_with_a_handle_there() {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -10642,6 +11058,7 @@ fn a_text_arrives_over_the_wire_bounds_regions_changes_and_survives_the_part_fil
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -10810,6 +11227,7 @@ fn surface_sketch_on_a_mantle(ui: &mut Ui) -> (NameId, NameId, NameId) {
                     point: [5.5, 0.0, 4.0],
                 },
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -11344,6 +11762,7 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
         ui.refused(RequestBody::Preview {
             edit: FeatureEdit::Insert {
                 spec: FeatureSpec::SplitLine { sketch: None },
+                expressions: Vec::new()
             },
             quality: None,
         }),
@@ -11351,7 +11770,10 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
     ));
     // Without a curve the sketch splits nothing.
     let (empty, _, _) = previewed(ui.send(RequestBody::Preview {
-        edit: FeatureEdit::Insert { spec: split.clone() },
+        edit: FeatureEdit::Insert {
+            spec: split.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     let FeatureStatus::Failed { error } = &empty.features[3].status else {
@@ -11390,7 +11812,10 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
     assert_eq!(finished.features[2].status, FeatureStatus::Ok);
     let faces_before = views[0].bodies[0].faces.len();
     let (inserted, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert { spec: split.clone() },
+        edit: FeatureEdit::Insert {
+            spec: split.clone(),
+            expressions: Vec::new(),
+        },
         quality: None,
     }));
     assert_eq!(inserted.features[3].status, FeatureStatus::Ok);
@@ -11420,6 +11845,7 @@ fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_surviv
     let (refused, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::SplitLine { sketch: Some(planar) },
+            expressions: Vec::new(),
         },
         quality: None,
     }));

@@ -484,7 +484,14 @@ fn before_fillet(parts: &Path, part: &str) -> World {
         .rposition(|f| matches!(f, Feature::Fillet(_)))
         .expect("a fillet");
     opened.rollback = at;
-    let mut built = Part::restore(bug_sink(part), opened.features, opened.rollback, opened.counters);
+    let mut built = Part::restore(
+        bug_sink(part),
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     built.regenerate(0).expect("the part builds up to its fillet");
     built.current().world().clone()
 }
@@ -493,7 +500,14 @@ fn before_fillet(parts: &Path, part: &str) -> World {
 fn built(parts: &Path, part: &str) -> World {
     let content = fs::read_to_string(parts.join(format!("{part}.part.json"))).expect("the part file");
     let opened = read_part(&content, &pm_font::NoFonts).expect("a valid part file");
-    let mut p = Part::restore(bug_sink(part), opened.features, opened.rollback, opened.counters);
+    let mut p = Part::restore(
+        bug_sink(part),
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     p.regenerate(0).expect("the part builds");
     p.current().world().clone()
 }
@@ -985,7 +999,14 @@ fn run_part(parts: &Path, part: &str, radius: Option<f64>, timing_runs: usize) -
             opened.features[at] = sized(&opened.features[at], size).expect("a fillet or a chamfer");
             opened.rollback = at + 1;
         }
-        let mut p = Part::restore(bug_sink(part), opened.features, opened.rollback, opened.counters);
+        let mut p = Part::restore(
+            bug_sink(part),
+            opened.features,
+            opened.rollback,
+            opened.counters,
+            opened.variables,
+        )
+        .expect("the variables of the part apply");
         let records = Arc::new(Mutex::new(Records::default()));
         p.set_trace(level, Some(records.clone()), monotonic_clock);
         let result = catch_unwind(AssertUnwindSafe(|| p.regenerate(0)));

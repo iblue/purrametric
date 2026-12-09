@@ -121,11 +121,13 @@ function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Exclu
 
 /** The effect that lets the user change the value of an existing dimension. */
 function editDimension(constraint: NameId, lookup: SketchLookup, at: ScreenPoint): ToolEffect | null {
-  const spec = lookup.constraint(constraint)?.constraint;
+  const view = lookup.constraint(constraint);
+  const spec = view?.constraint;
   if (!spec || !isDimension(spec)) {
     return null;
   }
-  return { type: 'dimension', draft: existingDimension(constraint, spec), place: { kind: 'view', at } };
+  const draft = existingDimension(constraint, spec, view.dimension?.expression ?? null);
+  return { type: 'dimension', draft, place: { kind: 'view', at } };
 }
 
 /** The effect that lets the user type the string of the text `name`, or none if it is no text. */
@@ -718,7 +720,7 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
         return {
           state: NO_PICKS,
           effects: effect
-            ? [{ type: 'dimension', draft: existingDimension(name, constraint), place: { kind: 'view', at } }]
+            ? [{ type: 'dimension', draft: existingDimension(name, constraint, null), place: { kind: 'view', at } }]
             : [],
         };
       }

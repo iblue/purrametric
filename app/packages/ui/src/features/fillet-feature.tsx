@@ -4,6 +4,7 @@
 // of the rounds: the arc of the ball or a conic.
 import type {
   ControlMarkerView,
+  FeatureParameter,
   FilletControl,
   FilletCrossSection,
   FilletSet,
@@ -33,7 +34,7 @@ import {
   type SpecOf,
   ON_FEATURES_TAB,
 } from './feature-module';
-import { useAppState, useTranslate } from '../context';
+import { useAppState, useTranslate, useUiContext } from '../context';
 
 type FilletSpec = SpecOf<'fillet'>;
 type RoundSet = Revived<FilletSet>;
@@ -306,8 +307,7 @@ const OVERFLOW_OPTIONS: readonly ChoiceOption<Overflow>[] = [
  * place inside an edge.
  */
 export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
-  unit: (parameter) =>
-    parameter.type === 'controlRho' ? 'factor' : parameter.type === 'controlFraction' ? 'percent' : 'length',
+  unit: (parameter) => (parameter.type === 'controlRho' || parameter.type === 'controlFraction' ? 'percent' : 'length'),
   range: (parameter) =>
     parameter.type === 'controlSize'
       ? 'nonNegative'
@@ -339,6 +339,32 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
       case 'holeDepth':
       case 'headDiameter':
       case 'headDepth':
+      case 'endOffset':
+      case 'startOffset':
+      case 'draft':
+      case 'secondDraft':
+      case 'conicShape':
+      case 'headAngle':
+      case 'tipAngle':
+      case 'threadDiameter':
+      case 'threadPitch':
+      case 'threadDepth':
+      case 'engagement':
+      case 'pitch':
+      case 'height':
+      case 'revolutions':
+      case 'taper':
+      case 'startAngle':
+      case 'spacing':
+      case 'count':
+      case 'increment':
+      case 'upToOffset':
+      case 'modifiedPlace':
+      case 'thickness':
+      case 'strength':
+      case 'vector':
+      case 'factor':
+      case 'share':
         return null;
     }
   },
@@ -437,6 +463,7 @@ interface ControlListProps {
  */
 function ControlList({ spec, index, change, markers }: ControlListProps) {
   const t = useTranslate();
+  const { app } = useUiContext();
   const set = spec.sets[index];
   if (!set) {
     return null;
@@ -469,21 +496,24 @@ function ControlList({ spec, index, change, markers }: ControlListProps) {
               className="pm-x"
               title={t('fillet.removeControl')}
               aria-label={t('fillet.removeControl')}
-              onClick={() =>
+              onClick={() => {
+                // The expressions of the control go with it, and those of the later ones follow them.
+                app.actions.removeNumbers('control', i, { set: index });
                 change(
                   withControls(
                     spec,
                     index,
                     set.controls.filter((_, j) => j !== i),
                   ),
-                )
-              }
+                );
+              }}
             >
               {t('pm.removeSymbol')}
             </button>
           </div>
           <MeasureField
             label="fillet.radius"
+            number={{ type: 'controlSize', set: index, control: i }}
             unit="length"
             range="nonNegative"
             value={control.size}
@@ -494,7 +524,8 @@ function ControlList({ spec, index, change, markers }: ControlListProps) {
           {conic && (
             <MeasureField
               label="fillet.control.rho"
-              unit="factor"
+              number={{ type: 'controlRho', set: index, control: i }}
+              unit="percent"
               range="fraction"
               value={control.rho}
               change={(rho) => replace(i, { ...control, rho })}
@@ -504,6 +535,7 @@ function ControlList({ spec, index, change, markers }: ControlListProps) {
           {control.place.type === 'along' && (
             <MeasureField
               label="fillet.control.fraction"
+              number={{ type: 'controlFraction', set: index, control: i }}
               unit="percent"
               range="fraction"
               value={control.place.fraction}
@@ -577,6 +609,7 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
           <SelectionBox field={setField(index)} spec={spec} change={change} />
           <MeasureField
             label="fillet.radius"
+            number={{ type: 'radius', set: index }}
             unit="length"
             value={set.radius}
             change={(radius) => change(withSet<RoundSet, FilletSpec>(spec, index, { ...set, radius }))}
@@ -590,6 +623,7 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
           {spec.sets.length > 1 && (
             <RemoveSetButton
               label="fillet.removeSet"
+              index={index}
               remove={() => change({ ...spec, sets: spec.sets.filter((_, i) => i !== index) })}
             />
           )}
@@ -650,11 +684,34 @@ export function overflowOptions(overflow: Overflow): readonly ChoiceOption<Overf
     : OVERFLOW_OPTIONS;
 }
 
+/**
+ * The numbers of a fillet, as the kernel lists them: the radius of each set; of each control the radius and the rho of
+ * a conic where it has them, and the place of one inside an edge; the shape of a conic cross section.
+ */
+export function filletNumbers(spec: FilletSpec): readonly Revived<FeatureParameter>[] {
+  const conic = spec.crossSection.type === 'conic';
+  const controls = spec.sets.flatMap((set, index) => set.controls.map((control, i) => ({ control, set: index, i })));
+  return [
+    ...spec.sets.map((_, set) => ({ type: 'radius', set }) as const),
+    ...controls.flatMap(({ control, set, i }) =>
+      control.size === null ? [] : [{ type: 'controlSize', set, control: i } as const],
+    ),
+    ...controls.flatMap(({ control, set, i }) =>
+      control.rho === null || !conic ? [] : [{ type: 'controlRho', set, control: i } as const],
+    ),
+    ...controls.flatMap(({ control, set, i }) =>
+      control.place.type === 'along' ? [{ type: 'controlFraction', set, control: i } as const] : [],
+    ),
+    ...(conic ? [{ type: 'conicShape' } as const] : []),
+  ];
+}
+
 /** The fillet feature in the registry. */
 export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   kind: 'fillet',
   icon: 'fillet',
   label: 'token.Fillet',
+  numbers: filletNumbers,
   fields: (spec) => spec.sets.flatMap((_, index) => [setField(index), controlsField(index), fromField(index)]),
   previewable: complete,
   previewModes: true,

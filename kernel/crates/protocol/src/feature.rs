@@ -9,6 +9,7 @@ use ts_rs::TS;
 use crate::measure::ContinuityLevel;
 use crate::name::NameId;
 use crate::sketch::FrameView;
+use crate::variables::NumberKindView;
 
 /// The parameters of a feature.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -336,6 +337,17 @@ pub enum FeatureSpec {
         thickness: f64,
         /// On which side of the faces of the solids the walls lie.
         side: HollowSide,
+    },
+    /// Faces of solids moved along their normals by a distance; the faces around them grow or are cut back to meet
+    /// them, and a step face joins a moved face to a tangent neighbour that stays. Every face keeps its name, every
+    /// solid its name.
+    MoveFace {
+        /// The faces to move, of solids; at least one.
+        faces: Vec<NameId>,
+        /// How far, in mm; above 0.
+        distance: f64,
+        /// Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
+        flip: bool,
     },
     /// The Faces of a Surface Sketch split along its curves, as the regions of the sketch split them; the new Edges are
     /// named after the entities lying on them.
@@ -1949,10 +1961,10 @@ pub struct SeedParameterView {
     pub feature: NameId,
     /// The number.
     pub number: VariedNumber,
-    /// The value in the seed, in mm or rad.
+    /// The value in the seed, in the unit of its kind: mm, rad, a share or plain.
     pub value: f64,
-    /// Whether the number is an angle; else a length.
-    pub angle: bool,
+    /// The kind of the number; never a count, which a pattern does not vary.
+    pub kind: NumberKindView,
 }
 
 /// Instances to vary of a pattern of features.
@@ -2010,7 +2022,34 @@ pub struct ParameterValue {
     pub value: f64,
 }
 
-/// Which number of a feature's parameters a [`ParameterView`] is about.
+/// Which of two: the first or the second side or end of an extrusion, direction of a linear pattern or arm of a
+/// circular one. A feature of one side has only the first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum OfTwo {
+    /// The first, or the only one.
+    First,
+    /// The second.
+    Second,
+}
+
+/// A coordinate axis of the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Coordinate {
+    /// x.
+    X,
+    /// y.
+    Y,
+    /// z.
+    Z,
+}
+
+/// A number of a feature: one the feature takes by value, as the user types it into a field; which number a
+/// [`ParameterView`], a driver or a number of a seed is about. A number addressed by an index (a set of a fillet or a
+/// chamfer, an instance of Instances to Vary) is addressed by its index in the feature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
@@ -2077,6 +2116,82 @@ pub enum FeatureParameter {
     HeadDiameter,
     /// The depth of the counterbore of a hole.
     HeadDepth,
+    /// The offset of the end of a side of an extrusion up to an object.
+    EndOffset {
+        /// The one side or the first of two, or the second.
+        side: OfTwo,
+    },
+    /// The distance of the start plane of an extrusion from its sketch.
+    StartOffset,
+    /// The angle of the draft of the one side of an extrusion, of its first, or of both halves of a symmetric one.
+    Draft,
+    /// The angle of the draft of the second of two sides of an extrusion.
+    SecondDraft,
+    /// The place of the shoulder of the conic cross section of a fillet, a share.
+    ConicShape,
+    /// The full angle of the countersink of a hole.
+    HeadAngle,
+    /// The full angle of the drill point of a hole.
+    TipAngle,
+    /// The major diameter of the thread of a hole.
+    ThreadDiameter,
+    /// The pitch of the thread of a hole.
+    ThreadPitch,
+    /// The depth of the thread of a hole that does not run its full length.
+    ThreadDepth,
+    /// The share of the depth of the thread of a hole a screw engages.
+    Engagement,
+    /// The rise of a helix per revolution.
+    Pitch,
+    /// The rise of a helix from its start to its end.
+    Height,
+    /// The number of revolutions of a helix, not necessarily whole.
+    Revolutions,
+    /// The half angle of the cone of a helix.
+    Taper,
+    /// The angle a helix starts at.
+    StartAngle,
+    /// The spacing of a direction of a linear pattern (a length) or of an arm of a circular one (an angle: between
+    /// neighbours, or the total angle of equal spacing).
+    Spacing {
+        /// The direction or the arm.
+        direction: OfTwo,
+    },
+    /// The number of instances of a direction or an arm of a pattern, the seed included.
+    Count {
+        /// The direction or the arm.
+        direction: OfTwo,
+    },
+    /// The increment of the spacing of a direction or an arm of a pattern from one pair of neighbours to the next.
+    Increment {
+        /// The direction or the arm.
+        direction: OfTwo,
+    },
+    /// The offset of the last instance of a direction of a linear pattern from the reference it reaches up to.
+    UpToOffset {
+        /// The direction.
+        direction: OfTwo,
+    },
+    /// The own place of a modified instance of Instances to Vary along a direction or an arm.
+    ModifiedPlace {
+        /// The index of the modified instance in Instances to Vary.
+        entry: u32,
+        /// The direction or the arm.
+        direction: OfTwo,
+    },
+    /// The thickness of a thickened sheet or the walls of a hollowed solid.
+    Thickness,
+    /// The strength of the fairing of a meowNURBS sheet, a share.
+    Strength,
+    /// A coordinate of the vector of the translation of a transform.
+    Vector {
+        /// The coordinate.
+        axis: Coordinate,
+    },
+    /// The factor of the scaling of a transform.
+    Factor,
+    /// The share of the length of a curve at which a construction point lies.
+    Share,
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that the UI

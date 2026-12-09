@@ -10,7 +10,7 @@ import { shallow } from 'zustand/vanilla/shallow';
 
 import type { CommandContext } from '../commands/command';
 import { UiProvider } from '../context';
-import { SPEC_NAMES } from '../features/registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { createUiStore } from '../ui-store';
 import { answer, EnvironmentDouble } from './shell.fixture';
 import { useCommandContext, useCommandValue, useCurrentCommandContext } from './use-commands';
@@ -26,6 +26,7 @@ function page() {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   });
   const ui = createUiStore('en');
   const wrap = (children: ReactNode) => (

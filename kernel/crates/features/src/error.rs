@@ -9,10 +9,13 @@
 //! No error carries text for a user. Which text is shown is decided by the application by the variant; only the
 //! reproduction file of a bug carries text, for developers.
 
+use std::cmp::Ordering;
+
 use pm_errors::{BugId, BugKind, BugPayload};
+use pm_expression::VariableTable;
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
     BlendError, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError, ProfileError,
     SkinError, SweepError, ThickenError,
@@ -159,8 +162,9 @@ pub enum ParameterError {
         /// The place of the shoulder between the middle of the contact points (0) and the apex (1).
         rho: f64,
     },
-    /// Extrude: a blind or symmetric length not above 0; chamfer: a length not above 0; extend surface: a distance
-    /// not above 0; linear pattern: a spacing not above 0.
+    /// Extrude: a blind or symmetric length not above 0; chamfer: a length not above 0; extend surface, offset
+    /// surface, move face: a distance not above 0 or not finite; hollow, thicken: a thickness not above 0 or not finite;
+    /// linear pattern: a spacing not above 0.
     LengthNotPositive {
         /// The length.
         length: f64,
@@ -328,6 +332,7 @@ pub enum ParameterError {
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
     /// Extrude with a scope, mirror with merging: a resolved body is a sheet, and the boolean only takes solids.
+    /// Hollow, Move Face: a face or a body chosen is of a sheet, and they change solids only.
     NotSolid {
         /// The body.
         body: Name,
@@ -340,6 +345,12 @@ pub enum ParameterError {
     /// Hollow: the walls of the thickness fill the solid, whose offset has nothing left (a ring or a plate no thicker
     /// than twice the thickness): nothing is hollowed.
     NoRoomForWalls {
+        /// The solid.
+        body: Name,
+    },
+    /// Move Face: nothing of the solid is left where its faces moved, the result of the local operation is empty (the
+    /// boolean of the pieces of a decomposed solid leaves nothing).
+    NothingLeft {
         /// The solid.
         body: Name,
     },
@@ -588,6 +599,35 @@ pub enum ParameterError {
     },
 }
 
+impl ParameterError {
+    /// Checks a length as the user gave it (a distance or a thickness) against the rule of such a parameter: above 0,
+    /// since a length of 0 changes nothing and a negative one is the other side, which a flag chooses; and finite.
+    ///
+    /// # Errors
+    /// [`ParameterError::LengthNotPositive`] for a length not above 0, infinite or NaN.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ParameterError;
+    ///
+    /// assert_eq!(ParameterError::check_length(2.0), Ok(()));
+    /// for length in [0.0, -2.0, f64::INFINITY] {
+    ///     assert_eq!(ParameterError::check_length(length), Err(ParameterError::LengthNotPositive { length }));
+    /// }
+    /// assert!(matches!(ParameterError::check_length(f64::NAN), Err(ParameterError::LengthNotPositive { .. })));
+    /// ```
+    pub fn check_length(length: f64) -> Result<(), ParameterError> {
+        // NaN is not finite, so it is refused before the comparison, which takes numbers only.
+        let positive = length.is_finite()
+            && compare_exact(length, 0.0, "a length as the user gave it, checked against zero") == Ordering::Greater;
+        if positive {
+            Ok(())
+        } else {
+            Err(ParameterError::LengthNotPositive { length })
+        }
+    }
+}
+
 /// Which measure of a hole an error names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HoleMeasure {
@@ -799,6 +839,8 @@ pub struct BugFile {
     pub version: String,
     /// The features of the part with their parameters and references, to build the model from the start.
     pub features: Vec<Feature>,
+    /// The variables of the part, whose values the driven numbers of the features hold.
+    pub variables: VariableTable,
     /// The index of the feature that failed.
     pub feature: usize,
     /// The state before the feature, to run only this feature; a bug in an earlier feature then does not hide it.

@@ -89,10 +89,12 @@ function dimensionKey(type: ValueConstraint['type']): MessageKey {
  */
 export function sketchLabels(locale: Locale): SketchLabels {
   return {
-    dimension: (constraint) =>
-      translate(locale, dimensionKey(constraint.type), {
+    dimension: (constraint, driven) => {
+      const text = translate(locale, dimensionKey(constraint.type), {
         value: displayValue(unitOf(constraint.type), constraint.value),
-      }),
+      });
+      return driven ? translate(locale, 'dimension.driven', { dimension: text }) : text;
+    },
     workPlane: (plane) => translate(locale, `sketch.workPlane.${plane}`),
     turn: (turn) => formatTurn(locale, turn),
   };

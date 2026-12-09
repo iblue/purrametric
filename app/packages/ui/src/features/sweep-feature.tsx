@@ -3,7 +3,7 @@
 // and a mark to drag in the 3D view), the direction that orients the profile along curves of the path in space, and
 // what it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected
 // with bodies of a scope), or sheets from the contours of regions and curves.
-import type { NameId } from '@purrametric/protocol';
+import type { FeatureParameter, NameId, Revived } from '@purrametric/protocol';
 import { inputView, type AppState, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
@@ -83,6 +83,32 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
       case 'holeDepth':
       case 'headDiameter':
       case 'headDepth':
+      case 'endOffset':
+      case 'startOffset':
+      case 'draft':
+      case 'secondDraft':
+      case 'conicShape':
+      case 'headAngle':
+      case 'tipAngle':
+      case 'threadDiameter':
+      case 'threadPitch':
+      case 'threadDepth':
+      case 'engagement':
+      case 'pitch':
+      case 'height':
+      case 'revolutions':
+      case 'taper':
+      case 'startAngle':
+      case 'spacing':
+      case 'count':
+      case 'increment':
+      case 'upToOffset':
+      case 'modifiedPlace':
+      case 'thickness':
+      case 'strength':
+      case 'vector':
+      case 'factor':
+      case 'share':
         return null;
     }
   },
@@ -162,6 +188,7 @@ function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
         <SelectionBox field={PATH} spec={spec} change={change} />
         <MeasureField
           label="sweep.twist"
+          number={{ type: 'twist' }}
           unit="angle"
           range="any"
           value={spec.twist}
@@ -174,11 +201,15 @@ function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
   );
 }
 
+/** The numbers of a sweep: its twist. */
+const SWEEP_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'twist' }];
+
 /** The sweep feature in the registry. */
 export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   kind: 'sweep',
   icon: 'sweep',
   label: 'token.Sweep',
+  numbers: () => SWEEP_NUMBERS,
   fields: (spec) => [PROFILE[spec.result.type], PATH, DIRECTION, SCOPE],
   previewable: complete,
   previewModes: true,

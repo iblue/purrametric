@@ -420,3 +420,98 @@ pub fn tan(x: f64) -> f64 {
     let (s, c) = (sine_kernel::<true>(hi, lo), cosine_kernel::<true>(hi, lo));
     if quadrant % 2 == 0 { s / c } else { -c / s }
 }
+
+/// The degrees of a full turn: the definition of the degree.
+const DEGREES_PER_TURN: f64 = 360.0;
+
+/// The degrees of a quarter turn, the step by which an angle in degrees is reduced: a quarter of [`DEGREES_PER_TURN`].
+const DEGREES_PER_QUARTER: f64 = 90.0;
+
+/// The radians of one degree, π / 180.
+const RADIANS_PER_DEGREE: f64 = std::f64::consts::PI / 180.0;
+
+/// An angle in degrees reduced exactly: its whole quarter turns k mod 4 and the rest within half a quarter turn of
+/// them, in radians. The remainder modulo a full turn is exact, and so is the subtraction of the nearest multiple of
+/// a quarter turn from it (the two lie within a factor of two of each other); only the conversion of the rest to
+/// radians rounds. A whole number of quarter turns leaves exactly 0. NaN for ±∞ and NaN, with the quadrant 0.
+#[inline]
+fn reduce_degrees(degrees: f64) -> (usize, f64) {
+    let turn = degrees % DEGREES_PER_TURN;
+    let quarters = (turn / DEGREES_PER_QUARTER).round();
+    let rest = turn - quarters * DEGREES_PER_QUARTER;
+    // `quarters` is a whole number from −4 to 4 for a finite angle; NaN casts to 0.
+    let quadrant = (quarters as i64).rem_euclid(QUARTER_TURNS as i64) as usize;
+    (quadrant, rest * RADIANS_PER_DEGREE)
+}
+
+/// Sine and cosine of an angle in degrees, reduced in degrees exactly before it is converted to radians: whole quarter
+/// turns give exactly 0 and ±1, e.g. sin 180° = 0 and cos 90° = 0, which the conversion of the whole angle to radians
+/// misses by its rounding (cos(π/2) ≈ 6 · 10⁻¹⁷). Elsewhere the values of [`sin_cos`] of the reduced angle, within
+/// [`SIN_COS_ERROR_ULPS`] and the rounding of the conversion. NaN for ±∞ and NaN.
+///
+/// # Parameters
+/// - `degrees`: the angle, in degrees, of any size.
+///
+/// # Returns
+/// (sin, cos) of the angle.
+///
+/// # Cost
+/// A remainder, a rounding and the polynomials of [`sin_cos`] within a quarter turn.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::sin_cos_degrees;
+///
+/// // A whole number of quarter turns is exact, of any size and sign.
+/// assert_eq!(sin_cos_degrees(90.0), (1.0, 0.0));
+/// assert_eq!(sin_cos_degrees(-540.0).1, -1.0);
+/// let (s, _) = sin_cos_degrees(30.0);
+/// assert!((s - 0.5).abs() < 1e-15);
+/// ```
+#[inline]
+pub fn sin_cos_degrees(degrees: f64) -> (f64, f64) {
+    let (quadrant, rest) = reduce_degrees(degrees);
+    let (s, c) = sin_cos(rest);
+    // sin(r + k · 90°) and cos(r + k · 90°) by k mod 4.
+    match quadrant {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
+
+/// Tangent of an angle in degrees, reduced as [`sin_cos_degrees`] reduces it: exactly 0 at a whole number of half
+/// turns, and none at an odd number of quarter turns, where the tangent has no value. NaN for ±∞ and NaN.
+///
+/// # Parameters
+/// - `degrees`: the angle, in degrees, of any size.
+///
+/// # Returns
+/// The tangent; none exactly at an odd number of quarter turns (90°, 270°, −90°, …).
+///
+/// # Cost
+/// As [`sin_cos_degrees`], and a division.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::tan_degrees;
+///
+/// assert_eq!(tan_degrees(180.0), Some(-0.0));
+/// assert_eq!(tan_degrees(90.0), None);
+/// assert_eq!(tan_degrees(-270.0), None);
+/// assert!((tan_degrees(45.0).expect("off a quarter turn") - 1.0).abs() < 1e-15);
+/// ```
+#[inline]
+pub fn tan_degrees(degrees: f64) -> Option<f64> {
+    let (quadrant, rest) = reduce_degrees(degrees);
+    let (s, c) = sin_cos(rest);
+    if quadrant % 2 == 0 {
+        Some(s / c)
+    } else if rest == 0.0 {
+        // The reduction is exact, so an odd number of whole quarter turns leaves exactly 0.
+        None
+    } else {
+        Some(-c / s)
+    }
+}

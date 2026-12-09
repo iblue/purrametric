@@ -24,6 +24,7 @@ use crate::sketch::{
     DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView, UnwrapStageView,
 };
 use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
+use crate::variables::{DriverView, EvaluationView, NumberKindView, VariableValueView, VariableView};
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -387,6 +388,24 @@ pub enum RequestBody {
         /// The file of the font (TrueType).
         data: Bytes,
     },
+    /// Evaluate an expression under the variables of the part, as a number of a kind would take it. Changes nothing.
+    /// The reply is [`ReplyBody::Evaluated`].
+    Evaluate {
+        /// The expression as typed, with or without a leading `=`.
+        text: String,
+        /// The kind of the number it is typed for.
+        kind: NumberKindView,
+    },
+    /// Evaluate a table of variables as the equations dialog has it, after renaming variables in its expressions.
+    /// Changes nothing. The reply is [`ReplyBody::VariablesEvaluated`].
+    EvaluateVariables {
+        /// The table, with the names as the dialog shows them.
+        variables: Vec<VariableView>,
+        /// Variables renamed since the expressions of `variables` were written, as pairs (old name, new name): every
+        /// expression that names the first names the second afterwards, where the second is the valid name of exactly
+        /// one row.
+        renames: Vec<[String; 2]>,
+    },
     /// Capture the part for a bug report: the applied part and, if the user is trying something, the part with that
     /// attempt in it, both in the kernel's file format. Changes nothing.
     CaptureBug {
@@ -443,6 +462,10 @@ pub enum FeatureEdit {
     Insert {
         /// The feature's parameters.
         spec: FeatureSpec,
+        /// The expressions typed for numbers of the spec, at most one per number. Each is evaluated under the
+        /// variables of the part, and its value replaces the number in the spec; one that names a variable is kept as
+        /// the driver of the number ([`FeatureView::drivers`]).
+        expressions: Vec<DriverView>,
     },
     /// Replace the parameters of a feature; its name stays.
     Replace {
@@ -450,6 +473,9 @@ pub enum FeatureEdit {
         feature: NameId,
         /// Its new parameters, of the same kind.
         spec: FeatureSpec,
+        /// The expressions typed for numbers of the spec, as for [`FeatureEdit::Insert`]. They replace the drivers of
+        /// the feature as a whole: a number without an expression here has none afterwards.
+        expressions: Vec<DriverView>,
     },
     /// Delete a feature.
     Remove {
@@ -493,6 +519,16 @@ pub enum FeatureEdit {
     SetRollback {
         /// The number of features before the marker.
         position: u32,
+    },
+    /// Replace the table of variables and set the values of every number and dimension that follows an expression of
+    /// them; the part regenerates from the first feature whose values changed. Refused while a sketch or a cage is
+    /// open, and with the error of the table or of a value that is no value of its number.
+    SetVariables {
+        /// The new table, in the order the user gave it, with the new names.
+        variables: Vec<VariableView>,
+        /// The variables renamed, as pairs (name in the table of the part, name in `variables`): every driver and
+        /// every expression of a dimension that names the first names the second afterwards.
+        renames: Vec<[String; 2]>,
     },
 }
 
@@ -739,6 +775,20 @@ pub enum ReplyBody {
         /// The curvature at the point.
         curvature: CurvatureAtView,
     },
+    /// The answer to [`RequestBody::Evaluate`].
+    Evaluated {
+        /// The value of the expression as the number stores it, or its error.
+        result: EvaluationView,
+        /// Whether the expression names a variable, so that a number it is typed for follows it.
+        names_variable: bool,
+    },
+    /// The answer to [`RequestBody::EvaluateVariables`].
+    VariablesEvaluated {
+        /// Per row its value or its error, in the order of the rows.
+        rows: Vec<EvaluationView>,
+        /// Per row its expression after the renames.
+        expressions: Vec<String>,
+    },
     /// The open sketch was closed. After [`RequestBody::FinishSketch`] the part changed as well.
     SketchClosed {
         /// The part, if it changed.
@@ -764,6 +814,8 @@ pub struct PartView {
     /// The looks the part keeps for itself, its features and its faces. Boxed, because it is far larger than the
     /// other fields and the part is in many replies.
     pub appearance: Box<AppearanceView>,
+    /// The variables of the part with their values, in the order of its table.
+    pub variables: Vec<VariableValueView>,
 }
 
 /// A feature in the tree.
@@ -775,6 +827,8 @@ pub struct FeatureView {
     pub name: NameId,
     /// Its parameters.
     pub spec: FeatureSpec,
+    /// The expressions its numbers follow, sorted by the number; the values in `spec` are theirs.
+    pub drivers: Vec<DriverView>,
     /// Whether it is suppressed.
     pub suppressed: bool,
     /// Whether its sketch or its construction plane is hidden: the model views leave it out. False for a feature

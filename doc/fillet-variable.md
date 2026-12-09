@@ -235,7 +235,7 @@ A control gives a value per parameter of the cross section. A parameter the cros
 - A Vertex control keeps its value as long as the Vertex resolves.
 - Edges that propagation adds lie beyond the outermost control places unless the user put a control place on them.
 
-**Parameters.** `FeatureParameter::ControlSize(set, control)` and `ControlRho(set, control)` are the values of a control, and `ControlFraction(set, control)` its fraction. The drag handle of the size at a control place has the geometry of today's `Radius(set)` handle (`Size(set)` after the renaming) at that place. By [variables.md](variables.md) each of them can follow an expression.
+**Parameters.** `FeatureParameter::ControlSize(set, control)` and `ControlRho(set, control)` are the values of a control, and `ControlFraction(set, control)` its fraction. The drag handle of the size at a control place has the geometry of today's `Radius(set)` handle (`Size(set)` after the renaming) at that place. By [variables.md](variables.md) each of them can follow an expression: `Feature::parameters` lists the radius of a control as a length and its rho (on a conic only) and its fraction as percent, each where the control has it, and a driven value goes the way a typed one goes: the kind decides whether it is a value, and the checks of step 1 at regeneration whether the fillet can take it. Built so.
 
 ## Algorithm
 
@@ -368,7 +368,8 @@ The variable fillet of an old file (one straight Edge between planes) is therefo
   - a list of control places with a row per place: its label, a size field (radius or chord width), and for a conic a rho field. An empty field means the course has no control there, and its placeholder shows the value the course takes there.
   - The kernel lists the Vertices of the set's runs (with propagated Edges) and the user's inner places.
   - "Add point" picks an Edge of the set and adds a place at `DEFAULT_CONTROL_FRACTION` from its first Vertex. Its row has a percent field and a "from" switch between the two Vertices of the Edge. Built as a selection box of the set's control places: a picked Vertex adds a control there, a picked Edge one inside it; the UI sends no `from`, and the session fills in the start Vertex of the Edge. The "from" switch is not built.
-  - "Remove" deletes a control.
+  - "Remove" deletes a control. Built: the expressions of its numbers go with it, and those of the later controls of the set move down with their numbers.
+  - Built: the radius, rho and percent fields of a control take expressions (`FeatureModule.numbers` lists them where the control has them). An empty field is an absent number: an expression typed there is kept once its value made the number present.
 - **Transition**: a choice "Straight" or "Smooth".
 - **Preview.**
   - Markers at every control place, with the value at the place, like the instance markers of a pattern. A click selects the row; a marker of an inner place can be dragged along its Edge, and the kernel answers with the new fraction. Built: a knob at each control and a ring at each Vertex without one, a click on which adds a control there with the value the course takes; dragging is not built.

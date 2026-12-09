@@ -6,7 +6,8 @@
 //! The code of an error is the path of its variants, outer to inner, joined by dots: each enum appends the name of
 //! its variant and the enum inside it continues the path. The first segment names the kind of failure as the feature
 //! reports it (`Parameter`, `Reference`, `Operation`, `Sketch`, `Check`), or `Internal` for a bug, `Reorder` for a
-//! feature that cannot move. Examples: `Parameter.LengthNotPositive`, `Operation.Profile.GapAtCorner`,
+//! feature that cannot move, `Expression` for an expression without a value of its number, `Variable` for an error of
+//! the table of variables. Examples: `Parameter.LengthNotPositive`, `Operation.Profile.GapAtCorner`,
 //! `Internal.InvalidId`. The segments are the identifiers of the kernel's variants, so the UI's translations are keyed
 //! by what the kernel names.
 //!
@@ -17,10 +18,12 @@
 use pm_analysis::MeasureError;
 use pm_errors::{BugKind, BugPayload};
 use pm_exchange::StepWriteError;
+use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
-    BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, HoleMeasure, LookError, OperationError,
-    OperationFailure, ParameterError, ReferenceError, ReorderError, SubdFailure,
+    BugReport, CheckError, CheckFailure, DriverRefusal, FeatureError, FeatureParameter as KernelParameter,
+    FeatureWarning, HoleMeasure, LookError, OperationError, OperationFailure, ParameterError, ReferenceError,
+    ReorderError, SubdFailure, VariableRefusal,
 };
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
@@ -36,6 +39,7 @@ use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, SketchError, ValueRange};
 use pm_topology::ImageError;
 
+use crate::features::wire_parameter;
 use crate::names::NameTable;
 
 /// The code and the data of an error while it is described.
@@ -425,6 +429,9 @@ impl Coded for ParameterError {
             }
             ParameterError::NoRoomForWalls { body } => {
                 data.segment("NoRoomForWalls").objects([body]);
+            }
+            ParameterError::NothingLeft { body } => {
+                data.segment("NothingLeft").objects([body]);
             }
             ParameterError::NotSheet { body } => {
                 data.segment("NotSheet").objects([body]);
@@ -1030,6 +1037,11 @@ impl Coded for SketchError {
                     ValueRange::Fraction => "Fraction",
                 });
             }
+            SketchError::WrongQuantity { dimension, found } => {
+                data.segment("WrongQuantity")
+                    .segment(quantity_segment(*found))
+                    .objects([dimension]);
+            }
             SketchError::NoShape => {
                 data.segment("NoShape");
             }
@@ -1247,6 +1259,18 @@ pub enum Refusal {
     /// that make no chain, a target without a Face beside it. Its code is the code of the error as a feature would report
     /// it ([`FeatureError`]), with the objects at fault.
     Model(FeatureError),
+    /// An expression typed for a number of an edit or for a dimension of the open sketch has no value of the number.
+    /// Its code is `Expression.<variant>`, with the places in the text.
+    Expression {
+        /// The number of the feature; none for a dimension.
+        number: Option<KernelParameter>,
+        /// Why.
+        error: ExpressionError,
+    },
+    /// The variables of the part cannot be changed as asked: the table has errors (the code of the first,
+    /// `Variable.<variant>` with its row), a variable in use is missing (`Variable.InUse` with its row and the features
+    /// that use it), or a feature cannot take its new values (the code of its error, with the feature first).
+    Variables(VariableRefusal),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -1325,6 +1349,120 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Model(error) => RequestError::Refused {
             error: error_view(error, names),
         },
+        Refusal::Expression { number, error } => RequestError::Expression {
+            number: number.map(wire_parameter),
+            error: error_view(error, names),
+        },
+        Refusal::Variables(refusal) => RequestError::Refused {
+            error: error_view(refusal, names),
+        },
+    }
+}
+
+impl Coded for ExpressionError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Expression");
+        match self {
+            ExpressionError::Syntax { at } => {
+                data.segment("Syntax").index(*at);
+            }
+            ExpressionError::UnknownName { at, len } => {
+                data.segment("UnknownName").index(*at).index(*len);
+            }
+            ExpressionError::Quantities { at } => {
+                data.segment("Quantities").index(*at);
+            }
+            ExpressionError::WrongQuantity { found } => {
+                data.segment("WrongQuantity").segment(quantity_segment(*found));
+            }
+            ExpressionError::NoValue { operation, at } => {
+                data.segment("NoValue")
+                    .segment(match operation {
+                        Operation::Divide => "Divide",
+                        Operation::Power => "Power",
+                        Operation::Root => "Root",
+                        Operation::Tangent => "Tangent",
+                        Operation::Overflow => "Overflow",
+                    })
+                    .index(*at);
+            }
+            ExpressionError::NotACount { value } => {
+                data.segment("NotACount").number(*value);
+            }
+        }
+    }
+}
+
+/// The segment of a quantity in a code.
+fn quantity_segment(quantity: Quantity) -> &'static str {
+    match quantity {
+        Quantity::Plain => "Plain",
+        Quantity::Length => "Length",
+        Quantity::Angle => "Angle",
+    }
+}
+
+impl Coded for VariableError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Variable");
+        match self {
+            VariableError::BadName { row } => {
+                data.segment("BadName").index(*row);
+            }
+            VariableError::Reserved { row } => {
+                data.segment("Reserved").index(*row);
+            }
+            VariableError::Duplicate { row } => {
+                data.segment("Duplicate").index(*row);
+            }
+            VariableError::Expression { row, error } => {
+                data.index(*row);
+                error.describe(data);
+            }
+            VariableError::Cycle { row } => {
+                data.segment("Cycle").index(*row);
+            }
+            VariableError::Upstream { row, on } => {
+                data.segment("Upstream").index(*row).index(*on);
+            }
+        }
+    }
+}
+
+impl Coded for VariableRefusal {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            VariableRefusal::Table(errors) => errors
+                .first()
+                .expect("a table is refused with its errors, at least one")
+                .describe(data),
+            VariableRefusal::InUse { row, users } => {
+                data.segment("Variable").segment("InUse").objects(users).index(*row);
+            }
+            VariableRefusal::Feature { feature, refusal } => {
+                data.objects([feature]);
+                refusal.describe(data);
+            }
+        }
+    }
+}
+
+impl Coded for DriverRefusal {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            DriverRefusal::Missing { .. } => {
+                data.segment("Driver").segment("Missing");
+            }
+            DriverRefusal::Number { error, .. } => error.describe(data),
+            DriverRefusal::Dimension { dimension, error } => {
+                data.objects([dimension]);
+                error.describe(data);
+            }
+            DriverRefusal::OutOfRange { dimension, range } => {
+                data.objects([dimension]);
+                SketchError::OutOfRange(*range).describe(data);
+            }
+        }
     }
 }
 

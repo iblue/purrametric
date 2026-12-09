@@ -65,6 +65,7 @@ async function sketchOn(page: Page, plane: 'Front' | 'Right'): Promise<void> {
     await app.actions.edit({
       type: 'insert',
       spec: { type: 'sketch', placement: { type: 'base', plane: basePlane }, flip: false },
+      expressions: [],
     });
     const features = app.store.getState().part?.features ?? [];
     const sketch = features[features.length - 1];

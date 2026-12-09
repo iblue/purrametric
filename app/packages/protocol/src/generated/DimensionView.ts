@@ -22,4 +22,9 @@ anchor: [number, number, number],
 /**
  * Where the user put its label, as the offset from `anchor`; none until placed.
  */
-label: [number, number, number] | null, };
+label: [number, number, number] | null, 
+/**
+ * The expression of variables of the part it follows, whose value `value` is once solved; none if it follows
+ * none.
+ */
+expression: string | null, };

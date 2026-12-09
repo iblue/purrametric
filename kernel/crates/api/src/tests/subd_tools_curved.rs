@@ -538,6 +538,7 @@ fn loft_cage() -> (Cage3, Vec<NameId>) {
                     operation: ToolOperation::NewBody,
                 },
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));

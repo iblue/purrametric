@@ -1,7 +1,7 @@
 // The circular pattern: copies of features or bodies turned about an axis, in one arm or two arms that turn opposite
 // ways; a copy of a body is a body of its own, a copy of features the features regenerated again there. The axis is an axis of the world or a picked object that gives a line; the kernel decides
 // which objects do.
-import type { CircularDirection, Revived } from '@purrametric/protocol';
+import type { CircularDirection, FeatureParameter, OfTwo, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -17,7 +17,7 @@ import {
 } from './feature-module';
 import { type Axis, AxisRow, axisChoiceField, instanceMarkers, MIN_INSTANCES, SkipList } from './pattern';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
-import { NO_VARY, VaryRows } from './vary';
+import { modifiedPlaceNumbers, NO_VARY, VaryRows } from './vary';
 
 type CircularSpec = SpecOf<'circularPattern'>;
 type Arm = Revived<CircularDirection>;
@@ -99,12 +99,14 @@ export function newCircularPattern(state: AppState): CircularSpec {
 /** Properties of the rows of one arm. */
 interface ArmRowsProps {
   readonly arm: Arm;
+  /** Which arm: the first, or the second of its own. */
+  readonly which: OfTwo;
   readonly failure: string | null;
   readonly change: (arm: Arm) => void;
 }
 
 /** The rows of one arm: its spacing, the angle that goes with it, and the number of instances. */
-function ArmRows({ arm, failure, change }: ArmRowsProps) {
+function ArmRows({ arm, which, failure, change }: ArmRowsProps) {
   const { spacing } = arm;
   return (
     <>
@@ -116,6 +118,7 @@ function ArmRows({ arm, failure, change }: ArmRowsProps) {
       />
       <MeasureField
         label={spacing.type === 'equal' ? 'pattern.totalAngle' : 'pattern.angle'}
+        number={{ type: 'spacing', direction: which }}
         unit="angle"
         value={spacing.type === 'equal' ? spacing.total : spacing.angle}
         change={(angle) =>
@@ -128,6 +131,7 @@ function ArmRows({ arm, failure, change }: ArmRowsProps) {
       />
       <WholeNumberField
         label="pattern.count"
+        number={{ type: 'count', direction: which }}
         value={arm.count}
         min={MIN_INSTANCES}
         change={(count) => change({ ...arm, count })}
@@ -136,6 +140,7 @@ function ArmRows({ arm, failure, change }: ArmRowsProps) {
       {spacing.type === 'instance' && (
         <MeasureField
           label="pattern.angleIncrement"
+          number={{ type: 'increment', direction: which }}
           unit="angle"
           range="any"
           value={arm.increment}
@@ -160,7 +165,7 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
           flip={spec.flip}
           setFlip={(flip) => change({ ...spec, flip })}
         />
-        <ArmRows arm={spec.first} failure={failure} change={(first) => change({ ...spec, first })} />
+        <ArmRows arm={spec.first} which="first" failure={failure} change={(first) => change({ ...spec, first })} />
       </Section>
       <Section title="pattern.second" icon="circularPattern">
         <CheckField
@@ -180,6 +185,7 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
         {second?.type === 'own' && (
           <ArmRows
             arm={second.direction}
+            which="second"
             failure={failure}
             change={(direction) => change({ ...spec, second: { type: 'own', direction } })}
           />
@@ -211,11 +217,33 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
   );
 }
 
+/** The numbers of the arm `which` of a circular pattern: its angle, its number of instances and their increment. */
+function armNumbers(which: OfTwo): Revived<FeatureParameter>[] {
+  return [
+    { type: 'spacing', direction: which },
+    { type: 'count', direction: which },
+    { type: 'increment', direction: which },
+  ];
+}
+
+/**
+ * The numbers of a circular pattern: per arm of its own its angle, its number of instances and the increment of its
+ * angle; the places of its modified instances.
+ */
+function circularNumbers(spec: CircularSpec): readonly Revived<FeatureParameter>[] {
+  return [
+    ...armNumbers('first'),
+    ...(spec.second?.type === 'own' ? armNumbers('second') : []),
+    ...modifiedPlaceNumbers(spec.vary),
+  ];
+}
+
 /** The circular pattern in the registry. */
 export const CIRCULAR_PATTERN_FEATURE: FeatureModule<'circularPattern'> = {
   kind: 'circularPattern',
   icon: 'circularPattern',
   label: 'token.CircularPattern',
+  numbers: circularNumbers,
   fields: () => [AXIS, ...allSeedFields(SEED)],
   previewable: complete,
   previewModes: true,

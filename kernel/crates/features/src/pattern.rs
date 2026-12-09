@@ -21,6 +21,7 @@ use crate::copies::CopyOf;
 use crate::error::{FeatureError, FeatureWarning, ParameterError};
 use crate::feature::Feature;
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, NumberSlot, OfTwo};
 use crate::plane_choice::{PLANE_EXTENT, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
@@ -671,6 +672,63 @@ impl PatternFeature {
     /// The writing access to the header.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the pattern has as it is, to read or write, per direction of a linear pattern or arm of a circular
+    /// one with an own spacing: its spacing (a length or an angle), its count, its increment and the offset of an end
+    /// up to a reference; then the own places of the modified instances of Instances to Vary by their index. The
+    /// numbers of the seed features that Instances to Vary changes are numbers of those features, not of the pattern.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        let mut numbers = Vec::new();
+        let place: fn(&mut f64) -> NumberSlot<'_> = match &mut self.layout {
+            PatternLayout::Linear { first, second, .. } => {
+                let directions =
+                    std::iter::once((OfTwo::First, first)).chain(second.as_mut().map(|s| (OfTwo::Second, s)));
+                for (which, direction) in directions {
+                    numbers.push((
+                        FeatureParameter::Spacing(which),
+                        NumberSlot::length(&mut direction.spacing),
+                    ));
+                    numbers.push((FeatureParameter::Count(which), NumberSlot::Count(&mut direction.count)));
+                    numbers.push((
+                        FeatureParameter::Increment(which),
+                        NumberSlot::length(&mut direction.increment),
+                    ));
+                    if let Some(up_to) = &mut direction.up_to {
+                        numbers.push((
+                            FeatureParameter::UpToOffset(which),
+                            NumberSlot::length(&mut up_to.offset),
+                        ));
+                    }
+                }
+                NumberSlot::length
+            }
+            PatternLayout::Circular { first, second, .. } => {
+                let own = match second {
+                    Some(CircularSecond::Own(direction)) => Some((OfTwo::Second, direction)),
+                    Some(CircularSecond::Symmetric) | None => None,
+                };
+                for (which, direction) in std::iter::once((OfTwo::First, first)).chain(own) {
+                    let (AngularSpacing::Instance(angle) | AngularSpacing::Equal(angle)) = &mut direction.spacing;
+                    numbers.push((FeatureParameter::Spacing(which), NumberSlot::angle(angle)));
+                    numbers.push((FeatureParameter::Count(which), NumberSlot::Count(&mut direction.count)));
+                    numbers.push((
+                        FeatureParameter::Increment(which),
+                        NumberSlot::angle(&mut direction.increment),
+                    ));
+                }
+                NumberSlot::angle
+            }
+        };
+        for (entry, modified) in self.vary.modified.iter_mut().enumerate() {
+            if let Some(first) = &mut modified.place.0 {
+                numbers.push((FeatureParameter::ModifiedPlace(entry, OfTwo::First), place(first)));
+            }
+            if let Some(second) = &mut modified.place.1 {
+                numbers.push((FeatureParameter::ModifiedPlace(entry, OfTwo::Second), place(second)));
+            }
+        }
+        numbers
     }
 
     /// Where the instances lie.

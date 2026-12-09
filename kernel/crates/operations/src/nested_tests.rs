@@ -15,7 +15,7 @@ use crate::boolean_tests::{block, column, name_all, prism};
 use crate::prelude::*;
 use crate::sweep_tests::{by_cell, polygon};
 use crate::tests::sheet;
-use crate::{BoolOp, SkinCell, SweepPath};
+use crate::{BoolOp, FaceImage, SkinCell, SweepPath};
 
 /// The relative target of the volumes and the areas, below the [`MATCH`] they are compared with.
 const TARGET: f64 = 1e-7;
@@ -51,7 +51,13 @@ fn offset(world: &mut World, body: BodyId, open: &[FaceId], distance: f64) -> Bo
     let offset = world
         .offset_solid(
             body,
-            |face| if open.contains(&face) { 0.0 } else { distance },
+            |face| {
+                if open.contains(&face) {
+                    FaceImage::identity()
+                } else {
+                    FaceImage::offset(distance)
+                }
+            },
             |cell| match cell {
                 SkinCell::Body => name(Token::Body, 9),
                 SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),

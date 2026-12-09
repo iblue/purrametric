@@ -13,11 +13,12 @@ import {
   FILLET_FEATURE,
   FILLET_MEASURES,
   filletMarkers,
+  filletNumbers,
   newControl,
   placeName,
   withControlValue,
 } from './fillet-feature';
-import { SPEC_NAMES } from './registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 type FilletSpec = SpecOf<'fillet'>;
 
@@ -55,6 +56,7 @@ const STATE = createApp({
   fonts: memoryFonts(),
   now: () => 0,
   specNames: SPEC_NAMES,
+  specNumbers: SPEC_NUMBERS,
 }).store.getState();
 
 /** The parameters `spec` as those of a fillet. */
@@ -91,6 +93,7 @@ function previewing(controls: readonly Revived<ControlMarkerView>[] | null): { r
       draft: {
         target: null,
         spec: VARIABLE,
+        expressions: [],
         awaiting: [],
         previewable: true,
         accepted: null,
@@ -170,6 +173,36 @@ describe('the numbers of the controls', () => {
     const changed = FILLET_MEASURES.withValue(VARIABLE, size, 4);
     expect(onlySet(changed).controls[1]?.size).toBe(4);
     expect(onlySet(changed).controls[0]).toEqual(onlySet(VARIABLE).controls[0]);
+  });
+
+  it('are listed as the kernel lists them: a radius and a rho where a control has one, the rho on a conic only', () => {
+    expect(filletNumbers(VARIABLE)).toEqual([
+      { type: 'radius', set: 0 },
+      { type: 'controlSize', set: 0, control: 0 },
+      { type: 'controlSize', set: 0, control: 1 },
+      { type: 'controlFraction', set: 0, control: 1 },
+    ]);
+    // The control inside the edge gives only its rho.
+    const conic: FilletSpec = {
+      ...VARIABLE,
+      sets: [
+        {
+          ...onlySet(VARIABLE),
+          controls: [
+            { place: { type: 'vertex', vertex: START }, size: 1, rho: null },
+            { place: { type: 'along', edge: EDGE, from: START, fraction: 0.25 }, size: null, rho: 0.4 },
+          ],
+        },
+      ],
+      crossSection: { type: 'conic', rho: 0.5 },
+    };
+    expect(filletNumbers(conic)).toEqual([
+      { type: 'radius', set: 0 },
+      { type: 'controlSize', set: 0, control: 0 },
+      { type: 'controlRho', set: 0, control: 1 },
+      { type: 'controlFraction', set: 0, control: 1 },
+      { type: 'conicShape' },
+    ]);
   });
 
   it('have no fraction at a vertex, which no value changes', () => {

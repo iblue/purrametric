@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use pm_expression::NumberKind;
 use pm_geometry::{BlendSection, Law};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Vec3, compare_exact};
@@ -24,7 +25,7 @@ use crate::blend_targets::{
 };
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::parameter::{FeatureParameter, ParameterLocation};
+use crate::parameter::{FeatureParameter, NumberSlot, ParameterLocation};
 use crate::reference::{Need, ReferenceError};
 use crate::regeneration::Regeneration;
 
@@ -279,14 +280,23 @@ impl FilletFeature {
     }
 
     /// The fillet with every set rounded with `radius` and everything else kept (its name, targets, propagation,
-    /// overflow, cross section and whether it is suppressed), e.g. for a sweep of the radius. Fills a gap: the architecture changes a
-    /// radius only by editing the parameters of the feature.
+    /// overflow, cross section and whether it is suppressed), e.g. for a sweep of the radius. A given radius replaces
+    /// an expression: the radii follow no driver afterwards, the other numbers keep theirs. Fills a gap: the
+    /// architecture changes a radius only by editing the parameters of the feature.
     #[must_use]
     pub fn with_radius(&self, radius: f64) -> FilletFeature {
         let mut changed = self.clone();
         for set in &mut changed.sets {
             set.radius = radius;
         }
+        let drivers = self
+            .header
+            .drivers()
+            .iter()
+            .filter(|(number, _)| !matches!(number, FeatureParameter::Radius(_)))
+            .cloned()
+            .collect();
+        changed.header.set_drivers(drivers);
         changed
     }
 
@@ -300,22 +310,40 @@ impl FilletFeature {
         &mut self.header
     }
 
-    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
-    /// feature does not have as it is (e.g. the second side of a one-sided extent).
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
-        fn control(sets: &mut [FilletSet], set: usize, control: usize) -> Option<&mut FilletControl> {
-            sets.get_mut(set)?.controls.get_mut(control)
+    /// The numbers the fillet has as it is, to read or write: the radius of every set by its index; per control,
+    /// addressed by the index of its set and its own index, its radius where it gives one, its rho where it gives one
+    /// on a conic cross section (a share) and the fraction of a place inside an edge (a share), each kind for all
+    /// controls before the next; then the place of the shoulder of a conic cross section, a share.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        let conic = matches!(self.cross_section, FilletCrossSection::Conic { .. });
+        let mut radii = Vec::new();
+        let (mut sizes, mut rhos, mut fractions) = (Vec::new(), Vec::new(), Vec::new());
+        for (set, s) in self.sets.iter_mut().enumerate() {
+            radii.push((FeatureParameter::Radius(set), NumberSlot::length(&mut s.radius)));
+            for (c, control) in s.controls.iter_mut().enumerate() {
+                if let Some(size) = control.size.as_mut() {
+                    sizes.push((FeatureParameter::ControlSize(set, c), NumberSlot::length(size)));
+                }
+                if let Some(rho) = control.rho.as_mut().filter(|_| conic) {
+                    rhos.push((
+                        FeatureParameter::ControlRho(set, c),
+                        NumberSlot::Real(NumberKind::Percent, rho),
+                    ));
+                }
+                if let ControlPlace::Along { fraction, .. } = &mut control.place {
+                    fractions.push((
+                        FeatureParameter::ControlFraction(set, c),
+                        NumberSlot::Real(NumberKind::Percent, fraction),
+                    ));
+                }
+            }
         }
-        match parameter {
-            FeatureParameter::Radius(set) => self.sets.get_mut(set).map(|s| &mut s.radius),
-            FeatureParameter::ControlSize(set, c) => control(&mut self.sets, set, c)?.size.as_mut(),
-            FeatureParameter::ControlRho(set, c) => control(&mut self.sets, set, c)?.rho.as_mut(),
-            FeatureParameter::ControlFraction(set, c) => match &mut control(&mut self.sets, set, c)?.place {
-                ControlPlace::Along { fraction, .. } => Some(fraction),
-                ControlPlace::Vertex(_) => None,
-            },
-            _ => None,
+        let mut numbers: Vec<(FeatureParameter, NumberSlot<'_>)> =
+            radii.into_iter().chain(sizes).chain(rhos).chain(fractions).collect();
+        if let FilletCrossSection::Conic { rho } = &mut self.cross_section {
+            numbers.push((FeatureParameter::ConicShape, NumberSlot::Real(NumberKind::Percent, rho)));
         }
+        numbers
     }
 
     /// The sets.

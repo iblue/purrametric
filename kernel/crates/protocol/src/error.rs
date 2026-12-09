@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::feature::FeatureParameter;
 use crate::name::NameId;
 use crate::subd::SubdErrorView;
 
@@ -67,6 +68,14 @@ pub enum RequestError {
     /// A sketch operation failed; the sketch is unchanged.
     Sketch {
         /// The sketch's error.
+        error: ErrorView,
+    },
+    /// An expression typed for a number of an edit or for a dimension of the open sketch has no value of the number:
+    /// `Expression.<variant>`, with the places in the text as its numbers. The session is unchanged.
+    Expression {
+        /// The number of the feature the expression was typed for; none for a dimension.
+        number: Option<FeatureParameter>,
+        /// Why.
         error: ErrorView,
     },
     /// An operation or a request on the open cage failed: the cage names something it does not have, or the operation

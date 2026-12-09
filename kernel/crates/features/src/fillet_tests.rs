@@ -4,6 +4,7 @@
 use std::f64::consts::PI;
 
 use pm_analysis::prelude::*;
+use pm_expression::{Number, NumberKind};
 use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 
@@ -686,6 +687,8 @@ fn a_control_off_the_run_is_named_by_its_vertex() {
 
 #[test]
 fn a_fillet_lists_and_sets_the_numbers_of_its_controls() {
+    // A control at a vertex with a radius, and one inside the edge with a rho only: on a circle the rho is no number,
+    // on a conic it is a share, as the fraction is.
     let (edge, [a, _]) = top_edge_and_its_vertices(&block().part, 1);
     let set = FilletSet {
         targets: vec![edge.clone()],
@@ -704,21 +707,44 @@ fn a_fillet_lists_and_sets_the_numbers_of_its_controls() {
         ],
     };
     let name = Name::numbered(None, Token::Fillet, 1);
-    let mut feature = Feature::Fillet(FilletFeature::new(name, vec![set], true));
-    let parameters: Vec<FeatureParameter> = feature.parameters().into_iter().map(|(p, _, _)| p).collect();
+    let circle = Feature::Fillet(FilletFeature::new(name, vec![set], true));
     assert_eq!(
-        parameters,
-        [FeatureParameter::Radius(0), FeatureParameter::ControlSize(0, 0)]
+        circle.parameters(),
+        [
+            (FeatureParameter::Radius(0), NumberKind::Length, Number::Real(1.0)),
+            (
+                FeatureParameter::ControlSize(0, 0),
+                NumberKind::Length,
+                Number::Real(2.0)
+            ),
+            (
+                FeatureParameter::ControlFraction(0, 1),
+                NumberKind::Percent,
+                Number::Real(0.25)
+            ),
+        ]
     );
-    *feature
-        .parameter_mut(FeatureParameter::ControlFraction(0, 1))
-        .expect("a fraction") = 0.75;
-    *feature
-        .parameter_mut(FeatureParameter::ControlRho(0, 1))
-        .expect("a rho") = 0.4;
-    assert!(feature.parameter_mut(FeatureParameter::ControlSize(0, 1)).is_none());
-    assert!(feature.parameter_mut(FeatureParameter::ControlFraction(0, 0)).is_none());
-    let Feature::Fillet(f) = &feature else {
+    let Feature::Fillet(f) = &circle else {
+        panic!("a fillet");
+    };
+    let conic = Feature::Fillet(f.clone().with_cross_section(FilletCrossSection::Conic { rho: 0.5 }));
+    let numbers: Vec<FeatureParameter> = conic.parameters().into_iter().map(|(p, _, _)| p).collect();
+    assert_eq!(
+        numbers,
+        [
+            FeatureParameter::Radius(0),
+            FeatureParameter::ControlSize(0, 0),
+            FeatureParameter::ControlRho(0, 1),
+            FeatureParameter::ControlFraction(0, 1),
+            FeatureParameter::ConicShape,
+        ]
+    );
+    let changed = conic
+        .with_number(FeatureParameter::ControlFraction(0, 1), Number::Real(0.75))
+        .with_number(FeatureParameter::ControlRho(0, 1), Number::Real(0.4));
+    assert_eq!(changed.number(FeatureParameter::ControlSize(0, 1)), None);
+    assert_eq!(changed.number(FeatureParameter::ControlFraction(0, 0)), None);
+    let Feature::Fillet(f) = &changed else {
         panic!("a fillet");
     };
     assert!(matches!(

@@ -34,7 +34,7 @@ Without an opened face O lies wholly in B (inside) or B wholly in O (outside), a
 | turned inside out: a face whose boundaries have run past each other or whose surface is offset beyond a center of curvature | −1 or 0 | drops out, the neighbors meet directly |
 | penetrated: two parts of R run into each other (hole near the wall) | 2 in the common part | united, the penetration becomes an edge |
 
-**The raw offset, object by object** (module `skin` in `pm-operations`, the same rules as for Offset Surface and Thicken, with one distance per face). It is built in the order of dimension, see the bottom-up construction: first points of the new edges and vertices, each a point at given distances from the surfaces of the old faces, found from a known point; then the offset of each surface over the box of its face and these points; then the edges as branches through their points; finally the vertices on the edges. How far a face is offset beyond its boundary thus follows from the points and is not estimated.
+**The raw offset, object by object** (module `skin` in `pm-operations`, the same rules as for Offset Surface and Thicken, with one distance per face). It is built in the order of dimension, see the bottom-up construction: first points of the new edges and vertices, each a point at given distances from the surfaces of the old faces, found from a known point; then the offset of each surface over the box of its face and these points; then the edges as branches through their points; finally the vertices on the edges. How far a face is offset beyond its boundary thus follows from the points and is not estimated. The tables of Edges and Vertices of the skin are the case S′ = S of the rule of the local face operations, every Face on its own Surface with the identity map ([local-face-operations.md](local-face-operations.md#edges-from-the-images-of-their-points)).
 
 | Edge of B | in R |
 |---|---|
@@ -347,7 +347,7 @@ Measured with `library run --out` over the 445 parts, on main with this branch: 
 ## Decisions
 
 - **Direct construction where it is proven, otherwise the difference.** The boundary of an opening is in general the symmetric difference of the opened face and its offset (see the table of boundaries), and exactly that is decided by the Boolean with its rules for faces that lie on each other. The direct construction is its special case for nested solids: one rule with checked conditions, not a table of boundary shapes. It was necessary because the Boolean needed more time for twelve pairs of walls that never meet each other than everything else.
-- **The offset is an operation of its own** (`OperationsWorld::offset_solid`), not a helper of the feature: it is the same operation as Offset Surface with one distance per face and is suitable for a later Offset Face and Thicken of a solid.
+- **The offset is an operation of its own** (`OperationsWorld::offset_solid`), not a helper of the feature: it is the same operation as Offset Surface with one distance per face and is suitable for a later Offset Face and Thicken of a solid. Move Face is that Offset Face ([move-face.md](move-face.md)): the operation with the offset on the chosen Faces and the identity on all others.
 - **Mitre, no rolling-ball fillet** at edges at which the offsets run apart: CADFS extends and intersects.
 - **Name `Hollow`** in the code (the token `Hollow` already existed), because `Shell` is the class name of the topology; in the UI the feature is called "Shell", in German "Wandung".
 

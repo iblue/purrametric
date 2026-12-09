@@ -1,0 +1,16 @@
+description = "The block of 40 by 40 by 20 with a blind hole of diameter 10 and depth 10 from its bottom, its wall moved 1 out of the material: diameter 8, its floor cut back."
+
+# Checked by hand: the block 32000 less the hole of radius 4 and depth 10, 160π, leaves 31497.345; area
+# 6400 − 16π (bottom) + 16π (floor) + 2π · 4 · 10 (wall) = 6400 + 80π = 6651.327. Eight faces: the six of the
+# block, the wall and the floor, which is cut back to the new wall.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 31497.345175425624
+area = 6651.3274122871835
+centroid = [20.0, 20.0, 10.079793205074083]

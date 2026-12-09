@@ -25,7 +25,7 @@ use crate::blend_targets::{
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::fillet::Overflow;
-use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::Located;
 use crate::regeneration::Regeneration;
 
@@ -378,23 +378,26 @@ impl ChamferFeature {
         &mut self.header
     }
 
-    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
-    /// feature does not have as it is (e.g. the second side of a one-sided extent).
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
-        let (set, which) = match parameter {
-            FeatureParameter::ChamferFirst(set)
-            | FeatureParameter::ChamferSecond(set)
-            | FeatureParameter::ChamferAngle(set) => (set, parameter),
-            _ => return None,
-        };
-        match (&mut self.sets.get_mut(set)?.measure, which) {
-            (ChamferMeasure::Equal { width }, FeatureParameter::ChamferFirst(_))
-            | (ChamferMeasure::TwoOffsets { first: width, .. }, FeatureParameter::ChamferFirst(_))
-            | (ChamferMeasure::OffsetAngle { width, .. }, FeatureParameter::ChamferFirst(_))
-            | (ChamferMeasure::TwoOffsets { second: width, .. }, FeatureParameter::ChamferSecond(_))
-            | (ChamferMeasure::OffsetAngle { angle: width, .. }, FeatureParameter::ChamferAngle(_)) => Some(width),
-            _ => None,
+    /// The numbers the chamfer has as it is, to read or write, per set by its index: the width or the first offset
+    /// ([`FeatureParameter::ChamferFirst`]), the second offset and the angle where its measure has them.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        let mut numbers = Vec::new();
+        for (set, s) in self.sets.iter_mut().enumerate() {
+            match &mut s.measure {
+                ChamferMeasure::Equal { width } => {
+                    numbers.push((FeatureParameter::ChamferFirst(set), NumberSlot::length(width)));
+                }
+                ChamferMeasure::TwoOffsets { first, second, .. } => {
+                    numbers.push((FeatureParameter::ChamferFirst(set), NumberSlot::length(first)));
+                    numbers.push((FeatureParameter::ChamferSecond(set), NumberSlot::length(second)));
+                }
+                ChamferMeasure::OffsetAngle { width, angle, .. } => {
+                    numbers.push((FeatureParameter::ChamferFirst(set), NumberSlot::length(width)));
+                    numbers.push((FeatureParameter::ChamferAngle(set), NumberSlot::angle(angle)));
+                }
+            }
         }
+        numbers
     }
 
     /// The sets.

@@ -10,7 +10,9 @@
 //!   "counters": [{kind, next}]   the next number of every kind of feature that has drawn one
 //!   "features": [feature, …]     the features with their parameters, references and sketches, names as indices
 //!   "rollback": n,               the number of features before the rollback marker
-//!   "appearance": {…} }          the looks of the part, of features and of faces; absent where there is none
+//!   "appearance": {…}            the looks of the part, of features and of faces; absent where there is none
+//!   "variables": [{name, expression}] }  the variables of the part in the order of its table; absent where there is
+//!                                none
 //! ```
 //!
 //! The truth of a part is its list of features, so the file holds only that; the states are computed again when
@@ -26,19 +28,21 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_arena::PersistentMap;
+use pm_expression::{Expression, Variable, VariableTable};
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
-    BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, ControlPlace,
-    DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, EndCondition, EndObject, ExtendSurfaceFeature,
-    ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletControl, FilletCrossSection,
-    FilletFeature, FilletSet, HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart,
-    HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, LoftPoints, Look,
-    LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow,
-    Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
-    PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed,
-    SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature,
-    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition,
-    TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    BugSink, BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond,
+    ControlPlace, Coordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, EndCondition, EndObject,
+    ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletControl,
+    FilletCrossSection, FilletFeature, FilletSet, HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape,
+    HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature,
+    LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion,
+    MoveFaceFeature, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature,
+    PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint,
+    ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature,
+    SubdMatch, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation,
+    VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -92,6 +96,10 @@ struct PartFile {
     /// Absent in files written before parts had looks, and in files of parts without any.
     #[serde(default, skip_serializing_if = "AppearanceFile::is_empty")]
     appearance: AppearanceFile,
+    /// The variables of the part, in the order of its table. Absent in files written before parts had variables, and
+    /// in files of parts without any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    variables: Vec<VariableFile>,
 }
 
 /// The looks of a part.
@@ -353,6 +361,10 @@ enum FeatureFile {
     Sketch {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         /// Absent in files written before sketches could be hidden, whose sketches are all shown.
         #[serde(default)]
         hidden: bool,
@@ -364,6 +376,10 @@ enum FeatureFile {
     SpatialSketch {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         hidden: bool,
         sketch: SketchFile,
     },
@@ -371,6 +387,10 @@ enum FeatureFile {
     SurfaceSketch {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         hidden: bool,
         faces: Vec<ReferenceFile>,
         origin: SurfacePlaceFile,
@@ -379,6 +399,10 @@ enum FeatureFile {
     Extrude {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         /// The profile: regions, and for a surface also entities of the sketch. Named after what it held before
         /// features built surfaces.
         regions: Vec<ReferenceFile>,
@@ -406,6 +430,10 @@ enum FeatureFile {
     Revolve {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         /// The profile, as for an extrusion.
         regions: Vec<ReferenceFile>,
         axis: ReferenceFile,
@@ -416,6 +444,10 @@ enum FeatureFile {
     Sweep {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         /// The profile, as for an extrusion.
         regions: Vec<ReferenceFile>,
         path: Vec<ReferenceFile>,
@@ -433,6 +465,10 @@ enum FeatureFile {
     Loft {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         /// The profile, as for an extrusion.
         regions: Vec<ReferenceFile>,
         /// The point where the matching begins; not written where the loft has none.
@@ -458,11 +494,19 @@ enum FeatureFile {
     Boolean {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         spec: BooleanFile,
     },
     Fillet {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         sets: Vec<FilletSetFile>,
         propagate: bool,
         #[serde(default, skip_serializing_if = "PropagatesOverFile::is_default")]
@@ -482,6 +526,10 @@ enum FeatureFile {
     Chamfer {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         sets: Vec<ChamferSetFile>,
         propagate: bool,
         #[serde(default, skip_serializing_if = "PropagatesOverFile::is_default")]
@@ -490,6 +538,10 @@ enum FeatureFile {
     Plane {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         hidden: bool,
         definition: PlaneDefinitionFile,
         flip: bool,
@@ -497,6 +549,10 @@ enum FeatureFile {
     Point {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         hidden: bool,
         definition: PointDefinitionFile,
     },
@@ -504,6 +560,10 @@ enum FeatureFile {
     Helix {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         hidden: bool,
         circle: ReferenceFile,
         size: HelixSizeFile,
@@ -520,6 +580,10 @@ enum FeatureFile {
     Mirror {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         plane: PlaneChoiceFile,
         bodies: Vec<ReferenceFile>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -540,6 +604,10 @@ enum FeatureFile {
     Pattern {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         layout: PatternLayoutFile,
         bodies: Vec<ReferenceFile>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -560,6 +628,10 @@ enum FeatureFile {
     DeleteFace {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         faces: Vec<ReferenceFile>,
         #[serde(default, skip_serializing_if = "DeleteFaceOptionFile::is_delete")]
         option: DeleteFaceOptionFile,
@@ -567,11 +639,19 @@ enum FeatureFile {
     DeleteBody {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         bodies: Vec<ReferenceFile>,
     },
     Transform {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         bodies: Vec<ReferenceFile>,
         motion: MotionFile,
         copy: bool,
@@ -579,6 +659,10 @@ enum FeatureFile {
     TrimSurface {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         targets: Vec<ReferenceFile>,
         tool: TrimToolFile,
         keep: TrimKeepFile,
@@ -586,12 +670,20 @@ enum FeatureFile {
     ExtendSurface {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         edges: Vec<ReferenceFile>,
         distance: f64,
     },
     OffsetSurface {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         faces: Vec<ReferenceFile>,
         distance: f64,
         flip: bool,
@@ -599,11 +691,19 @@ enum FeatureFile {
     PlanarSurface {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         boundary: Vec<ReferenceFile>,
     },
     MeowNurbs {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         boundary: Vec<MeowPieceFile>,
         /// The guides; not written where the fill has none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -613,12 +713,20 @@ enum FeatureFile {
     Knit {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         bodies: Vec<ReferenceFile>,
         result: KnitResultFile,
     },
     Thicken {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         bodies: Vec<ReferenceFile>,
         thickness: f64,
         side: ThickenSideFile,
@@ -626,19 +734,44 @@ enum FeatureFile {
     Hollow {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         faces: Vec<ReferenceFile>,
         bodies: Vec<ReferenceFile>,
         thickness: f64,
         side: HollowSideFile,
     },
+    MoveFace {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        faces: Vec<ReferenceFile>,
+        distance: f64,
+        /// Into the material; not written where the faces move out of it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+    },
     SplitLine {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         sketch: ReferenceFile,
     },
     Subd {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         #[serde(default, skip_serializing_if = "SubdFacesFile::is_merged")]
         faces: SubdFacesFile,
         cage: CageFile,
@@ -650,6 +783,10 @@ enum FeatureFile {
     Hole {
         name: NameIndex,
         suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
         locations: Vec<ReferenceFile>,
         diameter: f64,
         head: HoleHeadFile,
@@ -1417,6 +1554,95 @@ enum ParameterFile {
     HoleDepth,
     HeadDiameter,
     HeadDepth,
+    EndOffset(OfTwoFile),
+    StartOffset,
+    Draft,
+    SecondDraft,
+    ConicShape,
+    HeadAngle,
+    TipAngle,
+    ThreadDiameter,
+    ThreadPitch,
+    ThreadDepth,
+    Engagement,
+    Pitch,
+    Height,
+    Revolutions,
+    Taper,
+    StartAngle,
+    Spacing(OfTwoFile),
+    Count(OfTwoFile),
+    Increment(OfTwoFile),
+    UpToOffset(OfTwoFile),
+    ModifiedPlace(usize, OfTwoFile),
+    Thickness,
+    Strength,
+    Vector(CoordinateFile),
+    Factor,
+    Share,
+}
+
+/// Which of two sides, ends, directions or arms.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum OfTwoFile {
+    First,
+    Second,
+}
+
+impl OfTwoFile {
+    /// The file form.
+    fn of(which: OfTwo) -> OfTwoFile {
+        match which {
+            OfTwo::First => OfTwoFile::First,
+            OfTwo::Second => OfTwoFile::Second,
+        }
+    }
+
+    /// The kernel's form.
+    fn which(self) -> OfTwo {
+        match self {
+            OfTwoFile::First => OfTwo::First,
+            OfTwoFile::Second => OfTwo::Second,
+        }
+    }
+}
+
+/// A coordinate axis of the world.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum CoordinateFile {
+    X,
+    Y,
+    Z,
+}
+
+/// The expression a number of a feature follows.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DriverFile {
+    number: ParameterFile,
+    expression: String,
+}
+
+/// A variable of the part.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VariableFile {
+    name: String,
+    expression: String,
+}
+
+/// The drivers of a feature in the file.
+fn drivers_file(feature: &Feature) -> Vec<DriverFile> {
+    feature
+        .drivers()
+        .iter()
+        .map(|(number, expression)| DriverFile {
+            number: ParameterFile::of(*number),
+            expression: expression.text().to_string(),
+        })
+        .collect()
 }
 
 /// The file form of a number of a seed that can vary.
@@ -1448,6 +1674,38 @@ impl ParameterFile {
             FeatureParameter::HoleDepth => ParameterFile::HoleDepth,
             FeatureParameter::HeadDiameter => ParameterFile::HeadDiameter,
             FeatureParameter::HeadDepth => ParameterFile::HeadDepth,
+            FeatureParameter::EndOffset(side) => ParameterFile::EndOffset(OfTwoFile::of(side)),
+            FeatureParameter::StartOffset => ParameterFile::StartOffset,
+            FeatureParameter::Draft => ParameterFile::Draft,
+            FeatureParameter::SecondDraft => ParameterFile::SecondDraft,
+            FeatureParameter::ConicShape => ParameterFile::ConicShape,
+            FeatureParameter::HeadAngle => ParameterFile::HeadAngle,
+            FeatureParameter::TipAngle => ParameterFile::TipAngle,
+            FeatureParameter::ThreadDiameter => ParameterFile::ThreadDiameter,
+            FeatureParameter::ThreadPitch => ParameterFile::ThreadPitch,
+            FeatureParameter::ThreadDepth => ParameterFile::ThreadDepth,
+            FeatureParameter::Engagement => ParameterFile::Engagement,
+            FeatureParameter::Pitch => ParameterFile::Pitch,
+            FeatureParameter::Height => ParameterFile::Height,
+            FeatureParameter::Revolutions => ParameterFile::Revolutions,
+            FeatureParameter::Taper => ParameterFile::Taper,
+            FeatureParameter::StartAngle => ParameterFile::StartAngle,
+            FeatureParameter::Spacing(direction) => ParameterFile::Spacing(OfTwoFile::of(direction)),
+            FeatureParameter::Count(direction) => ParameterFile::Count(OfTwoFile::of(direction)),
+            FeatureParameter::Increment(direction) => ParameterFile::Increment(OfTwoFile::of(direction)),
+            FeatureParameter::UpToOffset(direction) => ParameterFile::UpToOffset(OfTwoFile::of(direction)),
+            FeatureParameter::ModifiedPlace(entry, direction) => {
+                ParameterFile::ModifiedPlace(entry, OfTwoFile::of(direction))
+            }
+            FeatureParameter::Thickness => ParameterFile::Thickness,
+            FeatureParameter::Strength => ParameterFile::Strength,
+            FeatureParameter::Vector(axis) => ParameterFile::Vector(match axis {
+                Coordinate::X => CoordinateFile::X,
+                Coordinate::Y => CoordinateFile::Y,
+                Coordinate::Z => CoordinateFile::Z,
+            }),
+            FeatureParameter::Factor => ParameterFile::Factor,
+            FeatureParameter::Share => ParameterFile::Share,
         }
     }
 
@@ -1471,6 +1729,36 @@ impl ParameterFile {
             ParameterFile::HoleDepth => FeatureParameter::HoleDepth,
             ParameterFile::HeadDiameter => FeatureParameter::HeadDiameter,
             ParameterFile::HeadDepth => FeatureParameter::HeadDepth,
+            ParameterFile::EndOffset(side) => FeatureParameter::EndOffset(side.which()),
+            ParameterFile::StartOffset => FeatureParameter::StartOffset,
+            ParameterFile::Draft => FeatureParameter::Draft,
+            ParameterFile::SecondDraft => FeatureParameter::SecondDraft,
+            ParameterFile::ConicShape => FeatureParameter::ConicShape,
+            ParameterFile::HeadAngle => FeatureParameter::HeadAngle,
+            ParameterFile::TipAngle => FeatureParameter::TipAngle,
+            ParameterFile::ThreadDiameter => FeatureParameter::ThreadDiameter,
+            ParameterFile::ThreadPitch => FeatureParameter::ThreadPitch,
+            ParameterFile::ThreadDepth => FeatureParameter::ThreadDepth,
+            ParameterFile::Engagement => FeatureParameter::Engagement,
+            ParameterFile::Pitch => FeatureParameter::Pitch,
+            ParameterFile::Height => FeatureParameter::Height,
+            ParameterFile::Revolutions => FeatureParameter::Revolutions,
+            ParameterFile::Taper => FeatureParameter::Taper,
+            ParameterFile::StartAngle => FeatureParameter::StartAngle,
+            ParameterFile::Spacing(direction) => FeatureParameter::Spacing(direction.which()),
+            ParameterFile::Count(direction) => FeatureParameter::Count(direction.which()),
+            ParameterFile::Increment(direction) => FeatureParameter::Increment(direction.which()),
+            ParameterFile::UpToOffset(direction) => FeatureParameter::UpToOffset(direction.which()),
+            ParameterFile::ModifiedPlace(entry, direction) => FeatureParameter::ModifiedPlace(entry, direction.which()),
+            ParameterFile::Thickness => FeatureParameter::Thickness,
+            ParameterFile::Strength => FeatureParameter::Strength,
+            ParameterFile::Vector(axis) => FeatureParameter::Vector(match axis {
+                CoordinateFile::X => Coordinate::X,
+                CoordinateFile::Y => Coordinate::Y,
+                CoordinateFile::Z => Coordinate::Z,
+            }),
+            ParameterFile::Factor => FeatureParameter::Factor,
+            ParameterFile::Share => FeatureParameter::Share,
         }
     }
 }
@@ -2332,6 +2620,10 @@ struct ConstraintFile {
     /// ([`sketch_coordinates`]); missing for a label never placed, and in files written before labels were kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     label: Option<Vec<f64>>,
+    /// The expression of variables of the part the dimension follows; missing where it follows none, and in files
+    /// written before parts had variables.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expression: Option<String>,
 }
 
 /// The condition of a constraint, one variant per constraint of the kernel's sketch, on indices of names.
@@ -2517,7 +2809,13 @@ struct BugFileJson {
 /// # Cost
 /// O(features + objects of their sketches + nodes of their names).
 pub fn write_part(part: &Part) -> String {
-    let file = part_file(part.features(), part.rollback(), part.counters(), part.appearance());
+    let file = part_file(
+        part.features(),
+        part.rollback(),
+        part.counters(),
+        part.appearance(),
+        part.variables(),
+    );
     serde_json::to_string(&file).expect("a part file serializes to JSON")
 }
 
@@ -2548,13 +2846,20 @@ pub fn write_bug(file: &BugFile) -> String {
             (file.feature + 1).min(file.features.len()),
             &counters,
             &Appearance::default(),
+            &file.variables,
         ),
     };
     serde_json::to_string_pretty(&json).expect("a bug file serializes to JSON")
 }
 
-/// The file of a list of features with the looks of the part.
-fn part_file(features: &[Feature], rollback: usize, counters: &NameCounters, appearance: &Appearance) -> PartFile {
+/// The file of a list of features with the looks and the variables of the part.
+fn part_file(
+    features: &[Feature],
+    rollback: usize,
+    counters: &NameCounters,
+    appearance: &Appearance,
+    variables: &VariableTable,
+) -> PartFile {
     let mut table = NameWriter::default();
     let features = features.iter().map(|f| feature_file(f, &mut table)).collect();
     let appearance = AppearanceFile {
@@ -2585,6 +2890,14 @@ fn part_file(features: &[Feature], rollback: usize, counters: &NameCounters, app
         features,
         rollback,
         appearance,
+        variables: variables
+            .rows()
+            .iter()
+            .map(|v| VariableFile {
+                name: v.name.clone(),
+                expression: v.expression.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -2719,6 +3032,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             SketchPlacement::Plane { choice, flip } => FeatureFile::Sketch {
                 name: table.name(f.header().name()),
                 suppressed: f.header().is_suppressed(),
+                drivers: drivers_file(feature),
                 hidden: f.is_hidden(),
                 placement: choice_file(choice, table),
                 flip: *flip,
@@ -2727,12 +3041,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             SketchPlacement::Space => FeatureFile::SpatialSketch {
                 name: table.name(f.header().name()),
                 suppressed: f.header().is_suppressed(),
+                drivers: drivers_file(feature),
                 hidden: f.is_hidden(),
                 sketch: sketch_file(f.sketch(), table),
             },
             SketchPlacement::Faces { faces, origin } => FeatureFile::SurfaceSketch {
                 name: table.name(f.header().name()),
                 suppressed: f.header().is_suppressed(),
+                drivers: drivers_file(feature),
                 hidden: f.is_hidden(),
                 faces: faces.iter().map(|r| reference(r, table)).collect(),
                 origin: surface_place_file(origin),
@@ -2765,6 +3081,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             FeatureFile::Extrude {
                 name: table.name(f.header().name()),
                 suppressed: f.header().is_suppressed(),
+                drivers: drivers_file(feature),
                 regions: f.profile().iter().map(|r| reference(r, table)).collect(),
                 extent: match f.extent() {
                     ExtrudeExtent::OneSide(e) => ExtentFile::OneSide { end: end(e, table) },
@@ -2788,6 +3105,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Revolve(f) => FeatureFile::Revolve {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             regions: f.profile().iter().map(|r| reference(r, table)).collect(),
             axis: reference(f.axis(), table),
             extent: match *f.extent() {
@@ -2801,6 +3119,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Sweep(f) => FeatureFile::Sweep {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             regions: f.profile().iter().map(|r| reference(r, table)).collect(),
             path: f.path().iter().map(|r| reference(r, table)).collect(),
             twist: f.twist(),
@@ -2810,6 +3129,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Loft(f) => FeatureFile::Loft {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             regions: f.profile().iter().map(|r| reference(r, table)).collect(),
             start: f.start().map(|r| reference(r, table)),
             connections: f
@@ -2849,12 +3169,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             FeatureFile::Boolean {
                 name: table.name(f.header().name()),
                 suppressed: f.header().is_suppressed(),
+                drivers: drivers_file(feature),
                 spec,
             }
         }
         Feature::Fillet(f) => FeatureFile::Fillet {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             sets: f
                 .sets()
                 .iter()
@@ -2902,6 +3224,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Chamfer(f) => FeatureFile::Chamfer {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             sets: f
                 .sets()
                 .iter()
@@ -2924,6 +3247,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Plane(f) => FeatureFile::Plane {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             hidden: f.is_hidden(),
             definition: definition_file(f.definition(), table),
             flip: f.flip(),
@@ -2931,6 +3255,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Point(f) => FeatureFile::Point {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             hidden: f.is_hidden(),
             definition: match f.definition() {
                 PointDefinition::OnCurve { curve, share } => PointDefinitionFile::OnCurve {
@@ -2942,6 +3267,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Helix(f) => FeatureFile::Helix {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             hidden: f.is_hidden(),
             circle: reference_file(f.circle(), table),
             size: match f.size() {
@@ -2961,6 +3287,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Mirror(f) => FeatureFile::Mirror {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             plane: choice_file(f.plane(), table),
             bodies: seed_bodies_file(f.seed(), table),
             features: f.seed().features().iter().map(|n| table.name(n)).collect(),
@@ -2972,6 +3299,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Pattern(f) => FeatureFile::Pattern {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             layout: layout_file(f.layout(), table),
             bodies: seed_bodies_file(f.seed(), table),
             features: f.seed().features().iter().map(|n| table.name(n)).collect(),
@@ -3011,6 +3339,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::DeleteFace(f) => FeatureFile::DeleteFace {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             faces: f.faces().iter().map(|r| reference(r, table)).collect(),
             option: match f.option() {
                 DeleteFaceOption::Delete => DeleteFaceOptionFile::Delete,
@@ -3020,11 +3349,13 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::DeleteBody(f) => FeatureFile::DeleteBody {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
         },
         Feature::Transform(f) => FeatureFile::Transform {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
             motion: match f.motion() {
                 Motion::Translate(vector) => MotionFile::Translate {
@@ -3058,6 +3389,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::TrimSurface(f) => FeatureFile::TrimSurface {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             targets: f.targets().iter().map(|r| reference(r, table)).collect(),
             tool: match f.tool() {
                 TrimTool::Bodies(bodies) => TrimToolFile::Bodies {
@@ -3075,12 +3407,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::ExtendSurface(f) => FeatureFile::ExtendSurface {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             edges: f.edges().iter().map(|r| reference(r, table)).collect(),
             distance: f.distance(),
         },
         Feature::OffsetSurface(f) => FeatureFile::OffsetSurface {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             faces: f.faces().iter().map(|r| reference(r, table)).collect(),
             distance: f.distance(),
             flip: f.flip(),
@@ -3088,11 +3422,13 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::PlanarSurface(f) => FeatureFile::PlanarSurface {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             boundary: f.boundary().iter().map(|r| reference(r, table)).collect(),
         },
         Feature::MeowNurbs(f) => FeatureFile::MeowNurbs {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             boundary: f
                 .boundary()
                 .iter()
@@ -3112,6 +3448,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Knit(f) => FeatureFile::Knit {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             bodies: f.sheets().iter().map(|r| reference(r, table)).collect(),
             result: match f.result() {
                 KnitResult::Sheet => KnitResultFile::Sheet,
@@ -3121,6 +3458,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Thicken(f) => FeatureFile::Thicken {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             bodies: f.sheets().iter().map(|r| reference(r, table)).collect(),
             thickness: f.thickness(),
             side: match f.side() {
@@ -3132,6 +3470,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Hollow(f) => FeatureFile::Hollow {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             faces: f.faces().iter().map(|r| reference(r, table)).collect(),
             bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
             thickness: f.thickness(),
@@ -3140,14 +3479,24 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 HollowSide::Outside => HollowSideFile::Outside,
             },
         },
+        Feature::MoveFace(f) => FeatureFile::MoveFace {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            faces: f.faces().iter().map(|r| reference(r, table)).collect(),
+            distance: f.distance(),
+            flip: f.flip(),
+        },
         Feature::SplitLine(f) => FeatureFile::SplitLine {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             sketch: reference(f.sketch(), table),
         },
         Feature::Subd(f) => FeatureFile::Subd {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             faces: match f.faces() {
                 SubdFaces::Merged => SubdFacesFile::Merged,
                 SubdFaces::PerCageFace => SubdFacesFile::PerCageFace,
@@ -3169,6 +3518,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
             locations: f.locations().iter().map(|r| reference(r, table)).collect(),
             diameter: f.shape().diameter,
             head: match f.shape().head {
@@ -3724,6 +4074,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                 name: table.name(&c.name),
                 condition: condition_file(&c.constraint, &mut |n| table.name(n)),
                 label: c.label.map(|l| sketch_coordinates(l, content.space)),
+                expression: c.expression.as_ref().map(|e| e.text().to_string()),
             })
             .collect(),
     }
@@ -3881,20 +4232,26 @@ pub struct OpenedPart {
     pub counters: NameCounters,
     /// The looks of the part, its features and its faces.
     pub appearance: Appearance,
+    /// The table of variables of the part, which [`Part::restore`] applies.
+    pub variables: VariableTable,
 }
 
 /// Reads a part file. Every check whose violation would break a precondition of the kernel is made here, so that a
 /// broken file is refused instead of aborting.
 ///
+/// A sketch is read as it is stored, without a solve ([`Sketch::from_content`]): whether it solves is found when the
+/// part regenerates.
+///
 /// # Errors
 /// [`Refusal::BadRequest`] for content that is no part file of this version: invalid JSON, another format or
 /// version, an index that refers to nothing or to a later name, an unknown token, a set of the wrong size, two
 /// features or objects of a sketch with the same name, a feature number not below its counter, a marker outside the
-/// list, an extrusion without regions, or a sketch whose content does not build (see [`Sketch::from_content`]);
+/// list, an extrusion without regions, a sketch whose content does not build (see [`Sketch::from_content`]), an
+/// expression that does not parse, two drivers of one number, or a table of variables with an error;
 /// [`Refusal::Font`] for a text whose font `fonts` lacks or cannot set it.
 ///
 /// # Cost
-/// O(size of the file), plus one solve and analysis per sketch and the outline of every text.
+/// O(size of the file), plus one analysis per sketch, the outline of every text and the evaluation of the table.
 pub fn read_part(content: &str, fonts: &dyn FontSource) -> Result<OpenedPart, Refusal> {
     let file: PartFile =
         serde_json::from_str(content).map_err(|e| Refusal::BadRequest(format!("not a part file: {e}")))?;
@@ -3976,12 +4333,65 @@ pub fn read_part(content: &str, fonts: &dyn FontSource) -> Result<OpenedPart, Re
         face_looks.push((face, entry.look.look()?));
     }
     let part_look = appearance.part.as_ref().map(LookFile::look).transpose()?;
+    let variables = VariableTable::new(
+        file.variables
+            .iter()
+            .map(|v| Variable {
+                name: v.name.clone(),
+                expression: v.expression.clone(),
+            })
+            .collect(),
+    );
+    if let Err(errors) = variables.evaluate() {
+        return Err(Refusal::BadRequest(format!(
+            "the table of variables has errors: {errors:?}"
+        )));
+    }
     Ok(OpenedPart {
         features,
         rollback: file.rollback,
         counters,
         appearance: Appearance::restore(part_look, feature_looks, face_looks),
+        variables,
     })
+}
+
+/// An expression of a file.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a text that is no expression.
+fn expression(text: &str) -> Result<Expression, Refusal> {
+    Expression::parse(text).map_err(|e| Refusal::BadRequest(format!("the expression {text} does not parse: {e:?}")))
+}
+
+/// Opens a part file as a part, nothing computed yet: the features with the values of the variables of the file
+/// applied to their drivers and dimensions ([`Part::restore`]), the looks set. The application regenerates it
+/// afterwards.
+///
+/// # Parameters
+/// - `content`: the content of the file.
+/// - `fonts`: where the fonts of texts come from.
+/// - `sink`: where the part writes the reproduction files of bugs.
+///
+/// # Errors
+/// Those of [`read_part`]; [`Refusal::BadRequest`] for a table of variables with an error, a driver of a number its
+/// feature lacks or with no value of its number, and a driven dimension out of its range: content a kernel did not
+/// write.
+///
+/// # Cost
+/// That of [`read_part`] and of the evaluation of the table and of every driver and driven dimension.
+pub fn open_part(content: &str, fonts: &dyn FontSource, sink: Arc<dyn BugSink>) -> Result<Part, Refusal> {
+    let opened = read_part(content, fonts)?;
+    let mut part = Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .map_err(|refusal| Refusal::BadRequest(format!("the variables of the file do not apply: {refusal:?}")))?;
+    part.replace_appearance(opened.appearance);
+    Ok(part)
 }
 
 /// The counters of a file.
@@ -5062,6 +5472,19 @@ impl NameReader<'_> {
                 };
                 Feature::Hollow(HollowFeature::new(self.at(*name)?, faces, bodies, *thickness, side))
             }
+            FeatureFile::MoveFace {
+                name,
+                faces,
+                distance,
+                flip,
+                ..
+            } => {
+                if faces.is_empty() {
+                    return Err(Refusal::BadRequest("a move face feature without a face".to_string()));
+                }
+                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                Feature::MoveFace(MoveFaceFeature::new(self.at(*name)?, faces, *distance, *flip))
+            }
             FeatureFile::SplitLine { name, sketch, .. } => {
                 Feature::SplitLine(SplitLineFeature::new(self.at(*name)?, self.reference(sketch)?))
             }
@@ -5144,36 +5567,109 @@ impl NameReader<'_> {
                 ))
             }
         };
-        let (FeatureFile::Sketch { suppressed, .. }
-        | FeatureFile::SpatialSketch { suppressed, .. }
-        | FeatureFile::SurfaceSketch { suppressed, .. }
-        | FeatureFile::Extrude { suppressed, .. }
-        | FeatureFile::Revolve { suppressed, .. }
-        | FeatureFile::Sweep { suppressed, .. }
-        | FeatureFile::Loft { suppressed, .. }
-        | FeatureFile::Boolean { suppressed, .. }
-        | FeatureFile::Fillet { suppressed, .. }
-        | FeatureFile::Chamfer { suppressed, .. }
-        | FeatureFile::Plane { suppressed, .. }
-        | FeatureFile::Point { suppressed, .. }
-        | FeatureFile::Helix { suppressed, .. }
-        | FeatureFile::Mirror { suppressed, .. }
-        | FeatureFile::Pattern { suppressed, .. }
-        | FeatureFile::DeleteFace { suppressed, .. }
-        | FeatureFile::DeleteBody { suppressed, .. }
-        | FeatureFile::Transform { suppressed, .. }
-        | FeatureFile::TrimSurface { suppressed, .. }
-        | FeatureFile::ExtendSurface { suppressed, .. }
-        | FeatureFile::OffsetSurface { suppressed, .. }
-        | FeatureFile::PlanarSurface { suppressed, .. }
-        | FeatureFile::MeowNurbs { suppressed, .. }
-        | FeatureFile::Knit { suppressed, .. }
-        | FeatureFile::Thicken { suppressed, .. }
-        | FeatureFile::Hollow { suppressed, .. }
-        | FeatureFile::SplitLine { suppressed, .. }
-        | FeatureFile::Subd { suppressed, .. }
-        | FeatureFile::Hole { suppressed, .. }) = feature;
+        let (FeatureFile::Sketch {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::SpatialSketch {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::SurfaceSketch {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Extrude {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Revolve {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Sweep {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Loft {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Boolean {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Fillet {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Chamfer {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Plane {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Point {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Helix {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Mirror {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Pattern {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::DeleteFace {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::DeleteBody {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Transform {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::TrimSurface {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::ExtendSurface {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::OffsetSurface {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::PlanarSurface {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::MeowNurbs {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Knit {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Thicken {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Hollow {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::MoveFace {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::SplitLine {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Subd {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::Hole {
+            suppressed, drivers, ..
+        }) = feature;
         built.set_suppressed(*suppressed);
+        let mut numbers: Vec<(FeatureParameter, Expression)> = Vec::with_capacity(drivers.len());
+        for driver in drivers {
+            let number = driver.number.parameter();
+            if numbers.iter().any(|(n, _)| *n == number) {
+                return Err(Refusal::BadRequest(format!(
+                    "{} has two drivers of {number:?}",
+                    built.name().to_text()
+                )));
+            }
+            numbers.push((number, expression(&driver.expression)?));
+        }
+        built.set_drivers(numbers);
         Ok(built)
     }
 
@@ -5420,6 +5916,7 @@ impl NameReader<'_> {
                     name: unique(self.at(c.name)?)?,
                     constraint: self.condition(&c.condition)?,
                     label,
+                    expression: c.expression.as_deref().map(expression).transpose()?,
                 })
             })
             .collect::<Result<_, Refusal>>()?;

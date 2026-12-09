@@ -69,7 +69,7 @@ import { fireEvent, render } from '@testing-library/react';
 
 import type { OpenedFile, OpenedFont, UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
-import { SPEC_NAMES } from '../features/registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import type { Preferences } from '../ui-store';
 import { Shell } from './Shell';
 
@@ -134,6 +134,7 @@ const FEATURES: readonly FeatureView[] = [
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' },
     warnings: [],
   },
@@ -153,6 +154,7 @@ const FEATURES: readonly FeatureView[] = [
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: {
       type: 'failed',
       error: { code: 'Operation.Sweep.TooShort', objects: [], numbers: [0.001], position: null },
@@ -169,6 +171,7 @@ const FEATURES: readonly FeatureView[] = [
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' },
     warnings: [],
   },
@@ -179,6 +182,7 @@ const PART: PartView = {
   rollback: 3,
   canUndo: true,
   canRedo: false,
+  variables: [],
   appearance: { part: null, features: [], faces: [] },
 };
 
@@ -266,8 +270,8 @@ export const PREVIEWED_INSTANCES: readonly InstanceMarkerView[] = [
  * dimension 41 of Sketch 1 (11).
  */
 export const PREVIEWED_SEED_NUMBERS: readonly SeedParameterView[] = [
-  { feature: 12, number: { type: 'parameter', parameter: { type: 'extent' } }, value: 10, angle: false },
-  { feature: 11, number: { type: 'dimension', dimension: 41 }, value: 20, angle: false },
+  { feature: 12, number: { type: 'parameter', parameter: { type: 'extent' } }, value: 10, kind: 'length' },
+  { feature: 11, number: { type: 'dimension', dimension: 41 }, value: 20, kind: 'length' },
 ];
 
 /** `count` normals of the plane y = 0 towards −y, the side the band of `surfaceSketchAnswer` faces. */
@@ -498,6 +502,9 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'smoothNeighbours', ...smoothNeighbours(body.faces) } };
     case 'unwrapStage':
       return { kind: 'failed', error: { type: 'wrongState', code: 'SurfaceSketchOpen' } };
+    case 'evaluate':
+    case 'evaluateVariables':
+      return { kind: 'failed', error: { type: 'unsupported', code: 'Evaluate' } };
     case 'massProperties':
       return {
         kind: 'ok',
@@ -1165,6 +1172,7 @@ export function renderShell(
     fonts: memoryFonts(),
     now: () => clock++,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   });
   const environment = new EnvironmentDouble();
   environment.setMotion(options.motion ?? 'full');

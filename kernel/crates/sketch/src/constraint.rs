@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::f64::consts::{PI, TAU};
 
+use pm_expression::{Expression, NumberKind};
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 
@@ -33,6 +34,9 @@ pub struct SketchConstraint {
     /// [`crate::DimensionGeometry::anchor`]) in the sketch's coordinates (z = 0 in a planar sketch), so that the
     /// label moves with the geometry; none until the user places it. The solver ignores it.
     pub label: Option<Vec3>,
+    /// The expression of variables of the part whose value the dimension holds, of a dimension driven by one; none
+    /// for every other constraint. Whoever applies the variables of the part sets the value; the solver ignores it.
+    pub expression: Option<Expression>,
 }
 
 /// A condition between points and entities: geometric, or a dimension with a value.
@@ -542,12 +546,41 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
         }
     }
 
-    /// Whether the constraint is a dimension of an angle (between two lines, or of an arc); else a length or none.
-    pub fn is_angle(&self) -> bool {
-        matches!(
-            self,
-            Constraint::Value(ValueConstraint::Angle { .. } | ValueConstraint::ArcAngle { .. })
-        )
+    /// The kind of the number of a dimension, what it measures: a distance, a radius and a diameter are lengths; an
+    /// angle between lines and the opening angle of an arc are angles; a ratio of distances and a place along a curve
+    /// are plain. None for a geometric constraint, which has no number.
+    ///
+    /// # Returns
+    /// The kind, which says what an expression entered into the dimension may give and how its value is stored.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_expression::NumberKind;
+    /// use pm_sketch::{Constraint, GeometricConstraint, ValueConstraint};
+    ///
+    /// let arc: Constraint<u32, char> = Constraint::Value(ValueConstraint::ArcAngle { arc: 'A', value: 1.0 });
+    /// assert_eq!(arc.number_kind(), Some(NumberKind::Angle));
+    /// let radius: Constraint<u32, char> = Constraint::Value(ValueConstraint::Radius { circle: 'C', value: 2.0 });
+    /// assert_eq!(radius.number_kind(), Some(NumberKind::Length));
+    /// let fix: Constraint<u32, char> = Constraint::Geometric(GeometricConstraint::Fix { point: 1 });
+    /// assert_eq!(fix.number_kind(), None);
+    /// ```
+    pub fn number_kind(&self) -> Option<NumberKind> {
+        match self {
+            Constraint::Geometric(_) => None,
+            Constraint::Value(v) => Some(match v {
+                ValueConstraint::PointPointDistance { .. }
+                | ValueConstraint::PointLineDistance { .. }
+                | ValueConstraint::LineLineDistance { .. }
+                | ValueConstraint::HorizontalDistance { .. }
+                | ValueConstraint::VerticalDistance { .. }
+                | ValueConstraint::DepthDistance { .. }
+                | ValueConstraint::Radius { .. }
+                | ValueConstraint::Diameter { .. } => NumberKind::Length,
+                ValueConstraint::Angle { .. } | ValueConstraint::ArcAngle { .. } => NumberKind::Angle,
+                ValueConstraint::DistanceRatio { .. } | ValueConstraint::CurveFraction { .. } => NumberKind::Plain,
+            }),
+        }
     }
 
     /// The value of a dimension; empty for a geometric constraint.

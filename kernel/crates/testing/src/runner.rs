@@ -250,7 +250,7 @@ impl TestRunner {
                 .map(|_| {
                     let opened = read_part(&content, &pm_font::NoFonts)
                         .map_err(|r| format!("the part file is refused: {r:?}"))?;
-                    Ok(self.regenerate_timed(test, opened))
+                    self.regenerate_timed(test, opened)
                 })
                 .collect()
         };
@@ -437,7 +437,7 @@ impl TestRunner {
                 unreachable!("the feature at {at} is the fillet found in the same file");
             };
             opened.features[at] = Feature::Fillet(f.with_radius(radius));
-            let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off, monotonic_clock);
+            let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off, monotonic_clock)?;
             let (bodies, failures) = checked_bodies(regenerated.part.current());
             points.push(SweepPoint {
                 radius,
@@ -456,26 +456,32 @@ impl TestRunner {
     fn regenerate(&self, test: &PartTest, content: &str, level: TraceLevel) -> Result<Regenerated, String> {
         let opened = read_part(content, &pm_font::NoFonts)
             .map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
-        Ok(self.regenerate_opened(test, opened, level, monotonic_clock))
+        self.regenerate_opened(test, opened, level, monotonic_clock)
     }
 
     /// Regenerates the part `opened` from the start with the trace off, one feature at a time by moving the rollback
     /// marker behind it, and returns it with the time of every feature computed, in the order of the part; a
     /// suppressed feature, which computes nothing and has no recording at the other levels, has no time.
     ///
+    /// # Errors
+    /// A text for the developer if the variables of the file do not apply ([`TestRunner::restored`]).
+    ///
     /// # Cost
     /// One regeneration of the part, two readings of the clock per feature.
-    fn regenerate_timed(&self, test: &PartTest, opened: OpenedPart) -> (Regenerated, Vec<FeatureTime>) {
+    fn regenerate_timed(&self, test: &PartTest, opened: OpenedPart) -> Result<(Regenerated, Vec<FeatureTime>), String> {
         // What a part lays flat is kept for that part alone: its counters and times are its own work, whatever other
         // tests ran before it in the process.
         Flattening::with_own_shared(|| self.regenerate_timed_alone(test, opened))
     }
 
     /// [`TestRunner::regenerate_timed`] with the flattenings of the calling thread as they are.
-    fn regenerate_timed_alone(&self, test: &PartTest, opened: OpenedPart) -> (Regenerated, Vec<FeatureTime>) {
-        let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
+    fn regenerate_timed_alone(
+        &self,
+        test: &PartTest,
+        opened: OpenedPart,
+    ) -> Result<(Regenerated, Vec<FeatureTime>), String> {
         let rollback = opened.rollback;
-        let mut part = Part::restore(sink, opened.features, rollback, opened.counters);
+        let mut part = self.restored(test, opened)?;
         let (mut times, mut result) = (Vec::new(), Ok(()));
         for at in 0..rollback {
             part.set_rollback(at + 1);
@@ -500,7 +506,23 @@ impl TestRunner {
             result,
             records: Vec::new(),
         };
-        (regenerated, times)
+        Ok((regenerated, times))
+    }
+
+    /// The part of `opened`, nothing computed, writing the reproduction files of its bugs among those of `test`.
+    ///
+    /// # Errors
+    /// A text for the developer if the variables of the file do not apply ([`Part::restore`]).
+    fn restored(&self, test: &PartTest, opened: OpenedPart) -> Result<Part, String> {
+        let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
+        Part::restore(
+            sink,
+            opened.features,
+            opened.rollback,
+            opened.counters,
+            opened.variables,
+        )
+        .map_err(|refusal| format!("the variables of the part file do not apply: {refusal:?}"))
     }
 
     /// Regenerates the part of `test` once with the trace at [`TraceLevel::Calls`] on the monotonic clock, and
@@ -582,13 +604,22 @@ impl TestRunner {
         let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let opened = read_part(&content, &pm_font::NoFonts)
             .map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
-        Ok(self.regenerate_opened(test, opened, level, monotonic_clock))
+        self.regenerate_opened(test, opened, level, monotonic_clock)
     }
 
     /// Regenerates the part `opened` from the start with the trace at `level` on the clock `clock`. What the part lays
     /// flat is kept for that part alone ([`Flattening::with_own_shared`]): its counters are its own work, whatever
     /// other tests ran before it in the process.
-    fn regenerate_opened(&self, test: &PartTest, opened: OpenedPart, level: TraceLevel, clock: Clock) -> Regenerated {
+    ///
+    /// # Errors
+    /// A text for the developer if the variables of the file do not apply ([`TestRunner::restored`]).
+    fn regenerate_opened(
+        &self,
+        test: &PartTest,
+        opened: OpenedPart,
+        level: TraceLevel,
+        clock: Clock,
+    ) -> Result<Regenerated, String> {
         Flattening::with_own_shared(|| self.regenerate_opened_alone(test, opened, level, clock))
     }
 
@@ -599,15 +630,14 @@ impl TestRunner {
         opened: OpenedPart,
         level: TraceLevel,
         clock: Clock,
-    ) -> Regenerated {
-        let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
-        let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    ) -> Result<Regenerated, String> {
+        let mut part = self.restored(test, opened)?;
         let records = Arc::new(Mutex::new(Records::default()));
         part.set_trace(level, Some(records.clone()), clock);
         let result = part.regenerate(0);
         part.set_trace(TraceLevel::Off, None, monotonic_clock);
         let records = std::mem::take(&mut records.lock().unwrap_or_else(PoisonError::into_inner).0);
-        Regenerated { part, result, records }
+        Ok(Regenerated { part, result, records })
     }
 }
 

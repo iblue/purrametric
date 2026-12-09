@@ -9,9 +9,10 @@ import {
   type FeatureModule,
   type FeaturePageProps,
   ghostPreview,
+  noNumbers,
+  ON_BOTH_TABS,
   openPage,
   type SpecOf,
-  ON_BOTH_TABS,
 } from './feature-module';
 import { planeChoiceField, startingChoice } from './plane-choice';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
@@ -81,6 +82,7 @@ export const MIRROR_FEATURE: FeatureModule<'mirror'> = {
   kind: 'mirror',
   icon: 'mirror',
   label: 'token.Mirror',
+  numbers: noNumbers,
   fields: () => [PLANE, ...allSeedFields(SEED)],
   previewable: complete,
   previewModes: true,

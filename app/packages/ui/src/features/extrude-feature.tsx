@@ -13,6 +13,7 @@ import type {
   ExtrudeExtent,
   ExtrudeStart,
   FeatureParameter,
+  OfTwo,
   Revived,
 } from '@purrametric/protocol';
 import { type AppState, surfaceSketchOfRegion } from '@purrametric/store';
@@ -340,6 +341,32 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
     case 'holeDepth':
     case 'headDiameter':
     case 'headDepth':
+    case 'endOffset':
+    case 'startOffset':
+    case 'draft':
+    case 'secondDraft':
+    case 'conicShape':
+    case 'headAngle':
+    case 'tipAngle':
+    case 'threadDiameter':
+    case 'threadPitch':
+    case 'threadDepth':
+    case 'engagement':
+    case 'pitch':
+    case 'height':
+    case 'revolutions':
+    case 'taper':
+    case 'startAngle':
+    case 'spacing':
+    case 'count':
+    case 'increment':
+    case 'upToOffset':
+    case 'modifiedPlace':
+    case 'thickness':
+    case 'strength':
+    case 'vector':
+    case 'factor':
+    case 'share':
       return null;
   }
 }
@@ -671,6 +698,7 @@ function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEdit
       {kind === 'blind' && end?.type === 'blind' && (
         <MeasureField
           label="extrude.length"
+          number={slot === 'end' ? { type: 'extent' } : { type: slot }}
           unit="length"
           value={end.length}
           leading={leading}
@@ -687,6 +715,7 @@ function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEdit
       {isObjectEnd(end) && end.type === kind && (
         <MeasureField
           label="extrude.endOffset"
+          number={{ type: 'endOffset', side: slot === 'second' ? 'second' : 'first' }}
           unit="length"
           range="any"
           value={end.offset}
@@ -728,15 +757,23 @@ export function directionShown(kind: ExtentKind): boolean {
   return kind !== 'symmetric' && kind !== 'throughAllBoth';
 }
 
+/** The number of the draft of the one side, the first of two, or both halves of a symmetric extrusion. */
+const DRAFT: Revived<FeatureParameter> = { type: 'draft' };
+
+/** The number of the draft of the second of two sides. */
+const SECOND_DRAFT: Revived<FeatureParameter> = { type: 'secondDraft' };
+
 /** Properties of the editor of the draft of one side. */
 interface DraftEditorProps {
   readonly label: MessageKey;
+  /** The number of the angle: the draft of the one or the first side, or of the second. */
+  readonly number: Revived<FeatureParameter>;
   readonly draft: Draft | null;
   readonly change: (draft: Draft | null) => void;
 }
 
 /** The draft of one side: on or off, its angle below a right angle, and whether it goes outward. */
-function DraftEditor({ label, draft, change }: DraftEditorProps) {
+function DraftEditor({ label, number, draft, change }: DraftEditorProps) {
   return (
     <>
       <CheckField label={label} checked={draft !== null} change={(on) => change(on ? NEW_DRAFT : null)} />
@@ -744,6 +781,7 @@ function DraftEditor({ label, draft, change }: DraftEditorProps) {
         <>
           <MeasureField
             label="extrude.draftAngle"
+            number={number}
             unit="angle"
             range="acute"
             value={draft.angle}
@@ -774,6 +812,7 @@ function StartSection({ spec, change }: Omit<FeaturePageProps<'extrude'>, 'failu
       {start.type === 'offset' && (
         <MeasureField
           label="extrude.startOffset"
+          number={{ type: 'startOffset' }}
           unit="length"
           range="any"
           value={start.distance}
@@ -839,6 +878,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
         {kind === 'symmetric' && extent.type === 'symmetric' && (
           <MeasureField
             label="extrude.totalLength"
+            number={{ type: 'extent' }}
             unit="length"
             value={extent.length}
             change={(length) => change({ ...spec, extent: { type: 'symmetric', length } })}
@@ -848,12 +888,18 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           <>
             <EndEditor {...props} slot="first" choosable leading={atLength ? direction : undefined} />
             {spec.result.type === 'solid' && (
-              <DraftEditor label="extrude.draft" draft={spec.draft} change={(draft) => change({ ...spec, draft })} />
+              <DraftEditor
+                label="extrude.draft"
+                number={DRAFT}
+                draft={spec.draft}
+                change={(draft) => change({ ...spec, draft })}
+              />
             )}
             <EndEditor {...props} slot="second" choosable />
             {spec.result.type === 'solid' && (
               <DraftEditor
                 label="extrude.secondDraft"
+                number={SECOND_DRAFT}
                 draft={spec.secondDraft}
                 change={(secondDraft) => change({ ...spec, secondDraft })}
               />
@@ -861,7 +907,12 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           </>
         )}
         {kind !== 'twoSides' && spec.result.type === 'solid' && (
-          <DraftEditor label="extrude.draft" draft={spec.draft} change={(draft) => change({ ...spec, draft })} />
+          <DraftEditor
+            label="extrude.draft"
+            number={DRAFT}
+            draft={spec.draft}
+            change={(draft) => change({ ...spec, draft })}
+          />
         )}
       </Section>
       <DirectionSection {...props} />
@@ -870,11 +921,50 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
   );
 }
 
+/**
+ * The numbers of the end `end` on the side `side` of an extrusion: its length, the number `blind`, if it is blind; its
+ * offset if it goes up to something; none through all.
+ */
+function endNumbers(end: End, blind: 'extent' | 'first' | 'second', side: OfTwo): Revived<FeatureParameter>[] {
+  switch (end.type) {
+    case 'blind':
+      return [{ type: blind }];
+    case 'throughAll':
+      return [];
+    case 'upToVertex':
+    case 'upToFace':
+    case 'upToNext':
+    case 'upToBody':
+      return [{ type: 'endOffset', side }];
+  }
+}
+
+/**
+ * The numbers of an extrusion: of each end its length if it is blind, its offset if it goes up to something, none
+ * through all; the distance of an offset start; the angle of each draft.
+ */
+function extrudeNumbers(spec: ExtrudeSpec): readonly Revived<FeatureParameter>[] {
+  const { extent } = spec;
+  const ends: Revived<FeatureParameter>[] =
+    extent.type === 'oneSide'
+      ? endNumbers(extent.end, 'extent', 'first')
+      : extent.type === 'twoSides'
+        ? [...endNumbers(extent.first, 'first', 'first'), ...endNumbers(extent.second, 'second', 'second')]
+        : [{ type: 'extent' }];
+  return [
+    ...ends,
+    ...(spec.start.type === 'offset' ? [{ type: 'startOffset' } as const] : []),
+    ...(spec.draft === null ? [] : [{ type: 'draft' } as const]),
+    ...(spec.secondDraft === null ? [] : [{ type: 'secondDraft' } as const]),
+  ];
+}
+
 /** The extrude feature in the registry. */
 export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   kind: 'extrude',
   icon: 'extrude',
   label: 'token.Extrude',
+  numbers: extrudeNumbers,
   fields: (spec) => [
     PROFILE_FIELDS[spec.result.type],
     ...END_SLOTS.flatMap((slot) => PICKED_ENDS.map((kind) => END_FIELDS[slot][kind])),

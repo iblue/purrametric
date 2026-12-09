@@ -70,7 +70,7 @@ pub use patch::PatchError;
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment};
 pub use sheet::SheetError;
-pub use skin::{Skin, SkinCell, SkinError};
+pub use skin::{FaceImage, Skin, SkinCell, SkinError, SkinFace};
 pub use solid_offset::SolidOffsetError;
 pub use subd::SubdCell;
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
@@ -1749,38 +1749,42 @@ pub trait OperationsWorld {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<Skin>, SkinError>;
 
-    /// The offset of the solid `body`: every face moved along its normal by its own distance (`distance` per face,
-    /// positive towards the side the face faces, 0 for a face that stays where it is), as new solids. The offset is
-    /// the regularized raw offset: the points the raw offset winds around at least once. The raw offset follows the
-    /// rules of [`OperationsWorld::offset_faces`] with a distance per face: every face lies on the offset of its
-    /// surface, every edge where the offsets of its faces meet, every vertex where its edges meet. Where it keeps the
-    /// topology of the solid it is the skin of the solid; where it runs into itself at a face with inner loops, the
-    /// solid is decomposed at its features at inner loops (holes, pockets, bosses), each piece offset by the same
-    /// rule, and the offsets united or subtracted, as the winding numbers add (see the module `solid_offset`). The
-    /// solid given stays as it is.
+    /// The local operation on the solid `body`: every face taken to its image (`image` per face, [`FaceImage`]: an
+    /// offset along its normal, a place on another surface, or the identity for a face that stays where it is), as new
+    /// solids. The result is the regularized raw image: the points the raw image winds around at least once. The raw
+    /// image follows one rule: every face lies on its image, every edge between two faces is decided by the images of
+    /// its places under the two faces (where they agree, its image; where they differ and the normals of the two image
+    /// surfaces agree, a step with a step face; otherwise where the two images meet), and every vertex is its image
+    /// where the images of it under all its faces agree, and otherwise where its edges meet. For an offset this is the
+    /// rule of [`OperationsWorld::offset_faces`] with a distance per face. Where the raw image keeps the topology of the
+    /// solid it is the skin of the solid; where it runs into itself at a face with inner loops, the solid is decomposed
+    /// at its features at inner loops (holes, pockets, bosses), each piece taken by the same rule (a piece every face
+    /// of which stays is its own result), and the results united or subtracted, as the winding numbers add (see the
+    /// module `solid_offset`). The solid given stays as it is.
     ///
     /// # Parameters
     /// - `body`: the solid.
-    /// - `distance`: the signed distance of each face of the solid, in mm.
+    /// - `image`: the image of each face of the solid.
     /// - `name`: the name of the new solids and of each new face ([`SkinCell`]); edges and vertices get none.
     ///
     /// # Returns
-    /// The solids of the offset, with the shells their faces make: one where the raw offset keeps the topology, none
+    /// The solids of the result, with the shells their faces make: one where the raw image keeps the topology, none
     /// where nothing is left (a ring thinner than twice the distance), several where it falls apart.
     ///
     /// # Preconditions
-    /// `body` is a solid; every distance is finite, and not all are zero.
+    /// `body` is a solid; not every image is the identity.
     ///
     /// # Errors
     /// [`SolidOffsetError::Skin`] with those of [`OperationsWorld::offset_faces`], with [`SkinError::Steps`] where the
-    /// faces of a smooth edge move by different distances, and [`SkinError::Crosses`] where the offsets of two faces
-    /// apart cut each other and no decomposition helps; [`SolidOffsetError::Boolean`] where the boolean that combines
-    /// the offsets of the pieces fails. The world is unchanged then.
+    /// step face at a smooth edge between faces whose images part does not close, and [`SkinError::Crosses`] where the
+    /// images of two faces apart cut each other and no decomposition helps; [`SolidOffsetError::Boolean`] where the
+    /// boolean that combines the results of the pieces fails. The world is unchanged then.
     ///
     /// # Cost
-    /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, and the check of the new solid for faces
-    /// that cut each other ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`]). Decomposed: per feature
-    /// a copy of the solid, the offset of the piece and a boolean.
+    /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, where an edge between two faces that stay
+    /// and a vertex among such faces cost no evaluation, and the check of the faces that changed for faces that cut
+    /// them ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]). Decomposed: per feature a copy of the
+    /// solid, the result of the piece and a boolean.
     ///
     /// # Examples
     /// ```
@@ -1789,8 +1793,8 @@ pub trait OperationsWorld {
     /// use pm_geometry::{Frame, Plane, Surface};
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::{Vec2, Vec3};
-    /// use pm_operations::SkinCell;
     /// use pm_operations::prelude::*;
+    /// use pm_operations::{FaceImage, SkinCell};
     /// use pm_oriented_geometry::prelude::*;
     /// use pm_topology::{BodyKind, Facing, World};
     ///
@@ -1805,8 +1809,9 @@ pub trait OperationsWorld {
     /// let plate = world.thicken(sheet, 2.0, 1.0, |_| name(3)).expect("a flat sheet").body;
     /// let top = world.body(plate).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
     ///
+    /// let image = |face| if face == top { FaceImage::identity() } else { FaceImage::offset(-1.0) };
     /// let offset = world
-    ///     .offset_solid(plate, |face| if face == top { 0.0 } else { -1.0 }, |cell| match cell {
+    ///     .offset_solid(plate, image, |cell| match cell {
     ///         SkinCell::Body => name(4),
     ///         SkinCell::Face(_) | SkinCell::Step(_) => name(5),
     ///     })
@@ -1815,11 +1820,17 @@ pub trait OperationsWorld {
     /// assert_eq!((inner.kind(), inner.faces().count()), (BodyKind::Solid, 6));
     /// let volume = inner.mass_properties(1e-9).expect("converges").volume;
     /// assert!((volume - 128.0).abs() < 1e-6);
+    ///
+    /// // Only the top moves, up by 2: a plate of 10 × 10 × 5, the sides grown to the new top.
+    /// let image = |face| if face == top { FaceImage::offset(2.0) } else { FaceImage::identity() };
+    /// let raised = world.offset_solid(plate, image, |_| name(6)).expect("a box has an offset");
+    /// let volume = world.body(raised[0]).mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - 500.0).abs() < 1e-6);
     /// ```
     fn offset_solid(
         &mut self,
         body: BodyId,
-        distance: impl Fn(FaceId) -> f64,
+        image: impl Fn(FaceId) -> FaceImage,
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, SolidOffsetError>;
 
@@ -1858,6 +1869,7 @@ pub trait OperationsWorld {
     /// use pm_geometry::{Frame, Plane, Surface};
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::FaceImage;
     /// use pm_operations::prelude::*;
     /// use pm_oriented_geometry::prelude::*;
     /// use pm_topology::{Facing, World};
@@ -1872,9 +1884,8 @@ pub trait OperationsWorld {
     ///     .expect("corners apart");
     /// let plate = world.thicken(sheet, 2.0, 1.0, |_| name(3)).expect("a flat sheet").body;
     /// let top = world.body(plate).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
-    /// let offset = world
-    ///     .offset_solid(plate, |face| if face == top { 0.0 } else { -1.0 }, |_| name(4))
-    ///     .expect("a box has an offset");
+    /// let image = |face| if face == top { FaceImage::identity() } else { FaceImage::offset(-1.0) };
+    /// let offset = world.offset_solid(plate, image, |_| name(4)).expect("a box has an offset");
     ///
     /// assert!(world.subtract_nested(plate, offset[0]));
     /// let volume = world.body(plate).mass_properties(1e-9).expect("converges").volume;
@@ -2494,10 +2505,10 @@ impl OperationsWorld for World {
     fn offset_solid(
         &mut self,
         body: BodyId,
-        distance: impl Fn(FaceId) -> f64,
+        image: impl Fn(FaceId) -> FaceImage,
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, SolidOffsetError> {
-        solid_offset::offset_solid(self, body, distance, name)
+        solid_offset::offset_solid(self, body, image, name)
     }
 
     fn subtract_nested(&mut self, outer: BodyId, inner: BodyId) -> bool {
@@ -2617,6 +2628,8 @@ mod drafted_tests;
 mod extend_tests;
 #[cfg(test)]
 mod knit_tests;
+#[cfg(test)]
+mod local_face_tests;
 #[cfg(test)]
 mod meownurbs_tests;
 #[cfg(test)]

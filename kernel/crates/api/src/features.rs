@@ -9,15 +9,16 @@ use pm_features::{
     AngleFrom as KernelAngleFrom, AngularSpacing as KernelSpacing, AxisChoice as KernelAxisChoice,
     BaseAxis as KernelBaseAxis, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
-    CircularSecond as KernelSecond, ControlPlace as KernelControlPlace, DeleteBodyFeature, DeleteFaceFeature,
-    DeleteFaceOption as KernelDeleteFaceOption, Draft as KernelDraft, EndCondition as KernelEnd, EndObject,
-    ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, Feature,
-    FeatureError, FeatureFailure, FeatureParameter as KernelParameter, FilletControl, FilletCrossSection,
-    FilletFeature, FilletSet, HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature,
-    HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
-    HollowSide as KernelHollowSide, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear,
-    LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature,
-    ModifiedInstance as KernelModified, Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint,
+    CircularSecond as KernelSecond, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
+    DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption, Draft as KernelDraft,
+    EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature,
+    ExtrudeStart as KernelStart, Feature, FeatureError, FeatureFailure, FeatureParameter as KernelParameter,
+    FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature, HelixSize as KernelHelixSize,
+    HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape,
+    HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide, KnitFeature,
+    KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors, LoftFeature,
+    LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
+    Motion as KernelMotion, MoveFaceFeature, OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint,
     Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
     PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
     PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
@@ -39,11 +40,11 @@ use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, ControlMarkerView,
-    ControlPlace as WireControlPlace, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
+    ControlPlace as WireControlPlace, Coordinate, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
     FeatureParameter, FeatureSpec, FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection,
     FilletPreviewView, FilletSet as WireFilletSet, FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape,
     HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec,
-    LoftConnectorView, LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow,
+    LoftConnectorView, LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, OfTwo, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
     PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView,
     SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
@@ -209,6 +210,7 @@ pub fn part_view(
         .map(|(at, feature)| FeatureView {
             name: names.id(feature.name()),
             spec: feature_spec(feature, names),
+            drivers: crate::variables::driver_views(feature),
             suppressed: feature.is_suppressed(),
             hidden: feature.is_hidden(),
             consumed_by: consumers[at].map(|by| names.id(part.features()[by].name())),
@@ -232,6 +234,7 @@ pub fn part_view(
             part.current(),
             names,
         )),
+        variables: crate::variables::variable_value_views(part),
     }
 }
 
@@ -520,6 +523,11 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelHollowSide::Inside => HollowSide::Inside,
                 KernelHollowSide::Outside => HollowSide::Outside,
             },
+        },
+        Feature::MoveFace(f) => FeatureSpec::MoveFace {
+            faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
+            distance: f.distance(),
+            flip: f.flip(),
         },
         Feature::Hole(f) => FeatureSpec::Hole {
             locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
@@ -979,6 +987,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Thicken { .. } => Token::Thicken,
         FeatureSpec::Transform { .. } => Token::Transform,
         FeatureSpec::Hollow { .. } => Token::Hollow,
+        FeatureSpec::MoveFace { .. } => Token::MoveFace,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
         FeatureSpec::Subd { .. } => Token::Subd,
     }
@@ -1552,6 +1561,10 @@ pub fn build_feature(
                 name, faces, bodies, *thickness, side,
             )))
         }
+        FeatureSpec::MoveFace { faces, distance, flip } => {
+            let faces = references(faces, "a move face feature moves at least one face", input, names)?;
+            Ok(Feature::MoveFace(MoveFaceFeature::new(name, faces, *distance, *flip)))
+        }
         FeatureSpec::Hole {
             locations,
             shape,
@@ -1925,8 +1938,8 @@ fn reference(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<Ref
 pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
     let mut found = Vec::new();
     let spec = match edit {
-        FeatureEdit::Insert { spec } => Some(spec),
-        FeatureEdit::Replace { feature, spec } => {
+        FeatureEdit::Insert { spec, .. } => Some(spec),
+        FeatureEdit::Replace { feature, spec, .. } => {
             found.push(*feature);
             Some(spec)
         }
@@ -1945,7 +1958,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             }
             None
         }
-        FeatureEdit::SetRollback { .. } | FeatureEdit::ResetAppearance => None,
+        FeatureEdit::SetRollback { .. } | FeatureEdit::ResetAppearance | FeatureEdit::SetVariables { .. } => None,
     };
     match spec {
         Some(FeatureSpec::Sketch {
@@ -2060,7 +2073,9 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(targets);
         }
         Some(FeatureSpec::ExtendSurface { edges, .. }) => found.extend(edges),
-        Some(FeatureSpec::OffsetSurface { faces, .. }) => found.extend(faces),
+        Some(FeatureSpec::OffsetSurface { faces, .. }) | Some(FeatureSpec::MoveFace { faces, .. }) => {
+            found.extend(faces)
+        }
         Some(FeatureSpec::PlanarSurface { boundary }) => found.extend(boundary),
         Some(FeatureSpec::MeowNurbs { boundary, guides, .. }) => {
             found.extend(boundary.iter().map(|p| p.piece));
@@ -2203,7 +2218,7 @@ pub fn seed_parameter_views(part: &Part, edit: &FeatureEdit, names: &mut NameTab
             feature: names.id(&n.feature),
             number: wire_number(&n.number, names),
             value: n.value,
-            angle: n.angle,
+            kind: crate::variables::number_kind_view(n.kind),
         })
         .collect()
 }
@@ -2249,7 +2264,8 @@ fn edited_at(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<usize
         | FeatureEdit::Hide { .. }
         | FeatureEdit::SetAppearance { .. }
         | FeatureEdit::ResetAppearance
-        | FeatureEdit::SetRollback { .. } => None,
+        | FeatureEdit::SetRollback { .. }
+        | FeatureEdit::SetVariables { .. } => None,
     }
 }
 
@@ -2267,9 +2283,12 @@ fn wire_set(set: usize) -> u32 {
     u32::try_from(set).expect("the sets of a feature are numbered on the wire")
 }
 
-/// The wire form of where a number of a feature's parameters lies.
 /// The wire form of a number of a feature's parameters.
 pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
+    let of_two = |which: KernelOfTwo| match which {
+        KernelOfTwo::First => OfTwo::First,
+        KernelOfTwo::Second => OfTwo::Second,
+    };
     match parameter {
         KernelParameter::Extent => FeatureParameter::Extent,
         KernelParameter::First => FeatureParameter::First,
@@ -2297,12 +2316,59 @@ pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
         KernelParameter::HoleDepth => FeatureParameter::HoleDepth,
         KernelParameter::HeadDiameter => FeatureParameter::HeadDiameter,
         KernelParameter::HeadDepth => FeatureParameter::HeadDepth,
+        KernelParameter::EndOffset(side) => FeatureParameter::EndOffset { side: of_two(side) },
+        KernelParameter::StartOffset => FeatureParameter::StartOffset,
+        KernelParameter::Draft => FeatureParameter::Draft,
+        KernelParameter::SecondDraft => FeatureParameter::SecondDraft,
+        KernelParameter::ConicShape => FeatureParameter::ConicShape,
+        KernelParameter::HeadAngle => FeatureParameter::HeadAngle,
+        KernelParameter::TipAngle => FeatureParameter::TipAngle,
+        KernelParameter::ThreadDiameter => FeatureParameter::ThreadDiameter,
+        KernelParameter::ThreadPitch => FeatureParameter::ThreadPitch,
+        KernelParameter::ThreadDepth => FeatureParameter::ThreadDepth,
+        KernelParameter::Engagement => FeatureParameter::Engagement,
+        KernelParameter::Pitch => FeatureParameter::Pitch,
+        KernelParameter::Height => FeatureParameter::Height,
+        KernelParameter::Revolutions => FeatureParameter::Revolutions,
+        KernelParameter::Taper => FeatureParameter::Taper,
+        KernelParameter::StartAngle => FeatureParameter::StartAngle,
+        KernelParameter::Spacing(direction) => FeatureParameter::Spacing {
+            direction: of_two(direction),
+        },
+        KernelParameter::Count(direction) => FeatureParameter::Count {
+            direction: of_two(direction),
+        },
+        KernelParameter::Increment(direction) => FeatureParameter::Increment {
+            direction: of_two(direction),
+        },
+        KernelParameter::UpToOffset(direction) => FeatureParameter::UpToOffset {
+            direction: of_two(direction),
+        },
+        KernelParameter::ModifiedPlace(entry, direction) => FeatureParameter::ModifiedPlace {
+            entry: wire_set(entry),
+            direction: of_two(direction),
+        },
+        KernelParameter::Thickness => FeatureParameter::Thickness,
+        KernelParameter::Strength => FeatureParameter::Strength,
+        KernelParameter::Vector(axis) => FeatureParameter::Vector {
+            axis: match axis {
+                KernelCoordinate::X => Coordinate::X,
+                KernelCoordinate::Y => Coordinate::Y,
+                KernelCoordinate::Z => Coordinate::Z,
+            },
+        },
+        KernelParameter::Factor => FeatureParameter::Factor,
+        KernelParameter::Share => FeatureParameter::Share,
     }
 }
 
 /// The kernel's form of a number of a feature's parameters from the wire.
 pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
     let set = |set: u32| usize::try_from(set).expect("a set index on the wire fits an index");
+    let of_two = |which: OfTwo| match which {
+        OfTwo::First => KernelOfTwo::First,
+        OfTwo::Second => KernelOfTwo::Second,
+    };
     match parameter {
         FeatureParameter::Extent => KernelParameter::Extent,
         FeatureParameter::First => KernelParameter::First,
@@ -2321,6 +2387,38 @@ pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
         FeatureParameter::HoleDepth => KernelParameter::HoleDepth,
         FeatureParameter::HeadDiameter => KernelParameter::HeadDiameter,
         FeatureParameter::HeadDepth => KernelParameter::HeadDepth,
+        FeatureParameter::EndOffset { side } => KernelParameter::EndOffset(of_two(side)),
+        FeatureParameter::StartOffset => KernelParameter::StartOffset,
+        FeatureParameter::Draft => KernelParameter::Draft,
+        FeatureParameter::SecondDraft => KernelParameter::SecondDraft,
+        FeatureParameter::ConicShape => KernelParameter::ConicShape,
+        FeatureParameter::HeadAngle => KernelParameter::HeadAngle,
+        FeatureParameter::TipAngle => KernelParameter::TipAngle,
+        FeatureParameter::ThreadDiameter => KernelParameter::ThreadDiameter,
+        FeatureParameter::ThreadPitch => KernelParameter::ThreadPitch,
+        FeatureParameter::ThreadDepth => KernelParameter::ThreadDepth,
+        FeatureParameter::Engagement => KernelParameter::Engagement,
+        FeatureParameter::Pitch => KernelParameter::Pitch,
+        FeatureParameter::Height => KernelParameter::Height,
+        FeatureParameter::Revolutions => KernelParameter::Revolutions,
+        FeatureParameter::Taper => KernelParameter::Taper,
+        FeatureParameter::StartAngle => KernelParameter::StartAngle,
+        FeatureParameter::Spacing { direction } => KernelParameter::Spacing(of_two(direction)),
+        FeatureParameter::Count { direction } => KernelParameter::Count(of_two(direction)),
+        FeatureParameter::Increment { direction } => KernelParameter::Increment(of_two(direction)),
+        FeatureParameter::UpToOffset { direction } => KernelParameter::UpToOffset(of_two(direction)),
+        FeatureParameter::ModifiedPlace { entry, direction } => {
+            KernelParameter::ModifiedPlace(set(entry), of_two(direction))
+        }
+        FeatureParameter::Thickness => KernelParameter::Thickness,
+        FeatureParameter::Strength => KernelParameter::Strength,
+        FeatureParameter::Vector { axis } => KernelParameter::Vector(match axis {
+            Coordinate::X => KernelCoordinate::X,
+            Coordinate::Y => KernelCoordinate::Y,
+            Coordinate::Z => KernelCoordinate::Z,
+        }),
+        FeatureParameter::Factor => KernelParameter::Factor,
+        FeatureParameter::Share => KernelParameter::Share,
     }
 }
 
@@ -2609,13 +2707,18 @@ pub(crate) fn shown_in_edit(part: &Part, edited: &Part, edit: &FeatureEdit, name
 /// Those of [`apply_edit`].
 fn apply_change(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Result<(), Refusal> {
     match edit {
-        FeatureEdit::Insert { spec } => {
+        FeatureEdit::Insert { spec, expressions } => {
             let kind = kind_of(spec);
             let name = part.new_feature_name(kind);
             let feature = build_feature(spec, name, None, &mut Input::new(part, part.rollback()), names)?;
+            let feature = crate::variables::with_expressions(feature, expressions, part.variable_values())?;
             part.insert(feature);
         }
-        FeatureEdit::Replace { feature, spec } => {
+        FeatureEdit::Replace {
+            feature,
+            spec,
+            expressions,
+        } => {
             let at = feature_at(part, *feature, names)?;
             let old = &part.features()[at];
             if kind_of(spec) != old.kind() {
@@ -2625,7 +2728,8 @@ fn apply_change(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Resul
                 )));
             }
             let old = old.clone();
-            let mut new = build_feature(spec, old.name().clone(), Some(&old), &mut Input::new(part, at), names)?;
+            let new = build_feature(spec, old.name().clone(), Some(&old), &mut Input::new(part, at), names)?;
+            let mut new = crate::variables::with_expressions(new, expressions, part.variable_values())?;
             new.adopt_settings(&old);
             part.replace(at, new);
         }
@@ -2668,6 +2772,9 @@ fn apply_change(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Resul
                 )));
             }
             part.set_rollback(position);
+        }
+        FeatureEdit::SetVariables { variables, renames } => {
+            crate::variables::set_variables(part, variables, renames)?;
         }
     }
     Ok(())

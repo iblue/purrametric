@@ -3,7 +3,7 @@
 // about a point. A moved body keeps
 // its names; a copy is a body of its own. Bodies are picked by one of their faces; which direction or axis a picked
 // object gives is the kernel's decision when the feature regenerates.
-import type { Motion, Revived } from '@purrametric/protocol';
+import type { FeatureParameter, Motion, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -160,9 +160,9 @@ export function newTransform(state: AppState): TransformSpec {
 
 /** The axes of the world, in the order of the components of a vector. */
 const COMPONENTS = [
-  { index: 0, label: 'transform.dx' },
-  { index: 1, label: 'transform.dy' },
-  { index: 2, label: 'transform.dz' },
+  { index: 0, label: 'transform.dx', axis: 'x' },
+  { index: 1, label: 'transform.dy', axis: 'y' },
+  { index: 2, label: 'transform.dz', axis: 'z' },
 ] as const;
 
 /** Properties of the rows of a motion. */
@@ -181,10 +181,11 @@ function MotionRows({ spec, failure, change }: MotionRowsProps) {
     case 'translate':
       return (
         <>
-          {COMPONENTS.map(({ index, label }) => (
+          {COMPONENTS.map(({ index, label, axis }) => (
             <MeasureField
               key={label}
               label={label}
+              number={{ type: 'vector', axis }}
               unit="length"
               range="any"
               value={motion.vector[index]}
@@ -212,6 +213,7 @@ function MotionRows({ spec, failure, change }: MotionRowsProps) {
           />
           <MeasureField
             label="transform.distance"
+            number={{ type: 'distance' }}
             unit="length"
             range="nonNegative"
             value={motion.distance}
@@ -241,6 +243,7 @@ function MotionRows({ spec, failure, change }: MotionRowsProps) {
           />
           <MeasureField
             label="transform.angle"
+            number={{ type: 'angle' }}
             unit="angle"
             range="any"
             value={motion.angle}
@@ -255,6 +258,7 @@ function MotionRows({ spec, failure, change }: MotionRowsProps) {
           <SelectionBox field={CENTRE} spec={spec} change={change} />
           <MeasureField
             label="transform.factor"
+            number={{ type: 'factor' }}
             unit="factor"
             range="positive"
             value={motion.factor}
@@ -290,11 +294,35 @@ function TransformPage({ spec, failure, change }: FeaturePageProps<'transform'>)
   );
 }
 
+/**
+ * The numbers of a transform: the coordinates of a translation's vector, the distance along a direction, the angle of
+ * a rotation, the factor of a scaling; none between two points.
+ */
+function transformNumbers(spec: TransformSpec): readonly Revived<FeatureParameter>[] {
+  switch (spec.motion.type) {
+    case 'translate':
+      return [
+        { type: 'vector', axis: 'x' },
+        { type: 'vector', axis: 'y' },
+        { type: 'vector', axis: 'z' },
+      ];
+    case 'along':
+      return [{ type: 'distance' }];
+    case 'rotate':
+      return [{ type: 'angle' }];
+    case 'scale':
+      return [{ type: 'factor' }];
+    case 'between':
+      return [];
+  }
+}
+
 /** The transform feature in the registry. */
 export const TRANSFORM_FEATURE: FeatureModule<'transform'> = {
   kind: 'transform',
   icon: 'transform',
   label: 'token.Transform',
+  numbers: transformNumbers,
   fields: transformFields,
   previewable: complete,
   previewModes: true,
