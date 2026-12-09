@@ -1068,7 +1068,8 @@ fn re_blend(
 
 /// The rounds that build the blends of `spines` again, appended to `order` after the rounds already there: one round
 /// per cross section, in the order in which `spines` first name it (the larger first, as [`reblend::unblend`] sorts
-/// them), every spine a chain of its own along its edges and no farther (`kink` only for the joints of those edges).
+/// them), every spine a chain of its own along its edges and no farther (`kink` only for the joints of those edges),
+/// with its section as that chain takes it ([`reblend::Spine::section_along_edges`]).
 /// The order of the rounds of a body is not recorded in it, and a ball rolls on over a larger round where it cannot
 /// over a smaller one. Phase A splits an edge where a blend runs out inside it; the splits are appended to `splits`.
 ///
@@ -1090,10 +1091,11 @@ fn spine_rounds(
     splits: &mut Vec<EdgePieces>,
     order: &mut Vec<Vec<Chain>>,
 ) -> Result<BTreeMap<EdgeId, usize>, BlendError> {
+    let along: Vec<Arc<BlendSection>> = spines.iter().map(|s| s.section_along_edges(world)).collect();
     let mut sections: Vec<Arc<BlendSection>> = Vec::new();
-    for spine in spines {
-        if !sections.contains(&spine.section) {
-            sections.push(spine.section.clone());
+    for section in &along {
+        if !sections.contains(section) {
+            sections.push(section.clone());
         }
     }
     let mut spine_of: BTreeMap<EdgeId, usize> = BTreeMap::new();
@@ -1105,8 +1107,9 @@ fn spine_rounds(
     for section in sections {
         let spec: Vec<BlendChainSpec> = spines
             .iter()
-            .filter(|s| s.section == section)
-            .map(|s| BlendChainSpec {
+            .zip(&along)
+            .filter(|(_, s)| **s == section)
+            .map(|(s, _)| BlendChainSpec {
                 edges: s.edges.clone(),
                 section: section.clone(),
                 skip_unblendable: false,

@@ -6,8 +6,8 @@
 //! what it changes and builds them again on the result:
 //!
 //! 1. **The blends taken out** ([`taken_out`]) are the smallest set T of blend faces with: every blend one of whose
-//!    supports is chosen; every blend that is chosen itself (it gets no image, it has no shape to move); every blend
-//!    that shares an edge with a blend of T.
+//!    supports is chosen, as its face records them ([`pm_topology::BlendSide`]); every blend that is chosen itself
+//!    (it gets no image, it has no shape to move); every blend that shares an edge with a blend of T.
 //! 2. **Taken out** ([`crate::blend::unblend`]): the sharp edges under them come back, on a working copy of the world.
 //! 3. **The offset of the solid** without them, the faces under their images.
 //! 4. **Built again** ([`crate::blend::blend_again`]): the edge of a blend in the result is the set of edges between
@@ -23,15 +23,15 @@
 //! | the supports of a blend share no edge in the result | [`RebuildError::Lost`] |
 //! | the blend does not fit its edges in the result | [`RebuildError::Fails`] |
 //!
-//! **Stage.** Taken out are bands of a constant circular cross section between two supports that end at vertices,
-//! where they meet other bands in mitres or end at faces that cap them; every other blend in T is in the way: a ring
-//! band, a chamfer, a conic cross section, a cross section with a course, a corner face and an end face.
+//! **Stage.** Taken out are bands of a constant cross section (a circle, a conic or a chamfer) between two supports,
+//! that end at vertices, where they meet other bands in mitres or end at faces that cap them, or that are rings; every
+//! other blend in T is in the way: a cross section with a course, a corner face, an end face, a band whose sides its
+//! face does not record.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_geometry::BlendSection;
 use pm_naming::Name;
-use pm_topology::{BlendKind, BodyId, BodyKind, EdgeId, FaceId, FaceRef, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, BodyKind, EdgeId, FaceId, FaceRef, World};
 
 use crate::blend::{BlendError, Spine, blend_again, unblend};
 use crate::skin::{FaceImage, SkinCell};
@@ -53,8 +53,8 @@ pub enum LocalOperationError {
 /// Why a blend that a local operation takes out is not built again. Each names the blend faces of the solid given.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RebuildError {
-    /// The blend cannot be taken out at this stage (a ring band, a chamfer, a conic cross section or one with a
-    /// course, a corner or an end face), its sharp edge cannot be brought back, or its supports share another edge
+    /// The blend cannot be taken out at this stage (a cross section with a course, a corner or an end face, a band
+    /// whose sides its face does not record), its sharp edge cannot be brought back, or its supports share another edge
     /// besides it: the operation is refused rather than built against the old blend surface.
     InTheWay(FaceId),
     /// The faces with the names of the two supports of the blend share no edge in the result: the change has parted
@@ -108,15 +108,7 @@ pub(crate) fn local_operation(
     let unblended = unblend(&mut work, &taken).map_err(in_the_way)?;
     let mut supports: Vec<[Name; 2]> = Vec::with_capacity(unblended.spines.len());
     for spine in &unblended.spines {
-        let mut faces = work.edge(spine.edges[0]).faces().map(|f| f.name().clone());
-        let pair = [
-            faces
-                .next()
-                .expect("a sharp edge under a round lies between its two supports"),
-            faces
-                .next()
-                .expect("a sharp edge under a round lies between its two supports"),
-        ];
+        let pair = spine.supports.map(|s| work.face(s).name().clone());
         // Where the supports share any other edge, the edges between them in the result are not those of the blend.
         if edges_between(&work, body, [&pair[0], &pair[1]]) != spine.edges {
             return Err(in_the_way(spine.round));
@@ -133,13 +125,22 @@ pub(crate) fn local_operation(
         let Some((result, edges)) = found else {
             return Err(LocalOperationError::Rebuild(RebuildError::Lost(spine.round)));
         };
+        let named = |n: &Name| {
+            work.edge(edges[0])
+                .faces()
+                .find(|f| f.name() == n)
+                .expect("the edges between two names lie between faces of those names")
+                .id()
+        };
         let blend_name = world.face(spine.round).name().clone();
-        rebuilt.entry(result).or_default().push(Spine {
+        let spine = Spine {
             round: spine.round,
-            edges,
+            supports: [named(a), named(b)],
             section: spine.section.clone(),
             name: Some(name(SkinCell::Face(&blend_name))),
-        });
+            edges,
+        };
+        rebuilt.entry(result).or_default().push(spine);
     }
     for (&result, spines) in &rebuilt {
         blend_again(&mut work, result, spines).map_err(|error| {
@@ -164,7 +165,7 @@ pub(crate) fn local_operation(
 pub(crate) fn taken_out(world: &World, body: BodyId, chosen: &impl Fn(FaceId) -> bool) -> Vec<FaceId> {
     let mut taken: BTreeSet<FaceId> = BTreeSet::new();
     for face in world.body(body).faces().filter(|f| f.blend().is_some()) {
-        if chosen(face.id()) || supports(face).any(chosen) {
+        if chosen(face.id()) || supports(face).into_iter().any(chosen) {
             taken.insert(face.id());
         }
     }
@@ -181,41 +182,36 @@ pub(crate) fn taken_out(world: &World, body: BodyId, chosen: &impl Fn(FaceId) ->
     taken.into_iter().collect()
 }
 
-/// The supports of the blend face `face`, the faces it was built between, as far as this stage reads them: for a cross
-/// section tangent to its supports (circular or conic), the faces that are no blend across its smooth edges, its
-/// contact curves. A chamfer meets its supports in sharp edges, as it meets the faces that cap it, and is not read:
-/// every face that is no blend across any of its edges stands for its supports, so that it is in T wherever a support
-/// could move. A corner face and an end face stand on blends, not on supports: they come into T with their blends.
+/// The supports of the blend face `face`, the faces it was built between, as its face records them: the faces across
+/// its lanes along contact curves ([`pm_topology::BlendSide`]); a face that caps it, a mitre and the next blend of its
+/// chain are none. Where the face records no side on the left or none on the right, what it was built between is not
+/// known, and every face across any of its edges stands for its supports, so that it is in T wherever a support could
+/// move. A corner face and an end face stand on blends, not on supports: they come into T with their blends.
 ///
 /// # Returns
-/// The supports, a face once per edge it shares with `face`; none for a face that is no blend.
+/// The supports, a face once per lane across from it; none for a face that is no blend.
 ///
 /// # Cost
-/// O(lanes of the face), lazily.
-fn supports(face: FaceRef<'_>) -> impl Iterator<Item = FaceId> + '_ {
-    let across = match face.blend() {
-        Some(BlendKind::Section(section)) => match section.as_ref() {
-            BlendSection::Circular(_) | BlendSection::Conic { .. } => Some(true),
-            BlendSection::Chamfer(..) => Some(false),
-        },
-        Some(BlendKind::Corner | BlendKind::End) | None => None,
-    };
-    face.edges()
-        .filter(move |e| across.is_some_and(|smooth_only| !smooth_only || e.is_smooth()))
-        .flat_map(move |e| {
-            e.faces()
-                .filter(move |g| g.id() != face.id() && g.blend().is_none())
-                .map(|g| g.id())
-        })
+/// O(lanes of the face).
+fn supports(face: FaceRef<'_>) -> Vec<FaceId> {
+    if !matches!(face.blend(), Some(BlendKind::Section(_))) {
+        return Vec::new();
+    }
+    let recorded = |side| face.lanes().any(|l| l.blend_side() == Some(side));
+    let read = recorded(BlendSide::Left) && recorded(BlendSide::Right);
+    face.lanes()
+        .filter(|l| !read || l.blend_side().is_some())
+        .filter_map(|l| l.partner())
+        .map(|p| p.face().id())
+        .filter(|&g| g != face.id())
+        .collect()
 }
 
-/// Whether this stage takes the blend face `face` out: a band of a constant circular cross section. Whether it is a
-/// band between two supports that ends where an edge reaches it is found by taking it out.
+/// Whether this stage takes the blend face `face` out: a band of a constant cross section. Whether it is a band between
+/// two supports, as its face records them, is found by taking it out.
 fn can_be_taken_out(face: FaceRef<'_>) -> bool {
     match face.blend() {
-        Some(BlendKind::Section(section)) => {
-            matches!(section.as_ref(), BlendSection::Circular(_)) && section.constant_size().is_some()
-        }
+        Some(BlendKind::Section(section)) => section.is_constant(),
         Some(BlendKind::Corner | BlendKind::End) | None => false,
     }
 }
@@ -254,7 +250,7 @@ pub(crate) mod tests {
     use pm_oriented_geometry::prelude::*;
 
     use super::*;
-    use crate::boolean_tests::{block, name_all};
+    use crate::boolean_tests::{block, column, name_all};
     use crate::prelude::*;
     use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, SectionCourses};
 
@@ -513,19 +509,156 @@ pub(crate) mod tests {
         assert_eq!(kept.blend(), world.face(round).blend());
     }
 
+    /// The area of the face of `body` named like `face` of the world before.
+    fn area_named(world: &World, body: BodyId, face: FaceId) -> f64 {
+        let name = world.face(face).name();
+        let found = world
+            .body(body)
+            .faces()
+            .find(|f| f.name() == name)
+            .expect("the face, by its name");
+        found.area().expect("converges")
+    }
+
+    /// The offset of the chamfer face `face` at its support named `support`, as the face records it: the offset of its
+    /// section on the side whose lanes have that support across.
+    fn offset_at(world: &World, face: FaceId, support: &Name) -> f64 {
+        let Some(BlendKind::Section(section)) = world.face(face).blend() else {
+            panic!("a blend of a cross section");
+        };
+        let [left, right] = section.constant_offsets().expect("constant offsets");
+        let sides: Vec<BlendSide> = world
+            .face(face)
+            .lanes()
+            .filter(|l| l.partner().is_some_and(|p| p.face().name() == support))
+            .filter_map(|l| l.blend_side())
+            .collect();
+        match sides[..] {
+            [BlendSide::Left, ..] if sides.iter().all(|&s| s == BlendSide::Left) => left,
+            [BlendSide::Right, ..] if sides.iter().all(|&s| s == BlendSide::Right) => right,
+            _ => panic!("one side at the support, got {sides:?}"),
+        }
+    }
+
     #[test]
-    fn a_chamfer_on_a_moved_face_is_in_the_way() {
-        // A chamfer of 1 on a top edge of the block, its top moved: this stage takes out no chamfer.
+    fn a_chamfer_on_a_moved_face_follows_it_with_each_offset_on_its_support() {
+        // The chamfer of offsets 1 and 2 on the top edge y = 0 of the block 40 × 40 × 20, its top moved into the
+        // material by 2: the chamfer stands on the top and the side y = 0, as its face records them, and is built
+        // again on the edge at z = 18 with each offset at its support. At the right angle the offset at a support is
+        // the strip the chamfer takes of the other one: the top is 40 wide less its strip, the side 20 and then 18 high
+        // less its strip, both 40 long. The volume is 40 · 40 · 18 less the prism 1/2 · 1 · 2 · 40 = 40.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let top_edge = edge(&world, body, Vec3::new(0.0, 0.0, 20.0), Vec3::new(40.0, 0.0, 20.0));
+        let section = BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0));
+        let chamfer = blended(&mut world, body, &[top_edge], section)[0];
+        let (top, side) = (facing(&world, body, Vec3::Z), facing(&world, body, -Vec3::Y));
+        let names = [world.face(top).name().clone(), world.face(side).name().clone()];
+        let strip_of = |area: f64, width: f64| width - area / 40.0;
+        let at = |world: &World, face| names.clone().map(|n| offset_at(world, face, &n));
+        let [at_top, at_side] = at(&world, chamfer);
+        assert!(
+            (at_top * at_side - 2.0).abs() < 1e-12 && (at_top + at_side - 3.0).abs() < 1e-12,
+            "1 and 2"
+        );
+        assert!((strip_of(world.face(top).area().expect("converges"), 40.0) - at_side).abs() < 1e-9);
+        assert!((strip_of(world.face(side).area().expect("converges"), 20.0) - at_top).abs() < 1e-9);
+
+        let result = moved(&mut world, body, &[top], -2.0).expect("the chamfer is built again");
+        let volume = volume_of_one(&mut world, &result);
+        assert!((volume - (28800.0 - 40.0)).abs() < 1e-6, "{volume}");
+        assert!((strip_of(area_named(&world, result[0], top), 40.0) - at_side).abs() < 1e-9);
+        assert!((strip_of(area_named(&world, result[0], side), 18.0) - at_top).abs() < 1e-9);
+        let again = world
+            .body(result[0])
+            .faces()
+            .find(|f| f.name() == world.face(chamfer).name())
+            .expect("the chamfer, by its name")
+            .id();
+        assert_eq!(
+            at(&world, again),
+            [at_top, at_side],
+            "each offset at the support it was at"
+        );
+    }
+
+    #[test]
+    fn a_face_that_caps_a_chamfer_is_no_support_and_the_chamfer_stays() {
+        // The chamfer of 1 on the top edge y = 0 of the block; the side x = 40, which caps it, moved out by 3: the
+        // chamfer is no blend of that side and stays as it is, grown up to the side with its surface. The block
+        // 43 × 40 × 20 less the prism 1/2 · 1 · 1 · 43.
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
         let top_edge = edge(&world, body, Vec3::new(0.0, 0.0, 20.0), Vec3::new(40.0, 0.0, 20.0));
         let one = Law::Constant(1.0);
-        let chamfer = blended(&mut world, body, &[top_edge], BlendSection::Chamfer(one.clone(), one))[0];
+        blended(&mut world, body, &[top_edge], BlendSection::Chamfer(one.clone(), one));
+        let cap = facing(&world, body, Vec3::X);
+        assert_eq!(taken_out(&world, body, &|f| f == cap), vec![]);
+        let result = moved(&mut world, body, &[cap], 3.0).expect("the side moves");
+        let volume = volume_of_one(&mut world, &result);
+        assert!((volume - (43.0 * 800.0 - 21.5)).abs() < 1e-6, "{volume}");
+    }
+
+    #[test]
+    fn a_ring_round_on_a_moved_end_is_built_again_around_it() {
+        // The cylinder of radius 10 from z = 0 to 20, the rim of its top rounded by 2: a ring between the top and the
+        // mantle. The top moved out by 5: the ring is taken out, the closed sharp edge comes back, and the ring is built
+        // again around the rim at z = 25. The cylinder of height 25 less the ring 2π · (10 − c) · (1 − π/4) · 4, with c
+        // the distance of the centroid of the region cut off at a right corner of a round of 2 from the corner side,
+        // 2 · (10 − 3π) / (12 − 3π); the same as the sharp cylinder of height 25 rounded.
+        let top_rim = |world: &World, body: BodyId| -> EdgeId {
+            let top = facing(world, body, Vec3::Z);
+            world.face(top).edges().next().expect("the rim of the top").id()
+        };
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+        let rim = top_rim(&world, body);
+        let ring = blended(&mut world, body, &[rim], BlendSection::Circular(Law::Constant(2.0)))[0];
+        assert_eq!(world.face(ring).loops().count(), 2, "a ring band");
         let top = facing(&world, body, Vec3::Z);
-        assert_eq!(
-            moved(&mut world, body, &[top], 2.0),
-            Err(LocalOperationError::Rebuild(RebuildError::InTheWay(chamfer)))
-        );
+        let result = moved(&mut world, body, &[top], 5.0).expect("the ring is built again");
+        let volume = volume_of_one(&mut world, &result);
+        let c = 2.0 * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
+        let by_hand = PI * 100.0 * 25.0 - 2.0 * PI * (10.0 - c) * (1.0 - PI / 4.0) * 4.0;
+        assert!((volume - by_hand).abs() < 1e-6, "{volume} against {by_hand}");
+
+        let mut general = World::new();
+        let sharp = column(&mut general, 1, 0.0, 0.0, 10.0, 0.0, 25.0);
+        let rim = top_rim(&general, sharp);
+        blended(&mut general, sharp, &[rim], BlendSection::Circular(Law::Constant(2.0)));
+        let expected = general.body(sharp).mass_properties(1e-9).expect("converges").volume;
+        assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
+    }
+
+    #[test]
+    fn a_conic_round_follows_a_moved_face_with_its_section() {
+        // The vertical edge of the block rounded with a conic of radius 5 and rho 0.3, the side y = 40 moved out by 1:
+        // the conic is built again on the edge at (40, 41) with its section. The same as the sharp block with the side
+        // moved and then rounded.
+        let section = || BlendSection::Conic {
+            radius: Law::Constant(5.0),
+            rho: Law::Constant(0.3),
+        };
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let vertical = edge(&world, body, Vec3::new(40.0, 40.0, 0.0), Vec3::new(40.0, 40.0, 20.0));
+        let conic = blended(&mut world, body, &[vertical], section())[0];
+        let side = facing(&world, body, Vec3::Y);
+        let result = moved(&mut world, body, &[side], 1.0).expect("the conic is built again");
+        let volume = volume_of_one(&mut world, &result);
+        let again = world
+            .body(result[0])
+            .faces()
+            .find(|f| f.name() == world.face(conic).name())
+            .expect("the conic, by its name");
+        assert_eq!(again.blend(), world.face(conic).blend());
+
+        let mut general = World::new();
+        let sharp = block(&mut general, 1, Vec3::ZERO, Vec3::new(40.0, 41.0, 20.0));
+        let vertical = edge(&general, sharp, Vec3::new(40.0, 41.0, 0.0), Vec3::new(40.0, 41.0, 20.0));
+        blended(&mut general, sharp, &[vertical], section());
+        let expected = general.body(sharp).mass_properties(1e-9).expect("converges").volume;
+        assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
     }
 
     #[test]
@@ -573,10 +706,19 @@ pub(crate) mod tests {
             .spines
             .iter()
             .map(|spine| {
-                let supports: Vec<Name> = work.edge(spine.edges[0]).faces().map(|f| f.name().clone()).collect();
+                let names = spine.supports.map(|s| world.face(s).name().clone());
+                let edges = edges_between(&work, sharp[0], [&names[0], &names[1]]);
+                let named = |n: &Name| {
+                    work.edge(edges[0])
+                        .faces()
+                        .find(|f| f.name() == n)
+                        .expect("a support")
+                        .id()
+                };
                 Spine {
-                    edges: edges_between(&work, sharp[0], [&supports[0], &supports[1]]),
+                    supports: [named(&names[0]), named(&names[1])],
                     section: Arc::new(BlendSection::Circular(Law::Constant(6.0))),
+                    edges,
                     ..spine.clone()
                 }
             })

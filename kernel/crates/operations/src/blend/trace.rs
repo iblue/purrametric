@@ -83,7 +83,8 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, VertexRef, World,
+    BlendKind, BlendSide, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, VertexRef,
+    World,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -10039,6 +10040,7 @@ impl<'w> Builder<'w> {
         let (a, b) = piece.range;
         let chain = &self.chains[piece.chain];
         let mut loops = Vec::with_capacity(2);
+        let mut contacts = Vec::new();
         for side in 0..2 {
             let support = piece.supports[side];
             let face = self.world.face(support);
@@ -10092,6 +10094,8 @@ impl<'w> Builder<'w> {
                     self.ring_segments((index, piece), side, &crossings, met)?
                 }
             };
+            let blend_side = self.blend_side(piece, side);
+            contacts.extend(used.iter().map(|u| (u.curve, blend_side)));
             let split = used.len() > 1;
             let mut uses = if side == 0 { used } else { reversed(&used) };
             if !chain.convex {
@@ -10119,6 +10123,7 @@ impl<'w> Builder<'w> {
             },
             blend: BlendKind::Section(chain.sections[&piece.edge].clone()),
             loops,
+            contacts,
         })
     }
 
@@ -11502,6 +11507,7 @@ impl<'w> Builder<'w> {
             surface,
             facing: section.facing,
             blend: BlendKind::End,
+            contacts: Vec::new(),
         })
     }
 
@@ -11711,6 +11717,7 @@ impl<'w> Builder<'w> {
             surface: sphere,
             facing,
             blend: BlendKind::Corner,
+            contacts: Vec::new(),
         })
     }
 
@@ -12077,9 +12084,13 @@ impl<'w> Builder<'w> {
             return Err(BlendError::TooBig(piece.edge, (beside.lo() + beside.hi()) / 2.0));
         }
         let mut sides: [Vec<SheetUse>; 2] = [Vec::new(), Vec::new()];
+        let mut contacts = Vec::new();
         for (side, (uses, out)) in sides.iter_mut().zip(segments).enumerate() {
+            let blend_side = self.blend_side(piece, side);
             for s in out {
-                uses.push(self.contact_use(piece, side, s)?);
+                let used = self.contact_use(piece, side, s)?;
+                contacts.push((used.curve, blend_side));
+                uses.push(used);
             }
         }
         let [start, end] = closings;
@@ -12102,7 +12113,27 @@ impl<'w> Builder<'w> {
             facing,
             blend: BlendKind::Section(chain.sections[&piece.edge].clone()),
             loops: vec![align_uses(&piece.blended.surface, &uses, &self.curves, facing)],
+            contacts,
         })
+    }
+
+    /// The side of the blend of `piece` on which its support `side` (0 left, 1 right of the piece, [`support_lanes`])
+    /// lies, as its face records it ([`BlendSide`]): on the left of the direction in which the section of the face
+    /// reads, seen from outside the material, where the lane of that support on the blended edge runs in that
+    /// direction. The face records the own section of the edge ([`Chain::sections`]): the offsets of a chamfer read in
+    /// the direction of the chain, a course in that of the edge.
+    ///
+    /// # Cost
+    /// O(log edges of the chain).
+    fn blend_side(&self, piece: &TracedPiece, side: usize) -> BlendSide {
+        let chain = &self.chains[piece.chain];
+        let lane = support_lanes(self.world.edge(piece.edge), piece.convex)[side];
+        let reads_along_edge = !chain.sections[&piece.edge].is_chord() || chain.runs_along[&piece.edge];
+        if (lane.direction() == Direction::Along) == reads_along_edge {
+            BlendSide::Left
+        } else {
+            BlendSide::Right
+        }
     }
     /// The use of a segment of a contact curve in the loop of its piece, forwards, adding its curve: the contact curve
     /// itself over the segment, or the edge it lies on with the curve of the contact on the blend mapped to the

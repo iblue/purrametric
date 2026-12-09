@@ -106,7 +106,8 @@ impl World {
                 direction: l.direction,
                 pcurve: l.pcurve,
             };
-            self.new_lane(l.r#loop, at, spec);
+            let new = self.new_lane(l.r#loop, at, spec);
+            self.lanes.get_mut(new).blend_side = l.blend_side;
         }
         Some(piece)
     }
@@ -141,6 +142,9 @@ impl World {
         d.lanes = [Some(lane), None];
         self.edges.get_mut(edge).lanes = [other, None];
         self.lanes.get_mut(lane).edge = detached;
+        // Neither lane has a face across it any more.
+        self.forget_across(edge);
+        self.forget_across(detached);
         detached
     }
 
@@ -525,6 +529,7 @@ impl World {
             let edge = self.lanes.get(lane).edge;
             self.unlink_lane(lane);
             self.lanes.remove(lane);
+            self.forget_across(edge);
             if self.edges.get(edge).lane_count() == 0 {
                 bare.push(edge);
             }

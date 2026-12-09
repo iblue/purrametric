@@ -27,7 +27,8 @@ impl World {
     /// Removes the face in cascade: its loops and lanes (each removed from the lanes of its edge), then the edges left
     /// without lanes, in the order they occurred, then the vertices left without edges. First the lanes, then the
     /// edges: an edge with both lanes in this face (a slit) is removed once. The shell stays, even if it becomes
-    /// empty; `regroup_shells` or `remove_body` clears it.
+    /// empty; `regroup_shells` or `remove_body` clears it. A lane of another face across it no longer records the side
+    /// of a blend ([`crate::BlendSide`]): the support it named is gone.
     ///
     /// # Cost
     /// O(lanes of the face).
@@ -40,6 +41,7 @@ impl World {
                 let edge = self.lanes.get(lane).edge;
                 self.unlink_lane(lane);
                 self.lanes.remove(lane);
+                self.forget_across(edge);
                 if self.edges.get(edge).lane_count() == 0 {
                     bare.push(edge);
                 }
@@ -55,6 +57,8 @@ impl World {
     /// Removes the face with its loops and lanes (each removed from the lanes of its edge), and nothing else: its edges
     /// and vertices stay, an edge perhaps without lanes, for faces that replace it on the same edges (the regions a face
     /// is split into where they are planned on its edges before they exist). The shell stays, even if it becomes empty.
+    /// The lanes of other faces across it keep the side of a blend they record ([`crate::BlendSide`]): the faces that
+    /// replace it are pieces of the same support.
     ///
     /// # Cost
     /// O(lanes of the face).
@@ -195,6 +199,30 @@ impl World {
             .expect("a loop is listed at its face, kept by every method");
         loops.remove(i);
         self.loops.remove(r#loop);
+    }
+
+    /// Clears the side of a blend that the lanes on `edge` record ([`crate::BlendSide`]): the face across them is gone
+    /// or another one.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn forget_across(&mut self, edge: EdgeId) {
+        for lane in self.edges.get(edge).lanes.into_iter().flatten() {
+            self.lanes.get_mut(lane).blend_side = None;
+        }
+    }
+
+    /// Clears the side of a blend that the lanes `lanes` record, those of them that still exist: they are no lanes of
+    /// that blend any more.
+    ///
+    /// # Cost
+    /// O(lanes).
+    pub(crate) fn forget_sides(&mut self, lanes: &[LaneId]) {
+        for &lane in lanes {
+            if self.lanes.try_get(lane).is_some() {
+                self.lanes.get_mut(lane).blend_side = None;
+            }
+        }
     }
 
     /// Removes the lane from the lanes of its edge, keeping the first slot filled; the loop is left to the caller.

@@ -59,8 +59,8 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, LaneSpec, LoopSpec,
-    VertexId, VertexRef, World,
+    BlendSide, BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, LaneSpec,
+    LoopSpec, VertexId, VertexRef, World,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -3059,13 +3059,19 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         };
         let mut edges = Vec::with_capacity(plan.edges.len());
         let mut edge_of: BTreeMap<Image, EdgeId> = BTreeMap::new();
+        // The images of edges that join the images of their two faces, as the edges joined them.
+        let mut joins: BTreeSet<Image> = BTreeSet::new();
         let mut lane_plans: BTreeMap<LaneId, (&PCurve, bool, Image)> = BTreeMap::new();
         for ((image, edge), &(lo, hi)) in plan.edges.iter().zip(&plan.ranges) {
             let old = world.edge(image.edge());
             // The image of a smooth edge joins the offsets of its two faces as they joined. An image of a step
             // borders the step face across a sharp edge, and the image of an edge with one face in the skin joins
             // nothing yet.
-            let smooth = old.is_smooth() && matches!(image, Image::Of(_)) && edge.lanes.len() == FACES_OF_A_JOIN;
+            let joined = matches!(image, Image::Of(_)) && edge.lanes.len() == FACES_OF_A_JOIN;
+            if joined {
+                joins.insert(*image);
+            }
+            let smooth = old.is_smooth() && joined;
             let (start, end) = (at(old.start(), *image, 0), at(old.end(), *image, 1));
             let (start, end) = if edge.reversed { (end, start) } else { (start, end) };
             let new = world.add_edge(edge.curve.clone(), lo, hi, start, end, Some(edge.tol), None);
@@ -3134,6 +3140,9 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             let old = world.face(*id);
             let (facing, source) = (face.facing, old.name().clone());
             let blend = if face.identity { old.blend().cloned() } else { None };
+            // A blend face that keeps its place keeps the side of the blend on each lane along a contact curve whose
+            // edge joins it to its support as before; every other lane records none.
+            let mut sides: Vec<Option<BlendSide>> = Vec::new();
             let loops: Vec<LoopSpec> = old
                 .loops()
                 .map(|lane_loop| {
@@ -3151,12 +3160,14 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                             direction,
                             pcurve: pcurve.clone(),
                         });
+                        sides.push(lane.blend_side().filter(|_| blend.is_some() && joins.contains(&image)));
                         for &(corner, direction, pcurve) in after.get(&lane.id()).into_iter().flatten() {
                             lanes.push(LaneSpec {
                                 edge: corner,
                                 direction,
                                 pcurve: pcurve.clone(),
                             });
+                            sides.push(None);
                         }
                     }
                     LoopSpec { lanes }
@@ -3170,6 +3181,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                 blend,
                 loops,
             );
+            world.face_mut(new).set_blend_sides(&sides);
             made.push((*id, new));
         }
         let mut steps = Vec::with_capacity(plan.steps.len());

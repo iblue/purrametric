@@ -61,7 +61,8 @@ impl World {
     /// have no direction from their vertices. `pcurves` are the new curves in the parameter plane of the moved lanes,
     /// in the order of the lanes of `remove`, in the parameter of the curve of `keep`; empty if both edges have the
     /// same curve over the same range and run the same way, then the curves stay. `tol` is the new tolerance of
-    /// `keep`, computed by the caller.
+    /// `keep`, computed by the caller. The faces across the lanes are others than before: no lane of the merged edge
+    /// records the side of a blend ([`crate::BlendSide`]).
     ///
     /// # Preconditions
     /// Both edges have the same vertices (swapped with `opposite`), merged before with [`World::merge_vertices`], or
@@ -112,6 +113,7 @@ impl World {
         }
         self.edges.remove(remove);
         self.edges.get_mut(keep).tol = tol;
+        self.forget_across(keep);
     }
 
     /// Merges `remove` into `keep`, two faces on the same surface that share at least one edge, and returns the
@@ -143,6 +145,10 @@ impl World {
     /// edge on a surface periodic in both directions whose face is left without winding loops (g_f grows by one);
     /// [`World::remove_slit`] is balanced.
     ///
+    /// The lanes of `remove` that become lanes of `keep` keep the side of a blend they record ([`crate::BlendSide`])
+    /// where both faces are the same blend (two pieces of one blend face); in a face of another kind they are no lanes
+    /// of that blend.
+    ///
     /// # Preconditions
     /// `keep` ≠ `remove`, both in the same shell; at least one edge has one lane in each at one place, and every such
     /// edge has its lanes running against each other (one `Along`, one `Against`); `pcurves` is empty or has one curve per
@@ -172,6 +178,7 @@ impl World {
         if !pcurves.is_empty() && pcurves.len() != lanes.len() {
             fail("a merge gives one curve in the parameter plane per lane of the removed face, or none");
         }
+        let other_blend = k.blend != r.blend;
         let mut shared: Vec<(EdgeId, LaneId, LaneId)> = Vec::new();
         for &q in &lanes {
             let Some(p) = self.lane(q).partner().filter(|p| p.face().id() == keep) else {
@@ -206,6 +213,9 @@ impl World {
             } else {
                 self.join_at(p, q);
             }
+        }
+        if other_blend {
+            self.forget_sides(&lanes);
         }
         self.faces.get_mut(keep).name = Name::merged_or_single(names.to_vec());
         ends.sort_unstable();
@@ -268,6 +278,10 @@ impl World {
         if shares_an_edge {
             fail("faces united at a vertex share no edge there");
         }
+        if k.blend != r.blend {
+            let moved: Vec<LaneId> = self.face(remove).lanes().map(|l| l.id()).collect();
+            self.forget_sides(&moved);
+        }
         let (into, round) = (self.lanes.get(a).r#loop, self.lanes.get(c).r#loop);
         // The loop of `remove` from the lane after c, which leaves the vertex, around to c.
         let (_, from_c) = self.arcs(round, c, c);
@@ -300,7 +314,8 @@ impl World {
     ///
     /// `keep` gets the tolerance `tol`, which the caller computes, `smooth` only if both were smooth, and
     /// [`Name::merged_or_single`] of the names of both, without the name of an edge new in the feature; the name of
-    /// `vertex` goes with it.
+    /// `vertex` goes with it. A lane of `keep` keeps the side of a blend it records ([`crate::BlendSide`]) only where the
+    /// lane of the other edge in its loop records the same.
     ///
     /// Euler–Poincaré stays balanced: one vertex and one edge fewer.
     ///
@@ -397,6 +412,14 @@ impl World {
         for lane in o.lanes() {
             let l = self.lanes.get(lane).r#loop;
             let i = self.position(l, lane);
+            // The lane of the kept edge in the same loop goes on over the merged range: one contact curve of a blend
+            // only where both pieces record the same side.
+            let side = self.lanes.get(lane).blend_side;
+            if let Some(kept) = k.lanes().find(|&x| self.lanes.get(x).r#loop == l)
+                && self.lanes.get(kept).blend_side != side
+            {
+                self.lanes.get_mut(kept).blend_side = None;
+            }
             self.loops.get_mut(l).lanes.remove(i);
             self.unlink_lane(lane);
             self.lanes.remove(lane);

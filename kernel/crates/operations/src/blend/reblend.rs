@@ -30,43 +30,68 @@ use pm_numerics::{
     larger_tolerance,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, LaneId, VertexId, World};
+use pm_topology::{BlendKind, BlendSide, Direction, EdgeId, FaceId, Facing, LaneId, VertexId, World};
 
 use super::definition::Chain;
 use super::sheet::AcrossTheData;
 use super::stitch::{PlannedLane, align, merge_extension};
 use super::trace::{Continuations, beyond_vertex};
 
-/// How far the search for a sharp edge goes beyond the round on top of it, as a multiple of the radius of the round:
-/// the sharp vertex lies r · tan(θ/2) beyond the end of the contact curve, with θ the turning angle of the faces, and
-/// 64 covers a turn of 178 degrees, the sharpest spike a round of a model is seen on. A sharper one fails as not found.
-/// A ball that stands still on a round lies that far from the vertex of the edge beside it as well.
+/// How far the search for a sharp edge goes beyond the blend on top of it, as a multiple of the largest size of its
+/// cross section (the radius of a round, the larger offset of a chamfer): the sharp vertex lies r · tan(θ/2) beyond the
+/// end of the contact curve, with θ the turning angle of the faces, and 64 covers a turn of 178 degrees, the sharpest
+/// spike a round of a model is seen on. A sharper one fails as not found. A ball that stands still on a round lies that
+/// far from the vertex of the edge beside it as well.
 pub(super) const SHARP_EDGE_REACH: f64 = 64.0;
 
 /// The points at which a cross curve of a round is sampled: an arc is known by three points on one sphere.
 const CROSS_SAMPLES: usize = 3;
 
-/// A round taken out of a body, to be built again: the sharp edges it stands on, its cross section and its name.
+/// A blend taken out of a body, to be built again: the sharp edges it stands on, its cross section, its supports and its
+/// name.
 ///
-/// Invariant: `edges` is not empty; the edges are sharp edges of one body between the same two faces, the supports of
-/// the round. Established by [`unblend`], which makes one edge per round, and by the local operation, which finds the
-/// edges between the supports in its result.
+/// Invariant: `edges` is not empty; the edges are sharp edges of one body between `supports[0]` and `supports[1]`.
+/// Established by [`unblend`], which makes one edge per blend, and by the local operation, which finds the edges
+/// between the supports in its result.
 #[derive(Clone, Debug)]
 pub(crate) struct Spine {
-    /// The face of the round in the body it was taken out of.
+    /// The face of the blend in the body it was taken out of.
     pub round: FaceId,
-    /// The sharp edges under the round.
+    /// The sharp edges under the blend.
     pub edges: Vec<EdgeId>,
-    /// The cross section of the round.
+    /// The cross section of the blend as its face recorded it: read in a direction that has `supports[0]` on its left,
+    /// seen from outside the material ([`pm_topology::BlendSide`]).
     pub section: Arc<BlendSection>,
-    /// The name of the round, which its new faces keep.
+    /// The faces the blend stands on, on its left and on its right.
+    pub supports: [FaceId; 2],
+    /// The name of the blend, which its new faces keep.
     pub name: Option<Name>,
+}
+
+impl Spine {
+    /// The cross section as the chain of the blend takes it, whose direction is that of the first of its edges
+    /// ([`super::BlendChainSpec::section`]): as recorded where the lane of the left support on that edge runs along
+    /// it, which puts that support on the left of the edge, with its sides exchanged otherwise
+    /// ([`BlendSection::swapped`]).
+    ///
+    /// # Cost
+    /// O(1); a clone of the courses of an exchanged chamfer.
+    pub(crate) fn section_along_edges(&self, world: &World) -> Arc<BlendSection> {
+        let lane = world
+            .edge(self.edges[0])
+            .lane_in(self.supports[0])
+            .expect("the edges of a spine lie between its supports");
+        match lane.direction() {
+            Direction::Along => self.section.clone(),
+            Direction::Against => BlendSection::swapped(&self.section),
+        }
+    }
 }
 
 /// What [`unblend`] did to the body.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Unblended {
-    /// The sharp edges, one per round, the largest radius first. The order of the rounds is not recorded in the body,
+    /// The sharp edges, one per blend, the largest size first. The order of the rounds is not recorded in the body,
     /// and a ball rolls on over a larger round where it cannot over a smaller one: the smaller round goes last.
     pub spines: Vec<Spine>,
     /// Per sharp vertex the vertex at the end of the contact curve that it stands for.
@@ -181,70 +206,101 @@ pub(super) fn older_rounds(world: &World, chains: &[Chain]) -> Vec<FaceId> {
     rounds.into_iter().collect()
 }
 
-/// One round as read from its face.
+/// One blend as read from its face.
 ///
-/// Invariant: `supports` are two different faces outside the rounds taken out. `ends` holds per end of the round its
-/// contact curve's vertex on each support, in the order of `supports`; empty for a ring between two closed contact
-/// curves.
+/// Invariant: `supports` are two different faces outside the blends taken out, on the left and on the right of the
+/// blend ([`BlendSide`]). `ends` holds per end of the band its contact curve's vertex on each support, in the order of
+/// `supports`; empty for a ring between two closed contact curves. `size` is the largest size of `section`.
 #[derive(Clone, Debug)]
 struct Round {
     face: FaceId,
     section: Arc<BlendSection>,
-    radius: f64,
+    size: f64,
     supports: [FaceId; 2],
     ends: Option<[[VertexId; 2]; 2]>,
 }
 
-/// The round `f` of the rounds `out`, or none if its face is not a band between two supports: its contact curves run
-/// over more than two faces or onto a round taken out with it.
+/// The index of a side in the supports of a [`Round`]: the left one first.
+fn slot(side: BlendSide) -> usize {
+    match side {
+        BlendSide::Left => 0,
+        BlendSide::Right => 1,
+    }
+}
+
+/// The blend `f` of the blends `out`, read from what its face records: its cross section ([`BlendKind::Section`]) and,
+/// on every lane along a contact curve, the side of the support across it ([`BlendSide`]); every other lane is an end.
+/// None if its face is no band between two supports: it has no cross section; a side has no lane, or lanes across two
+/// faces, or across a blend taken out with it; both sides lie on one face; or the lanes of each side are not one run of
+/// its one loop (a band that ends at vertices) or one whole loop of its two (a ring).
+///
+/// # Cost
+/// O(lanes of the face).
 fn read_round(world: &World, out: &BTreeSet<FaceId>, f: FaceId) -> Option<Round> {
     let face = world.face(f);
     let Some(BlendKind::Section(section)) = face.blend() else {
         return None;
     };
-    let radius = section.constant_size()?;
-    let contact = |lane: pm_topology::LaneRef<'_>| -> Option<FaceId> {
-        let e = lane.edge();
+    let mut across: [Option<FaceId>; 2] = [None, None];
+    for lane in face.lanes() {
+        let Some(side) = lane.blend_side() else { continue };
         let other = lane.partner()?.face().id();
-        (e.is_smooth() && !out.contains(&other) && other != f).then_some(other)
-    };
-    let loops: Vec<_> = face.loops().collect();
-    let (supports, ends) = match loops[..] {
-        [a, b] => {
-            let around = |l: pm_topology::LoopRef<'_>| -> Option<FaceId> {
-                let mut supports = l.lanes().map(contact);
-                let first = supports.next()??;
-                supports.all(|s| s == Some(first)).then_some(first)
-            };
-            ([around(a)?, around(b)?], None)
+        if out.contains(&other) || other == f {
+            return None;
         }
-        [l] => {
-            let lanes: Vec<_> = l.lanes().collect();
-            let kinds: Vec<Option<FaceId>> = lanes.iter().map(|&x| contact(x)).collect();
-            let n = lanes.len();
-            let begin = (0..n).find(|&i| kinds[i].is_some() && kinds[(i + n - 1) % n] != kinds[i])?;
-            let mut runs: Vec<(FaceId, VertexId, VertexId)> = Vec::new();
-            for k in 0..n {
-                let i = (begin + k) % n;
-                let Some(support) = kinds[i] else { continue };
-                let (start, end) = (lanes[i].start_vertex()?.id(), lanes[i].end_vertex()?.id());
-                match runs.last_mut() {
-                    Some(run) if run.0 == support && run.2 == start => run.2 = end,
-                    _ => runs.push((support, start, end)),
-                }
-            }
-            let [a, b] = runs[..] else { return None };
-            ([a.0, b.0], Some([[a.2, b.1], [a.1, b.2]]))
+        match across[slot(side)] {
+            Some(known) if known != other => return None,
+            _ => across[slot(side)] = Some(other),
         }
-        _ => return None,
-    };
+    }
+    let supports = [across[0]?, across[1]?];
     if supports[0] == supports[1] {
         return None;
     }
+    let loops: Vec<_> = face.loops().collect();
+    let ends = match loops[..] {
+        [a, b] => {
+            let whole = |l: pm_topology::LoopRef<'_>| -> Option<BlendSide> {
+                let mut sides = l.lanes().map(|x| x.blend_side());
+                let first = sides.next()??;
+                sides.all(|s| s == Some(first)).then_some(first)
+            };
+            if whole(a)? == whole(b)? {
+                return None;
+            }
+            None
+        }
+        [l] => {
+            let lanes: Vec<_> = l.lanes().collect();
+            let sides: Vec<Option<BlendSide>> = lanes.iter().map(|x| x.blend_side()).collect();
+            let n = lanes.len();
+            let begin = (0..n).find(|&i| sides[i].is_some() && sides[(i + n - 1) % n] != sides[i])?;
+            let mut runs: Vec<(BlendSide, VertexId, VertexId)> = Vec::new();
+            for k in 0..n {
+                let i = (begin + k) % n;
+                let Some(side) = sides[i] else { continue };
+                let (start, end) = (lanes[i].start_vertex()?.id(), lanes[i].end_vertex()?.id());
+                match runs.last_mut() {
+                    Some(run) if run.0 == side && run.2 == start => run.2 = end,
+                    _ => runs.push((side, start, end)),
+                }
+            }
+            let [a, b] = runs[..] else { return None };
+            // Along the loop run a, an end, run b and the other end: per end the vertex of each run there, that of a
+            // first, then in the order of the supports.
+            let ends = [[a.2, b.1], [a.1, b.2]];
+            match (a.0, b.0) {
+                (BlendSide::Left, BlendSide::Right) => Some(ends),
+                (BlendSide::Right, BlendSide::Left) => Some(ends.map(|[x, y]| [y, x])),
+                (BlendSide::Left, BlendSide::Left) | (BlendSide::Right, BlendSide::Right) => return None,
+            }
+        }
+        _ => return None,
+    };
     Some(Round {
         face: f,
         section: section.clone(),
-        radius,
+        size: section.max_size(),
         supports,
         ends,
     })
@@ -273,11 +329,11 @@ struct Work {
     stands_for: BTreeMap<VertexId, VertexId>,
 }
 
-/// The sharp vertex at the vertex `p` of a contact curve on support `on` of a round: the one edge outside the rounds
-/// that ends at `p` on `on`, continued over `p` up to the surface of the other support, `beyond`; the edge grows
-/// there ([`Growth`]). `Some(None)` where no such edge ends at `p`, as the contact curve goes on along the rim of its
-/// support. None if the round has no such vertex: more than one edge ends there, one lies on `beyond` already, the
-/// continuation misses the surface, or the curve of the edge on a face does not continue.
+/// The sharp vertex at the vertex `p` of a contact curve on support `on` of a blend whose largest size is `size`: the
+/// one edge outside the blends that ends at `p` on `on`, continued over `p` up to the surface of the other support,
+/// `beyond`; the edge grows there ([`Growth`]). `Some(None)` where no such edge ends at `p`, as the contact curve goes
+/// on along the rim of its support. None if the blend has no such vertex: more than one edge ends there, one lies on
+/// `beyond` already, the continuation misses the surface, or the curve of the edge on a face does not continue.
 ///
 /// # Cost
 /// An intersection of a curve and a surface; where the data of the edge end within the reach, the continuation of the
@@ -288,7 +344,7 @@ fn sharp_vertex(
     out: &BTreeSet<FaceId>,
     p: VertexId,
     (on, beyond): (FaceId, FaceId),
-    radius: f64,
+    size: f64,
 ) -> Option<Option<VertexId>> {
     let arrivals: Vec<EdgeId> = world
         .vertex(p)
@@ -314,11 +370,11 @@ fn sharp_vertex(
     // The edge grows beyond p along its curve, or along its continuation where its data end before the reach, as the
     // sheet of a blend grows along an edge ([`beyond_vertex`]). The world changes between the questions of an unblend,
     // so the continuation is that of this question alone.
-    let along = beyond_vertex(e, t_p, SHARP_EDGE_REACH * radius, at_start, &Continuations::new())?;
+    let along = beyond_vertex(e, t_p, SHARP_EDGE_REACH * size, at_start, &Continuations::new())?;
     let range = along.range;
     let other = world.face(beyond);
     let mut tol = floored_tolerance(e.tolerance());
-    let region = other.surface().grown_range(other.uv_box(), SHARP_EDGE_REACH * radius);
+    let region = other.surface().grown_range(other.uv_box(), SHARP_EDGE_REACH * size);
     // The faces of the edge carry an extension across its data with the curves that come with it; a curve of a lane
     // beyond an edge that goes on as it is holds only where it is exact, and is not offered.
     let carriers: Vec<Carrier<'_>> = along.across.as_ref().map_or_else(Vec::new, |across| {
@@ -443,7 +499,7 @@ fn sharp_ends(
         let round = &rounds[&face];
         let [s0, s1] = round.supports;
         for (p, sides) in [(vertices[0], (s0, s1)), (vertices[1], (s1, s0))] {
-            if let Some(vertex) = sharp_vertex(world, work, out, p, sides, round.radius).ok_or(face)? {
+            if let Some(vertex) = sharp_vertex(world, work, out, p, sides, round.size).ok_or(face)? {
                 match at.get(&group[i]) {
                     Some(&known) if known != vertex => return Err(face),
                     _ => {
@@ -473,11 +529,11 @@ struct SharpEdge {
     on: [PCurve; 2],
 }
 
-/// The sharp edge under the round `round` between its sharp vertices `ends`, none for a ring: the branch of the
-/// intersection of the surfaces of its supports between those vertices nearest the round.
+/// The sharp edge under the blend `round` between its sharp vertices `ends`, none for a ring: the branch of the
+/// intersection of the surfaces of its supports between those vertices nearest the blend, closed for a ring.
 fn sharp_edge(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> Option<SharpEdge> {
     let [a, b] = round.supports.map(|s| world.face(s));
-    let reach = SHARP_EDGE_REACH * round.radius;
+    let reach = SHARP_EDGE_REACH * round.size;
     let tol = larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance());
     let search = SearchRegion {
         uv_a: a.surface().grown_range(a.uv_box(), reach),
@@ -579,9 +635,31 @@ fn lane_from(
     ))
 }
 
-/// The runs of lanes of `face` on the rounds `out` as the path that replaces them: the growth of the edge before the
-/// run up to its sharp vertex, the sharp edge of each round the face supports, the growth of the edge after the run.
-/// None where the path does not close; a whole loop on rounds must have vertices: a ring round is not taken out.
+/// The direction in which a loop that ran along `lane`, a lane along a blend taken out, goes along the sharp edge
+/// `sharp` under that blend: the one in which the tangent of the sharp edge points the way of the lane, at the place
+/// of the sharp edge nearest the middle of the lane. `size`, the largest size of the blend, is the lever of the angle
+/// between the tangents. None where they are perpendicular within the tolerances of the two edges.
+///
+/// # Cost
+/// A projection onto the curve of the sharp edge and two derivatives.
+fn sense(world: &World, lane: pm_topology::LaneRef<'_>, sharp: EdgeId, size: f64) -> Option<Direction> {
+    let (e, s) = (lane.edge(), world.edge(sharp));
+    let middle = (e.t0() + e.t1()) / 2.0;
+    let (t, _) = s.curve().project(e.curve().eval(middle), s.t0(), s.t1());
+    let way = lane.tangent(middle).normalized()?;
+    let along = s.tangent(t).normalized()?;
+    match way.side_within(along, size, larger_tolerance(e.tolerance(), s.tolerance())) {
+        Comparison::Greater => Some(Direction::Along),
+        Comparison::Less => Some(Direction::Against),
+        Comparison::Within => None,
+    }
+}
+
+/// The runs of lanes of `face` on the blends `out` as the path that replaces them: the growth of the edge before the
+/// run up to its sharp vertex, the sharp edge of each blend the face supports, the growth of the edge after the run.
+/// A whole loop on blends goes around their sharp edges in the sense of the old loop ([`sense`] of its first lane),
+/// from the end of the first sharp edge it starts at; a ring alone, which has no ends, is the new loop. None where the
+/// path does not close.
 ///
 /// # Cost
 /// O(lanes of `face`), one alignment per run.
@@ -617,22 +695,29 @@ fn plan_reroutes(
             }
             let first = lanes[begin];
             let mut at = first.start_vertex().map(|v| v.id());
+            let mut path: Vec<PlannedLane> = Vec::new();
             if whole {
-                // A whole loop on rounds goes around the sharp edges of those rounds in the sense of the old loop: from
-                // the end of the first one nearer the start of its contact curve.
                 let round = first.partner()?.face().id();
-                let e = world.edge(sharp.get(&round)?.edge);
-                let from = first.start_vertex()?.data().point();
-                let (s, t) = (e.start()?, e.end()?);
-                let nearer = compare_exact(
-                    s.data().point().dist(from),
-                    t.data().point().dist(from),
-                    "two distances to the same point: the ends of the sharp edge lie apart by far more than any tolerance",
-                );
-                at = Some(if nearer == Ordering::Greater { t.id() } else { s.id() });
+                let (r, edge) = (rounds.get(&round)?, sharp.get(&round)?);
+                let direction = sense(world, first, edge.edge, r.size)?;
+                let e = world.edge(edge.edge);
+                if e.is_ring() {
+                    let side = r.supports.iter().position(|&s| s == face)?;
+                    path.push(PlannedLane {
+                        edge: edge.edge,
+                        direction,
+                        pcurve: edge.on[side].clone(),
+                    });
+                    if n != 1 {
+                        return None;
+                    }
+                    plans.push(rerouted(world, face, (first, first), &path));
+                    continue;
+                }
+                let (from, _) = direction.ordered(e.start()?, e.end()?);
+                at = Some(from.id());
             }
             let start = at;
-            let mut path: Vec<PlannedLane> = Vec::new();
             let mut step = |path: &mut Vec<PlannedLane>, edge: EdgeId, pcurve: PCurve| -> Option<()> {
                 let (lane, next) = lane_from(world, edge, at, pcurve)?;
                 at = next;
@@ -672,42 +757,58 @@ fn plan_reroutes(
             if path.is_empty() || (at != end && !whole) || (whole && at != start) {
                 return None;
             }
-            let surface = world.face(face).surface().clone();
-            let anchor = first.pcurve().eval(match first.direction() {
-                Direction::Along => first.edge().t0(),
-                Direction::Against => first.edge().t1(),
-            });
-            let lanes_aligned = align(&surface, &path, world, Some(anchor), world.face(face).facing());
-            plans.push(Reroute {
-                face,
-                from: first.id(),
-                to: lanes[last].id(),
-                lanes: lanes_aligned,
-            });
+            plans.push(rerouted(world, face, (first, lanes[last]), &path));
         }
     }
     Some(plans)
 }
 
-/// Takes the rounds `faces` out of the body and brings back the sharp edges under them: each support grows to its
-/// sharp edge with the other support, and each edge that ended on a contact curve or at an end of a round grows to the
+/// The rerouting of the lanes of `face` from `run.0` to `run.1` along `path`, its curves aligned on the surface of the
+/// face with the start of the first lane of the run.
+///
+/// # Cost
+/// One alignment of the path.
+fn rerouted(
+    world: &World,
+    face: FaceId,
+    (first, last): (pm_topology::LaneRef<'_>, pm_topology::LaneRef<'_>),
+    path: &[PlannedLane],
+) -> Reroute {
+    let surface = world.face(face).surface().clone();
+    let anchor = first.pcurve().eval(match first.direction() {
+        Direction::Along => first.edge().t0(),
+        Direction::Against => first.edge().t1(),
+    });
+    Reroute {
+        face,
+        from: first.id(),
+        to: last.id(),
+        lanes: align(&surface, path, world, Some(anchor), world.face(face).facing()),
+    }
+}
+
+/// Takes the blends `faces` out of the body and brings back the sharp edges under them: each support grows to its
+/// sharp edge with the other support, and each edge that ended on a contact curve or at an end of a blend grows to the
 /// sharp vertex at the end of that sharp edge. The edge keeps its ID, name and flags; the rest of the body is not
-/// touched.
+/// touched. A blend is read from what its face records ([`BlendKind::Section`] and the sides of its contact curves,
+/// [`pm_topology::BlendSide`]): its supports, its contact edges and its ends, for every cross section; a band that is a
+/// ring (no ends) comes out as a closed sharp edge.
 ///
 /// # Parameters
 /// - `world`: the world of the body, changed in place.
 /// - `faces`: the rounds to take out, faces of one body.
 ///
 /// # Returns
-/// The spines, one sharp edge per round, and the sharp vertices with the vertices they stand for.
+/// The spines, one sharp edge per blend, and the sharp vertices with the vertices they stand for.
 ///
 /// # Preconditions
-/// `faces` are faces of `world` with a blend of a constant circular section.
+/// `faces` are faces of `world`.
 ///
 /// # Errors
-/// The round that cannot be taken out: it is no band between two supports, its sharp edge or a sharp vertex at its
-/// ends cannot be found (an end of a round no edge reaches, such as a corner face), or a support or an edge that grows
-/// at its end cannot be rebuilt around it. The world is a working copy then and its state is meaningless.
+/// The blend that cannot be taken out: it is no band between two supports as its face records it (a corner or an end
+/// face, a band whose sides are not recorded), its sharp edge or a sharp vertex at its ends cannot be found (an end of
+/// a band no edge reaches, such as a corner face), or a support or an edge that grows at its end cannot be rebuilt
+/// around it. The world is a working copy then and its state is meaningless.
 ///
 /// # Cost
 /// Per round its lanes, two intersections of an edge with a surface and one of two surfaces; per support its lanes.
@@ -772,6 +873,7 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
             round: *f,
             edges: vec![sharp[f].edge],
             section: rounds[f].section.clone(),
+            supports: rounds[f].supports,
             name: world.face_name(*f),
         })
         .collect();
@@ -818,7 +920,10 @@ mod tests {
     use super::*;
     use crate::blend::NARROW_KINK;
     use crate::blend::{BlendCell, BlendChainSpec, BlendOptions, blend, definition};
-    use crate::boolean_tests::{block, name_all};
+    use crate::boolean_tests::{block, column, name_all};
+    use pm_naming::Name;
+    use pm_topology::BlendSide;
+    use std::f64::consts::PI;
 
     /// The relative target of the volumes.
     const VOLUME_TARGET: f64 = 1e-9;
@@ -843,11 +948,17 @@ mod tests {
 
     /// Rounds `edges` of `body` with the radius `r`, as one call.
     fn round(world: &mut World, body: BodyId, edges: &[EdgeId], r: f64) {
+        blended(world, body, edges, BlendSection::Circular(Law::Constant(r)));
+    }
+
+    /// Blends `edges` of `body` with `section`, one chain per edge, as one call.
+    fn blended(world: &mut World, body: BodyId, edges: &[EdgeId], section: BlendSection) {
+        let section = Arc::new(section);
         let specs: Vec<BlendChainSpec> = edges
             .iter()
             .map(|&e| BlendChainSpec {
                 edges: vec![e],
-                section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+                section: section.clone(),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             })
@@ -856,7 +967,45 @@ mod tests {
             BlendCell::Blend(e) => w.edge_name(e),
             BlendCell::Corner(v) | BlendCell::End(_, v) => w.vertex_name(v),
         };
-        blend(world, body, &specs, BlendOptions::default(), name).expect("the round");
+        blend(world, body, &specs, BlendOptions::default(), name).expect("the blend");
+    }
+
+    /// The blend faces of `body`.
+    fn blends(world: &World, body: BodyId) -> Vec<FaceId> {
+        world
+            .body(body)
+            .faces()
+            .filter(|f| f.blend().is_some())
+            .map(|f| f.id())
+            .collect()
+    }
+
+    /// The areas of the faces of `body` with their names.
+    fn areas(world: &World, body: BodyId) -> Vec<(Name, f64)> {
+        world
+            .body(body)
+            .faces()
+            .map(|f| (f.name().clone(), f.area().expect("converges")))
+            .collect()
+    }
+
+    /// Builds the blends of `unblended` again on `body`, each with its section along its edges.
+    fn blended_again(world: &mut World, body: BodyId, unblended: &Unblended) {
+        let specs: Vec<BlendChainSpec> = unblended
+            .spines
+            .iter()
+            .map(|spine| BlendChainSpec {
+                edges: spine.edges.clone(),
+                section: spine.section_along_edges(world),
+                skip_unblendable: false,
+                courses: SectionCourses::default(),
+            })
+            .collect();
+        let name = |w: &World, cell: BlendCell| match cell {
+            BlendCell::Blend(e) => w.edge_name(e),
+            BlendCell::Corner(v) | BlendCell::End(_, v) => w.vertex_name(v),
+        };
+        blend(world, body, &specs, BlendOptions::default(), name).expect("the blend again");
     }
 
     /// The four edges of the top of the plate.
@@ -921,6 +1070,92 @@ mod tests {
         assert!((volume(&world, body) - 8000.0).abs() < 1e-6);
         // The edges under the rim keep their identity: the vertical edges grew, as the chains of a new round ask.
         edge(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0));
+    }
+
+    #[test]
+    fn taking_out_a_chamfer_brings_back_the_sharp_edge_with_each_support_on_its_side() {
+        // The chamfer of offsets 1 and 2 on the top edge y = 0 of the plate: taken out, the plate is whole again, the
+        // spine stands on the top and the front with the support of the left offset first, as the face recorded it,
+        // and the chamfer built again from the spine is the same chamfer: every face keeps its area.
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let e = top_rim(&world, body)[0];
+        blended(
+            &mut world,
+            body,
+            &[e],
+            BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)),
+        );
+        let before = areas(&world, body);
+        let chamfer = blends(&world, body);
+        let left = world
+            .face(chamfer[0])
+            .lanes()
+            .find(|l| l.blend_side() == Some(BlendSide::Left))
+            .and_then(|l| l.partner())
+            .expect("a support on the left")
+            .face()
+            .id();
+        let unblended = unblend(&mut world, &chamfer).expect("a band between two supports");
+        assert!(world.check_topology(pm_topology::CheckScope::Operation).is_empty());
+        assert_eq!(world.body(body).faces().count(), 6);
+        assert!((volume(&world, body) - 8000.0).abs() < 1e-6);
+        let [spine] = &unblended.spines[..] else {
+            panic!("one spine");
+        };
+        assert_eq!(spine.supports[0], left);
+        assert!(matches!(spine.section.constant_offsets(), Some(offsets) if offsets == [1.0, 2.0]));
+        name_all(&mut world);
+        blended_again(&mut world, body, &unblended);
+        let after = areas(&world, body);
+        assert_eq!(after.len(), before.len());
+        for (name, area) in &before {
+            let again = after
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|&(_, a)| a)
+                .expect("the face, by its name");
+            assert!((again - area).abs() < 1e-9, "{name:?}: {again} against {area}");
+        }
+    }
+
+    #[test]
+    fn taking_out_a_ring_round_brings_back_the_closed_edge_between_its_supports() {
+        // The rim of the top of the cylinder of radius 10 and height 20 rounded by 2: a ring between the top and the
+        // mantle. Taken out, the cylinder is whole again with the closed rim between them, and the ring built again on
+        // it has the volume it had.
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+        name_all(&mut world);
+        let rim = world
+            .body(body)
+            .edges()
+            .find(|e| e.is_ring() && e.curve().eval(0.0).z > 10.0)
+            .map(|e| e.id())
+            .expect("the top rim");
+        round(&mut world, body, &[rim], 2.0);
+        let rounded = volume(&world, body);
+        let ring = blends(&world, body);
+        assert_eq!(world.face(ring[0]).loops().count(), 2, "a ring band");
+        let unblended = unblend(&mut world, &ring).expect("a ring between two supports");
+        name_all(&mut world);
+        assert!(world.deep_check(None).is_empty());
+        assert_eq!(world.body(body).faces().count(), 3);
+        assert!((volume(&world, body) - PI * 100.0 * 20.0).abs() < 1e-6);
+        let [spine] = &unblended.spines[..] else {
+            panic!("one spine");
+        };
+        let [edge] = spine.edges[..] else {
+            panic!("one closed edge");
+        };
+        assert!(world.edge(edge).is_ring());
+        let mut faces: Vec<FaceId> = world.edge(edge).lanes().map(|l| l.face().id()).collect();
+        let mut supports = spine.supports.to_vec();
+        faces.sort();
+        supports.sort();
+        assert_eq!(faces, supports);
+        blended_again(&mut world, body, &unblended);
+        assert!((volume(&world, body) - rounded).abs() < 1e-6);
     }
 
     #[test]

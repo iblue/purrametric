@@ -59,15 +59,16 @@ impl World {
     ///
     /// A rigid motion is the special case s = 1: every factor is exactly 1, every parameter, range and tolerance stays,
     /// and every curve and surface keeps its parametrization. Everything else stays too: the IDs and the connections,
-    /// the names, the smoothness of the edges and the blends' kinds.
+    /// the names, the smoothness of the edges, the blends' kinds and the sides of their contact curves.
     ///
     /// A reflection reverses the orientation of space, and the image of a surface keeps S_u × S_v as its normal, which
     /// then points against the image of the old normal. So every shell is reversed ([`World::reverse_shell`]):
     /// `facing` switches, every loop runs the other way round, and every face still covers the same part of its
     /// surface with its normal out of the material. E.g. the mirror image of a block is a block whose faces all are
     /// `Inward` on mirrored planes. The cross section of a blend ([`BlendKind::Section`]) belongs to the supports on the
-    /// left and on the right of the direction of the chain, seen from outside the material, and a reflection exchanges
-    /// left and right: the two offsets of a chamfer change places.
+    /// left and on the right of the direction of the chain, seen from outside the material, and the reversal exchanges
+    /// left and right: the two offsets of a chamfer change places, and so does the side every contact curve of a blend
+    /// records ([`crate::BlendSide`]).
     ///
     /// Every image is made before anything is written, so a body without an image stays as it was.
     ///
@@ -177,7 +178,8 @@ impl World {
             let face = self.faces.get_mut(f);
             face.surface = surface;
             if let Some(BlendKind::Section(section)) = &face.blend {
-                let image = BlendSection::similar(section, factor, t.is_mirror());
+                // The reflection exchanges the sides of a chamfer with the orientation, below.
+                let image = BlendSection::similar(section, factor, false);
                 // A circle under the factor 1 has no sides and stays the shared object it is.
                 if !Arc::ptr_eq(&image, section) {
                     face.blend = Some(BlendKind::Section(image));

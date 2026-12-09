@@ -30,7 +30,7 @@ use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_naming::Name;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, LoopSpec, VertexId, World};
+use pm_topology::{BlendSide, BodyId, BodyKind, EdgeId, FaceId, LoopSpec, VertexId, World};
 
 use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
@@ -302,16 +302,22 @@ fn rebuilt_without(world: &mut World, face: FaceId, closed: &[usize]) -> FaceId 
         old.name().clone(),
         old.blend().cloned(),
     );
-    let loops: Vec<LoopSpec> = old
-        .loops()
-        .enumerate()
-        .filter(|(k, _)| !closed.contains(k))
-        .map(|(_, l)| LoopSpec {
+    let kept = || {
+        old.loops()
+            .enumerate()
+            .filter(|(k, _)| !closed.contains(k))
+            .map(|(_, l)| l)
+    };
+    let loops: Vec<LoopSpec> = kept()
+        .map(|l| LoopSpec {
             lanes: l.lanes().map(|lane| lane.spec()).collect(),
         })
         .collect();
+    let sides: Vec<Option<BlendSide>> = kept().flat_map(|l| l.lanes()).map(|lane| lane.blend_side()).collect();
     world.strip_face(face);
-    world.add_face(shell, surface, facing, name, blend, loops)
+    let new = world.add_face(shell, surface, facing, name, blend, loops);
+    world.face_mut(new).set_blend_sides(&sides);
+    new
 }
 
 /// The solid of `feature` of `body`: a copy of its faces, closed by a cap on the surface of every foot (the face of
