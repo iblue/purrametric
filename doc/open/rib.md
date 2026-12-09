@@ -2,7 +2,7 @@
 
 Status: draft, not signed off.
 
-This document specifies the feature Rib: an open chain of a sketch (a line, a polyline, an arc, a spline) grows in the plane of its sketch to one side until the bodies close it off, as a slab of a thickness about that plane, and is added to the bodies. The wall of a contour that Extrude and Revolve sweep is specified in [thin-features.md](thin-features.md); the operations the Rib reuses (the prism of a profile, the cut of a tool at bodies, Add) are those of Extrude ([extrude-start-draft.md](extrude-start-draft.md)). How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies the feature Rib: an open chain of a sketch (a line, a polyline, an arc, a spline) grows in the plane of its sketch to one side until the bodies close it off, as a slab of a thickness about that plane, and is added to the bodies. The wall of a contour that Extrude and Revolve sweep is specified in [thin-features.md](thin-features.md); the operations the Rib reuses (the prism of a profile, the cut of a tool at bodies, Add) are those of Extrude ([extrude-start-draft.md](../extrude-start-draft.md)). How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 
@@ -268,4 +268,4 @@ The tutorial volumes are those of `tests/tutorial-parts/expected.json` of the ea
 
 - `README.md`: an entry Rib in the list of features, with a link to this document.
 - [thin-features.md](thin-features.md) links here; this document links to it.
-- [extrude-start-draft.md](extrude-start-draft.md): from the end up to the next body to open point 8 of this document (a rib normal to the sketch is a thin Extrude up to the next body).
+- [extrude-start-draft.md](../extrude-start-draft.md): from the end up to the next body to open point 8 of this document (a rib normal to the sketch is a thin Extrude up to the next body).

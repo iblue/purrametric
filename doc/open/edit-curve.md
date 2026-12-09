@@ -330,7 +330,7 @@ Part tests (translated from the earlier application's corpus):
 
 For the coordinator, in existing files:
 
-- [space-curves.md](space-curves.md), open points: link to this document.
-- [meownurbs.md](meownurbs.md), guides: an Edit Curve as a guide (see [curve-features.md](curve-features.md), principle 6).
-- [sketch-spline.md](sketch-spline.md): a link to this document as the place where a curve is shaped by control points outside a sketch.
+- [space-curves.md](../space-curves.md), open points: link to this document.
+- [meownurbs.md](../meownurbs.md), guides: an Edit Curve as a guide (see [curve-features.md](curve-features.md), principle 6).
+- [sketch-spline.md](../sketch-spline.md): a link to this document as the place where a curve is shaped by control points outside a sketch.
 - README.md, list of documents: this document.

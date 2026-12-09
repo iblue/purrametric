@@ -28,7 +28,7 @@ Every fillet profile is a ball and a curve between the ball's contacts with the 
 | Profile | The ball at a place | The curve between the contacts | Document |
 |---|---|---|---|
 | circular | radius r given | the arc of the ball (Principle 3) | this one |
-| conic | radius r given | the rational quadratic through the contacts with rho, tangent to the supports | [conic-fillet.md](conic-fillet.md) |
+| conic | radius r given | the rational quadratic through the contacts with rho, tangent to the supports | [conic-fillet.md](../conic-fillet.md) |
 | curvature continuous | radius r·q(shape) given | two transitions and a middle arc, G2 (G3) to the supports | [fillet-profiles.md](fillet-profiles.md) |
 | chord width | solved: its contacts lie w apart | the arc of the ball | [fillet-profiles.md](fillet-profiles.md) |
 | full round | solved: it touches a third support | the arc of the ball through the three contacts | [fillet-full-round.md](fillet-full-round.md) |
@@ -142,7 +142,7 @@ The cases follow from four questions: where the control places lie, how the cour
 | 20 | two control places within the minimum size of each other or of a vertex | one place (Proposal M) | equal values: one control; different values: `ControlsCoincide` |
 | 21 | a tangent edge of another set continues the chain | `ChainConflict` as today | as today |
 | 22 | the course varies at a cliff edge | the ball rolls along the cliff with the radius of its place | the overflow table |
-| 23 | a conic with a rho course and a radius course | each value its own course over the same kind of places | the conic of [conic-fillet.md](conic-fillet.md) at each place; no fold |
+| 23 | a conic with a rho course and a radius course | each value its own course over the same kind of places | the conic of [conic-fillet.md](../conic-fillet.md) at each place; no fold |
 | 24 | a straight edge between two planes, straight radius course (the old domain) | the sections lie in the planes across the edge; the surface is an oblique circular cone | procedural surface; exactly an oblique cone (open point 4) |
 
 ## Feature definition
@@ -264,7 +264,7 @@ Nothing new is needed in pm-numerics. The spline is a tridiagonal (periodic: cyc
 - **A constant course** folds where today's blend folds: cylinder, torus, sphere, and extrusion or sweep of the conic.
 - **A varying course** is the procedural `BlendSurface`. Per station it holds the ball's centre, the contacts and their parameters (today's 13 coordinates), and it is fitted as today in quintic pieces along u.
   - The section across is the arc of the great circle through the contacts about the ball's centre.
-  - For a conic it is the conic through the contacts with the rho of the place. The procedural surface does not know the conic today (`Unsupported.Surface`, the open point of [conic-fillet.md](conic-fillet.md)), so a varying conic fails with `Unsupported.Surface` until it does.
+  - For a conic it is the conic through the contacts with the rho of the place. The procedural surface does not know the conic today (`Unsupported.Surface`, the open point of [conic-fillet.md](../conic-fillet.md)), so a varying conic fails with `Unsupported.Surface` until it does.
 - **A straight course on two planes along a straight edge** gives an oblique circular cone: each section lies in the plane across the edge with a linear radius and a linearly moving centre. That surface is exactly a ruled rational surface of degree (2, 1). It is the special case of open point 4.
 
 ## Contracts
@@ -441,8 +441,8 @@ Each part test also runs its constant counterpart as the special case where one 
 
 ## Links to add
 
-- [README.md](../README.md): the fillet in the feature list, variable radius, with a link here.
-- [conic-fillet.md](conic-fillet.md), "Open": rho as a course.
+- [README.md](../../README.md): the fillet in the feature list, variable radius, with a link here.
+- [conic-fillet.md](../conic-fillet.md), "Open": rho as a course.
 - The bottom-up construction, the blend sections: "the ball at its place" for a course.
 - The blend joint design: a kink of a course is a joint.
 - The run-out design: a zero of a course is a runout place.

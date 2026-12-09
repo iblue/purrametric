@@ -2,7 +2,7 @@
 
 Status: draft, not signed off.
 
-This document specifies two cross sections of the fillet beside the circle and the conic: the curvature-continuous section (G2, optionally G3) with its `shape`, and the chord width. Both follow from the rule of [fillet-variable.md](fillet-variable.md), Principle 1: a cross section is a ball and a curve between the ball's contacts, and the profile chooses what fixes the ball and what the curve is. The conic of [conic-fillet.md](conic-fillet.md) is the model: same ball, different curve. The chord width is the opposite case: same curve (the arc), different ball. A course of any of their values follows [fillet-variable.md](fillet-variable.md).
+This document specifies two cross sections of the fillet beside the circle and the conic: the curvature-continuous section (G2, optionally G3) with its `shape`, and the chord width. Both follow from the rule of [fillet-variable.md](fillet-variable.md), Principle 1: a cross section is a ball and a curve between the ball's contacts, and the profile chooses what fixes the ball and what the curve is. The conic of [conic-fillet.md](../conic-fillet.md) is the model: same ball, different curve. The chord width is the opposite case: same curve (the arc), different ball. A course of any of their values follows [fillet-variable.md](fillet-variable.md).
 
 ## Goal
 
@@ -22,7 +22,7 @@ This document specifies two cross sections of the fillet beside the circle and t
 | Profile | The ball at a place | The curve between the contacts |
 |---|---|---|
 | circular | radius r | the arc of the ball |
-| conic | radius r | the conic with rho, tangent to the supports ([conic-fillet.md](conic-fillet.md)) |
+| conic | radius r | the conic with rho, tangent to the supports ([conic-fillet.md](../conic-fillet.md)) |
 | curvature continuous | radius R = r·q(shape), the spring ball | two transitions and a middle arc in the plane of the centre and the contacts, G2 (G3) to the supports |
 | chord width | solved: its contacts lie w apart | the arc of the ball |
 
@@ -53,7 +53,7 @@ Consequences:
 - **The rim is a ball's.** The band's rim is the contact curves of the spring ball, so the walk, the wall, the caps and the mitres take the band as they take any band. The sewing does not know the kind of the section, as for the conic.
 - **No cliff, no runout, no sphere.** The curve has no tangent at an edge, so where the ball rolls along a cliff edge there is no section: a notch instead, as for the conic. At a runout the layout degenerates (all lengths go to 0): `CannotRunOut`, as for the conic (open point 3). A corner of three blends is no sphere: `Unsupported.Vertex` until the vertex blend design is built. The old application built a G1 corner there (open point 4).
 - **It folds where the circle folds.** A straight edge between planes gives an extrusion of the section's B-spline; rotation about an axis gives a sweep about it. This is exact, because the section is polynomial.
-- **Varying sections need the procedural surface.** Otherwise the section varies along the edge, and the procedural surface must know the curvature-continuous section. It knows only circle and chord today, the same prerequisite as the conic's open point in [conic-fillet.md](conic-fillet.md). Until then: `Unsupported.Surface`.
+- **Varying sections need the procedural surface.** Otherwise the section varies along the edge, and the procedural surface must know the curvature-continuous section. It knows only circle and chord today, the same prerequisite as the conic's open point in [conic-fillet.md](../conic-fillet.md). Until then: `Unsupported.Surface`.
 - **The band is wider than the circle's.** The springs lie farther out than the contacts of the circle of radius r, by the factor q, so `TooBig` comes at a smaller r than for the circle.
 - **Courses.** r may be a course ([fillet-variable.md](fillet-variable.md)); shape and `g3` are constant per feature, as in the old application.
 
@@ -321,7 +321,7 @@ Each one has its special case run against the general case where both exist.
 
 ## Links to add
 
-- [README.md](../README.md): the fillet in the feature list, curvature continuous and chord width, with a link here.
-- [conic-fillet.md](conic-fillet.md), "Open": the procedural surface for non-circular sections is shared with the curvature section, and `rolls_a_ball` splits (Principle 4).
+- [README.md](../../README.md): the fillet in the feature list, curvature continuous and chord width, with a link here.
+- [conic-fillet.md](../conic-fillet.md), "Open": the procedural surface for non-circular sections is shared with the curvature section, and `rolls_a_ball` splits (Principle 4).
 - The run-out design, row 13: the chord width and the curvature section.
 - The bottom-up construction, the sphere corner: `is_ball_arc`.

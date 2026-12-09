@@ -1,6 +1,6 @@
 # Pipe Cut
 
-**Status: draft, not signed off.** This document specifies the feature Pipe Cut (in the earlier code base `pipeCut`, in its UI "Pipe Cutter"): a ball of radius r rolled along Edges of a Body removes every part of its Faces it reaches, and what remains is a sheet. It gives the goal, the principle, the tables of cases, the feature, the algorithm, the contracts, the costs, the UI, the translation of old files, the tests and what is open. What it shares with Lip/Groove, and why neither is a Boolean with a swept tool, is in [edge-sweeps.md](edge-sweeps.md). How the code is documented is in [writing-docs.md](writing-docs.md).
+**Status: draft, not signed off.** This document specifies the feature Pipe Cut (in the earlier code base `pipeCut`, in its UI "Pipe Cutter"): a ball of radius r rolled along Edges of a Body removes every part of its Faces it reaches, and what remains is a sheet. It gives the goal, the principle, the tables of cases, the feature, the algorithm, the contracts, the costs, the UI, the translation of old files, the tests and what is open. What it shares with Lip/Groove, and why neither is a Boolean with a swept tool, is in [edge-sweeps.md](edge-sweeps.md). How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 
@@ -306,6 +306,6 @@ Old parts whose pipe cut failed and is followed have it suppressed, by the gener
 ## Links to add
 
 - README.md, the list of features: an entry "Pipe Cut" with the rule in one sentence and a link to this document.
-- [surface-features.md](surface-features.md), Delete Face and Trim Surface: a link to this document (a feature that makes sheets of a solid).
-- [sweep.md](sweep.md): this document as a user of the tube about an Edge, and of open point 2 as a reason to take spines on Surfaces.
+- [surface-features.md](../surface-features.md), Delete Face and Trim Surface: a link to this document (a feature that makes sheets of a solid).
+- [sweep.md](../sweep.md): this document as a user of the tube about an Edge, and of open point 2 as a reason to take spines on Surfaces.
 - [edge-sweeps.md](edge-sweeps.md) links here already.

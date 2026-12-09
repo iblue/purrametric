@@ -2,7 +2,7 @@
 
 Status: draft, not signed off.
 
-This document specifies Project Curve: a curve of a sketch, or a curve feature, projected along a direction onto Faces of the part. The result is a construction curve, following the principle of curve features in [curve-features.md](curve-features.md). [edit-curve.md](edit-curve.md) specifies the rebuild that Project Curve can apply to its result. The Surface Sketch, which lays a sketch onto Faces by flattening them rather than by projecting, is in [surface-sketch.md](surface-sketch.md). That document names "the Projected Curve, a feature of its own" as the way to project a planar sketch along a direction.
+This document specifies Project Curve: a curve of a sketch, or a curve feature, projected along a direction onto Faces of the part. The result is a construction curve, following the principle of curve features in [curve-features.md](curve-features.md). [edit-curve.md](edit-curve.md) specifies the rebuild that Project Curve can apply to its result. The Surface Sketch, which lays a sketch onto Faces by flattening them rather than by projecting, is in [surface-sketch.md](../surface-sketch.md). That document names "the Projected Curve, a feature of its own" as the way to project a planar sketch along a direction.
 
 ## Goal
 
@@ -251,6 +251,6 @@ Part tests (translated from the earlier application's corpus):
 
 For the coordinator, in existing files:
 
-- [surface-sketch.md](surface-sketch.md), at "It is the Projected Curve, a feature of its own (later)": link to this document.
-- [space-curves.md](space-curves.md), open points: link to this document.
+- [surface-sketch.md](../surface-sketch.md), at "It is the Projected Curve, a feature of its own (later)": link to this document.
+- [space-curves.md](../space-curves.md), open points: link to this document.
 - README.md, list of documents: this document.

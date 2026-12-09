@@ -1,6 +1,6 @@
 # Lip and Groove
 
-**Status: draft, not signed off.** This document specifies the feature Lip/Groove (in the earlier code base `lip` with `kind: lip | groove`): a band of a rim Face along a chain of its Edges is raised (a lip) or sunk (a groove), so that two halves of a housing mate. It gives the goal, the principle, the tables of cases, the feature, the algorithm, the contracts, the costs, the UI, the translation of old files, the tests and what is open. What it shares with Pipe Cut, and why neither is a Boolean with a swept tool, is in [edge-sweeps.md](edge-sweeps.md). The offset of a solid it builds on is specified in [hollow.md](hollow.md), the rule for the ends of a moved Edge in [surface-features.md](surface-features.md) (Extend Surface). How the code is documented is in [writing-docs.md](writing-docs.md).
+**Status: draft, not signed off.** This document specifies the feature Lip/Groove (in the earlier code base `lip` with `kind: lip | groove`): a band of a rim Face along a chain of its Edges is raised (a lip) or sunk (a groove), so that two halves of a housing mate. It gives the goal, the principle, the tables of cases, the feature, the algorithm, the contracts, the costs, the UI, the translation of old files, the tests and what is open. What it shares with Pipe Cut, and why neither is a Boolean with a swept tool, is in [edge-sweeps.md](edge-sweeps.md). The offset of a solid it builds on is specified in [hollow.md](../hollow.md), the rule for the ends of a moved Edge in [surface-features.md](../surface-features.md) (Extend Surface). How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 
@@ -61,7 +61,7 @@ The row "an edge between two faces of the sheet" of Extend Surface has no counte
 | square end at a smooth Edge not chosen | a step on the perpendicular geodesic | a step | `End(neighbouring Edge)` |
 | the band itself | the offset of the band: the top of the lip | the floor of the groove | `Offset(rim Face)` |
 
-The Vertices follow the rules of the skin for Vertices at a step and at sharp Edges ([hollow.md](hollow.md)); a Vertex they cannot resolve fails with the skin's error (`VertexSplits`).
+The Vertices follow the rules of the skin for Vertices at a step and at sharp Edges ([hollow.md](../hollow.md)); a Vertex they cannot resolve fails with the skin's error (`VertexSplits`).
 
 ### What the offset refuses
 
@@ -276,6 +276,6 @@ A tray of 60 × 40 × 20, hollowed with walls of 2 inside and its top opened: th
 ## Links to add
 
 - README.md, the list of features: an entry "Lip/Groove" with the rule in one sentence and a link to this document.
-- [hollow.md](hollow.md): a link to this document as the second user of the offset of a solid with a distance per Face, and to the change of `SkinCell`.
-- [surface-features.md](surface-features.md), section Extend Surface: a link to this document, which uses its table for the ends of the band (the function lifted out of `extend_edges`).
+- [hollow.md](../hollow.md): a link to this document as the second user of the offset of a solid with a distance per Face, and to the change of `SkinCell`.
+- [surface-features.md](../surface-features.md), section Extend Surface: a link to this document, which uses its table for the ends of the band (the function lifted out of `extend_edges`).
 - [edge-sweeps.md](edge-sweeps.md) links here already.

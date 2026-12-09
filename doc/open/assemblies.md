@@ -2,7 +2,7 @@
 
 Status: draft, not signed off.
 
-This document specifies the assembly document: what an assembly holds (definitions, components, mates, patterns, mirrors, exploded views), how a component is placed and named, how a reference reaches a face of a part placed many times, where the new code lives in the layer order, what the session, the protocol and the UI add, how an assembly is stored, what it costs for hundreds of components, and how the assemblies of the earlier application are translated. How components are placed by mates is in [mates.md](mates.md); which bodies overlap is in [interference.md](interference.md). How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies the assembly document: what an assembly holds (definitions, components, mates, patterns, mirrors, exploded views), how a component is placed and named, how a reference reaches a face of a part placed many times, where the new code lives in the layer order, what the session, the protocol and the UI add, how an assembly is stored, what it costs for hundreds of components, and how the assemblies of the earlier application are translated. How components are placed by mates is in [mates.md](mates.md); which bodies overlap is in [interference.md](interference.md). How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 
@@ -151,9 +151,9 @@ Every request makes a new assembly (an O(1) clone: definitions behind `Arc`) and
 
 ### Patterns and mirrors of components
 
-The instance motions M(i, j) of a component pattern are those of the feature pattern (`PatternLayout`), computed by one function: the private `PatternFeature::instances` becomes public as a method of `PatternLayout` that takes the resolved directions or axes and returns the motions, and the feature and the component pattern both call it (DRY; [pattern.md](pattern.md)). The pose of instance (i, j) of seed s is M(i, j) ∘ P(s). The direction or axis is resolved at the current poses of its occurrence, so an instance moves with the seed and with the component that carries the axis. In the solve, the pose of an instance is a function of those poses: a mate on an instance is an equation on the seed's (and the axis carrier's) unknowns by the chain rule ([mates.md](mates.md), open point 7 there).
+The instance motions M(i, j) of a component pattern are those of the feature pattern (`PatternLayout`), computed by one function: the private `PatternFeature::instances` becomes public as a method of `PatternLayout` that takes the resolved directions or axes and returns the motions, and the feature and the component pattern both call it (DRY; [pattern.md](../pattern.md)). The pose of instance (i, j) of seed s is M(i, j) ∘ P(s). The direction or axis is resolved at the current poses of its occurrence, so an instance moves with the seed and with the component that carries the axis. In the solve, the pose of an instance is a function of those poses: a mate on an instance is an equation on the seed's (and the axis carrier's) unknowns by the chain rule ([mates.md](mates.md), open point 7 there).
 
-A mirrored component of seed s across the plane Π (a reflection S in the assembly) is an occurrence of the derived definition D′ = S₀(D), the mirror image of the seed's definition D across a base plane Π₀ of D (reflection S₀; the plane of D chosen most nearly parallel to Π under the seed's pose, so that the derived part looks as the user expects in its own window). Its pose is P′ = S ∘ P(s) ∘ S₀, a product of two reflections and a rigid motion, hence proper. D′ is built by mirroring every body of D (the operation of the feature Mirror, which keeps the parametrization of every surface and is checked for handedness, [pattern.md](pattern.md) section 17); it is one definition however many components mirror D across planes of the same orientation.
+A mirrored component of seed s across the plane Π (a reflection S in the assembly) is an occurrence of the derived definition D′ = S₀(D), the mirror image of the seed's definition D across a base plane Π₀ of D (reflection S₀; the plane of D chosen most nearly parallel to Π under the seed's pose, so that the derived part looks as the user expects in its own window). Its pose is P′ = S ∘ P(s) ∘ S₀, a product of two reflections and a rigid motion, hence proper. D′ is built by mirroring every body of D (the operation of the feature Mirror, which keeps the parametrization of every surface and is checked for handedness, [pattern.md](../pattern.md) section 17); it is one definition however many components mirror D across planes of the same orientation.
 
 ### Exploded views
 
@@ -357,7 +357,7 @@ Assembly tests (the counterpart of the part tests): the five old assemblies tran
 ## Links to add
 
 - README.md, list of features: an entry "Assemblies" linking here, to [mates.md](mates.md) and to [interference.md](interference.md); the structure section: the crate `pm-assembly`.
-- [pattern.md](pattern.md): component patterns use the same instance motions (section Patterns and mirrors of components here).
-- [transform.md](transform.md): a component's pose is a rigid motion; moving bodies in a part stays the feature Transform.
-- [performance.md](performance.md): the costs of opening an assembly and of a drag frame, once measured.
+- [pattern.md](../pattern.md): component patterns use the same instance motions (section Patterns and mirrors of components here).
+- [transform.md](../transform.md): a component's pose is a rigid motion; moving bodies in a part stays the feature Transform.
+- [performance.md](../performance.md): the costs of opening an assembly and of a drag frame, once measured.
 - The module documentation of the translator (`fwpart.rs`): the rows of the table in Translation of old files.

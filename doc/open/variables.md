@@ -2,7 +2,7 @@ Status: draft, not signed off.
 
 # Variables and expressions
 
-This document specifies the variables of a part and the expressions that drive its numbers. It covers the variable table, the language of expressions, when values are applied and what regenerates, how a sketch dimension takes the value of an expression, how the part file and the protocol carry all of this, and the equations dialog of the UI. It also specifies how the variables and expressions of files of the earlier application (`.fwpart`) are translated. The radius difference, the other sketch dimension the earlier application has and this kernel lacks, is in [sketch-radius-difference.md](sketch-radius-difference.md). How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies the variables of a part and the expressions that drive its numbers. It covers the variable table, the language of expressions, when values are applied and what regenerates, how a sketch dimension takes the value of an expression, how the part file and the protocol carry all of this, and the equations dialog of the UI. It also specifies how the variables and expressions of files of the earlier application (`.fwpart`) are translated. The radius difference, the other sketch dimension the earlier application has and this kernel lacks, is in [sketch-radius-difference.md](sketch-radius-difference.md). How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 
@@ -424,7 +424,7 @@ UI (Vitest):
 5. **Units of a part** (inches as the unit of plain lengths). Recommendation: later. Plain means millimetres throughout.
 6. **Drivable picks:** the connection places of a Loft and the origin of a Surface Sketch. Recommendation: not now. They are positions picked in the view, not typed numbers.
 7. **Addressing Instances to Vary entries** by index, which shifts when an entry is removed. Recommendation: by index, with the pattern's own edit of its entries renumbering the drivers, as it renumbers its entries.
-8. **Varying a count in a pattern** now that counts are `FeatureParameter`s. Recommendation: `Vary` takes real numbers only. That belongs to [pattern.md](pattern.md).
+8. **Varying a count in a pattern** now that counts are `FeatureParameter`s. Recommendation: `Vary` takes real numbers only. That belongs to [pattern.md](../pattern.md).
 9. **Latency of `Evaluate`** with the server transport, because entry becomes asynchronous. Recommendation: evaluate on a short debounce and on commit, with the field marked as pending until the answer arrives. The alternative, a synchronous evaluator exported by the WASM module, would load the kernel module also for the server transport.
 10. **`insertPart`** with its own equations, and the free-form edit. Recommendation: they belong to the designs of those features.
 11. **Header fields in every variant of `FeatureFile`.** `drivers` joins `name`, `suppressed` and `hidden` in each variant. Recommendation: accept it now. A header struct shared by the variants would need `serde(flatten)`, which does not work with `deny_unknown_fields`.
@@ -433,5 +433,5 @@ UI (Vitest):
 
 The two new documents already link to each other. Links to add in existing files:
 
-- From [pattern.md](pattern.md), at `VariedNumber` and `FeatureParameter`: the numbers of a feature are extended to all its numbers in [variables.md](variables.md).
+- From [pattern.md](../pattern.md), at `VariedNumber` and `FeatureParameter`: the numbers of a feature are extended to all its numbers in [variables.md](variables.md).
 - From `README.md`, a bullet in the list of features: "Variables and expressions: a table of named numbers per part; every number of a feature and every sketch dimension can follow an expression of them. Principle and cases: `doc/variables.md`."

@@ -2,7 +2,7 @@
 
 Status: draft, not signed off.
 
-This document specifies what a curve feature is in the kernel: a feature whose result is one construction curve in the state, made from other objects (a circle, a sketch, Faces, Edges, other curves). It decides how the curve is stored, named, referenced and selected, and how every feature that takes a curve takes it. The two curve features of the earlier application are specified on top of it: Project Curve in [project-curve.md](project-curve.md) and Edit Curve in [edit-curve.md](edit-curve.md). The Helix, the first curve feature of the kernel, is in [space-curves.md](space-curves.md) (principle 3); the sweep along a curve is in [sweep.md](sweep.md); Convert of a curve into a sketch is in [sketch-outside.md](sketch-outside.md); meowNURBS guides are in [meownurbs.md](meownurbs.md).
+This document specifies what a curve feature is in the kernel: a feature whose result is one construction curve in the state, made from other objects (a circle, a sketch, Faces, Edges, other curves). It decides how the curve is stored, named, referenced and selected, and how every feature that takes a curve takes it. The two curve features of the earlier application are specified on top of it: Project Curve in [project-curve.md](project-curve.md) and Edit Curve in [edit-curve.md](edit-curve.md). The Helix, the first curve feature of the kernel, is in [space-curves.md](../space-curves.md) (principle 3); the sweep along a curve is in [sweep.md](../sweep.md); Convert of a curve into a sketch is in [sketch-outside.md](../sketch-outside.md); meowNURBS guides are in [meownurbs.md](../meownurbs.md).
 
 ## Goal
 
@@ -14,7 +14,7 @@ This document specifies what a curve feature is in the kernel: a feature whose r
 
 ### 1. A curve feature makes one construction curve
 
-A curve feature puts exactly one construction curve into the state: an object of the state, not of the World, as the Helix already is ([space-curves.md](space-curves.md), principle 3). It is not a Body: the topology has no wire Bodies (`BodyKind` is Solid or Sheet), and the curve needs no topology. Its consumers take curves, not Edges, and its ends and joints are named points of the state, not Vertices.
+A curve feature puts exactly one construction curve into the state: an object of the state, not of the World, as the Helix already is ([space-curves.md](../space-curves.md), principle 3). It is not a Body: the topology has no wire Bodies (`BodyKind` is Solid or Sheet), and the curve needs no topology. Its consumers take curves, not Edges, and its ends and joints are named points of the state, not Vertices.
 
 The curve is not consumed. A feature that uses it leaves it in the state, as sketches and construction planes stay. Hiding or showing it changes nothing built on it.
 
@@ -30,7 +30,7 @@ The kind of each joint follows from the one rule of the kernel, `ChainPiece::joi
 
 No piece is a sliver (`is_sliver` over its range). Each feature establishes that by its rule for where pieces end: a projection ends its pieces at the groups of the arrangement, which merge ends within their tolerances; a rebuild ends its pieces at kept corners and knots, which lie more than the parameter resolution apart.
 
-Rejected: one curve per feature, in a single NURBS with C0 and C1 knots, as the earlier application held it. The kernel holds no such NURBS (see [spline-kinks.md](spline-kinks.md): splines of a file with such knots become pieces too). Every consumer would also have to find the joints again: the sweep for its mitres, Convert for its points, a plane for its tangents.
+Rejected: one curve per feature, in a single NURBS with C0 and C1 knots, as the earlier application held it. The kernel holds no such NURBS (see [spline-kinks.md](../spline-kinks.md): splines of a file with such knots become pieces too). Every consumer would also have to find the joints again: the sweep for its mitres, Convert for its points, a plane for its tangents.
 
 ### 3. Direction and parameter
 
@@ -94,7 +94,7 @@ The Helix becomes a chain of one piece (`Curve::Surface(helix)` over [0, 1]) nam
 | A closed curve | closed chain; the start is a joint named Start; no End | 2, 4 |
 | A closed curve of one piece | one piece, one point (Start) | 2, 4 |
 | The curve as a sweep path, alone | the chain as a path, closed or open; Faces named after the pieces | 6 |
-| The curve as a sweep path with a corner between curved pieces | the sweep fails with `PathCorner` ([sweep.md](sweep.md)): a limit of the sweep, not of the curve | 6 |
+| The curve as a sweep path with a corner between curved pieces | the sweep fails with `PathCorner` ([sweep.md](../sweep.md)): a limit of the sweep, not of the curve | 6 |
 | A plane normal to the curve at its start | `NormalToCurve { curve, point: CurvePoint(Start) }` | 5, 6 |
 | A reference to a piece | not offered (open point 2) | 5 |
 | The curve feature fails | no curve in the state; a feature that takes it fails with `Reference` for that reference | as every feature |
@@ -205,7 +205,7 @@ Part tests: those of [project-curve.md](project-curve.md) and [edit-curve.md](ed
 1. **Representation (decision).** Recommended: one `CurveEntry` per feature holding a chain (this document). Alternative: one `CurveEntry` per piece, linked by naming roots. That keeps `CurveEntry` as it is, but every consumer has to gather the pieces again and order them, and closed curves have no place.
 2. **References to pieces.** Recommended: not now. The compatibility goal does not need them; add `CurvePiece` when a field needs a part of a curve (a sweep along part of a projection).
 3. **Extrude of curves.** 4 old files extrude an Edit Curve into a sheet (`surfaceExtrude` with `curves`). Recommended: a change to Extrude that takes an open profile of Edges and curves, in its own document. It is a dependency of compatibility, not of the curve features.
-4. **One constant of curve kinds.** Recommended: `CURVE_KINDS` in `reference.rs`, used by every field that takes any curve, so that a new curve kind reaches all of them at once. The sweep path, which takes no Edges today, stays separate until the sweep takes Edges (a separate change, [sweep.md](sweep.md)).
+4. **One constant of curve kinds.** Recommended: `CURVE_KINDS` in `reference.rs`, used by every field that takes any curve, so that a new curve kind reaches all of them at once. The sweep path, which takes no Edges today, stays separate until the sweep takes Edges (a separate change, [sweep.md](../sweep.md)).
 5. **Hide and show commands.** Recommended: one pair for all curve features (`command.hideCurve`, `command.showCurve`) in place of the Helix's own pair.
 6. **The error group.** Recommended: `FeatureError::Curve(CurveFailure)`. Alternative: the variants in `ParameterError`, where the Helix's errors are; that enum is already long and mixes every feature.
 
@@ -213,9 +213,9 @@ Part tests: those of [project-curve.md](project-curve.md) and [edit-curve.md](ed
 
 For the coordinator, in existing files:
 
-- [space-curves.md](space-curves.md), in its open points, where Project Curve and Edit Curve "come later as curve features of their own": link to this document, [project-curve.md](project-curve.md) and [edit-curve.md](edit-curve.md). In principle 3 (the Helix as a construction curve): link to principle 7 here.
-- [surface-sketch.md](surface-sketch.md), where "A projection of a planar sketch along a direction ... is the Projected Curve, a feature of its own (later)": link to [project-curve.md](project-curve.md).
-- [sweep.md](sweep.md), where the path is described: a path may be a curve feature, see principle 6 here.
-- [meownurbs.md](meownurbs.md), guides and boundary: curve features, see principle 6.
-- [spline-kinks.md](spline-kinks.md): its `Cut` moves into pm-geometry (Algorithm here).
+- [space-curves.md](../space-curves.md), in its open points, where Project Curve and Edit Curve "come later as curve features of their own": link to this document, [project-curve.md](project-curve.md) and [edit-curve.md](edit-curve.md). In principle 3 (the Helix as a construction curve): link to principle 7 here.
+- [surface-sketch.md](../surface-sketch.md), where "A projection of a planar sketch along a direction ... is the Projected Curve, a feature of its own (later)": link to [project-curve.md](project-curve.md).
+- [sweep.md](../sweep.md), where the path is described: a path may be a curve feature, see principle 6 here.
+- [meownurbs.md](../meownurbs.md), guides and boundary: curve features, see principle 6.
+- [spline-kinks.md](../spline-kinks.md): its `Cut` moves into pm-geometry (Algorithm here).
 - README.md, list of documents: this document, [project-curve.md](project-curve.md), [edit-curve.md](edit-curve.md).

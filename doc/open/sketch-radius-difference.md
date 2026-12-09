@@ -2,7 +2,7 @@ Status: draft, not signed off.
 
 # Radius difference
 
-This document specifies the radius difference, a sketch dimension between two circles or arcs. It covers its meaning, its equation in the solver, its degenerate cases, when the smart dimension offers it, how it is drawn, and how the dimension `raddiff` of the earlier application is translated. Driving it by an expression is the same as for every dimension, in [variables.md](variables.md). How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies the radius difference, a sketch dimension between two circles or arcs. It covers its meaning, its equation in the solver, its degenerate cases, when the smart dimension offers it, how it is drawn, and how the dimension `raddiff` of the earlier application is translated. Driving it by an expression is the same as for every dimension, in [variables.md](variables.md). How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 

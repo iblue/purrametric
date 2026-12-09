@@ -2,7 +2,7 @@
 
 Status: draft, not signed off.
 
-This document specifies the feature Draft (in German "Formschräge", in the earlier application `draft`): Faces of a solid tilted to a draft angle against a pull direction, about the curve in which they cross a neutral plane. It is a local face operation; the rule it shares with Move Face and Dome, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md). The draft of an extrusion is a different feature with the same Surface ([extrude-start-draft.md](extrude-start-draft.md), section 2).
+This document specifies the feature Draft (in German "Formschräge", in the earlier application `draft`): Faces of a solid tilted to a draft angle against a pull direction, about the curve in which they cross a neutral plane. It is a local face operation; the rule it shares with Move Face and Dome, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md). The draft of an extrusion is a different feature with the same Surface ([extrude-start-draft.md](../extrude-start-draft.md), section 2).
 
 ## Goal
 
@@ -67,7 +67,7 @@ The decision of every Edge and Vertex is the table of [local-face-operations.md]
 | a side Plane tangent to a round, both drafted | a turned Plane tangent to a Cone along the turned ruling | images agree on the common ruling |
 | a side drafted, its tangent round not | a sharp Edge with a tangent end on P, failing where the two part | open point 3 |
 | a wall that runs into a hole or a boss beside it | the regularization: decomposition at the feature at inner Loops | [local-face-operations.md](local-face-operations.md#regularization) |
-| the walls of a drafted loop meet before the top | the top vanishes, the walls close over it | Faces that vanish ([hollow.md](hollow.md#faces-that-vanish)) |
+| the walls of a drafted loop meet before the top | the top vanishes, the walls close over it | Faces that vanish ([hollow.md](../hollow.md#faces-that-vanish)) |
 | a drafted concave spline wall whose radius ends within the Face | `Operation.Offset.SurfaceEnds` | the fold of the drafted Surface |
 | a neighbour that runs out partly (a chamfer narrowed to nothing) | `Operation.Offset.Collapses` until the skin builds it | [local-face-operations.md](local-face-operations.md#open-points), item 1 |
 
@@ -107,13 +107,13 @@ A new feature on the page: no neutral plane, no Faces, `angle` = `DEFAULT_DRAFT_
 
 | Function | Crate, module | What it does |
 |---|---|---|
-| `Surface::Drafted(Arc<DraftedSurface>)`, `DraftedSurface` | `pm-geometry`, new module `drafted_surface` | the drafted Surface T over a Curve in a plane: evaluation, derivatives, normal, projection, its domain up to the fold, and the contract of a procedural Surface ([offset-surface.md](offset-surface.md)) |
+| `Surface::Drafted(Arc<DraftedSurface>)`, `DraftedSurface` | `pm-geometry`, new module `drafted_surface` | the drafted Surface T over a Curve in a plane: evaluation, derivatives, normal, projection, its domain up to the fold, and the contract of a procedural Surface ([offset-surface.md](../offset-surface.md)) |
 | `Surface::drafted_over(curve, d, α, side, ruling)` | `pm-geometry` | the drafted Surface over a planar Curve: Plane for a line, Cone for a circle, `Drafted` otherwise; u the parameter of the Curve, v the parameter along the ruling as `ruling` gives its sense and unit; the one place that decides these special cases, used by the draft of an extrusion as well |
 | `Surface::drafted(&self, plane, d, α, side, size, tol)` → `Result<(Surface, Vec2), DraftRefusal>` | `pm-geometry` | the draft of a Surface by the table of Faces above: a Plane turned rigidly about its neutral line; otherwise its neutral curve as a parameter line, `drafted_over` of it and the shift; `DraftRefusal::NoSection` or `NotRuled`. A method of the Surface, because it is an exact construction per kind |
 | `OperationsWorld::draft_faces(faces, plane, d, α)` | `pm-operations`, new module `draft` | the images of the Faces and the local operation; `DraftError { NoNeutralCurve(FaceId), NotDraftable(FaceId), Offset(SolidOffsetError) }` |
 | `DraftFeature` | `pm-features`, new module `draft` | parameters, references, regeneration, the mapping of `DraftError` |
 
-The same `Surface::drafted` builds the sides of a drafted extrusion over ellipses and splines, which `drafted.rs` refuses today ([extrude-start-draft.md](extrude-start-draft.md), open points); that is a stage of the extrude, not of this feature.
+The same `Surface::drafted` builds the sides of a drafted extrusion over ellipses and splines, which `drafted.rs` refuses today ([extrude-start-draft.md](../extrude-start-draft.md), open points); that is a stage of the extrude, not of this feature.
 
 **Tolerances.**
 
@@ -231,7 +231,7 @@ The translator of old part files (today `pm-testing`, module `fwpart`) gets `"dr
 | S4 | block with a through hole Ø10; Draft 5° of the hole, neutral the bottom | the top diameter: 13.49955 expected | the side of the material at holes |
 | S5 | a wall extruded from a spline, drafted 3° | volume against ours | the `Drafted` Surface |
 | S6 | a Face of a sphere, a torus and a free-form Face | builds or refuses; if it builds, what Surface | `NotDraftable` |
-| S7 | the block of S2 with a draft, mirrored with the draft as a seed | which way the mirrored instance narrows | the row in [pattern.md](pattern.md), section 17 |
+| S7 | the block of S2 with a draft, mirrored with the draft as a seed | which way the mirrored instance narrows | the row in [pattern.md](../pattern.md), section 17 |
 
 ## Open points
 
@@ -240,5 +240,5 @@ The translator of old part files (today `pm-testing`, module `fwpart`) gets `"dr
 3. **A drafted Face beside an undrafted tangent one.** The earlier application refused it (`DraftTangentFaces`). By the rule the Edge is sharp with a tangent end on the neutral plane; above it, a drafted boss Face moves away from a tangent Plane, the two no longer meet, and the skin fails there with the Edge. Recommendation: keep the rule and the clean failure; the page offers "Along tangent", which is what the user means in nearly every such case.
 4. **Faces that are not ruled.**
 5. **Neighbours that run out partly** (the old seq-110, seq-42, seq-269): depend on the skin ([local-face-operations.md](local-face-operations.md#open-points), item 1).
-6. **Mirror and pattern.** Recommendation: under a reflection the instance reverses `flip` where the neutral is a plane (the mirrored plane gets the right-handed frame of the rule there, whose normal is the reflected one reversed) and nothing where it is a Face, whose side of the material the reflection takes along; added to the table of [pattern.md](pattern.md), section 17, once S7 confirms it.
+6. **Mirror and pattern.** Recommendation: under a reflection the instance reverses `flip` where the neutral is a plane (the mirrored plane gets the right-handed frame of the rule there, whose normal is the reflected one reversed) and nothing where it is a Face, whose side of the material the reflection takes along; added to the table of [pattern.md](../pattern.md), section 17, once S7 confirms it.
 7. Recommendation: separate features when a part needs them.

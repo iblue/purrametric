@@ -322,7 +322,7 @@ For the end-to-end tests Playwright needs its browser once: `npx playwright inst
 
 ## Docs
 
-The documentation of the kernel is generated from the code: `npm run docs` in `app/` builds it into `kernel/target/walkthroughs`, the command `Docs` in the tab `Debug` opens it (see above). How it is written is in [doc/writing-docs.md](doc/writing-docs.md). How the icons of the UI are drawn and how a new one is created is in [doc/ui/icons.md](doc/ui/icons.md). How part files of the earlier application are opened, and the designs of the features this needs, is in [doc/fwpart-compatibility.md](doc/fwpart-compatibility.md).
+The documentation of the kernel is generated from the code: `npm run docs` in `app/` builds it into `kernel/target/walkthroughs`, the command `Docs` in the tab `Debug` opens it (see above). How it is written is in [doc/writing-docs.md](doc/writing-docs.md). How the icons of the UI are drawn and how a new one is created is in [doc/ui/icons.md](doc/ui/icons.md). How part files of the earlier application are opened, and the designs of the features this needs, is in [doc/open/fwpart-compatibility.md](doc/open/fwpart-compatibility.md).
 
 ## Contributing
 

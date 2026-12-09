@@ -2,17 +2,17 @@
 
 Status: draft, not signed off.
 
-This document specifies the principle that the features Draft ([draft.md](draft.md)), Move Face ([move-face.md](move-face.md)) and Dome ([dome.md](dome.md)) share, and what it changes in the skin of `pm-operations`, which Hollow, Offset Surface, Thicken and Delete and Patch already build on ([hollow.md](hollow.md), [delete-and-patch.md](delete-and-patch.md), the bottom-up construction). How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies the principle that the features Draft ([draft.md](draft.md)), Move Face ([move-face.md](move-face.md)) and Dome ([dome.md](dome.md)) share, and what it changes in the skin of `pm-operations`, which Hollow, Offset Surface, Thicken and Delete and Patch already build on ([hollow.md](../hollow.md), [delete-and-patch.md](../delete-and-patch.md), the bottom-up construction). How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 
-The earlier application has three features that change some Faces of a solid and leave the rest: `draft`, `moveFace` and `dome`. None of the three gets a principle of its own: each is a map of the Faces of a solid onto new Surfaces, and the result is the regularized image of the boundary, the rule of the offset of a solid ([hollow.md](hollow.md), Principle). This document states that rule once, in the form all three use; the feature documents state only their map, their parameters and their cases.
+The earlier application has three features that change some Faces of a solid and leave the rest: `draft`, `moveFace` and `dome`. None of the three gets a principle of its own: each is a map of the Faces of a solid onto new Surfaces, and the result is the regularized image of the boundary, the rule of the offset of a solid ([hollow.md](../hollow.md), Principle). This document states that rule once, in the form all three use; the feature documents state only their map, their parameters and their cases.
 
 ## Principle
 
 **Rule: a local operation gives every Face of a solid an image Surface. The raw image R of the boundary is every Face on its image Surface, every Edge where the images of its Faces meet, every Vertex where its Edges meet. The result is the set of points that R winds around at least once (winding number w ≥ 1).**
 
-This is the rule of the offset of a solid with a map per Face instead of a distance per Face. The changes of topology (an Edge that becomes a step, a Vertex that splits, a Face that vanishes, a wall that runs into a boss) follow from it as in [hollow.md](hollow.md), without a rule of their own. The maps of the features, and for comparison those of the operations that already build on it:
+This is the rule of the offset of a solid with a map per Face instead of a distance per Face. The changes of topology (an Edge that becomes a step, a Vertex that splits, a Face that vanishes, a wall that runs into a boss) follow from it as in [hollow.md](../hollow.md), without a rule of their own. The maps of the features, and for comparison those of the operations that already build on it:
 
 | Operation | Map of a chosen Face | Map of every other Face |
 |---|---|---|
@@ -45,7 +45,7 @@ The Dome is not in this table: its map is the identity on the boundary of the Fa
 |---|---|---|
 | agree | – | its image, the same on both image Surfaces |
 | differ | agree, same direction | a step: an image on each image Surface and the step Face between them on the ruled Surface along the common normal |
-| differ | differ | sharp: the branch of the intersection of the two image Surfaces through the points beside the old Edge ([hollow.md](hollow.md#edges-from-their-neighborhood)), with the rule for a tangent end ([hollow.md](hollow.md#edges-with-a-tangent-end)) |
+| differ | differ | sharp: the branch of the intersection of the two image Surfaces through the points beside the old Edge ([hollow.md](../hollow.md#edges-from-their-neighborhood)), with the rule for a tangent end ([hollow.md](../hollow.md#edges-with-a-tangent-end)) |
 
 An Edge of a sheet with one Face is its image (sheets are a stage not built, see the open points).
 
@@ -77,11 +77,11 @@ The rows a draft and a move produce, by the same rule:
 
 ### Vertices from the images
 
-**Rule: a Vertex whose images under the maps of all its Faces agree is its image; otherwise it is the point the corners of its Faces end at, each a point at the given distances from the base Surfaces of its Faces.** The rows for steps, for Vertices that split and for Faces that vanish are those of the skin, unchanged ([hollow.md](hollow.md#vertices-that-split), [hollow.md](hollow.md#faces-that-vanish)).
+**Rule: a Vertex whose images under the maps of all its Faces agree is its image; otherwise it is the point the corners of its Faces end at, each a point at the given distances from the base Surfaces of its Faces.** The rows for steps, for Vertices that split and for Faces that vanish are those of the skin, unchanged ([hollow.md](../hollow.md#vertices-that-split), [hollow.md](../hollow.md#faces-that-vanish)).
 
 ### Regularization
 
-As in [hollow.md](hollow.md) (Computation: the winding number is additive), only valid solids are built:
+As in [hollow.md](../hollow.md) (Computation: the winding number is additive), only valid solids are built:
 
 1. Where R keeps the topology of the solid and runs into nothing, R bounds the result.
 2. Where it runs into itself at a feature at inner Loops or at a cavity, the solid B is decomposed into B₀ ∓ M; every piece gets the same maps, a cap like the Face of its foot, and the results are combined by the Boolean (`solid_offset`).
@@ -91,7 +91,7 @@ The Dome is case 2 with nothing to decompose. With F the domed Face, D the dome 
 
 ### One plan, then one new Body
 
-Every Body with a chosen Face is planned before the World changes, built new beside the old one, checked for Faces that cut each other, and only then replaces the old one under its name, as in Delete and Patch ([delete-and-patch.md](delete-and-patch.md), section 3). If anything fails, the World is as it was. Bodies without a chosen Face are not touched.
+Every Body with a chosen Face is planned before the World changes, built new beside the old one, checked for Faces that cut each other, and only then replaces the old one under its name, as in Delete and Patch ([delete-and-patch.md](../delete-and-patch.md), section 3). If anything fails, the World is as it was. Bodies without a chosen Face are not touched.
 
 **Names.** Every Face keeps its name: a moved, drafted or domed Face is the same Face on a new Surface. A step Face is named `Side(Edge)` after the Edge it stands on, as in Offset Surface and Hollow. New Edges and Vertices are named by the namer at the end of the feature, from the Faces they lie between. Thus the Edges between Faces that keep their names keep theirs too, and references of later features survive the feature and its suppression.
 
@@ -150,7 +150,7 @@ A realistic part of the library (2000 Faces, a draft of 40 walls with 4 sharp Ed
 
 ## Open points
 
-1. **Edges that collapse without a Face that vanishes** (`SkinError::Collapses`): open in the skin ([hollow.md](hollow.md), open points 1 and 2). A draft that runs a neighbouring Face out partly (the old `draft-consumes-neighbour` cases seq-110, seq-42, seq-269) and a move that runs a narrow Face out need it. Recommendation: no rule in the features; they fail cleanly with the Edge until the skin builds it, for all its users at once.
+1. **Edges that collapse without a Face that vanishes** (`SkinError::Collapses`): open in the skin ([hollow.md](../hollow.md), open points 1 and 2). A draft that runs a neighbouring Face out partly (the old `draft-consumes-neighbour` cases seq-110, seq-42, seq-269) and a move that runs a narrow Face out need it. Recommendation: no rule in the features; they fail cleanly with the Edge until the skin builds it, for all its users at once.
 2. **Sheets.** The skin builds sheets (`offset_faces`); Draft and Move Face on Faces of sheets follow with `FaceImage` unchanged. Recommendation: a stage after the solids, when a part of the library needs it; until then `Parameter.NotSolid`.
 3. **Move Face Translate and Rotate** are the rigid motion row of the table of images and need no new machinery. Recommendation: a stage of Move Face ([move-face.md](move-face.md)).
 4. **The texts of `Operation.Offset.*`** speak of an offset distance ("the distance is too large for the faces"), which a draft does not have. Recommendation: rewrite them so that they hold for every local operation ("the faces moved this far no longer meet"), rather than texts per feature for one code.
@@ -158,10 +158,10 @@ A realistic part of the library (2000 Faces, a draft of 40 walls with 4 sharp Ed
 
 ## Links to add
 
-- [hollow.md](hollow.md), "The raw offset, object by object": a sentence that the Edge and Vertex tables are the case S′ = S of the rule in this document.
+- [hollow.md](../hollow.md), "The raw offset, object by object": a sentence that the Edge and Vertex tables are the case S′ = S of the rule in this document.
 - The bottom-up construction: the decision of an Edge by the images of its points.
-- [delete-and-patch.md](delete-and-patch.md), "Changes to the skin": a link here for the generalized decision.
-- [extrude-start-draft.md](extrude-start-draft.md), open point "Draft over ellipses and splines": a link to [draft.md](draft.md) (the drafted Surface).
-- [offset-surface.md](offset-surface.md): the drafted Surface is a procedural Surface with the same contract.
-- [pattern.md](pattern.md), section 17: rows for Draft, Move Face and Dome ([draft.md](draft.md), open points).
+- [delete-and-patch.md](../delete-and-patch.md), "Changes to the skin": a link here for the generalized decision.
+- [extrude-start-draft.md](../extrude-start-draft.md), open point "Draft over ellipses and splines": a link to [draft.md](draft.md) (the drafted Surface).
+- [offset-surface.md](../offset-surface.md): the drafted Surface is a procedural Surface with the same contract.
+- [pattern.md](../pattern.md), section 17: rows for Draft, Move Face and Dome ([draft.md](draft.md), open points).
 - `README.md`: the four documents in the list of documents.

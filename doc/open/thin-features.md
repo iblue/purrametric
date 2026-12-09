@@ -2,7 +2,7 @@
 
 Status: draft, not signed off.
 
-This document specifies the thin feature of Extrude and Revolve: the contours of a sketch, open or closed, thickened in their plane into a wall, and the wall swept by every option of the two features. The Rib, which grows from contours of a sketch as well, is specified in [rib.md](rib.md). The options of Extrude a wall combines with are in [extrude-start-draft.md](extrude-start-draft.md); the offset with mitres and the union by the winding number are the rule of the offset of a solid in [hollow.md](hollow.md), here in the plane. How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies the thin feature of Extrude and Revolve: the contours of a sketch, open or closed, thickened in their plane into a wall, and the wall swept by every option of the two features. The Rib, which grows from contours of a sketch as well, is specified in [rib.md](rib.md). The options of Extrude a wall combines with are in [extrude-start-draft.md](../extrude-start-draft.md); the offset with mitres and the union by the winding number are the rule of the offset of a solid in [hollow.md](../hollow.md), here in the plane. How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 
@@ -28,7 +28,7 @@ A contour is a sequence of pieces s₁ … sₙ (segments) with a corner between
 2. **Every corner joins the two moved neighbours at their crossing nearest the corner**, each neighbour taken with its natural continuation beyond the corner. The natural continuation is that of `Offsets`: a line goes on straight, a circle as that circle, any other curve along the circle of its curvature at the end (a line where the curvature is zero); moved by d, it is a line or a concentric circle. On the inner side of a corner the moved pieces cross before their ends and are **cut back**; on the outer side they part and are **continued** until they cross, which closes the corner with a **mitre**. One rule for both sides: the crossing nearest the corner.
 3. **At an end of an open contour** the moved end piece ends at the normal of the piece at its end point; there is no corner.
 
-This is the offset of the sketch's own Offset derivation (`Derived::offset`, Offset Entities) on the inner side of a corner, which cuts back to the crossing nearest the corner and fails where the offsets cross nowhere; on the outer side that derivation closes with an arc and the wall with a mitre (open points 1 and 9). It is the offset the earlier code base built for thin features (carrier crossings, square end caps), and the offset of a solid with mitres of [hollow.md](hollow.md) in the plane. Of polylines it gives the sharp corners the volume of `tut-channel` confirms.
+This is the offset of the sketch's own Offset derivation (`Derived::offset`, Offset Entities) on the inner side of a corner, which cuts back to the crossing nearest the corner and fails where the offsets cross nowhere; on the outer side that derivation closes with an arc and the wall with a mitre (open points 1 and 9). It is the offset the earlier code base built for thin features (carrier crossings, square end caps), and the offset of a solid with mitres of [hollow.md](../hollow.md) in the plane. Of polylines it gives the sharp corners the volume of `tut-channel` confirms.
 
 **Corners**, by the tangent a arriving at the corner K and the tangent l leaving it:
 
@@ -41,7 +41,7 @@ This is the offset of the sketch's own Offset derivation (`Derived::offset`, Off
 
 **Which crossing.** Two circles, or a line and a circle, can cross twice. X is the crossing nearest to the corner K, as `Derived::offset` chooses it today. The rule prefers neither piece, so a contour run backwards gives the same wall with front and back exchanged.
 
-**A moved piece must keep its length.** After both of its corners are joined, a moved piece runs from the crossing at its start to the crossing at its end in the direction of the piece. Where the crossings meet or pass each other (a piece shorter than its cut-backs, the bottom of a U narrower than its walls), or where the moved piece is not regular (an arc with the distance on its concave side at or above its radius, a spline with a radius of curvature below the distance), the piece has no offset on that side, and the wall fails (`WallTooThick` with the entity). Its neighbours meeting in its place would be the rule of faces that vanish in [hollow.md](hollow.md); it is not part of this work (open point 5).
+**A moved piece must keep its length.** After both of its corners are joined, a moved piece runs from the crossing at its start to the crossing at its end in the direction of the piece. Where the crossings meet or pass each other (a piece shorter than its cut-backs, the bottom of a U narrower than its walls), or where the moved piece is not regular (an arc with the distance on its concave side at or above its radius, a spline with a radius of curvature below the distance), the piece has no offset on that side, and the wall fails (`WallTooThick` with the entity). Its neighbours meeting in its place would be the rule of faces that vanish in [hollow.md](../hollow.md); it is not part of this work (open point 5).
 
 ### 3. The wall of a contour lies between its two offsets
 
@@ -55,7 +55,7 @@ Every loop runs with the wall on its left. The wall is the area these loops wind
 
 ### 4. The walls of a profile are one area: winding number at least 1
 
-The walls of all contours of the feature are one area: **the set of points the loops of all contours wind around at least once**, as the solid of a shell is the set where the offset winds at least once ([hollow.md](hollow.md)). By section 3 it is the union of the walls. It is computed with the arrangement of the sketch: the curves of all loops cut at their crossings, the areas between them traced, the winding number of every area at one interior point, the areas with winding at least 1 kept and joined where they share an edge, as neighbouring regions join into profiles.
+The walls of all contours of the feature are one area: **the set of points the loops of all contours wind around at least once**, as the solid of a shell is the set where the offset winds at least once ([hollow.md](../hollow.md)). By section 3 it is the union of the walls. It is computed with the arrangement of the sketch: the curves of all loops cut at their crossings, the areas between them traced, the winding number of every area at one interior point, the areas with winding at least 1 kept and joined where they share an edge, as neighbouring regions join into profiles.
 
 | Situation | Result |
 |---|---|
@@ -369,7 +369,7 @@ The volumes the earlier code base recorded (within 1 %, as `tests/tutorial-parts
 2. **Continued offsets that do not cross: fail (recommended)**, or round the corner as the earlier code base did. A round there is a second rule beside the mitre, chosen by whether a crossing exists: a further special rule. and must be stated for all corners, not as a fallback.
 3. **No limit on the length of a mitre (recommended)**: it follows from the principle; a bevel above a length would be a constant justified by nothing in the kernel.
 4. **Overlapping walls unite (recommended)**: it follows from the winding number; the earlier code base failed.
-5. **A piece without offset fails (recommended for now).** An inner fillet below the thickness, a step shorter than its cut-backs and the bottom of a U narrower than its walls fail with `WallTooThick`, as Offset Entities and the earlier code base fail and as Hollow fails today for rounds smaller than the thickness and regions thinner than two thicknesses. The general rule is that of [hollow.md](hollow.md), "Faces that vanish": the piece vanishes and its neighbours meet in its place (and where they meet nowhere, e.g. the parallel legs of the U, the wall fails). It is one rule for Hollow, Offset Entities and the wall and should be built once for the curves of a plane, in `CurveChain::offset`; that is a decision of its own.
+5. **A piece without offset fails (recommended for now).** An inner fillet below the thickness, a step shorter than its cut-backs and the bottom of a U narrower than its walls fail with `WallTooThick`, as Offset Entities and the earlier code base fail and as Hollow fails today for rounds smaller than the thickness and regions thinner than two thicknesses. The general rule is that of [hollow.md](../hollow.md), "Faces that vanish": the piece vanishes and its neighbours meet in its place (and where they meet nowhere, e.g. the parallel legs of the U, the wall fails). It is one rule for Hollow, Offset Entities and the wall and should be built once for the curves of a plane, in `CurveChain::offset`; that is a decision of its own.
 6. **Draft: the wall as a region (recommended)**, thickening outward; the alternative (the contour drafted, the wall of constant thickness at every height) is a different principle and needs drafted walls, not drafted profiles. No old file has a thin feature with a draft.
 7. **Names: `Side(Front(E))` by the unchanged table (recommended)**, or `Front(E)` as Thicken names its faces, which needs a row in `cell_name` for curves of a wall. The first adds no rule.
 8. **Direction of the old chains from the `located` block (recommended)**, written by the earlier code base; the alternative replays the old chaining in the translator, a second implementation of old code that only this translation would use.
@@ -381,7 +381,7 @@ The volumes the earlier code base recorded (within 1 %, as `tests/tutorial-parts
 ## Links to add
 
 - `README.md`, the entries Extrude and Revolve: one sentence on the thin feature and a link to this document.
-- [extrude-start-draft.md](extrude-start-draft.md): from the section on drafts to section 5 of this document (a draft acts on a wall as on a region).
-- [hollow.md](hollow.md): from the winding number and from "Faces that vanish" to sections 3, 4 and open point 5 of this document, which use the same rules in the plane.
-- [surface-features.md](surface-features.md), principle 1 (the dimension of the profile determines the kind of the result): the third kind, the wall of the contours, and a link here.
+- [extrude-start-draft.md](../extrude-start-draft.md): from the section on drafts to section 5 of this document (a draft acts on a wall as on a region).
+- [hollow.md](../hollow.md): from the winding number and from "Faces that vanish" to sections 3, 4 and open point 5 of this document, which use the same rules in the plane.
+- [surface-features.md](../surface-features.md), principle 1 (the dimension of the profile determines the kind of the result): the third kind, the wall of the contours, and a link here.
 - [rib.md](rib.md) links here; this document links to it.

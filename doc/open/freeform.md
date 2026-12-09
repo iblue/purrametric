@@ -2,7 +2,7 @@
 
 Status: draft, not signed off.
 
-This document specifies the feature **Freeform**: the Surfaces of chosen Faces are rebuilt as B-spline nets of a degree and a number of spans the user chooses, and the user moves control points of the net while every Edge of the Face that is held keeps its continuity to the Face beside it. The topology of the Body does not change: every Face, Edge and Vertex keeps its name, only geometry and tolerances change. The same feature without moved control points is the command **Rebuild Face**. It replaces the feature `freeform` of the earlier application, whose files must open with it (section [Translation of old files](#translation-of-old-files)). How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies the feature **Freeform**: the Surfaces of chosen Faces are rebuilt as B-spline nets of a degree and a number of spans the user chooses, and the user moves control points of the net while every Edge of the Face that is held keeps its continuity to the Face beside it. The topology of the Body does not change: every Face, Edge and Vertex keeps its name, only geometry and tolerances change. The same feature without moved control points is the command **Rebuild Face**. It replaces the feature `freeform` of the earlier application, whose files must open with it (section [Translation of old files](#translation-of-old-files)). How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 
@@ -13,7 +13,7 @@ Two commands in the tab "Surfaces", one feature:
 
 The result is the same Body with the same names. Edits survive regeneration: after an upstream change the Face is rebuilt and the edits are applied again at the same places of the Face, in the same frames (a push of 2 mm along the normal stays a push of 2 mm along the normal of the changed Face).
 
-What is not part of it: several Faces merged into one Surface (that is a fill over the boundary of their union, see [meownurbs.md](meownurbs.md) and [delete-and-patch.md](delete-and-patch.md), open point 6); a control cage (that is SubD, see [subd.md](subd.md)); new Edges or Faces of any kind.
+What is not part of it: several Faces merged into one Surface (that is a fill over the boundary of their union, see [meownurbs.md](../meownurbs.md) and [delete-and-patch.md](../delete-and-patch.md), open point 6); a control cage (that is SubD, see [subd.md](../subd.md)); new Edges or Faces of any kind.
 
 ## Principle
 
@@ -38,7 +38,7 @@ The rule is the same for one Face and for several, for solids and sheets, for Fa
 
 **Rule: an Edge is held to what is on its other side in the result. For an Edge between a rebuilt Face and a Face that stays, that is the Face that stays. For an Edge between two rebuilt Faces it is the mean of the two input Faces, the same target for both, so that the two results meet each other. For an open Edge (one Face) it is the input Face itself.**
 
-The condition of order k at a sample of the Edge, with d the direction across the Edge in the parameter plane of the net, follows section 2 of [meownurbs.md](meownurbs.md) (one implementation for both features, see section 8):
+The condition of order k at a sample of the Edge, with d the direction across the Edge in the parameter plane of the net, follows section 2 of [meownurbs.md](../meownurbs.md) (one implementation for both features, see section 8):
 
 | Order | Condition | Target |
 |---|---|---|
@@ -53,7 +53,7 @@ The side of a G1 target is given by the orientation of the Lane of the rebuilt F
 
 **Default per Edge:** an open Edge is `Free` (no condition: it moves with the new Surface, section 6). A shared Edge is G1 where its Faces join smoothly by the tangency rule of the kernel (`FaceAlgorithmsEdgeRef::joins_smoothly_along`, the rule the `smooth` flag of an Edge records), G0 where they do not. The user sets any Edge to G0 to G3, and an open Edge also to `Free`; `Free` on a shared Edge fails with `FreeOnSharedEdge { edge }` (an Edge of two Faces cannot follow one of them).
 
-**Vertices.** Where two held Edges of a Face meet at a Vertex, their conditions must be compatible there. The rule is the one of section 3 of [meownurbs.md](meownurbs.md), shared: the lowest order at which they are not compatible gives way at that Vertex over a relief; position never gives way.
+**Vertices.** Where two held Edges of a Face meet at a Vertex, their conditions must be compatible there. The rule is the one of section 3 of [meownurbs.md](../meownurbs.md), shared: the lowest order at which they are not compatible gives way at that Vertex over a relief; position never gives way.
 
 ### 3. The square map: where the net lies on the Face
 
@@ -65,7 +65,7 @@ The net has a domain, the square [0, 1]² extended by `extend` on every side, an
 - **Box map:** every other Face, and every Face with `shrink` off. Q is affine: the smallest rectangle containing the region of the Face (the boxes of its Lanes' PCurves) in an orientation, with `shrink` on; the domain of the Surface with `shrink` off, in each direction where the domain is bounded (the box of the Face where it is not). The orientation is the chord of the `direction` Edge's PCurve, or the u axis of the parameter plane without a `direction`. The PCurves of the Face are carried into the new parameter plane by the inverse of Q, exactly (an affine map of every kind of PCurve is exact; a circle becomes an ellipse).
 - **Tube map** (open point 4): two ring Loops on a periodic Surface (the side of a hole, a zone of a sphere); `face_sides` gives ring, seam, ring, seam. Q is the sides map with the net periodic around (the knots of `KnotVector::new(.., periodic: true)`); the rings are the held sides.
 
-The square map exists only where the input Surface is defined and regular over the whole domain of the net. A pole within it (the apex of a cone, a pole of a sphere) fails with `NoChart { face, reason: Pole }`; a region that winds around a periodic Surface without being a tube fails with `NoChart { face, reason: Wraps }`; a domain beyond the regular range of the Surface (its extension by the rule of [nurbs-extension.md](nurbs-extension.md)) fails with `NoChart { face, reason: OutsideSurface }`.
+The square map exists only where the input Surface is defined and regular over the whole domain of the net. A pole within it (the apex of a cone, a pole of a sphere) fails with `NoChart { face, reason: Pole }`; a region that winds around a periodic Surface without being a tube fails with `NoChart { face, reason: Wraps }`; a domain beyond the regular range of the Surface (its extension by the rule of [nurbs-extension.md](../nurbs-extension.md)) fails with `NoChart { face, reason: OutsideSurface }`.
 
 **Default direction.** Without a `direction` Edge, the sides map takes as its first direction the pair of opposite sides along which the parameter u of the input Surface changes more (the absolute change of u between the corners of each pair, compared with `compare_with_tolerance` at the parameter resolution of the Surface). `Within` means both pairs serve equally: if the degree and the spans are the same in both directions, either gives the same Surface up to the order of its parameters, and the pair with the first Lane of the Loop is taken; if they differ, the feature fails with `DirectionAmbiguous { face }`. As soon as an edit is made, the UI writes the `direction` that was used into the feature (the kernel reports it), so that the frame of the edits never depends on this decision again.
 
@@ -497,9 +497,9 @@ The locator that writes `located` blocks for old parts was not found in this rep
 
 ## Links to add
 
-- [README.md](../README.md): an entry "Freeform, Rebuild Face" in the list of features of the tab "Surfaces", linking here.
-- [meownurbs.md](meownurbs.md): in its open points and in its section on layers, that the targets of continuity, the Vertex rule and the solver are shared with Freeform (section 8 here), and open point 1 here.
-- [subd.md](subd.md): at From Faces, that the four sides and the Coons map move to lower crates and are shared with Freeform; at the manipulator, that it moves to a shared module.
-- [nurbs-extension.md](nurbs-extension.md): that `extend` and `shrink` off evaluate Surfaces by its rule of the regular range.
-- [delete-and-patch.md](delete-and-patch.md): that merging Faces into one Surface is not Freeform (open point 6 here).
-- [surface-features.md](surface-features.md): Freeform among the features of the tab "Surfaces".
+- [README.md](../../README.md): an entry "Freeform, Rebuild Face" in the list of features of the tab "Surfaces", linking here.
+- [meownurbs.md](../meownurbs.md): in its open points and in its section on layers, that the targets of continuity, the Vertex rule and the solver are shared with Freeform (section 8 here), and open point 1 here.
+- [subd.md](../subd.md): at From Faces, that the four sides and the Coons map move to lower crates and are shared with Freeform; at the manipulator, that it moves to a shared module.
+- [nurbs-extension.md](../nurbs-extension.md): that `extend` and `shrink` off evaluate Surfaces by its rule of the regular range.
+- [delete-and-patch.md](../delete-and-patch.md): that merging Faces into one Surface is not Freeform (open point 6 here).
+- [surface-features.md](../surface-features.md): Freeform among the features of the tab "Surfaces".

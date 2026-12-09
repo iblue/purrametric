@@ -43,7 +43,7 @@ This is the frozen rule of [fillet-variable.md](fillet-variable.md) with three c
    - The band has one end at each end of the centre strip. There both chains end, and the wall is the faces around the end vertices of both (the chain end design: the band continued along its surface ends where it reaches the wall).
    - Where the sides close in on each other (a rib tapering to an edge), the radius goes to 0 and the band closes in a point (the run-out design: the contact curves meet).
    - Where a contact leaves its support, the overflow table decides, as for any blend.
-6. **No profile.** The cross section is the arc of the ball through three contacts. A conic or a curvature-continuous curve through three contacts is not defined by the principle of [conic-fillet.md](conic-fillet.md) or of [fillet-profiles.md](fillet-profiles.md), so the full round has no cross-section choice.
+6. **No profile.** The cross section is the arc of the ball through three contacts. A conic or a curvature-continuous curve through three contacts is not defined by the principle of [conic-fillet.md](../conic-fillet.md) or of [fillet-profiles.md](fillet-profiles.md), so the full round has no cross-section choice.
 
 ## How the signed-off rules take the full round
 
@@ -273,7 +273,7 @@ Each folded part test also runs the general (procedural) path where a test hook 
 
 ## Links to add
 
-- [README.md](../README.md): the fillet in the feature list, full round, with a link here.
+- [README.md](../../README.md): the fillet in the feature list, full round, with a link here.
 - The bottom-up construction, the blend sections: a band with three supports.
 - The chain end design: an end of two chains.
 - [fillet-variable.md](fillet-variable.md) and [fillet-profiles.md](fillet-profiles.md): cross-links, already present.

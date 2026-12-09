@@ -12,7 +12,7 @@ The Faces chosen move by a distance out of the material (the solid grows) or int
 
 **Rule: every chosen Face is replaced by its offset by the distance d along its normal, out of the material, or into it with `flip`; every other Face keeps its Surface. The result is the local operation with these maps: the offset of the solid with the distance d on the chosen Faces and 0 on all others.**
 
-This is exactly the offset O of Hollow with other distances ([hollow.md](hollow.md), Principle): Hollow keeps the difference of the solid and O, Move Face keeps O. So the operation exists (`OperationsWorld::offset_solid`), and every case follows from its tables, without a rule of Move Face:
+This is exactly the offset O of Hollow with other distances ([hollow.md](../hollow.md), Principle): Hollow keeps the difference of the solid and O, Move Face keeps O. So the operation exists (`OperationsWorld::offset_solid`), and every case follows from its tables, without a rule of Move Face:
 
 | Situation | Result | From |
 |---|---|---|
@@ -20,9 +20,9 @@ This is exactly the offset O of Hollow with other distances ([hollow.md](hollow.
 | a Face and the Faces tangent to it all chosen | they move together, the smooth Edges between them are images | images agree |
 | a Face moved, a tangent neighbour not chosen | a step Face `Side(Edge)` between the old Edge and its image, on the ruled Surface along the common normal | step |
 | a hole wall moved out of the material | the hole narrows (the material lies outside the Cylinder) | the offset of the Cylinder |
-| a hole wall moved by its radius or more | the hole closes: in the decomposition at features at inner Loops the hole is a depression whose image is empty, and the result is the solid without it | [hollow.md](hollow.md), features at inner Loops |
+| a hole wall moved by its radius or more | the hole closes: in the decomposition at features at inner Loops the hole is a depression whose image is empty, and the result is the solid without it | [hollow.md](../hollow.md), features at inner Loops |
 | a moved Face runs into a boss or a hole beside it | the regularization: decomposition, then the Boolean | [local-face-operations.md](local-face-operations.md#regularization) |
-| a narrow neighbour runs out entirely (a chamfer whose two Edges meet) | it vanishes, and the Faces around close over it | Faces that vanish ([hollow.md](hollow.md#faces-that-vanish)) |
+| a narrow neighbour runs out entirely (a chamfer whose two Edges meet) | it vanishes, and the Faces around close over it | Faces that vanish ([hollow.md](../hollow.md#faces-that-vanish)) |
 | a neighbour runs out partly | `Operation.Offset.Collapses` until the skin builds it | [local-face-operations.md](local-face-operations.md#open-points), item 1 |
 | a Face moved into the material beyond the opposite Face (a plate thinner than d) | nothing is left: `Parameter.NothingLeft` | the offset is empty |
 | the offset falls into several solids | several Bodies, all with the name of the solid, which the namer distinguishes as pieces | the namer of `pm-features` (bodies) |
