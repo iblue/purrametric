@@ -1,20 +1,20 @@
-# Thin features: walls of sketch contours swept by Extrude and Revolve
+# Thin features: walls of sketch contours swept by Extrude, Revolve and Sweep
 
 Status: draft, not signed off.
 
-This document specifies the thin feature of Extrude and Revolve: the contours of a sketch, open or closed, thickened in their plane into a wall, and the wall swept by every option of the two features. The Rib, which grows from contours of a sketch as well, is specified in [rib.md](rib.md). The options of Extrude a wall combines with are in [extrude-start-draft.md](../extrude-start-draft.md); the offset with mitres and the union by the winding number are the rule of the offset of a solid in [hollow.md](../hollow.md), here in the plane. How the code is documented is in [writing-docs.md](../writing-docs.md).
+This document specifies the thin feature of Extrude and Revolve, and with them of Sweep: the contours of a sketch, open or closed, thickened in their plane into a wall, and the wall swept by every option of those features. The Rib, which grows from contours of a sketch as well, is specified in [rib.md](rib.md). The options of Extrude a wall combines with are in [extrude-start-draft.md](../extrude-start-draft.md); the offset with mitres and the union by the winding number are the rule of the offset of a solid in [hollow.md](../hollow.md), here in the plane. How the code is documented is in [writing-docs.md](../writing-docs.md).
 
 ## Goal
 
-1. Old part files (`.fwpart` of the earlier code base) whose `extrude` or `revolve` has a `thin` block open with the same solids: the tutorial parts `tut-channel`, `tut-arcWall` and `tut-thinCup`, the fixtures `hole-and-cut-through-a-blend-beside-its-torus-piece-011322`, `fillet-mitre-at-a-sharp-third-edge-011322`, `chamfer-slot-rim-over-rounds-of-its-size-160552` and the bug report `2026-10-18-160033-edge-loop-broken`. Today the translator refuses them (`unsupported("a thin extrude")`, `unsupported("a thin revolve")`).
-2. A user draws a U of three lines, picks it, chooses Thin with 2 mm to the outside and extrudes it: a channel with sharp corners. The same with an arc, a spline, a closed outline (a tube), a region (its outline), and with every option of Extrude and Revolve: end conditions, two sides, symmetric, draft, start offset, direction, new body, add, remove, intersect.
+1. Old part files (`.fwpart` of the earlier code base) whose `extrude` or `revolve` has a `thin` block open with the same solids: the tutorial parts `tut-channel`, `tut-arcWall` and `tut-thinCup`, the fixtures `hole-and-cut-through-a-blend-beside-its-torus-piece-011322`, `fillet-mitre-at-a-sharp-third-edge-011322`, `chamfer-slot-rim-over-rounds-of-its-size-160552` and the bug report `2026-10-18-160033-edge-loop-broken`. These are all 7 files of the corpus with a thin feature (640 part files, top-level features): 6 extrudes and 1 revolve, with the side `both` (5) or `front` (2) and never `back`, two of them as a cut, two with a second direction, none with a draft. Today the translator refuses them (`unsupported("a thin extrude")`, `unsupported("a thin revolve")`).
+2. A user draws a U of three lines, picks it, chooses Thin with 2 mm to the outside and extrudes it: a channel with sharp corners. The same with an arc, a spline, a closed outline (a tube), a region (its outline), and with every option of Extrude and Revolve: end conditions, two sides, symmetric, draft, start offset, direction, new body, add, remove, intersect; and along the path of a Sweep.
 3. One rule decides the shape of the wall in every case, including corners, tangent chains, splines, touching and overlapping contours; a case it does not cover fails with an error that names the objects.
 
 ## Principle
 
 ### 1. A thin feature sweeps the wall of its contours
 
-A solid Extrude or Revolve sweeps the area of its regions; a surface sweeps their contours as sheets. **A thin feature sweeps the wall of the contours: the area between the offset of every contour by f to its front and its offset by b to its back**, closed by straight caps at the ends of an open contour. The contours are those a surface sweeps (`Sketch::contours`): the loops of the profiles of the chosen regions, and the chains of the chosen curves. The wall is a profile like the area of a region: from there on the feature does exactly what it does with regions (section 5). Nothing of Extrude or Revolve learns about walls.
+A solid Extrude, Revolve or Sweep sweeps the area of its regions; a surface sweeps their contours as sheets. **A thin feature sweeps the wall of the contours: the area between the offset of every contour by f to its front and its offset by b to its back**, closed by straight caps at the ends of an open contour. The contours are those a surface sweeps (`Sketch::contours`): the loops of the profiles of the chosen regions, and the chains of the chosen curves. The wall is a profile like the area of a region: from there on the feature does exactly what it does with regions (section 5). Nothing of Extrude or Revolve learns about walls.
 
 **Front and back.** The front of a contour lies right of it seen from +z, as the front of what a contour sweeps (the module of `Sketch::contours`). So the outer loop of a region runs counterclockwise and its front is outside the region; a hole runs clockwise and its front points into the hole: **the front of a region's outline is always away from the region.** A closed chain of curves runs counterclockwise like the outline of the area it encloses: front outside. An open chain runs as its path runs (from the end of its entity with the smallest name); its front is right of that direction.
 
@@ -28,7 +28,9 @@ A contour is a sequence of pieces s₁ … sₙ (segments) with a corner between
 2. **Every corner joins the two moved neighbours at their crossing nearest the corner**, each neighbour taken with its natural continuation beyond the corner. The natural continuation is that of `Offsets`: a line goes on straight, a circle as that circle, any other curve along the circle of its curvature at the end (a line where the curvature is zero); moved by d, it is a line or a concentric circle. On the inner side of a corner the moved pieces cross before their ends and are **cut back**; on the outer side they part and are **continued** until they cross, which closes the corner with a **mitre**. One rule for both sides: the crossing nearest the corner.
 3. **At an end of an open contour** the moved end piece ends at the normal of the piece at its end point; there is no corner.
 
-This is the offset of the sketch's own Offset derivation (`Derived::offset`, Offset Entities) on the inner side of a corner, which cuts back to the crossing nearest the corner and fails where the offsets cross nowhere; on the outer side that derivation closes with an arc and the wall with a mitre (open points 1 and 9). It is the offset the earlier code base built for thin features (carrier crossings, square end caps), and the offset of a solid with mitres of [hollow.md](../hollow.md) in the plane. Of polylines it gives the sharp corners the volume of `tut-channel` confirms.
+This is the offset of the sketch's own Offset derivation (`Derived::offset`, Offset Entities) on the inner side of a corner, which cuts back to the crossing nearest the corner and fails where the offsets cross nowhere. On the outer side that derivation closes with an arc about the corner, as it is built and as common sketchers offset, and the wall with a mitre: the two differ in the join of the outer side alone, which is a parameter of the one offset both are built on (Algorithm). The mitre is what the earlier code base built for thin features (carrier crossings, square end caps) and what the offset of a solid does in [hollow.md](../hollow.md), in the plane. The old files need it: the volume of `tut-channel`, 10023.451332 mm³, is that of the U with square outer corners less the hole through its bottom; arcs at its two outer corners would give 103 mm³ less.
+
+Three consequences of the one rule are decided with it, not left to a comparison. **The continuation is the natural one** (`Offsets`), also for arcs and splines on the outer side of a corner: it is the one the kernel has, and the one the old offset used for arcs. **A mitre has no limit of its length:** a bevel above some length would be a constant justified by nothing in the kernel. **Continued neighbours that cross nowhere fail** (`WallCornerOpen`): the earlier code base rounded such a corner, a second rule beside the mitre chosen by whether the first has a result. and would have to be stated for all corners.
 
 **Corners**, by the tangent a arriving at the corner K and the tangent l leaving it:
 
@@ -41,7 +43,7 @@ This is the offset of the sketch's own Offset derivation (`Derived::offset`, Off
 
 **Which crossing.** Two circles, or a line and a circle, can cross twice. X is the crossing nearest to the corner K, as `Derived::offset` chooses it today. The rule prefers neither piece, so a contour run backwards gives the same wall with front and back exchanged.
 
-**A moved piece must keep its length.** After both of its corners are joined, a moved piece runs from the crossing at its start to the crossing at its end in the direction of the piece. Where the crossings meet or pass each other (a piece shorter than its cut-backs, the bottom of a U narrower than its walls), or where the moved piece is not regular (an arc with the distance on its concave side at or above its radius, a spline with a radius of curvature below the distance), the piece has no offset on that side, and the wall fails (`WallTooThick` with the entity). Its neighbours meeting in its place would be the rule of faces that vanish in [hollow.md](../hollow.md); it is not part of this work (open point 5).
+**A moved piece must keep its length.** After both of its corners are joined, a moved piece runs from the crossing at its start to the crossing at its end in the direction of the piece. Where the crossings meet or pass each other (a piece shorter than its cut-backs, the bottom of a U narrower than its walls), or where the moved piece is not regular (an arc with the distance on its concave side at or above its radius, a spline with a radius of curvature below the distance), the piece has no offset on that side, and the wall fails (`WallTooThick` with the entity). Its neighbours meeting in its place would be the rule of faces that vanish in [hollow.md](../hollow.md); it is not part of this work (open point 1).
 
 ### 3. The wall of a contour lies between its two offsets
 
@@ -51,11 +53,11 @@ This is the offset of the sketch's own Offset derivation (`Derived::offset`, Off
 
 Every loop runs with the wall on its left. The wall is the area these loops wind around at least once. Where the loop of a contour does not cross itself, that is simply the area it encloses. Where far parts of one contour come closer than their walls are thick (a C whose tips overlap, an S, a spiral), the loop crosses itself and the part between is enclosed twice: still at least once.
 
-**Why the winding number is exact here.** Every piece of the contour has a cell: the area between its moved piece on the front and its moved piece on the back, each between its crossings, closed at each corner by a joint from the crossing on the front through the corner K to the crossing on the back (at an end of an open contour the cap). A joint belongs to the two cells of the corner and runs through them in opposite directions, so it cancels: the loop of the contour is the sum of the loops of its cells, whatever the shape of the joints. Because no moved piece passes its own crossings and none is irregular (section 2), every cell is an area its loop runs around once counterclockwise: it adds 1 inside and 0 outside. So the winding number at a point is the number of cells that cover it, and the area where it is at least 1 is their union. This needs the failures of section 2: a piece cut back past itself would give a cell run around clockwise, which subtracts. It is also why the wall is not the union of bands with square ends at every piece: at a sharp corner such a band reaches past the other leg, where a cell, closed by the joint through the crossing, does not.
+**Why the winding number is exact here.** Every piece of the contour has a cell: the area its band covers between its two joints. In the coordinates of the piece (the parameter t along it, continued beyond its ends by its natural continuation, and the signed distance across it, from the back offset to the front offset) the cell is the part of the strip between the joint at its start and the joint at its end. A joint is a path from the crossing on the front through the corner K to the crossing on the back; at a tangent corner it is the normal through K, at an end of an open contour the cap. The map from those coordinates to the plane is regular over the strip and keeps its orientation, because no moved piece is irregular (the distance stays below the radius of curvature on the side of the centre, section 2), and the cell is a proper part of the strip, because no moved piece passes its own crossings. So the loop of a cell winds around a point as often as the cell covers it: once where the band lies simply, more often where one piece bends back over itself (an Ω whose tips come closer than the wall is thick), never a negative number. A joint belongs to the two cells of its corner and runs through them in opposite directions, so it cancels: the loops of the contour are the sum of the loops of its cells, whatever the shape of the joints. The winding number at a point is therefore the number of times the cells cover it, and the area where it is at least 1 is their union. This needs the failures of section 2: a piece cut back past itself would give a cell run around the other way, which subtracts. It is also why the wall is not the union of bands with square ends at every piece: at a sharp corner such a band reaches past the other leg, where a cell, closed by the joint through the crossing, does not.
 
 ### 4. The walls of a profile are one area: winding number at least 1
 
-The walls of all contours of the feature are one area: **the set of points the loops of all contours wind around at least once**, as the solid of a shell is the set where the offset winds at least once ([hollow.md](../hollow.md)). By section 3 it is the union of the walls. It is computed with the arrangement of the sketch: the curves of all loops cut at their crossings, the areas between them traced, the winding number of every area at one interior point, the areas with winding at least 1 kept and joined where they share an edge, as neighbouring regions join into profiles.
+The walls of all contours of the feature are one area: **the set of points the loops of all contours wind around at least once**, as the solid of a shell is the set where the offset winds at least once ([hollow.md](../hollow.md)). By section 3 it is the union of the walls. It is computed with the arrangement of the sketch: the curves of all loops cut at their crossings, the areas between them traced, the winding number of every area at one interior point (`PlanarLoop::winding` of pm-geometric-algorithms, the winding number the regions already nest their cycles with, summed over the loops), the areas with winding at least 1 kept and joined where they share an edge, as neighbouring regions join into profiles. Walls that overlap unite: it follows from the winding number, and an error there, as the earlier code base gave (`ThinTooThick`), would be a rule without a reason in the geometry.
 
 | Situation | Result |
 |---|---|
@@ -76,10 +78,11 @@ The walls of section 4 are profiles (an outer contour and holes) of the same kin
 | blind, two sides, symmetric, through all, up to vertex, plane, face, surface, next body, body; offsets of ends | as for a region: the wall is swept, cut where it ends (`bounded_tools`) |
 | start offset | the wall moves with the start plane, as a region does |
 | direction oblique to the sketch | the wall is swept along the direction; its thickness lies in the plane of the sketch |
-| draft outward or inward | the boundary of the wall moves outward or inward as the boundary of a region does: an outward draft thickens the wall away from the sketch, an inward one thins it (the earlier code base did the same); a wall of a spline or an ellipse has no drafted surface (`SweepError::Unsupported`), as a region of one |
+| draft outward or inward | the boundary of the wall moves outward or inward as the boundary of a region does: an outward draft thickens the wall away from the sketch, an inward one thins it (the earlier code base did the same); a wall of a spline or an ellipse has no drafted surface (`SweepError::Unsupported`), as a region of one. A contour drafted with a wall of one thickness at every height would be another principle (drafted walls, not a drafted profile) and is not built |
 | new body, add, remove, intersect | as for a region (`ToolOperation::apply`) |
 | revolve one side, two sides, symmetric, full turn | as for a region: a segment of the wall on the axis gives no face (a cap at an end on the axis), a wall on both sides of the axis fails (`SweepError::CrossesAxis`) |
-| sweep along a path | the wall is a planar profile and sweeps as one (open point 10) |
+| sweep along a path (Sweep shares `ProfileResult`) | the wall is a planar profile and sweeps as one |
+| loft (Loft shares `ProfileResult`) | not built: which wall of one section belongs to which wall of the next has no rule. A Loft with `Thin` fails (`ParameterError::ThinLoft`), and the UI does not offer it |
 
 ### 6. Names
 
@@ -92,7 +95,7 @@ The names follow from the names of the sketch and from the table of the swept ce
 | the cap at the end P of an open contour | P, the point of the sketch | `Side(P)` |
 | — | — | caps `Start(sources)` and `End(sources)`, sources the chosen regions and curves whose contours the wall profile joins, sorted |
 
-The edges between side faces are named by the namer from their faces; the edges along the vertex at the end of an open contour carry the name of the point as for a surface (`SideEdge(P)`). Several pieces of one moved curve (the outline of a wall cut by another wall) are faces of one name, told apart by the namer as twins. A distance of 0 changes no name: with `Front(t)` the face on the contour itself is `Side(Back(E))`, the back offset at distance 0. No name depends on the distances, the kind of a corner or the number of pieces, so a reference to a face of the wall survives a change of the thickness.
+The edges between side faces are named by the namer from their faces; the edges along the vertex at the end of an open contour carry the name of the point as for a surface (`SideEdge(P)`). Several pieces of one moved curve (the outline of a wall cut by another wall) are faces of one name, told apart by the namer as twins. A distance of 0 changes no name: with `Front(t)` the face on the contour itself is `Side(Back(E))`, the back offset at distance 0. No name depends on the distances, the kind of a corner or the number of pieces, so a reference to a face of the wall survives a change of the thickness. The table of the swept cells gets no row for walls: `Front(E)` as the name of the face itself, as Thicken names its faces, would need one.
 
 ### 7. Failures
 
@@ -103,6 +106,7 @@ The edges between side faces are named by the namer from their faces; the edges 
 | the moved neighbours at a corner, continued, do not cross; or cross twice at equal distances from the corner in different points | `SketchError::WallCornerOpen` | the two entities |
 | a corner reverses the contour | `SketchError::WallReverses` | the two entities |
 | three or more curves meet at one point | `SketchError::NotAChain` (exists) | the curves |
+| a Loft with `Thin` | `ParameterError::ThinLoft` | — |
 | a piece of the outline of the wall below the minimum size (e.g. a thickness below it) | `SketchError::BelowMinimumSize` (exists) | the entities of the pieces |
 | the sketch is a Surface Sketch or a 3D Sketch | `SketchError::PlanarOnly` (exists) | the sketch |
 | everything after the profile | as for a region | as for a region |
@@ -118,19 +122,21 @@ The edges between side faces are named by the namer from their faces; the edges 
 | circle, ellipse, closed spline | the area between two closed offsets | offset |
 | closed polyline, rectangle (a tube) | a frame with sharp corners outside and inside | corner rule |
 | tangent chain (line–arc–line, a slot) | the moved pieces meet at their moved points, no mitre | corner rule |
-| an inner fillet with a radius below the distance | fails `WallTooThick` (open point 5) | moved piece regular |
+| an inner fillet with a radius below the distance | fails `WallTooThick` (open point 1) | moved piece regular |
 | spline in a chain | the moved piece a fit; on the outer side of a corner its continuation along the circle of its end curvature | offset, corner rule |
 | line meeting an arc at a corner whose continued offsets miss | fails `WallCornerOpen` | corner rule |
 | a corner that turns back on itself | fails `WallReverses` | corner rule |
-| a piece shorter than its cut-backs (a step on the inner side, the bottom of a U narrower than its walls) | fails `WallTooThick` (open point 5) | moved piece keeps its length |
+| a piece shorter than its cut-backs (a step on the inner side, the bottom of a U narrower than its walls) | fails `WallTooThick` (open point 1) | moved piece keeps its length |
 | region | the wall of its outline, front away from the region | front and back |
 | region with a hole | two walls, both fronts away from the region | front and back |
 | two neighbouring regions | the wall of the outline of their joined profile, not of the common edge | `Sketch::profiles` |
 | regions and curves mixed | the union of their walls | union |
 | walls that overlap, touch or cross; far parts of one contour that overlap | their union | union |
-| a branch: three curves at a point | fails `NotAChain` | `Sketch::contours` |
+| a branch: three curves at a point | fails `NotAChain` (open point 2) | `Sketch::contours` |
+| the end of one contour on the middle of another (a T, the bar one curve) | two contours; the union of their walls | union |
 | front only (f = t, b = 0), back only, symmetric, two sides | the same rule with the other distances | distances |
-| every option of Extrude and Revolve | as for a region | section 5 |
+| every option of Extrude, Revolve and Sweep | as for a region | section 5 |
+| a Loft | fails `ThinLoft` | section 5 |
 | a Surface Sketch or a 3D Sketch | fails `PlanarOnly` | the wall lies in a plane |
 
 There is no special case. Lines and arcs are moved in closed form, which is `Offsets`' own optimization of its fit and tested against it there; the crossings of lines and circles are in closed form for the same reason.
@@ -175,25 +181,24 @@ The profile: regions and curves of one planar sketch, resolved as for a surface 
 ### Protocol and file
 
 - `pm-protocol`: the protocol type of the result gets the variant `Thin { operation, wall }` with `ThinWallSpec` (`front`, `back`, `symmetric`, `twoSides`), lengths as numbers. The type derives `Eq` today; with lengths it derives `PartialEq` only, and the places that need `Eq` are adapted.
-- `pm-api` file: `Extrude`, `Revolve` (and `Sweep`, open point 10) get an optional field `thin: Option<ThinFile>`, absent and not written for a solid or a surface, so that every existing file stays as it is; an older kernel refuses a file with it as an unknown field instead of misreading it. `ThinFile` is `{ front: f64 } | { back: f64 } | { symmetric: f64 } | { twoSides: { front, back } }`. A file with `thin` and the operation `surface` is malformed and refused.
+- `pm-api` file: `Extrude`, `Revolve` and `Sweep` get an optional field `thin: Option<ThinFile>`, absent and not written for a solid or a surface, so that every existing file stays as it is; an older kernel refuses a file with it as an unknown field instead of misreading it. `ThinFile` is `{ front: f64 } | { back: f64 } | { symmetric: f64 } | { twoSides: { front, back } }`. A file with `thin` and the operation `surface` is malformed and refused.
 
 ## Algorithm
 
-### In Extrude and Revolve
+### In Extrude, Revolve and Sweep
 
-Step 5 of `ExtrudeFeature::regenerate` and of `RevolveFeature::regenerate` gets one arm: for `Thin`, the profiles are `Sketch::walls(regions, entities, f, b)` instead of `Sketch::profiles(regions)`; every later step is the arm of `Solid` with these profiles, called with the same functions (`prism`, `drafted_prism`, `bounded_tools`, `swept_tool`, `ToolOperation::apply`). The two arms share their code; only the call that makes the profiles differs. The names passed to the ends (`side_end`, `EndNotReached`) are the sources of the wall profiles. `regenerate_on_faces` (Surface Sketch) is not reached: a thin feature on a Surface Sketch fails before with `SketchError::PlanarOnly`.
+The step of `ExtrudeFeature::regenerate`, of `RevolveFeature::regenerate` and of `SweepFeature::regenerate` that forms the profiles gets one arm: for `Thin`, the profiles are `Sketch::walls(regions, entities, f, b)` instead of `Sketch::profiles(regions)`; every later step is the arm of `Solid` with these profiles, called with the same functions (`prism`, `drafted_prism`, `bounded_tools`, `swept_tool`, `ToolOperation::apply`). The two arms share their code; only the call that makes the profiles differs. The names passed to the ends (`side_end`, `EndNotReached`) are the sources of the wall profiles. `regenerate_on_faces` (Surface Sketch) is not reached: a thin feature on a Surface Sketch fails before with `SketchError::PlanarOnly`. `LoftFeature::regenerate` fails with `ParameterError::ThinLoft` before it resolves anything.
 
-### The offset of a chain of curves (pm-geometric-algorithms, module `offset`)
+### The offset of a chain of curves in a plane (pm-geometric-algorithms, module `offset`)
 
-The offset of section 2 computes only with curves of a plane, their ranges and a distance: by the rule for the location of a function it lies, public, in the lowest crate that knows these types, beside `Offsets`, and both the wall and Offset Entities use it.
+The offset of section 2 computes only with a chain of curves, a plane and a distance. The chain is the type the kernel has (`CurveChain` of pm-geometry: pieces of curves end to end, each run in a direction, open or closed; a second chain type is not introduced), and the offset is an operation on it in the lowest crate that has what it needs, beside `Offsets`: an extension of the type, as the rebuild of a chain is ([edit-curve.md](edit-curve.md)). Both the wall and Offset Entities use it.
 
-- `CurveChain`: the pieces of a chain in the parameter plane of a plane (each a `PCurve` with its range and whether the chain runs against it), closed or open. Invariant: consecutive pieces meet within the linear resolution; for a closed chain the last meets the first. Established by its constructor, which checks it (`assert!`, a violation is a bug of the caller).
-- `CurveChain::offset(&self, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError>`: the offset of section 2 to the left for a positive distance, to the right for a negative one (the sign convention of `Offsets`). `Join::Mitre` joins every corner at the crossing nearest it (the wall); `Join::Round` joins the outer side of a corner by an arc about the corner and the inner side at the crossing (Offset Entities). A `MovedPiece` is the moved curve of a piece over its range between its two joints, or an arc of a round join, with the index of its piece or corner.
+- `GeometricAlgorithmsCurveChain::offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError>`: the offset of section 2 of a chain that lies in `plane`, to the left of its direction seen from the normal of the plane for a positive distance, to the right for a negative one (the sign convention of `Offsets`). `Join::Mitre` joins every corner at the crossing nearest it (the wall); `Join::Round` joins the outer side of a corner by an arc about the corner and the inner side at the crossing (Offset Entities). A `MovedPiece` is the moved curve of a piece over its range between its two joints, or an arc of a round join, with the index of its piece or corner.
 - `ChainOffsetError`: `NotRegular { piece }`, `Vanishes { piece }`, `NoCrossing { corner }`, `Reverses { corner }`, with indices; the callers map them to the errors of their layer with names (`WallTooThick`, `WallCornerOpen`, `WallReverses`; `NotOffsettable` for Offset Entities).
 
-The pieces come from the segments of a contour with `GeometricAlgorithmsCurve::in_plane` (the curve of a segment, in the coordinates of the sketch, in the parameter plane of the plane z = 0); a moved piece is `Offsets::curve` between the feet at its two joints, or in closed form for a line and a circle.
+Each piece is taken into the parameter plane of the plane with `GeometricAlgorithmsCurve::in_plane`; a moved piece is `Offsets::curve` between the feet at its two joints, which is the moved line or the circle about the same centre where the piece is one, and a fit otherwise.
 
-`Derived::offset` is rebuilt on `CurveChain::offset` with `Join::Round` (open point 9): its own moving of lines and arcs (`Moved`) and its crossing of neighbours go, and it gains the curves it refuses today.
+`Derived::offset` is rebuilt on `offset_in` with `Join::Round`: its own moving of lines and arcs (`Moved`) and its crossing of neighbours go. Two implementations of one offset would be an architectural error; this rebuild is part of the work. Which curves the derivation offsets stays its own decision: it refuses ellipses and splines today, whose offsets are no entities of a sketch, and that does not change here.
 
 ### `Sketch::walls` (pm-sketch, new module `wall`)
 
@@ -202,14 +207,14 @@ The pieces come from the segments of a contour with `GeometricAlgorithmsCurve::i
 1. **Contours:** `Sketch::contours` of the regions and entities (errors as there, `NotAChain` among them); a sketch that is not planar fails with `PlanarOnly`.
 2. **Loops of every contour:** `SketchContour::wall_loops(front, back)` (below).
 3. **Arrangement:** the named curves of all loops cut at their crossings into a plane graph, the order at the nodes, the cycles and their nesting: steps 1–10 of the regions, run on these curves instead of the entities of the sketch (next section).
-4. **Winding:** for every area of the arrangement an interior point (`Region::interior_points`) and the winding number of all loops of step 2 at it, by the signed ray of step 9 of the regions.
+4. **Winding:** for every area of the arrangement an interior point (`Region::interior_points`) and the sum of the winding numbers of all loops of step 2 at it (`PlanarLoop::winding`; a ray that does not decide is cast from the next interior point, as the regions do for their nesting).
 5. **Profiles:** the areas with winding at least 1, joined into profiles where they share an edge, their common edges gone and consecutive pieces of one curve joined: steps 2–6 of `Sketch::profiles`, unchanged, on these areas. The sources of a profile are the chosen regions and entities whose contours have a loop in it, sorted by name.
 6. **Minimum size:** as for profiles (step 7 of `Sketch::profiles`).
 
 `SketchContour::wall_loops(&self, front: f64, back: f64) -> Result<Vec<WallLoop>, SketchError>` (pm-sketch, module `wall`, `pub(crate)`):
 
-1. The contour as a `CurveChain`.
-2. Per side with a distance above 0 (compared exactly: `ThinWall::distances` gives exactly 0), `CurveChain::offset` by −f (front, to the right) or +b (back, to the left) with `Join::Mitre`; its errors mapped to `WallTooThick`, `WallCornerOpen`, `WallReverses` with the entities of the pieces. A side with distance 0 is the contour itself.
+1. The contour as a `CurveChain` (its segments as pieces, in the plane z = 0 of the sketch).
+2. Per side with a distance above 0 (compared exactly: `ThinWall::distances` gives exactly 0), `offset_in` by −f (front, to the right) or +b (back, to the left) with `Join::Mitre`; its errors mapped to `WallTooThick`, `WallCornerOpen`, `WallReverses` with the entities of the pieces. A side with distance 0 is the contour itself.
 3. The moved pieces named `Front(E)` or `Back(E)` (created by the sketch, as its regions are), the caps of an open contour named after its end points (`SketchContour::ends`).
 4. The loops of section 3: one for an open contour, two for a closed one, each running with the wall on its left.
 
@@ -238,9 +243,9 @@ The regions of a sketch and the walls are one algorithm on different curves: the
 
 | Crate | What |
 |---|---|
-| `pm-geometric-algorithms` | `CurveChain`, `CurveChain::offset`, `Join`, `MovedPiece`, `ChainOffsetError` in the module `offset` |
-| `pm-sketch` | module `wall`: `Sketch::walls`, `SketchContour::wall_loops`, `WallLoop`; the regions and profiles as functions of an arrangement of named curves; `Derived::offset` on `CurveChain::offset`; `SketchError::WallTooThick(Name)`, `WallCornerOpen(Vec<Name>)`, `WallReverses(Vec<Name>)` |
-| `pm-features` | `ProfileResult::Thin`, `ThinWall`; the arms in Extrude and Revolve; the doc tables of `ProfileResult` and of both `regenerate` |
+| `pm-geometric-algorithms` | `GeometricAlgorithmsCurveChain::offset_in`, `Join`, `MovedPiece`, `ChainOffsetError` in the module `offset` |
+| `pm-sketch` | module `wall`: `Sketch::walls`, `SketchContour::wall_loops`, `WallLoop`; the regions and profiles as functions of an arrangement of named curves; `Derived::offset` on `offset_in`; `SketchError::WallTooThick(Name)`, `WallCornerOpen(Vec<Name>)`, `WallReverses(Vec<Name>)` |
+| `pm-features` | `ProfileResult::Thin`, `ThinWall`; the arms in Extrude, Revolve and Sweep; `ParameterError::ThinLoft`; the doc tables of `ProfileResult` and of the `regenerate` of each |
 | `pm-protocol` | the variant of the result and `ThinWallSpec`; `Eq` dropped where lengths enter |
 | `pm-api` | mapping spec ↔ feature; file field `thin` |
 | `pm-testing` | the translator (section "Translation of old files") |
@@ -250,8 +255,8 @@ No new crate, no new dependency. `pm-sketch` stays below `pm-features`: it knows
 
 ## Contracts
 
-`CurveChain::offset(distance, join)`:
-- **Preconditions:** `distance` finite and not 0; the chain has the invariant of `CurveChain`.
+`GeometricAlgorithmsCurveChain::offset_in(plane, distance, join)`:
+- **Preconditions:** `distance` finite and not 0; the chain has the invariant of `CurveChain` and lies in `plane` (each piece has a curve in its parameter plane, `in_plane`; a violation is a bug of the caller).
 - **Postconditions:** per piece one moved curve, in the order of the chain, each running in the direction of its piece from the joint at its start to the joint at its end; consecutive moved pieces (and the arc of a round join between them) meet within the linear resolution; for an open chain the first and last end on the normals of their pieces at the ends of the chain.
 - **Errors:** `NotRegular`, `Vanishes`, `NoCrossing`, `Reverses` with the index of the piece or corner.
 - **Cost:** below.
@@ -265,7 +270,7 @@ No new crate, no new dependency. `pm-sketch` stays below `pm-features`: it knows
 
 `ThinWall::distances()`: no precondition; returns (f, b) as the table says, also for invalid numbers (the feature checks them).
 
-`ExtrudeFeature::regenerate` and `RevolveFeature::regenerate` with `Thin`: the errors of the arm `Solid`, those of `Sketch::walls` as `FeatureError::Sketch`, `ParameterError::LengthNotPositive { length }` for a thickness not above 0. The errors carry names and numbers, never text; the UI chooses the text by the code.
+`ExtrudeFeature::regenerate`, `RevolveFeature::regenerate` and `SweepFeature::regenerate` with `Thin`: the errors of the arm `Solid`, those of `Sketch::walls` as `FeatureError::Sketch`, `ParameterError::LengthNotPositive { length }` for a thickness not above 0. The errors carry names and numbers, never text; the UI chooses the text by the code.
 
 ## Costs
 
@@ -277,17 +282,18 @@ For contours of n pieces in all, with c corners, and walls of m ≈ 2n + 2 (open
 - **Winding:** per area one interior point and a ray against the m curves: O(areas · m); without overlaps there is one area per wall.
 - **Profiles:** O(s²) comparisons for the s segments of a wall profile, as for regions.
 - **Sweep and booleans:** those of Extrude and Revolve for a profile of about twice as many segments as the region of the same contour.
-- **Memory:** the moved pieces and loops, O(m), allocated per regeneration and dropped after the sweep. A wall of a sketch of 50 entities takes well under a millisecond; the sweep and the booleans dominate, as for regions.
+- **Memory:** the moved pieces and loops, O(m), allocated per regeneration and dropped after the sweep. The regions of a sketch of 50 entities take well under a millisecond (the module of the regions states it); a wall of as many curves runs the same arrangement on about twice as many and adds its offsets, lines and arcs in closed form. That is not measured yet. The sweep and the booleans dominate, as for regions.
 
 ## UI
 
-- **Result kind:** the choice of what the feature builds (`RESULT_OPTIONS` in `tool-body.tsx`) gets a third option, `thin`, between Solid and Surface, on the pages of Extrude and Revolve. With it the profile field takes regions and curves (as for a surface), the section of the operation is shown (as for a solid), and a section Thin below the extent.
+- **Result kind:** the choice of what the feature builds (`RESULT_OPTIONS` in `tool-body.tsx`) gets a third option, `thin`, between Solid and Surface, on the pages of Extrude, Revolve and Sweep, not of Loft. With it the profile field takes regions and curves (as for a surface), the section of the operation is shown (as for a solid), and a section Thin below the extent.
 - **Section Thin:** thickness (a `MeasureField` in length units, invalid when the error is `Parameter.LengthNotPositive`), side (a `ChoiceField`: in front, behind, both sides, two sides), and for two sides a second thickness. Switching between in front, behind and both sides keeps the number (for both sides as the total); switching to two sides takes it for both.
 - **Defaults:** thickness `DEFAULT_THICKNESS` (2 mm, the default of Thicken, exported by `thicken-feature.tsx` and imported, not repeated), side in front; a new feature builds what it builds today (`newResult`), Thin only when the user chooses it.
+- **Not built:** a mark in the 3D view to drag the thickness by (a `FeatureParameter` of its own).
 - **Selection:** regions and curves of sketches (`SURFACE_CURVES`), as for a surface; for a Revolve the curve of the axis is not taken into the profile (`selectedProfile` with `taken`).
 - **Preview:** the result of the kernel, as every Extrude and Revolve (`ghostPreview`); the UI computes no wall.
-- **Registry:** no new feature module; `extrude-feature.tsx` and `revolve-feature.tsx` show the section; a shared component `ThinSection` lives beside `ProfileSection` in `tool-body.tsx`, and `withResultKind` learns the third kind.
-- **i18n keys** (English and German): `toolBody.result.thin`, `toolBody.result.thinTip`, `thin.section`, `thin.thickness`, `thin.secondThickness`, `thin.side`, `thin.side.front`, `thin.side.back`, `thin.side.symmetric`, `thin.side.twoSides`; errors `error.Sketch.WallTooThick` (`{o0}`: the curve), `error.Sketch.WallCornerOpen` (`{o0}`, `{o1}`), `error.Sketch.WallReverses` (`{o0}`, `{o1}`). The texts of the existing errors (`LengthNotPositive`, `NotAChain`, `BelowMinimumSize`, `PlanarOnly`) serve unchanged.
+- **Registry:** no new feature module; `extrude-feature.tsx`, `revolve-feature.tsx` and `sweep-feature.tsx` show the section; a shared component `ThinSection` lives beside `ProfileSection` in `tool-body.tsx`, and `withResultKind` learns the third kind.
+- **i18n keys** (English and German): `toolBody.result.thin`, `toolBody.result.thinTip`, `thin.section`, `thin.thickness`, `thin.secondThickness`, `thin.side`, `thin.side.front`, `thin.side.back`, `thin.side.symmetric`, `thin.side.twoSides`; errors `error.Sketch.WallTooThick` (`{o0}`: the curve), `error.Sketch.WallCornerOpen` (`{o0}`, `{o1}`), `error.Sketch.WallReverses` (`{o0}`, `{o1}`), `error.Parameter.ThinLoft`. The texts of the existing errors (`LengthNotPositive`, `NotAChain`, `BelowMinimumSize`, `PlanarOnly`) serve unchanged.
 
 ## Translation of old files
 
@@ -302,9 +308,9 @@ The old feature: `extrude` and `revolve` with `thin: { thickness, side }`, `side
 | `op: cut` | `ToolOperation::Remove` on every solid; otherwise as the existing translation of `extrude` and `revolve` |
 | ends, `dir2`, `mid`, `from`, `flip`, angles | as the existing translation |
 
-**Direction of the chains.** The new direction of a chain (from the end of its entity with the smallest name, counterclockwise for a closed one) need not be the old one (the order of the entities in the old file, reversed in a mirrored sketch). For `both` this does not matter. For `front` and `back` the translator compares, per chain, the old front with the new one and chooses `Front(t)` or `Back(t)`. Where the chains of one old feature disagree, the feature becomes two: one with the chains whose sides agree, one with the others and the opposite side. Both are built by the existing path of the translation (`swept`, with `settle_tool`), so the second adds to or removes from what the first left, as the old feature did with all its chains at once.
+**Direction of the chains.** The new direction of a chain (from the end of its entity with the smallest name, counterclockwise for a closed one) need not be the old one (the order of the entities in the old file, reversed in a mirrored sketch). For `both` this does not matter (5 of the 7 files). For `front` and `back` the translator compares, per chain, the old front with the new one and chooses `Front(t)` or `Back(t)` (the U of `tut-channel` and the two lines of `tut-thinCup`, one chain each). Where the chains of one old feature disagree, the feature becomes two: one with the chains whose sides agree, one with the others and the opposite side. Both are built by the existing path of the translation (`swept`, with `settle_tool`), so the second adds to or removes from what the first left, as the old feature did with all its chains at once.
 
-**What the translator needs from the `located` block.** Per thin feature, per chain the old regeneration offset: a point of the chain (its start in the old direction of travel) and the unit vector in space towards its old front there, written by the earlier code base when it locates the file (`located.chains: [{ at: [x, y, z], front: [x, y, z] }]`). The translator finds the new contour through the point, takes its front normal there in space (the frame of the sketch from `located.frame`) and compares them with `side_within`: `Greater` same side, `Less` opposite; `Within` cannot occur for two normals of one curve at one point and fails the translation as a query error. Without this block the translator would have to replay the old chaining (entity order, mirrored sketches); that is not recommended (open point 8).
+**What the translator needs from the `located` block.** Per thin feature, per chain the old regeneration offset: a point of the chain (its start in the old direction of travel) and the unit vector in space towards its old front there, written by the earlier code base when it locates the file (`located.chains: [{ at: [x, y, z], front: [x, y, z] }]`). The translator finds the new contour through the point, takes its front normal there in space (the frame of the sketch from `located.frame`) and compares them with `side_within`: `Greater` same side, `Less` opposite; `Within` cannot occur for two normals of one curve at one point and fails the translation as a query error. Without this block the translator would have to replay the old chaining (entity order, mirrored sketches): a second implementation of old code that only this translation would use, and against the principle of the plan, by which the earlier code base says where its references resolved to ([fwpart-compatibility.md](fwpart-compatibility.md)).
 
 **Behaviour that differs from the old one, to be checked part by part:**
 - Walls of different chains, or of far parts of one chain, that overlap: the old offset failed (`ThinTooThick`); here they unite. An old feature that failed for that reason is suppressed in the translation (its `after`), so nothing changes for old files.
@@ -315,7 +321,7 @@ The old feature: `extrude` and `revolve` with `thin: { thickness, side }`, `side
 
 ### Unit tests
 
-`CurveChain::offset` (pm-geometric-algorithms), each against closed forms:
+`GeometricAlgorithmsCurveChain::offset_in` (pm-geometric-algorithms), each against closed forms:
 
 - **Normal cases:** a line to both sides; a polyline: the corner points of the offset on the bisectors at distance d / sin(θ/2); an arc and a circle (radius r ± d).
 - **Corners:** convex and concave corners of two lines, of a line and an arc, of two arcs; a tangent corner (no crossing); the nearer crossing where a line and a circle cross twice; two crossings at the same distance: `NoCrossing`.
@@ -331,13 +337,13 @@ The old feature: `extrude` and `revolve` with `thin: { thickness, side }`, `side
 - An arc of radius r and angle φ, `Symmetric(t)`: area φ·r·t; the distance on the concave side equal to r and above: `WallTooThick`.
 - An annulus π·((r + f)² − (r − b)²); a rectangle frame.
 - An open spline: the area of the wall against the integral of its band by quadrature; a spline at a convex corner: the mitre bounded by the circle of its end curvature.
-- Union: two parallel lines closer than f + b: one profile; a C whose tips overlap: one profile; two crossing lines: one cross-shaped profile; walls touching in a point: two profiles.
+- Union: two parallel lines closer than f + b: one profile; a C whose tips overlap: one profile; an Ω of one spline whose tips come closer than the wall is thick: one profile, its area that of the band counted once; two crossing lines: one cross-shaped profile; a T whose stem ends on the middle of its bar, the wall of the bar on the side of the stem, on the other side and on both: one profile each; walls touching in a point: two profiles.
 - Regions: a region and the chain of its entities give the same wall; a region with a hole: fronts away from the region; two neighbouring regions: the wall of the joined outline.
 - Failures: `WallCornerOpen`, `WallReverses`, `WallTooThick` (the bottom of a U narrower than its walls), `NotAChain`, `BelowMinimumSize` (a thickness below the minimum size).
 - Invariance: the same contour run backwards with front and back exchanged gives the same wall; a mirrored copy of a sketch gives the image of the wall.
 - Names: `Front(E)`, `Back(E)` and the point names at open ends, unchanged when the thickness changes.
 
-`Derived::offset` keeps its tests unchanged after it is rebuilt on `CurveChain::offset`, and gains one for a spline.
+`Derived::offset` keeps its tests unchanged after it is rebuilt on `offset_in`.
 
 ### Feature tests (pm-features)
 
@@ -345,6 +351,7 @@ The old feature: `extrude` and `revolve` with `thin: { thickness, side }`, `side
 - Extrude thin of a U, blind: volume in closed form; the faces `Side(Front(E))`, `Side(Back(E))`, `Side(P)`, `Start(sources)`, `End(sources)`.
 - Every option once against its region counterpart: an Extrude of the wall gives the same solid, within the linear resolution, as an Extrude of the region of a sketch in which the outline of the wall is drawn as entities (two sides, symmetric, up to next, up to face, through all, start offset, oblique direction, draft outward and inward, add, remove, intersect).
 - Revolve thin: a cup of two lines from the axis (`tut-thinCup`): the cap on the axis gives no face; the volume by Pappus; a wall crossing the axis fails with `CrossesAxis`.
+- Sweep thin: a wall swept along a line gives the solid of the Extrude of the same wall. Loft thin: `ThinLoft`.
 - Thickness 0 and negative: `LengthNotPositive`. A Surface Sketch: `PlanarOnly`.
 - Regeneration after a change of the thickness keeps every face name.
 - File round trip with and without `thin`; an existing file without `thin` reads unchanged.
@@ -365,23 +372,14 @@ The volumes the earlier code base recorded (within 1 %, as `tests/tutorial-parts
 
 ## Open points
 
-1. **Outer side of a corner: mitre by the natural continuation (recommended)**, or by the tangent lines of the moved pieces, or round. The mitre of lines is the same either way and is what the old files and `tut-channel` need; the choice matters only for arcs and splines on the outer side of a corner. The natural continuation is the one the kernel already has (`Offsets`) and the one the old offset used for arcs.
-2. **Continued offsets that do not cross: fail (recommended)**, or round the corner as the earlier code base did. A round there is a second rule beside the mitre, chosen by whether a crossing exists: a further special rule. and must be stated for all corners, not as a fallback.
-3. **No limit on the length of a mitre (recommended)**: it follows from the principle; a bevel above a length would be a constant justified by nothing in the kernel.
-4. **Overlapping walls unite (recommended)**: it follows from the winding number; the earlier code base failed.
-5. **A piece without offset fails (recommended for now).** An inner fillet below the thickness, a step shorter than its cut-backs and the bottom of a U narrower than its walls fail with `WallTooThick`, as Offset Entities and the earlier code base fail and as Hollow fails today for rounds smaller than the thickness and regions thinner than two thicknesses. The general rule is that of [hollow.md](../hollow.md), "Faces that vanish": the piece vanishes and its neighbours meet in its place (and where they meet nowhere, e.g. the parallel legs of the U, the wall fails). It is one rule for Hollow, Offset Entities and the wall and should be built once for the curves of a plane, in `CurveChain::offset`; that is a decision of its own.
-6. **Draft: the wall as a region (recommended)**, thickening outward; the alternative (the contour drafted, the wall of constant thickness at every height) is a different principle and needs drafted walls, not drafted profiles. No old file has a thin feature with a draft.
-7. **Names: `Side(Front(E))` by the unchanged table (recommended)**, or `Front(E)` as Thicken names its faces, which needs a row in `cell_name` for curves of a wall. The first adds no rule.
-8. **Direction of the old chains from the `located` block (recommended)**, written by the earlier code base; the alternative replays the old chaining in the translator, a second implementation of old code that only this translation would use.
-9. **One offset of a chain.** `Derived::offset` (Offset Entities) moves lines and arcs itself and cuts back inner corners itself; the wall needs the same for every curve. Two implementations of the same conversion are an architectural error: recommended, `CurveChain::offset` in pm-geometric-algorithms for both, with the join as its parameter (`Round` for Offset Entities, as common sketchers do; `Mitre` for walls, as the earlier code base and `tut-channel` need). If the user wants one join for both, the parameter goes.
-10. **Thin Sweep and Loft.** `ProfileResult` is shared with Sweep and Loft. A thin Sweep follows directly (the wall is a planar profile) and is recommended to be allowed. A thin Loft has no principle yet (which wall of one section belongs to which of the next): recommended, a Loft with `Thin` fails with a parameter error until there is one, and the UI does not offer it.
-11. **Branches** (three curves at a point) fail with `NotAChain` (recommended): which pieces form a corner at a branch is not decided by the rule. A principle for branched walls would be new and is not needed by the old files.
-12. **A drag mark for the thickness** (a `FeatureParameter::Thickness`) is not part of this work.
+1. **A piece without an offset (scope, the user's call).** An inner fillet with a radius below the thickness, a step shorter than its cut-backs and the bottom of a U narrower than its walls fail with `WallTooThick`, as Offset Entities and the earlier code base fail. The general rule exists in the kernel for solids ([hollow.md](../hollow.md), "Faces that vanish", built for Hollow): the piece vanishes and its neighbours meet in its place, and where they meet nowhere (the parallel legs of the U) the wall fails. In the plane it would be built once, in `offset_in`, for the wall and for Offset Entities. Question: is it built with the thin feature, or does the wall fail there until a part needs it? Recommended: fail for now. No old file has such a contour, the failure names the curve, and the rule is a change of Offset Entities as well, which is built and signed off.
+2. **Branches (the user's call).** Three or more curves at one point fail with `NotAChain`, because `Sketch::contours` chains curves as a surface needs them, and a sheet cannot branch. A wall could: the rule would be the one Offset Entities already has for its chains (a chain ends where its end point belongs to more than two curves), each branch a contour of its own with a cap at the branch point, and the union of section 4 closes the node. Around a T, a cross or a Y the walls of both sides then meet as at the inner side of a corner; where three branches leave within a half plane, the outer side between the two outermost stays notched, because no corner joins them. A wall to one side has a front per branch, by the direction of each. Question: is a thin feature of a branched sketch (a grid of walls) wanted now? Recommended: not now. No old file has one, a grid is drawn today as curves that cross without sharing a point (their walls unite), and the notch needs its own decision.
 
 ## Links to add
 
 - `README.md`, the entries Extrude and Revolve: one sentence on the thin feature and a link to this document.
 - [extrude-start-draft.md](../extrude-start-draft.md): from the section on drafts to section 5 of this document (a draft acts on a wall as on a region).
-- [hollow.md](../hollow.md): from the winding number and from "Faces that vanish" to sections 3, 4 and open point 5 of this document, which use the same rules in the plane.
+- [hollow.md](../hollow.md): from the winding number and from "Faces that vanish" to sections 3, 4 and open point 1 of this document, which use the same rules in the plane.
+- [sweep.md](../sweep.md): the profile of a sweep may be a wall (section 5).
 - [surface-features.md](../surface-features.md), principle 1 (the dimension of the profile determines the kind of the result): the third kind, the wall of the contours, and a link here.
 - [rib.md](rib.md) links here; this document links to it.
