@@ -291,6 +291,20 @@ describe('CageBuffers: the emphasis', () => {
     expect(fake.uploads).toEqual([{ method: 'texSubImage2D', offset: 0, size: 1 }]);
   });
 
+  it('writes nothing and tells no change for an emphasis that gives every element the one it shows', () => {
+    const { fake, buffers, model } = setup();
+    expect(buffers.setEmphasis(emphasis({ selected: { vertices: new Set([vertexId(2)]) } }))).toBe(false);
+    buffers.loadCage(model);
+    fake.uploads.length = 0;
+    // Hovered and selected: shown as hovered either way; an id of no element changes nothing.
+    const hovered = { vertices: new Set([vertexId(2)]) };
+    expect(buffers.setEmphasis(emphasis({ hovered }))).toBe(true);
+    expect(buffers.setEmphasis(emphasis({ hovered, selected: { vertices: new Set([vertexId(2), 999999]) } }))).toBe(
+      false,
+    );
+    expect(fake.uploads).toHaveLength(1);
+  });
+
   it('ignores ids that are no element of the cage, and keeps the emphasis for a cage set later', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     const buffers = new CageBuffers(fake.gl);

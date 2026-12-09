@@ -8,6 +8,7 @@ import { EMPHASIS_FADED, EMPHASIS_HOVER, EMPHASIS_NONE, EMPHASIS_SELECTED } from
 import type { Bounds } from '../math/bounds';
 import type { CageDelta, CageModel } from '../scene/cage-model';
 import type { SurfacePiece } from '../scene/subd-surface';
+import { sameValue } from '../same';
 import {
   bodyNumber,
   SLOT_BODY_SHIFT,
@@ -259,17 +260,19 @@ export class CageBuffers {
 
   /**
    * Emphasizes the elements of a cage, by their ids; ids of no element of the loaded cage are ignored, and the emphasis
-   * is kept for a cage loaded later.
+   * is kept for a cage loaded later. Returns whether an element of the loaded cage shows another emphasis: an emphasis
+   * that gives every element the one it shows writes nothing.
    *
    * # Cost
-   * O(c) for the c elements emphasized now or before, one upload of the rows of the states they lie in.
+   * O(c) for the c elements emphasized now or before; when one changed, one upload of the rows of the states they lie
+   * in.
    */
-  setEmphasis(emphasis: CageEmphasis | null): void {
+  setEmphasis(emphasis: CageEmphasis | null): boolean {
     this.emphasis = emphasis;
     const before = this.codes;
     this.resolveEmphasis();
-    if (this.model === null) {
-      return;
+    if (this.model === null || sameValue<ReadonlyMap<number, number>>(before, this.codes)) {
+      return false;
     }
     for (const slot of before.keys()) {
       this.setState(slot);
@@ -278,6 +281,7 @@ export class CageBuffers {
       this.setState(slot);
     }
     this.states.flush();
+    return true;
   }
 
   /**
@@ -469,18 +473,19 @@ export class CageBuffers {
   }
 
   /**
-   * Shows the surface faded as the faces of the model are, or at full strength again.
+   * Shows the surface faded as the faces of the model are, or at full strength again. Returns whether that changed.
    *
    * # Cost
-   * One upload of the one state of the surface.
+   * When it changed, one upload of the one state of the surface.
    */
-  setSurfaceDimmed(dimmed: boolean): void {
+  setSurfaceDimmed(dimmed: boolean): boolean {
     if (dimmed === this.surfaceDimmed) {
-      return;
+      return false;
     }
     this.surfaceDimmed = dimmed;
     this.surfaceStateWritten = false;
     this.refreshSurfaceState();
+    return true;
   }
 
   /** Chooses the shaded sets again, after anything that decides them changed. */

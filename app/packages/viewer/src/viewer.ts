@@ -4,14 +4,15 @@
 // The rule of drawing: the viewer draws at most once per animation frame, and only when something the frame shows has
 // changed. A change (the scene, the camera, an emphasis, a hover, the cage, the surface) only marks the view as
 // needing a draw and asks for an animation frame, however many changes come before it; the frame then draws once. A
-// frame in which nothing changed does not draw: while programs are still being compiled, each frame only asks the
-// renderer whether one is done, and draws when one a draw fell back from is. Nor does a frame draw the model while the
-// GPU has not finished the last frames drawn (`FRAMES_IN_FLIGHT`): the view stays marked, and the draw that follows
-// shows the latest state, so that a slow GPU is not given a draw for every frame that passed. A resize draws at once,
-// as the drawing buffer it resizes is cleared. What the UI hits follows every animation frame that was asked for, drawn
-// or not, so that a hit test of the UI never uses a state that the draws lag behind: what it is told of the camera
-// (the size of a pixel on the model), and the overlay, on which the UI paints what it hits, which is painted in every
-// frame in which something it shows changed, whether the model is drawn in it or held back.
+// setter given what equals what the view shows (as data, see `sameValue`) is no change: it marks nothing and asks for
+// no frame. A frame in which nothing changed does not draw: while programs are still being compiled, each frame only
+// asks the renderer whether one is done, and draws when one a draw fell back from is. Nor does a frame draw the model
+// while the GPU has not finished the last frames drawn (`FRAMES_IN_FLIGHT`): the view stays marked, and the draw that
+// follows shows the latest state, so that a slow GPU is not given a draw for every frame that passed. A resize draws
+// at once, as the drawing buffer it resizes is cleared. What the UI hits follows every animation frame that was asked
+// for, drawn or not, so that a hit test of the UI never uses a state that the draws lag behind: what it is told of the
+// camera (the size of a pixel on the model), and the overlay, on which the UI paints what it hits, which is painted in
+// every frame in which something it shows changed, whether the model is drawn in it or held back.
 //
 // The rule of rendering: the rendering (`Rendering`) decides how much a frame costs, in two places of the renderer: the
 // shading of the faces, and the samples per pixel of the frame. Full shades the faces physically based in the studio
@@ -81,6 +82,7 @@ import {
   zoomAt,
 } from './camera/camera';
 import { worldToFrame } from './math/frame';
+import { sameValue } from './same';
 import { pointOnRay, rayLine, rayPlane } from './math/ray';
 import { addScaled, scale } from './math/vec3';
 import { check } from './bug';
@@ -97,6 +99,7 @@ import { CageBuffers } from './render/cage-buffers';
 import { DebugBuffers } from './render/debug-buffers';
 import { MarkBuffers } from './render/mark-buffers';
 import type { MarkGeometry } from './scene/marks';
+import { touchesNothing } from './scene/cage-model';
 import { drawsTriangleSides, Renderer } from './render/renderer';
 import { PlaneBuffers, ViewBuffers } from './render/view-buffers';
 import { type ReferenceOverlay, Scene } from './scene/scene';
@@ -216,6 +219,8 @@ class ViewerImpl implements Viewer {
   private section: Section | null = null;
   /** The analysis the faces are coloured by, normalized, or none. */
   private analysis: FaceAnalysis | null = null;
+  /** The analysis as last given, before it was normalized. */
+  private analysisGiven: FaceAnalysis | null = null;
   /** The lighting of the shaded faces, clamped to its ranges. */
   private lighting: Lighting = DEFAULT_LIGHTING;
   private axisLabels: AxisLabels | null = null;
@@ -266,16 +271,23 @@ class ViewerImpl implements Viewer {
   }
 
   setModelViews(views: ModelViews): void {
-    this.scene.setModelViews(views);
-    this.requestDraw();
+    if (this.scene.setModelViews(views)) {
+      this.requestDraw();
+    }
   }
 
   setAxisLabels(labels: AxisLabels): void {
+    if (sameValue<AxisLabels | null>(labels, this.axisLabels)) {
+      return;
+    }
     this.axisLabels = labels;
     this.requestPaint();
   }
 
   setBasePlaneLabels(labels: BasePlaneLabels): void {
+    if (sameValue<BasePlaneLabels | null>(labels, this.basePlaneLabels)) {
+      return;
+    }
     this.basePlaneLabels = labels;
     this.requestPaint();
   }
@@ -296,23 +308,31 @@ class ViewerImpl implements Viewer {
   }
 
   setDisplayStyle(style: DisplayStyle): void {
+    if (style === this.displayStyle) {
+      return;
+    }
     this.displayStyle = style;
     this.requestDraw();
   }
 
   setOriginShown(shown: boolean): void {
+    if (shown === this.originShown) {
+      return;
+    }
     this.originShown = shown;
     this.requestPaint();
   }
 
   setModelShown(shown: boolean): void {
-    this.scene.setModelShown(shown);
-    this.requestDraw();
+    if (this.scene.setModelShown(shown)) {
+      this.requestDraw();
+    }
   }
 
   setActiveView(kind: ViewKind): void {
-    this.scene.setActiveView(kind);
-    this.requestDraw();
+    if (this.scene.setActiveView(kind)) {
+      this.requestDraw();
+    }
   }
 
   setPickView(kind: ViewKind | null): void {
@@ -320,64 +340,89 @@ class ViewerImpl implements Viewer {
   }
 
   setGhost(names: readonly number[]): void {
-    this.scene.setGhost(names);
-    this.requestDraw();
+    if (this.scene.setGhost(names)) {
+      this.requestDraw();
+    }
   }
 
   setReferenceView(kind: ViewKind | null): void {
-    this.scene.setReferenceView(kind);
-    this.requestDraw();
+    if (this.scene.setReferenceView(kind)) {
+      this.requestDraw();
+    }
   }
 
   setEmphasis(sets: readonly EmphasisSet[]): void {
-    this.scene.setEmphasis(sets);
-    this.requestDraw();
+    if (this.scene.setEmphasis(sets)) {
+      this.requestDraw();
+    }
   }
 
   setMaterialsShown(shown: boolean): void {
-    this.scene.setMaterialsShown(shown);
-    this.requestDraw();
+    if (this.scene.setMaterialsShown(shown)) {
+      this.requestDraw();
+    }
   }
 
   setLighting(lighting: Lighting): void {
-    this.lighting = clampedLighting(lighting);
+    const clamped = clampedLighting(lighting);
+    if (sameValue(clamped, this.lighting)) {
+      return;
+    }
+    this.lighting = clamped;
     this.requestDraw();
   }
 
   previewLooks(looks: ReadonlyMap<NameId, Look> | null): void {
-    this.scene.previewLooks(looks);
-    this.requestDraw();
+    if (this.scene.previewLooks(looks)) {
+      this.requestDraw();
+    }
   }
 
   lookSwatch(look: Look, size: number): Promise<string> {
     check(Number.isFinite(size) && size > 0, `a swatch of ${size} CSS pixels`);
     const swatch = this.renderer.lookSwatch(look, Math.max(1, Math.round(size * this.pixelRatio)));
-    this.requestDraw();
+    // The swatch is rendered offscreen in a frame (see `Renderer.advance`), which draws nothing of the view.
+    this.requestFrame();
     return swatch;
   }
 
   setErrorMarkers(positions: readonly Vec3[]): void {
+    if (sameValue(positions, this.errorMarkers)) {
+      return;
+    }
     this.errorMarkers = positions;
     this.requestPaint();
   }
 
   setFaceAnalysis(analysis: FaceAnalysis | null): void {
+    if (sameValue(analysis, this.analysisGiven)) {
+      return;
+    }
+    this.analysisGiven = analysis;
     this.analysis = analysis === null ? null : keepingValues(this.analysis, normalizedAnalysis(analysis));
     this.requestDraw();
   }
 
   setSection(section: Section | null): void {
-    this.section = section === null ? null : normalizedSection(section);
+    const normalized = section === null ? null : normalizedSection(section);
+    if (sameValue(normalized, this.section)) {
+      return;
+    }
+    this.section = normalized;
     this.requestDraw();
   }
 
   setAnalysisMarks(marks: AnalysisMarks | null): void {
-    this.scene.setAnalysisMarks(marks);
-    this.requestDraw();
+    if (this.scene.setAnalysisMarks(marks)) {
+      this.requestDraw();
+    }
   }
 
   setCage(cage: CageData | null): void {
-    const model = this.scene.cage.setCage(cage);
+    if (!this.scene.cage.setCage(cage)) {
+      return;
+    }
+    const model = this.scene.cage.model;
     if (model === null) {
       this.cageBuffers?.clearCage();
     } else {
@@ -388,11 +433,17 @@ class ViewerImpl implements Viewer {
 
   updateCage(changes: CageChanges): void {
     const { model, delta } = this.scene.cage.updateCage(changes);
+    if (touchesNothing(delta)) {
+      return;
+    }
     this.cageGpu().updateCage(model, delta);
     this.requestDraw();
   }
 
   setSubdSurface(meshes: readonly SubdSurfaceMesh[] | null): void {
+    if (!this.scene.cage.replacesSurface(meshes)) {
+      return;
+    }
     const surface = this.scene.cage.surface;
     if (meshes === null) {
       surface.clear();
@@ -405,6 +456,10 @@ class ViewerImpl implements Viewer {
   }
 
   updateSubdSurface(changed: readonly SubdSurfaceMesh[], removedIds: readonly number[]): void {
+    if (changed.length === 0 && removedIds.length === 0) {
+      return;
+    }
+    this.scene.cage.updatesSurface();
     const surface = this.scene.cage.surface;
     const pieces = surface.update(changed, removedIds);
     this.cageGpu().updateSurface(pieces, removedIds, surface.bounds);
@@ -412,20 +467,25 @@ class ViewerImpl implements Viewer {
   }
 
   setCageDisplay(display: CageDisplay): void {
+    if (display === this.scene.cage.display) {
+      return;
+    }
     this.scene.cage.display = display;
     this.cageBuffers?.setDisplay(display);
     this.requestDraw();
   }
 
   setSubdSurfaceDimmed(dimmed: boolean): void {
-    this.cageGpu().setSurfaceDimmed(dimmed);
-    this.requestDraw();
+    if (this.cageGpu().setSurfaceDimmed(dimmed)) {
+      this.requestDraw();
+    }
   }
 
   setCageEmphasis(emphasis: CageEmphasis): void {
     this.cageEmphasis = emphasis;
-    this.cageBuffers?.setEmphasis(emphasis);
-    this.requestDraw();
+    if (this.cageBuffers?.setEmphasis(emphasis) === true) {
+      this.requestDraw();
+    }
   }
 
   pickCage(at: ScreenPoint, kinds: readonly CagePickKind[]): CageHit | null {
@@ -460,7 +520,11 @@ class ViewerImpl implements Viewer {
   }
 
   setPickable(kinds: readonly PickKind[]): void {
-    this.pickable = new Set(kinds);
+    const pickable = new Set(kinds);
+    if (sameValue<ReadonlySet<PickKind>>(pickable, this.pickable)) {
+      return;
+    }
+    this.pickable = pickable;
     // The overlay shows the sketch points while they can be picked.
     this.requestPaint();
   }
@@ -517,18 +581,21 @@ class ViewerImpl implements Viewer {
   }
 
   setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void {
-    this.scene.setBasePlanes(planes);
-    this.requestDraw();
+    if (this.scene.setBasePlanes(planes)) {
+      this.requestDraw();
+    }
   }
 
   setConstructionPlanesShown(shown: boolean): void {
-    this.scene.setConstructionPlanesShown(shown);
-    this.requestDraw();
+    if (this.scene.setConstructionPlanesShown(shown)) {
+      this.requestDraw();
+    }
   }
 
   setDebug(values: readonly ShownDebugValue[]): void {
-    this.scene.setDebug(values);
-    this.requestDraw();
+    if (this.scene.setDebug(values)) {
+      this.requestDraw();
+    }
   }
 
   addOverlay(painter: OverlayPainter): () => void {
@@ -604,8 +671,9 @@ class ViewerImpl implements Viewer {
   }
 
   setRendering(rendering: Rendering): void {
-    this.renderer.setRendering(rendering);
-    this.requestDraw();
+    if (this.renderer.setRendering(rendering)) {
+      this.requestDraw();
+    }
   }
 
   setMotion(motion: Motion): void {
@@ -734,9 +802,12 @@ class ViewerImpl implements Viewer {
     return this.animation === null ? this.pose : this.animation.poseAt(performance.now());
   }
 
-  /** Moves the camera at once, ending a transition. */
+  /** Moves the camera at once, ending a transition; to where it rests already, it changes nothing. */
   private setPose(pose: CameraPose): void {
     this.keepCamera();
+    if (this.animation === null && sameValue(pose, this.pose)) {
+      return;
+    }
     this.animation = null;
     this.pose = pose;
     this.requestDraw();
@@ -750,9 +821,13 @@ class ViewerImpl implements Viewer {
 
   /**
    * Moves the camera to `pose` as the motion says (a smooth transition, or at once) without telling the view selector:
-   * for its own framing, which is not a move of the user's, and for the two moves of the user's above.
+   * for its own framing, which is not a move of the user's, and for the two moves of the user's above. To where it
+   * rests or moves already, it changes nothing.
    */
   private glideTo(pose: CameraPose): void {
+    if (sameValue(pose, this.pose)) {
+      return;
+    }
     this.animation = this.motion === 'full' ? new CameraAnimation(this.currentPose(), pose, performance.now()) : null;
     this.pose = pose;
     this.requestDraw();

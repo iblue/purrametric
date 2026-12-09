@@ -320,7 +320,8 @@ export class Renderer {
    */
   constructor(
     private readonly gl: WebGL2RenderingContext,
-    rendering: Rendering,
+    /** The rendering the frames are drawn in. */
+    private rendering: Rendering,
     /** How swatches are encoded as images; with 2D canvases of the document unless a test gives another way. */
     encode: EncodeSwatch = encodeSwatch,
   ) {
@@ -372,14 +373,20 @@ export class Renderer {
   /**
    * Shades the faces as `rendering` says from the next frame on (see `FaceShading.setRendering`), and draws the frames
    * multisampled under the full rendering, with a single sample per pixel under the basic one (see `FrameTarget`).
+   * Returns whether the rendering changed; the one drawn already changes nothing.
    *
    * # Cost
    * Changing to full requests the programs of the physically based shading and of the studio light, and the next frame
    * makes the multisampled target; changing to basic releases it.
    */
-  setRendering(rendering: Rendering): void {
+  setRendering(rendering: Rendering): boolean {
+    if (rendering === this.rendering) {
+      return false;
+    }
+    this.rendering = rendering;
     this.faces.setRendering(rendering);
     this.target.setMultisampled(rendering === 'full');
+    return true;
   }
 
   /**

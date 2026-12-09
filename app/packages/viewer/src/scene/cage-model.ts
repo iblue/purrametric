@@ -79,6 +79,13 @@ export interface CageDelta {
   readonly faceStates: Uint32Array;
 }
 
+/** Whether a change of a cage touched no element: the cage shows what it showed before. */
+export function touchesNothing(delta: CageDelta): boolean {
+  return (
+    delta.vertices.length === 0 && delta.edges.length === 0 && delta.faces.length === 0 && delta.faceStates.length === 0
+  );
+}
+
 /** What a change of a cage found out, collected without a set per kind. */
 class Touched {
   private readonly stamp: Uint32Array;
@@ -279,7 +286,8 @@ export class CageModel {
 
   /**
    * Applies changes of positions and tags, retriangulating the faces with a moved corner, and tells which elements
-   * they touch. Nothing changes if a change is not valid.
+   * they touch: an element given the position or the tags it has already is not touched, so that a change that leaves
+   * the cage as it is touches nothing. Nothing changes if a change is not valid.
    *
    * # Errors
    * Throws `ViewerBug` when an index lies outside the cage, an array does not have as many entries as the indices
@@ -332,9 +340,16 @@ export class CageModel {
     this.touchedFaceStates.reset();
     if (moved !== undefined && moved.indices.length > 0) {
       moved.indices.forEach((vertex, k) => {
+        let changed = false;
         for (let axis = 0; axis < AXES; axis++) {
-          this.positions[vertex * AXES + axis] = element(moved.positions, k * AXES + axis);
+          const coordinate = element(moved.positions, k * AXES + axis);
+          changed ||= coordinate !== this.positions[vertex * AXES + axis];
+          this.positions[vertex * AXES + axis] = coordinate;
         }
+        if (!changed) {
+          return;
+        }
+        this.boxCurrent = false;
         this.touchedVertices.add(vertex);
         this.forEachNeighbour(this.vertexEdges, vertex, (edge) => {
           this.touchedEdges.add(edge);
@@ -343,26 +358,38 @@ export class CageModel {
           this.touchedFaces.add(face);
         });
       });
-      this.boxCurrent = false;
       for (const face of this.touchedFaces.list()) {
         this.triangulate(face);
       }
     }
     vertexFlags?.indices.forEach((vertex, k) => {
-      this.vertexFlags[vertex] = element(vertexFlags.flags, k);
-      this.touchedVertices.add(vertex);
+      const flags = element(vertexFlags.flags, k);
+      if (flags !== this.vertexFlags[vertex]) {
+        this.vertexFlags[vertex] = flags;
+        this.touchedVertices.add(vertex);
+      }
     });
     edgeTags?.indices.forEach((edge, k) => {
+      const kind = element(edgeTags.kinds, k);
+      // As the array of sharpness keeps it, in single precision.
+      const sharpness = Math.fround(clampedSharpness(element(edgeTags.sharpness, k)));
+      const flags = element(edgeTags.flags, k);
+      if (kind === this.edgeKinds[edge] && sharpness === this.edgeSharpness[edge] && flags === this.edgeFlags[edge]) {
+        return;
+      }
       this.boundaries -= element(this.edgeKinds, edge) === CAGE_EDGE_BOUNDARY ? 1 : 0;
-      this.boundaries += element(edgeTags.kinds, k) === CAGE_EDGE_BOUNDARY ? 1 : 0;
-      this.edgeKinds[edge] = element(edgeTags.kinds, k);
-      this.edgeSharpness[edge] = clampedSharpness(element(edgeTags.sharpness, k));
-      this.edgeFlags[edge] = element(edgeTags.flags, k);
+      this.boundaries += kind === CAGE_EDGE_BOUNDARY ? 1 : 0;
+      this.edgeKinds[edge] = kind;
+      this.edgeSharpness[edge] = sharpness;
+      this.edgeFlags[edge] = flags;
       this.touchedEdges.add(edge);
     });
     faceFlags?.indices.forEach((face, k) => {
-      this.faceFlags[face] = element(faceFlags.flags, k);
-      this.touchedFaceStates.add(face);
+      const flags = element(faceFlags.flags, k);
+      if (flags !== this.faceFlags[face]) {
+        this.faceFlags[face] = flags;
+        this.touchedFaceStates.add(face);
+      }
     });
     return {
       vertices: this.touchedVertices.list(),

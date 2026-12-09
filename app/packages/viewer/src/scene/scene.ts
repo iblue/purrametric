@@ -26,6 +26,7 @@ import type { TriangleSides, ViewGeometry } from './view-geometry';
 import { assembleTriangleSides, assembleViewGeometry } from './view-geometry';
 import { ViewState, ViewStates } from './view-state';
 import { LookTable } from '../render/looks';
+import { sameValue } from '../same';
 import type { LookRowOf } from './view-geometry';
 import { defaultLookRow } from './view-geometry';
 
@@ -42,6 +43,8 @@ const HIDDEN_MODEL = assembleViewGeometry(new ViewState());
  */
 export interface ReferenceOverlay {
   readonly key: `reference${ViewKind}`;
+  /** The view its objects are taken from. */
+  readonly source: ViewKind;
   readonly geometry: ViewGeometry;
 }
 
@@ -50,7 +53,8 @@ const NO_OVERLAYS: readonly ReferenceOverlay[] = [];
 
 /**
  * The scene. Invariant: the cached geometry of a view is that of its current revision; `revision` grows with every
- * change of what is shown, so that the GPU copies can tell whether they are current.
+ * change of what is shown, so that the GPU copies can tell whether they are current. Every setter returns whether what
+ * the scene shows changed: given what equals what it shows (see `sameValue`), it changes nothing and returns false.
  */
 export class Scene {
   private readonly views = new ViewStates();
@@ -71,7 +75,11 @@ export class Scene {
   private emphasis: ResolvedEmphasis = resolveEmphasis([]);
   private planes: readonly Revived<BasePlaneView>[] = [];
   private constructionPlanesShown = true;
+  /** The debug values last given. */
+  private debugValues: readonly ShownDebugValue[] = [];
   private debugGeometry: DebugGeometry | null = null;
+  /** The marks of the analyses last given. */
+  private marksGiven: AnalysisMarks | null = null;
   private markGeometry: MarkGeometry | null = null;
   /** The sides of the triangles of the geometry they were assembled from, the one last asked for. */
   private sides: { readonly geometry: ViewGeometry; readonly sides: TriangleSides } | null = null;
@@ -89,17 +97,34 @@ export class Scene {
   readonly cage = new CageScene();
 
   /**
-   * Shows the composed model views; see `ViewState.set`.
+   * Shows the composed model views; see `ViewState.set`. Returns whether what a frame draws changed: a view it draws
+   * (see `drawnViews`) or the looks; a change of another view changes nothing drawn.
    *
    * # Errors
    * Throws `ViewerBug` for an inconsistent face mesh.
+   *
+   * # Cost
+   * That of `ViewState.set` per view, and of `referenceOverlays` before and after when objects are emphasized.
    */
-  setModelViews(views: ModelViews): void {
+  setModelViews(views: ModelViews): boolean {
+    const drawn = this.drawnViews();
     const preview = this.views.get('Preview').revision;
-    this.views.set(views);
-    this.takeLooks(views);
+    const viewsChanged = this.views.set(views);
+    const looksChanged = this.takeLooks(views);
     // The planes among the ghost come from the preview view.
     if (preview !== this.views.get('Preview').revision && this.ghost.length > 0) this.planeRevisionNumber++;
+    return looksChanged || (viewsChanged && this.drawnViews() !== drawn);
+  }
+
+  /**
+   * The views a frame draws, by kind and revision, as one key: the active view, the preview view while a ghost is
+   * shown, and the views the reference overlays take objects from. Two equal keys stand for the same views drawn.
+   */
+  private drawnViews(): string {
+    const kinds = new Set<ViewKind>([this.active]);
+    if (this.ghost.length > 0) kinds.add('Preview');
+    for (const layer of this.referenceOverlays()) kinds.add(layer.source);
+    return [...kinds].map((kind) => `${kind}:${this.views.get(kind).revision}`).join();
   }
 
   /** The view drawn shaded and picked. */
@@ -107,9 +132,11 @@ export class Scene {
     return this.active;
   }
 
-  /** Chooses the view drawn shaded and picked. */
-  setActiveView(kind: ViewKind): void {
+  /** Chooses the view drawn shaded and picked; returns whether it is another one. */
+  setActiveView(kind: ViewKind): boolean {
+    if (kind === this.active) return false;
     this.active = kind;
+    return true;
   }
 
   /** Chooses the original geometry for picking independently of the displayed result. */
@@ -132,11 +159,15 @@ export class Scene {
     ];
   }
 
-  /** Shows the named objects of the preview view as a ghost over the active view; an empty list hides it. */
-  setGhost(names: readonly NameId[]): void {
-    if (names === this.ghost || (names.length === 0 && this.ghost.length === 0)) return;
+  /**
+   * Shows the named objects of the preview view as a ghost over the active view; an empty list hides it. Returns
+   * whether the names changed.
+   */
+  setGhost(names: readonly NameId[]): boolean {
+    if (sameValue(names, this.ghost)) return false;
     this.ghost = names;
     this.planeRevisionNumber++;
+    return true;
   }
 
   /**
@@ -160,9 +191,11 @@ export class Scene {
     return this.ghostCache.geometry;
   }
 
-  /** The source view of an open edit's references; none when no edit is open. */
-  setReferenceView(kind: ViewKind | null): void {
+  /** The source view of an open edit's references; none when no edit is open. Returns whether it is another one. */
+  setReferenceView(kind: ViewKind | null): boolean {
+    if (kind === this.reference) return false;
     this.reference = kind;
+    return true;
   }
 
   /**
@@ -190,6 +223,7 @@ export class Scene {
     }
     const layers = [...wanted].map(([kind, names]): ReferenceOverlay => ({
       key: `reference${kind}`,
+      source: kind,
       geometry: assembleViewGeometry(this.views.get(kind), names),
     }));
     this.referenceCache = { key, layers };
@@ -207,23 +241,36 @@ export class Scene {
 
   /**
    * Shows or hides the model: hidden, the active view is empty, so that nothing of the model
-   * is drawn, picked or fitted; base planes and debug values stay.
+   * is drawn, picked or fitted; base planes and debug values stay. Returns whether that changed.
    */
-  setModelShown(shown: boolean): void {
+  setModelShown(shown: boolean): boolean {
+    if (shown === this.modelShown) return false;
     this.modelShown = shown;
+    return true;
   }
 
-  /** Replaces the emphasized objects. */
-  setEmphasis(sets: readonly EmphasisSet[]): void {
-    this.emphasis = resolveEmphasis(sets);
+  /**
+   * Replaces the emphasized objects. Returns whether the emphasis of an object or of a base plane, or the view an
+   * object is drawn from, changed: sets that resolve to the emphasis shown change nothing, also when they list the
+   * objects otherwise.
+   *
+   * # Cost
+   * O(n) for n names in all sets.
+   */
+  setEmphasis(sets: readonly EmphasisSet[]): boolean {
+    const emphasis = resolveEmphasis(sets);
     const explicitViews = new Map<NameId, ViewKind>();
     for (const set of sets) {
       if (set.view !== undefined) {
         for (const name of set.names) explicitViews.set(name, set.view);
       }
     }
+    const views: ReadonlyMap<NameId, ViewKind> = explicitViews;
+    if (sameValue(emphasis, this.emphasis) && sameValue(views, this.explicitViews)) return false;
+    this.emphasis = emphasis;
     this.explicitViews = explicitViews;
     this.emphasisRevisionNumber++;
+    return true;
   }
 
   /** The number of changes of the emphasis so far. */
@@ -234,12 +281,12 @@ export class Scene {
   /**
    * Takes the looks of the faces from the views, if any view's looks changed. A face is one name in every view it is
    * in, and its look the same there, as the kernel decides it for the part; where views still differ (an answer of
-   * one view not yet followed by the other), the main view's look counts.
+   * one view not yet followed by the other), the main view's look counts. Returns whether they changed.
    */
-  private takeLooks(views: ModelViews): void {
+  private takeLooks(views: ModelViews): boolean {
     const shown = LOOK_PRECEDENCE.map((kind) => views[kind].looks);
-    if (shown.every((looks, i) => looks === this.viewLooks[i])) {
-      return;
+    if (sameValue(shown, this.viewLooks)) {
+      return false;
     }
     this.viewLooks = shown;
     // Later maps win: the main view's last.
@@ -252,26 +299,33 @@ export class Scene {
     this.looks = merged;
     this.lookTableCache = null;
     this.lookRevisionNumber++;
+    return true;
   }
 
-  /** Shows the named faces in other looks while a dialog is open, or ends that with none; see `Viewer.previewLooks`. */
-  previewLooks(looks: ReadonlyMap<NameId, Look> | null): void {
+  /**
+   * Shows the named faces in other looks while a dialog is open, or ends that with none; see `Viewer.previewLooks`.
+   * Returns whether that changed: looks equal to those previewed, or none again, change nothing.
+   */
+  previewLooks(looks: ReadonlyMap<NameId, Look> | null): boolean {
+    if (sameValue(looks, this.lookPreview)) return false;
     this.lookPreview = looks;
     this.lookTableCache = null;
     this.lookRevisionNumber++;
+    return true;
   }
 
   /**
    * Shows the faces in their looks, or every face in the default look of its body with `false`, as if no look were set
-   * or previewed; see `Viewer.setMaterialsShown`. The same value again changes nothing.
+   * or previewed; see `Viewer.setMaterialsShown`. Returns whether that changed.
    */
-  setMaterialsShown(shown: boolean): void {
+  setMaterialsShown(shown: boolean): boolean {
     if (shown === this.materialsShown) {
-      return;
+      return false;
     }
     this.materialsShown = shown;
     this.lookTableCache = null;
     this.lookRevisionNumber++;
+    return true;
   }
 
   /** The number of changes of the looks so far. */
@@ -310,19 +364,24 @@ export class Scene {
     return look === undefined ? defaultLookRow(name, sheet) : this.lookTable().rowOf(look);
   };
 
-  /** Replaces the base planes. */
-  setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void {
+  /** Replaces the base planes; returns whether they changed: planes equal to those shown change nothing. */
+  setBasePlanes(planes: readonly Revived<BasePlaneView>[]): boolean {
+    if (sameValue(planes, this.planes)) return false;
     this.planes = planes;
     this.planeRevisionNumber++;
+    return true;
   }
 
   /**
    * Shows or hides the construction planes of the active view, e.g. hidden while a sketch is edited, as the base
-   * planes are then: a plane in the plane of the sketch would lie over it. Shown until hidden.
+   * planes are then: a plane in the plane of the sketch would lie over it. Shown until hidden. Returns whether that
+   * changed.
    */
-  setConstructionPlanesShown(shown: boolean): void {
+  setConstructionPlanesShown(shown: boolean): boolean {
+    if (shown === this.constructionPlanesShown) return false;
     this.constructionPlanesShown = shown;
     this.planeRevisionNumber++;
+    return true;
   }
 
   /** The number of changes of the base planes and of whether the construction planes are shown so far. */
@@ -330,14 +389,26 @@ export class Scene {
     return this.planeRevisionNumber;
   }
 
-  /** Replaces the debug values; an empty list hides them. */
-  setDebug(values: readonly ShownDebugValue[]): void {
+  /**
+   * Replaces the debug values; an empty list hides them. Returns whether they changed: values equal to those shown
+   * change nothing.
+   */
+  setDebug(values: readonly ShownDebugValue[]): boolean {
+    if (sameValue(values, this.debugValues)) return false;
+    this.debugValues = values;
     this.debugGeometry = values.length === 0 ? null : assembleDebugGeometry(values);
+    return true;
   }
 
-  /** Replaces the marks of the analyses; none hides them. */
-  setAnalysisMarks(marks: AnalysisMarks | null): void {
+  /**
+   * Replaces the marks of the analyses; none hides them. Returns whether they changed: marks equal to those shown, or
+   * none again, change nothing.
+   */
+  setAnalysisMarks(marks: AnalysisMarks | null): boolean {
+    if (sameValue(marks, this.marksGiven)) return false;
+    this.marksGiven = marks;
     this.markGeometry = marks === null ? null : assembleMarks(marks);
+    return true;
   }
 
   /** The marks of the analyses, assembled, or none if none are shown. */

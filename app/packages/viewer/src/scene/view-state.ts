@@ -20,6 +20,7 @@ import { EMPTY_VIEW, VIEW_KINDS } from '@purrametric/protocol';
 
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
+import { sameValue } from '../same';
 import { expandFaceCorners } from './face-corners';
 
 /** A face of a view. Invariant: `corners` and `bounds` are derived from `mesh`; established by [`ViewState.set`]. */
@@ -121,7 +122,7 @@ export class ViewState {
 
   /**
    * Shows a composed view: a face whose mesh is the one shown keeps its entry, every other face gets a new one. The
-   * same view again changes nothing.
+   * same view again, or one equal to it (see `sameValue`), changes nothing. Returns whether the view changed.
    *
    * # Preconditions
    * Every face mesh is consistent (see `expandFaceCorners`).
@@ -130,12 +131,13 @@ export class ViewState {
    * Throws `ViewerBug` for an inconsistent face mesh; the view is then unchanged.
    *
    * # Cost
-   * O(1) for the view shown; else O(f) for its f faces, plus O(t) for the t triangles of the faces with new meshes,
-   * whose corner records (228 bytes per triangle) are the only allocation per face.
+   * O(1) for the view shown; for another, the comparison of its parts that are not those of the view shown (see
+   * `sameValue`), and, when it differs, O(f) for its f faces, plus O(t) for the t triangles of the faces with new
+   * meshes, whose corner records (228 bytes per triangle) are the only allocation per face.
    */
-  set(view: ComposedView): void {
-    if (view === this.view) {
-      return;
+  set(view: ComposedView): boolean {
+    if (sameValue(view, this.view)) {
+      return false;
     }
     const entries = new Map<NameId, FaceEntry>();
     for (const [name, mesh] of view.faces) {
@@ -146,6 +148,7 @@ export class ViewState {
     this.objectNames = null;
     this.faceEntries = entries;
     this.revisionNumber++;
+    return true;
   }
 }
 
@@ -164,14 +167,16 @@ export class ViewStates {
   }
 
   /**
-   * Shows the composed views of every kind; see [`ViewState.set`].
+   * Shows the composed views of every kind; see [`ViewState.set`]. Returns whether a view changed.
    *
    * # Errors
    * Throws `ViewerBug` for an inconsistent face mesh; the view of its kind is then unchanged.
    */
-  set(views: ModelViews): void {
+  set(views: ModelViews): boolean {
+    let changed = false;
     for (const kind of VIEW_KINDS) {
-      this.views[kind].set(views[kind]);
+      changed = this.views[kind].set(views[kind]) || changed;
     }
+    return changed;
   }
 }

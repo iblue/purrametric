@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CageElementSet, CameraState } from './api';
+import type { CageElementSet, CameraState, Vec3, Viewer } from './api';
 import { standardOrientation } from './camera/camera';
 import { TRANSITION_MILLISECONDS } from './camera/camera-animation';
+import { DEFAULT_LIGHTING } from './render/lighting';
 import { FRAMES_IN_FLIGHT } from './render/renderer';
 import { BACKGROUND_FRAGMENT } from './render/shaders/flat';
 import { cubeCage, edgeId, quadMesh, vertexId } from './testing/cage-fixtures';
+import { basePlaneView, composedView, cube, debugPoints, debugValue, modelViews } from './testing/fixtures';
+import { look } from './testing/looks';
 import type { FakeGl } from './testing/fake-gl';
 import { frameAsked, runFrame, stubAnimationFrames, viewerOnFakes } from './testing/viewer-fakes';
 
@@ -26,6 +29,75 @@ const FROM_ABOVE: CameraState = {
 };
 
 const none: CageElementSet = { vertices: new Set(), edges: new Set(), faces: new Set() };
+
+/** A quad of the surface of a cage, above the cube cage. */
+const SURFACE_QUAD: readonly [Vec3, Vec3, Vec3, Vec3] = [
+  [0, 0, 6],
+  [5, 0, 6],
+  [5, 10, 6],
+  [0, 10, 6],
+];
+
+/**
+ * Every setter of what the view shows, with a value it makes anew from a variant at every call: equal values (new
+ * objects) for one variant, different ones for two; and whether a change draws the model or only paints the overlay.
+ */
+const SETTERS: readonly (readonly [string, (viewer: Viewer, variant: number) => void, 'draw' | 'paint'])[] = [
+  [
+    'setModelViews',
+    (viewer, n) => {
+      const { body: box, faces } = cube([0, 0, 0], [10 + n, 10, 10]);
+      viewer.setModelViews(modelViews({ Main: composedView({ bodies: [box], faces }) }));
+    },
+    'draw',
+  ],
+  ['setActiveView', (viewer, n) => viewer.setActiveView(n === 0 ? 'Main' : 'Preview'), 'draw'],
+  ['setGhost', (viewer, n) => viewer.setGhost([10 + n]), 'draw'],
+  ['setReferenceView', (viewer, n) => viewer.setReferenceView(n === 0 ? null : 'Preview'), 'draw'],
+  ['setDisplayStyle', (viewer, n) => viewer.setDisplayStyle(n === 0 ? 'shadedWithEdges' : 'shaded'), 'draw'],
+  ['setModelShown', (viewer, n) => viewer.setModelShown(n === 0), 'draw'],
+  ['setEmphasis', (viewer, n) => viewer.setEmphasis([{ emphasis: 'selected', names: [10 + n] }]), 'draw'],
+  ['setMaterialsShown', (viewer, n) => viewer.setMaterialsShown(n === 0), 'draw'],
+  ['setLighting', (viewer, n) => viewer.setLighting({ ...DEFAULT_LIGHTING, exposure: n }), 'draw'],
+  ['previewLooks', (viewer, n) => viewer.previewLooks(new Map([[10, look(n === 0 ? 'gold' : 'glass')]])), 'draw'],
+  ['setSection', (viewer, n) => viewer.setSection({ normal: [0, 0, 1], offset: n }), 'draw'],
+  ['setFaceAnalysis', (viewer, n) => viewer.setFaceAnalysis({ kind: 'draft', pull: [0, 0, 1], angle: n / 10 }), 'draw'],
+  [
+    'setAnalysisMarks',
+    (viewer, n) =>
+      viewer.setAnalysisMarks({ lines: [], points: [{ point: [n, 0, 0], style: { color: [0, 0, 0, 1], width: 2 } }] }),
+    'draw',
+  ],
+  ['setBasePlanes', (viewer, n) => viewer.setBasePlanes([{ ...basePlaneView(n === 0 ? 'Top' : 'Front') }]), 'draw'],
+  ['setConstructionPlanesShown', (viewer, n) => viewer.setConstructionPlanesShown(n === 0), 'draw'],
+  ['setDebug', (viewer, n) => viewer.setDebug([debugValue('points', [debugPoints([[n, 0, 0]])])]), 'draw'],
+  ['setCage', (viewer, n) => viewer.setCage(cubeCage(10 + n)), 'draw'],
+  [
+    'updateCage',
+    (viewer, n) =>
+      viewer.updateCage({ moved: { indices: Uint32Array.from([7]), positions: Float32Array.from([20 + n, 10, 10]) } }),
+    'draw',
+  ],
+  ['setSubdSurface', (viewer, n) => viewer.setSubdSurface([quadMesh(1, SURFACE_QUAD, 1 + n)]), 'draw'],
+  ['setCageDisplay', (viewer, n) => viewer.setCageDisplay(n === 0 ? 'both' : 'smooth'), 'draw'],
+  ['setSubdSurfaceDimmed', (viewer, n) => viewer.setSubdSurfaceDimmed(n === 1), 'draw'],
+  [
+    'setCageEmphasis',
+    (viewer, n) => viewer.setCageEmphasis({ selected: { ...none, vertices: new Set([vertexId(n)]) }, hovered: none }),
+    'draw',
+  ],
+  ['setRendering', (viewer, n) => viewer.setRendering(n === 0 ? 'full' : 'basic'), 'draw'],
+  ['setCamera', (viewer, n) => viewer.setCamera({ ...FROM_ABOVE, target: [5, 5, 5 + n] }), 'draw'],
+  ['setAxisLabels', (viewer, n) => viewer.setAxisLabels([`x${n}`, 'y', 'z']), 'paint'],
+  [
+    'setBasePlaneLabels',
+    (viewer, n) => viewer.setBasePlaneLabels({ Front: `Front ${n}`, Top: 'Top', Right: 'Right' }),
+    'paint',
+  ],
+  ['setOriginShown', (viewer, n) => viewer.setOriginShown(n === 0), 'paint'],
+  ['setErrorMarkers', (viewer, n) => viewer.setErrorMarkers([[n, 0, 0]]), 'paint'],
+  ['setPickable', (viewer, n) => viewer.setPickable(n === 0 ? ['face', 'edge'] : ['face']), 'paint'],
+];
 
 /** How many frames the viewer drew: every frame draws the background once. */
 function drawnFrames(fake: FakeGl): number {
@@ -268,8 +340,9 @@ describe('the frames of the viewer', () => {
     runUntilRest();
     const before = drawnFrames(fake);
     fake.holdFences = true;
+    // Heights other than the one shown: each is a change.
     for (let i = 0; i < FRAMES_IN_FLIGHT; i++) {
-      viewer.setCamera({ ...FROM_ABOVE, height: 40 + i });
+      viewer.setCamera({ ...FROM_ABOVE, height: FROM_ABOVE.height + 1 + i });
       runFrame();
     }
     expect(drawnFrames(fake)).toBe(before + FRAMES_IN_FLIGHT);
@@ -325,6 +398,56 @@ describe('the frames of the viewer', () => {
     expect(reduced.moving()).toBe(false);
     expect(reduced.project(corner)).toEqual(arrived);
     clock.mockRestore();
+  });
+
+  it.each(SETTERS)(
+    '%s: given a value equal to the one it shows (a new object), asks for no frame; given another, for one',
+    (_name, set, effect) => {
+      const { viewer, fake } = viewerOnFakes();
+      viewer.setCage(cubeCage());
+      let painted = 0;
+      viewer.addOverlay(() => {
+        painted += 1;
+      });
+      set(viewer, 0);
+      runUntilRest();
+      const drawn = drawnFrames(fake);
+      const before = painted;
+      set(viewer, 0);
+      expect(frameAsked()).toBe(false);
+      expect(runUntilRest()).toBe(0);
+      set(viewer, 1);
+      expect(frameAsked()).toBe(true);
+      runUntilRest();
+      expect(painted).toBe(before + 1);
+      expect(drawnFrames(fake)).toBe(effect === 'draw' ? drawn + 1 : drawn);
+    },
+  );
+
+  it('asks for no frame for changes of the cage and of the surface that change nothing', () => {
+    const { viewer, fake } = viewerOnFakes();
+    viewer.setCage(cubeCage());
+    viewer.setSubdSurface([quadMesh(1, SURFACE_QUAD, 1)]);
+    runUntilRest();
+    const drawn = drawnFrames(fake);
+    // Vertex 7 of the cube cage lies at (10, 10, 10) already.
+    viewer.updateCage({ moved: { indices: Uint32Array.from([7]), positions: Float32Array.from([10, 10, 10]) } });
+    viewer.updateCage({});
+    viewer.updateSubdSurface([], []);
+    expect(frameAsked()).toBe(false);
+    // After an update of a piece, the surface given as a whole before is a change again.
+    viewer.updateSubdSurface([quadMesh(2, SURFACE_QUAD, 1)], []);
+    runUntilRest();
+    viewer.setSubdSurface([quadMesh(1, SURFACE_QUAD, 1)]);
+    expect(frameAsked()).toBe(true);
+    runUntilRest();
+    // So is the cage set before, after a change that moved a vertex.
+    viewer.updateCage({ moved: { indices: Uint32Array.from([7]), positions: Float32Array.from([20, 10, 10]) } });
+    runUntilRest();
+    viewer.setCage(cubeCage());
+    expect(frameAsked()).toBe(true);
+    runUntilRest();
+    expect(drawnFrames(fake)).toBe(drawn + 4);
   });
 
   it('ends a running transition at its end when reduced motion is set, and asks for the frame that shows it', () => {

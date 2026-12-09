@@ -219,6 +219,20 @@ describe('ViewState', () => {
     expect(view.faces).toBe(faceEntries);
   });
 
+  it('changes nothing when it gets a view equal to the one it shows, though composed anew', () => {
+    const view = new ViewState();
+    const shown = composedView({ bodies: [box], faces });
+    expect(view.set(shown)).toBe(true);
+    const faceEntries = view.faces;
+    const again = composeView(shown, modelView({ bodies: [body(1, [10, 11, 12, 13, 14, 15])] }));
+    expect(again).not.toBe(shown);
+    expect(view.set(again)).toBe(false);
+    expect(view.revision).toBe(1);
+    expect(view.faces).toBe(faceEntries);
+    expect(view.set(composeView(shown, modelView({ bodies: [box], removedFaces: [10] })))).toBe(true);
+    expect(view.revision).toBe(2);
+  });
+
   it('stays unchanged when a face of the view is inconsistent', () => {
     const view = new ViewState();
     view.set(composedView({ bodies: [box], faces }));
@@ -690,6 +704,49 @@ describe('Scene', () => {
     scene.setAnalysisMarks(null);
     expect(scene.marks).toBeNull();
     expect(scene.sceneBounds()).toBeNull();
+  });
+
+  it('tells a change of the views only where a frame draws them: the active view, the ghost, the overlays', () => {
+    const scene = new Scene();
+    const main = composedView({ bodies: [box], faces });
+    const preview = composedView({ bodies: [body(1, [10, 11])], faces: faces.slice(0, 2) });
+    expect(scene.setModelViews(modelViews({ Main: main }))).toBe(true);
+    // The preview is drawn neither as the active view nor as a ghost.
+    expect(scene.setModelViews(modelViews({ Main: main, Preview: preview }))).toBe(false);
+    expect(scene.setGhost([10])).toBe(true);
+    expect(scene.setModelViews(modelViews({ Main: main, Preview: composedView({ bodies: [box], faces }) }))).toBe(true);
+    expect(scene.setGhost([])).toBe(true);
+    expect(scene.setModelViews(modelViews({ Main: main, Preview: preview }))).toBe(false);
+    // A face hovered that the active view lacks is drawn from the main view over the model.
+    expect(scene.setActiveView('Preview')).toBe(true);
+    expect(scene.setEmphasis([{ emphasis: 'hover', names: [15] }])).toBe(true);
+    const moved = cube([0, 0, 0], [10, 10, 20]);
+    expect(
+      scene.setModelViews(
+        modelViews({ Main: composedView({ bodies: [moved.body], faces: moved.faces }), Preview: preview }),
+      ),
+    ).toBe(true);
+    expect(scene.setEmphasis([])).toBe(true);
+    expect(scene.setModelViews(modelViews({ Main: main, Preview: preview }))).toBe(false);
+  });
+
+  it('tells a change of the emphasis only where an object shows another one', () => {
+    const scene = new Scene();
+    expect(scene.setEmphasis([{ emphasis: 'selected', names: [10, 11] }])).toBe(true);
+    const revision = scene.emphasisRevision;
+    // Other sets, the same emphasis of every object: the hover wins over the selection either way.
+    expect(
+      scene.setEmphasis([
+        { emphasis: 'selected', names: [11, 10] },
+        { emphasis: 'faded', names: [10] },
+      ]),
+    ).toBe(false);
+    expect(scene.emphasisRevision).toBe(revision);
+    expect(scene.setEmphasis([{ emphasis: 'selected', names: [10, 11], basePlanes: ['Top'] }])).toBe(true);
+    expect(scene.setEmphasis([{ emphasis: 'selected', names: [10, 11], basePlanes: ['Top'], view: 'Main' }])).toBe(
+      true,
+    );
+    expect(scene.emphasisRevision).toBe(revision + 2);
   });
 
   it('keeps one view per kind and shows the active one', () => {

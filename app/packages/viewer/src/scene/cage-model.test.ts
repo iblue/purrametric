@@ -5,7 +5,7 @@ import { CAGE_EDGE_BOUNDARY, CAGE_EDGE_CREASE, CAGE_EDGE_KINDS, CAGE_IMAGE, CAGE
 import { ViewerBug } from '../bug';
 import { cross, dot, pointAt, sub } from '../math/vec3';
 import { cubeCage, cubeEdge, edgeId, faceId, quadMesh, vertexId } from '../testing/cage-fixtures';
-import { CageModel } from './cage-model';
+import { CageModel, touchesNothing } from './cage-model';
 import { checkedPiece, SubdSurface } from './subd-surface';
 
 /** The model of a cage that `change` makes of the cube. */
@@ -152,6 +152,42 @@ describe('CageModel', () => {
       },
     });
     expect(model.isOpen).toBe(false);
+  });
+
+  it('touches no element given the position or the tags it has, and only the others of a change', () => {
+    const model = new CageModel(cubeCage());
+    const edge = cubeEdge(0, 1);
+    const tags = {
+      vertexFlags: { indices: Uint32Array.from([3]), flags: Uint8Array.from([CAGE_VERTEX_CORNER]) },
+      edgeTags: {
+        indices: Uint32Array.from([edge]),
+        kinds: Uint8Array.from([CAGE_EDGE_CREASE]),
+        sharpness: Float32Array.from([0.3]),
+        flags: Uint8Array.from([CAGE_IMAGE]),
+      },
+      faceFlags: { indices: Uint32Array.from([2]), flags: Uint8Array.from([CAGE_IMAGE]) },
+    };
+    expect(touchesNothing(model.applyChanges(tags))).toBe(false);
+    const box = model.bounds;
+    // Vertex 7 lies at (10, 10, 10); vertex 0 moves.
+    const again = model.applyChanges({
+      ...tags,
+      moved: { indices: Uint32Array.from([7, 0]), positions: Float32Array.from([10, 10, 10, -1, 0, 0]) },
+    });
+    expect([...again.vertices]).toEqual([0]);
+    expect(again.edges.length).toBe(3);
+    expect(again.faces.length).toBe(3);
+    expect([...again.faceStates]).toEqual([]);
+    expect(model.bounds).not.toEqual(box);
+    expect(
+      touchesNothing(
+        model.applyChanges({
+          ...tags,
+          moved: { indices: Uint32Array.from([0]), positions: Float32Array.from([-1, 0, 0]) },
+        }),
+      ),
+    ).toBe(true);
+    expect(touchesNothing(model.applyChanges({}))).toBe(true);
   });
 
   it('changes nothing when a change is invalid', () => {
