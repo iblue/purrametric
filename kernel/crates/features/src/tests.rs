@@ -5,6 +5,7 @@ use std::f64::consts::TAU;
 use std::sync::{Arc, Mutex};
 
 use pm_errors::{BugId, BugKind};
+use pm_expression::VariableTable;
 use pm_naming::{EntityKind, LinkKind, Name, NameBody, NameCounters, Reference, Relation, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_sketch::{
@@ -105,13 +106,13 @@ pub(crate) fn rectangle(x: f64, y: f64, width: f64, height: f64) -> Vec<SketchEd
 /// A part with the sketch of a 20 × 10 rectangle on Top, extruded blind by 5.
 pub(crate) struct Block {
     pub(crate) part: Part,
-    sink: Arc<Collect>,
+    pub(crate) sink: Arc<Collect>,
     /// The edited sketch, the start of further edits.
     sketch: Sketch,
     /// Line 1 to Line 4.
     lines: Vec<Name>,
     /// The width dimension.
-    width: Name,
+    pub(crate) width: Name,
 }
 
 pub(crate) fn sketch_feature(part: &mut Part, edits: &[SketchEdit]) -> (Feature, Sketch, Vec<Vec<Name>>) {
@@ -183,7 +184,7 @@ fn names(state: &State) -> (Vec<Name>, Vec<Name>, Vec<Name>) {
 }
 
 /// The largest z of the vertices of the state.
-fn top(state: &State) -> f64 {
+pub(crate) fn top(state: &State) -> f64 {
     state
         .world()
         .vertices()
@@ -193,7 +194,7 @@ fn top(state: &State) -> f64 {
 }
 
 /// The largest x of the vertices of the state.
-fn right(state: &State) -> f64 {
+pub(crate) fn right(state: &State) -> f64 {
     state
         .world()
         .vertices()
@@ -681,7 +682,14 @@ fn a_restored_part_regenerates_the_same_model_and_draws_new_numbers() {
             other => other.clone(),
         })
         .collect();
-    let mut part = Part::restore(block.sink.clone(), features, 2, block.part.counters().clone());
+    let mut part = Part::restore(
+        block.sink.clone(),
+        features,
+        2,
+        block.part.counters().clone(),
+        VariableTable::default(),
+    )
+    .expect("an empty table");
     assert_eq!(part.first_uncomputed(), Some(0));
     part.regenerate(0).expect("regenerates");
     assert_eq!(names(part.current()), names(block.part.current()));
@@ -697,6 +705,7 @@ fn a_restored_part_needs_the_counters_of_its_features() {
         block.part.features().to_vec(),
         2,
         NameCounters::new(),
+        VariableTable::default(),
     );
 }
 

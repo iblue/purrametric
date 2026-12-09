@@ -18,6 +18,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type App, createApp, PREVIEW_TAG, REFRESH_DELAY_MS } from './app-store';
+import type { SpecNumbers } from './drivers';
 import { documentLabel, type PartDocument, UNNAMED } from './document';
 import { type Font, type FontLibrary, memoryFonts } from './fonts';
 import { memoryLibrary, type PartLibrary } from './part-library';
@@ -136,6 +137,7 @@ class FakeKernel {
       rollback: this.features.length,
       canUndo: true,
       canRedo: false,
+      variables: [],
       appearance: { part: null, features: [], faces: [] },
     };
   }
@@ -199,6 +201,7 @@ class FakeKernel {
             suppressed: false,
             hidden: false,
             consumedBy: null,
+            drivers: [],
             status: { type: 'ok' },
             warnings: [],
           },
@@ -215,7 +218,16 @@ class FakeKernel {
         };
         const features = [
           ...this.features,
-          { name: 1, spec: body.edit.spec, suppressed: false, hidden: false, consumedBy: null, status, warnings: [] },
+          {
+            name: 1,
+            spec: body.edit.spec,
+            suppressed: false,
+            hidden: false,
+            consumedBy: null,
+            drivers: [],
+            status,
+            warnings: [],
+          },
         ];
         return {
           kind: 'ok',
@@ -337,6 +349,8 @@ class FakeKernel {
       case 'comb':
       case 'curvatureMap':
       case 'curvatureAt':
+      case 'evaluate':
+      case 'evaluateVariables':
         return { kind: 'failed', error: { type: 'unsupported', code: 'Evaluate' } };
       case 'inspect':
         if (!this.inspects) {
@@ -407,6 +421,7 @@ async function started(
   autosave: string | KeptPart | null = null,
   library: PartLibrary = memoryLibrary(() => 0),
   fonts: FontLibrary = memoryFonts(),
+  specNumbers: SpecNumbers = () => [],
 ) {
   const transport = new ScriptedTransport(kernel.answer);
   let clock = 0;
@@ -418,6 +433,7 @@ async function started(
     fonts,
     now: () => clock++,
     specNames: REGION_NAMES,
+    specNumbers,
   });
   await app.actions.start();
   return { app, transport, kernel, storage, library };
@@ -455,6 +471,7 @@ describe('createApp', () => {
         suppressed: false,
         hidden: false,
         consumedBy: null,
+        drivers: [],
         status: { type: 'ok' },
         warnings: [],
       },
@@ -500,6 +517,7 @@ describe('createApp', () => {
         suppressed: false,
         hidden: false,
         consumedBy: null,
+        drivers: [],
         status: { type: 'failed', error },
         warnings: [],
       },
@@ -604,6 +622,7 @@ describe('createApp', () => {
       fonts: memoryFonts(),
       now: () => 0,
       specNames: REGION_NAMES,
+      specNumbers: () => [],
     });
     await app.actions.start();
     const { views } = app.store.getState();
@@ -1083,6 +1102,67 @@ describe('createApp', () => {
   });
 });
 
+/** The numbers of an extrusion as its page has them: the length of a blind end, none through all. */
+const EXTRUSION_NUMBERS: SpecNumbers = (spec) =>
+  spec.type === 'extrude' && spec.extent.type === 'oneSide' && spec.extent.end.type === 'blind'
+    ? [{ type: 'extent' }]
+    : [];
+
+/** The numbers of an extrusion as `EXTRUSION_NUMBERS`, and the radii of fillets with up to three sets. */
+const WITH_RADII: SpecNumbers = (spec) => [
+  ...EXTRUSION_NUMBERS(spec),
+  { type: 'radius', set: 0 },
+  { type: 'radius', set: 1 },
+  { type: 'radius', set: 2 },
+];
+
+describe('the expressions of a draft', () => {
+  it('go with the preview and the edit, and an expression set anew replaces the old one', async () => {
+    const { app, transport } = await started(undefined, null, undefined, undefined, EXTRUSION_NUMBERS);
+    app.actions.beginFeature(extrusion(1), null, true);
+    app.actions.setExpression({ type: 'extent' }, 'w');
+    app.actions.setExpression({ type: 'extent' }, 'w*2');
+    await settle();
+    expect(transport.requestsOf('preview').at(-1)?.edit).toMatchObject({
+      expressions: [{ number: { type: 'extent' }, expression: 'w*2' }],
+    });
+    expect(await app.actions.commitFeature()).toBe(true);
+    expect(transport.requestsOf('edit').at(-1)?.edit).toMatchObject({
+      type: 'insert',
+      expressions: [{ number: { type: 'extent' }, expression: 'w*2' }],
+    });
+  });
+
+  it('lose the expression of a number the parameters no longer have', async () => {
+    const { app } = await started(undefined, null, undefined, undefined, EXTRUSION_NUMBERS);
+    app.actions.beginFeature(extrusion(1), null, true);
+    app.actions.setExpression({ type: 'extent' }, 'w');
+    app.actions.updateDraft({ ...extrusion(1), extent: { type: 'oneSide', end: { type: 'throughAll' } } }, true);
+    expect(app.store.getState().mode).toMatchObject({ kind: 'editFeature', draft: { expressions: [] } });
+  });
+
+  it('move down with the sets after a set removed, without a preview of their own', async () => {
+    const { app, transport } = await started(undefined, null, undefined, undefined, WITH_RADII);
+    app.actions.beginFeature(extrusion(1), null, true);
+    app.actions.setExpression({ type: 'radius', set: 0 }, 'a');
+    app.actions.setExpression({ type: 'radius', set: 2 }, 'c');
+    await settle();
+    const previews = transport.requestsOf('preview').length;
+    app.actions.removeNumbers('set', 1);
+    await settle();
+    expect(transport.requestsOf('preview')).toHaveLength(previews);
+    expect(app.store.getState().mode).toMatchObject({
+      kind: 'editFeature',
+      draft: {
+        expressions: [
+          { number: { type: 'radius', set: 0 }, expression: 'a' },
+          { number: { type: 'radius', set: 1 }, expression: 'c' },
+        ],
+      },
+    });
+  });
+});
+
 describe('restore', () => {
   /** What a page of an extrusion of region 7 with face 8 selected held in an earlier session. */
   const HELD: Held = {
@@ -1331,6 +1411,7 @@ describe('documents', () => {
       fonts: memoryFonts(),
       now: () => 0,
       specNames: REGION_NAMES,
+      specNumbers: () => [],
     });
     expect(app.store.getState().document).toEqual(BRACKET);
     await app.actions.start();
@@ -1566,6 +1647,7 @@ describe('fonts', () => {
       fonts: slow,
       now: () => 0,
       specNames: REGION_NAMES,
+      specNumbers: () => [],
     });
     const opened = new Promise<unknown>((resolve) => {
       const unsubscribe = app.store.subscribe(({ connection }) => {

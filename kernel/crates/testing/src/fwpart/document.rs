@@ -1,6 +1,9 @@
-//! Reading the features of a part file of the earlier code base: the values of a feature, its references and the
-//! block `located` that the earlier code base adds to it (see the parent module).
+//! Reading the features of a part file of the earlier code base: the values of a feature, its numbers with the
+//! expressions of variables they follow, its references and the block `located` that the earlier code base adds to it
+//! (see the parent module).
 
+use pm_expression::{Expression, ExpressionError, Number, NumberKind, Value as ExpressionValue, VariableValues};
+use pm_features::FeatureParameter;
 use pm_geometry::Continuity;
 use pm_numerics::Vec3;
 use serde_json::Value;
@@ -16,6 +19,21 @@ pub(super) const FORMAT: &str = "formwerk-part";
 #[derive(Clone, Copy, Debug)]
 pub(super) struct OldFeature<'a> {
     json: &'a Value,
+}
+
+/// A number of an old feature as the kernel stores it, with the expression of variables it follows.
+///
+/// Invariant: where there is an expression, `number` is its value with the values it was read with, as `kind` takes
+/// it, identical to the last bit; `number` is a count exactly if `kind` is. Established by [`old_number`] and
+/// [`OldNumber::negated`].
+#[derive(Clone, Debug)]
+pub(super) struct OldNumber {
+    /// The stored number.
+    pub number: Number,
+    /// The kind of the number, which took the value of the field.
+    pub kind: NumberKind,
+    /// The expression of the field where it names a variable; a constant expression leaves its value only.
+    pub expression: Option<Expression>,
 }
 
 /// An old reference to an edge: the names of its faces, a point on it and the continuity a fill asks for along it.
@@ -80,6 +98,45 @@ impl<'a> OldFeature<'a> {
     /// [`TranslationError::Unsupported`] for an expression instead of a number (a variable of the part).
     pub fn number(&self, key: &str, default: f64) -> Result<f64, TranslationError> {
         number(self.get(key), default).map_err(|()| TranslationError::Unsupported(format!("an expression at {key}")))
+    }
+
+    /// The number at `key` as a number of `kind` takes it: a JSON number as a plain value, a text `=…` as an
+    /// expression of the variables of `values`; `default` (a plain value) where it is missing.
+    ///
+    /// # Errors
+    /// Those of [`old_number`].
+    pub fn driven_number(
+        &self,
+        key: &str,
+        default: f64,
+        kind: NumberKind,
+        values: &VariableValues,
+    ) -> Result<OldNumber, TranslationError> {
+        old_number(self.get(key), default, kind, values)
+    }
+
+    /// The texts of the expressions the old regeneration evaluated before it built the feature: of a sketch the
+    /// `expr` of its constraints, of every other feature every text that begins with `=`, the block `located` left
+    /// aside. One without a value failed the feature in the old part.
+    pub fn expressions(&self) -> Vec<&'a str> {
+        let mut texts = Vec::new();
+        match self.kind() {
+            "sketch" | "sketch3d" => {
+                for constraint in self.get("constraints").and_then(Value::as_array).into_iter().flatten() {
+                    texts.extend(constraint.get("expr").and_then(Value::as_str));
+                }
+            }
+            _ => {
+                if let Some(fields) = self.json.as_object() {
+                    for (key, value) in fields {
+                        if key != "located" {
+                            expression_texts(value, &mut texts);
+                        }
+                    }
+                }
+            }
+        }
+        texts
     }
 
     /// The strings of the list at `key`.
@@ -177,6 +234,127 @@ pub(super) fn number(value: Option<&Value>, default: f64) -> Result<f64, ()> {
     match value {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v.as_f64().ok_or(()),
+    }
+}
+
+/// The texts that begin with `=` in `value` and in everything it holds, in the order of the file.
+fn expression_texts<'a>(value: &'a Value, texts: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) if text.starts_with('=') => texts.push(text),
+        Value::Array(list) => list.iter().for_each(|v| expression_texts(v, texts)),
+        Value::Object(fields) => fields.values().for_each(|v| expression_texts(v, texts)),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
+/// The number `value` as a number of `kind` takes it ([`NumberKind::accept`]): a JSON number as a plain value, a text
+/// as an expression of the variables of `values` (the grammar of the earlier code base is the language of the kernel);
+/// `default`, a plain value, where it is missing. An expression that names no variable leaves its value only.
+///
+/// # Errors
+/// [`TranslationError::Syntax`] for a value that is neither a number nor a text; [`TranslationError::Unsupported`] for
+/// an expression without a value (which failed the old feature), one that mixes quantities, and a value the kind does
+/// not take: a count that is not whole or lies outside 0 to 2³² − 1 (the old code base rounded it and raised it to 1).
+pub(super) fn old_number(
+    value: Option<&Value>,
+    default: f64,
+    kind: NumberKind,
+    values: &VariableValues,
+) -> Result<OldNumber, TranslationError> {
+    let plain = |v: f64| -> Result<OldNumber, TranslationError> {
+        Ok(OldNumber {
+            number: kind
+                .accept(ExpressionValue::plain(v))
+                .map_err(|e| refused(&v.to_string(), e))?,
+            kind,
+            expression: None,
+        })
+    };
+    match value {
+        None | Some(Value::Null) => plain(default),
+        Some(Value::String(text)) => {
+            let expression = Expression::parse(text).map_err(|e| refused(text, e))?;
+            evaluated(expression, kind, values)
+        }
+        Some(v) => plain(
+            v.as_f64()
+                .ok_or_else(|| TranslationError::Syntax(format!("a number, not {v}")))?,
+        ),
+    }
+}
+
+/// The error of a number `what` whose value is `error`: the kernel has no number for it.
+fn refused(what: &str, error: ExpressionError) -> TranslationError {
+    TranslationError::Unsupported(format!("the number {what}: {error:?}"))
+}
+
+/// The number `expression` gives with `values` as a number of `kind` takes it, the expression kept where it names a
+/// variable.
+///
+/// # Errors
+/// [`TranslationError::Unsupported`] as [`old_number`].
+fn evaluated(expression: Expression, kind: NumberKind, values: &VariableValues) -> Result<OldNumber, TranslationError> {
+    let number = expression
+        .evaluate(values)
+        .and_then(|value| kind.accept(value))
+        .map_err(|e| refused(expression.text(), e))?;
+    Ok(OldNumber {
+        number,
+        kind,
+        expression: (!expression.is_constant()).then_some(expression),
+    })
+}
+
+impl OldNumber {
+    /// The real value.
+    ///
+    /// # Preconditions
+    /// The number is no count.
+    pub fn real(&self) -> f64 {
+        match self.number {
+            Number::Real(value) => value,
+            Number::Count(_) => panic!("a count read as a real number"),
+        }
+    }
+
+    /// The count.
+    ///
+    /// # Preconditions
+    /// The number is a count.
+    pub fn count(&self) -> u32 {
+        match self.number {
+            Number::Count(count) => count,
+            Number::Real(_) => panic!("a real number read as a count"),
+        }
+    }
+
+    /// The number with its sign turned, for a number of the kernel that measures the other way than the old one: the
+    /// value negated, the expression composed as `-(…)` and evaluated again with `values`.
+    ///
+    /// # Preconditions
+    /// The number is no count; `values` are those the number was read with.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] as [`old_number`].
+    pub fn negated(&self, values: &VariableValues) -> Result<OldNumber, TranslationError> {
+        let value = self.real();
+        match &self.expression {
+            None => Ok(OldNumber {
+                number: Number::Real(-value),
+                kind: self.kind,
+                expression: None,
+            }),
+            Some(expression) => {
+                let text = format!("-({})", expression.text());
+                let composed = Expression::parse(&text).map_err(|e| refused(&text, e))?;
+                evaluated(composed, self.kind, values)
+            }
+        }
+    }
+
+    /// The driver of `parameter` the number gives: none for a number without an expression.
+    pub fn driver(&self, parameter: FeatureParameter) -> Option<(FeatureParameter, Expression)> {
+        self.expression.clone().map(|expression| (parameter, expression))
     }
 }
 

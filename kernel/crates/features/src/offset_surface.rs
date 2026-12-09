@@ -12,6 +12,7 @@ use pm_topology::{FaceId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
@@ -74,6 +75,11 @@ impl OffsetSurfaceFeature {
     /// The writing access to the header.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the feature has, to read or write: the distance of the offset.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Distance, NumberSlot::length(&mut self.distance))]
     }
 
     /// The references to the faces to offset, each resolved with [`Need::Many`].

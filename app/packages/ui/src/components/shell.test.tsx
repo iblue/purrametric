@@ -16,7 +16,7 @@ import {
   type PartTests,
 } from '@purrametric/store';
 import type { BugReportRequest } from '@purrametric/kernel-client';
-import { encodeEnvelope, type PartTestResult, type Request } from '@purrametric/protocol';
+import { encodeEnvelope, type EvaluationView, type PartTestResult, type Request } from '@purrametric/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
@@ -157,6 +157,24 @@ function placed(request: Request): ScriptedAnswer {
   return { ...scripted, body: { ...scripted.body, part: { ...scripted.body.part, features } } };
 }
 
+/**
+ * Answers as the test part does, and evaluates the texts of `results` as given, none of them naming a variable; any
+ * other text is a syntax error at its first character.
+ */
+function evaluating(results: Readonly<Record<string, EvaluationView>>): (request: Request) => ScriptedAnswer {
+  return (request) => {
+    const { body } = request;
+    if (body.type !== 'evaluate') {
+      return answer(request);
+    }
+    const result: EvaluationView = results[body.text] ?? {
+      type: 'error',
+      error: { code: 'Expression.Syntax', objects: [], numbers: [0], position: null },
+    };
+    return { kind: 'ok', body: { type: 'evaluated', result, namesVariable: false } };
+  };
+}
+
 describe('Shell', () => {
   it('shows the frame and the features of the part', async () => {
     renderShell();
@@ -261,7 +279,7 @@ describe('Shell', () => {
     fireEvent.click(barCommand(t('token.SpatialSketch')));
     await waitFor(() =>
       expect(transport.requestsOf('edit')).toEqual([
-        { type: 'edit', edit: { type: 'insert', spec: { type: 'spatialSketch' } }, quality: null },
+        { type: 'edit', edit: { type: 'insert', spec: { type: 'spatialSketch' }, expressions: [] }, quality: null },
       ]),
     );
   });
@@ -567,17 +585,28 @@ describe('Shell', () => {
     await waitFor(() => expect(screen.getByRole('tab', { name: t('tab.surfaces'), selected: true })).toBeDefined());
   });
 
-  it('takes a length on a feature page as an expression with units, as a dimension', async () => {
-    const { app } = renderShell();
+  it('takes a length on a feature page as an expression with units, which the kernel evaluates', async () => {
+    const { app } = renderShell({
+      answer: evaluating({
+        '1in + 2': { type: 'value', value: 27.4, quantity: 'length' },
+        '1 apple': { type: 'error', error: { code: 'Expression.Syntax', objects: [], numbers: [2], position: null } },
+      }),
+    });
     fireEvent.doubleClick(await row(feature('Extrude', 1)));
     const length = await screen.findByRole('textbox', { name: (name) => name.startsWith(t('extrude.length')) });
     fireEvent.change(length, { target: { value: '1in + 2' } });
-    const { mode } = app.store.getState();
-    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
-      extent: { type: 'oneSide', end: { type: 'blind', length: 27.4 } },
-    });
+    const draft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' ? mode.draft : null;
+    };
+    await waitFor(() =>
+      expect(draft()?.spec).toMatchObject({ extent: { type: 'oneSide', end: { type: 'blind', length: 27.4 } } }),
+    );
+    // An expression without a variable leaves its value, without a driver.
+    await waitFor(() => expect(draft()?.expressions).toEqual([]));
     fireEvent.change(length, { target: { value: '1 apple' } });
-    expect(length.classList).toContain('invalid');
+    await waitFor(() => expect(length.classList).toContain('invalid'));
+    expect(length.getAttribute('title')).toBe(t('error.Expression.Syntax'));
   });
 
   it('extrudes through all without a length field, previews it, and gives the second direction its own choice', async () => {
@@ -645,7 +674,9 @@ describe('Shell', () => {
   });
 
   it('opens the page of a new revolution, which waits for its axis and takes its angle in degrees', async () => {
-    const { app } = renderShell();
+    const { app } = renderShell({
+      answer: evaluating({ '45 + 45': { type: 'value', value: Math.PI / 2, quantity: 'plain' } }),
+    });
     await row(feature('Extrude', 1));
     fireEvent.click(screen.getByRole('button', { name: t('token.Revolve') }));
     expect(await screen.findByText(t('revolve.axisHint'))).toBeDefined();
@@ -653,10 +684,18 @@ describe('Shell', () => {
     expect(angle instanceof HTMLInputElement && angle.value).toBe('360');
     expect(angle.nextElementSibling?.textContent).toBe(t('unit.deg'));
     fireEvent.change(angle, { target: { value: '45 + 45' } });
-    const { mode } = app.store.getState();
-    const spec = mode.kind === 'editFeature' ? mode.draft.spec : null;
-    expect(spec?.type === 'revolve' && spec.extent.type === 'oneSide' && spec.extent.angle).toBeCloseTo(Math.PI / 2);
-    expect(spec).toMatchObject({ axis: null, flip: false });
+    const spec = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' ? mode.draft.spec : null;
+    };
+    // The kernel answers an angle in radians, as the number stores it.
+    await waitFor(() => {
+      const revolve = spec();
+      expect(revolve?.type === 'revolve' && revolve.extent.type === 'oneSide' && revolve.extent.angle).toBeCloseTo(
+        Math.PI / 2,
+      );
+    });
+    expect(spec()).toMatchObject({ axis: null, flip: false });
   });
 
   it('opens the page of a new hole, which waits for points, and shows the measures of its head, end and thread', async () => {

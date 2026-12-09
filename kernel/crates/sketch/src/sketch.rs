@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use pm_arena::{Arena, PersistentMap};
+use pm_expression::Expression;
 use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
 use pm_numerics::Vec3;
@@ -59,7 +60,9 @@ impl FramePlane {
 /// ([`SketchSpace`]).
 ///
 /// A sketch is never changed: every editing method changes, solves and analyses in one step and returns a new sketch
-/// or an error (see [`Sketch::edit`]). Cloning is O(1), because arenas and index share their unchanged parts.
+/// or an error (see [`Sketch::edit`]); [`Sketch::with_values`] changes values without a solve, and
+/// [`Sketch::from_content`] builds a stored sketch without one. Cloning is O(1), because arenas and index share their
+/// unchanged parts.
 ///
 /// Invariants: in a planar sketch every point has z exactly 0, in a spatial one every entity is a point, a line, a
 /// spline through fit points, an arc, a fixed curve or a fixed plane; entities that meet share the same point; the
@@ -69,10 +72,12 @@ impl FramePlane {
 /// derivation of kind [`crate::DerivationKind::Boundary`], the only one of its kind), which is never removed or changed
 /// in kind, and what it knows of its Faces (`faces`), and every other sketch has neither; every name in `index`
 /// denotes a living object with this name, and every object is in `index`; the derivation of every point and entity
-/// exists; the stored coordinates and radii are the result of the last solve and the start values of the next;
-/// `analysis` belongs to the last structural change.
-/// Established by [`Sketch::new`], [`Sketch::new_spatial`] and [`Sketch::new_on_faces`] and kept by the editing
-/// methods, which solve after every change and, except `drag`, analyse.
+/// exists; only a dimension has an expression; the stored coordinates and radii are the start values of the next
+/// solve, and the result of the last one where the sketch was solved (no invariant says that they meet the
+/// constraints: [`Sketch::with_values`] and [`Sketch::from_content`] do not solve); `analysis` belongs to the last
+/// structural change.
+/// Established by [`Sketch::new`], [`Sketch::new_spatial`], [`Sketch::new_on_faces`] and [`Sketch::from_content`] and
+/// kept by the editing methods, which solve after every change and, except `drag`, analyse.
 ///
 /// # Cost
 /// 760 bytes inline; on the heap 40 bytes per point, about 110 per entity, 40 per constraint, about 60 per
@@ -803,6 +808,7 @@ impl Sketch {
             name: name.clone(),
             constraint,
             label: None,
+            expression: None,
         });
         self.index.set(name, SketchObject::Constraint(id));
         id
@@ -864,6 +870,20 @@ impl Sketch {
     /// Places the label of a constraint (see [`SketchConstraint::label`]).
     pub(crate) fn set_label(&mut self, id: ConstraintId, label: Option<Vec3>) {
         self.constraints.get_mut(id).label = label;
+    }
+
+    /// Sets the expression of a dimension, or removes it (see [`SketchConstraint::expression`]).
+    ///
+    /// # Preconditions
+    /// An expression only on a dimension, a constraint with a value.
+    pub(crate) fn set_expression(&mut self, id: ConstraintId, expression: Option<Expression>) {
+        let constraint = self.constraints.get_mut(id);
+        assert!(
+            expression.is_none() || constraint.constraint.value().is_some(),
+            "only a dimension follows an expression, not {:?}",
+            constraint.name
+        );
+        constraint.expression = expression;
     }
 
     /// Removes a point with its name.

@@ -26,6 +26,7 @@ function kernel(capture: boolean) {
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'failed', error: error('Internal.InvalidId', [7]) },
     warnings: [],
   };
@@ -34,6 +35,7 @@ function kernel(capture: boolean) {
     rollback: 1,
     canUndo: false,
     canRedo: false,
+    variables: [],
     appearance: { part: null, features: [], faces: [] },
   };
   const empty = {
@@ -97,6 +99,7 @@ async function setup(capture = true, failure: Error | null = null, autosave: str
     fonts: memoryFonts(),
     now: () => 0,
     specNames: REGION_NAMES,
+    specNumbers: () => [],
   });
   await app.actions.start();
   const sent: BugReportRequest[] = [];

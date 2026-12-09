@@ -11,6 +11,7 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
+use pm_expression::{Expression, VariableValues};
 use pm_features::prelude::*;
 use pm_features::{
     FeatureError, LaidFaces, LaidRegion, Need, ParameterError, ReferenceError, SketchEntry, SketchPlace, State,
@@ -46,6 +47,7 @@ use pm_sketch::{
 use crate::errors::Refusal;
 use crate::evaluate::kernel_level;
 use crate::names::NameTable;
+use crate::variables::dimension_expression;
 use crate::views::default_quality;
 
 /// The edits of a batch of operations on the open sketch, with the names of the request resolved, and how many edits
@@ -71,6 +73,8 @@ pub struct SketchScope<'a> {
     pub faces: Option<&'a SurfacePlacement>,
     /// Where the fonts of texts come from.
     pub fonts: &'a dyn FontSource,
+    /// The values of the variables of the part, which the expressions typed for dimensions are evaluated under.
+    pub values: &'a VariableValues,
 }
 
 /// The edits of a batch of operations, with the names of the request resolved. A name of an object outside the sketch
@@ -173,6 +177,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             | SketchOp::RemovePoint { point: r }
             | SketchOp::Trim { entity: r, .. }
             | SketchOp::SetValue { constraint: r, .. }
+            | SketchOp::SetExpression { constraint: r, .. }
             | SketchOp::SetLabel { constraint: r, .. }
             | SketchOp::RemoveDerivation { derivation: r }
             | SketchOp::SetDerivationKind { derivation: r, .. }
@@ -472,6 +477,14 @@ impl<'a> Translation<'a> {
                 constraint: r(constraint)?,
                 value: *value,
             },
+            SketchOp::SetExpression { constraint, expression } => {
+                let (expression, value) = dimension_expression(expression, self.scope.values)?;
+                SketchEdit::SetExpression {
+                    constraint: r(constraint)?,
+                    expression,
+                    value,
+                }
+            }
             SketchOp::SetLabel { constraint, label } => SketchEdit::SetLabel {
                 constraint: r(constraint)?,
                 label: label_of(*label, self.scope.sketch.space())?,
@@ -792,8 +805,13 @@ pub(crate) fn base_plane_of(plane: FramePlane) -> BasePlane {
     }
 }
 
-/// The wire form of a dimension as the sketch measures it, with the offset of its label, if placed.
-pub fn dimension_view(measured: &MeasuredDimension, label: Option<Vec3>) -> DimensionView {
+/// The wire form of a dimension as the sketch measures it, with the offset of its label, if placed, and the expression
+/// it follows, if any.
+pub fn dimension_view(
+    measured: &MeasuredDimension,
+    label: Option<Vec3>,
+    expression: Option<&Expression>,
+) -> DimensionView {
     let xyz = <[f64; 3]>::from;
     let geometry = match measured.geometry {
         DimensionGeometry::Linear { a, b, axis } => DimensionGeometryView::Linear {
@@ -829,6 +847,7 @@ pub fn dimension_view(measured: &MeasuredDimension, label: Option<Vec3>) -> Dime
         geometry,
         anchor: xyz(measured.geometry.anchor()),
         label: label.map(xyz),
+        expression: expression.map(|e| e.text().to_string()),
     }
 }
 
@@ -911,7 +930,7 @@ pub fn dimension_candidates(
         .iter()
         .map(|c| DimensionCandidate {
             constraint: constraint_spec(&c.constraint, &mut reference),
-            dimension: dimension_view(&c.measured, None),
+            dimension: dimension_view(&c.measured, None, None),
         })
         .collect())
 }
@@ -1019,6 +1038,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::RemovePoint { .. }
         | SketchOp::MergePoints { .. }
         | SketchOp::SetValue { .. }
+        | SketchOp::SetExpression { .. }
         | SketchOp::SetLabel { .. }
         | SketchOp::RemoveDerivation { .. }
         | SketchOp::SetDerivationKind { .. }
@@ -1717,7 +1737,9 @@ pub fn sketch_view(
         .map(|(id, c)| SketchConstraintView {
             name: names.id(&c.name),
             constraint: constraint_spec(&sketch.named_constraint(id), |n| names.id(n)),
-            dimension: sketch.measure(id).map(|m| dimension_view(&m, c.label)),
+            dimension: sketch
+                .measure(id)
+                .map(|m| dimension_view(&m, c.label, c.expression.as_ref())),
         })
         .collect();
     // Regions that cannot be formed (e.g. curves touching to second order) leave no area a feature could use.
@@ -2232,6 +2254,7 @@ mod tests {
             input: &input,
             faces: None,
             fonts: &pm_font::NoFonts,
+            values: &VariableValues::default(),
         };
         let line = |start, end| SketchOp::AddEntity {
             geometry: EntitySpec::Line { start, end },

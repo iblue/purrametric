@@ -10,6 +10,7 @@
 //! reproduction file of a bug carries text, for developers.
 
 use pm_errors::{BugId, BugKind, BugPayload};
+use pm_expression::VariableTable;
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
@@ -774,6 +775,8 @@ pub struct BugFile {
     pub version: String,
     /// The features of the part with their parameters and references, to build the model from the start.
     pub features: Vec<Feature>,
+    /// The variables of the part, whose values the driven numbers of the features hold.
+    pub variables: VariableTable,
     /// The index of the feature that failed.
     pub feature: usize,
     /// The state before the feature, to run only this feature; a bug in an earlier feature then does not hide it.

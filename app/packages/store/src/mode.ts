@@ -1,5 +1,6 @@
 // What the user is doing: looking at the model, editing a sketch, or editing a feature's parameters on its page.
 import type {
+  DriverView,
   FeatureSpec,
   FeatureView,
   InstanceMarkerView,
@@ -75,6 +76,12 @@ export interface FeatureDraft {
    * `tryDraft` of the store) returns to them when the kernel refuses it.
    */
   readonly accepted: Spec | null;
+  /**
+   * The expressions of numbers of the parameters, one per number: the texts the user typed that are more than a plain
+   * number, and the expressions the edited feature follows. The kernel sets each number to the value of its expression
+   * with the preview and the edit, which take precedence over the value in `spec`.
+   */
+  readonly expressions: readonly Revived<DriverView>[];
 }
 
 /**

@@ -12,10 +12,11 @@ import {
   type FeatureModule,
   type FeaturePageProps,
   ghostPreview,
+  noNumbers,
+  ON_BOTH_TABS,
   openPage,
   type PickedObject,
   type SpecOf,
-  ON_BOTH_TABS,
 } from './feature-module';
 import { hideCommands, selectedOfKinds, SKETCH_KINDS } from './hiding';
 import { canStandOn, planeChoiceField, startingChoice } from './plane-choice';
@@ -66,6 +67,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   kind: 'sketch',
   icon: 'sketch',
   label: 'token.Sketch',
+  numbers: noNumbers,
   fields: () => [PLACEMENT],
   // A sketch's geometry comes from its content, which the page does not change; there is nothing to preview.
   previewable: () => false,

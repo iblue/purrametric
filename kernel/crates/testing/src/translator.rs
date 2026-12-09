@@ -158,6 +158,9 @@ pub struct Translation {
     pub part: Part,
     /// The failure of the feature at which the translation stopped, or success.
     pub result: Result<(), FeatureFailure>,
+    /// What the translation left out without failing, for the developer: e.g. a variable of an old part the earlier
+    /// code base could not evaluate either.
+    pub notes: Vec<String>,
 }
 
 /// A decided edge of a chamfer with a side: its first face, its other face and whether it needs `flip`.
@@ -418,6 +421,7 @@ impl FeatureScriptTranslator<'_> {
                 return Ok(Translation {
                     part: builder.part,
                     result: Err(failure),
+                    notes: Vec::new(),
                 });
             }
         }
@@ -427,6 +431,7 @@ impl FeatureScriptTranslator<'_> {
         Ok(Translation {
             part: builder.part,
             result: Ok(()),
+            notes: Vec::new(),
         })
     }
 }
@@ -6602,7 +6607,7 @@ pub(crate) mod tests {
     }
 
     /// The volumes of the bodies of the last state of a translation, sorted.
-    pub(super) fn volumes(translation: &Translation) -> Vec<f64> {
+    pub(crate) fn volumes(translation: &Translation) -> Vec<f64> {
         let state = translation.part.current();
         let mut volumes: Vec<f64> = state
             .bodies()

@@ -83,7 +83,14 @@ fn restored(content: &str) -> Part {
         std::env::temp_dir().join("pm-eval-bench"),
         "bench".to_string(),
     ));
-    Part::restore(sink, opened.features, opened.rollback, opened.counters)
+    Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply")
 }
 
 /// The median over `runs` runs of the time of `f` in nanoseconds per call, `f` making `calls` calls.

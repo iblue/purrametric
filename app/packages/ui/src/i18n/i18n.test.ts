@@ -468,6 +468,34 @@ describe('errorMessage', () => {
     expect(messageText(errorMessage('en', error, nameOf))).toContain('Operation.Future.Thing');
   });
 
+  it('words the error of the expression of a row of variables as the error itself, after the row', () => {
+    const error = { code: 'Variable.Expression.NoValue.Divide', objects: [], numbers: [2, 4], position: null };
+    expect(messageText(errorMessage('en', error, nameOf))).toBe(DICTIONARIES.en['error.Expression.NoValue.Divide']);
+    // Only errors of expressions are wrapped: the other errors of a row have texts of their own.
+    const named = { code: 'Variable.Duplicate', objects: [], numbers: [2], position: null };
+    expect(messageText(errorMessage('en', named, nameOf))).toBe(DICTIONARIES.en['error.Variable.Duplicate']);
+  });
+
+  it('names a name that is no variable as it was entered, counted in characters, and else says so in general', () => {
+    const error = { code: 'Expression.UnknownName', objects: [], numbers: [2, 3], position: null };
+    expect(messageText(errorMessage('en', error, nameOf, '𝑥+abc'))).toBe(
+      translate('en', 'expression.unknownName', { name: 'abc' }),
+    );
+    expect(messageText(errorMessage('en', error, nameOf))).toBe(DICTIONARIES.en['error.Expression.UnknownName']);
+    const row = { ...error, code: 'Variable.Expression.UnknownName', numbers: [0, 2, 3] };
+    expect(messageText(errorMessage('en', row, nameOf, '𝑥+abc'))).toBe(
+      translate('en', 'expression.unknownName', { name: 'abc' }),
+    );
+  });
+
+  it('words the refusal of an expression of a number as the error of the expression', () => {
+    const error = { code: 'Expression.WrongQuantity.Angle', objects: [], numbers: [], position: null };
+    const refused = { type: 'expression' as const, number: { type: 'extent' as const }, error };
+    expect(messageText(requestErrorMessage('en', refused, nameOf))).toBe(
+      DICTIONARIES.en['error.Expression.WrongQuantity.Angle'],
+    );
+  });
+
   it('writes the refused requests', () => {
     expect(messageText(requestErrorMessage('en', { type: 'unsupported', code: 'Evaluate.View' }, nameOf))).toBe(
       DICTIONARIES.en['requestError.unsupported'].replace('{code}', 'Evaluate.View'),

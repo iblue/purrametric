@@ -94,6 +94,32 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
     case 'holeDepth':
     case 'headDiameter':
     case 'headDepth':
+    case 'endOffset':
+    case 'startOffset':
+    case 'draft':
+    case 'secondDraft':
+    case 'conicShape':
+    case 'headAngle':
+    case 'tipAngle':
+    case 'threadDiameter':
+    case 'threadPitch':
+    case 'threadDepth':
+    case 'engagement':
+    case 'pitch':
+    case 'height':
+    case 'revolutions':
+    case 'taper':
+    case 'startAngle':
+    case 'spacing':
+    case 'count':
+    case 'increment':
+    case 'upToOffset':
+    case 'modifiedPlace':
+    case 'thickness':
+    case 'strength':
+    case 'vector':
+    case 'factor':
+    case 'share':
       return null;
   }
 }
@@ -120,6 +146,32 @@ export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
       case 'holeDepth':
       case 'headDiameter':
       case 'headDepth':
+      case 'endOffset':
+      case 'startOffset':
+      case 'draft':
+      case 'secondDraft':
+      case 'conicShape':
+      case 'headAngle':
+      case 'tipAngle':
+      case 'threadDiameter':
+      case 'threadPitch':
+      case 'threadDepth':
+      case 'engagement':
+      case 'pitch':
+      case 'height':
+      case 'revolutions':
+      case 'taper':
+      case 'startAngle':
+      case 'spacing':
+      case 'count':
+      case 'increment':
+      case 'upToOffset':
+      case 'modifiedPlace':
+      case 'thickness':
+      case 'strength':
+      case 'vector':
+      case 'factor':
+      case 'share':
         return null;
     }
   },
@@ -213,6 +265,7 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
         {extent.type === 'oneSide' && (
           <MeasureField
             label="revolve.angle"
+            number={{ type: 'extent' }}
             unit="angle"
             value={extent.angle}
             leading={direction}
@@ -222,6 +275,7 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
         {extent.type === 'symmetric' && (
           <MeasureField
             label="revolve.totalAngle"
+            number={{ type: 'extent' }}
             unit="angle"
             value={extent.angle}
             change={(angle) => change({ ...spec, extent: { type: 'symmetric', angle } })}
@@ -231,6 +285,7 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
           <>
             <MeasureField
               label="revolve.firstAngle"
+              number={{ type: 'first' }}
               unit="angle"
               value={extent.first}
               leading={direction}
@@ -238,6 +293,7 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
             />
             <MeasureField
               label="revolve.secondAngle"
+              number={{ type: 'second' }}
               unit="angle"
               value={extent.second}
               change={(second) => change({ ...spec, extent: { ...extent, second } })}
@@ -250,11 +306,17 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
   );
 }
 
+/** The numbers of a revolution: the angle of one side or of both together, or the angle of each of two sides. */
+function revolveNumbers(spec: RevolveSpec): readonly Revived<FeatureParameter>[] {
+  return spec.extent.type === 'twoSides' ? [{ type: 'first' }, { type: 'second' }] : [{ type: 'extent' }];
+}
+
 /** The revolve feature in the registry. */
 export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
   kind: 'revolve',
   icon: 'revolve',
   label: 'token.Revolve',
+  numbers: revolveNumbers,
   fields: (spec) => [PROFILE[spec.result.type], AXIS, SCOPE],
   previewable: complete,
   previewModes: true,

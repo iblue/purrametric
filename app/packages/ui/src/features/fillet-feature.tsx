@@ -1,7 +1,7 @@
 // The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, whether edges that
 // continue a chosen edge tangentially are taken along, what a round does where it overflows a sharp edge, and the
 // cross section of the rounds: the arc of the ball or a conic.
-import type { FilletCrossSection, FilletSet, Overflow, Revived } from '@purrametric/protocol';
+import type { FeatureParameter, FilletCrossSection, FilletSet, Overflow, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -138,6 +138,7 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
           <SelectionBox field={setField(index)} spec={spec} change={change} />
           <MeasureField
             label="fillet.radius"
+            number={{ type: 'radius', set: index }}
             unit="length"
             value={set.radius}
             change={(radius) => change(withSet<RoundSet, FilletSpec>(spec, index, { ...set, radius }))}
@@ -145,6 +146,7 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
           {spec.sets.length > 1 && (
             <RemoveSetButton
               label="fillet.removeSet"
+              index={index}
               remove={() => change({ ...spec, sets: spec.sets.filter((_, i) => i !== index) })}
             />
           )}
@@ -203,11 +205,20 @@ export function overflowOptions(overflow: Overflow): readonly ChoiceOption<Overf
     : OVERFLOW_OPTIONS;
 }
 
+/** The numbers of a fillet: the radius of each set, and the shape of a conic cross section. */
+function filletNumbers(spec: FilletSpec): readonly Revived<FeatureParameter>[] {
+  return [
+    ...spec.sets.map((_, set) => ({ type: 'radius', set }) as const),
+    ...(spec.crossSection.type === 'conic' ? [{ type: 'conicShape' } as const] : []),
+  ];
+}
+
 /** The fillet feature in the registry. */
 export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   kind: 'fillet',
   icon: 'fillet',
   label: 'token.Fillet',
+  numbers: filletNumbers,
   fields: (spec) => spec.sets.map((_, index) => setField(index)),
   previewable: complete,
   previewModes: true,

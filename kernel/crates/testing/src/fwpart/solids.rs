@@ -8,6 +8,7 @@
 use pm_features::Located;
 use std::cmp::Ordering;
 
+use pm_expression::{Expression, NumberKind};
 use pm_features::{
     AngularSpacing, AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
     DeleteBodyFeature, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
@@ -15,34 +16,51 @@ use pm_features::{
     MirrorFeature, Motion, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
     ProfileResult, RevolveExtent, RevolveFeature, Seed, SweepFeature, ToolOperation, TransformFeature,
 };
+use pm_features::{FeatureParameter, OfTwo};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
 use pm_sketch::{EntityGeometry, SketchSpace};
 use pm_topology::BodyKind;
 use serde_json::Value;
 
-use super::document::{OldFeature, number, vec3};
+use super::document::{OldFeature, number, old_number, vec3};
 use super::sketch::OldSketch;
 use super::{Builder, Step, locate, reference, unsupported};
 use crate::translator::TranslationError;
 
-/// An old end of one direction of an extrude, as the kernel ends it.
-fn end_condition(builder: &Builder, spec: &Value) -> Result<EndCondition, TranslationError> {
+/// An old end of one direction of an extrude, as the kernel ends it, and the driver of its depth, the number `depth`
+/// of the feature, where the end is blind and its depth follows variables.
+fn end_condition(
+    builder: &Builder,
+    spec: &Value,
+    depth: FeatureParameter,
+) -> Result<(EndCondition, Driver), TranslationError> {
     let end = spec.get("end").and_then(Value::as_str).unwrap_or("blind");
-    let depth = number(spec.get("depth"), 0.0).map_err(|()| unsupported("an expression in a depth"))?;
     match end {
-        "blind" => Ok(EndCondition::Blind(depth)),
-        "through" | "throughBoth" => Ok(EndCondition::ThroughAll),
+        "blind" => {
+            let length = old_number(
+                spec.get("depth"),
+                0.0,
+                NumberKind::Length,
+                builder.part.variable_values(),
+            )?;
+            Ok((EndCondition::Blind(length.real()), length.driver(depth)))
+        }
+        "through" | "throughBoth" => Ok((EndCondition::ThroughAll, None)),
         "upToPoint" => {
             let point = spec
                 .get("point")
                 .ok_or_else(|| TranslationError::Syntax("the point of an end".into()))?;
-            Ok(EndCondition::up_to(EndObject::Vertex(builder.point(point)?)))
+            Ok((EndCondition::up_to(EndObject::Vertex(builder.point(point)?)), None))
         }
-        "upToNext" => Ok(EndCondition::up_to(EndObject::Next)),
+        "upToNext" => Ok((EndCondition::up_to(EndObject::Next), None)),
         other => Err(unsupported(format!("the extrude end {other}"))),
     }
 }
+
+/// The driver of a number of a feature: the number and the expression of variables it follows, none for a number
+/// that follows none.
+type Driver = Option<(FeatureParameter, Expression)>;
 
 /// The draft of an old end, `None` where it has none: the angle in degrees, positive inward, `draftOut` outward.
 fn draft(spec: &Value) -> Result<Option<Draft>, TranslationError> {
@@ -320,20 +338,37 @@ impl Builder {
         let old_direction = sketch.old.z() * sign;
         let kernel_flip = against(sketch.kernel.z(), old_direction);
         let kernel_direction = sketch.kernel.z() * if kernel_flip { -1.0 } else { 1.0 };
-        let extent = match f.text("end").unwrap_or("blind") {
-            "mid" => ExtrudeExtent::Symmetric(f.number("depth", 0.0)?),
-            "throughBoth" => ExtrudeExtent::TwoSides {
-                first: EndCondition::ThroughAll,
-                second: EndCondition::ThroughAll,
-            },
-            _ => match f.get("dir2") {
-                Some(second) if second.as_bool() != Some(false) => ExtrudeExtent::TwoSides {
-                    first: end_condition(self, f.json())?,
-                    second: end_condition(self, second)?,
+        let (extent, drivers) = match f.text("end").unwrap_or("blind") {
+            "mid" => {
+                let depth = f.driven_number("depth", 0.0, NumberKind::Length, self.part.variable_values())?;
+                (
+                    ExtrudeExtent::Symmetric(depth.real()),
+                    vec![depth.driver(FeatureParameter::Extent)],
+                )
+            }
+            "throughBoth" => (
+                ExtrudeExtent::TwoSides {
+                    first: EndCondition::ThroughAll,
+                    second: EndCondition::ThroughAll,
                 },
-                _ => ExtrudeExtent::OneSide(end_condition(self, f.json())?),
+                Vec::new(),
+            ),
+            _ => match f.get("dir2") {
+                Some(second) if second.as_bool() != Some(false) => {
+                    let (first, first_driver) = end_condition(self, f.json(), FeatureParameter::First)?;
+                    let (second, second_driver) = end_condition(self, second, FeatureParameter::Second)?;
+                    (
+                        ExtrudeExtent::TwoSides { first, second },
+                        vec![first_driver, second_driver],
+                    )
+                }
+                _ => {
+                    let (end, driver) = end_condition(self, f.json(), FeatureParameter::Extent)?;
+                    (ExtrudeExtent::OneSide(end), vec![driver])
+                }
             },
         };
+        let drivers: Vec<(FeatureParameter, Expression)> = drivers.into_iter().flatten().collect();
         let start = match f.get("from") {
             None => ExtrudeStart::Sketch,
             Some(from) => match from.get("kind").and_then(Value::as_str) {
@@ -358,11 +393,13 @@ impl Builder {
             self.regions(&sketch)?
         };
         let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
-            Feature::Extrude(
+            let mut feature = Feature::Extrude(
                 ExtrudeFeature::new(name, profile, extent.clone(), kernel_flip, result)
                     .with_start(start)
                     .with_drafts(first_draft, second_draft),
-            )
+            );
+            feature.set_drivers(drivers.clone());
+            feature
         };
         self.swept(f, Token::Extrude, surface, profile, &make)
     }
@@ -562,19 +599,28 @@ impl Builder {
             .ok_or_else(|| TranslationError::Syntax("the base of a plane".into()))?;
         let (base, turned) = self.plane_choice(f, base)?;
         let flip = f.flag("flip");
-        let offset = f.number("offset", 0.0)?;
+        let values = self.part.variable_values();
+        let offset = f.driven_number("offset", 0.0, NumberKind::Length, values)?;
         // The old plane lies at the offset along the old normal of the base, reversed with `flip`, and its normal is
-        // that normal, reversed with `flip`.
-        let along = if flip != turned { -offset } else { offset };
-        let (distance, reverse) = side(along);
+        // that normal, reversed with `flip`. The distance of the kernel is the offset where it runs the same way.
+        let against_base = flip != turned;
+        let along = if against_base { -offset.real() } else { offset.real() };
+        let (_, reverse) = side(along);
+        let distance = if against_base == reverse {
+            offset
+        } else {
+            offset.negated(values)?
+        };
         let name = self.part.new_feature_name(Token::Plane);
         self.planes.insert(f.id().to_string(), name.clone());
         let definition = PlaneDefinition::Offset {
             base,
-            distance,
+            distance: distance.real(),
             reverse,
         };
-        Ok(self.add(Feature::Plane(PlaneFeature::new(name, definition, flip != turned))))
+        let mut plane = Feature::Plane(PlaneFeature::new(name, definition, against_base));
+        plane.set_drivers(distance.driver(FeatureParameter::Distance).into_iter().collect());
+        Ok(self.add(plane))
     }
 
     /// An old plane through objects (mode `curve`: the plane of planar edges, moved by `offset` along its normal;
@@ -837,8 +883,7 @@ impl Builder {
     /// An old circular pattern `cpattern` about a base axis as a Circular Pattern.
     pub(super) fn circular_pattern(&mut self, f: &OldFeature<'_>) -> Step {
         let axis = self.axis(f.get("axis"))?;
-        let count = u32::try_from(f.get("count").and_then(Value::as_u64).unwrap_or(1))
-            .map_err(|_| TranslationError::Syntax("the count of a pattern".into()))?;
+        let count = f.driven_number("count", 1.0, NumberKind::Count, self.part.variable_values())?;
         let angle = f.number("angle", FULL_TURN_DEGREES)?.to_radians();
         let spacing = if f.get("equal").and_then(Value::as_bool) != Some(false) {
             AngularSpacing::Equal(angle)
@@ -850,12 +895,17 @@ impl Builder {
             flip: f.flag("reverse"),
             first: CircularDirection {
                 spacing,
-                count,
+                count: count.count(),
                 increment: 0.0,
             },
             second: None,
         };
-        self.pattern(f, layout, Token::CircularPattern)
+        self.pattern(
+            f,
+            layout,
+            Token::CircularPattern,
+            count.driver(FeatureParameter::Count(OfTwo::First)),
+        )
     }
 
     /// An old linear pattern `lpattern` along a base axis in one direction as a Linear Pattern.
@@ -864,14 +914,13 @@ impl Builder {
             return Err(unsupported("a linear pattern in two directions"));
         }
         let direction = self.axis(f.get("dir"))?;
-        let count = u32::try_from(f.get("count").and_then(Value::as_u64).unwrap_or(1))
-            .map_err(|_| TranslationError::Syntax("the count of a pattern".into()))?;
+        let count = f.driven_number("count", 1.0, NumberKind::Count, self.part.variable_values())?;
         let layout = PatternLayout::Linear {
             first: LinearDirection {
                 direction,
                 flip: f.flag("reverse"),
                 spacing: f.number("spacing", 0.0)?,
-                count,
+                count: count.count(),
                 up_to: None,
                 increment: 0.0,
                 vary_sketch: false,
@@ -879,24 +928,26 @@ impl Builder {
             second: None,
             seed_only: false,
         };
-        self.pattern(f, layout, Token::LinearPattern)
+        self.pattern(
+            f,
+            layout,
+            Token::LinearPattern,
+            count.driver(FeatureParameter::Count(OfTwo::First)),
+        )
     }
 
-    /// Inserts the pattern of `layout` of the seed of `f`; the copies of sheets are sheets of the feature's own.
-    fn pattern(&mut self, f: &OldFeature<'_>, layout: PatternLayout, token: Token) -> Step {
+    /// Inserts the pattern of `layout` of the seed of `f`, its count following the expression of `count` where it has
+    /// one; the copies of sheets are sheets of the feature's own.
+    fn pattern(&mut self, f: &OldFeature<'_>, layout: PatternLayout, token: Token, count: Driver) -> Step {
         if !f.strings("skip").is_empty() {
             return Err(unsupported("a pattern with skipped instances"));
         }
         let (seed, keys) = self.seed(f)?;
         let name = self.part.new_feature_name(token);
         let before = self.body_names();
-        let result = self.add(Feature::Pattern(PatternFeature::new(
-            name,
-            layout,
-            seed,
-            Vec::new(),
-            false,
-        )));
+        let mut pattern = Feature::Pattern(PatternFeature::new(name, layout, seed, Vec::new(), false));
+        pattern.set_drivers(count.into_iter().collect());
+        let result = self.add(pattern);
         if !keys.is_empty() {
             let made = self.left(&before, &[]);
             self.surfaces.insert(f.id().to_string(), made);

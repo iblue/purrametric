@@ -19,7 +19,7 @@ import {
   withSizeType,
   withTaper,
 } from './helix-feature';
-import { FEATURES, placementCommands, SPEC_NAMES } from './registry';
+import { FEATURES, placementCommands, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 const FACE = 1;
 const BODY = 9;
@@ -41,6 +41,7 @@ function stateWithCircles(): AppState {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   }).store.getState();
   const empty = new Float32Array(0);
   const face = mesh(FACE, BODY, [LINE_EDGE, CIRCLE_EDGE]);

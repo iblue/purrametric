@@ -1,10 +1,11 @@
 // The marks of a feature's lengths and angles in the 3D view while its page is open. With the preview the kernel tells
 // where each number lies, as a line or a circle in a frame of its own; a mark draws the line from the value 0 (or the
 // arc about the axis) out to a knob at the value the page shows, an arrowhead where the value grows, and the value in a
-// label beyond the arrowhead. Dragging the knob changes the value in whole steps, the wheel over the knob steps it. The UI
-// computes only in the plane of a mark's frame and on the screen, as the sketcher does in the plane of a sketch.
+// label beyond the arrowhead. Dragging the knob changes the value in whole steps, the wheel over the knob steps it; a
+// number that follows an expression of variables is marked with Σ and does not move. The UI computes only in the plane
+// of a mark's frame and on the screen, as the sketcher does in the plane of a sketch.
 import type { FeatureParameter, FrameView, ParameterGeometryView, Revived } from '@purrametric/protocol';
-import { type AppState, shownAnswer, type Spec } from '@purrametric/store';
+import { type AppState, expressionOf, sameParameter, shownAnswer, type Spec } from '@purrametric/store';
 import {
   emphasisCssColor,
   fillArrowHead,
@@ -35,6 +36,8 @@ export interface ParameterMark {
   /** Which values the number takes: a drag or the wheel keeps it within them. */
   readonly range: ValueRange;
   readonly value: number;
+  /** Whether the number follows an expression of variables: its value is the expression's, a drag does not move it. */
+  readonly driven: boolean;
 }
 
 /** What a mark needs of the 3D view: where a point is seen, and where the pointer meets the plane of a frame. */
@@ -80,11 +83,6 @@ const X_AXIS: Vec3 = [1, 0, 0];
 const Y_AXIS: Vec3 = [0, 1, 0];
 const Z_AXIS: Vec3 = [0, 0, 1];
 
-/** Whether two names of the kernel stand for the same number. */
-export function sameParameter(a: Revived<FeatureParameter>, b: Revived<FeatureParameter>): boolean {
-  return a.type === b.type && ('set' in a ? 'set' in b && a.set === b.set : true);
-}
-
 /**
  * The marks of the open page: the numbers the kernel located with the preview shown (or the one still in view while
  * the next is pending) that the draft has now, at the values of the draft.
@@ -108,9 +106,11 @@ export function pageMarks(state: Pick<AppState, 'mode'>): readonly ParameterMark
     }
     return answer.parameters.flatMap(({ parameter, geometry }) => {
       const value = measures.value(spec, parameter);
-      return value === null
-        ? []
-        : [{ parameter, geometry, unit: measures.unit(parameter), range: measures.range(parameter), value }];
+      if (value === null) {
+        return [];
+      }
+      const driven = expressionOf(mode.draft.expressions, parameter) !== null;
+      return [{ parameter, geometry, unit: measures.unit(parameter), range: measures.range(parameter), value, driven }];
     });
   });
 }
@@ -217,10 +217,14 @@ export function markAt(
   return nearestOnScreen(marks, at, KNOB_HIT_PX, (mark) => knobAt(view, mark))?.item ?? null;
 }
 
-/** The text of a mark's value in its label: the value with its unit, in the language of the UI. */
+/**
+ * The text of a mark's value in its label: the value with its unit, in the language of the UI, marked with Σ if the
+ * number follows an expression of variables.
+ */
 export function markText(locale: Locale, mark: ParameterMark): string {
   const key = mark.unit === 'length' ? 'parameterMark.length' : 'dimension.angle';
-  return translate(locale, key, { value: displayValue(mark.unit, mark.value) });
+  const text = translate(locale, key, { value: displayValue(mark.unit, mark.value) });
+  return mark.driven ? translate(locale, 'dimension.driven', { dimension: text }) : text;
 }
 
 /**
@@ -334,6 +338,8 @@ export function marksController({ app, ui, viewer }: HandlesDependencies): Handl
   let wheeled: { readonly parameter: Revived<FeatureParameter>; readonly at: ScreenPoint } | null = null;
   const wheel = new WheelSteps();
   const marks = () => pageMarks(app.store.getState());
+  /** The marks the pointer and the wheel move: those whose number follows no expression. */
+  const movable = () => marks().filter((mark) => !mark.driven);
   const setHovered = (parameter: Revived<FeatureParameter> | null) => {
     const changed = parameter === null || hovered === null ? parameter !== hovered : !sameParameter(parameter, hovered);
     hovered = parameter;
@@ -364,7 +370,7 @@ export function marksController({ app, ui, viewer }: HandlesDependencies): Handl
       if (input.button !== PRIMARY_BUTTON) {
         return false;
       }
-      const mark = markAt(viewer, marks(), input.screen);
+      const mark = markAt(viewer, movable(), input.screen);
       if (mark === null) {
         return false;
       }
@@ -376,12 +382,12 @@ export function marksController({ app, ui, viewer }: HandlesDependencies): Handl
     pointerMove(input) {
       wheeled = null;
       if (drag === null) {
-        const mark = markAt(viewer, marks(), input.screen);
+        const mark = markAt(viewer, movable(), input.screen);
         setHovered(mark?.parameter ?? null);
         return mark !== null;
       }
       const dragged = drag;
-      const mark = marks().find((candidate) => sameParameter(candidate.parameter, dragged.parameter));
+      const mark = movable().find((candidate) => sameParameter(candidate.parameter, dragged.parameter));
       const value = mark === undefined ? null : draggedValue(viewer, mark, dragged, input.screen);
       if (mark !== undefined && value !== null && value !== mark.value) {
         change(mark.parameter, value);
@@ -402,8 +408,8 @@ export function marksController({ app, ui, viewer }: HandlesDependencies): Handl
       const last = wheeled;
       const still = last !== null && last.at.x === input.screen.x && last.at.y === input.screen.y;
       const mark = still
-        ? (marks().find((candidate) => sameParameter(candidate.parameter, last.parameter)) ?? null)
-        : markAt(viewer, marks(), input.screen);
+        ? (movable().find((candidate) => sameParameter(candidate.parameter, last.parameter)) ?? null)
+        : markAt(viewer, movable(), input.screen);
       if (mark === null) {
         wheeled = null;
         return false;

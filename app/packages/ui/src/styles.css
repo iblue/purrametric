@@ -765,6 +765,22 @@ button {
   border-color: var(--err);
   background: #fff5f5;
 }
+/* An expression whose value the kernel has not answered yet. */
+.pm-input.pending,
+.dim-editor input.pending {
+  border-style: dashed;
+}
+/* The mark of a number that follows an expression of variables, inside its field before the unit. */
+.pm-driven {
+  position: absolute;
+  right: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
 .pm-preview {
   padding: 8px 10px;
   border-bottom: 1px solid var(--line-soft);
@@ -2679,6 +2695,42 @@ p.evaluate-legend {
 .dialog-button:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+/* The equations dialog: a row per variable with its name, its expression, and its value or its error. */
+.equations-dialog {
+  width: min(640px, calc(100vw - 32px));
+}
+.equations-table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.equations-table th {
+  text-align: left;
+  font-weight: normal;
+  font-size: 12px;
+  color: var(--text-2);
+  padding: 2px 4px;
+}
+.equations-table td {
+  padding: 2px 4px;
+  vertical-align: middle;
+}
+.equations-table tr.invalid .dialog-input {
+  border-color: var(--err);
+}
+.equations-value {
+  white-space: nowrap;
+}
+.equations-error {
+  color: var(--err);
+  font-size: 12px;
+}
+.equations-actions {
+  white-space: nowrap;
+}
+.equations-add {
+  justify-content: flex-start;
 }
 
 /* The panel of a bug report: over the right of the 3D view, which stays free for marking objects. */

@@ -18,11 +18,12 @@ import {
   type FeaturePageProps,
   nameItems,
   nameListField,
+  noNumbers,
+  ON_BOTH_TABS,
   openPage,
   optionalNameField,
   type SelectionField,
   type SpecOf,
-  ON_BOTH_TABS,
 } from './feature-module';
 import {
   newResult,
@@ -220,6 +221,7 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
   kind: 'loft',
   icon: 'loft',
   label: 'token.Loft',
+  numbers: noNumbers,
   fields: (spec) => [SECTIONS[spec.result.type], START, GUIDES, FIRST_POINT, LAST_POINT, SCOPE, CONNECTIONS],
   previewable: complete,
   previewModes: true,

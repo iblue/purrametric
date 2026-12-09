@@ -36,6 +36,7 @@ mod copies;
 mod delete_body;
 mod delete_face;
 mod derive;
+mod drivers;
 mod edge_piece;
 mod error;
 mod extend_surface;
@@ -85,6 +86,7 @@ pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
 pub use delete_body::DeleteBodyFeature;
 pub use delete_face::{DeleteFaceFeature, DeleteFaceOption};
+pub use drivers::{DriverRefusal, VariableRefusal};
 pub use edge_piece::EdgePiece;
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
@@ -106,7 +108,7 @@ pub use meownurbs::{MeowBoundary, MeowNurbsFeature};
 pub use mirror::MirrorFeature;
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
-pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
 pub use pattern::{
     AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, ModifiedInstance,
@@ -226,3 +228,5 @@ mod tool_tests;
 mod transform_tests;
 #[cfg(test)]
 mod trim_tests;
+#[cfg(test)]
+mod variables_tests;

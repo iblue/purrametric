@@ -413,9 +413,50 @@ fn a_feature_lists_the_numbers_it_has_with_their_values() {
     let boss = cube(&mut block.part);
     assert_eq!(
         block.part.features()[boss].parameters(),
-        vec![(crate::FeatureParameter::Extent, 4.0, false)]
+        vec![(
+            crate::FeatureParameter::Extent,
+            pm_expression::NumberKind::Length,
+            pm_expression::Number::Real(4.0)
+        )]
     );
     assert!(block.part.features()[0].parameters().is_empty(), "a sketch has none");
+}
+
+#[test]
+fn a_count_is_no_number_a_pattern_varies() {
+    let mut block = block();
+    let name = block.part.new_feature_name(Token::LinearPattern);
+    let body = body_reference(&block.part, 1);
+    let pattern = Feature::Pattern(PatternFeature::new(
+        name.clone(),
+        along_x(30.0, 3),
+        Seed::bodies(vec![body]),
+        Vec::new(),
+        false,
+    ));
+    let state = block.part.state_after(1).expect("computed");
+    let count = crate::FeatureParameter::Count(crate::OfTwo::First);
+    assert!(
+        pattern.parameters().iter().any(|(p, _, _)| *p == count),
+        "the pattern has a count"
+    );
+    let numbers: Vec<_> = crate::seed_numbers(&[&pattern], state)
+        .into_iter()
+        .map(|n| n.number)
+        .collect();
+    assert_eq!(
+        numbers,
+        [
+            crate::VariedNumber::Parameter(crate::FeatureParameter::Spacing(crate::OfTwo::First)),
+            crate::VariedNumber::Parameter(crate::FeatureParameter::Increment(crate::OfTwo::First)),
+        ],
+        "the real numbers only"
+    );
+    let value = crate::seed::seed_value(&[&pattern], state, &name, &crate::VariedNumber::Parameter(count));
+    assert!(
+        matches!(value, Err(ParameterError::NoSuchParameter { .. })),
+        "{value:?}"
+    );
 }
 
 #[test]
@@ -534,7 +575,7 @@ fn a_varied_dimension_solves_the_sketch_of_each_instance_again_before_it_moves()
         .find(|n| matches!(n.number, crate::VariedNumber::Dimension(_)))
         .expect("a dimension of the rectangle")
         .clone();
-    assert_eq!((side.value, side.angle), (4.0, false));
+    assert_eq!((side.value, side.kind), (4.0, pm_expression::NumberKind::Length));
     let name = block.part.new_feature_name(Token::LinearPattern);
     let vary = crate::Vary {
         variations: vec![crate::Variation {

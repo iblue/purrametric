@@ -256,6 +256,7 @@ impl Cage3 {
                 spec: FeatureSpec::Subd {
                     faces: pm_protocol::feature::SubdFaces::Merged,
                 },
+                expressions: Vec::new(),
             },
             quality: None,
         }));
@@ -644,7 +645,10 @@ fn a_sketch_open_refuses_the_cage_and_a_cage_open_refuses_a_sketch() {
     });
     let insert = |ui: &mut Ui, spec: FeatureSpec| {
         part(ui.send(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }))
         .0
@@ -1144,7 +1148,9 @@ pub(super) fn state_of(ui: &mut Ui) -> pm_features::Part {
         opened.features,
         opened.rollback,
         opened.counters,
-    );
+        opened.variables,
+    )
+    .expect("the variables apply");
     part.regenerate(0).expect("regenerates");
     part
 }
@@ -1266,6 +1272,7 @@ fn cost_of(option: pm_protocol::feature::SubdFaces, bounds: &Bounds) {
         edit: FeatureEdit::Replace {
             feature: cage.feature,
             spec: FeatureSpec::Subd { faces: option },
+            expressions: Vec::new(),
         },
         quality: None,
     }));

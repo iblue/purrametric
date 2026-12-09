@@ -8,7 +8,7 @@ import type { StoreApi } from 'zustand/vanilla';
 import { command, inModel } from '../commands/command';
 import type { UiState } from '../ui-store';
 import { ChoiceField, type ChoiceOption, Section } from './fields';
-import { type FeatureModule, type FeaturePageProps, fullPreview, type SpecOf } from './feature-module';
+import { type FeatureModule, type FeaturePageProps, fullPreview, noNumbers, type SpecOf } from './feature-module';
 
 type SubdSpec = SpecOf<'subd'>;
 
@@ -78,6 +78,7 @@ export const SUBD_FEATURE: FeatureModule<'subd'> = {
   kind: 'subd',
   icon: 'subd',
   label: 'token.Subd',
+  numbers: noNumbers,
   fields: () => [],
   previewable: () => true,
   previewModes: true,

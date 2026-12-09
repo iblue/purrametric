@@ -4,7 +4,7 @@
 // continuity at the middle of the piece in the 3D view; optional guide curves draw the fill toward them by a strength.
 // Which pieces join into a loop, which face lies beside a piece, whether a continuity can hold there and where the
 // middle of a piece lies the kernel decides.
-import type { ContinuityLevel, NameId } from '@purrametric/protocol';
+import type { ContinuityLevel, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, inputView, viewMiddle, viewObjects } from '@purrametric/store';
 import { useId } from 'react';
 
@@ -278,6 +278,7 @@ function MeowNurbsPage({ spec, failure, change }: FeaturePageProps<'meowNurbs'>)
         <SelectionBox field={GUIDES} spec={spec} change={change} />
         <MeasureField
           label="meowNurbs.strength"
+          number={{ type: 'strength' }}
           unit="percent"
           range="share"
           value={spec.strength}
@@ -289,11 +290,15 @@ function MeowNurbsPage({ spec, failure, change }: FeaturePageProps<'meowNurbs'>)
   );
 }
 
+/** The numbers of a meowNURBS sheet: the strength of its fairing. */
+const STRENGTH_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'strength' }];
+
 /** The meowNURBS feature in the registry. */
 export const MEOW_NURBS_FEATURE: FeatureModule<'meowNurbs'> = {
   kind: 'meowNurbs',
   icon: 'meowNurbs',
   label: 'token.MeowNurbs',
+  numbers: () => STRENGTH_NUMBERS,
   fields: () => [BOUNDARY, GUIDES],
   previewable: complete,
   previewModes: true,

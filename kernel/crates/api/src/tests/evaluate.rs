@@ -93,6 +93,7 @@ fn the_preview_view_is_measured_in_the_previewed_part() {
         edit: FeatureEdit::Replace {
             feature: extrusion,
             spec: blind(vec![region], 25.0),
+            expressions: Vec::new(),
         },
         quality: None,
     });
@@ -345,6 +346,7 @@ fn looks_are_set_undone_saved_and_kept_through_a_regeneration() {
         edit: FeatureEdit::Replace {
             feature: extrusion,
             spec: blind(vec![region], 15.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -426,6 +428,7 @@ fn a_spline_of_the_open_sketch_is_combed_as_it_is_now() {
                 placement: PlaneChoice::Base { plane: BasePlane::Top },
                 flip: false,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -533,6 +536,7 @@ fn the_tangent_chain_of_a_slot_runs_round_its_outline_in_the_sketch_and_on_the_e
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: blind(vec![slot], 3.0),
+            expressions: Vec::new(),
         },
         quality: None,
     }));

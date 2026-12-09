@@ -105,6 +105,32 @@ export const CHAMFER_MEASURES: FeatureMeasures<ChamferSpec> = {
       case 'holeDepth':
       case 'headDiameter':
       case 'headDepth':
+      case 'endOffset':
+      case 'startOffset':
+      case 'draft':
+      case 'secondDraft':
+      case 'conicShape':
+      case 'headAngle':
+      case 'tipAngle':
+      case 'threadDiameter':
+      case 'threadPitch':
+      case 'threadDepth':
+      case 'engagement':
+      case 'pitch':
+      case 'height':
+      case 'revolutions':
+      case 'taper':
+      case 'startAngle':
+      case 'spacing':
+      case 'count':
+      case 'increment':
+      case 'upToOffset':
+      case 'modifiedPlace':
+      case 'thickness':
+      case 'strength':
+      case 'vector':
+      case 'factor':
+      case 'share':
         return null;
     }
   },
@@ -171,13 +197,15 @@ export function newChamfer(state: AppState, on: PickedObject | null = null): Cha
 /** Properties of the fields of a measure. */
 interface MeasureFieldsProps {
   readonly measure: Measure;
+  /** The index of the set the measure belongs to. */
+  readonly set: number;
   readonly change: (measure: Measure) => void;
   /** The code of the error with which the kernel failed the chamfer, or none. */
   readonly failure: string | null;
 }
 
 /** The numbers of a measure and, in front of the first, the button that swaps its sides. */
-function MeasureFields({ measure, change, failure }: MeasureFieldsProps) {
+function MeasureFields({ measure, set, change, failure }: MeasureFieldsProps) {
   const side =
     measure.type === 'equal' ? undefined : (
       <DirectionToggle
@@ -191,6 +219,7 @@ function MeasureFields({ measure, change, failure }: MeasureFieldsProps) {
       return (
         <MeasureField
           label="chamfer.width"
+          number={{ type: 'chamferFirst', set }}
           unit="length"
           value={measure.width}
           change={(width) => change({ ...measure, width })}
@@ -201,6 +230,7 @@ function MeasureFields({ measure, change, failure }: MeasureFieldsProps) {
         <>
           <MeasureField
             label="chamfer.first"
+            number={{ type: 'chamferFirst', set }}
             unit="length"
             value={measure.first}
             leading={side}
@@ -208,6 +238,7 @@ function MeasureFields({ measure, change, failure }: MeasureFieldsProps) {
           />
           <MeasureField
             label="chamfer.second"
+            number={{ type: 'chamferSecond', set }}
             unit="length"
             value={measure.second}
             change={(second) => change({ ...measure, second })}
@@ -219,6 +250,7 @@ function MeasureFields({ measure, change, failure }: MeasureFieldsProps) {
         <>
           <MeasureField
             label="chamfer.width"
+            number={{ type: 'chamferFirst', set }}
             unit="length"
             value={measure.width}
             leading={side}
@@ -226,6 +258,7 @@ function MeasureFields({ measure, change, failure }: MeasureFieldsProps) {
           />
           <MeasureField
             label="chamfer.angle"
+            number={{ type: 'chamferAngle', set }}
             unit="angle"
             range="acute"
             value={measure.angle}
@@ -255,12 +288,14 @@ function ChamferPage({ spec, change, failure }: FeaturePageProps<'chamfer'>) {
           />
           <MeasureFields
             measure={set.measure}
+            set={index}
             failure={failure}
             change={(measure) => changeMeasure(index, set, measure)}
           />
           {spec.sets.length > 1 && (
             <RemoveSetButton
               label="chamfer.removeSet"
+              index={index}
               remove={() => change({ ...spec, sets: spec.sets.filter((_, i) => i !== index) })}
             />
           )}
@@ -287,11 +322,32 @@ function ChamferPage({ spec, change, failure }: FeaturePageProps<'chamfer'>) {
   );
 }
 
+/** The numbers of a chamfer: per set its width or first offset, and its second offset or its angle. */
+function chamferNumbers(spec: ChamferSpec): readonly Revived<FeatureParameter>[] {
+  return spec.sets.flatMap(({ measure }, set): Revived<FeatureParameter>[] => {
+    switch (measure.type) {
+      case 'equal':
+        return [{ type: 'chamferFirst', set }];
+      case 'twoOffsets':
+        return [
+          { type: 'chamferFirst', set },
+          { type: 'chamferSecond', set },
+        ];
+      case 'offsetAngle':
+        return [
+          { type: 'chamferFirst', set },
+          { type: 'chamferAngle', set },
+        ];
+    }
+  });
+}
+
 /** The chamfer feature in the registry. */
 export const CHAMFER_FEATURE: FeatureModule<'chamfer'> = {
   kind: 'chamfer',
   icon: 'chamfer',
   label: 'token.Chamfer',
+  numbers: chamferNumbers,
   fields: (spec) => spec.sets.map((_, index) => setField(index)),
   previewable: complete,
   previewModes: true,

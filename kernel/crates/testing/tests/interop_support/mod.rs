@@ -20,7 +20,14 @@ pub fn regenerated(name: &str) -> Part {
         "subd-interop".to_string(),
     ));
     let opened = pm_api::file::read_part(&file, &pm_font::NoFonts).expect("the part reads");
-    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    let mut part = Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     part.regenerate(0)
         .unwrap_or_else(|failure| panic!("{name} builds: {failure:?}"));
     part

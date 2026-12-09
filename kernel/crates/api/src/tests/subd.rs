@@ -73,12 +73,16 @@ fn the_cage_of_a_feature_survives_the_file_with_its_numbers_tags_and_counters() 
     assert_eq!(feature.cage().content(), cage.content());
     assert_eq!(feature.faces(), SubdFaces::PerCageFace);
     // A file read and written again is the same file.
-    let again = crate::file::write_part(&Part::restore(
-        Arc::new(Count::default()),
-        read.features,
-        read.rollback,
-        read.counters,
-    ));
+    let again = crate::file::write_part(
+        &Part::restore(
+            Arc::new(Count::default()),
+            read.features,
+            read.rollback,
+            read.counters,
+            read.variables,
+        )
+        .expect("the variables apply"),
+    );
     assert_eq!(again, content);
 }
 
@@ -120,6 +124,7 @@ fn inserting_the_spec_makes_an_empty_cage_and_replacing_it_keeps_the_cage() {
             spec: FeatureSpec::Subd {
                 faces: WireSubdFaces::Merged,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -137,6 +142,7 @@ fn inserting_the_spec_makes_an_empty_cage_and_replacing_it_keeps_the_cage() {
             spec: FeatureSpec::Subd {
                 faces: WireSubdFaces::PerCageFace,
             },
+            expressions: Vec::new(),
         },
         quality: None,
     }));
@@ -426,12 +432,16 @@ fn the_symmetries_of_a_cage_survive_the_file_bit_for_bit_and_are_not_written_wit
         assert_eq!(feature.cage().check(), Ok(()));
         // The positions on the planes and the seam are exact after the file: the cage is valid and expands.
         assert!(feature.cage().expansion().is_ok());
-        let again = crate::file::write_part(&Part::restore(
-            Arc::new(Count::default()),
-            read.features,
-            read.rollback,
-            read.counters,
-        ));
+        let again = crate::file::write_part(
+            &Part::restore(
+                Arc::new(Count::default()),
+                read.features,
+                read.rollback,
+                read.counters,
+                read.variables,
+            )
+            .expect("the variables apply"),
+        );
         assert_eq!(again, content, "a file read and written again is the same file");
     }
     let json: serde_json::Value =
