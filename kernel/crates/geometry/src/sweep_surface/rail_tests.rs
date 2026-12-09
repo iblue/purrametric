@@ -2,6 +2,7 @@
 
 use std::f64::consts::FRAC_PI_8;
 
+use pm_cache::KeyedCache;
 use pm_numerics::{Box3, LINEAR_RESOLUTION, Range, Transform, Vec3};
 
 use super::Fitted;
@@ -447,6 +448,7 @@ fn a_rail_in_the_plane_of_the_path_that_takes_the_offsets_through_a_half_turn_is
         mark: local.apply_point(fit.mark()),
         forward: 1.0,
         axis: None,
+        rails: KeyedCache::new(),
     };
     let placed: Vec<Curve> = curves.iter().map(|c| c.curve.transformed(&local)).collect();
     let in_space = crate::sweep_surface::decide(

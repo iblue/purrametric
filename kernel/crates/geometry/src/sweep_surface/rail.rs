@@ -13,6 +13,7 @@
 //! differentiation by interval arithmetic give the derivative of the rest. The plane turns with R, its unit normal is
 //! e = S n / σ for the normal n carried with the motion, and the speed through it is e · X′.
 
+use pm_cache::KeyedCache;
 use pm_numerics::{Box3, Jet3, Range, UpperBound, Vec3, cross_of_ranges};
 
 use super::{Binormal, CarriedBox, CellMotion, SweepMotion, SweepSurface};
@@ -28,18 +29,26 @@ use crate::row_fit::FitRun;
 /// Invariant: `mark` is the marked point in the frame at the start of the motion; `forward` is 1 where the motion runs
 /// along the parameter of the spine, −1 against it; `axis` is a unit vector only where the spine, the rail and the
 /// carried marked point all lie in the plane across it through the point of the spine where the motion starts, and the
-/// frame turns about it alone ([`SweepMotion::fit_plane`]). Established by [`Fitted::new`].
+/// frame turns about it alone ([`SweepMotion::fit_plane`]); `rails` holds for a part [a, b] of the spine, by the bits of
+/// a and b, what [`MeasuredChain::over`](crate::MeasuredChain::over) gives of the rail over it. Established by
+/// [`Fitted::new`], and by [`Fitted::row`] for `rails`.
 ///
 /// # Cost
-/// A reference to each and seven numbers; a cell costs the enclosures of the spine, the rail and the frame, and some
-/// five hundred operations on ranges.
+/// A reference to each, seven numbers and a map of the parts asked; a cell costs the enclosures of the spine and the
+/// frame and some five hundred operations on ranges, and the first cell over a part the enclosure of the rail, which
+/// every cell over the same part shares.
 pub(super) struct Fitted<'a> {
     motion: &'a SweepMotion,
     run: &'a FitRun<'a>,
     mark: Vec3,
     forward: f64,
     axis: Option<Vec3>,
+    /// The rail over each part of the spine asked, none where the search for the rail does not converge.
+    rails: KeyedCache<(u64, u64), Option<RailOver>>,
 }
+
+/// The box of the rail over a part of the spine and the ranges of the coordinates of its unit tangent there.
+type RailOver = (Box3, [Range; 3]);
 
 /// What a cell of a profile and a part of the spine give of the motion with the fit: the enclosures that the speed and the
 /// velocity are made of.
@@ -109,6 +118,7 @@ impl<'a> Fitted<'a> {
             mark,
             forward,
             axis: motion.fit_plane(run, to, tol),
+            rails: KeyedCache::new(),
         }
     }
 
@@ -145,7 +155,9 @@ impl<'a> Fitted<'a> {
         let (run, rail) = (self.run, self.run.fit.rail());
         let ratio = rail.length() / run.path_length;
         let arc = |v: f64| (run.start + self.forward * motion.spine_length(v)) * ratio;
-        let (rail_box, rail_direction) = rail.over(Range::spanning(arc(a), arc(b))).ok()?;
+        let (rail_box, rail_direction) = self.rails.get_or_build((a.to_bits(), b.to_bits()), || {
+            rail.over(Range::spanning(arc(a), arc(b))).ok()
+        })?;
         let ranges =
             |b: &Box3| -> [Range; 3] { std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k))) };
         let (point, spine) = (ranges(&rail_box), ranges(&motion.spine.bounding_box(a, b)));
