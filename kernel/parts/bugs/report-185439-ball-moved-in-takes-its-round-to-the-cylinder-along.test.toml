@@ -1,0 +1,18 @@
+description = "Bug report 2026-12-09-185439: the ball and cylinder of that report with the round of 8 between them, the ball moved in by 4. The round is taken out, the ball moved and the round built again with its radius: the same as moving the ball before rounding."
+
+# Checked by hand: the same part with the ball moved before the round (the general case of the rule) gives the same
+# faces, edges and vertices, volume 130046.013527, area 15471.538391 and centroid to 1e-12. The ball of radius 25.194827
+# united with the cylinder is 128720.8 sharp by the numeric integral of the union, centroid (−13.3901, −14.9105, 0); the
+# rounds of 8 on the edges of the ball with the side and the start of the cylinder add 1325.2 centred about (−11.8,
+# −13.6), along those edges, as they add 1360 to the part before the move.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 6
+edges = 10
+vertices = 6
+genus = 0
+volume = 130046.01352673821
+area = 15471.538390666556
+centroid = [-13.373497908135132, -14.897022592158121, 0.00000000000179949238321796]
