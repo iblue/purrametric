@@ -7,6 +7,8 @@
 // Every test has a page of its own and shares nothing with another one. Several pages run at a time, each with its own
 // kernel: a WebAssembly instance in its worker, or a session of the debug server, which handles the requests of
 // different sessions side by side.
+import { availableParallelism } from 'node:os';
+
 import { defineConfig, devices } from '@playwright/test';
 
 import type { TestOptions } from './e2e/fixtures';
@@ -38,12 +40,21 @@ const ASSERTION_TIMEOUT = 0;
 const SERVER_TIMEOUT = 300_000;
 
 /**
- * How many pages run at a time, as a share of the processors of the machine. A page renders WebGL on the processor
- * (SwiftShader) and compiles and runs its kernel beside it, so pages share the processors: with a quarter of them as
- * pages the tests take about half the time of one page at a time; with half of them the timed previews leave their
- * budget and tests run into their timeouts.
+ * The most pages that run at a time for the memory: everything runs under a limit of 6 GiB, a page with its share of
+ * the browser takes up to about 0.65 GiB at its peak, and a quarter of the limit stays free for runs whose largest
+ * pages meet.
  */
-const PAGES_AT_A_TIME = '25%';
+const PAGES_FOR_MEMORY = 6;
+
+/**
+ * The threads of the processors a page takes: two, as a page renders WebGL on the processor (SwiftShader, on threads
+ * of its own) and its kernel answers beside it; with more pages than half of the threads the pages wait for each
+ * other's rendering and end no sooner.
+ */
+const THREADS_PER_PAGE = 2;
+
+/** How many pages run at a time: one per `THREADS_PER_PAGE` threads, at least one and at most `PAGES_FOR_MEMORY`. */
+const PAGES_AT_A_TIME = Math.max(1, Math.min(Math.floor(availableParallelism() / THREADS_PER_PAGE), PAGES_FOR_MEMORY));
 
 export default defineConfig<TestOptions>({
   testDir: './e2e',
