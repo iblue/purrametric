@@ -119,8 +119,10 @@ pub enum FeatureSpec {
     },
     /// Rounded edges.
     Fillet {
-        /// The sets of edges with their radius and control places; at least one.
+        /// The sets of edges with their size and control places; at least one.
         sets: Vec<FilletSet>,
+        /// What the size of the sets measures: the radius or the chord width.
+        size_kind: FilletSizeKind,
         /// Take along edges that continue a chosen edge tangentially.
         propagate: bool,
         /// Which body those tangential edges are read from.
@@ -1323,15 +1325,16 @@ pub struct MeowPieceSpec {
     pub continuity: ContinuityLevel,
 }
 
-/// Edges rounded with one radius, or with courses of the cross section between control places.
+/// Edges rounded with one size, or with courses of the cross section between control places.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FilletSet {
     /// Edges, or faces whose edges are rounded.
     pub targets: Vec<NameId>,
-    /// The radius in millimetres, greater than 0: the value of a run without a control place of the radius.
-    pub radius: f64,
+    /// The size in millimetres, greater than 0, as the size kind of the fillet measures it (a radius or a chord
+    /// width): the value of a run without a control place of the size.
+    pub size: f64,
     /// The control places of the courses, in the order the user added them; empty for a constant set.
     pub controls: Vec<FilletControl>,
 }
@@ -1343,7 +1346,7 @@ pub struct FilletSet {
 pub struct FilletControl {
     /// Where on the edges of the set.
     pub place: ControlPlace,
-    /// The radius there in millimetres, at least 0; none: the course of the radius has no control here.
+    /// The size there in millimetres, at least 0; none: the course of the size has no control here.
     pub size: Option<f64>,
     /// The rho of a conic there, in (0, 1); none: the course of the rho has no control here. Kept and not read for a
     /// circular cross section.
@@ -1408,8 +1411,10 @@ pub struct ControlMarkerView {
     pub position: [f64; 3],
     /// The vertex there; none at a place inside an edge.
     pub vertex: Option<NameId>,
-    /// The radius there in millimetres.
+    /// The size there in millimetres, as the size kind of the fillet measures it.
     pub value: f64,
+    /// The rho of a conic cross section there; none for the other cross sections.
+    pub rho: Option<f64>,
 }
 
 /// What the preview of a fillet shows beside its parameters.
@@ -1419,6 +1424,32 @@ pub struct ControlMarkerView {
 pub struct FilletPreviewView {
     /// The control places of its courses, set by set.
     pub controls: Vec<ControlMarkerView>,
+    /// For a curvature-continuous cross section, where its springs lie, set by set; empty for the other sections.
+    pub springs: Vec<SpringView>,
+}
+
+/// Where the springs of a set of a curvature-continuous fillet lie, measured at the middle of its first edge.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SpringView {
+    /// The index of the set.
+    pub set: u32,
+    /// The distance of the springs (the contact lines) from the edge in millimetres, the larger of the two sides.
+    pub distance: f64,
+    /// The angle between the faces of the edge there in radians, in (0, π).
+    pub angle: f64,
+}
+
+/// What the size of the sets of a fillet measures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum FilletSizeKind {
+    /// The radius of the rolling ball; of a curvature-continuous section, the radius of its middle at a right angle.
+    Radius,
+    /// The distance between the contact lines of the round.
+    ChordWidth,
 }
 
 /// Edges cut with one measure.
@@ -1507,6 +1538,13 @@ pub enum FilletCrossSection {
         /// Where its shoulder lies between the middle of the contact points (0) and the corner where the tangents meet
         /// (1), strictly between: below 1/2 an ellipse, at 1/2 a parabola, above a hyperbola.
         rho: f64,
+    },
+    /// Two transitions and a middle arc that meet the faces without a jump in curvature.
+    Curvature {
+        /// The share of the turn of the section that the transitions take, from 0.1 to 1.
+        shape: f64,
+        /// Whether the rate of the curvature is continuous too (G3).
+        g3: bool,
     },
 }
 
@@ -1786,9 +1824,10 @@ mod tests {
             let spec = FeatureSpec::Fillet {
                 sets: vec![FilletSet {
                     targets: vec![NameId(2)],
-                    radius: 1.5,
+                    size: 1.5,
                     controls: Vec::new(),
                 }],
+                size_kind: FilletSizeKind::Radius,
                 propagate: true,
                 propagates_over: PropagatesOver::BodyAsRounded,
                 overflow,
@@ -1800,8 +1839,8 @@ mod tests {
                 json,
                 format!(
                     concat!(
-                        r#"{{"type":"fillet","sets":[{{"targets":[2],"radius":1.5,"controls":[]}}],"#,
-                        r#""propagate":true,"propagatesOver":"bodyAsRounded","overflow":"{text}","#,
+                        r#"{{"type":"fillet","sets":[{{"targets":[2],"size":1.5,"controls":[]}}],"#,
+                        r#""sizeKind":"radius","propagate":true,"propagatesOver":"bodyAsRounded","overflow":"{text}","#,
                         r#""crossSection":{{"type":"circular"}},"transition":"straight"}}"#
                     ),
                     text = text
@@ -1833,13 +1872,38 @@ mod tests {
     }
 
     #[test]
+    fn a_fillet_carries_its_curvature_continuous_cross_section_and_its_chord_width_on_the_wire() {
+        let spec = FeatureSpec::Fillet {
+            sets: vec![FilletSet {
+                targets: vec![NameId(2)],
+                size: 1.5,
+                controls: Vec::new(),
+            }],
+            size_kind: FilletSizeKind::ChordWidth,
+            propagate: false,
+            propagates_over: PropagatesOver::BodyAsRounded,
+            overflow: Overflow::ByConvexity,
+            cross_section: FilletCrossSection::Curvature { shape: 0.5, g3: true },
+            transition: FilletTransition::Straight,
+        };
+        let json = serde_json::to_string(&spec).expect("serializes");
+        assert!(json.contains(r#""sizeKind":"chordWidth""#), "{json}");
+        assert!(
+            json.ends_with(r#""crossSection":{"type":"curvature","shape":0.5,"g3":true},"transition":"straight"}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
+    }
+
+    #[test]
     fn a_fillet_carries_its_conic_cross_section_on_the_wire() {
         let spec = FeatureSpec::Fillet {
             sets: vec![FilletSet {
                 targets: vec![NameId(2)],
-                radius: 1.5,
+                size: 1.5,
                 controls: Vec::new(),
             }],
+            size_kind: FilletSizeKind::Radius,
             propagate: false,
             propagates_over: PropagatesOver::BodyAsRounded,
             overflow: Overflow::ByConvexity,
@@ -1859,7 +1923,7 @@ mod tests {
         let spec = FeatureSpec::Fillet {
             sets: vec![FilletSet {
                 targets: vec![NameId(2)],
-                radius: 1.5,
+                size: 1.5,
                 controls: vec![
                     FilletControl {
                         place: ControlPlace::Vertex { vertex: NameId(3) },
@@ -1877,6 +1941,7 @@ mod tests {
                     },
                 ],
             }],
+            size_kind: FilletSizeKind::Radius,
             propagate: true,
             propagates_over: PropagatesOver::BodyAsRounded,
             overflow: Overflow::ByConvexity,
@@ -2085,8 +2150,8 @@ pub enum FeatureParameter {
     First,
     /// The number of the second of two sides.
     Second,
-    /// The radius of a set of a fillet.
-    Radius {
+    /// The size of a set of a fillet: its radius or its chord width.
+    Size {
         /// The index of the set.
         set: u32,
     },
@@ -2154,6 +2219,8 @@ pub enum FeatureParameter {
     SecondDraft,
     /// The place of the shoulder of the conic cross section of a fillet, a share.
     ConicShape,
+    /// The share of the turn of the curvature-continuous cross section of a fillet that its transitions take.
+    CurvatureShape,
     /// The full angle of the countersink of a hole.
     HeadAngle,
     /// The full angle of the drill point of a hole.

@@ -14,7 +14,7 @@ use crate::draft::DraftFeature;
 use crate::error::FeatureError;
 use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
-use crate::fillet::{ControlMarker, FilletFeature};
+use crate::fillet::{ControlMarker, FilletFeature, Springs};
 use crate::helix_feature::HelixFeature;
 use crate::hole::HoleFeature;
 use crate::hollow::HollowFeature;
@@ -999,6 +999,25 @@ impl Feature {
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(self, input, earlier, &operation);
         f.markers(&mut ctx).map(Some)
+    }
+
+    /// Where the springs of a curvature-continuous fillet lie in `input`, the state before the feature, after the
+    /// features `earlier`, so that an application can show them ([`FilletFeature::springs`]); none for the other
+    /// kinds. The references resolve as in [`Feature::regenerate`], through a context of the feature on `input` whose
+    /// state is dropped afterwards.
+    ///
+    /// # Errors
+    /// Those of [`FilletFeature::springs`].
+    ///
+    /// # Cost
+    /// That of [`FilletFeature::springs`]; the context clones `input` in O(1).
+    pub fn fillet_springs(&self, input: &State, earlier: &[Feature]) -> Result<Option<Vec<Springs>>, FeatureError> {
+        let Feature::Fillet(f) = self else {
+            return Ok(None);
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, earlier, &operation);
+        f.springs(&mut ctx).map(Some)
     }
 }
 

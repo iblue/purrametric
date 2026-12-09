@@ -1,0 +1,23 @@
+description = "A top edge of the block 20 × 20 × 10 rounded curvature continuous with r = 2 and the shape 0.5: the spring ball of radius r · q(0.5) = 2.8325 touches both planes at the springs, and between them the section runs from the curvature 0 of the planes over two transitions into the middle arc of radius r; the band is the extrusion of that curve, one face."
+
+# Checked by hand, independently of the kernel: the layout of the section solved anew (the clothoid transitions by a
+# Gauss rule of 16 nodes and Newton's method, q(0.5) = 1.41625007), the pieces as the Hermite polynomials of degree 5
+# of the jets at the springs and the joints over their lengths, and Green's theorem over them. The section takes A =
+# 1.06510646 off the corner, its centroid d = 0.50551535 from both faces; along 20 that is 4000 − 20·A = 3978.69787.
+# Area: the block less a strip of R = 2.83250014 on the lid and on the side along 20, less A on both ends, and the
+# band 20 times the length of the section, 4.71242990: 1578.81838. Centroid from the moments of the block and of the
+# prism cut off: (0, 0.0508339, 4.9759363).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 3978.697870792
+area = 1578.818379536
+centroid = [0.0, 0.050833902297139716, 4.975936324923113]
+
+[budget.time_ms]
+"Fillet 1" = 30

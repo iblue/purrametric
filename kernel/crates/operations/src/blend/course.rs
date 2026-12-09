@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pm_geometry::{BlendSection, CurveEval, Law, Sample};
+use pm_geometry::{BallCurve, BlendSection, CurveEval, Law, Sample};
 use pm_numerics::{
     Comparison, MIN_FEATURE_FACTOR, Vec3, compare_exact, compare_with_tolerance, equal_exact, larger_exact,
     larger_tolerance,
@@ -148,6 +148,9 @@ pub struct CourseMarker {
     pub vertex: Option<VertexId>,
     /// The size of the section of the edge there: the value of the course of the size, or the size of the section.
     pub size: f64,
+    /// The rho of a conic section of the edge there: the value of the course of the rho, or the rho of the section;
+    /// none for every other section.
+    pub rho: Option<f64>,
     /// The controls placed there; empty for a vertex of a run without a control.
     pub controls: Vec<ControlRef>,
 }
@@ -402,7 +405,7 @@ impl Run {
     /// same values there, exactly, where they pass the same arc length.
     ///
     /// # Preconditions
-    /// As for [`Run::law_between`]; a course only on a circle or a conic, of the rho only on a conic.
+    /// As for [`Run::law_between`]; a course only on a section of a ball, of the rho only on a conic.
     pub fn section_of(
         &self,
         section: &Arc<BlendSection>,
@@ -421,13 +424,17 @@ impl Run {
             }
         };
         Arc::new(match section.as_ref() {
-            BlendSection::Circular(radius) => {
-                assert!(rho.is_empty(), "a course of the rho only on a conic");
-                BlendSection::Circular(course(size, radius))
-            }
-            BlendSection::Conic { radius, rho: shape } => BlendSection::Conic {
-                radius: course(size, radius),
-                rho: course(rho, shape),
+            BlendSection::Ball { size: ball, curve } => BlendSection::Ball {
+                size: ball.with_course(course(size, ball.law())),
+                curve: match curve {
+                    BallCurve::Arc | BallCurve::Curvature { .. } => {
+                        assert!(rho.is_empty(), "a course of the rho only on a conic");
+                        curve.clone()
+                    }
+                    BallCurve::Conic { rho: shape } => BallCurve::Conic {
+                        rho: course(rho, shape),
+                    },
+                },
             },
             BlendSection::Chamfer(..) => unreachable!("a chamfer has no course"),
         })

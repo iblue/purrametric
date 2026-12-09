@@ -21,7 +21,7 @@ use std::sync::Arc;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{BlendSection, BlendSurfaceError, Coincidence, Curve, CurveEval, Law};
+use pm_geometry::{BallCurve, BallSize, BlendSection, BlendSurfaceError, Coincidence, Curve, CurveEval, Law, Surface};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots, Vec3, classify, compare_exact,
     compare_with_tolerance, cos, equal_exact, larger_exact, larger_tolerance, largest_exact, part_bounds,
@@ -31,7 +31,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
 
 use super::course::{Placed, Run, RunPlace, places_on};
-use super::trace::{Continuations, contact_offsets_at, edge_blend, support_lanes};
+use super::trace::{Continuations, contact_offsets_at, contact_points_at, edge_blend, edge_support, support_lanes};
 use super::{
     BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, ControlRef, CourseKind, CourseMarker, Lineage,
     MixedOrder, SectionCourses,
@@ -323,11 +323,11 @@ impl Chosen {
     /// largest size as the lever where it is placed ([`Ball::of`]); before, the largest size of the spec everywhere. For
     /// a constant spec both are its size.
     fn ball<'a>(&'a self, world: &'a World, e: EdgeId) -> Ball<'a> {
-        if !self.placed {
-            return Ball::constant(self.radius);
-        }
         let x = world.edge(e);
-        Ball::of(&self.own, x.curve(), (x.t0(), x.t1()))
+        if !self.placed {
+            return Ball::constant(self.radius).sized_as(&self.section, x);
+        }
+        Ball::of(&self.own, x)
     }
 
     /// The size below which the own section fails as too small where it is placed; none before, when the size of no
@@ -344,15 +344,26 @@ impl Chosen {
             false => self.radius,
         }
     }
+
+    /// The rho of a conic own section at the start of the edge, or at its end where `at_end`; none for every other
+    /// section. Before the courses are placed the own section is that of the spec, whose courses are constant there.
+    fn rho_at(&self, at_end: bool) -> Option<f64> {
+        match self.own.ball_curve()? {
+            BallCurve::Conic { rho } => Some(rho.at(if at_end { 1.0 } else { 0.0 })),
+            BallCurve::Arc | BallCurve::Curvature { .. } => None,
+        }
+    }
 }
 /// The ball of the check of a range of an edge ([`check`]): its radius at a place of the range, and the lever of the
-/// decisions that must not depend on a place, the largest radius.
+/// decisions that must not depend on a place, the largest size.
 ///
-/// Invariant: `course` is a radius that varies, over the range of the curve it runs over, the share of the arc length
-/// from its start; `failed` holds where an arc length did not converge. Established by [`Ball::of`].
+/// Invariant: `course` is a size that varies, over the range of the curve it runs over, the share of the arc length
+/// from its start; `width_on` is the edge of the range where the size is a width ([`BallSize::Width`]); `failed` holds
+/// where an arc length did not converge. Established by [`Ball::of`] and [`Ball::sized_as`].
 struct Ball<'a> {
     lever: f64,
     course: Option<(&'a Law, &'a Curve, (f64, f64))>,
+    width_on: Option<EdgeRef<'a>>,
     failed: Cell<bool>,
 }
 
@@ -362,35 +373,94 @@ impl<'a> Ball<'a> {
         Ball {
             lever: radius,
             course: None,
+            width_on: None,
             failed: Cell::new(false),
         }
     }
 
-    /// The ball of the section `own` over `range` of `curve`: its radius at a place the course of the ball at the
-    /// share of the arc length there ([`BlendSection::varying_ball`]), the lever its largest size; a constant section
-    /// is the ball of that size.
-    fn of(own: &'a BlendSection, curve: &'a Curve, range: (f64, f64)) -> Ball<'a> {
+    /// The same ball with its size of the kind of the size of `section` along `edge`: a radius as it is, a width as
+    /// the size whose radius the opening of the edge gives at each place.
+    fn sized_as(self, section: &BlendSection, edge: EdgeRef<'a>) -> Ball<'a> {
+        Ball {
+            width_on: matches!(section.ball_size(), Some(BallSize::Width(_))).then_some(edge),
+            ..self
+        }
+    }
+
+    /// The ball of the section `own` over the range of `edge`: its size at a place the course of the size of the ball
+    /// at the share of the arc length there, the lever its largest size; a constant section is the ball of that size.
+    /// A width gives the radius at a place by the opening of the edge there ([`BallSize::radius_of_width`]).
+    fn of(own: &'a BlendSection, edge: EdgeRef<'a>) -> Ball<'a> {
+        let size = own.ball_size();
         Ball {
             lever: own.max_size(),
-            course: own.varying_ball().map(|law| (law, curve, range)),
+            course: size
+                .map(BallSize::law)
+                .filter(|law| !law.is_constant())
+                .map(|law| (law, edge.curve(), (edge.t0(), edge.t1()))),
+            width_on: matches!(size, Some(BallSize::Width(_))).then_some(edge),
             failed: Cell::new(false),
         }
     }
 
-    /// The radius of the ball at the parameter t of the edge. Where the arc length there does not converge, the lever,
-    /// and the ball has failed ([`Ball::failed`]).
+    /// The radius of the ball at the parameter t of the edge: the size there, or for a width the radius of the ball
+    /// whose contact points lie that far apart on the planes of the faces at the edge there, infinite where the edge is
+    /// smooth. Where the arc length there does not converge, the lever as the size, and the ball has failed
+    /// ([`Ball::failed`]).
+    ///
+    /// # Cost
+    /// O(1) for a constant ball; one arc length otherwise; for a width the opening of the edge.
+    fn at(&self, t: f64) -> f64 {
+        let size = self.size_at(t);
+        match self.width_on {
+            None => size,
+            Some(edge) => match edge.convexity(t) {
+                Convexity::Convex(angle) | Convexity::Concave(angle) => BallSize::radius_of_width(size, angle),
+                Convexity::Smooth => f64::INFINITY,
+            },
+        }
+    }
+
+    /// The size of the ball at the parameter t of the edge as the section gives it, a radius or a width: its course at
+    /// the share of the arc length there, the lever for a constant ball. Where the arc length there does not converge,
+    /// the lever, and the ball has failed ([`Ball::failed`]).
     ///
     /// # Cost
     /// O(1) for a constant ball; one arc length otherwise.
-    fn at(&self, t: f64) -> f64 {
-        let Some((law, curve, (t0, t1))) = self.course else {
-            return self.lever;
-        };
-        match curve.length_share(t0, t1, t) {
-            Ok(share) => law.at(share),
-            Err(_) => {
-                self.failed.set(true);
-                self.lever
+    fn size_at(&self, t: f64) -> f64 {
+        match self.course {
+            None => self.lever,
+            Some((law, curve, (t0, t1))) => match curve.length_share(t0, t1, t) {
+                Ok(share) => law.at(share),
+                Err(_) => {
+                    self.failed.set(true);
+                    self.lever
+                }
+            },
+        }
+    }
+
+    /// The arc of the cross section of the ball at the parameter t of `e`, between its contact points on the planes
+    /// of the faces there, by which the faces open for it: the turn of the faces times the radius ([`Ball::at`]), 0
+    /// where they are tangent. For a width, whose radius grows without bound where the faces become tangent, the arc
+    /// of the ball whose contact points lie that far apart ([`BallSize::arc_of_width`]), which tends to the width
+    /// there: such a ball keeps its band and does not close.
+    ///
+    /// # Preconditions
+    /// `e` is the edge of the ball where its size is a width.
+    ///
+    /// # Cost
+    /// That of [`Ball::at`].
+    fn arc(&self, e: EdgeRef<'_>, t: f64) -> f64 {
+        let turn = e.convexity(t).signed_angle().abs();
+        match self.width_on {
+            None => turn * self.at(t),
+            Some(edge) => {
+                assert!(
+                    edge.id() == e.id(),
+                    "the arc of the ball of a width is asked along its edge"
+                );
+                BallSize::arc_of_width(self.size_at(t), turn)
             }
         }
     }
@@ -449,7 +519,7 @@ pub(super) fn chains(
 /// without `skip_unblendable`; [`BlendError::TooSmall`]; [`BlendError::ChainConflict`] where chains of different
 /// cross sections or courses continue each other; [`BlendUnsupported::RunOut`] for an edge whose opening becomes smooth
 /// inside it without changing its sign, or over more than the sample at an end ([`check`]), and for a control value of
-/// zero; [`BlendError::CannotRunOut`] for a cross section without a ball where the blend runs out;
+/// zero; [`BlendError::CannotRunOut`] for a cross section that does not shrink where the blend runs out;
 /// [`BlendError::ControlOffRun`], [`BlendError::ControlsCoincide`] and [`BlendError::CourseWithoutLength`] for the
 /// controls of a course.
 ///
@@ -603,6 +673,7 @@ pub(super) fn course_markers(
                 point: vertex.point(),
                 vertex: input.vertices().try_get(vertex.id()).map(|_| vertex.id()),
                 size: chosen.radius_at(at_end),
+                rho: chosen.rho_at(at_end),
                 controls: controls.get(&vertex.id()).cloned().unwrap_or_default(),
             });
         }
@@ -1083,10 +1154,10 @@ pub(super) fn chains_of_whole_edges(
     chains
 }
 
-/// [`check`] for the cross section `section`: where the supports become tangent along the edge, a section without a
-/// ball fails with [`BlendError::CannotRunOut`], at the end that runs out, at the first place inside the range where
-/// the blend would run out, or else at the middle of the range. The straight line keeps the distance of its contact
-/// points and would lie on the supports there.
+/// [`check`] for the cross section `section`: where the supports become tangent along the edge, a section that does
+/// not shrink there ([`BlendSection::shrinks_where_tangent`]) fails with [`BlendError::CannotRunOut`], at the end that
+/// runs out, at the first place inside the range where the blend would run out, or else at the middle of the range. It
+/// keeps the distance of its contact points and would lie on the supports there.
 ///
 /// # Errors
 /// Those of [`check`]; [`BlendError::CourseWithoutLength`] where the ball did not find its radius at a place
@@ -1103,7 +1174,7 @@ fn check_for(
     if ball.failed.get() {
         return Err(BlendError::CourseWithoutLength(edge));
     }
-    if section.rolls_a_ball() {
+    if section.shrinks_where_tangent() {
         return result;
     }
     match result {
@@ -1365,7 +1436,8 @@ enum Meeting {
 ///
 /// # Errors
 /// [`BlendUnsupported::RunOut`] where no ball is found at the place asked although the faces open there, or the
-/// bisection meets a place without one.
+/// bisection meets a place without one; where the faces are tangent at the end and the band of the ball does not
+/// close between `next` and the end, as that of a width, which keeps its band ([`Ball::arc`]).
 ///
 /// # Cost
 /// A cross section at the place asked, and where the faces are tangent at the end before it a bisection on the
@@ -1386,10 +1458,17 @@ fn meeting_near_end(
     };
     let (asked, tangent) = match opening(e, end, ball.lever) {
         None => {
-            // The band of the opening against the tolerance of the edge, by which the faces open: it is wider at
-            // `next`, which opens, and no wider at the end, which does not.
-            let band = |t: f64| (e.convexity(t).signed_angle().abs() * ball.at(t) - tol, 0.0);
-            let closes = Roots::find_in(band, lo, hi, 0.0).expect("the opening between two faces is finite");
+            // The band of the opening against the tolerance of the edge, the arc of the ball by which the faces open
+            // ([`Ball::arc`]). A ball that shrinks with the opening closes it between `next` and the end; one that
+            // keeps its band (a width), or one whose size there leaves it open at both, does not: no place there
+            // where the ball runs out.
+            let band = |t: f64| (ball.arc(e, t) - tol, 0.0);
+            let (at_lo, at_hi) = (band(lo), band(hi));
+            let closes = match (Roots::sign(at_lo.0), Roots::sign(at_hi.0)) {
+                (Ordering::Greater, Ordering::Greater) | (Ordering::Less, Ordering::Less) => return Err(unsupported()),
+                _ => Roots::find_in_from(band, (lo, at_lo), (hi, at_hi), 0.0)
+                    .expect("the opening between two faces is finite"),
+            };
             (closes, true)
         }
         Some((side, _)) if side != convex => {
@@ -1508,6 +1587,16 @@ fn is_point(e: EdgeRef<'_>, width: f64) -> bool {
 fn clearances(e: EdgeRef<'_>, t: f64, radius: f64, convex: bool) -> Result<[f64; 2], BlendSurfaceError> {
     let [left, right] = contact_offsets_at(e, t, radius, convex)?;
     Ok([-left, right])
+}
+
+/// See [`crate::OperationsWorld::ball_contacts`].
+pub(super) fn ball_contacts(world: &World, edge: EdgeId, t: f64, radius: f64) -> Option<[Vec3; 2]> {
+    let e = world.edge(edge);
+    if e.lanes().count() != 2 || e.is_slit() {
+        return None;
+    }
+    let (convex, _) = opening(e, t, radius)?;
+    contact_points_at(e, t, radius, convex).ok()
 }
 
 /// The side the edge opens to at t, convex or not, with the angle of the opening. Empty where it does not open for
@@ -2319,7 +2408,8 @@ fn chain(
     let turned = reference.is_some_and(|(_, e)| !along[&e]);
     // The section is read in the direction of the reference, whose own it is; edges against it may name it swapped.
     let section = reference.map_or_else(|| first.section.clone(), |(_, e)| edges[&e].section.clone());
-    let sections = list
+    let convex = first.opening.convex;
+    let sections: BTreeMap<EdgeId, Arc<BlendSection>> = list
         .iter()
         .map(|e| {
             let chosen = &edges[e];
@@ -2330,9 +2420,14 @@ fn chain(
             } else {
                 BlendSection::swapped(&chosen.own)
             };
-            (*e, own)
+            (*e, own_section(world, *e, own, convex))
         })
         .collect();
+    let radius = largest_exact(
+        sections.values().map(|own| own.max_size()),
+        first.radius,
+        "sizes as given or solved, the largest of which is the lever; a tie changes nothing",
+    );
     Chain {
         runs_along: along.into_iter().map(|(e, a)| (e, a != turned)).collect(),
         section,
@@ -2344,13 +2439,44 @@ fn chain(
                 (e, (x.t0(), x.t1()))
             })
             .collect(),
-        radius: first.radius,
-        convex: first.opening.convex,
+        radius,
+        convex,
         run_outs: list.iter().map(|e| (*e, edges[e].opening.run_outs)).collect(),
         edges: list,
         joints,
         closed,
         refused: BTreeMap::new(),
+    }
+}
+
+/// The own section of the edge `e` of a chain of the convexity `convex`, from `own`, its section before: a constant
+/// width ([`BallSize::Width`]) is the ball of its places, whose radius is solved where the blend along the edge folds
+/// and is the same along the whole edge there ([`Surface::folded_ball_of_width`]), with the supports and the opening
+/// the surface of the blend takes ([`edge_blend`]). Every other section stays as it is, and so does a width whose blend
+/// does not fold, whose radius varies along the edge, or whose ball is not found: its surface decides about it.
+///
+/// # Cost
+/// O(1) for a section that is no width; the solve of the width otherwise.
+fn own_section(world: &World, e: EdgeId, own: Arc<BlendSection>, convex: bool) -> Arc<BlendSection> {
+    let Some(BallSize::Width(width)) = own.ball_size() else {
+        return own;
+    };
+    if !width.is_constant() {
+        return own;
+    }
+    let x = world.edge(e);
+    let [left, right] = support_lanes(x, convex);
+    let t0 = x.t0();
+    match Surface::folded_ball_of_width(
+        &edge_support(left, convex),
+        &edge_support(right, convex),
+        x.curve(),
+        t0,
+        width.at(0.0),
+        Some(left.inward(t0) + right.inward(t0)),
+    ) {
+        Some(Ok(radius)) => Arc::new(own.with_ball_radius(radius)),
+        Some(Err(_)) | None => own,
     }
 }
 
@@ -2441,7 +2567,7 @@ mod tests {
     ) -> (Result<Vec<Chain>, BlendError>, Vec<EdgePieces>) {
         let specs = [BlendChainSpec {
             edges: vec![edge],
-            section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+            section: Arc::new(BlendSection::circular(Law::Constant(r))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];
@@ -2480,7 +2606,7 @@ mod tests {
     fn chains_of(world: &mut World, body: BodyId, edges: &[EdgeId], r: f64) -> Vec<Chain> {
         let specs = [BlendChainSpec {
             edges: edges.to_vec(),
-            section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+            section: Arc::new(BlendSection::circular(Law::Constant(r))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];
@@ -2692,7 +2818,7 @@ mod tests {
         let upper = crate::blend_tests::edge_between(&world, body, joint, Vec3::new(9.0, 5.0, 20.0));
         let specs = [BlendChainSpec {
             edges: vec![lower],
-            section: Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            section: Arc::new(BlendSection::circular(Law::Constant(1.0))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];

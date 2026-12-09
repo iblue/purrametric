@@ -199,7 +199,7 @@ fn box_round() -> Surface {
         BlendSurface::new(
             BlendSupport::Surface(front, NormalSide::Negative),
             BlendSupport::Surface(top, NormalSide::Negative),
-            Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+            Arc::new(BlendSection::circular(Law::Constant(2.0))),
             Curve::Line(Line::new(corner, Vec3::X)),
             0.0,
             10.0,
@@ -377,7 +377,7 @@ fn round_between(left: &Surface, right: &Surface, edge: &Curve, (t0, t1): (f64, 
     <BlendSurface as GeometricAlgorithmsBlendSurface>::new(
         BlendSupport::Surface(left.clone(), NormalSide::Negative),
         BlendSupport::Surface(right.clone(), NormalSide::Negative),
-        Arc::new(BlendSection::Circular(Law::Constant(r))),
+        Arc::new(BlendSection::circular(Law::Constant(r))),
         edge.clone(),
         t0,
         t1,

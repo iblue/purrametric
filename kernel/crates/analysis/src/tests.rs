@@ -905,7 +905,7 @@ fn tight_rim_round() -> Surface {
         BlendSurface::new(
             BlendSupport::Surface(wall, NormalSide::Negative),
             BlendSupport::Surface(top, NormalSide::Negative),
-            Arc::new(BlendSection::Circular(Law::Constant(1.2))),
+            Arc::new(BlendSection::circular(Law::Constant(1.2))),
             ellipse(10.0),
             start,
             -start,
@@ -2873,7 +2873,7 @@ pub(crate) fn box_round() -> Surface {
         BlendSurface::new(
             BlendSupport::Surface(front, NormalSide::Negative),
             BlendSupport::Surface(top, NormalSide::Negative),
-            Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+            Arc::new(BlendSection::circular(Law::Constant(2.0))),
             Curve::Line(Line::new(corner, Vec3::X)),
             0.0,
             10.0,

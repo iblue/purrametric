@@ -1,0 +1,16 @@
+description = "The foot of the boss of fillet/foot-of-a-round-boss-on-a-block-r4 rounded with the chord width 4·√2 instead of the radius 4: the edge is concave and the boss stands at a right angle on the block, so the ball whose contact points lie that far apart has the radius 4 all round, and the body is that of the round of radius 4."
+
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 15
+vertices = 8
+genus = 0
+volume = 86480.05476229456
+area = 13730.266842402805
+centroid = [1.6743808502544821, 0.00000000000000004095844420133855, 13.312572347624418]
+
+[budget.time_ms]
+"Fillet 1" = 30

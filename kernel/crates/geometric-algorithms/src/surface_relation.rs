@@ -1747,7 +1747,7 @@ mod tests {
             let b = <BlendSurface as GeometricAlgorithmsBlendSurface>::new(
                 BlendSupport::Surface(left.clone(), NormalSide::Negative),
                 BlendSupport::Surface(right.clone(), NormalSide::Negative),
-                Arc::new(BlendSection::Circular(Law::Constant(radius))),
+                Arc::new(BlendSection::circular(Law::Constant(radius))),
                 edge,
                 t0,
                 t1,
@@ -2010,7 +2010,7 @@ mod tests {
         let along = <BlendSurface as GeometricAlgorithmsBlendSurface>::new(
             BlendSupport::Surface(wall.clone(), NormalSide::Negative),
             BlendSupport::Surface(top.clone(), NormalSide::Negative),
-            Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            Arc::new(BlendSection::circular(Law::Constant(1.0))),
             edge,
             0.0,
             5.0,

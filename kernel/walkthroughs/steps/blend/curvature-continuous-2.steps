@@ -1,0 +1,33 @@
+blend.A | chain of 1 edges, convex, cross section None
+fold.symmetry | Translation(Vec3 { x: 1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; offsets 5.665000277698902, 5.665000277698902
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: -5.665000277698902, y: -5.665000277698902 })
+fold.surface | extrusion of nurbs degree 5 with 12 points
+fold.facing | normal Vec3 { x: 0.0, y: 0.7071067811865474, z: -0.7071067811865478 }, away from the centre Vec3 { x: 0.0, y: -0.7071067811865475, z: 0.7071067811865475 }: reversed true
+blend.B1 | extrusion of nurbs degree 5 with 12 points: normal_reversed true, radius 5.665000277698902, width 5.6650
+blend.B4 | edge over [0.000, 20.000], piece over [-11.330, 31.330]
+ssi.no-closed-form | extrusion of nurbs degree 5 with 12 points x plane: no closed form applies to this position
+ssi.region | a = extrusion of nurbs degree 5 with 12 points, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -12.723909203953834, y: -8.01152022356914 }, max: Vec2 { x: 12.72390920395383, y: 8.011520223569137 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 1.776e-15
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.986e-15, sin θ = 1.0000
+ssi.guide | ahead: 25 nodes, step width 0.264 .. 2.434, ended by Boundary { t: 17.590072164222548, bound: 17.590072164222548, limit: None }
+ssi.guide | behind: 6 nodes, step width 0.590 .. 2.200, ended by Boundary { t: -8.16522575892356, bound: -8.16522575892356, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 138 points over [-8.1652, 17.5901], closed: false, seed 0.0000000000000019860273225978185 from its start
+ssi.skip | start at [-10.0, -4.334999722301099, 10.0] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering, Leaving]
+blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(2), FaceId(3)]
+blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
+ssi.closed-form | extrusion of nurbs degree 5 with 12 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | extrusion of nurbs degree 5 with 12 points x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+blend.C2 | 2 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)); 12 points
+blend.C3 | 12 points in 8 groups
+blend.C4 | 2 strips: [FaceId(2), FaceId(10)]
+blend.C5 | rerouted {FaceId(4), FaceId(6)}, lost {FaceId(2), FaceId(10)}
+blend.C6 | 3 regions, 1 kept
+blend.C7 | 1 new faces
+blend.D | check_topology: 0 errors

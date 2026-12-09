@@ -22,7 +22,7 @@ fn box_blend(on_supports: bool) -> Blended {
     Surface::blend(
         &BlendSupport::Surface(front, NormalSide::Negative),
         &BlendSupport::Surface(top, NormalSide::Negative),
-        &Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+        &Arc::new(BlendSection::circular(Law::Constant(2.0))),
         &edge,
         0.0,
         10.0,
@@ -171,7 +171,7 @@ fn the_closed_forms_of_a_folded_blend_are_its_general_answers() {
     let folds = Surface::folded_blend(
         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
-        &Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+        &Arc::new(BlendSection::circular(Law::Constant(2.0))),
         &edge,
         (0.0, 10.0),
         true,
@@ -182,7 +182,7 @@ fn the_closed_forms_of_a_folded_blend_are_its_general_answers() {
     let declined = Surface::folded_blend(
         &BlendSupport::Surface(front, NormalSide::Negative),
         &BlendSupport::Surface(top, NormalSide::Negative),
-        &Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+        &Arc::new(BlendSection::circular(Law::Constant(2.0))),
         &edge,
         (0.0, 10.0),
         false,
@@ -249,7 +249,7 @@ fn the_extension_of_another_surface_is_a_violated_precondition() {
     let other = Surface::blend(
         &BlendSupport::Surface(front, NormalSide::Negative),
         &BlendSupport::Surface(top, NormalSide::Negative),
-        &Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+        &Arc::new(BlendSection::circular(Law::Constant(3.0))),
         &edge,
         0.0,
         10.0,

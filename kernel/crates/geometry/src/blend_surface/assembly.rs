@@ -18,7 +18,6 @@ use super::{
     BlendData, BlendDefinition, BlendFits, BlendStart, BlendSurface, BlendSurfaceError, ChunkEnds, PlacedValues,
     RunOutSection, SectionFit, SectionPoint,
 };
-use crate::blend::BlendSection;
 use crate::continued::ContinuedPieces;
 use crate::curve::Continuation;
 use crate::domain::DomainLimit;
@@ -64,10 +63,7 @@ impl BlendBuild {
         continuation: Option<Arc<dyn Continuation>>,
     ) -> Result<BlendBuild, BlendSurfaceError> {
         let (t0, t1) = (definition.t0, definition.t1);
-        let measured = match definition.section.as_ref() {
-            BlendSection::Circular(law) | BlendSection::Conic { radius: law, .. } => !law.is_constant(),
-            BlendSection::Chamfer(..) => false,
-        };
+        let measured = definition.section.varying_ball().is_some();
         let mut build = BlendBuild {
             definition,
             data: BlendData {
@@ -420,7 +416,7 @@ mod tests {
     use pm_numerics::{Vec2, Vec3, VectorSpace};
 
     use super::*;
-    use crate::blend::{BlendSupport, Law, NormalSide, Sample};
+    use crate::blend::{BlendSection, BlendSupport, Law, NormalSide, Sample};
     use crate::blend_surface::{BlendRunOuts, RunOutEnd, RunOutStart, SectionSolution};
     use crate::eval::SurfaceEval;
     use crate::pieces::PIECE_POINTS;
@@ -433,7 +429,7 @@ mod tests {
         BlendDefinition::new(
             BlendSupport::Surface(front, NormalSide::Negative),
             BlendSupport::Surface(top, NormalSide::Negative),
-            Arc::new(BlendSection::Circular(law)),
+            Arc::new(BlendSection::circular(law)),
             edge,
             (0.0, 10.0),
             start,

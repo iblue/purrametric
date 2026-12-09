@@ -1,0 +1,23 @@
+description = "The top rim of the rectangle 20 × 10 with corners rounded by 3, 10 high, of fillet/rounded-rim-by-propagation rounded curvature continuous with r = 1 and the shape 0.5, propagated from one straight edge over the tangent arcs: extrusions along the lines and sweeps about the arcs, joined at smooth edges."
+
+# Checked by hand with the section of r = 1 of fillet/rim-of-a-hole-rounded-curvature-continuous (A = 0.26627662,
+# d = 0.25275767, ∫u·w dA = 0.00914848, the curve 2.35621495 long, its centroid 0.46252767 from either face, R =
+# 1.41625007): the straight rims 2·14 + 2·4 = 36 long lose A each unit, the arcs together a full turn about their
+# centres at ρ = 3 − u: volume 10·(200 − (4 − π)·9) − 36·A − 2π·(3·A − d·A) = 1908.56106. Area: bottom, the lid inset
+# by R with corners of 3 − R, the sides up to 10 − R, the band 36·2.35621495 + 2π·(3 − 0.46252767)·2.35621495:
+# 906.37398. Centroid (10, 5) by symmetry, z = 4.9647497 from the moments (the arcs ∫ 2π·(3 − u)·(10 − w) over the
+# section). 18 faces; genus 0.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 40
+vertices = 24
+genus = 0
+volume = 1908.56106483
+area = 906.373983023
+centroid = [10.0, 5.0, 4.964749733183]
+
+[budget.time_ms]
+"Fillet 1" = 30

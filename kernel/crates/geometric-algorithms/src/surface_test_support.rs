@@ -145,7 +145,7 @@ fn blend_over(left: &Surface, right: &Surface, law: Law, edge: &Curve, (t0, t1):
     BlendSurface::new(
         BlendSupport::Surface(left.clone(), NormalSide::Negative),
         BlendSupport::Surface(right.clone(), NormalSide::Negative),
-        Arc::new(BlendSection::Circular(law)),
+        Arc::new(BlendSection::circular(law)),
         edge.clone(),
         t0,
         t1,
@@ -244,7 +244,7 @@ pub(crate) fn channel_blend() -> Surface {
     let blend = BlendSurface::new(
         BlendSupport::Surface(upper, upper_side),
         BlendSupport::Surface(lower, lower_side),
-        Arc::new(BlendSection::Circular(Law::Constant(radius))),
+        Arc::new(BlendSection::circular(Law::Constant(radius))),
         edge,
         0.0,
         FRAC_PI_2,

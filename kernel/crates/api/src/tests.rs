@@ -10,13 +10,13 @@ use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, ControlPlace, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent,
-    ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletTransition,
-    HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
-    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView,
-    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
-    ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin,
-    ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
-    Vary,
+    ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletSizeKind,
+    FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
+    LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow,
+    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView,
+    SurfaceOrigin, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
+    VariedNumber, Vary,
 };
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -295,9 +295,10 @@ fn rounded_block(ui: &mut Ui) -> (NameId, Vec<ModelView>) {
             spec: FeatureSpec::Fillet {
                 sets: vec![FilletSet {
                     targets: vec![lid],
-                    radius: 2.0,
+                    size: 2.0,
                     controls: Vec::new(),
                 }],
+                size_kind: FilletSizeKind::Radius,
                 propagate: true,
                 propagates_over: PropagatesOver::BodyAsRounded,
                 overflow: Overflow::ByConvexity,
@@ -1260,6 +1261,7 @@ fn unsupported_and_wrong_requests_are_refused() {
     let _ = region;
     let fillet = FeatureSpec::Fillet {
         sets: Vec::new(),
+        size_kind: FilletSizeKind::Radius,
         propagate: false,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
@@ -1315,9 +1317,10 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
     let fillet = |radius: f64| FeatureSpec::Fillet {
         sets: vec![FilletSet {
             targets: vec![lid],
-            radius,
+            size: radius,
             controls: Vec::new(),
         }],
+        size_kind: FilletSizeKind::Radius,
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
@@ -1373,7 +1376,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
     }));
     assert!(matches!(too_large.features[2].status, FeatureStatus::Failed { .. }));
     assert_eq!(parameters.len(), 1, "a failed fillet still tells where its radius lies");
-    assert_eq!(parameters[0].parameter, FeatureParameter::Radius { set: 0 });
+    assert_eq!(parameters[0].parameter, FeatureParameter::Size { set: 0 });
     let (_, _, none) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Suppress {
             feature: rounded.features[2].name,
@@ -1502,9 +1505,10 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
     let fillet = |overflow: Overflow| FeatureSpec::Fillet {
         sets: vec![FilletSet {
             targets: vec![lid],
-            radius: 2.0,
+            size: 2.0,
             controls: Vec::new(),
         }],
+        size_kind: FilletSizeKind::Radius,
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow,
@@ -1566,9 +1570,10 @@ fn the_body_whose_tangents_a_blend_follows_survives_an_edit_and_the_file_which_w
     let fillet = |lid: NameId, propagates_over: PropagatesOver| FeatureSpec::Fillet {
         sets: vec![FilletSet {
             targets: vec![lid],
-            radius: 2.0,
+            size: 2.0,
             controls: Vec::new(),
         }],
+        size_kind: FilletSizeKind::Radius,
         propagate: true,
         propagates_over,
         overflow: Overflow::ByConvexity,
@@ -1651,9 +1656,10 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
     let fillet = |cross_section: FilletCrossSection| FeatureSpec::Fillet {
         sets: vec![FilletSet {
             targets: vec![lid],
-            radius: 2.0,
+            size: 2.0,
             controls: Vec::new(),
         }],
+        size_kind: FilletSizeKind::Radius,
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
@@ -1706,6 +1712,101 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
     }
 }
 
+#[test]
+fn a_curvature_fillet_and_a_chord_width_go_to_the_kernel_and_into_the_file_and_the_preview_shows_the_springs() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (edge, _) = lid_edge_and_its_ends(&ui, &views[0]);
+    let fillet = |size_kind: FilletSizeKind, cross_section: FilletCrossSection| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![edge],
+            size: 2.0,
+            controls: Vec::new(),
+        }],
+        size_kind,
+        propagate: false,
+        propagates_over: PropagatesOver::BodyAsRounded,
+        overflow: Overflow::ByConvexity,
+        cross_section,
+        transition: FilletTransition::Straight,
+    };
+    let curvature = FilletCrossSection::Curvature { shape: 0.5, g3: true };
+    // The preview tells where the springs of the set lie: the spring ball r · q(0.5) from the edge at the right angle.
+    let ReplyBody::Previewed {
+        fillet: Some(preview), ..
+    } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: fillet(FilletSizeKind::Radius, curvature),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    })
+    else {
+        panic!("a preview with the springs of a fillet")
+    };
+    assert!(preview.controls.is_empty());
+    assert_eq!(preview.springs.len(), 1, "{:?}", preview.springs);
+    let springs = preview.springs[0];
+    assert_eq!(springs.set, 0);
+    assert!(
+        (springs.distance - 2.0 * pm_geometry::curvature_spring_ratio(0.5)).abs() < 1e-9,
+        "{springs:?}"
+    );
+    assert!(
+        (springs.angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9,
+        "{springs:?}"
+    );
+    // The section and the size kind go into the file and come back.
+    for (size_kind, cross_section, written) in [
+        (
+            FilletSizeKind::Radius,
+            curvature,
+            r#""crossSection":{"type":"curvature","shape":0.5,"g3":true}"#,
+        ),
+        (
+            FilletSizeKind::ChordWidth,
+            FilletCrossSection::Circular,
+            r#""sizeKind":"chordWidth""#,
+        ),
+    ] {
+        let mut ui = Ui::new();
+        let _ = block(&mut ui, 10.0);
+        let (rounded, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec: fillet(size_kind, cross_section),
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        assert_eq!(rounded.features[2].status, FeatureStatus::Ok, "{cross_section:?}");
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(written), "{content}");
+        let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+        let FeatureSpec::Fillet {
+            size_kind: opened_kind,
+            cross_section: opened_section,
+            ..
+        } = opened.features[2].spec
+        else {
+            panic!("a fillet: {:?}", opened.features[2].spec)
+        };
+        assert_eq!((opened_kind, opened_section), (size_kind, cross_section));
+    }
+    // The wire and the kernel convert into each other.
+    assert_eq!(
+        crate::features::wire_cross_section(crate::features::kernel_cross_section(curvature)),
+        curvature
+    );
+    for kind in [FilletSizeKind::Radius, FilletSizeKind::ChordWidth] {
+        assert_eq!(
+            crate::features::wire_size_kind(crate::features::kernel_size_kind(kind)),
+            kind
+        );
+    }
+}
+
 /// An edge of the lid of the block in `view` (the face `· End(`) and its two ends: the vertices of the lid around both
 /// faces of the edge.
 fn lid_edge_and_its_ends(ui: &Ui, view: &ModelView) -> (NameId, [NameId; 2]) {
@@ -1750,9 +1851,10 @@ fn a_variable_fillet_fills_in_where_its_place_is_measured_from_reports_its_place
     let fillet = |from: Option<NameId>| FeatureSpec::Fillet {
         sets: vec![FilletSet {
             targets: vec![edge],
-            radius: 1.0,
+            size: 1.0,
             controls: vec![at_vertex(ends[0], 1.0), inside(from), at_vertex(ends[1], 1.0)],
         }],
+        size_kind: FilletSizeKind::Radius,
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
@@ -1845,9 +1947,10 @@ fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is
     let fillet = |overflow: Overflow| FeatureSpec::Fillet {
         sets: vec![FilletSet {
             targets: vec![lid],
-            radius: 2.0,
+            size: 2.0,
             controls: Vec::new(),
         }],
+        size_kind: FilletSizeKind::Radius,
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow,
@@ -9228,7 +9331,7 @@ fn the_radius_of_a_fillet_on_a_blade_lies_out_of_the_blade() {
         1,
         "the radius of the blade has a handle: {parameters:?}"
     );
-    assert_eq!(parameters[0].parameter, FeatureParameter::Radius { set: 0 });
+    assert_eq!(parameters[0].parameter, FeatureParameter::Size { set: 0 });
     let ParameterGeometryView::Linear { frame, rate } = parameters[0].geometry else {
         panic!("a radius lies on a line")
     };

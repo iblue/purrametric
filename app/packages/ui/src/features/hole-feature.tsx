@@ -245,6 +245,7 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'draft':
       case 'secondDraft':
       case 'conicShape':
+      case 'curvatureShape':
       case 'headAngle':
       case 'tipAngle':
       case 'threadDiameter':
@@ -270,7 +271,7 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'extent':
       case 'first':
       case 'second':
-      case 'radius':
+      case 'size':
       case 'controlSize':
       case 'controlRho':
       case 'controlFraction':
@@ -299,6 +300,7 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'draft':
       case 'secondDraft':
       case 'conicShape':
+      case 'curvatureShape':
       case 'headAngle':
       case 'tipAngle':
       case 'threadDiameter':
@@ -324,7 +326,7 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'extent':
       case 'first':
       case 'second':
-      case 'radius':
+      case 'size':
       case 'controlSize':
       case 'controlRho':
       case 'controlFraction':

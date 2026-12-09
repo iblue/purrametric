@@ -300,7 +300,7 @@ fn the_values_and_places_of_the_controls_of_a_fillet_follow_the_table_and_a_valu
     let fillet = |size: f64, fraction: f64| FeatureSpec::Fillet {
         sets: vec![FilletSet {
             targets: vec![edge],
-            radius: 1.0,
+            size: 1.0,
             controls: vec![
                 control(ControlPlace::Vertex { vertex: ends[0] }, 0.5),
                 control(
@@ -314,6 +314,7 @@ fn the_values_and_places_of_the_controls_of_a_fillet_follow_the_table_and_a_valu
                 control(ControlPlace::Vertex { vertex: ends[1] }, 0.5),
             ],
         }],
+        size_kind: FilletSizeKind::Radius,
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,

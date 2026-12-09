@@ -249,7 +249,7 @@ fn offset_round(
     distance: f64,
     region: Box2,
 ) -> Result<Option<SurfaceOffset>, SurfaceOffsetError> {
-    let BlendSection::Circular(Law::Constant(radius)) = **blend.section() else {
+    let Some(radius) = blend.section().constant_size() else {
         return Ok(None);
     };
     let (BlendSupport::Surface(left, left_side), BlendSupport::Surface(right, right_side)) =
@@ -302,7 +302,7 @@ fn offset_round(
     let round = BlendSurface::new_continued(
         BlendSupport::Surface(new_left.surface, *left_side),
         BlendSupport::Surface(new_right.surface, *right_side),
-        Arc::new(BlendSection::Circular(Law::Constant(lifted))),
+        Arc::new(BlendSection::circular(Law::Constant(lifted))),
         blend.edge().clone(),
         (t0, t1),
         BlendStart::Section(t0, seeds),
@@ -385,7 +385,7 @@ pub(crate) fn inverted_by(surface: &Surface, distance: f64) -> bool {
         // The points of an offset surface lie both distances from its base along the same normal.
         Surface::Offset(inner) => inverted_by(inner.base(), inner.distance() + distance),
         Surface::Blend(blend) => {
-            let BlendSection::Circular(Law::Constant(radius)) = **blend.section() else {
+            let Some(radius) = blend.section().constant_size() else {
                 return false;
             };
             // A parameter at which the surface has a cross section by its definition.

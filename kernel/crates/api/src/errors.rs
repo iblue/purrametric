@@ -224,6 +224,9 @@ impl Coded for ParameterError {
             ParameterError::ConicShapeOutOfRange { rho } => {
                 data.segment("ConicShapeOutOfRange").number(*rho);
             }
+            ParameterError::CurvatureShapeOutOfRange { shape } => {
+                data.segment("CurvatureShapeOutOfRange").number(*shape);
+            }
             ParameterError::EndPlaneNotAhead { distance } => {
                 data.segment("EndPlaneNotAhead").number(*distance);
             }

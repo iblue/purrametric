@@ -58,8 +58,8 @@ pub enum FeatureParameter {
     Draft,
     /// The angle of the draft of the second of two sides of an extrusion.
     SecondDraft,
-    /// The radius of the set of a fillet with this index.
-    Radius(usize),
+    /// The size of the set of a fillet with this index: its radius or its chord width, as the fillet measures it.
+    Size(usize),
     /// The size of the control of a set of a fillet: the set, the control.
     ControlSize(usize, usize),
     /// The rho of the control of a set of a conic fillet: the set, the control.
@@ -68,6 +68,8 @@ pub enum FeatureParameter {
     ControlFraction(usize, usize),
     /// The place of the shoulder of the conic cross section of a fillet, a share.
     ConicShape,
+    /// The share of the turn of the curvature-continuous cross section of a fillet that its transitions take.
+    CurvatureShape,
     /// The width or the first offset of the set of a chamfer with this index.
     ChamferFirst(usize),
     /// The second offset of the set of a chamfer with this index.

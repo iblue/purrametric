@@ -7,7 +7,7 @@ import type { OfTwo } from "./OfTwo";
  * [`ParameterView`], a driver or a number of a seed is about. A number addressed by an index (a set of a fillet or a
  * chamfer, an instance of Instances to Vary) is addressed by its index in the feature.
  */
-export type FeatureParameter = { "type": "extent" } | { "type": "first" } | { "type": "second" } | { "type": "radius", 
+export type FeatureParameter = { "type": "extent" } | { "type": "first" } | { "type": "second" } | { "type": "size", 
 /**
  * The index of the set.
  */
@@ -51,7 +51,7 @@ control: number, } | { "type": "distance" } | { "type": "angle" } | { "type": "t
 /**
  * The one side or the first of two, or the second.
  */
-side: OfTwo, } | { "type": "startOffset" } | { "type": "draft" } | { "type": "secondDraft" } | { "type": "conicShape" } | { "type": "headAngle" } | { "type": "tipAngle" } | { "type": "threadDiameter" } | { "type": "threadPitch" } | { "type": "threadDepth" } | { "type": "engagement" } | { "type": "pitch" } | { "type": "height" } | { "type": "revolutions" } | { "type": "taper" } | { "type": "startAngle" } | { "type": "spacing", 
+side: OfTwo, } | { "type": "startOffset" } | { "type": "draft" } | { "type": "secondDraft" } | { "type": "conicShape" } | { "type": "curvatureShape" } | { "type": "headAngle" } | { "type": "tipAngle" } | { "type": "threadDiameter" } | { "type": "threadPitch" } | { "type": "threadDepth" } | { "type": "engagement" } | { "type": "pitch" } | { "type": "height" } | { "type": "revolutions" } | { "type": "taper" } | { "type": "startAngle" } | { "type": "spacing", 
 /**
  * The direction or the arm.
  */

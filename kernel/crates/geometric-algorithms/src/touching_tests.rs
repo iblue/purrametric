@@ -793,7 +793,7 @@ fn round(left: &Surface, right: &Surface, edge: &Curve, (t0, t1): (f64, f64), r:
     let blend = <BlendSurface as GeometricAlgorithmsBlendSurface>::new(
         BlendSupport::Surface(left.clone(), NormalSide::Negative),
         BlendSupport::Surface(right.clone(), NormalSide::Negative),
-        Arc::new(BlendSection::Circular(Law::Constant(r))),
+        Arc::new(BlendSection::circular(Law::Constant(r))),
         edge.clone(),
         t0,
         t1,

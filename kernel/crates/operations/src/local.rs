@@ -25,11 +25,12 @@
 //!
 //! **Stage.** Taken out are bands of a constant circular cross section between two supports that end at vertices,
 //! where they meet other bands in mitres or end at faces that cap them; every other blend in T is in the way: a ring
-//! band, a chamfer, a conic cross section, a cross section with a course, a corner face and an end face.
+//! band, a chamfer, a cross section whose curve is no arc (a conic, a curvature-continuous section), a cross section
+//! with a course, a corner face and an end face. A round of a chord width is the arc of the ball its width solved to
+//! at its edge and is built again with that radius.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_geometry::BlendSection;
 use pm_naming::Name;
 use pm_topology::{BlendKind, BodyId, BodyKind, EdgeId, FaceId, FaceRef, World};
 
@@ -182,7 +183,8 @@ pub(crate) fn taken_out(world: &World, body: BodyId, chosen: &impl Fn(FaceId) ->
 }
 
 /// The supports of the blend face `face`, the faces it was built between, as far as this stage reads them: for a cross
-/// section tangent to its supports (circular or conic), the faces that are no blend across its smooth edges, its
+/// section tangent to its supports (a ball, [`pm_geometry::BlendSection::contacts_tangential`]), the faces that are no blend across
+/// its smooth edges, its
 /// contact curves. A chamfer meets its supports in sharp edges, as it meets the faces that cap it, and is not read:
 /// every face that is no blend across any of its edges stands for its supports, so that it is in T wherever a support
 /// could move. A corner face and an end face stand on blends, not on supports: they come into T with their blends.
@@ -194,10 +196,7 @@ pub(crate) fn taken_out(world: &World, body: BodyId, chosen: &impl Fn(FaceId) ->
 /// O(lanes of the face), lazily.
 fn supports(face: FaceRef<'_>) -> impl Iterator<Item = FaceId> + '_ {
     let across = match face.blend() {
-        Some(BlendKind::Section(section)) => match section.as_ref() {
-            BlendSection::Circular(_) | BlendSection::Conic { .. } => Some(true),
-            BlendSection::Chamfer(..) => Some(false),
-        },
+        Some(BlendKind::Section(section)) => Some(section.contacts_tangential()),
         Some(BlendKind::Corner | BlendKind::End) | None => None,
     };
     face.edges()
@@ -209,13 +208,12 @@ fn supports(face: FaceRef<'_>) -> impl Iterator<Item = FaceId> + '_ {
         })
 }
 
-/// Whether this stage takes the blend face `face` out: a band of a constant circular cross section. Whether it is a
-/// band between two supports that ends where an edge reaches it is found by taking it out.
+/// Whether this stage takes the blend face `face` out: a band of a constant circular cross section, the arc of a ball
+/// of one radius ([`pm_geometry::BlendSection::constant_size`]). Whether it is a band between two supports that ends where an edge
+/// reaches it is found by taking it out.
 fn can_be_taken_out(face: FaceRef<'_>) -> bool {
     match face.blend() {
-        Some(BlendKind::Section(section)) => {
-            matches!(section.as_ref(), BlendSection::Circular(_)) && section.constant_size().is_some()
-        }
+        Some(BlendKind::Section(section)) => section.constant_size().is_some(),
         Some(BlendKind::Corner | BlendKind::End) | None => false,
     }
 }
@@ -350,7 +348,7 @@ pub(crate) mod tests {
     pub(crate) fn rounded_block(world: &mut World) -> (BodyId, FaceId, FaceId) {
         let body = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
         let vertical = edge(world, body, Vec3::new(40.0, 40.0, 0.0), Vec3::new(40.0, 40.0, 20.0));
-        let round = blended(world, body, &[vertical], BlendSection::Circular(Law::Constant(5.0)))[0];
+        let round = blended(world, body, &[vertical], BlendSection::circular(Law::Constant(5.0)))[0];
         let side = facing(world, body, Vec3::Y);
         (body, round, side)
     }
@@ -401,7 +399,7 @@ pub(crate) mod tests {
             &mut general,
             grown,
             &[vertical],
-            BlendSection::Circular(Law::Constant(5.0)),
+            BlendSection::circular(Law::Constant(5.0)),
         );
         let expected = general.body(grown).mass_properties(1e-9).expect("converges").volume;
         assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
@@ -446,9 +444,9 @@ pub(crate) mod tests {
         };
         let bottom = |world: &World, body| edge(world, body, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0));
         let edges = rim(&world, body, 40.0);
-        let rounds = blended(&mut world, body, &edges, BlendSection::Circular(Law::Constant(2.0)));
+        let rounds = blended(&mut world, body, &edges, BlendSection::circular(Law::Constant(2.0)));
         let edges = [bottom(&world, body)];
-        let below = blended(&mut world, body, &edges, BlendSection::Circular(Law::Constant(1.0)));
+        let below = blended(&mut world, body, &edges, BlendSection::circular(Law::Constant(1.0)));
         let side = facing(&world, body, Vec3::X);
         let mut expected_taken = rounds.clone();
         expected_taken.sort_unstable();
@@ -475,9 +473,9 @@ pub(crate) mod tests {
         };
         let grown = general.offset_solid(sharp, image, keep).expect("the side moves")[0];
         let edges = rim(&general, grown, 43.0);
-        blended(&mut general, grown, &edges, BlendSection::Circular(Law::Constant(2.0)));
+        blended(&mut general, grown, &edges, BlendSection::circular(Law::Constant(2.0)));
         let edges = [bottom(&general, grown)];
-        blended(&mut general, grown, &edges, BlendSection::Circular(Law::Constant(1.0)));
+        blended(&mut general, grown, &edges, BlendSection::circular(Law::Constant(1.0)));
         let expected = general.body(grown).mass_properties(1e-9).expect("converges").volume;
         assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
     }
@@ -537,7 +535,7 @@ pub(crate) mod tests {
         let groove = block(&mut world, 2, Vec3::new(15.0, -1.0, 15.0), Vec3::new(25.0, 41.0, 21.0));
         world.boolean(body, &[groove], BoolOp::Subtract).expect("the groove");
         let rim = edge(&world, body, Vec3::new(0.0, 0.0, 20.0), Vec3::new(15.0, 0.0, 20.0));
-        let round = blended(&mut world, body, &[rim], BlendSection::Circular(Law::Constant(2.0)))[0];
+        let round = blended(&mut world, body, &[rim], BlendSection::circular(Law::Constant(2.0)))[0];
         assert!(
             unblend(&mut world.clone(), &[round]).is_ok(),
             "the round itself can be taken out"
@@ -576,7 +574,7 @@ pub(crate) mod tests {
                 let supports: Vec<Name> = work.edge(spine.edges[0]).faces().map(|f| f.name().clone()).collect();
                 Spine {
                     edges: edges_between(&work, sharp[0], [&supports[0], &supports[1]]),
-                    section: Arc::new(BlendSection::Circular(Law::Constant(6.0))),
+                    section: Arc::new(BlendSection::circular(Law::Constant(6.0))),
                     ..spine.clone()
                 }
             })

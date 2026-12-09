@@ -2543,7 +2543,7 @@ impl Builder<'_> {
             name,
             vec![FilletSet {
                 targets,
-                radius,
+                size: radius,
                 controls: Vec::new(),
             }],
             propagate,

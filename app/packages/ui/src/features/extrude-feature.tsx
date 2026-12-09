@@ -327,7 +327,7 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
     case 'first':
     case 'second':
       return parameter.type;
-    case 'radius':
+    case 'size':
     case 'controlSize':
     case 'controlRho':
     case 'controlFraction':
@@ -346,6 +346,7 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
     case 'draft':
     case 'secondDraft':
     case 'conicShape':
+    case 'curvatureShape':
     case 'headAngle':
     case 'tipAngle':
     case 'threadDiameter':
