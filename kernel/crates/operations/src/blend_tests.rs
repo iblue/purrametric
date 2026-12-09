@@ -51,7 +51,7 @@ pub(crate) fn edge_between(world: &World, body: BodyId, a: Vec3, b: Vec3) -> Edg
 
 /// The section of constant radius `r`.
 fn radius(r: f64) -> Arc<BlendSection> {
-    Arc::new(BlendSection::Circular(Law::Constant(r)))
+    Arc::new(BlendSection::circular(Law::Constant(r)))
 }
 
 /// Blends the chains of `r` on `body` with the default options, naming every face after its edge or vertex as the

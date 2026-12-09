@@ -1785,7 +1785,7 @@ pub trait GeometricAlgorithmsSurface {
     /// let blended = Surface::blend(
     ///     &BlendSupport::Surface(front, NormalSide::Negative),
     ///     &BlendSupport::Surface(top, NormalSide::Negative),
-    ///     &Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     &Arc::new(BlendSection::circular(Law::Constant(2.0))),
     ///     &edge,
     ///     0.0,
     ///     5.0,

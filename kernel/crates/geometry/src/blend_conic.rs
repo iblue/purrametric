@@ -1,4 +1,4 @@
-//! The conic cross section of a blend ([`crate::BlendSection::Conic`]): the rational quadratic arc between the contact
+//! The conic cross section of a blend ([`crate::BallCurve::Conic`]): the rational quadratic arc between the contact
 //! points of the ball of the radius, tangent to both supports there.
 //!
 //! The ball rolls as for a circle; its feet L and R on the supports are the contact points. The arc is the rational

@@ -2279,7 +2279,7 @@ pub trait OperationsWorld {
     ///     .expect("a cube has top edges");
     /// let chain = BlendChainSpec {
     ///     edges: vec![edge],
-    ///     section: Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     section: Arc::new(BlendSection::circular(Law::Constant(2.0))),
     ///     skip_unblendable: false,
     ///     courses: SectionCourses::default(),
     /// };

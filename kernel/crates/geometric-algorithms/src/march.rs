@@ -5086,7 +5086,7 @@ mod tests {
         BlendSurface::new_continued(
             BlendSupport::Surface(sa, NormalSide::Negative),
             BlendSupport::Surface(sb, NormalSide::Positive),
-            Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+            Arc::new(BlendSection::circular(Law::Constant(3.0))),
             edge,
             range,
             BlendStart::Edge(seeds),

@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pm_geometry::{BlendSection, CurveEval, Law, Sample};
+use pm_geometry::{BallCurve, BallSize, BlendSection, CurveEval, Law, Sample};
 use pm_numerics::{
     Comparison, MIN_FEATURE_FACTOR, Vec3, compare_exact, compare_with_tolerance, equal_exact, larger_exact,
     larger_tolerance,
@@ -421,13 +421,20 @@ impl Run {
             }
         };
         Arc::new(match section.as_ref() {
-            BlendSection::Circular(radius) => {
-                assert!(rho.is_empty(), "a course of the rho only on a conic");
-                BlendSection::Circular(course(size, radius))
-            }
-            BlendSection::Conic { radius, rho: shape } => BlendSection::Conic {
-                radius: course(size, radius),
-                rho: course(rho, shape),
+            BlendSection::Ball {
+                size: BallSize::Radius(radius),
+                curve,
+            } => BlendSection::Ball {
+                size: BallSize::Radius(course(size, radius)),
+                curve: match curve {
+                    BallCurve::Arc => {
+                        assert!(rho.is_empty(), "a course of the rho only on a conic");
+                        BallCurve::Arc
+                    }
+                    BallCurve::Conic { rho: shape } => BallCurve::Conic {
+                        rho: course(rho, shape),
+                    },
+                },
             },
             BlendSection::Chamfer(..) => unreachable!("a chamfer has no course"),
         })

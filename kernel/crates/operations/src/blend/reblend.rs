@@ -808,7 +808,7 @@ mod tests {
             .iter()
             .map(|&e| BlendChainSpec {
                 edges: vec![e],
-                section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+                section: Arc::new(BlendSection::circular(Law::Constant(r))),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             })
@@ -909,7 +909,7 @@ mod tests {
         let spec = |r: f64| {
             vec![BlendChainSpec {
                 edges: vec![vertical],
-                section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+                section: Arc::new(BlendSection::circular(Law::Constant(r))),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             }]

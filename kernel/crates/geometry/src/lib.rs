@@ -141,8 +141,8 @@ pub use bernstein::{
     PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment, UNIFORM_CUBIC_BEZIER_WEIGHTS, uniform_cubic_bezier,
 };
 pub use blend::{
-    BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, MIN_CHORD_WIDTH, NormalSide,
-    Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
+    BallCurve, BallSize, BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law,
+    MIN_CHORD_WIDTH, NormalSide, Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
 };
 pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
 pub use blend_surface::{

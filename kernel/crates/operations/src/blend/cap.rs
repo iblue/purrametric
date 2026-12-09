@@ -2774,7 +2774,7 @@ mod tests {
     fn traced(world: &World, body: BodyId, edge: EdgeId) -> Traced {
         let spec = BlendChainSpec {
             edges: vec![edge],
-            section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
+            section: Arc::new(BlendSection::circular(Law::Constant(RADIUS))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -2814,7 +2814,7 @@ mod tests {
         let b = edge_between(&world, body, corner, Vec3::new(0.0, 10.0, 10.0));
         let spec = |edge: EdgeId, r: f64| BlendChainSpec {
             edges: vec![edge],
-            section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+            section: Arc::new(BlendSection::circular(Law::Constant(r))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -2893,7 +2893,7 @@ mod tests {
         let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(length, 0.0, 30.0));
         let spec = BlendChainSpec {
             edges: vec![edge],
-            section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
+            section: Arc::new(BlendSection::circular(Law::Constant(RADIUS))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -2903,7 +2903,7 @@ mod tests {
         let blend = blend_of_edge(&world, edge, &found[0], &along).expect("a ball fits");
         let traced = traced(&world, body, edge);
         let piece = &traced.pieces[0];
-        let section = BlendSection::Circular(Law::Constant(RADIUS));
+        let section = BlendSection::circular(Law::Constant(RADIUS));
         let e = world.edge(edge);
         [0, 1].map(|k| {
             let end = if k == 0 { e.t0() } else { e.t1() };
@@ -3033,7 +3033,7 @@ mod tests {
             body,
             &[BlendChainSpec {
                 edges: vec![edge],
-                section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
+                section: Arc::new(BlendSection::circular(Law::Constant(RADIUS))),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             }],
@@ -3081,7 +3081,7 @@ mod tests {
             body,
             &[BlendChainSpec {
                 edges: vec![ridge],
-                section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
+                section: Arc::new(BlendSection::circular(Law::Constant(RADIUS))),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             }],
@@ -3137,7 +3137,7 @@ mod tests {
             body,
             &[BlendChainSpec {
                 edges: vec![edge],
-                section: Arc::new(BlendSection::Circular(Law::Constant(radius))),
+                section: Arc::new(BlendSection::circular(Law::Constant(radius))),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             }],
@@ -3190,7 +3190,7 @@ mod tests {
             body,
             &[BlendChainSpec {
                 edges: vec![edge],
-                section: Arc::new(BlendSection::Circular(Law::Constant(6.0))),
+                section: Arc::new(BlendSection::circular(Law::Constant(6.0))),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             }],

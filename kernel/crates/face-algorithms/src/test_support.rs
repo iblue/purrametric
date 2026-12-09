@@ -45,7 +45,7 @@ pub fn top_and_round(world: &mut World) -> (EdgeId, EdgeId) {
     let blend = BlendSurface::new(
         BlendSupport::Surface(mantle, NormalSide::Negative),
         BlendSupport::Surface(top.clone(), NormalSide::Negative),
-        Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+        Arc::new(BlendSection::circular(Law::Constant(1.0))),
         rim,
         u0,
         u1,

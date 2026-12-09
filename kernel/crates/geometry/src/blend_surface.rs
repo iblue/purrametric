@@ -90,7 +90,7 @@ use pm_numerics::{
 
 use crate::approximation::HigherDerivativeBounds;
 use crate::bernstein::{Coordinates, Patch, Segment, cross_product_cone, derivative_coefficient_ranges};
-use crate::blend::{BlendSection, BlendSupport, ContactPoint, SectionThroughError, SupportSide};
+use crate::blend::{BallCurve, BlendSection, BlendSupport, ContactPoint, SectionThroughError, SupportSide};
 use crate::circle::Circle;
 use crate::continued::ContinuedPieces;
 use crate::curve::Curve;
@@ -805,13 +805,13 @@ pub enum BlendGuide {
 /// placement) are the same surface ([`PartialEq`] of [`BlendSurface`]), whatever data they hold.
 ///
 /// Invariant: t0 < t1; a start at a cross section lies at t0 or t1, a start between run-outs strictly inside; a chord
-/// ([`BlendSection::Chamfer`]) has constant offsets, lies on no curve and does not run out; the section is no conic
-/// ([`BlendSection::Conic`]), which the procedural surface does not have; `closed` is true exactly
-/// where the edge is periodic and t1 lies one period on from t0 or beyond, within the parameter resolution;
-/// `offset_scale` is [1, 1] for a circle and the two offsets over the larger one for a chord. These derived values
-/// follow from the others alone, without data and without a continuation. Established by [`BlendDefinition::new`]; a
-/// spine guides only a circle of constant radius between two surfaces along an open edge, with a start at a cross
-/// section, established by [`BlendDefinition::guided_by_spine`].
+/// ([`BlendSection::Chamfer`]) has constant offsets, lies on no curve and does not run out; a section of a ball has the
+/// arc as its curve ([`BallCurve::Arc`]), the only one the procedural surface has; `closed` is true exactly where the
+/// edge is periodic and t1 lies one period on from t0 or beyond, within the parameter resolution; `offset_scale` is
+/// [1, 1] for a circle and the two offsets over the larger one for a chord. These derived values follow from the
+/// others alone, without data and without a continuation. Established by [`BlendDefinition::new`]; a spine guides only
+/// a circle of constant radius between two surfaces along an open edge, with a start at a cross section, established
+/// by [`BlendDefinition::guided_by_spine`].
 ///
 /// # Cost
 /// 576 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two
@@ -847,7 +847,7 @@ impl BlendDefinition {
     /// # Errors
     /// [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs out: its
     /// cross section has no meaning where a support is a line in it, and a chord without a width has no cross section;
-    /// for a conic, whose arc the procedural surface does not have.
+    /// for a ball whose curve is not its arc, which the procedural surface does not have.
     ///
     /// # Cost
     /// O(1).
@@ -895,7 +895,9 @@ impl BlendDefinition {
             "a blend surface starts at a cross section at an end of [{t0}, {t1}], got {start:?}"
         );
         let offset_scale = match section.as_ref() {
-            BlendSection::Circular(_) => [1.0, 1.0],
+            BlendSection::Ball {
+                curve: BallCurve::Arc, ..
+            } => [1.0, 1.0],
             BlendSection::Chamfer(..) => {
                 let on_curve = matches!(left, BlendSupport::Curve(_)) || matches!(right, BlendSupport::Curve(_));
                 let (Some([l, r]), false, false) = (
@@ -912,7 +914,7 @@ impl BlendDefinition {
                 );
                 [l / larger, r / larger]
             }
-            BlendSection::Conic { .. } => return Err(BlendSurfaceError::Unsupported),
+            BlendSection::Ball { .. } => return Err(BlendSurfaceError::Unsupported),
         };
         // An end one period on from the start within the parameter resolution is that end.
         let closed = edge.period().is_some_and(|p| match compare_parameters(t1, t0 + p) {

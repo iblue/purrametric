@@ -16,14 +16,11 @@ use crate::prelude::*;
 const CLOSED_FORM: f64 = 1e-9;
 
 fn conic(radius: f64, rho: f64) -> Arc<BlendSection> {
-    Arc::new(BlendSection::Conic {
-        radius: Law::Constant(radius),
-        rho: Law::Constant(rho),
-    })
+    Arc::new(BlendSection::conic(Law::Constant(radius), Law::Constant(rho)))
 }
 
 fn circle(radius: f64) -> Arc<BlendSection> {
-    Arc::new(BlendSection::Circular(Law::Constant(radius)))
+    Arc::new(BlendSection::circular(Law::Constant(radius)))
 }
 
 /// The folded blend of `section` between `left` and `right` along `edge` over [t0, t1], both supports with the centre

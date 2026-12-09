@@ -149,7 +149,7 @@ pub enum FilletCrossSection {
     Circular,
     /// The conic arc between the contact points of the same ball, tangent to both supports there, its shoulder at the
     /// fraction `rho` from the middle of the contact points towards the apex where the tangents meet: an ellipse below
-    /// 1/2, a parabola at 1/2, a hyperbola above ([`BlendSection::Conic`]).
+    /// 1/2, a parabola at 1/2, a hyperbola above ([`pm_geometry::BallCurve::Conic`]).
     Conic {
         /// The place of the shoulder, strictly between 0 and 1; checked when the feature regenerates.
         rho: f64,
@@ -168,12 +168,12 @@ impl FilletCrossSection {
     /// use pm_geometry::{BlendSection, Law};
     ///
     /// let conic = FilletCrossSection::Conic { rho: 0.5 }.section(2.0).expect("within (0, 1)");
-    /// assert_eq!(conic, BlendSection::Conic { radius: Law::Constant(2.0), rho: Law::Constant(0.5) });
+    /// assert_eq!(conic, BlendSection::conic(Law::Constant(2.0), Law::Constant(0.5)));
     /// assert!(FilletCrossSection::Conic { rho: 1.0 }.section(2.0).is_err());
     /// ```
     pub fn section(self, radius: f64) -> Result<BlendSection, ParameterError> {
         match self {
-            FilletCrossSection::Circular => Ok(BlendSection::Circular(Law::Constant(radius))),
+            FilletCrossSection::Circular => Ok(BlendSection::circular(Law::Constant(radius))),
             FilletCrossSection::Conic { rho } => {
                 let inside = !rho.is_nan()
                     && compare_exact(
@@ -189,10 +189,7 @@ impl FilletCrossSection {
                 if !inside {
                     return Err(ParameterError::ConicShapeOutOfRange { rho });
                 }
-                Ok(BlendSection::Conic {
-                    radius: Law::Constant(radius),
-                    rho: Law::Constant(rho),
-                })
+                Ok(BlendSection::conic(Law::Constant(radius), Law::Constant(rho)))
             }
         }
     }

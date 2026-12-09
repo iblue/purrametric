@@ -375,11 +375,94 @@ impl Law {
     }
 }
 
-/// The cross section of a blend: its kind and the courses of its parameters along the edge.
+/// What fixes the ball of a cross section at a place of the edge: the first of the two choices of a section of a ball
+/// ([`BlendSection::Ball`]), independent of the curve between its contact points.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BallSize {
+    /// The ball has the radius of the course.
+    ///
+    /// Invariant: the course is positive along the edge. Established by the caller (a feature checks its measures).
+    Radius(Law),
+}
+
+impl BallSize {
+    /// The course of the size: the radius.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn law(&self) -> &Law {
+        match self {
+            BallSize::Radius(radius) => radius,
+        }
+    }
+
+    /// The same kind of size with its course replaced by `f` of it.
+    ///
+    /// # Cost
+    /// That of `f`.
+    fn mapped(&self, f: impl Fn(&Law) -> Law) -> BallSize {
+        match self {
+            BallSize::Radius(radius) => BallSize::Radius(f(radius)),
+        }
+    }
+}
+
+/// The curve of a cross section between the contact points of its ball: the second of the two choices of a section of
+/// a ball ([`BlendSection::Ball`]), independent of what fixes the ball.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BallCurve {
+    /// The arc of the ball itself between its contact points.
+    Arc,
+    /// The rational quadratic arc tangent to both supports at the contact points whose shoulder lies at the fraction
+    /// `rho` from the middle of the contact points towards the apex where the tangents meet ([`crate::ConicArc`]): an
+    /// ellipse below 1/2, a parabola at 1/2, a hyperbola above.
+    ///
+    /// Invariant: the course of `rho` lies in (0, 1). Established by the caller (a feature checks its parameters).
+    Conic {
+        /// Where the shoulder lies between the middle of the contact points (0) and the apex (1).
+        rho: Law,
+    },
+}
+
+impl BallCurve {
+    /// Whether every course of the curve is constant; the arc has none.
+    ///
+    /// # Cost
+    /// O(1).
+    fn is_constant(&self) -> bool {
+        match self {
+            BallCurve::Arc => true,
+            BallCurve::Conic { rho } => rho.is_constant(),
+        }
+    }
+
+    /// The same curve with every course replaced by `f` of it.
+    ///
+    /// # Cost
+    /// That of `f` per course.
+    fn mapped(&self, f: impl Fn(&Law) -> Law) -> BallCurve {
+        match self {
+            BallCurve::Arc => BallCurve::Arc,
+            BallCurve::Conic { rho } => BallCurve::Conic { rho: f(rho) },
+        }
+    }
+}
+
+/// The cross section of a blend: a ball between the supports and a curve between its contact points, or the chord of
+/// a chamfer, with the courses of their parameters along the edge.
+///
+/// A section of a ball is two independent choices ([`BallSize`], [`BallCurve`]): what fixes the ball at a place, and
+/// what curve joins its contact points. What the operation asks of a section follows from these two
+/// ([`BlendSection::is_ball_arc`], [`BlendSection::shrinks_where_tangent`], [`BlendSection::contacts_tangential`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendSection {
-    /// Rolling ball: an arc of a circle of the radius, tangent to both supports.
-    Circular(Law),
+    /// The ball that touches both supports, fixed by `size`, and the curve `curve` between its contact points.
+    Ball {
+        /// What fixes the ball at a place of the edge.
+        size: BallSize,
+        /// The curve between the contact points of the ball.
+        curve: BallCurve,
+    },
     /// Chamfer: a straight chord across the edge. Its centre C lies at the distance `left` from the left support and
     /// `right` from the right one, each on the side of its normal the support names; the contact points are the feet of
     /// C on the supports, and the cross section is the line through both, crossing its supports at an angle.
@@ -394,21 +477,40 @@ pub enum BlendSection {
     /// the operation the minimum size). Only the fold knows a centre beyond a support: between supports without a
     /// symmetry the procedural surface finds no first cross section and the blend reports that.
     Chamfer(Law, Law),
-    /// Conic: the contact points of the rolling ball of `radius`, joined by the rational quadratic arc tangent to both
-    /// supports there whose shoulder lies at the fraction `rho` from the middle of the contact points towards the apex
-    /// where the tangents meet ([`crate::ConicArc`]): an ellipse below 1/2, a parabola at 1/2, a hyperbola above.
-    ///
-    /// Invariant: the course of `rho` lies in (0, 1), that of the radius is positive. Established by the caller (a
-    /// feature checks its parameters).
-    Conic {
-        /// The radius of the ball whose feet are the contact points.
-        radius: Law,
-        /// Where the shoulder lies between the middle of the contact points (0) and the apex (1).
-        rho: Law,
-    },
 }
 
 impl BlendSection {
+    /// The rolling ball of the radius `radius`: the arc of the ball between its contact points.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BallCurve, BallSize, BlendSection, Law};
+    ///
+    /// let round = BlendSection::circular(Law::Constant(2.0));
+    /// assert_eq!(round, BlendSection::Ball { size: BallSize::Radius(Law::Constant(2.0)), curve: BallCurve::Arc });
+    /// ```
+    pub fn circular(radius: Law) -> BlendSection {
+        BlendSection::Ball {
+            size: BallSize::Radius(radius),
+            curve: BallCurve::Arc,
+        }
+    }
+
+    /// The conic between the contact points of the rolling ball of the radius `radius`, with the shoulder at `rho`
+    /// ([`BallCurve::Conic`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn conic(radius: Law, rho: Law) -> BlendSection {
+        BlendSection::Ball {
+            size: BallSize::Radius(radius),
+            curve: BallCurve::Conic { rho },
+        }
+    }
+
     /// The fraction [f0, f1] of the edge as a cross section of its own: the same kind, every course restricted to the
     /// fraction ([`Law::restricted`]); f0 > f1 reads it backwards. A section whose courses are all constant stays the
     /// shared section it is.
@@ -422,16 +524,22 @@ impl BlendSection {
         if section.is_constant() {
             return section.clone();
         }
-        Arc::new(match section.as_ref() {
-            BlendSection::Circular(radius) => BlendSection::Circular(radius.restricted(f0, f1)),
-            BlendSection::Chamfer(left, right) => {
-                BlendSection::Chamfer(left.restricted(f0, f1), right.restricted(f0, f1))
-            }
-            BlendSection::Conic { radius, rho } => BlendSection::Conic {
-                radius: radius.restricted(f0, f1),
-                rho: rho.restricted(f0, f1),
+        Arc::new(section.mapped(|law| law.restricted(f0, f1), |law| law.restricted(f0, f1)))
+    }
+
+    /// The same kind of section with every course of a length (the size of the ball, the offsets of a chamfer) replaced
+    /// by `length` of it and every course of a shape (the rho of a conic) by `shape` of it, the sides kept.
+    ///
+    /// # Cost
+    /// That of the closures per course.
+    fn mapped(&self, length: impl Fn(&Law) -> Law, shape: impl Fn(&Law) -> Law) -> BlendSection {
+        match self {
+            BlendSection::Ball { size, curve } => BlendSection::Ball {
+                size: size.mapped(length),
+                curve: curve.mapped(shape),
             },
-        })
+            BlendSection::Chamfer(left, right) => BlendSection::Chamfer(length(left), length(right)),
+        }
     }
 
     /// The cross section with every course constant at its value at `fraction` of the edge: the cross section of the
@@ -445,22 +553,12 @@ impl BlendSection {
     /// use pm_geometry::{BlendSection, Law, Sample};
     ///
     /// let course = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
-    /// let section = BlendSection::Conic { radius: course, rho: Law::Constant(0.5) };
-    /// assert_eq!(
-    ///     section.at(0.5),
-    ///     BlendSection::Conic { radius: Law::Constant(2.0), rho: Law::Constant(0.5) }
-    /// );
+    /// let section = BlendSection::conic(course, Law::Constant(0.5));
+    /// assert_eq!(section.at(0.5), BlendSection::conic(Law::Constant(2.0), Law::Constant(0.5)));
     /// ```
     pub fn at(&self, fraction: f64) -> BlendSection {
         let constant = |law: &Law| Law::Constant(law.at(fraction));
-        match self {
-            BlendSection::Circular(radius) => BlendSection::Circular(constant(radius)),
-            BlendSection::Chamfer(left, right) => BlendSection::Chamfer(constant(left), constant(right)),
-            BlendSection::Conic { radius, rho } => BlendSection::Conic {
-                radius: constant(radius),
-                rho: constant(rho),
-            },
-        }
+        self.mapped(constant, constant)
     }
 
     /// Whether every course of the cross section is constant ([`Law::is_constant`]): the section is the same all along
@@ -474,26 +572,27 @@ impl BlendSection {
     /// use pm_geometry::{BlendSection, Law, Sample};
     ///
     /// let rho = Law::linear(Sample { at: 0.0, value: 0.3 }, Sample { at: 1.0, value: 0.6 });
-    /// assert!(!BlendSection::Conic { radius: Law::Constant(2.0), rho }.is_constant());
-    /// assert!(BlendSection::Circular(Law::Constant(2.0)).is_constant());
+    /// assert!(!BlendSection::conic(Law::Constant(2.0), rho).is_constant());
+    /// assert!(BlendSection::circular(Law::Constant(2.0)).is_constant());
     /// ```
     pub fn is_constant(&self) -> bool {
         match self {
-            BlendSection::Circular(radius) => radius.is_constant(),
+            BlendSection::Ball { size, curve } => size.law().is_constant() && curve.is_constant(),
             BlendSection::Chamfer(left, right) => left.is_constant() && right.is_constant(),
-            BlendSection::Conic { radius, rho } => radius.is_constant() && rho.is_constant(),
         }
     }
 
-    /// A lower bound of the size of the cross section along the edge: the smallest radius (of the ball of a conic too),
-    /// the smallest offset of both courses of a chamfer whose centre lies inside the wedge, and the largest offset where
-    /// it lies beyond a support: the other then says nothing about the chord, which it can leave wide at an offset of
-    /// nearly 0.
+    /// A lower bound of the size of the cross section along the edge: the smallest size of the ball, the smallest
+    /// offset of both courses of a chamfer whose centre lies inside the wedge, and the largest offset where it lies
+    /// beyond a support: the other then says nothing about the chord, which it can leave wide at an offset of nearly 0.
     ///
     /// What the operation compares with the minimum size, one question instead of a match on every kind.
+    ///
+    /// # Cost
+    /// O(1).
     pub fn min_size(&self) -> f64 {
         match self {
-            BlendSection::Circular(radius) | BlendSection::Conic { radius, .. } => radius.min(),
+            BlendSection::Ball { size, .. } => size.law().min(),
             BlendSection::Chamfer(left, right) => {
                 let (smaller, larger) = (
                     smaller_exact(
@@ -516,8 +615,25 @@ impl BlendSection {
         }
     }
 
-    /// The course of the radius of the ball where it varies along the edge: of a circle and of the ball of a conic;
-    /// empty for a constant one, whose ball is the same everywhere, and for a chamfer, which has no ball.
+    /// The course of the radius of the ball where the size gives it ([`BallSize::Radius`]), whatever the curve; empty
+    /// for a chamfer, which has no ball.
+    ///
+    /// What asks the ball at a place of the edge ([`Law::at`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn ball_radius(&self) -> Option<&Law> {
+        match self {
+            BlendSection::Ball {
+                size: BallSize::Radius(radius),
+                ..
+            } => Some(radius),
+            BlendSection::Chamfer(..) => None,
+        }
+    }
+
+    /// The course of the radius of the ball where it varies along the edge; empty for a constant one, whose ball is the
+    /// same everywhere, and for a chamfer, which has no ball.
     ///
     /// What asks the ball at a place of the edge ([`Law::at`]).
     ///
@@ -529,38 +645,46 @@ impl BlendSection {
     /// use pm_geometry::{BlendSection, Law, Sample};
     ///
     /// let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
-    /// let section = BlendSection::Circular(growing.clone());
+    /// let section = BlendSection::circular(growing.clone());
     /// assert_eq!(section.varying_ball(), Some(&growing));
-    /// assert_eq!(BlendSection::Circular(Law::Constant(2.0)).varying_ball(), None);
+    /// assert_eq!(BlendSection::circular(Law::Constant(2.0)).varying_ball(), None);
     /// ```
     pub fn varying_ball(&self) -> Option<&Law> {
-        match self {
-            BlendSection::Circular(radius) | BlendSection::Conic { radius, .. } => {
-                (!radius.is_constant()).then_some(radius)
-            }
-            BlendSection::Chamfer(..) => None,
-        }
+        self.ball_radius().filter(|radius| !radius.is_constant())
     }
 
-    /// The radius of the circle where it is the same along the whole edge: of a constant course; empty for a chamfer,
-    /// whose two offsets are no radius ([`BlendSection::constant_offsets`]), and for a conic, whose arc is no circle.
+    /// The radius of the ball where the section is its arc ([`BlendSection::is_ball_arc`]) and the radius is the same
+    /// along the whole edge; empty for a chamfer, whose two offsets are no radius ([`BlendSection::constant_offsets`]),
+    /// and for a curve other than the arc, which is no circle.
     ///
-    /// What decides whether two rounds meeting at a vertex fit each other.
+    /// What decides whether two rounds meeting at a vertex fit each other and a sphere closes their corner.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// assert_eq!(BlendSection::circular(Law::Constant(2.0)).constant_size(), Some(2.0));
+    /// assert_eq!(BlendSection::conic(Law::Constant(2.0), Law::Constant(0.5)).constant_size(), None);
+    /// ```
     pub fn constant_size(&self) -> Option<f64> {
-        match self {
-            BlendSection::Circular(radius) => radius.is_constant().then(|| radius.at(0.0)),
-            BlendSection::Chamfer(..) | BlendSection::Conic { .. } => None,
-        }
+        let radius = self.ball_radius().filter(|_| self.is_ball_arc())?;
+        radius.is_constant().then(|| radius.at(0.0))
     }
 
     /// The distances of the centre of the cross section from the left and the right support, where they are the same
-    /// along the whole edge: twice the radius of a constant course (of the ball of a conic too, whatever its rho), the
-    /// two offsets of a chamfer whose courses are both constant.
+    /// along the whole edge: twice the radius of a constant ball (whatever its curve), the two offsets of a chamfer
+    /// whose courses are both constant.
     ///
     /// Where the centre of a blend lies; whether it folds asks [`BlendSection::is_constant`] as well.
     ///
     /// # Returns
     /// The distances [left, right]; empty where a course varies.
+    ///
+    /// # Cost
+    /// O(1).
     ///
     /// # Examples
     /// ```
@@ -568,11 +692,12 @@ impl BlendSection {
     ///
     /// let chamfer = BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0));
     /// assert_eq!(chamfer.constant_offsets(), Some([1.0, 2.0]));
-    /// assert_eq!(BlendSection::Circular(Law::Constant(3.0)).constant_offsets(), Some([3.0, 3.0]));
+    /// assert_eq!(BlendSection::circular(Law::Constant(3.0)).constant_offsets(), Some([3.0, 3.0]));
     /// ```
     pub fn constant_offsets(&self) -> Option<[f64; 2]> {
         match self {
-            BlendSection::Circular(radius) | BlendSection::Conic { radius, .. } => {
+            BlendSection::Ball { .. } => {
+                let radius = self.ball_radius()?;
                 radius.is_constant().then(|| [radius.at(0.0); 2])
             }
             BlendSection::Chamfer(left, right) => {
@@ -581,7 +706,7 @@ impl BlendSection {
         }
     }
 
-    /// The same cross section with its two sides exchanged, for the supports in the other order: a circle and a conic
+    /// The same cross section with its two sides exchanged, for the supports in the other order: a ball and its curve
     /// are symmetric and stay as they are, the offsets of a chamfer change places.
     ///
     /// The one conversion from the side of a chain, seen from outside, to the side of the edge of a blend.
@@ -590,7 +715,7 @@ impl BlendSection {
     /// The cross section with `left` and `right` exchanged.
     ///
     /// # Cost
-    /// O(1) for a circle and a conic; a clone of the courses of a chamfer.
+    /// O(1) for a ball; a clone of the courses of a chamfer.
     ///
     /// # Examples
     /// ```
@@ -605,13 +730,13 @@ impl BlendSection {
         BlendSection::similar(section, 1.0, true)
     }
 
-    /// The cross section of the image of a blend under a similarity: every course of a length (the radius, the
-    /// offsets) multiplied by `factor`, the shape `rho` of a conic kept, and with `mirrored` its sides exchanged
-    /// ([`BlendSection::swapped`]). A circle and a conic under a factor of exactly 1, and a chamfer under it without a
+    /// The cross section of the image of a blend under a similarity: every course of a length (the size of the ball,
+    /// the offsets) multiplied by `factor`, every course of a shape (the rho of a conic) kept, and with `mirrored` its
+    /// sides exchanged ([`BlendSection::swapped`]). A ball under a factor of exactly 1, and a chamfer under it without a
     /// mirror, stay the shared section they are.
     ///
     /// # Cost
-    /// O(1) for a circle and a conic under the factor 1; a clone of the courses otherwise.
+    /// O(1) for a ball under the factor 1; a clone of the courses otherwise.
     ///
     /// # Examples
     /// ```
@@ -625,13 +750,9 @@ impl BlendSection {
     pub fn similar(section: &Arc<BlendSection>, factor: f64, mirrored: bool) -> Arc<BlendSection> {
         let unit = compare_exact(factor, 1.0, "a length factor, exactly 1 for a rigid motion") == Ordering::Equal;
         match section.as_ref() {
-            BlendSection::Circular(_) | BlendSection::Conic { .. } if unit => section.clone(),
+            BlendSection::Ball { .. } if unit => section.clone(),
             BlendSection::Chamfer(..) if unit && !mirrored => section.clone(),
-            BlendSection::Circular(radius) => Arc::new(BlendSection::Circular(radius.scaled(factor))),
-            BlendSection::Conic { radius, rho } => Arc::new(BlendSection::Conic {
-                radius: radius.scaled(factor),
-                rho: rho.clone(),
-            }),
+            BlendSection::Ball { .. } => Arc::new(section.mapped(|law| law.scaled(factor), Law::clone)),
             BlendSection::Chamfer(left, right) => {
                 let (left, right) = (left.scaled(factor), right.scaled(factor));
                 Arc::new(if mirrored {
@@ -643,15 +764,15 @@ impl BlendSection {
         }
     }
 
-    /// Whether the cross section is that of a ball that rolls along the edge: a chamfer has no ball, so nothing of it
-    /// rolls along a cliff edge, runs out where its supports become tangent, or forms a sphere at a corner. Nor does a
-    /// conic: its ball gives the contact points, but its arc needs the tangents of both supports, which a cliff edge
-    /// and the point where the supports become tangent do not give, and no sphere is a conic.
+    /// Whether the cross section is the arc of its ball: the ball itself is the section, so it can roll along a cliff
+    /// edge with a contact on the edge, and three such sections of one radius meet in a sphere at a corner. A chamfer
+    /// has no ball; a conic has one, but its arc needs the tangents of both supports, which a cliff edge does not give,
+    /// and no sphere is a conic.
     ///
-    /// What the operation asks before each of those, one question instead of a match on every kind.
+    /// What the cliff edge and the sphere corner ask, from the curve of the section alone.
     ///
     /// # Returns
-    /// True for a circular section, false for a chamfer and a conic.
+    /// True for a ball with the arc as its curve, false for any other curve and for a chamfer.
     ///
     /// # Cost
     /// O(1).
@@ -660,11 +781,48 @@ impl BlendSection {
     /// ```
     /// use pm_geometry::{BlendSection, Law};
     ///
-    /// assert!(BlendSection::Circular(Law::Constant(1.0)).rolls_a_ball());
-    /// assert!(!BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)).rolls_a_ball());
+    /// assert!(BlendSection::circular(Law::Constant(1.0)).is_ball_arc());
+    /// assert!(!BlendSection::conic(Law::Constant(1.0), Law::Constant(0.5)).is_ball_arc());
+    /// assert!(!BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)).is_ball_arc());
     /// ```
-    pub fn rolls_a_ball(&self) -> bool {
-        matches!(self, BlendSection::Circular(_))
+    pub fn is_ball_arc(&self) -> bool {
+        matches!(
+            self,
+            BlendSection::Ball {
+                curve: BallCurve::Arc,
+                ..
+            }
+        )
+    }
+
+    /// Whether the cross section closes in a point where the supports become tangent, so that the blend can run out
+    /// there: the arc of a ball whose size is its radius, which keeps its contacts together as the wedge closes. A
+    /// conic needs the tangents of both supports, which a point where they become tangent does not give; a chamfer has
+    /// no ball.
+    ///
+    /// What the run-out asks, from the curve of the section and from what fixes its ball.
+    ///
+    /// # Returns
+    /// True for the arc of a ball of a radius, false otherwise.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// assert!(BlendSection::circular(Law::Constant(1.0)).shrinks_where_tangent());
+    /// assert!(!BlendSection::conic(Law::Constant(1.0), Law::Constant(0.5)).shrinks_where_tangent());
+    /// ```
+    pub fn shrinks_where_tangent(&self) -> bool {
+        matches!(
+            self,
+            BlendSection::Ball {
+                size: BallSize::Radius(_),
+                curve: BallCurve::Arc,
+            }
+        )
     }
 
     /// Whether the cross section is the straight chord of a chamfer, which crosses its supports at an angle and whose
@@ -673,7 +831,7 @@ impl BlendSection {
     /// What decides whether the corners of chamfers apply, one question instead of a match on every kind.
     ///
     /// # Returns
-    /// True for a chamfer, false for a circle and a conic.
+    /// True for a chamfer, false for a ball.
     ///
     /// # Cost
     /// O(1).
@@ -683,19 +841,44 @@ impl BlendSection {
     /// use pm_geometry::{BlendSection, Law};
     ///
     /// assert!(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)).is_chord());
-    /// assert!(!BlendSection::Conic { radius: Law::Constant(1.0), rho: Law::Constant(0.5) }.is_chord());
+    /// assert!(!BlendSection::conic(Law::Constant(1.0), Law::Constant(0.5)).is_chord());
     /// ```
     pub fn is_chord(&self) -> bool {
         matches!(self, BlendSection::Chamfer(..))
     }
 
-    /// An upper bound of the size of the cross section along the edge: the largest radius (of the ball of a conic
-    /// too), or the largest offset of both courses of a chamfer.
+    /// Whether the cross section meets both supports tangentially at its contact points: every curve between the
+    /// contact points of a ball leaves them along the supports; the chord of a chamfer crosses them at an angle.
+    ///
+    /// What decides whether the edges between a blend and its supports are smooth.
+    ///
+    /// # Returns
+    /// True for a ball, false for a chamfer.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// assert!(BlendSection::conic(Law::Constant(1.0), Law::Constant(0.5)).contacts_tangential());
+    /// assert!(!BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)).contacts_tangential());
+    /// ```
+    pub fn contacts_tangential(&self) -> bool {
+        matches!(self, BlendSection::Ball { .. })
+    }
+
+    /// An upper bound of the size of the cross section along the edge: the largest size of the ball, or the largest
+    /// offset of both courses of a chamfer.
     ///
     /// What bounds the width of the strip of a blend, the measure of its extension.
+    ///
+    /// # Cost
+    /// O(1).
     pub fn max_size(&self) -> f64 {
         match self {
-            BlendSection::Circular(radius) | BlendSection::Conic { radius, .. } => radius.max(),
+            BlendSection::Ball { size, .. } => size.law().max(),
             BlendSection::Chamfer(left, right) => larger_exact(
                 left.max(),
                 right.max(),
@@ -1607,7 +1790,11 @@ impl Surface {
         let (Some(cl), Some(cr)) = (sl.foot(m2), sr.foot(m2)) else {
             return no_section;
         };
-        if let BlendSection::Conic { rho, .. } = section.as_ref() {
+        if let BlendSection::Ball {
+            curve: BallCurve::Conic { rho },
+            ..
+        } = section.as_ref()
+        {
             let cross = ConicSection {
                 symmetry,
                 plane: &plane,
@@ -2547,7 +2734,7 @@ impl Blended {
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
-    /// let round = fold(BlendSection::Circular(Law::Constant(1.0)));
+    /// let round = fold(BlendSection::circular(Law::Constant(1.0)));
     /// assert_eq!(round.radius(), Some(1.0));
     /// assert_eq!(chord.radius(), None);
     /// ```
@@ -2653,7 +2840,7 @@ impl Blended {
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
-    /// let round = fold(BlendSection::Circular(Law::Constant(1.0)));
+    /// let round = fold(BlendSection::circular(Law::Constant(1.0)));
     /// assert_eq!(round.section_range(), (-std::f64::consts::PI, std::f64::consts::PI));
     /// let (lo, hi) = chord.section_range();
     /// let (v_left, v_right) = chord.contact_places();
@@ -2730,7 +2917,7 @@ impl Blended {
                     (x - motion.apply_point(middle)).dot(motion.apply_vector(self.shoulder))
                 }
             },
-            // A conic folds always ([`BlendSection::Conic`] has no procedural surface).
+            // A conic folds always ([`BallCurve::Conic`] has no procedural surface).
             CrossShape::Conic { arc, .. } => {
                 let motion = self.folded().motion(u - self.t_ref);
                 arc.transformed(&motion).beyond(x, centre)
@@ -2785,7 +2972,7 @@ impl Blended {
     /// let (narrow, wide) = (fold(chamfer(1.0)), fold(chamfer(2.0)));
     /// assert!((narrow.place_scale_from(&wide) - 0.5).abs() < 1e-12);
     /// // A circle measures its place as an angle, whatever the radius.
-    /// let round = fold(BlendSection::Circular(Law::Constant(1.0)));
+    /// let round = fold(BlendSection::circular(Law::Constant(1.0)));
     /// assert_eq!(round.place_scale_from(&round), 1.0);
     /// ```
     pub fn place_scale_from(&self, other: &Blended) -> f64 {
@@ -2799,14 +2986,15 @@ impl Blended {
         }
     }
 
-    /// Whether the cross section touches its supports tangentially at the contact points: true for a circle and a conic,
-    /// whose arc is tangent to the supports there; a chord crosses them at an angle, so the sheet cuts a support
-    /// transversally along the contact curve.
+    /// Whether the cross section touches its supports tangentially at the contact points: true for every curve between
+    /// the contact points of a ball, which leaves them along the supports; a chord crosses them at an angle, so the
+    /// sheet cuts a support transversally along the contact curve. The same answer as
+    /// [`BlendSection::contacts_tangential`] of the section the blend was built from, read from the shape it folded to.
     ///
     /// The answer of the cross section instead of the assumption that a blend touches its supports.
     ///
     /// # Returns
-    /// True for a circle, false for a chord.
+    /// False for a chord, true otherwise.
     ///
     /// # Cost
     /// O(1).
@@ -2836,12 +3024,12 @@ impl Blended {
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
-    /// let round = fold(BlendSection::Circular(Law::Constant(1.0)));
+    /// let round = fold(BlendSection::circular(Law::Constant(1.0)));
     /// assert!(round.contacts_tangential());
     /// assert!(!chord.contacts_tangential());
     /// ```
     pub fn contacts_tangential(&self) -> bool {
-        matches!(self.shape, CrossShape::Arc { .. } | CrossShape::Conic { .. })
+        !matches!(self.shape, CrossShape::Chord { .. })
     }
 
     /// The radius of curvature of the cross section at its contact points, where it touches its supports: the radius of
@@ -2899,7 +3087,7 @@ impl Blended {
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
-    /// let round = fold(BlendSection::Circular(Law::Constant(1.0)));
+    /// let round = fold(BlendSection::circular(Law::Constant(1.0)));
     /// assert!(round.edges_smooth());
     /// assert!(!chord.edges_smooth());
     /// ```
@@ -3639,7 +3827,7 @@ mod tests {
             support(&top, NormalSide::Negative),
         );
         let line = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
-        let course = Arc::new(BlendSection::Circular(Law::linear(
+        let course = Arc::new(BlendSection::circular(Law::linear(
             Sample { at: 0.0, value: 1.0 },
             Sample { at: 1.0, value: 2.0 },
         )));
@@ -3760,11 +3948,11 @@ mod tests {
 
     #[test]
     fn a_section_knows_its_sizes_over_both_courses_and_a_chamfer_has_no_radius() {
-        let round = BlendSection::Circular(Law::Constant(2.0));
+        let round = BlendSection::circular(Law::Constant(2.0));
         assert_eq!(round.constant_size(), Some(2.0));
         assert_eq!(round.constant_offsets(), Some([2.0, 2.0]));
         let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 4.0 });
-        let round_growing = BlendSection::Circular(growing.clone());
+        let round_growing = BlendSection::circular(growing.clone());
         assert_eq!(round_growing.constant_offsets(), None);
         let chord = BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(3.0));
         assert_eq!(chord.constant_size(), None, "two offsets are no radius");
@@ -3787,11 +3975,11 @@ mod tests {
 
     #[test]
     fn a_swapped_section_exchanges_the_offsets_of_a_chamfer_and_keeps_a_circle() {
-        let round = Arc::new(BlendSection::Circular(Law::Constant(2.0)));
+        let round = Arc::new(BlendSection::circular(Law::Constant(2.0)));
         assert!(Arc::ptr_eq(&BlendSection::swapped(&round), &round));
         let chord = chamfer(1.0, 2.0);
         assert_eq!(BlendSection::swapped(&chord).constant_offsets(), Some([2.0, 1.0]));
-        assert!(round.rolls_a_ball() && !chord.rolls_a_ball());
+        assert!(round.is_ball_arc() && !chord.is_ball_arc());
     }
 
     #[test]
@@ -3805,7 +3993,7 @@ mod tests {
         assert_eq!(left.at(0.0), whole.at(0.5));
         assert_eq!(left.at(1.0), whole.at(1.0));
         assert_eq!(*right, Law::Constant(2.0));
-        let constant = Arc::new(BlendSection::Circular(Law::Constant(2.0)));
+        let constant = Arc::new(BlendSection::circular(Law::Constant(2.0)));
         assert!(
             Arc::ptr_eq(&BlendSection::restricted(&constant, 0.25, 0.75), &constant),
             "a constant section stays the shared one"
@@ -3940,26 +4128,17 @@ mod tests {
     #[test]
     fn a_section_at_a_fraction_is_constant_with_the_values_there() {
         let line = Law::linear(FROM, TO);
-        let circle = BlendSection::Circular(line.clone());
-        assert_eq!(circle.at(0.5), BlendSection::Circular(Law::Constant(line.at(0.5))));
+        let circle = BlendSection::circular(line.clone());
+        assert_eq!(circle.at(0.5), BlendSection::circular(Law::Constant(line.at(0.5))));
         let chamfer = BlendSection::Chamfer(line.clone(), Law::Constant(4.0));
         assert_eq!(
             chamfer.at(0.2),
             BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(4.0))
         );
         let rho = Law::smooth(Sample { at: 0.0, value: 0.3 }, Sample { at: 1.0, value: 0.6 });
-        let conic = BlendSection::Conic {
-            radius: line.clone(),
-            rho: rho.clone(),
-        };
+        let conic = BlendSection::conic(line.clone(), rho.clone());
         let at = conic.at(0.8);
-        assert_eq!(
-            at,
-            BlendSection::Conic {
-                radius: Law::Constant(3.0),
-                rho: Law::Constant(rho.at(0.8))
-            }
-        );
+        assert_eq!(at, BlendSection::conic(Law::Constant(3.0), Law::Constant(rho.at(0.8))));
         assert!(at.is_constant() && !conic.is_constant());
         for section in [circle, chamfer, conic] {
             assert!(section.at(0.37).is_constant(), "{section:?}");

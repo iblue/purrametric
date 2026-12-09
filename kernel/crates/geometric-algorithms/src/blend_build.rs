@@ -244,7 +244,7 @@ pub trait GeometricAlgorithmsBlendSurface {
     ///     BlendSurface::new(
     ///         BlendSupport::Surface(left.clone(), NormalSide::Negative),
     ///         BlendSupport::Surface(right.clone(), NormalSide::Negative),
-    ///         Arc::new(BlendSection::Circular(Law::Constant(r))),
+    ///         Arc::new(BlendSection::circular(Law::Constant(r))),
     ///         Curve::Line(Line::new(corner, direction)),
     ///         0.0,
     ///         5.0,
@@ -347,7 +347,7 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// let [left, right] = BlendSurface::contact_offsets(
     ///     BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///     BlendSupport::Surface(top.clone(), NormalSide::Negative),
-    ///     Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     Arc::new(BlendSection::circular(Law::Constant(2.0))),
     ///     Curve::Line(Line::new(corner, Vec3::X)),
     ///     (0.0, 5.0),
     ///     1.0,

@@ -498,7 +498,7 @@ pub(super) fn contact_offsets_at(
     BlendSurface::contact_offsets(
         edge_support(left, convex),
         edge_support(right, convex),
-        Arc::new(BlendSection::Circular(Law::Constant(radius))),
+        Arc::new(BlendSection::circular(Law::Constant(radius))),
         e.curve().clone(),
         (e.t0(), e.t1()),
         t,
@@ -2848,9 +2848,6 @@ fn inherited_corner(
     let chain = &chains[edges[i].0];
     // The section of the piece that ends at the vertex: a ball of one radius.
     let own = &chain.sections[&edges[i].1];
-    if !matches!(&**own, BlendSection::Circular(_)) {
-        return Ok(None);
-    }
     let Some(radius) = own.constant_size() else {
         return Ok(None);
     };
@@ -5750,8 +5747,8 @@ fn cliff_from_start(
         return Ok(None);
     };
     let chain = &chains[piece.chain];
-    // A chamfer and a conic have no ball to roll along an edge: their contact curves overflow and notch.
-    if !chain.section.rolls_a_ball() {
+    // Only the arc of a ball rolls along an edge: the contact curves of any other section overflow and notch.
+    if !chain.section.is_ball_arc() {
         return Ok(None);
     }
     let mut off_its_support = None;
@@ -6231,8 +6228,8 @@ fn keeps_or_fails(options: &BlendOptions) -> bool {
 fn overflowed(options: &BlendOptions, chain: &Chain, crossed: EdgeRef<'_>, at_chain_end: bool) -> Overflowed {
     let convex = chain.convex;
     let named = options.cliff_edges.contains(&crossed.id());
-    // Nothing rolls along an edge without a ball, whatever the options or the name of the edge ask.
-    if options.no_roll_edges.contains(&crossed.id()) || !chain.section.rolls_a_ball() {
+    // Nothing rolls along an edge but the arc of a ball, whatever the options or the name of the edge ask.
+    if options.no_roll_edges.contains(&crossed.id()) || !chain.section.is_ball_arc() {
         return if options.overflow.notch {
             Overflowed::Notch
         } else {
@@ -13310,7 +13307,7 @@ mod tests {
 
     /// Phase B of the round of radius [`RADIUS`] of `edge` of `body`.
     fn traced(world: &World, body: BodyId, edge: EdgeId) -> Traced {
-        traced_with(world, body, edge, BlendSection::Circular(Law::Constant(RADIUS)))
+        traced_with(world, body, edge, BlendSection::circular(Law::Constant(RADIUS)))
     }
 
     /// Phase B of the blend of the cross section `section` of `edge` of `body`.
@@ -13353,7 +13350,7 @@ mod tests {
         let (body, arcs) = crate::blend_tests::circle_to_rectangle_loft(&mut world, (30.0, 28.0));
         let spec = BlendChainSpec {
             edges: arcs,
-            section: Arc::new(BlendSection::Circular(Law::Constant(15.0))),
+            section: Arc::new(BlendSection::circular(Law::Constant(15.0))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -13486,7 +13483,7 @@ mod tests {
         let (body, cut) = crate::sweep_tests::square_ring_cut_by(&mut world, min, max);
         let mut checked = 0;
         for edge in cut {
-            let traced = traced_with(&world, body, edge, BlendSection::Circular(Law::Constant(0.05)));
+            let traced = traced_with(&world, body, edge, BlendSection::circular(Law::Constant(0.05)));
             for piece in &traced.pieces {
                 for side in 0..2 {
                     let face = world.face(piece.supports[side]);
@@ -13535,7 +13532,7 @@ mod tests {
         );
         let piece = &traced.pieces[0];
         assert!(piece.touch_reach(TOL).is_none(), "a chord has no touch");
-        let round = traced_with(&world, body, edge, BlendSection::Circular(Law::Constant(RADIUS)));
+        let round = traced_with(&world, body, edge, BlendSection::circular(Law::Constant(RADIUS)));
         let zone = round.pieces[0].touch_reach(TOL).expect("a round touches its supports");
         for side in 0..2 {
             let (on, across, surface) = across_contact(&world, piece, side);
@@ -14619,7 +14616,7 @@ mod tests {
     fn cap_edge_chain(world: &World, body: BodyId, cap: EdgeId) -> (crate::blend::definition::Chain, VertexId) {
         let spec = BlendChainSpec {
             edges: vec![cap],
-            section: Arc::new(BlendSection::Circular(Law::Constant(CAP_EDGE_ROUND))),
+            section: Arc::new(BlendSection::circular(Law::Constant(CAP_EDGE_ROUND))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -14791,7 +14788,7 @@ mod tests {
             .id();
         let spec = BlendChainSpec {
             edges: vec![top],
-            section: Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            section: Arc::new(BlendSection::circular(Law::Constant(1.0))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -14842,7 +14839,7 @@ mod tests {
         assert_eq!(domain.end, Some(pm_geometry::DomainLimit::EndOfData));
         let spec = BlendChainSpec {
             edges: vec![edge],
-            section: Arc::new(BlendSection::Circular(Law::Constant(SQUARE_RING_ROUND))),
+            section: Arc::new(BlendSection::circular(Law::Constant(SQUARE_RING_ROUND))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };

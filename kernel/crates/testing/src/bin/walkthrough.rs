@@ -517,7 +517,7 @@ fn only_body(world: &World) -> BodyId {
 }
 
 fn circular(r: f64) -> Arc<BlendSection> {
-    Arc::new(BlendSection::Circular(Law::Constant(r)))
+    Arc::new(BlendSection::circular(Law::Constant(r)))
 }
 
 fn chain(edges: Vec<EdgeId>, r: f64) -> BlendChainSpec {

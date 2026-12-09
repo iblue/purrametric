@@ -448,7 +448,7 @@ mod tests {
         let blend = BlendSurface::new(
             BlendSupport::Surface(front.clone(), NormalSide::Negative),
             BlendSupport::Surface(top.clone(), NormalSide::Negative),
-            Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            Arc::new(BlendSection::circular(Law::Constant(1.0))),
             edge,
             0.0,
             10.0,

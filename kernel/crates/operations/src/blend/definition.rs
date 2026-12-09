@@ -1103,7 +1103,7 @@ fn check_for(
     if ball.failed.get() {
         return Err(BlendError::CourseWithoutLength(edge));
     }
-    if section.rolls_a_ball() {
+    if section.shrinks_where_tangent() {
         return result;
     }
     match result {
@@ -2441,7 +2441,7 @@ mod tests {
     ) -> (Result<Vec<Chain>, BlendError>, Vec<EdgePieces>) {
         let specs = [BlendChainSpec {
             edges: vec![edge],
-            section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+            section: Arc::new(BlendSection::circular(Law::Constant(r))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];
@@ -2480,7 +2480,7 @@ mod tests {
     fn chains_of(world: &mut World, body: BodyId, edges: &[EdgeId], r: f64) -> Vec<Chain> {
         let specs = [BlendChainSpec {
             edges: edges.to_vec(),
-            section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+            section: Arc::new(BlendSection::circular(Law::Constant(r))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];
@@ -2692,7 +2692,7 @@ mod tests {
         let upper = crate::blend_tests::edge_between(&world, body, joint, Vec3::new(9.0, 5.0, 20.0));
         let specs = [BlendChainSpec {
             edges: vec![lower],
-            section: Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            section: Arc::new(BlendSection::circular(Law::Constant(1.0))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];

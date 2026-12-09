@@ -84,7 +84,7 @@ const HOLE_RIM_NODE_SPACING: f64 = 0.5;
 
 /// The cross section of a blend with a constant or varying radius.
 pub fn circular(law: Law) -> Arc<BlendSection> {
-    Arc::new(BlendSection::Circular(law))
+    Arc::new(BlendSection::circular(law))
 }
 
 /// The parameters of edge(t0) on both supports, as the operation finds them on the curves of the edge.
@@ -433,7 +433,7 @@ pub const R: f64 = 2.0;
 
 /// The circular cross section of the constant radius `radius`.
 pub fn section(radius: f64) -> Arc<BlendSection> {
-    Arc::new(BlendSection::Circular(Law::Constant(radius)))
+    Arc::new(BlendSection::circular(Law::Constant(radius)))
 }
 
 /// The support of a blend on `surface`, its centre on the side `side` of the normal.

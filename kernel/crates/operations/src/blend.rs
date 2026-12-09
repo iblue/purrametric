@@ -1838,7 +1838,7 @@ mod tests {
             .iter()
             .map(|&e| BlendChainSpec {
                 edges: vec![e],
-                section: Arc::new(BlendSection::Circular(pm_geometry::Law::Constant(r))),
+                section: Arc::new(BlendSection::circular(pm_geometry::Law::Constant(r))),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             })

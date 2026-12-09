@@ -51,8 +51,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendDefinition, BlendGuide, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, CubicEnds,
-    Curve, CurveEval, Law, NurbsCurve, RunOutEnd, RunOutStart, SectionSolution,
+    BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, BlendSupport, BlendSurfaceError, CubicEnds, Curve,
+    CurveEval, NurbsCurve, RunOutEnd, RunOutStart, SectionSolution,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Range, TracedPoints, TracedPolyline, Vec2,
@@ -82,7 +82,7 @@ pub(super) fn spine_guides(definition: &BlendDefinition) -> bool {
         return false;
     };
     r.ends.iter().any(|end| matches!(end, Some(RunOutEnd::Tangent(_))))
-        && matches!(definition.section().as_ref(), BlendSection::Circular(Law::Constant(_)))
+        && definition.section().constant_size().is_some()
         && (matches!(definition.left(), BlendSupport::Surface(..))
             || matches!(definition.right(), BlendSupport::Surface(..)))
         && definition.edge().period().is_none()
