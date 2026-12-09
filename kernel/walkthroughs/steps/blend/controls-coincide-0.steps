@@ -1,0 +1,1 @@
+blend.failed | ControlsCoincide(ControlRef { spec: 0, course: Size, index: 0 }, ControlRef { spec: 0, course: Size, index: 1 })

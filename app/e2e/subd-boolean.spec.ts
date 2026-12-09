@@ -66,6 +66,7 @@ test('a finished SubD body is subtracted from by an extruded cylinder', async ({
           type: 'boolean',
           operation: { type: 'subtract', targets: [targetName], tools: [toolName], keepTools: false },
         },
+        expressions: [],
       });
     },
     [target, tool] as const,

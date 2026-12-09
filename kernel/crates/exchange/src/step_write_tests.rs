@@ -25,7 +25,7 @@ use pm_operations::{
 use pm_topology::{BodyId, Direction, Facing, World};
 
 use crate::step_write::flag;
-use crate::{ImportCell, StepBody, StepHeader, StepWriteError, WrittenStep, read_step, write_step};
+use crate::{ExchangeBody, ImportCell, StepHeader, StepWriteError, WrittenStep, read_step, write_step};
 
 /// The header of the files of the tests.
 const HEADER: StepHeader<'static> = StepHeader {
@@ -35,12 +35,12 @@ const HEADER: StepHeader<'static> = StepHeader {
 };
 
 /// A name for every object, numbered by its kind and index.
-fn named(token: Token, n: usize) -> Name {
+pub(crate) fn named(token: Token, n: usize) -> Name {
     Name::numbered(None, token, u32::try_from(n).expect("few objects") + 1)
 }
 
 /// The name of an object read from a file.
-fn import_name(cell: ImportCell) -> Option<Name> {
+pub(crate) fn import_name(cell: ImportCell) -> Option<Name> {
     Some(match cell {
         ImportCell::Body(i) => named(Token::Body, i),
         ImportCell::Face(i) => named(Token::Face, i),
@@ -50,12 +50,12 @@ fn import_name(cell: ImportCell) -> Option<Name> {
 }
 
 /// The ground plane z = 0.
-fn ground() -> Plane {
+pub(crate) fn ground() -> Plane {
     Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"))
 }
 
 /// The segment of a line from `a` to `b`.
-fn segment(a: Vec3, b: Vec3, n: usize) -> ProfileSegment {
+pub(crate) fn segment(a: Vec3, b: Vec3, n: usize) -> ProfileSegment {
     let d = b - a;
     ProfileSegment {
         curve: Curve::Line(Line::new(a, d * (1.0 / d.length()))),
@@ -67,7 +67,7 @@ fn segment(a: Vec3, b: Vec3, n: usize) -> ProfileSegment {
 }
 
 /// The closed polygon through `corners` in the ground plane, counterclockwise seen from +z.
-fn polygon(corners: &[Vec3]) -> ProfileLoop {
+pub(crate) fn polygon(corners: &[Vec3]) -> ProfileLoop {
     let n = corners.len();
     ProfileLoop {
         segments: (0..n).map(|i| segment(corners[i], corners[(i + 1) % n], i)).collect(),
@@ -90,13 +90,13 @@ fn ring(curve: Curve, t0: f64, t1: f64, direction: Direction) -> ProfileLoop {
 }
 
 /// A circle about `c` in the ground plane as a ring.
-fn circle(c: Vec3, r: f64, direction: Direction) -> ProfileLoop {
+pub(crate) fn circle(c: Vec3, r: f64, direction: Direction) -> ProfileLoop {
     let frame = Frame::new(c, Vec3::Z, Vec3::X).expect("not parallel");
     ring(Curve::Circle(Circle::new(frame, r)), 0.0, TAU, direction)
 }
 
 /// A sheet of the loops in the ground plane.
-fn sheet(world: &mut World, loops: &[ProfileLoop]) -> BodyId {
+pub(crate) fn sheet(world: &mut World, loops: &[ProfileLoop]) -> BodyId {
     world
         .planar_sheet(ground(), loops, named(Token::Region, 0), named(Token::Body, 0))
         .expect("a valid profile")
@@ -104,7 +104,7 @@ fn sheet(world: &mut World, loops: &[ProfileLoop]) -> BodyId {
 
 /// Names the faces of a sweep, an extrusion or a revolution by their cell, each side face by its count; edges and
 /// vertices implicit.
-fn by_cell() -> impl FnMut(&World, SweepCell) -> Option<Name> {
+pub(crate) fn by_cell() -> impl FnMut(&World, SweepCell) -> Option<Name> {
     let mut sides = 0;
     move |_, cell| match cell {
         SweepCell::Side(..) => {
@@ -118,7 +118,7 @@ fn by_cell() -> impl FnMut(&World, SweepCell) -> Option<Name> {
 }
 
 /// The solid `profile` swept along `vector`, the profile removed.
-fn extruded(loops: &[ProfileLoop], vector: Vec3) -> (World, BodyId) {
+pub(crate) fn extruded(loops: &[ProfileLoop], vector: Vec3) -> (World, BodyId) {
     let mut world = World::new();
     let profile = sheet(&mut world, loops);
     let solid = world
@@ -129,7 +129,7 @@ fn extruded(loops: &[ProfileLoop], vector: Vec3) -> (World, BodyId) {
 }
 
 /// The solid `profile` turned about the y axis by `angle`, the profile removed.
-fn revolved(loops: &[ProfileLoop], angle: f64) -> (World, BodyId) {
+pub(crate) fn revolved(loops: &[ProfileLoop], angle: f64) -> (World, BodyId) {
     let mut world = World::new();
     let profile = sheet(&mut world, loops);
     let solid = world
@@ -146,7 +146,7 @@ fn revolved(loops: &[ProfileLoop], angle: f64) -> (World, BodyId) {
 }
 
 /// The half disc of radius `r` about the origin on the side x ≥ 0, its diameter on the y axis.
-fn half_disc(r: f64) -> ProfileLoop {
+pub(crate) fn half_disc(r: f64) -> ProfileLoop {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let (bottom, top) = (Vec3::new(0.0, -r, 0.0), Vec3::new(0.0, r, 0.0));
     ProfileLoop {
@@ -166,7 +166,7 @@ fn half_disc(r: f64) -> ProfileLoop {
 
 /// The half annulus between the radii `inner` and `outer` on the side x ≥ 0: turned fully about the y axis, a sphere
 /// around a spherical cavity.
-fn half_annulus(inner: f64, outer: f64) -> ProfileLoop {
+pub(crate) fn half_annulus(inner: f64, outer: f64) -> ProfileLoop {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let at = |y: f64| Vec3::new(0.0, y, 0.0);
     let arc = |r: f64, direction: Direction, n: usize| ProfileSegment {
@@ -210,10 +210,10 @@ fn measured(world: &World, body: BodyId) -> (f64, f64, Vec3) {
 /// on every face written exactly a surface that is the same set of points. Returns the file and what was read.
 fn round_trip(world: &World, bodies: &[BodyId]) -> (WrittenStep, World, Vec<BodyId>) {
     let names: Vec<String> = (0..bodies.len()).map(|i| format!("Body {}", i + 1)).collect();
-    let solids: Vec<StepBody<'_>> = bodies
+    let solids: Vec<ExchangeBody<'_>> = bodies
         .iter()
         .zip(&names)
-        .map(|(&body, name)| StepBody { body, name })
+        .map(|(&body, name)| ExchangeBody { body, name })
         .collect();
     let written = write_step(world, &solids, &HEADER).expect("the solids are written");
     let mut read = World::new();
@@ -577,7 +577,7 @@ fn a_closed_clamped_spline_is_a_closed_edge_with_one_vertex_and_its_seam_a_lane_
         .edges()
         .filter(|e| e.start().map(|v| v.id()) == e.end().map(|v| v.id()) && matches!(e.curve(), Curve::Nurbs(_)));
     assert_eq!(closed.count(), 2, "the profile and its copy, each with one vertex");
-    let body = [StepBody {
+    let body = [ExchangeBody {
         body: solid,
         name: "drop",
     }];
@@ -648,7 +648,8 @@ fn a_twisted_sweep_is_fitted_within_the_accuracy() {
         ),
         Vec3::Y,
         FRAC_PI_2 / 3.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     let mut world = World::new();
     let profile = sheet(&mut world, &[square]);
     let solid = world
@@ -696,7 +697,8 @@ fn a_ring_twisted_onto_its_neighbour_is_written_as_the_two_pieces_of_its_face_an
             ),
             Vec3::Y,
             twist,
-        );
+        )
+        .expect("a path of curves with their spines");
         let mut world = World::new();
         let profile = sheet(&mut world, std::slice::from_ref(&square));
         let solid = world
@@ -794,7 +796,7 @@ fn a_loft_is_fitted_within_the_accuracy() {
 }
 
 /// The unit cube with its top face on a bilinear NURBS patch over exactly that face, as a file would give it.
-fn cube_with_a_nurbs_top() -> BoundarySpec {
+pub(crate) fn cube_with_a_nurbs_top() -> BoundarySpec {
     let corner = |i: usize| Vec3::new((i & 1) as f64, ((i >> 1) & 1) as f64, (i >> 2) as f64);
     let vertices: Vec<Vec3> = (0..8).map(corner).collect();
     let mut edges = Vec::new();
@@ -920,7 +922,7 @@ fn a_vertex_off_its_edges_within_the_local_bound_is_written_with_that_distance_a
 #[test]
 fn the_file_is_deterministic_and_carries_the_header_of_the_caller() {
     let (world, solid) = revolved(&[half_disc(2.0)], 2.0);
-    let body = [StepBody {
+    let body = [ExchangeBody {
         body: solid,
         name: "Kugel – Bügel's",
     }];
@@ -953,7 +955,7 @@ fn nothing_or_a_sheet_is_refused() {
     assert_eq!(
         write_step(
             &world,
-            &[StepBody {
+            &[ExchangeBody {
                 body: profile,
                 name: "sheet"
             }],

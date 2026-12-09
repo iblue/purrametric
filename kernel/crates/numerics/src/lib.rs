@@ -84,7 +84,8 @@ pub use accuracy::{
     UMBILIC_RESOLUTION, ball_half_angle, capped_tolerance, compare_parameters, exceeds_local_tolerance,
     first_order_reach, floored_tolerance, is_regular_within, is_same_curvature_within, is_same_normal_within,
     is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, parameter_resolution_at, parameter_step,
-    residual_rounding_at, same_parameter, second_order_angle, second_order_reach, total_order_key, touch_zone,
+    residual_rounding_at, same_parameter, second_order_angle, second_order_reach, single_precision_rounding,
+    total_order_key, touch_zone,
 };
 pub use antiderivative::Antiderivative;
 pub use band::{BAND_MAX_PARTS, Band, BandBounds, BandError, BandPart, Verdict};
@@ -115,7 +116,8 @@ pub use linalg::{
 pub use lipschitz::{Enclosure, ISOLATION_MAX_PARTS, Isolated, Lipschitz};
 pub use math::{
     ACOS_ERROR_ULPS, ASIN_ERROR_ULPS, ATAN2_ERROR_ULPS, SIN_COS_ERROR_ULPS, acos, asin, asinh, atan, atan2, cbrt, cos,
-    cos_sin_derivative, cos_sin_derivative_of, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sinc, sqrt, tan,
+    cos_sin_derivative, cos_sin_derivative_of, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sin_cos_degrees, sinc,
+    sqrt, tan, tan_degrees,
 };
 pub use matrix3::Mat3;
 pub use motion2::Motion2;

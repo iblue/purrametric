@@ -95,6 +95,7 @@ describe('paintDimension', () => {
       geometry: { type: 'linear' as const, a: [0, 0, 0] as const, b: [10, 0, 0] as const, axis: null },
       anchor: [5, 0, 0] as const,
       label: [0, 20, 0] as const,
+      expression: null,
     };
     const { lines, fills, texts } = paint(dimension, [5, 20, 0]);
     expect(lines).toEqual([
@@ -125,6 +126,7 @@ describe('paintDimension', () => {
       geometry: { type: 'linear' as const, a: [0, 0, 0] as const, b: [10, 0, 0] as const, axis: [1, 0, 0] as const },
       anchor: [5, 0, 0] as const,
       label: null,
+      expression: null,
     };
     const { lines } = paint(dimension, [25, -8, 0]);
     expect(lines[2]).toEqual([
@@ -140,6 +142,7 @@ describe('paintDimension', () => {
       geometry: { type: 'linear' as const, a: [0, 0, 0] as const, b: [0, 0, 10] as const, axis: [0, 0, 1] as const },
       anchor: [0, 0, 5] as const,
       label: null,
+      expression: null,
     };
     const { lines } = paint(dimension, [20, 0, 5], false, side);
     expect(lines).toEqual([
@@ -164,6 +167,7 @@ describe('paintDimension', () => {
       geometry: { type: 'radial' as const, center: [0, 0, 0] as const, radius: 4, diameter: true, normal: Z },
       anchor: [0, 0, 0] as const,
       label: null,
+      expression: null,
     };
     const { lines, fills } = paint(dimension, [10, 0, 0]);
     expect(lines).toEqual([
@@ -190,6 +194,7 @@ describe('paintDimension', () => {
       },
       anchor: [0, 0, 0] as const,
       label: null,
+      expression: null,
     };
     // The arc runs through the label, from the ray the sector starts at.
     expect(start(paint(dimension, [30, 30, 0]))?.x).toBeCloseTo(Math.hypot(30, 30));
@@ -210,6 +215,7 @@ describe('paintDimension', () => {
       },
       anchor: [0, 0, 0] as const,
       label: null,
+      expression: null,
     };
     expect(paint(dimension, [30, 30, 0]).pieces[0]).toBe(1);
     const broken = paint(dimension, [30, 30, 0], false, behindCamera);

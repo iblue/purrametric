@@ -172,6 +172,14 @@ part = "chamfer/mixed-convexity-at-a-vertex"
 stops = [[0.5, "Built"], [1.0, "Built"]]
 
 [[case]]
+id = "variable-radius"
+title = "Radius with a course along the edge"
+group = "ladder"
+why = "Controls of the radius at both vertices and in the middle: phase A places them on the run, splits the edge at the inner place, and every piece takes the course over it as the section it is built with."
+part = "fillet/variable-linear-course-through-a-place-inside-one-edge-of-a-block"
+stops = [[1.0, "Built"]]
+
+[[case]]
 id = "too-small"
 title = "Radius below the minimum size"
 group = "error"
@@ -194,6 +202,22 @@ group = "error"
 why = "A contact edge of an earlier round: the faces are tangent along it, and there is nothing to round."
 model = "smooth-edge"
 stops = [[1.0, "Operation.Blend.SmoothEdge"]]
+
+[[case]]
+id = "control-off-run"
+title = "Control of a course on no run of its set"
+group = "error"
+why = "The control names a vertex of an edge the set does not round and does not reach by propagation: phase A finds it on none of the runs of the set."
+part = "fillet/variable-course-with-a-control-off-its-run"
+stops = [[1.0, "Operation.Blend.ControlOffRun"]]
+
+[[case]]
+id = "controls-coincide"
+title = "Two values of a course at one place"
+group = "error"
+why = "A place inside the edge within the minimum size of its vertex is that vertex, and two controls of the radius there give it two values."
+part = "fillet/variable-course-with-two-values-at-one-place"
+stops = [[1.0, "Operation.Blend.ControlsCoincide"]]
 
 [[case]]
 id = "laminar-edge"
@@ -350,6 +374,10 @@ stops = [[1.0, "Operation.Blend.CannotRunOut"]]
 [[uncovered]]
 error = "Operation.Blend.Unsupported.RunOut"
 reason = "Needs a chain that goes on along an edge that runs out between two rounds that bend away from the ball, whose ball still fits the supports it changes to: the later round of the part that showed it (its pieces changed their convexity) changes the supports of both sides at one place at the end of its chain, and its ball of 1.1 and more does not fit between the two rounds beyond (TooBig); no other model in the parts reaches it."
+
+[[uncovered]]
+error = "Operation.Blend.CourseWithoutLength"
+reason = "Needs an edge with a course whose arc length the quadrature cannot reach within its tolerance: the curves of the edges are smooth over their ranges, and no model has one that is not."
 
 [[uncovered]]
 error = "Operation.Blend.ConsumesBody"

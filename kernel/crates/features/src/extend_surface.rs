@@ -1,16 +1,14 @@
 //! The extend surface feature: boundary edges of sheets moved outward across the surfaces of their faces by a distance
 //! ([`OperationsWorld::extend_edges`]). No face is created: the faces grow, and every face keeps its name.
 
-use std::cmp::Ordering;
-
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::compare_exact;
 use pm_operations::ExtendError;
 use pm_operations::prelude::*;
 use pm_topology::EdgeId;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
@@ -72,6 +70,11 @@ impl ExtendSurfaceFeature {
         &mut self.header
     }
 
+    /// The numbers the feature has, to read or write: the distance the boundary moves.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Distance, NumberSlot::length(&mut self.distance))]
+    }
+
     /// The references to the edges to move, each resolved with [`Need::Many`].
     pub fn edges(&self) -> &[Reference] {
         &self.edges
@@ -119,13 +122,7 @@ impl ExtendSurfaceFeature {
     /// # Cost
     /// The resolutions, and the operation: per edge its offset and a search per end of it.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let positive =
-            compare_exact(self.distance, 0.0, "a distance as given, checked against zero") == Ordering::Greater;
-        if !positive || !self.distance.is_finite() {
-            return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
-                length: self.distance,
-            }));
-        }
+        ParameterError::check_length(self.distance).map_err(FeatureError::Parameter)?;
         let mut edges: Vec<EdgeId> = Vec::new();
         for index in 0..self.edges.len() {
             for hit in ctx.resolve(index, EntityKind::Edge, Need::Many)?.hits {

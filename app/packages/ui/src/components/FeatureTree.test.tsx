@@ -156,6 +156,7 @@ function consuming(rollback: number): (request: Request) => ScriptedAnswer {
       spec: { type: 'sketch', placement: { type: 'on', reference: 17 }, flip: false },
       hidden: true,
       consumedBy: 11,
+      drivers: [],
     };
     const part = { ...answered.body.part, features: [plane, sketch, feature(11)], rollback: marker };
     return { ...answered, body: { ...answered.body, part } };
@@ -168,6 +169,7 @@ function view(name: NameId, consumedBy: NameId | null): FeatureView {
     name,
     spec: { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
     suppressed: false,
+    drivers: [],
     hidden: false,
     consumedBy,
     status: { type: 'ok' },

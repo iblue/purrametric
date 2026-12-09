@@ -2,7 +2,7 @@
 // has no parameters: its command creates one and opens it in the sketcher, which places points on the work planes of
 // the frame; an existing one opens in the sketcher too. Editing, hiding and showing it are the commands of a sketch.
 import { command, inModel } from '../commands/command';
-import { type FeatureModule, ghostPreview, ON_BOTH_TABS } from './feature-module';
+import { type FeatureModule, ghostPreview, noNumbers, ON_BOTH_TABS } from './feature-module';
 import { openSketcher } from './sketch-feature';
 
 /** The page of a 3D sketch: it has nothing to set. */
@@ -15,6 +15,7 @@ export const SPATIAL_SKETCH_FEATURE: FeatureModule<'spatialSketch'> = {
   kind: 'spatialSketch',
   icon: 'spatialSketch',
   label: 'token.SpatialSketch',
+  numbers: noNumbers,
   fields: () => [],
   // Its geometry comes from its content, which no page changes; there is nothing to preview.
   previewable: () => false,

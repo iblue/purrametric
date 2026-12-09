@@ -9,10 +9,14 @@
 //! No error carries text for a user. Which text is shown is decided by the application by the variant; only the
 //! reproduction file of a bug carries text, for developers.
 
+use std::cmp::Ordering;
+use std::f64::consts::FRAC_PI_2;
+
 use pm_errors::{BugId, BugKind, BugPayload};
+use pm_expression::VariableTable;
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
     BlendError, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError, ProfileError,
     SkinError, SweepError, ThickenError,
@@ -140,7 +144,7 @@ pub enum ParameterError {
     EndTrimsSurface,
     /// Sweep as a surface: a sheet along a path of several segments runs through itself.
     SurfaceCrossesItself,
-    /// Extrude: a draft angle outside (0, π/2), both ends excluded.
+    /// Extrude, Draft: a draft angle outside (0, π/2), both ends excluded, or not finite.
     DraftAngleOutOfRange {
         /// The angle, in rad.
         angle: f64,
@@ -159,8 +163,9 @@ pub enum ParameterError {
         /// The place of the shoulder between the middle of the contact points (0) and the apex (1).
         rho: f64,
     },
-    /// Extrude: a blind or symmetric length not above 0; chamfer: a length not above 0; extend surface: a distance
-    /// not above 0; linear pattern: a spacing not above 0.
+    /// Extrude: a blind or symmetric length not above 0; chamfer: a length not above 0; extend surface, offset
+    /// surface, move face: a distance not above 0 or not finite; hollow, thicken: a thickness not above 0 or not finite;
+    /// linear pattern: a spacing not above 0.
     LengthNotPositive {
         /// The length.
         length: f64,
@@ -328,6 +333,7 @@ pub enum ParameterError {
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
     /// Extrude with a scope, mirror with merging: a resolved body is a sheet, and the boolean only takes solids.
+    /// Hollow, Move Face: a face or a body chosen is of a sheet, and they change solids only.
     NotSolid {
         /// The body.
         body: Name,
@@ -342,6 +348,24 @@ pub enum ParameterError {
     NoRoomForWalls {
         /// The solid.
         body: Name,
+    },
+    /// Move Face, Draft: nothing of the solid is left where its faces moved, the result of the local operation is
+    /// empty (the boolean of the pieces of a decomposed solid leaves nothing).
+    NothingLeft {
+        /// The solid.
+        body: Name,
+    },
+    /// Draft: the rulings of the face do not meet the neutral plane (a plane parallel to it, a cone whose apex lies in
+    /// it), so there is nothing to tilt the face about.
+    NoNeutralCurve {
+        /// The face.
+        face: Name,
+    },
+    /// Draft: the surface of the face is none a draft takes (only planes, and cylinders, cones, extruded surfaces and
+    /// sweeps of a line along the pull).
+    NotDraftable {
+        /// The face.
+        face: Name,
     },
     /// Trim surface, knit: a resolved body to trim or to knit is a solid, and only sheets are trimmed and knit.
     NotSheet {
@@ -492,6 +516,31 @@ pub enum ParameterError {
     },
     /// Fillet, chamfer: no edge was blended, because all came from faces and are smooth or open.
     NothingToBlend,
+    /// Fillet: a control of a set with neither a size nor a rho.
+    ControlWithoutValue {
+        /// The index of the set.
+        set: usize,
+        /// The index of the control in the set.
+        control: usize,
+    },
+    /// Fillet: the fraction of a control place inside an edge outside (0, 1), both ends excluded: at the ends the place
+    /// is a vertex.
+    ControlFractionOutOfRange {
+        /// The fraction.
+        fraction: f64,
+    },
+    /// Fillet: two controls of a set name the same place.
+    ControlsCoincide {
+        /// The index of the set.
+        set: usize,
+        /// The indices of the two controls in the set.
+        controls: Vec<usize>,
+    },
+    /// Fillet: a size of a control below 0.
+    LengthNegative {
+        /// The length.
+        length: f64,
+    },
     /// Chamfer: an angle outside (0, π/2), both ends excluded.
     ChamferAngleOutOfRange {
         /// The angle, in rad.
@@ -561,6 +610,75 @@ pub enum ParameterError {
         /// The face met there.
         face: Name,
     },
+}
+
+impl ParameterError {
+    /// Checks a length as the user gave it (a distance or a thickness) against the rule of such a parameter: above 0,
+    /// since a length of 0 changes nothing and a negative one is the other side, which a flag chooses; and finite.
+    ///
+    /// # Errors
+    /// [`ParameterError::LengthNotPositive`] for a length not above 0, infinite or NaN.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ParameterError;
+    ///
+    /// assert_eq!(ParameterError::check_length(2.0), Ok(()));
+    /// for length in [0.0, -2.0, f64::INFINITY] {
+    ///     assert_eq!(ParameterError::check_length(length), Err(ParameterError::LengthNotPositive { length }));
+    /// }
+    /// assert!(matches!(ParameterError::check_length(f64::NAN), Err(ParameterError::LengthNotPositive { .. })));
+    /// ```
+    pub fn check_length(length: f64) -> Result<(), ParameterError> {
+        // NaN is not finite, so it is refused before the comparison, which takes numbers only.
+        let positive = length.is_finite()
+            && compare_exact(length, 0.0, "a length as the user gave it, checked against zero") == Ordering::Greater;
+        if positive {
+            Ok(())
+        } else {
+            Err(ParameterError::LengthNotPositive { length })
+        }
+    }
+}
+
+impl ParameterError {
+    /// Checks a draft angle as the user gave it against the rule of such a parameter: inside (0, π/2), both ends
+    /// excluded, since at 0 there is no draft and at a right angle a drafted face would lie across the pull; and finite.
+    ///
+    /// # Errors
+    /// [`ParameterError::DraftAngleOutOfRange`] for an angle outside that range, infinite or NaN.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ParameterError;
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// assert_eq!(ParameterError::check_draft_angle(3f64.to_radians()), Ok(()));
+    /// for angle in [0.0, -0.1, FRAC_PI_2, 2.0, f64::INFINITY] {
+    ///     assert_eq!(ParameterError::check_draft_angle(angle), Err(ParameterError::DraftAngleOutOfRange { angle }));
+    /// }
+    /// assert!(ParameterError::check_draft_angle(f64::NAN).is_err());
+    /// ```
+    pub fn check_draft_angle(angle: f64) -> Result<(), ParameterError> {
+        // NaN is not finite, so it is refused before the comparisons, which take numbers only.
+        let inside = angle.is_finite()
+            && compare_exact(
+                angle,
+                0.0,
+                "an angle as the user gave it, checked against the rule of the parameter: at 0 there is no draft",
+            ) == Ordering::Greater
+            && compare_exact(
+                angle,
+                FRAC_PI_2,
+                "an angle as the user gave it, checked against the rule of the parameter: at a right angle a drafted \
+                 face lies across the pull",
+            ) == Ordering::Less;
+        if inside {
+            Ok(())
+        } else {
+            Err(ParameterError::DraftAngleOutOfRange { angle })
+        }
+    }
 }
 
 /// Which measure of a hole an error names.
@@ -642,7 +760,8 @@ pub enum OperationKind {
     Knit,
     /// The skin of faces: their offset by a distance.
     OffsetFaces,
-    /// The offset of a solid, each face by its own distance.
+    /// The offset of a solid, each face carried by its own image: offset by a distance (Hollow, Move Face) or carried
+    /// onto another surface (Draft), the faces around them grown or cut back to meet them.
     OffsetSolid,
     /// Thickening a sheet.
     Thicken,
@@ -774,6 +893,8 @@ pub struct BugFile {
     pub version: String,
     /// The features of the part with their parameters and references, to build the model from the start.
     pub features: Vec<Feature>,
+    /// The variables of the part, whose values the driven numbers of the features hold.
+    pub variables: VariableTable,
     /// The index of the feature that failed.
     pub feature: usize,
     /// The state before the feature, to run only this feature; a bug in an earlier feature then does not hide it.

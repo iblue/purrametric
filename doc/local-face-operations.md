@@ -1,0 +1,235 @@
+# Local face operations
+
+Status: signed off, built: changes 1 to 6 and 8 of the section "New or changed" with Move Face, change 7 (the smooth closure in `pm-oriented-geometry`) with Draft, its first caller. Not built: the cut-back of a neighbour tangent to a drafted Face where their images cross beside the Edge (the row of the table of Edges for it says why and what would build it).
+
+This document specifies the principle that the features Draft ([draft.md](draft.md)), Move Face ([move-face.md](move-face.md)) and Dome ([dome.md](dome.md)) share with the second step of Lip/Groove ([lip.md](lip.md)), and what it changes in the skin of `pm-operations`, which Hollow, Offset Surface, Thicken and Delete and Patch already build on ([hollow.md](hollow.md), [delete-and-patch.md](delete-and-patch.md), the bottom-up construction). How the code is documented is in [writing-docs.md](writing-docs.md).
+
+## Goal
+
+The earlier application has three features that change some Faces of a solid and leave the rest: `draft`, `moveFace` and `dome`. None of the three gets a principle of its own: each gives some Faces of a solid a new Surface, and the result is the regularized image of the boundary, the rule of the offset of a solid ([hollow.md](hollow.md), Principle). This document states that rule once; the feature documents state only their map, their parameters and their cases.
+
+## Principle
+
+**Rule: a local operation gives every Face of a solid an image. The raw image R of the boundary is every Face on its image Surface, every Edge where the images of its Faces meet, every Vertex where its Edges meet. The result is the set of points that R winds around at least once (winding number w ≥ 1).**
+
+This is the rule of the offset of a solid with an image per Face instead of a distance per Face. The changes of topology (an Edge that becomes a step, a Vertex that splits, a Face that vanishes, a wall that runs into a boss) follow from it as in [hollow.md](hollow.md), without a rule of their own. The maps of the features, and for comparison those of the operations that already build on the rule:
+
+| Operation | Image of a chosen Face | Image of every other Face |
+|---|---|---|
+| Move Face (Offset) | its offset by the distance d along its normal | the identity |
+| Draft | every ruling through the neutral curve turned about its foot to the draft angle against the pull ([draft.md](draft.md)) | the identity |
+| Lip/Groove | a Face of the band: its offset by ±h ([lip.md](lip.md)) | the identity |
+| Dome | onto the dome Surface, the identity on the boundary of the Face ([dome.md](dome.md)) | the identity |
+| Hollow | an opened Face: the identity | the offset by ∓t |
+| Delete and Patch | a deleted Face: none, it is a gap | the identity |
+
+### The image of a Face
+
+**Rule: the image of a Face on the Surface S is given by a base Surface S′, a map μ of the parameter plane and a distance d: the image of the point S(u, v) is S′(μ(u, v)) + d · n′(μ(u, v)), with n′ the normal of S′ on the side the Face faces. μ keeps the axes or exchanges them, gives each a sense and adds a shift; it is an isometry of the parameter plane that maps lines along an axis onto lines along an axis.**
+
+The image is a map of the points of the Face, not only a new Surface, because the rule for Edges compares where the two Faces of an Edge take a point of it. The map of the parameters makes it exact and cheap: the image of an Edge that stays an image is its old PCurve under μ (`PCurve::affine_image`, which keeps the parameter of the curve under such a map), and the start values of every search are the old parameters under μ.
+
+| Image | Base Surface S′ | μ | d |
+|---|---|---|---|
+| the identity | S | the identity | 0 |
+| offset (Move Face, Lip, Hollow, Offset Surface, Thicken) | S | the identity | d |
+| draft | the drafted Surface of the Face ([draft.md](draft.md)) | by the kind of S, see below | 0 |
+| rigid motion M (Move Face Translate and Rotate, not built) | S moved by M | the identity | 0 |
+
+A shift alone is not enough for μ, for two reasons the geometry gives. A Cylinder drafted becomes a Cone, and the `Cone` of the kernel widens along its parameter v by its invariant (half opening angle in (0, π/2)): a drafted boss whose Cylinder runs along the pull has its Cone running against it, so v changes its sense. And the drafted Surface over any other curve is the sweep of a ruling along that curve (`SweepSurface`: u along the profile, v along the spine), while the `ExtrusionSurface` it replaces has u along its profile curve and v along its rulings: the axes are exchanged.
+
+With this the skin needs nothing new to find its points: every point it searches is a point at given distances from given Surfaces (`AtDistance`, `MeetingPoint::at_distances` in `pm-geometric-algorithms`), and for a drafted Face the distance from the drafted Surface is 0.
+
+The Dome is not in this table: its map is the identity on the boundary of the Face, but in the interior it is no map of the parameter plane. It needs none, because the Dome changes no Edge and no Vertex (see Regularization).
+
+### Edges from the images of their points
+
+**Rule: an Edge between two Faces is decided at `EDGE_PLACES` + 1 places along it, ends included, by the images of each place under the maps of its two Faces and by the normals of the two image Surfaces at those images.**
+
+| Images of the places | Normals of the image Surfaces at the images | Edge in R |
+|---|---|---|
+| agree at every place | – | its image, the same curve on both image Surfaces |
+| differ at a place | agree at every place, same direction | a step: an image on each image Surface and the step Face between them on the ruled Surface that joins the points of the two images at equal parameter (`ruled_side`, rule (b) of [hollow.md](hollow.md#vertices-that-split)) |
+| differ at a place | differ at a place | sharp: the branch of the intersection of the two image Surfaces through the points beside the old Edge ([hollow.md](hollow.md#edges-from-their-neighborhood)) |
+
+An Edge of a sheet with one Face is its image (sheets are a stage not built, see the open points).
+
+For a sharp Edge the points beside its places are found as today, with one reading made general: **at a place whose images agree, the point of the new Edge is that image, and nothing is searched there.** What the new Edge does at such a place follows from the normals of the two image Surfaces there:
+
+| At a place of a sharp Edge whose images agree | The new Edge there |
+|---|---|
+| the image Surfaces are tangent (an offset of two Faces tangent at an end of the Edge by one distance) | two branches cross in the image; the new Edge runs straight on through it ([hollow.md](hollow.md#edges-with-a-tangent-end)) |
+| the image Surfaces cross (a drafted Face and an undrafted Face tangent to it, at the neutral plane) | an ordinary point of the branch, which is traced to it from a place beside it; the plane across the old Edge is no third condition there, because the new Edge may leave the image across the old one |
+
+The rule replaces the one the skin decides by today (the Faces meet smoothly, `OrientedLaneRef::meets_smoothly`, and they move by the same number, `same_distance`), and it gives the same for every offset, because for S′ = S and μ the identity the images of a point P are P + d_a · n_a and P + d_b · n_b, and an offset keeps the normals:
+
+| Edge in an offset | Images | Normals | Today | The rule |
+|---|---|---|---|---|
+| tangent, the same distance | agree: \|n_a − n_b\| · d within the resolution | – | image | image |
+| both Faces at distance 0 | agree: both are P | – | image | image |
+| tangent, different distances | differ by \|d_a − d_b\| | agree | step | step |
+| sharp, not both at distance 0 | differ | differ | sharp | sharp |
+| tangent, distances that differ by no more than the linear resolution | agree | – | step (the numbers differ) | image: a step lower than the resolution is no Face |
+
+The last row is the only difference, and there the rule is right. An Edge stored as smooth between two Faces whose base is their own Surface needs no evaluation of normals, as today.
+
+The rows a draft and a move produce, by the same rule:
+
+| Edge | Images | Normals | Result |
+|---|---|---|---|
+| between a drafted Face and an undrafted one, in the neutral plane (the parting Edge) | agree: the foot of a ruling stays | – | image: the Edge stays |
+| between a drafted Face and an undrafted one, off the neutral plane (the top of a drafted wall) | differ | differ | sharp: the drafted Surface cut with the top |
+| between two drafted Faces at a corner between two drafted walls | differ | differ | sharp: the two drafted Surfaces cut |
+| between two drafted Faces tangent along a ruling (a Plane tangent to a Cylinder) | agree: their neutral curves are tangent at the common foot, so both rulings become the one ruling of both drafted Surfaces there, with the length along it kept | – | image: the turned ruling, still tangent |
+| between a drafted Face and an undrafted Face tangent to it, where the two image Surfaces cross beside the Edge (at a convex round: a drafted Plane beside the undrafted round on the side of the neutral plane the part narrows towards, a drafted round beside an undrafted Plane on the other side) | differ off the neutral plane, agree on it | differ | sharp: the neighbour is cut back along the curve in which the drafted Surface crosses it. The new Edge leaves the parting Vertex along the parting Edge of the neighbour, so the neighbour gets a corner of angle 0 there and the drafted Face one of a straight angle; the topology stays. **Not built:** the skin seeks each point of the new Edge from the point of the old Edge at its place, where the two image Surfaces touch to second order, and the search there has two symmetric branches and no start that chooses one (`MeetingPoint::at_distances`; `LiftedCurve::reaching` has the same symmetry at corners); the draft fails with `EdgeLost` and the Edge. One rule would build it for every user of the skin: start the search displaced across the old Edge by the reach of the touch, √(2 · gap / \|Δκ\|) (`second_order_reach`), towards the Face the other image enters, at Edges and at corners. It costs a change of the start of the points beside sharp Edges and of the corner points in `skin`, with tests for every row of the tables of Edges |
+| the same pairs on the opposite sides of the neutral plane, where the drafted Surface moves away from the neighbour | differ | differ | the image Surfaces do not meet beside the Edge: `EdgeLost` with the Edge |
+| between a moved Face and a neighbour at an angle | differ | differ | sharp: the neighbour grows or is cut back to the offset |
+| between two moved Faces tangent to each other | agree | – | image |
+| between a moved Face and an unmoved Face tangent to it | differ | agree | step |
+| between two Faces that are not chosen | agree | – | image: the Edge stays |
+
+### Vertices from the images
+
+**Rule: a Vertex whose images under the maps of all its Faces agree is its image; otherwise it is the point the corners of its Faces end at, each a point at the given distances from the base Surfaces of its Faces.** The rows for steps, for Vertices that split and for Faces that vanish are those of the skin, unchanged ([hollow.md](hollow.md#vertices-that-split), [hollow.md](hollow.md#faces-that-vanish)).
+
+### Rounds and chamfers
+
+**Rule: a round or a chamfer is no Face with a shape of its own. It is the blend of the sharp Edge between its two supports with its cross section, and the Body records it as that (`BlendKind`, set by the operation that builds it). A local operation acts on the solid without the blends that touch what it changes: they are taken out, the sharp Edges under them come back, the operation maps the Faces of that solid, and each blend is built again on its Edge in the result, with its cross section and its name.**
+
+Without the rule the blend would be a Face like any other, with the identity as its image: the changed Face would be cut with the old blend Surface, which was tangent to the place the Face has left, and the result is a crease where it meets it at all and no valid Body where it does not.
+
+**The blends taken out** are the smallest set T of blend Faces of the solid (`BlendKind::Section`, `Corner` and `End`) with:
+
+1. every blend one of whose supports gets an image other than the identity;
+2. every blend that itself gets an image other than the identity (a blend the user chose): its own image is not applied, since it has no shape to move, and it is built again like the others;
+3. every blend that shares an Edge with a blend of T: a corner Face and the three blends that meet in it, two blends that meet in a mitre, a blend that stands on another, the end Face of a blend. What one blend makes of the end of another is rebuilt with both.
+
+A local operation whose images other than the identity all lie on blends changes nothing and is refused by its feature (`Parameter.OnlyBlends`): the size of a round is changed in its feature.
+
+**The order.** The blends are taken out together, and built again in one operation of the blend, in the order its rounds have: a blend whose support is another blend of T after that one, and of blends that do not depend on each other the larger first (a ball rolls on over a larger round where it cannot over a smaller one). This is the order the blend rebuilds older rounds in (the blend continuation design, the re-blend), by the same function.
+
+**The Edge of a blend in the result** is the set of Edges between the Faces that carry the names of its two supports, which every Face keeps under a local operation. Its cross section is the one it had: the radius, the chamfer's measures, and a course by its values at the same shares of the length of the Edge.
+
+| Situation | Result |
+|---|---|
+| no blend touches what the operation changes | the operation as it is; nothing is taken out |
+| a chosen Face beside a round or a chamfer on one of its Edges | the blend is taken out, the Face moves on the sharp solid, the blend is built again: it follows the Face, tangent to it as before |
+| a chosen Face and the round beside it both chosen, or a tangent chain of Faces and rounds chosen | as above: the rounds are in T by rule 1, and their own images are not applied |
+| only rounds or chamfers chosen | `Parameter.OnlyBlends` with the Faces |
+| rounds that meet in a corner Face, one of them on a changed support | all of them and the corner are taken out and built again (rule 3) |
+| a round whose supports stay, mitred with one that is taken out | taken out and built again with it (rule 3) |
+| a uniform offset of every Face (Hollow, Thicken of a closed sheet) | the operation as it is: every Face is offset, a round with its supports, and the offset of a round of radius r between supports offset by d is the round of radius r ∓ d between them. This is the special case in which the image of the blend Face is already the blend of the images; it is tested against the general case, with the radius r ∓ d as the section built again |
+| the supports of a blend share no Edge in the result (the moved Face has left its neighbour) | `Operation.Offset.BlendLost` with the name of the blend |
+| the blend does not fit its Edge in the result (the ball no longer fits, the chain runs out) | the error of the blend, with the name of the blend (`Operation.Offset.Blend`) |
+| a blend of T that cannot be taken out (see the stages) | `Operation.Offset.BlendInTheWay` with the blend: the operation is refused rather than built against the old blend Surface |
+
+**Stages.** Taking a blend out is `unblend` of `pm-operations` (`blend/reblend.rs`), which the blend uses to rebuild an older round in the way of a new one. It takes out a band of a constant circular section between two supports that ends at Vertices. Stage 1 makes it the general function for bands and moves the rule above into the local operation: a round and a chamfer; a band that is a ring (the round around the foot of a boss) and one that ends at Vertices; a constant cross section. Stage 2 adds what the closure of rule 3 brings in: corner Faces (the sharp Vertex of three supports), mitres, end Faces, and cross sections with a course. Until stage 2 is built, a set T with any of these is `BlendInTheWay`.
+
+### Regularization
+
+As in [hollow.md](hollow.md) (Computation: the winding number is additive), only valid solids are built:
+
+1. Where R keeps the topology of the solid and runs into nothing, R bounds the result.
+2. Where it runs into itself at a feature at inner Loops or at a cavity (`SkinError::LoopsPass`, `SkinError::Crosses`), the solid B is decomposed into B₀ ∓ M; every piece gets the same images, a cap the image of the Face of its foot, and the results are combined by the Boolean (`solid_offset`). A piece every Face of which has the identity as its image is its own result: a hole that a drafted wall runs into is not offset, only subtracted again.
+3. Everything else fails with the error of the skin.
+
+The Dome follows the same two computations without the skin, because it changes one Face and no Edge. With F the domed Face, D the dome and T the solid between them, R = ∂B − F + D = ∂B ± ∂T, so w_R = w_B ± w_T: the result is B ∪ T where the dome lies on the side F faces, B − T where it lies in the material. Where D meets no Face of B but the neighbours of F along its boundary, R is embedded and bounds the result: F on the Surface D with its Loop (computation 1). Otherwise the Boolean of B and T is the result, exactly, whatever T meets (computation 2); see [dome.md](dome.md).
+
+### What the rule gives and the skin does not build
+
+The rule defines a result in every row below. The skin builds only raw images that keep the topology, with the changes [hollow.md](hollow.md) lists; the rest fails with the object that shows it and stays open there, for every operation on the skin at once. No feature gets a rule of its own for it.
+
+| Situation | By the rule | Today |
+|---|---|---|
+| a Face of several Loops whose image is turned inside out everywhere (the wall of a through hole moved towards its axis by its radius or more) | it drops out: the hole closes | `SurfaceEnds` with the Face: a gap that is no disc ([hollow.md](hollow.md#faces-that-vanish)) |
+| the whole raw image is turned inside out (a plate thinner than the distance its top moves into it) | nothing is left | `Collapses` or `LoopsPass` with the object that shows it; an empty result arises only from the Boolean of decomposed pieces |
+| an Edge collapses and none of its Faces vanishes (a neighbour that runs out partly: a chamfer a drafted wall narrows to a point) | two Faces exchange their neighbours | `Collapses` with the Edge ([hollow.md](hollow.md), open points 1 and 2) |
+| the image of a Face runs into a part of the solid that is no feature at inner Loops (a moved wall that reaches a rib) | the union | `Crosses` with the two Faces |
+
+### One plan, then the Body replaced
+
+Every Body with a chosen Face is planned before the World changes, built new beside the old one, checked for Faces that cut each other, and only then replaces the old one under its name, as in Delete and Patch ([delete-and-patch.md](delete-and-patch.md), section 3). If anything fails, the World is as it was. Bodies without a chosen Face are not touched.
+
+**Names.** Every Face keeps its name: a moved or drafted Face is the same Face on a new Surface (the caller of Lip names the Faces of its band, [lip.md](lip.md)). A step Face is named `Side(Edge)` after the Edge it stands on, as in Offset Surface and Hollow. New Edges and Vertices are named by the namer at the end of the feature, from the Faces they lie between. Thus the Edges between Faces that keep their names keep theirs too, and references of later features survive the feature and its suppression.
+
+**Scope.** The chosen Faces are Faces of solids. A Face of a sheet fails with `Parameter.NotSolid`; local operations on sheets are a stage of their own (open points).
+
+## Algorithm
+
+### Reused
+
+- `pm-operations`, module `skin`: the plan in the order of the dimension (`planned`), the points beside sharp Edges (`beside`), the corner points (`corner_point`), steps (`step_plan`, `step_vertex_plan`, `ruled_side` of the module `ruled`), Vertices that split (`split`) and Faces that vanish (`gap`).
+- `pm-operations`, module `solid_offset`: the decomposition at Shells and at features at inner Loops, the caps and the Boolean that combines the pieces.
+- `pm-geometric-algorithms`: `AtDistance`, `MeetingPoint::at_distances`, `MeetingPoint::leaving_touch`, `LiftedCurve`, `GeometricAlgorithmsSurface::branch_near`, `GeometricAlgorithmsSurface::offset_with_room`.
+- `pm-geometry`: `Surface::straight_beyond`, which runs a Surface on straight beside its Face, so that images of Faces tangent where they meet part beyond; `PCurve::affine_image` for the PCurves under μ.
+- `pm-face-algorithms`: `crossing_faces` for the check of the new Body.
+
+### New or changed
+
+1. **`FaceImage`** (`pm-operations`, module `skin`, public): the base Surface (none: the old one), the map μ and the distance d of one Face. Constructors `FaceImage::identity()`, `FaceImage::offset(d)` and `FaceImage::onto(surface, map)`. μ is a `Frame2` of `pm-geometry`, the type the kernel has for an isometry of the parameter plane: μ(u, v) = `Frame2::global`((u, v)), and a PCurve is carried by `PCurve::affine_image` with the axes and the origin of the frame. No new type is needed. Invariants of `FaceImage`: the axes of μ lie along the axes of the plane (established by the constructor, which asserts it); the base Surface is regular over the image of the box the Face needs (established by the plan, which fails with `SkinError::SurfaceEnds` otherwise).
+2. **`OperationsWorld::offset_solid`** takes `image: impl Fn(FaceId) -> FaceImage` in place of `distance: impl Fn(FaceId) -> f64`. Every caller (Hollow) passes `FaceImage::offset`; there is no second function. Its precondition "not every distance is 0" becomes "not every image is the identity". `OperationsWorld::offset_faces`, which offsets the Faces of a sheet by one distance, is not changed.
+3. **`Moving`** (module `skin`) is built from a `FaceImage`: the base Surface run on straight beyond the image of the box of the Face, μ, the distance, the signed distance and the box. `FacePlan::shift`, the move of the parameters that an offset Surface adds, is composed with μ.
+4. **`edge_kind`** decides by the rule above (images and normals at the places), in place of `meets_smoothly` and `same_distance`; the image of a Vertex likewise. `beside` takes the image at a place whose images agree and marks it as a touch only where the normals of the image Surfaces agree there. The lever of the comparison of the normals is the longest distance by which the maps move any place of the Edge (`PlaceImages::along`), not the move of the one place: at a place that does not move, the foot of a drafted ruling on the neutral plane, a lever of 0 would make every pair of normals agree and every Edge there a touch. For an offset it is the larger of the two distances, as before.
+5. **A piece of a decomposed solid whose every image is the identity** is returned as it is (`solid_offset::regularized`); today every piece is given to the skin, whose precondition excludes it.
+6. **The check of the new Body is asked only of what changed.** `FaceAlgorithmsBodyRef::crossing_faces` gets a sibling that takes the Faces to ask about and tests each against every Face it shares no Edge and no Vertex with. The skin passes the Faces whose image is not the identity and the Faces with an Edge or a Vertex that is not its own image: two Faces that keep their Surface and their Loops are the point sets they were, and they did not cut each other in the valid solid. In a Hollow almost every Face has changed, and the answer is that of all pairs.
+7. **The smooth closure of Faces** moves from `pm-features` (`SurfacePlacement::smooth_neighbours`) to `pm-oriented-geometry`, the lowest crate that knows `OrientedLaneRef::meets_smoothly`, as an extension of the World: the Faces joined to given Faces through chains of Edges along which their Faces meet smoothly for a lever, in the order they are reached. `SurfacePlacement::smooth_neighbours` (which keeps its split into adjacent and reachable Faces), the view `smooth_neighbours_view` of `pm-api` and Draft call it, all with the lever of today, the diagonal of the box of the Shells of the Faces.
+8. **The texts of `Operation.Offset.*`** speak of an offset distance ("the distance is too large for the faces beside it"), which a draft does not have. They are reworded so that they hold for every local operation: the Faces "moved" instead of "offset", "this far" instead of "the distance". The codes and `OperationKind::OffsetSolid` stay: every image is the offset of a base Surface.
+
+### Tolerances
+
+| Decision | Kind of quantity | Function and tolerance | `Within` |
+|---|---|---|---|
+| the images of a place agree | lengths, two computed points | `p_a.coincides(p_b, LINEAR_RESOLUTION)` | agree: one point within the resolution |
+| the normals at the images agree (step or sharp) | directions, with the lever of the Edge: the longest distance by which the maps move a place of it | `n_a.is_same_direction_within(n_b, lever, LINEAR_RESOLUTION)` | – (a yes or no of the helper) |
+| the base Surface is regular over the box | by the kind of the base: `offset_with_room` for an offset, the proof of the sweep for a drafted Surface ([draft.md](draft.md)) | theirs | not regular: `SurfaceEnds`, no Surface is proven there |
+
+The tolerances of the points, branches and corners are those of the skin, unchanged.
+
+## Contracts
+
+The operation fails with the errors of the skin and of the offset of a solid, unchanged: `SkinError` (`SurfaceEnds`, `Collapses`, `Steps`, `Crosses`, `VertexSplits`, `LoopsPass`, `EdgeLost`, `Unclosed`) and `SolidOffsetError::Boolean`. The features report them as `OperationFailure { operation: OperationKind::OffsetSolid, error: OperationError::Skin(…) | OperationError::Boolean(…), objects, position }`, with the IDs translated into names (`skin_objects`), as Hollow does; their codes are `Operation.Offset.*` and `Operation.Boolean.*`. The result is a list of solids; it is empty where the Boolean of decomposed pieces leaves nothing. The World is unchanged after a failure.
+
+## Costs
+
+For a solid of F Faces and E Edges, of which c Faces are changed (chosen, or beside a chosen one):
+
+- **The plan, away from the chosen Faces:** both images are the identity, an Edge stored as smooth or between two unmoved Faces is decided without an evaluation, and nothing is searched: O(F + E) entries of the plan.
+- **The plan, at the chosen Faces:** per sharp Edge `EDGE_PLACES` + 1 point problems and a trace of the branch, per Vertex at them a corner point (three distances, Newton), per step a ruled Face. O(Edges of the chosen Faces) searches.
+- **The new Body:** O(F + E) new objects. This is the largest cost on a large part, and it is a cost in memory as well: nothing of the new Body is shared with the state before the feature. By the measure of the module `arena` in `pm-arena` (6.4 GB for 300 full copies of a World of 20,000 Faces) a Body costs about 1 kB per Face with its Edges, Lanes and Vertices, so a Draft on a part of 2000 Faces adds about 2 MB to the history where the changed Faces alone would add a few kB (open point 1).
+- **The check of the new Body:** c · F box tests and an intersection per pair of Faces apart whose boxes meet, instead of F² for all pairs.
+- **Decomposed:** per feature at inner Loops a copy of the solid of which the piece is kept (as `solid_offset` builds its pieces today), its plan where an image of it is not the identity, and a Boolean.
+- **Memory of the plan:** one `FaceImage` per Face: an analytic Surface by value (at most about 120 bytes) or an `Arc` to a procedural one, the map (a `Frame2`, 48 bytes) and a distance.
+
+A realistic part of the library (2000 Faces, a draft of 40 walls with 4 sharp Edges each) costs 2000 entries of the plan, 160 traces, a copy of the Body, and about 100 changed Faces checked against the rest.
+
+## Tests
+
+- **Unit tests of the rule** (`pm-operations`, module `skin`): every row of the three tables of Edges, with an offset and with a replaced Surface; the step row with distances 1 and 1 + half the linear resolution, which is an image (against the general case: the same Body as with distance 1 on both); a replaced Surface whose map exchanges the axes and one that reverses a sense, each against the same Surface built with the parameters of the old one.
+- **The rule replaces the old one:** every existing test of the skin, of Offset Surface, Thicken, Hollow and Delete and Patch builds the same shapes, and every part test of the folders `hollow`, `offset`, `thicken`, `delete` and `delete-face` keeps its snapshot.
+- **Identity pieces:** a block with a hole near a wall; the wall moved into the hole: the hole is cut out of the moved block, with the volume by hand.
+- **The check of what changed:** against `crossing_faces` over all pairs, the same answer on every operation test of the skin.
+- **Smooth closure:** a block with a rounded vertical Edge: from one side Face the closure is the side, the round and the other side; a sharp Edge stops it; the result of `SurfacePlacement::smooth_neighbours` is unchanged.
+
+## Found in the kernel
+
+Found while this document was checked against the code, and how each stands now.
+
+1. **A step Face that cuts another Face is a panic, not a failure.** `skin::solid_skin` (`kernel/crates/operations/src/skin.rs`, lines 2541 to 2550) asks `crossing_faces` of the new solid and maps both Faces of the pair back to their sources with an `expect`. A step Face is the image of no Face (`Skin::faces` lists only images), so a pair with a step Face ends in that `expect`. `SkinError::Crosses(FaceId, FaceId)` has no way to name a step either. A Move Face with a step and every Lip can meet it; the failure has to name the step by its Edge. Built: `SkinError::Crosses` names two `SkinFace`s, an image by its Face and a step by its Edge, and `Skin::source` maps a Face of the new solid back to it.
+2. **A piece without a moved Face violates the precondition of the skin.** `solid_offset::regularized` (`kernel/crates/operations/src/solid_offset.rs`, lines 447 and 504) gives every piece of a decomposed solid to `skin::solid_skin`, whose plan asserts that not all distances are 0 (`skin.rs`, line 1929). A Hollow whose opened Faces are a hole and both Faces it runs through, on a solid that is decomposed because a wall grows into that hole, reaches it. Read from the code, not run. Built by change 5: such a piece is returned as a copy under the names of the result, and the operation test of a side moved into a hole beside it reaches it.
+3. **A stale comment.** `revolve` in `kernel/crates/geometric-algorithms/src/create.rs` (line 1341) says that a curve with no analytic Surface of revolution has no Surface at all; `pm-operations` (module `sweep`) carries such a curve on the sweep Surface about a circle. The comment was corrected before this was built.
+
+## Open points
+
+None. Decided at the sign-off:
+
+1. **The local operations are built on the skin as it is: a new Body,** as Delete and Patch is signed off, about 1 kB per Face of the Body per feature in the history. Building in place (the Faces, Edges and Vertices whose plan is their own geometry keep their IDs, O(changed) time and memory, the decomposed case still built new by the Boolean) changes no shape. It is an optimization of `skin::built` for all its callers that keep distance 0 somewhere (Delete and Patch, Hollow of a piece, the local operations), tested against the new Body, and it is built when a measurement on the largest part of the library with a local operation asks for it.
+2. **What the rule gives and the skin does not build** (table above): the collapses without a Face that vanishes (among the old `draft-consumes-neighbour` parts), holes that close, images that run into the solid. There is no rule for them in the features; they fail cleanly with the object until the skin builds it, for all its users at once.
+3. **Sheets are a stage after the solids,** when a part needs it; until then `Parameter.NotSolid`. The plan of the skin takes any set of Faces; Draft and Move Face on Faces of sheets follow with `FaceImage` unchanged.
+4. **Move Face Translate and Rotate are a later stage of Move Face** ([move-face.md](move-face.md)). They are the rigid motion row of the table of images; the step between a moved Face and an unmoved Face tangent to it is then the ruled Surface between the two images, which is no longer along a normal.
+
+## Links
+
+Linked from [hollow.md](hollow.md) ("The raw offset, object by object"), the bottom-up construction, [delete-and-patch.md](delete-and-patch.md) ("Changes to the skin"), [offset-surface.md](offset-surface.md) (the offset of a drafted Surface), [pattern.md](pattern.md) (sections 8 and 17, the rows of Move Face and Draft) and `README.md` (Move Face, Draft). Still to add with the features that need them:
+
+- [pattern.md](pattern.md), sections 8 and 17: the row for Dome, with its feature.
+- `README.md`: Dome and Lip in the list of features, each with its feature.

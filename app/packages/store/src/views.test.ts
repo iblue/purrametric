@@ -315,9 +315,11 @@ describe('activeView', () => {
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     },
     awaiting: [],
     previewable: true,
+    expressions: [],
     accepted: null,
     previewMode: 'full',
     reference: 'Main',
@@ -331,6 +333,7 @@ describe('activeView', () => {
     connectors: null,
     instances: [],
     seedParameters: [],
+    fillet: null,
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
@@ -369,6 +372,7 @@ describe('shownAnswer', () => {
     connectors: null,
     instances: [],
     seedParameters: [],
+    fillet: null,
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
@@ -438,6 +442,7 @@ function initial(): AppState {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: REGION_NAMES,
+    specNumbers: () => [],
   }).store.getState();
 }
 
@@ -454,9 +459,11 @@ function page(reference: 'Base' | 'Main'): Mode {
         propagatesOver: 'bodyAsRounded',
         overflow: 'byConvexity',
         crossSection: { type: 'circular' },
+        transition: 'straight',
       },
       awaiting: [],
       previewable: true,
+      expressions: [],
       accepted: null,
       previewMode: 'ghost',
       reference,
@@ -495,6 +502,7 @@ describe('bodyNames and isReady', () => {
       rollback: 0,
       canUndo: false,
       canRedo: false,
+      variables: [],
       appearance: { part: null, features: [], faces: [] },
     };
     expect(isReady(initial())).toBe(false);
@@ -511,6 +519,7 @@ describe('selectedFeature', () => {
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' as const },
     warnings: [],
   };
@@ -519,6 +528,7 @@ describe('selectedFeature', () => {
     rollback: 2,
     canUndo: false,
     canRedo: false,
+    variables: [],
     appearance: { part: null, features: [], faces: [] },
   };
 

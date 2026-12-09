@@ -36,6 +36,7 @@ const PART_FEATURE = (faces: 'merged' | 'perCageFace'): FeatureView => ({
   suppressed: false,
   hidden: false,
   consumedBy: null,
+  drivers: [],
   status: { type: 'ok' },
   warnings: [],
 });
@@ -68,6 +69,7 @@ class CageKernel {
       rollback: this.features.length,
       canUndo: true,
       canRedo: false,
+      variables: [],
       appearance: { part: null, features: [], faces: [] },
     };
   }
@@ -183,6 +185,7 @@ async function started(): Promise<{ app: App; transport: ScriptedTransport; kern
     fonts: memoryFonts(),
     now: () => 0,
     specNames: { names: () => [], renamed: (spec) => spec },
+    specNumbers: () => [],
   });
   await app.actions.start();
   return { app, transport, kernel };
@@ -197,7 +200,11 @@ const OPEN = async () => {
 describe('opening a cage', () => {
   it('inserts the feature with an empty cage, opens it and holds the cage and its surface', async () => {
     const { app, transport } = await OPEN();
-    expect(transport.requestsOf('edit')[0]?.edit).toEqual({ type: 'insert', spec: { type: 'subd', faces: 'merged' } });
+    expect(transport.requestsOf('edit')[0]?.edit).toEqual({
+      type: 'insert',
+      spec: { type: 'subd', faces: 'merged' },
+      expressions: [],
+    });
     expect(transport.requestsOf('openSubd')).toHaveLength(1);
     const state = app.store.getState();
     expect(state.mode).toEqual({ kind: 'subd', feature: FEATURE });
@@ -482,6 +489,7 @@ describe('finishing and cancelling', () => {
       type: 'replace',
       feature: FEATURE,
       spec: { type: 'subd', faces: 'perCageFace' },
+      expressions: [],
     });
     expect(kernel.faces).toBe('perCageFace');
   });

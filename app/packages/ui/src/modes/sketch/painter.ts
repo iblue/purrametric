@@ -121,8 +121,11 @@ export const FLAT_EDGE_WIDTH = 1;
 
 /** The texts the painter writes, from the translations. Symbols are drawings (see `drawBadge`), no text. */
 export interface SketchLabels {
-  /** The text of a dimension with its value and unit, of the sketch or offered on references. */
-  dimension(constraint: Pick<ValueConstraint, 'type' | 'value'>): string;
+  /**
+   * The text of a dimension with its value and unit, of the sketch or offered on references; marked with Σ if it
+   * follows an expression of variables (`driven`).
+   */
+  dimension(constraint: Pick<ValueConstraint, 'type' | 'value'>, driven: boolean): string;
   /** The name of a work plane of a 3D sketch. */
   workPlane(plane: WorkPlane): string;
   /** The label of a turn of the flat of a Surface Sketch, e.g. +1. */
@@ -354,7 +357,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
           : dimension.label && vec3.add(dimension.anchor, dimension.label);
       const box = paintDimension(context, projection, overlay.pixel, {
         dimension,
-        text: paint.labels.dimension(constraint.constraint),
+        text: paint.labels.dimension(constraint.constraint, dimension.expression !== null),
         label,
         color: lit ? DIMENSION_COLORS.hover : selected ? DIMENSION_COLORS.selected : DIMENSION_COLORS.normal,
         selected,
@@ -380,7 +383,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         ? SKETCH_COLORS.selected
         : SKETCH_COLORS.label;
     if (isDimension(constraint.constraint)) {
-      const text = paint.labels.dimension(constraint.constraint);
+      const text = paint.labels.dimension(constraint.constraint, false);
       labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, ink, placed) });
       continue;
     }
@@ -402,7 +405,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   if (placing && isDimension(placing.candidate.constraint)) {
     paintDimension(context, projection, overlay.pixel, {
       dimension: placing.candidate.dimension,
-      text: paint.labels.dimension(placing.candidate.constraint),
+      text: paint.labels.dimension(placing.candidate.constraint, false),
       label: placing.label,
       color: DIMENSION_COLORS.preview,
       selected: false,

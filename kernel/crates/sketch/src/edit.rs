@@ -12,6 +12,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+use pm_expression::{Expression, ExpressionError, Number, Value};
 use pm_geometry::{CubicEnds, CurveEval};
 
 use crate::curve::beyond_resolution;
@@ -238,13 +239,27 @@ pub enum SketchEdit {
         /// The radius of the arc, in mm.
         radius: f64,
     },
-    /// Change the value of a dimension; the constraint keeps its name. Fills a gap: editing a dimension is the most
-    /// frequent change of a sketch, and deleting and adding the constraint would give it a new name.
+    /// Change the value of a dimension; the constraint keeps its name. A typed value replaces an expression: a
+    /// dimension that followed one ([`crate::SketchConstraint::expression`]) stops following it. Fills a gap: editing
+    /// a dimension is the most frequent change of a sketch, and deleting and adding the constraint would give it a new
+    /// name.
     SetValue {
         /// The dimension.
         constraint: SketchRef,
         /// The new value, checked against the range of the dimension (see [`Constraint::check_value`]).
         value: f64,
+    },
+    /// Set the value of a dimension to the value of an expression, as the kind of the dimension takes it
+    /// ([`Constraint::number_kind`], [`pm_expression::NumberKind::accept`]), and the expression it follows
+    /// afterwards ([`crate::SketchConstraint::expression`]): the expression where it names a variable, none where it
+    /// names none and only its value counts. The constraint keeps its name.
+    SetExpression {
+        /// The dimension.
+        constraint: SketchRef,
+        /// The expression the dimension follows afterwards; none for none.
+        expression: Option<Expression>,
+        /// The value of the expression under the variables of the part, with its quantity.
+        value: Value,
     },
     /// Change what a text shows (its string and font); the text keeps its name, its points and the constraints on
     /// them. Fills a gap: the user edits the string of a text, and deleting and adding it would give it a new name.
@@ -509,6 +524,130 @@ impl Sketch {
         })
     }
 
+    /// The sketch with the values of the named dimensions set and nothing else changed: no point moves and nothing is
+    /// solved, the analysis stays that of the last structural change. Fills a gap: the variables of a part set the
+    /// values of the dimensions they drive into a sketch feature, which solves with them when it regenerates, from the
+    /// positions it stores.
+    ///
+    /// # Parameters
+    /// - `values`: the dimensions by name, each with its new value in the unit of the dimension (mm, rad, plain).
+    ///
+    /// # Returns
+    /// The sketch with the new values.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] for one that is no dimension;
+    /// [`SketchError::OutOfRange`] for a value outside the range of its dimension (see [`Constraint::check_value`]).
+    /// The sketch is left as it was.
+    ///
+    /// # Cost
+    /// O(log n) per name to find it, and the copy of the changed constraints.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{Constraint, Sketch, SketchObject, ValueConstraint};
+    /// # use pm_geometry::Frame;
+    /// # use pm_naming::{Name, Token};
+    ///
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// # let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), frame);
+    /// let (sketch, a) = sketch.add_point(Vec3::new(0.0, 0.0, 0.0))?;
+    /// let (sketch, b) = sketch.add_point(Vec3::new(10.0, 0.0, 0.0))?;
+    /// let distance = Constraint::Value(ValueConstraint::PointPointDistance { a, b: b.clone(), value: 10.0 });
+    /// let (sketch, d) = sketch.add_constraint(distance)?;
+    /// let changed = sketch.with_values(&[(d.clone(), 25.0)])?;
+    /// // The value changes; the point stays where it was until the sketch is solved.
+    /// let SketchObject::Constraint(c) = changed.object(&d)? else { unreachable!() };
+    /// assert_eq!(changed.constraint(c).constraint.value(), Some(25.0));
+    /// let SketchObject::Point(p) = changed.object(&b)? else { unreachable!() };
+    /// assert_eq!(changed.point(p).position, sketch.point(p).position);
+    /// # Ok::<(), pm_sketch::SketchError>(())
+    /// ```
+    pub fn with_values(&self, values: &[(Name, f64)]) -> Result<Sketch, SketchError> {
+        let mut sketch = self.clone();
+        for (name, value) in values {
+            sketch.put_value(name, *value)?;
+        }
+        Ok(sketch)
+    }
+
+    /// The sketch with the expressions of the named dimensions set or removed and nothing else changed: no value, no
+    /// point, no analysis. Fills a gap: a variable of the part is renamed, which rewrites the expressions that name it
+    /// and changes no value, so the sketch is not solved again.
+    ///
+    /// # Parameters
+    /// - `expressions`: the dimensions by name, each with its new expression or none.
+    ///
+    /// # Returns
+    /// The sketch with the new expressions.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] for an expression on a name
+    /// that is no dimension. The sketch is left as it was.
+    ///
+    /// # Cost
+    /// O(log n) per name to find it, and the copy of the changed constraints.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_expression::Expression;
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{Constraint, Sketch, SketchObject, ValueConstraint};
+    /// # use pm_geometry::Frame;
+    /// # use pm_naming::{Name, Token};
+    ///
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// # let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), frame);
+    /// let (sketch, a) = sketch.add_point(Vec3::new(0.0, 0.0, 0.0))?;
+    /// let (sketch, b) = sketch.add_point(Vec3::new(10.0, 0.0, 0.0))?;
+    /// let distance = Constraint::Value(ValueConstraint::PointPointDistance { a, b, value: 10.0 });
+    /// let (sketch, d) = sketch.add_constraint(distance)?;
+    /// let width = Expression::parse("=width").expect("an expression");
+    /// let driven = sketch.with_expressions(&[(d.clone(), Some(width.clone()))])?;
+    /// let SketchObject::Constraint(c) = driven.object(&d)? else { unreachable!() };
+    /// assert_eq!(driven.constraint(c).expression, Some(width));
+    /// # Ok::<(), pm_sketch::SketchError>(())
+    /// ```
+    pub fn with_expressions(&self, expressions: &[(Name, Option<Expression>)]) -> Result<Sketch, SketchError> {
+        let mut sketch = self.clone();
+        for (name, expression) in expressions {
+            sketch.put_expression(name, expression.clone())?;
+        }
+        Ok(sketch)
+    }
+
+    /// Sets the expression of the dimension `name` or removes it, the one place of this rule.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] for a name that is no
+    /// constraint, or an expression on a constraint without a value.
+    fn put_expression(&mut self, name: &Name, expression: Option<Expression>) -> Result<(), SketchError> {
+        let id = self.constraint_id(name)?;
+        if expression.is_some() && self.constraint(id).constraint.value().is_none() {
+            return Err(SketchError::WrongEntityKind(name.clone()));
+        }
+        self.set_expression(id, expression);
+        Ok(())
+    }
+
+    /// Sets the value of the dimension `name`, the one place of this rule.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] for one that is no dimension;
+    /// [`SketchError::OutOfRange`] for a value outside the range of the dimension.
+    fn put_value(&mut self, name: &Name, value: f64) -> Result<(), SketchError> {
+        let id = self.constraint_id(name)?;
+        let changed = self
+            .constraint(id)
+            .constraint
+            .with_value(value)
+            .ok_or(SketchError::WrongEntityKind(name.clone()))?;
+        changed.check_value()?;
+        self.set_constraint(id, changed);
+        Ok(())
+    }
+
     /// Changes what the text `entity` shows; it keeps its name and its points.
     ///
     /// # Errors
@@ -722,14 +861,36 @@ impl Sketch {
             }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created)?;
+                self.put_value(&name, *value)?;
+                self.put_expression(&name, None)?;
+                Ok(Vec::new())
+            }
+            SketchEdit::SetExpression {
+                constraint,
+                expression,
+                value,
+            } => {
+                let name = self.reference(constraint, created)?;
                 let id = self.constraint_id(&name)?;
-                let changed = self
+                let kind = self
                     .constraint(id)
                     .constraint
-                    .with_value(*value)
-                    .ok_or(SketchError::WrongEntityKind(name))?;
-                changed.check_value()?;
-                self.set_constraint(id, changed);
+                    .number_kind()
+                    .ok_or_else(|| SketchError::WrongEntityKind(name.clone()))?;
+                let accepted = kind.accept(*value).map_err(|error| match error {
+                    ExpressionError::WrongQuantity { found } => SketchError::WrongQuantity {
+                        dimension: name.clone(),
+                        found,
+                    },
+                    other => {
+                        unreachable!("the kind of a dimension takes every finite real value of its quantity: {other:?}")
+                    }
+                })?;
+                let Number::Real(accepted) = accepted else {
+                    unreachable!("a dimension is no count")
+                };
+                self.put_value(&name, accepted)?;
+                self.put_expression(&name, expression.clone())?;
                 Ok(Vec::new())
             }
             SketchEdit::SetText { entity: e, content } => {

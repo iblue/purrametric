@@ -1,20 +1,25 @@
-//! The procedural surface of a blend: the envelope of the balls of the cross section along an edge, a channel surface,
-//! for every blend that does not fold to an analytic type (see `Surface::blend` of the geometric algorithms).
+//! The procedural surface of a blend: the cross sections of the balls along an edge, for every blend that does not
+//! fold to an analytic type (see `Surface::blend` of the geometric algorithms).
 //!
 //! **Definition.** To every parameter u of the edge belongs a ball of radius r(u) whose centre lies in the plane
-//! perpendicular to the edge at edge(u) and on the side `centre` of both supports, at distance r from each. The
-//! surface is the envelope of these balls: at u the circle in which neighbouring balls meet, the cross section, with
-//! its centre M, the radius vector X to the shoulder point (the point of the circle nearest to the edge) and Y a
-//! quarter turn further in the direction of growing v: S(u, v) = M(u) + cos v · X(u) + sin v · Y(u). The surface
-//! reaches beyond the contact points (the whole circle), so that v measures the place on the cross section
-//! independently of them; the face of a blend is the band between its contact curves.
+//! perpendicular to the edge at edge(u) and on the side `centre` of both supports, at distance r from each. The cross
+//! section at u is the cross section of the constant blend with the radius r(u) there: the great circle of the ball
+//! through both contact points, in the plane of the centre and the contact points, with its centre M (the centre of
+//! the ball), the radius vector X to the shoulder point (the point of the circle nearest to the edge) and Y a quarter
+//! turn further in the direction of growing v, both of length r: S(u, v) = M(u) + cos v · X(u) + sin v · Y(u). The
+//! surface reaches beyond the contact points (the whole circle), so that v measures the place on the cross section
+//! independently of them; the face of a blend is the band between its contact curves. Where the radius does not change
+//! the surface is the envelope of the balls, a channel surface; where it does, the band is tangent to both supports
+//! along its contact curves and lies inside the balls of the places beside it between them, by the order r · r′² of
+//! the rate r′ of the radius by arc length.
 //!
-//! **Two planes at u.** The circle lies in the plane perpendicular to the motion of the ball, at its centre M, which
-//! lies off the centre of the ball by r · r′ over the speed of the ball, along that motion. The centre of the ball lies
-//! in the plane perpendicular to the edge at u. Both planes agree only where the ball moves along the edge: a constant
-//! radius between supports that keep their shape along a line or about an axis. Which cross section a point lies on is
-//! a question of the first plane ([`BlendSurface::section_through`]), which ball has its centre at a point one of the
-//! second (`Blended::ball_through`).
+//! **Two planes at u.** The circle lies in the plane of the centre and the contact points, which leans against the
+//! motion of the ball where the radius changes and lies across it where it does not. The centre of the ball lies in
+//! the plane perpendicular to the edge at u. Both planes agree only where the ball moves along the edge: a constant
+//! radius between supports that keep their shape along a line or about an axis, and every radius between two planes
+//! along a line. Which cross section a point lies on is a question of the first plane
+//! ([`BlendSurface::section_through`]), which ball has its centre at a point one of the second
+//! (`Blended::ball_through`).
 //!
 //! **Evaluation and build.** The surface is its definition and its data ([`BlendDefinition`], [`BlendData`]); this
 //! module evaluates them and solves no cross section. The build of the data (the exact cross sections, the march along
@@ -1655,12 +1660,12 @@ impl BlendSurface {
     /// edge the period about `near_u`. A point far off the band may lie in the planes of several cross sections, in
     /// front of each; the search finds one next to `near_u`.
     ///
-    /// The plane is that of the envelope of the balls (see the module): perpendicular to the motion of the ball, not to
-    /// the edge. The centre of the ball at u lies in the plane perpendicular to the edge at u, and the two planes agree
-    /// only where the ball moves along the edge (a constant radius along a line between planes, or about the axis of a
-    /// rotation); elsewhere the cross section through a point of the surface lies at another u than the plane of the
-    /// edge through it: by up to 0.09 along the rim of a hole in a round, rounded with r = 1, and by 0.23 at the
-    /// shoulder of a radius growing from 1 to 3 along the edge of a box.
+    /// The plane is that of the circle (see the module): through the centre of the ball and both contact points, not
+    /// across the edge. The centre of the ball at u lies in the plane perpendicular to the edge at u, and the two planes
+    /// agree only where the ball moves along the edge (a constant radius along a line between planes, or about the axis
+    /// of a rotation, and every radius along a line between two planes); elsewhere the cross section through a point of
+    /// the surface lies at another u than the plane of the edge through it: by up to 0.09 along the rim of a hole in a
+    /// round, rounded with r = 1.
     ///
     /// The point lies in front of the plane at u by g(u) = (p − M) · n, with n the unit normal of the plane in the
     /// direction in which the cross sections move; g′ = −M′ · n + (p − M) · n′. The plane passes through the point

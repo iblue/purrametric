@@ -1,0 +1,155 @@
+{
+  "test": "sweep/tube-along-an-edge-of-an-offset-sheet",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 851.972105145673,
+      "centroid": [
+        0.0,
+        -10.000000000000002,
+        3.0
+      ],
+      "min": [
+        -20.00001,
+        -20.000010000000003,
+        -0.00001
+      ],
+      "max": [
+        20.00001,
+        0.00001,
+        6.00001
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 786.3812116731879,
+      "centroid": [
+        0.0,
+        -10.000000000000002,
+        0.291968375007043
+      ],
+      "min": [
+        -21.778390828750553,
+        -21.778390828750556,
+        -3.00001
+      ],
+      "max": [
+        21.778390828750553,
+        1.7783908287505528,
+        3.583946750014086
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))"
+      ]
+    },
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 123.52447187421211,
+      "area": 253.33212905560592,
+      "centroid": [
+        8.196873153276201e-15,
+        -1.7895374672827505e-16,
+        1.2959676090357521
+      ],
+      "min": [
+        -18.960707787157776,
+        -1.00001,
+        -3.562914561700532
+      ],
+      "max": [
+        18.96070778715777,
+        1.00001,
+        4.000010000000009
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Sweep 1 · Side(Sketch 2 / Circle 1, SurfaceSketch 1 / Boundary 1 · Projected(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹OffsetSurface 1: Twin, Rank 1›))",
+        "Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 1154,
+        "NewtonSolves": 222,
+        "NewtonSteps": 13,
+        "Projections": 270
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 198,
+        "QuadratureIntervals": 4,
+        "SurfaceEvaluations": 92
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "CurveEvaluations": 1508,
+        "QuadratureIntervals": 112,
+        "SurfaceEvaluations": 2854
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 284253,
+        "Fits": 4,
+        "NewtonSolves": 52888,
+        "NewtonSteps": 3918,
+        "Projections": 64424,
+        "SurfaceEvaluations": 59604
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 39,
+        "CurveEvaluations": 3322,
+        "CurveSurfaceIntersections": 1,
+        "Fits": 1,
+        "Projections": 1,
+        "QuadratureIntervals": 819,
+        "RootSteps": 6,
+        "SurfaceEvaluations": 3082
+      }
+    }
+  ]
+}

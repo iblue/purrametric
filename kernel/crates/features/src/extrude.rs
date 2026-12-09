@@ -7,7 +7,6 @@
 //! taper ([`Draft`]).
 
 use std::cmp::Ordering;
-use std::f64::consts::FRAC_PI_2;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
@@ -29,7 +28,7 @@ use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::offset_surface::skin_objects;
-use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+use crate::parameter::{FeatureParameter, NumberSlot, OfTwo, ParameterGeometry, ParameterLocation};
 use crate::plane_choice::{ChosenPlane, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
@@ -258,20 +257,7 @@ impl Draft {
             angle.is_finite(),
             "the draft angle of an extrusion is finite, got {angle}"
         );
-        let inside = compare_exact(
-            angle,
-            0.0,
-            "an angle as the user gave it, checked against the rule of the parameter: at 0 there is no draft",
-        ) == Ordering::Greater
-            && compare_exact(
-                angle,
-                FRAC_PI_2,
-                "an angle as the user gave it, checked against the rule of the parameter: at a right angle the side \
-                 lies in the start plane",
-            ) == Ordering::Less;
-        if !inside {
-            return Err(ParameterError::DraftAngleOutOfRange { angle });
-        }
+        ParameterError::check_draft_angle(angle)?;
         let rate = tan(angle);
         Ok(if self.outward { rate } else { -rate })
     }
@@ -401,28 +387,51 @@ impl ExtrudeFeature {
         &mut self.header
     }
 
-    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
-    /// feature does not have as it is (e.g. the second side of a one-sided extent).
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
-        match (&mut self.extent, parameter) {
-            (ExtrudeExtent::OneSide(EndCondition::Blind(length)), FeatureParameter::Extent)
-            | (ExtrudeExtent::Symmetric(length), FeatureParameter::Extent)
-            | (
-                ExtrudeExtent::TwoSides {
-                    first: EndCondition::Blind(length),
-                    ..
-                },
-                FeatureParameter::First,
-            )
-            | (
-                ExtrudeExtent::TwoSides {
-                    second: EndCondition::Blind(length),
-                    ..
-                },
-                FeatureParameter::Second,
-            ) => Some(length),
-            _ => None,
+    /// The numbers the extrusion has as it is, to read or write, in this order: the length of a blind end
+    /// ([`FeatureParameter::Extent`] of one side or a symmetric extent, [`FeatureParameter::First`] and
+    /// [`FeatureParameter::Second`] of two sides) or the offset of an end up to an object, per side; the offset of the
+    /// start; the angles of the drafts.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        fn end<'f>(
+            numbers: &mut Vec<(FeatureParameter, NumberSlot<'f>)>,
+            end: &'f mut EndCondition,
+            blind: FeatureParameter,
+            which: OfTwo,
+        ) {
+            match end {
+                EndCondition::Blind(length) => numbers.push((blind, NumberSlot::length(length))),
+                EndCondition::UpTo { offset, .. } => {
+                    numbers.push((FeatureParameter::EndOffset(which), NumberSlot::length(offset)));
+                }
+                EndCondition::ThroughAll => {}
+            }
         }
+        let ExtrudeFeature {
+            extent,
+            start,
+            draft,
+            second_draft,
+            ..
+        } = self;
+        let mut numbers = Vec::new();
+        match extent {
+            ExtrudeExtent::OneSide(side) => end(&mut numbers, side, FeatureParameter::Extent, OfTwo::First),
+            ExtrudeExtent::TwoSides { first, second } => {
+                end(&mut numbers, first, FeatureParameter::First, OfTwo::First);
+                end(&mut numbers, second, FeatureParameter::Second, OfTwo::Second);
+            }
+            ExtrudeExtent::Symmetric(length) => numbers.push((FeatureParameter::Extent, NumberSlot::length(length))),
+        }
+        if let ExtrudeStart::Offset(distance) = start {
+            numbers.push((FeatureParameter::StartOffset, NumberSlot::length(distance)));
+        }
+        if let Some(Draft { angle, .. }) = draft {
+            numbers.push((FeatureParameter::Draft, NumberSlot::angle(angle)));
+        }
+        if let Some(Draft { angle, .. }) = second_draft {
+            numbers.push((FeatureParameter::SecondDraft, NumberSlot::angle(angle)));
+        }
+        numbers
     }
 
     /// Takes the extrusion into a mirror image: its sketch lies mirrored with the opposite normal, so the sides are

@@ -1,6 +1,7 @@
 // The extend surface feature: boundary edges of surface bodies moved outward by a distance, measured along the surface
 // of their face, which grows up to them. Which edges are boundary edges and how what joins them runs on the kernel
 // decides.
+import type { FeatureParameter, Revived } from '@purrametric/protocol';
 import { type AppState, inputView, viewObjects } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -56,6 +57,7 @@ function ExtendSurfacePage({ spec, failure, change }: FeaturePageProps<'extendSu
       <SelectionBox field={EDGES} spec={spec} change={change} />
       <MeasureField
         label="extendSurface.distance"
+        number={{ type: 'distance' }}
         unit="length"
         value={spec.distance}
         change={(distance) => change({ ...spec, distance })}
@@ -65,11 +67,15 @@ function ExtendSurfacePage({ spec, failure, change }: FeaturePageProps<'extendSu
   );
 }
 
+/** The numbers of an extended sheet: the distance its boundary moves. */
+const DISTANCE_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'distance' }];
+
 /** The extend surface feature in the registry. */
 export const EXTEND_SURFACE_FEATURE: FeatureModule<'extendSurface'> = {
   kind: 'extendSurface',
   icon: 'extendSurface',
   label: 'token.ExtendSurface',
+  numbers: () => DISTANCE_NUMBERS,
   fields: () => [EDGES],
   previewable: complete,
   previewModes: true,

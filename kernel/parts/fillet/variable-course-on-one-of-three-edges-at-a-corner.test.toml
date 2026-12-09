@@ -1,0 +1,17 @@
+# Checked: a corner of three edges where one has a course is not supported in stage 1; the block stays.
+description = "Three edges of the block at a corner, a course from 1 to 2 on one of them and the two others constant: a corner of three edges with a course is not supported."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unsupported.Vertex"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 999.9999999999999
+area = 700.0000000000001
+centroid = [10.0, 5.0, 2.5]

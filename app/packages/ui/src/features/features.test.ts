@@ -9,6 +9,7 @@ import { dimensionBatch } from '../components/DimensionEditor';
 import {
   DEFAULT_OFFSET,
   type DimensionDraft,
+  dimensionExpressionOps,
   existingDimension,
   existingOffsetDraft,
   offsetDraft,
@@ -31,7 +32,7 @@ import {
   withExtrudeResult,
   withStartKind,
 } from './extrude-feature';
-import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
+import { nameListField, optionalNameField, type PickedObject, selectedSolidFaces, type SpecOf } from './feature-module';
 import { MIN_LOFT_SECTIONS, newLoft } from './loft-feature';
 import { newDeleteBody } from './delete-body-feature';
 import { newDeleteFace } from './delete-face-feature';
@@ -40,6 +41,9 @@ import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feat
 import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
+import { DEFAULT_MOVE_DISTANCE, newMoveFace } from './move-face-feature';
+import { newDraft } from './draft-feature';
+import { DEFAULT_DRAFT_ANGLE } from './extrude-feature';
 import {
   commonContinuity,
   continuityTags,
@@ -73,7 +77,7 @@ import {
   overflowOptions,
 } from './fillet-feature';
 import { newTrimSurface, pickedSheet, withToolKind } from './trim-surface-feature';
-import { featurePanels, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
+import { featurePanels, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
 import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
@@ -320,6 +324,7 @@ describe('the feature modules', () => {
       fonts: memoryFonts(),
       now: () => 0,
       specNames: SPEC_NAMES,
+      specNumbers: SPEC_NUMBERS,
     }).store.getState();
     const once = regions?.pick(extrusion, hit, state);
     expect(once?.profile).toEqual([5]);
@@ -404,11 +409,12 @@ describe('the feature modules', () => {
   it('mark the overflow of a fillet only where keeping the edge is why it failed', () => {
     const fillet = {
       type: 'fillet' as const,
-      sets: [{ targets: [1], radius: 1 }],
+      sets: [{ targets: [1], radius: 1, controls: [] }],
       propagate: true,
       propagatesOver: 'bodyAsRounded' as const,
       overflow: 'keepEdge' as const,
       crossSection: { type: 'circular' as const },
+      transition: 'straight' as const,
     };
     expect(overflowAtFault(fillet, 'Operation.Blend.Overflow')).toBe(true);
     expect(overflowAtFault(fillet, 'Operation.Blend.TooBig')).toBe(false);
@@ -420,15 +426,23 @@ describe('the feature modules', () => {
     const fillet = {
       type: 'fillet' as const,
       sets: [
-        { targets: [], radius: 1 },
-        { targets: [2], radius: 2 },
+        { targets: [], radius: 1, controls: [] },
+        { targets: [2], radius: 2, controls: [] },
       ],
       propagate: true,
       propagatesOver: 'bodyAsRounded' as const,
       overflow: 'byConvexity' as const,
       crossSection: { type: 'circular' as const },
+      transition: 'straight' as const,
     };
-    expect(FEATURES.fillet.fields(fillet).map((field) => field.id)).toEqual(['set:0', 'set:1']);
+    expect(FEATURES.fillet.fields(fillet).map((field) => field.id)).toEqual([
+      'set:0',
+      'controls:0',
+      'from:0',
+      'set:1',
+      'controls:1',
+      'from:1',
+    ]);
     expect(FEATURES.fillet.complete(fillet)).toBe(false);
   });
 });
@@ -501,6 +515,7 @@ describe('dimensionBatch', () => {
     unit: 'angle',
     range: 'belowHalfTurn',
     value: 0,
+    expression: null,
   };
 
   it('adds a dimension with the entered value in radians', () => {
@@ -516,8 +531,26 @@ describe('dimensionBatch', () => {
       unit: 'length',
       range: 'positive',
       value: 3,
+      expression: null,
     };
     expect(dimensionBatch(existing, '4,5')).toEqual([{ type: 'setValue', constraint: named(7), value: 4.5 }]);
+  });
+
+  it('places a new dimension with the value it measures and then gives the one it created the expression', () => {
+    const measured = { ...draft, value: 0.5 };
+    expect(dimensionExpressionOps(measured, '=a/2')).toEqual([
+      { type: 'addConstraint', constraint: { ...angle, value: 0.5 } },
+      { type: 'setExpression', constraint: { type: 'created', op: 0, index: 0 }, expression: '=a/2' },
+    ]);
+  });
+
+  it('gives an existing dimension the expression by its name, and the distance of an offset none', () => {
+    const existing = existingDimension(7, { type: 'radius', circle: 5, value: 2 }, 'r');
+    expect(existing.expression).toBe('r');
+    expect(dimensionExpressionOps(existing, 'r*2')).toEqual([
+      { type: 'setExpression', constraint: named(7), expression: 'r*2' },
+    ]);
+    expect(dimensionExpressionOps(offsetDraft([20, 21], true), 'w')).toBeNull();
   });
 
   it('refuses what is no number in the range of the dimension', () => {
@@ -550,6 +583,7 @@ describe('dimensionBatch', () => {
       unit: 'length',
       range: 'positive',
       value: -3,
+      expression: null,
     });
     if (existing === null) {
       return;
@@ -564,12 +598,12 @@ describe('dimensionBatch', () => {
 
   it('takes the range of an existing dimension from its kind', () => {
     const arc = { type: 'arcAngle' as const, arc: 5, value: 1 };
-    const opening = existingDimension(8, arc);
+    const opening = existingDimension(8, arc, null);
     expect(opening.range).toBe('belowFullTurn');
     expect(dimensionBatch(opening, '270')).not.toBeNull();
     expect(dimensionBatch(opening, '360')).toBeNull();
-    expect(existingDimension(9, { ...angle, lineA: 1, lineB: 2 }).range).toBe('belowHalfTurn');
-    expect(existingDimension(10, { type: 'radius', circle: 5, value: 2 }).range).toBe('positive');
+    expect(existingDimension(9, { ...angle, lineA: 1, lineB: 2 }, null).range).toBe('belowHalfTurn');
+    expect(existingDimension(10, { type: 'radius', circle: 5, value: 2 }, null).range).toBe('positive');
   });
 
   it('gives a side only to a distance of an offset', () => {
@@ -633,6 +667,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   }).store.getState();
   const empty = new Float32Array(0);
   const edge = {
@@ -1221,11 +1256,12 @@ describe('newFillet', () => {
   it('rounds the selected faces and edges with the default radius, nothing else of the selection', () => {
     expect(newFillet(stateWithFaces([5, 1, 6, 9]))).toEqual({
       type: 'fillet',
-      sets: [{ targets: [5, 1], radius: DEFAULT_FILLET_RADIUS }],
+      sets: [{ targets: [5, 1], radius: DEFAULT_FILLET_RADIUS, controls: [] }],
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     });
   });
 
@@ -1240,7 +1276,7 @@ describe('the registry of features', () => {
       [['sketch', 'spatialSketch', 'surfaceSketch']],
       [['plane', 'constructionPoint', 'helix']],
       [['extrude', 'revolve', 'sweep', 'loft', 'hole']],
-      [['fillet', 'chamfer', 'hollow']],
+      [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
@@ -1545,20 +1581,21 @@ describe('SPEC_NAMES', () => {
     const spec = {
       type: 'fillet',
       sets: [
-        { targets: [1, 2], radius: 1 },
-        { targets: [2, 3], radius: 2 },
+        { targets: [1, 2], radius: 1, controls: [] },
+        { targets: [2, 3], radius: 2, controls: [] },
       ],
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     } as const;
     expect(SPEC_NAMES.names(spec)).toEqual([1, 2, 3]);
     expect(SPEC_NAMES.renamed(spec, plus)).toEqual({
       ...spec,
       sets: [
-        { targets: [101, 102], radius: 1 },
-        { targets: [102, 103], radius: 2 },
+        { targets: [101, 102], radius: 1, controls: [] },
+        { targets: [102, 103], radius: 2, controls: [] },
       ],
     });
   });
@@ -1938,6 +1975,7 @@ function featureRow(name: number, spec: Revived<FeatureSpec>) {
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' as const },
     warnings: [],
   };
@@ -2004,6 +2042,7 @@ describe('the seed of a pattern or a mirror', () => {
       rollback: 2,
       canUndo: false,
       canRedo: false,
+      variables: [],
       appearance: { part: null, features: [], faces: [] },
     };
     const state = { ...stateWithFaces([]), part };
@@ -2187,6 +2226,111 @@ describe('the hollow feature', () => {
     const both = { ...hollow, bodies: [9] };
     expect(SPEC_NAMES.names(both)).toEqual([1, 9]);
     expect(SPEC_NAMES.renamed(both, (name) => name + 100)).toEqual({ ...both, faces: [101], bodies: [109] });
+  });
+});
+
+describe('the move face feature', () => {
+  // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11.
+  const moved = { type: 'moveFace' as const, faces: [1], distance: 3, flip: true };
+
+  it('moves the selected faces of solids by the default distance out of the material', () => {
+    expect(DEFAULT_MOVE_DISTANCE).toBe(1);
+    expect(newMoveFace(stateWithFaces([1, 3, 7], true))).toEqual({
+      type: 'moveFace',
+      faces: [1],
+      distance: DEFAULT_MOVE_DISTANCE,
+      flip: false,
+    });
+  });
+
+  it('is complete with a face, stands on the Features tab and shows a ghost over the input', () => {
+    expect(FEATURES.moveFace.complete(moved)).toBe(true);
+    expect(FEATURES.moveFace.previewable(moved)).toBe(true);
+    expect(FEATURES.moveFace.complete({ ...moved, faces: [] })).toBe(false);
+    expect(FEATURES.moveFace.defaultPreview(moved)).toBe('ghost');
+    expect(FEATURES.moveFace.tabs).toEqual(['features']);
+    expect(FEATURES.moveFace.group).toBe('modify');
+  });
+
+  it('takes faces of solids only, a pick toggling one', () => {
+    const state = stateWithFaces([], true);
+    const [faces] = FEATURES.moveFace.fields(moved);
+    expect(faces?.pick(moved, { kind: 'face', name: 2 }, state)).toEqual({ ...moved, faces: [1, 2] });
+    expect(faces?.pick(moved, { kind: 'face', name: 1 }, state)).toEqual({ ...moved, faces: [] });
+    expect(faces?.pick(moved, { kind: 'face', name: 3 }, state)).toBeNull();
+    expect(faces?.pick(moved, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('holds its names in its field', () => {
+    expect(SPEC_NAMES.names({ ...moved, faces: [1, 2] })).toEqual([1, 2]);
+    expect(SPEC_NAMES.renamed(moved, (name) => name + 100)).toEqual({ ...moved, faces: [101] });
+  });
+
+  it('has one number, its distance, which its field enters', () => {
+    expect(SPEC_NUMBERS(moved)).toEqual([{ type: 'distance' }]);
+  });
+});
+
+describe('the draft feature', () => {
+  // 1 and 2 are faces of the solid 9, 1 planar, 3 the face of the surface body 11.
+  const drafted = {
+    type: 'draft' as const,
+    neutral: { type: 'on' as const, reference: 1 },
+    faces: [2],
+    angle: DEFAULT_DRAFT_ANGLE,
+    flip: false,
+    propagate: false,
+  };
+
+  it('drafts the selected faces of solids by the default angle about the default plane', () => {
+    expect(newDraft(stateWithFaces([2, 3, 7], true))).toEqual({ ...drafted, neutral: DEFAULT_PLANE_CHOICE });
+  });
+
+  it('is complete with a face, stands on the Features tab and shows a ghost over the input', () => {
+    expect(FEATURES.draft.complete(drafted)).toBe(true);
+    expect(FEATURES.draft.previewable(drafted)).toBe(true);
+    expect(FEATURES.draft.complete({ ...drafted, faces: [] })).toBe(false);
+    expect(FEATURES.draft.previewable({ ...drafted, faces: [] })).toBe(false);
+    expect(FEATURES.draft.defaultPreview(drafted)).toBe('ghost');
+    expect(FEATURES.draft.tabs).toEqual(['features']);
+    expect(FEATURES.draft.group).toBe('modify');
+  });
+
+  it('has its angle as its one number', () => {
+    expect(FEATURES.draft.numbers(drafted)).toEqual([{ type: 'draft' }]);
+  });
+
+  it('takes a neutral plane first, which falls back to the default plane, and then faces of solids only', () => {
+    const state = stateWithFaces([], true);
+    const [neutral, faces] = FEATURES.draft.fields(drafted);
+    expect([neutral?.id, faces?.id]).toEqual(['neutral', 'faces']);
+    expect(neutral?.hint).toBe('draft.neutralHint');
+    const onBase = neutral?.pick(drafted, { kind: 'basePlane', plane: 'Right' }, state);
+    expect(onBase).toEqual({ ...drafted, neutral: { type: 'base', plane: 'Right' } });
+    expect(fieldBasePlanes(onBase ?? drafted)).toEqual(['Right']);
+    expect(neutral?.remove(drafted, { kind: 'name', name: 1 })).toEqual({ ...drafted, neutral: DEFAULT_PLANE_CHOICE });
+    expect(faces?.pick(drafted, { kind: 'face', name: 1 }, state)).toEqual({ ...drafted, faces: [2, 1] });
+    expect(faces?.pick(drafted, { kind: 'face', name: 2 }, state)).toEqual({ ...drafted, faces: [] });
+    expect(faces?.pick(drafted, { kind: 'face', name: 3 }, state)).toBeNull();
+    expect(faces?.pick(drafted, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('holds its names in its fields', () => {
+    expect(SPEC_NAMES.names(drafted)).toEqual([1, 2]);
+    expect(SPEC_NAMES.renamed(drafted, (name) => name + 100)).toEqual({
+      ...drafted,
+      neutral: { type: 'on', reference: 101 },
+      faces: [102],
+    });
+    expect(SPEC_NAMES.names({ ...drafted, neutral: DEFAULT_PLANE_CHOICE })).toEqual([2]);
+  });
+});
+
+describe('the selected faces of solids', () => {
+  it('are the selected faces of solids in the order of the selection, without faces of sheets and other objects', () => {
+    // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11, 7 no face.
+    expect(selectedSolidFaces(stateWithFaces([2, 3, 7, 1], true))).toEqual([2, 1]);
+    expect(selectedSolidFaces(stateWithFaces([], true))).toEqual([]);
   });
 });
 

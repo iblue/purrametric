@@ -235,7 +235,7 @@ fn a_chord_of_varying_offsets_on_a_curve_or_that_runs_out_is_not_supported() {
     let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 3.0), Vec3::X));
     let start = BlendStart::Edge(seeds(&front, &top, &edge, 0.0));
     let varying = Arc::new(BlendSection::Chamfer(
-        Law::Linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]),
+        Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }),
         Law::Constant(1.0),
     ));
     let built = BlendSurface::new(

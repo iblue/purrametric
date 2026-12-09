@@ -1,6 +1,6 @@
 [package]
 name = "pm-exchange"
-description = "The exchange with other systems: reading STEP files into solids of a world"
+description = "The exchange with other systems: reading and writing STEP files of solids, writing them as STL meshes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+pm-analysis = { path = "../analysis" }
 pm-geometric-algorithms = { path = "../geometric-algorithms" }
 pm-geometry = { path = "../geometry" }
 pm-naming = { path = "../naming" }
@@ -17,7 +18,6 @@ pm-oriented-geometry = { path = "../oriented-geometry" }
 pm-topology = { path = "../topology" }
 
 [dev-dependencies]
-pm-analysis = { path = "../analysis" }
 pm-geometry = { path = "../geometry", features = ["test-support"] }
 
 [lints]

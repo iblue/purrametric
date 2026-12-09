@@ -10,10 +10,11 @@ import {
   type FeaturePageProps,
   fullPreview,
   nameListField,
+  noNumbers,
+  ON_BOTH_TABS,
   openPage,
   pickedBody,
   type SpecOf,
-  ON_BOTH_TABS,
 } from './feature-module';
 
 type DeleteBodySpec = SpecOf<'deleteBody'>;
@@ -56,6 +57,7 @@ export const DELETE_BODY_FEATURE: FeatureModule<'deleteBody'> = {
   kind: 'deleteBody',
   icon: 'deleteBody',
   label: 'token.DeleteBody',
+  numbers: noNumbers,
   fields: () => [BODIES],
   previewable: complete,
   previewModes: true,

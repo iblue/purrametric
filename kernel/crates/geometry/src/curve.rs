@@ -976,6 +976,61 @@ impl Curve {
         }
     }
 
+    /// The share of the length over [t0, t1] at the parameter `t`: the arc length from `t0` over the length, the inverse
+    /// of [`Curve::at_length_share`]. Exactly 0 at `t0` and 1 at `t1`, so that two pieces of a curve that meet at a
+    /// parameter both take the end there; below 0 before `t0` and above 1 beyond `t1` ([`Curve::arc_length_from`]). On a
+    /// line and a circle, whose parameter is proportional to the arc length, the same in closed form,
+    /// (t − t0) / (t1 − t0).
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain; `t` finite and in the domain.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// O(1) on a line and a circle; otherwise two lengths.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A third of the angle of a quarter circle is a third of its length.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let quarter = std::f64::consts::FRAC_PI_2;
+    /// let share = circle.length_share(0.0, quarter, quarter / 3.0).expect("closed form");
+    /// assert!((share - 1.0 / 3.0).abs() < 1e-15);
+    /// assert_eq!(circle.length_share(0.0, quarter, quarter).expect("closed form"), 1.0);
+    /// ```
+    pub fn length_share(&self, t0: f64, t1: f64, t: f64) -> Result<f64, SolveError> {
+        assert!(
+            compare_exact(t0, t1, "the ends of a range as the caller gives them") == Ordering::Less,
+            "a share of a length is taken of a range t0 < t1, not [{t0}, {t1}]"
+        );
+        let at =
+            |end: f64| compare_exact(t, end, "a parameter against an end of its range, as given") == Ordering::Equal;
+        if at(t0) {
+            return Ok(0.0);
+        }
+        if at(t1) {
+            return Ok(1.0);
+        }
+        match self {
+            Curve::Line(_) | Curve::Circle(_) => Ok((t - t0) / (t1 - t0)),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self.length_share_measured(t0, t1, t),
+        }
+    }
+
+    /// [`Curve::length_share`] by the arc lengths, on every type: the general case its closed forms are tested against.
+    ///
+    /// # Errors
+    /// As for [`Curve::length_share`].
+    fn length_share_measured(&self, t0: f64, t1: f64, t: f64) -> Result<f64, SolveError> {
+        Ok(self.arc_length_from(t0, t, 0)?[0] / self.length(t0, t1)?)
+    }
+
     /// [`Curve::at_length_share`] by the search for the root, on every type: the general case its closed forms are
     /// tested against.
     ///
@@ -1000,11 +1055,13 @@ impl Curve {
 
     /// The fourth derivative C⁗(t), one order above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame that
     /// turns with the tangent of the curve three times, e.g. the third derivative of a surface swept along it. 0 on a
-    /// line; on a circle and an ellipse that of the angle, C⁗ = C − centre; on a NURBS curve that is not rational the
-    /// derivative of its third derivative in Bernstein form (0 in the cubic extension beyond its range); on a curve on a
-    /// surface along a straight line in its parameter plane that of the surface along the line, where the surface has
-    /// its partial derivatives of the order in closed form (a helix on a cylinder or a cone). Empty for a rational NURBS
-    /// curve and another curve on a surface, which have no closed form of it.
+    /// line; on a circle and an ellipse that of the angle, C⁗ = C − centre; on a NURBS curve from its knot interval in
+    /// Bernstein form, the derivative of its third derivative where it is not rational, the quotient rule on the
+    /// derivatives of its homogeneous numerator and its weight where it is (0 in the cubic extension beyond its range);
+    /// on a curve on a surface along a straight line in its parameter plane that of the surface along the line, where
+    /// the surface has its partial derivatives of the order in closed form (a helix on a cylinder or a cone). Empty for
+    /// another curve on a surface, which has no closed form of it: that would need the partial derivatives of its
+    /// surface up to the order, which the procedural surfaces (an offset, a blend, a sweep) do not have.
     ///
     /// # Parameters
     /// - `t`: the parameter.
@@ -1037,9 +1094,8 @@ impl Curve {
     /// The fifth derivative C⁽⁵⁾(t), two orders above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame
     /// that turns with the tangent of the curve four times, e.g. the fourth derivatives of a surface swept along it
     /// ([`crate::SurfaceEval::fourth_derivatives`]). As [`Curve::fourth_derivative`] one order higher: 0 on a line, on
-    /// a circle and an ellipse that of the angle, C⁽⁵⁾ = C′, on a NURBS curve that is not rational the derivative of
-    /// its fourth derivative in Bernstein form, on a curve on a surface along a straight line that of the surface along
-    /// it. Empty where the fourth is.
+    /// a circle and an ellipse that of the angle, C⁽⁵⁾ = C′, on a NURBS curve from its knot interval in Bernstein
+    /// form, on a curve on a surface along a straight line that of the surface along it. Empty where the fourth is.
     ///
     /// # Parameters
     /// - `t`: the parameter.
@@ -1069,9 +1125,10 @@ impl Curve {
     }
 
     /// Whether the curve has its fourth and its fifth derivative in closed form ([`Curve::fourth_derivative`],
-    /// [`Curve::fifth_derivative`]): a property of its definition, the same at every parameter. Every curve but a
-    /// rational NURBS curve and a curve on a surface, except one along a straight line in the parameter plane of a
-    /// surface with its partial derivatives of those orders in closed form (a helix on a cylinder or a cone).
+    /// [`Curve::fifth_derivative`]): a property of its definition, the same at every parameter. Every curve but a curve
+    /// on a surface, except one along a straight line in the parameter plane of a surface with its partial derivatives
+    /// of those orders in closed form (a helix on a cylinder or a cone). The curves that have them are the spines a
+    /// sweep carries a profile along as they are ([`crate::SweepMotion`]).
     ///
     /// # Examples
     /// ```
@@ -1082,8 +1139,7 @@ impl Curve {
     /// ```
     pub fn has_higher_derivatives(&self) -> bool {
         match self {
-            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => true,
-            Curve::Nurbs(n) => !n.is_rational(),
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => true,
             Curve::Surface(c) => c.has_higher_derivatives(),
         }
     }
@@ -1101,7 +1157,7 @@ impl Curve {
                 let (c, s) = cos_sin_derivative(t, order);
                 Some(e.frame().x() * (e.major() * c) + e.frame().y() * (e.minor() * s))
             }
-            Curve::Nurbs(n) => n.higher_derivative_at(t, order),
+            Curve::Nurbs(n) => Some(n.higher_derivative_at(t, order)),
             Curve::Surface(c) => c.higher_derivative(t, order),
         }
     }
@@ -1218,9 +1274,10 @@ impl Curve {
     /// plane with the unit normal `normal`: positive where the curve turns counterclockwise seen against `normal`.
     /// Exact on a line (0), a circle (±1/ρ) and an ellipse (ab / D^(3/2) with D = a²·sin² t + b²·cos² t, whose range is
     /// that of a [`Wave`] in 2t); on a NURBS curve that is not rational the interval quotient of the hulls of its first
-    /// and second derivatives per piece in Bernstein form (the hodographs), which shrinks with the range. Empty for a
-    /// rational NURBS curve, for one whose first derivative is not bounded away from 0 over a piece, and for the curves
-    /// of other types. For the bounds of a surface swept along the curve, whose frame turns at the rate κ · |C′|.
+    /// and second derivatives per piece in Bernstein form (the hodographs), on a rational one that of their centred
+    /// enclosures over the range, both of which shrink with the range. Empty for a NURBS curve whose first derivative
+    /// is not bounded away from 0 over the range or a piece, and for the curves of other types. For the bounds of a
+    /// surface swept along the curve, whose frame turns at the rate κ · |C′|.
     ///
     /// # Parameters
     /// - `t0`: the start of the range.
@@ -1636,11 +1693,11 @@ mod tests {
     const ENCLOSURE_SLACK: f64 = 1e-12;
 
     /// The enclosures of the derivatives of a curve hold them, with signs, over a range: on a line, a circle, an
-    /// ellipse and a quartic polynomial t ↦ (t⁴, t, 0) as a NURBS curve of one piece, the fourth too (as the closed form
-    /// gives it). On the quartic the centred form meets C‴ = 24 t exactly over [0, 0.1]: C‴(0.05) ± |C⁗| · 0.05 =
-    /// [0, 2.4], so that a spread taken from the wrong order fails. Across the knot of a cubic, where its third
-    /// derivative jumps, there are none. A curve on a torus, without a bound of the fifth order, has them up to the
-    /// fourth, that from its bound.
+    /// ellipse, a quartic polynomial t ↦ (t⁴, t, 0) as a NURBS curve of one piece and two rational curves within a
+    /// piece, the fourth too (as the closed form gives it). On the quartic the centred form meets C‴ = 24 t exactly
+    /// over [0, 0.1]: C‴(0.05) ± |C⁗| · 0.05 = [0, 2.4], so that a spread taken from the wrong order fails. Across
+    /// the knot of a cubic, where its third derivative jumps, there are none. A curve on a torus, without a bound of
+    /// the fifth order, has them up to the fourth, that from its bound.
     #[test]
     fn the_enclosures_of_the_derivatives_hold_them_and_meet_them_on_a_quartic() {
         let frame = Frame::new(Vec3::new(1.0, -0.5, 0.2), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("a frame");
@@ -1661,6 +1718,8 @@ mod tests {
             (Curve::Ellipse(Ellipse::new(frame, 3.0, 1.2)), (4.0, 4.6)),
             (quartic.clone(), (0.0, 0.1)),
             (quartic.clone(), (0.4, 0.9)),
+            (rational_cubic(), (0.1, 0.3)),
+            (rational_quarter(), (0.2, 0.7)),
         ];
         for (c, (t0, t1)) in curves {
             let e = c.derivative_enclosures(t0, t1).expect("bounds up to the fifth order");
@@ -1873,6 +1932,37 @@ mod tests {
         ))
     }
 
+    /// A rational cubic of two pieces in the plane z = 0 with weights far from 1, its knot at 0.5.
+    fn rational_cubic() -> Curve {
+        let k = Arc::new(
+            crate::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots"),
+        );
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(2.0, 1.5, 0.0),
+            Vec3::new(3.0, 1.0, 0.0),
+            Vec3::new(4.0, 0.0, 0.0),
+        ];
+        let weights = vec![1.0, 0.6, 1.8, 0.9, 1.2];
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(k, points, weights).expect("a regular rational cubic"),
+        ))
+    }
+
+    /// The quarter of the circle of radius 2 about the origin in the plane z = 0 from (2, 0, 0) to (0, 2, 0), as a
+    /// rational quadratic.
+    fn rational_quarter() -> Curve {
+        let k = Arc::new(crate::KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+        ];
+        let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
+        Curve::Nurbs(Arc::new(NurbsCurve::new(k, points, weights).expect("a regular arc")))
+    }
+
     fn tilted_ellipse() -> Curve {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 0.0), Vec3::Z, Vec3::new(1.0, 1.0, 0.0)).expect("not parallel");
         Curve::Ellipse(Ellipse::new(frame, 3.0, 1.5))
@@ -1932,6 +2022,39 @@ mod tests {
     }
 
     #[test]
+    fn the_share_at_a_parameter_is_the_inverse_of_the_parameter_at_a_share() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        let line = Curve::Line(Line::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.6, 0.0, 0.8)));
+        let closed = [(Curve::Circle(Circle::new(frame, 7.0)), -1.0, 4.5), (line, -3.0, 11.0)];
+        for (curve, t0, t1) in closed
+            .into_iter()
+            .chain([(tilted_ellipse(), 0.2, 2.9), (quintic(), 0.1, 0.8)])
+        {
+            // The ends exactly, so that pieces that meet there agree.
+            assert_eq!(curve.length_share(t0, t1, t0).expect("converges"), 0.0);
+            assert_eq!(curve.length_share(t0, t1, t1).expect("converges"), 1.0);
+            for share in [0.3, 0.5, 0.85] {
+                let t = curve.at_length_share(t0, t1, share).expect("converges");
+                let back = curve.length_share(t0, t1, t).expect("converges");
+                let length = curve.length(t0, t1).expect("converges");
+                assert!(
+                    (back - share).abs() * length < LINEAR_RESOLUTION,
+                    "{curve} at {share}: {back}"
+                );
+                // The special case of a line and a circle against the general one.
+                let measured = curve.length_share_measured(t0, t1, t).expect("converges");
+                assert!(
+                    (measured - back).abs() * length < LINEAR_RESOLUTION,
+                    "{curve} at {share}"
+                );
+            }
+            // Before the range the share is negative.
+            let before = t0 - (t1 - t0) / 10.0;
+            assert!(curve.length_share(t0, t1, before).expect("converges") < 0.0, "{curve}");
+        }
+    }
+
+    #[test]
     #[should_panic(expected = "a share of a length lies in [0, 1]")]
     fn a_share_beyond_the_range_is_a_bug() {
         let _ = tilted_ellipse().at_length_share(0.0, 1.0, 1.5);
@@ -1945,7 +2068,14 @@ mod tests {
             Frame::new(Vec3::Y, Vec3::Z, Vec3::X).expect("a frame"),
             2.0,
         ));
-        for curve in [line, circle, tilted_ellipse(), quintic()] {
+        for curve in [
+            line,
+            circle,
+            tilted_ellipse(),
+            quintic(),
+            rational_cubic(),
+            rational_quarter(),
+        ] {
             for t in [0.3, 0.65] {
                 let third = |x: f64| curve.derivatives(x, 3).at(3);
                 let difference = (third(t + H) - third(t - H)) * (0.5 / H);
@@ -1956,8 +2086,40 @@ mod tests {
                 );
             }
         }
-        // Beyond its range a NURBS curve continues as a cubic.
+        // Beyond its range a NURBS curve continues as a cubic, a rational one too.
         assert_eq!(quintic().fourth_derivative(1.5), Some(Vec3::ZERO));
+        assert_eq!(rational_cubic().fourth_derivative(-0.5), Some(Vec3::ZERO));
+    }
+
+    #[test]
+    fn the_higher_derivatives_of_a_rational_curve_with_unit_weights_are_those_of_the_polynomial() {
+        // The quotient rule with w = 1 and its derivatives 0 against the hodographs of the curve that is not rational.
+        let Curve::Nurbs(polynomial) = quintic() else {
+            unreachable!("the quintic is a NURBS curve")
+        };
+        let unit = NurbsCurve::new(
+            polynomial.knots().clone(),
+            polynomial.points().to_vec(),
+            vec![1.0; polynomial.points().len()],
+        )
+        .expect("the same curve with unit weights");
+        let rational = Curve::Nurbs(Arc::new(unit));
+        let curve = Curve::Nurbs(polynomial);
+        for t in [0.0, 0.2, 0.5, 0.9, 1.0, 1.5] {
+            for (found, expected) in [
+                (rational.fourth_derivative(t), curve.fourth_derivative(t)),
+                (rational.fifth_derivative(t), curve.fifth_derivative(t)),
+            ] {
+                let (found, expected) = (found.expect("a closed form"), expected.expect("a closed form"));
+                assert!(found.dist(expected) < 1e-9 * (1.0 + expected.length()), "at {t}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rational_curve_has_its_higher_derivatives() {
+        // Every NURBS curve has them, rational or not; a curve on a surface without them has none.
+        assert!(rational_cubic().has_higher_derivatives() && quintic().has_higher_derivatives());
     }
 
     #[test]
@@ -1968,7 +2130,14 @@ mod tests {
             Frame::new(Vec3::Y, Vec3::Z, Vec3::X).expect("a frame"),
             2.0,
         ));
-        for curve in [line, circle, tilted_ellipse(), quintic()] {
+        for curve in [
+            line,
+            circle,
+            tilted_ellipse(),
+            quintic(),
+            rational_cubic(),
+            rational_quarter(),
+        ] {
             for t in [0.3, 0.65] {
                 let fourth = |x: f64| curve.fourth_derivative(x).expect("a closed form");
                 let difference = (fourth(t + H) - fourth(t - H)) * (0.5 / H);
@@ -2016,6 +2185,57 @@ mod tests {
         }
         let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
         assert_eq!(line.signed_curvature_range(0.0, 1.0, Vec3::Z), Some(Range::point(0.0)));
+    }
+
+    #[test]
+    fn the_curvature_range_of_a_rational_curve_holds_the_sampled_curvatures_and_shrinks_to_them() {
+        // The centred enclosures of C′ and C″ over a range: they hold the curvature of the rational cubic, across its
+        // knot too, and shrink with the range; on the quarter circle of radius 2 they close in on its curvature 1/2.
+        let curve = rational_cubic();
+        let kappa = |t: f64| {
+            let d = curve.derivatives(t, 2);
+            d.at(1).cross(d.at(2)).dot(Vec3::Z) / (d.at(1).length() * d.at(1).length() * d.at(1).length())
+        };
+        let mut widths = Vec::new();
+        for (t0, t1) in [(0.4, 0.6), (0.45, 0.55), (0.48, 0.52), (0.1, 0.15)] {
+            let r = curve
+                .signed_curvature_range(t0, t1, Vec3::Z)
+                .expect("a bound over a short range");
+            for i in 0..=20 {
+                let k = kappa(t0 + (t1 - t0) * f64::from(i) / 20.0);
+                assert!(
+                    r.lo() - 1e-12 <= k && k <= r.hi() + 1e-12,
+                    "{k} outside {r:?} over [{t0}, {t1}]"
+                );
+            }
+            widths.push(r.hi() - r.lo());
+        }
+        assert!(widths[1] < widths[0] && widths[2] < widths[1], "{widths:?}");
+        let quarter = rational_quarter();
+        let wide = quarter.signed_curvature_range(0.3, 0.7, Vec3::Z).expect("a bound");
+        let narrow = quarter.signed_curvature_range(0.49, 0.51, Vec3::Z).expect("a bound");
+        assert!(wide.lo() <= 0.5 && 0.5 <= wide.hi() && narrow.lo() <= 0.5 && 0.5 <= narrow.hi());
+        assert!(
+            narrow.hi() - narrow.lo() < 0.1 * (wide.hi() - wide.lo()),
+            "{narrow:?} against {wide:?}"
+        );
+    }
+
+    #[test]
+    fn the_derivative_box_of_a_rational_curve_holds_the_derivatives_and_leaves_the_origin_over_a_short_range() {
+        // The general box from the tangent cone holds the origin; met with the centred enclosure of C′ it leaves it
+        // where the range is short, and it still holds every derivative, across the knot too.
+        let curve = rational_cubic();
+        for (t0, t1) in [(0.0, 1.0), (0.4, 0.6), (0.1, 0.12)] {
+            let b = curve.derivative_box(t0, t1);
+            for i in 0..=40 {
+                let d = curve.derivative(t0 + (t1 - t0) * f64::from(i) / 40.0);
+                assert!(b.expanded(1e-12).contains(d), "{d:?} outside {b:?} over [{t0}, {t1}]");
+            }
+        }
+        for (t0, t1) in [(0.45, 0.55), (0.1, 0.12)] {
+            assert!(!curve.derivative_box(t0, t1).contains(Vec3::ZERO), "over [{t0}, {t1}]");
+        }
     }
 
     #[test]

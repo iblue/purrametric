@@ -29,6 +29,7 @@ mod blend;
 mod boolean;
 mod chains;
 mod delete;
+mod draft;
 mod drafted;
 mod extend;
 mod import;
@@ -53,11 +54,12 @@ mod thicken;
 pub use arrangement::CandidatePair;
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult,
-    BlendUnsupported, CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy,
-    Propagation, SewPartner,
+    BlendUnsupported, CONVEXITY_SAMPLES, Control, ControlPlace, ControlRef, CornerStyle, CourseKind, CourseMarker,
+    ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, Propagation, SectionCourses, SewPartner, Transition,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use chains::{BoundaryChain, ChainBranch};
+pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -70,7 +72,7 @@ pub use patch::PatchError;
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment};
 pub use sheet::SheetError;
-pub use skin::{Skin, SkinCell, SkinError};
+pub use skin::{FaceImage, Skin, SkinCell, SkinError, SkinFace};
 pub use solid_offset::SolidOffsetError;
 pub use subd::SubdCell;
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
@@ -79,6 +81,7 @@ pub use thicken::{ThickenCell, ThickenError, Thickened};
 use std::fmt::Debug;
 
 use pm_errors::{Bug, BugKind};
+use pm_geometric_algorithms::Draft;
 use pm_geometry::{Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{Transform, Vec2, Vec3};
@@ -930,7 +933,7 @@ pub trait OperationsWorld {
     /// let up = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 2.0, false);
     /// let bend_frame = Frame::new(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, -Vec3::X).expect("not parallel");
     /// let bend = ChainPiece::new(Curve::Circle(Circle::new(bend_frame, 3.0)), 0.0, FRAC_PI_2, false);
-    /// let path = SweepPath::planar(CurveChain::new(vec![up, bend], false), Vec3::Y, 0.0);
+    /// let path = SweepPath::planar(CurveChain::new(vec![up, bend], false), Vec3::Y, 0.0).expect("a line and an arc");
     ///
     /// let mut world = World::new();
     /// let profile = world.curve_profile(plane, &[line]).expect("the corners match");
@@ -1749,38 +1752,42 @@ pub trait OperationsWorld {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<Skin>, SkinError>;
 
-    /// The offset of the solid `body`: every face moved along its normal by its own distance (`distance` per face,
-    /// positive towards the side the face faces, 0 for a face that stays where it is), as new solids. The offset is
-    /// the regularized raw offset: the points the raw offset winds around at least once. The raw offset follows the
-    /// rules of [`OperationsWorld::offset_faces`] with a distance per face: every face lies on the offset of its
-    /// surface, every edge where the offsets of its faces meet, every vertex where its edges meet. Where it keeps the
-    /// topology of the solid it is the skin of the solid; where it runs into itself at a face with inner loops, the
-    /// solid is decomposed at its features at inner loops (holes, pockets, bosses), each piece offset by the same
-    /// rule, and the offsets united or subtracted, as the winding numbers add (see the module `solid_offset`). The
-    /// solid given stays as it is.
+    /// The local operation on the solid `body`: every face taken to its image (`image` per face, [`FaceImage`]: an
+    /// offset along its normal, a place on another surface, or the identity for a face that stays where it is), as new
+    /// solids. The result is the regularized raw image: the points the raw image winds around at least once. The raw
+    /// image follows one rule: every face lies on its image, every edge between two faces is decided by the images of
+    /// its places under the two faces (where they agree, its image; where they differ and the normals of the two image
+    /// surfaces agree, a step with a step face; otherwise where the two images meet), and every vertex is its image
+    /// where the images of it under all its faces agree, and otherwise where its edges meet. For an offset this is the
+    /// rule of [`OperationsWorld::offset_faces`] with a distance per face. Where the raw image keeps the topology of the
+    /// solid it is the skin of the solid; where it runs into itself at a face with inner loops, the solid is decomposed
+    /// at its features at inner loops (holes, pockets, bosses), each piece taken by the same rule (a piece every face
+    /// of which stays is its own result), and the results united or subtracted, as the winding numbers add (see the
+    /// module `solid_offset`). The solid given stays as it is.
     ///
     /// # Parameters
     /// - `body`: the solid.
-    /// - `distance`: the signed distance of each face of the solid, in mm.
+    /// - `image`: the image of each face of the solid.
     /// - `name`: the name of the new solids and of each new face ([`SkinCell`]); edges and vertices get none.
     ///
     /// # Returns
-    /// The solids of the offset, with the shells their faces make: one where the raw offset keeps the topology, none
+    /// The solids of the result, with the shells their faces make: one where the raw image keeps the topology, none
     /// where nothing is left (a ring thinner than twice the distance), several where it falls apart.
     ///
     /// # Preconditions
-    /// `body` is a solid; every distance is finite, and not all are zero.
+    /// `body` is a solid; not every image is the identity.
     ///
     /// # Errors
     /// [`SolidOffsetError::Skin`] with those of [`OperationsWorld::offset_faces`], with [`SkinError::Steps`] where the
-    /// faces of a smooth edge move by different distances, and [`SkinError::Crosses`] where the offsets of two faces
-    /// apart cut each other and no decomposition helps; [`SolidOffsetError::Boolean`] where the boolean that combines
-    /// the offsets of the pieces fails. The world is unchanged then.
+    /// step face at a smooth edge between faces whose images part does not close, and [`SkinError::Crosses`] where the
+    /// images of two faces apart cut each other and no decomposition helps; [`SolidOffsetError::Boolean`] where the
+    /// boolean that combines the results of the pieces fails. The world is unchanged then.
     ///
     /// # Cost
-    /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, and the check of the new solid for faces
-    /// that cut each other ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`]). Decomposed: per feature
-    /// a copy of the solid, the offset of the piece and a boolean.
+    /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, where an edge between two faces that stay
+    /// and a vertex among such faces cost no evaluation, and the check of the faces that changed for faces that cut
+    /// them ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]). Decomposed: per feature a copy of the
+    /// solid, the result of the piece and a boolean.
     ///
     /// # Examples
     /// ```
@@ -1789,8 +1796,8 @@ pub trait OperationsWorld {
     /// use pm_geometry::{Frame, Plane, Surface};
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::{Vec2, Vec3};
-    /// use pm_operations::SkinCell;
     /// use pm_operations::prelude::*;
+    /// use pm_operations::{FaceImage, SkinCell};
     /// use pm_oriented_geometry::prelude::*;
     /// use pm_topology::{BodyKind, Facing, World};
     ///
@@ -1805,8 +1812,9 @@ pub trait OperationsWorld {
     /// let plate = world.thicken(sheet, 2.0, 1.0, |_| name(3)).expect("a flat sheet").body;
     /// let top = world.body(plate).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
     ///
+    /// let image = |face| if face == top { FaceImage::identity() } else { FaceImage::offset(-1.0) };
     /// let offset = world
-    ///     .offset_solid(plate, |face| if face == top { 0.0 } else { -1.0 }, |cell| match cell {
+    ///     .offset_solid(plate, image, |cell| match cell {
     ///         SkinCell::Body => name(4),
     ///         SkinCell::Face(_) | SkinCell::Step(_) => name(5),
     ///     })
@@ -1815,13 +1823,87 @@ pub trait OperationsWorld {
     /// assert_eq!((inner.kind(), inner.faces().count()), (BodyKind::Solid, 6));
     /// let volume = inner.mass_properties(1e-9).expect("converges").volume;
     /// assert!((volume - 128.0).abs() < 1e-6);
+    ///
+    /// // Only the top moves, up by 2: a plate of 10 × 10 × 5, the sides grown to the new top.
+    /// let image = |face| if face == top { FaceImage::offset(2.0) } else { FaceImage::identity() };
+    /// let raised = world.offset_solid(plate, image, |_| name(6)).expect("a box has an offset");
+    /// let volume = world.body(raised[0]).mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - 500.0).abs() < 1e-6);
     /// ```
     fn offset_solid(
         &mut self,
         body: BodyId,
-        distance: impl Fn(FaceId) -> f64,
+        image: impl Fn(FaceId) -> FaceImage,
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, SolidOffsetError>;
+
+    /// Drafts the faces `faces` of the solid `body` about the neutral plane of `draft`: each is replaced by its drafted
+    /// surface, the ruled surface through the curve in which its rulings meet the plane whose rulings make the draft
+    /// angle with the pull and lean into the material along it, each point carried along its ruling onto it
+    /// ([`GeometricAlgorithmsSurface::drafted`](pm_geometric_algorithms::GeometricAlgorithmsSurface::drafted), the side
+    /// out of the material from the facing of the face, the decisions with the linear resolution). Every other face
+    /// stays where it is. The local operation ([`OperationsWorld::offset_solid`]) with those images decides every edge
+    /// and vertex: an edge on the neutral plane stays, the faces around the drafted ones grow or shrink to meet them,
+    /// and a face that the drafted ones close over vanishes.
+    ///
+    /// # Parameters
+    /// - `body`: the solid.
+    /// - `faces`: the faces to draft, of `body`.
+    /// - `draft`: the neutral plane, the pull and the draft angle.
+    /// - `name`: the names of the new bodies, faces and step faces, as for [`OperationsWorld::offset_solid`].
+    ///
+    /// # Returns
+    /// The new solids, as [`OperationsWorld::offset_solid`] gives them; `body` stays.
+    ///
+    /// # Preconditions
+    /// `body` is a solid of this world; every face of `faces` is one of its faces.
+    ///
+    /// # Errors
+    /// [`DraftError::NoNeutralCurve`] and [`DraftError::NotDraftable`] with the first face whose surface has no drafted
+    /// surface, before anything changes; [`DraftError::Offset`] with the error of the local operation. The world is
+    /// unchanged then.
+    ///
+    /// # Cost
+    /// Per face its drafted surface, then that of [`OperationsWorld::offset_solid`], in which the plan proves each
+    /// drafted surface regular over what its face needs.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::Draft;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_oriented_geometry::prelude::*;
+    /// use pm_topology::{Facing, World};
+    ///
+    /// // A plate of 10 × 10 × 3 standing on z = 0, its four sides drafted by 5° about the ground with the pull up: a
+    /// // frustum whose top is 10 − 2 · 3 · tan 5° wide.
+    /// let name = |n: u32| Name::numbered(None, Token::Draft, n);
+    /// let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(Surface::Plane(ground), &[corners.to_vec()], Facing::Outward, name(1), name(2))
+    ///     .expect("corners apart");
+    /// let plate = world.thicken(sheet, 3.0, 0.0, |_| name(3)).expect("a flat sheet").body;
+    /// let sides: Vec<_> =
+    ///     world.body(plate).faces().filter(|f| f.normal(f.inner_point()).z.abs() < 0.5).map(|f| f.id()).collect();
+    /// let draft = Draft::new(Vec3::ZERO, Vec3::Z, 5f64.to_radians());
+    /// let drafted = world.draft_faces(plate, &sides, &draft, |_| name(4)).expect("a frustum");
+    /// let (a, b) = (10.0, 10.0 - 6.0 * 5f64.to_radians().tan());
+    /// let volume = world.body(drafted[0]).mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - (a * a + a * b + b * b)).abs() < 1e-6);
+    /// ```
+    fn draft_faces(
+        &mut self,
+        body: BodyId,
+        faces: &[FaceId],
+        draft: &Draft,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Vec<BodyId>, DraftError>;
 
     /// The solid `outer` without the solid `inner`, where `inner` lies in it and their boundaries meet only where a face
     /// of `inner` lies in the interior of one of `outer`, on its surface with its facing: built from the faces of both,
@@ -1858,6 +1940,7 @@ pub trait OperationsWorld {
     /// use pm_geometry::{Frame, Plane, Surface};
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::FaceImage;
     /// use pm_operations::prelude::*;
     /// use pm_oriented_geometry::prelude::*;
     /// use pm_topology::{Facing, World};
@@ -1872,9 +1955,8 @@ pub trait OperationsWorld {
     ///     .expect("corners apart");
     /// let plate = world.thicken(sheet, 2.0, 1.0, |_| name(3)).expect("a flat sheet").body;
     /// let top = world.body(plate).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
-    /// let offset = world
-    ///     .offset_solid(plate, |face| if face == top { 0.0 } else { -1.0 }, |_| name(4))
-    ///     .expect("a box has an offset");
+    /// let image = |face| if face == top { FaceImage::identity() } else { FaceImage::offset(-1.0) };
+    /// let offset = world.offset_solid(plate, image, |_| name(4)).expect("a box has an offset");
     ///
     /// assert!(world.subtract_nested(plate, offset[0]));
     /// let volume = world.body(plate).mass_properties(1e-9).expect("converges").volume;
@@ -2214,7 +2296,9 @@ pub trait OperationsWorld {
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::Vec3;
     /// use pm_operations::prelude::*;
-    /// use pm_operations::{BlendCell, BlendChainSpec, BlendOptions, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+    /// use pm_operations::{
+    ///     BlendCell, BlendChainSpec, BlendOptions, ProfileLoop, ProfileSegment, SectionCourses, SweepCell, SweepEnd,
+    /// };
     /// use pm_topology::{Direction, World};
     ///
     /// # fn named(token: Token, n: u32) -> Name {
@@ -2268,6 +2352,7 @@ pub trait OperationsWorld {
     ///     edges: vec![edge],
     ///     section: Arc::new(BlendSection::Circular(Law::Constant(2.0))),
     ///     skip_unblendable: false,
+    ///     courses: SectionCourses::default(),
     /// };
     ///
     /// let feature = Name::numbered(None, Token::Fillet, 1);
@@ -2291,6 +2376,27 @@ pub trait OperationsWorld {
         options: BlendOptions,
         name: impl FnMut(&World, BlendCell) -> Option<Name>,
     ) -> Result<BlendResult, BlendFailure>;
+
+    /// The places of the courses of `chains` on the edges of `body` that [`OperationsWorld::blend`] with `options`
+    /// would round, for an application to show and to let the user pick: every vertex of an edge with courses, of the
+    /// runs and made at control places inside edges, once, with the size there and the controls placed there. The world
+    /// does not change.
+    ///
+    /// # Preconditions
+    /// Those of [`OperationsWorld::blend`].
+    ///
+    /// # Errors
+    /// The errors of [`OperationsWorld::blend`] that phase A gives, but [`BlendError::ChainConflict`] between chains
+    /// that are not one group of courses.
+    ///
+    /// # Cost
+    /// Phase A of the blend on a copy of the world, O(1) until written; nothing for chains without courses beyond it.
+    fn course_markers(
+        &self,
+        body: BodyId,
+        chains: &[BlendChainSpec],
+        options: &BlendOptions,
+    ) -> Result<Vec<CourseMarker>, BlendError>;
 }
 
 impl OperationsWorld for World {
@@ -2470,10 +2576,20 @@ impl OperationsWorld for World {
     fn offset_solid(
         &mut self,
         body: BodyId,
-        distance: impl Fn(FaceId) -> f64,
+        image: impl Fn(FaceId) -> FaceImage,
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, SolidOffsetError> {
-        solid_offset::offset_solid(self, body, distance, name)
+        solid_offset::offset_solid(self, body, image, name)
+    }
+
+    fn draft_faces(
+        &mut self,
+        body: BodyId,
+        faces: &[FaceId],
+        draft: &Draft,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Vec<BodyId>, DraftError> {
+        draft::draft_faces(self, body, faces, draft, name)
     }
 
     fn subtract_nested(&mut self, outer: BodyId, inner: BodyId) -> bool {
@@ -2550,6 +2666,15 @@ impl OperationsWorld for World {
     ) -> Result<BlendResult, BlendFailure> {
         blend::blend(self, body, chains, options, name)
     }
+
+    fn course_markers(
+        &self,
+        body: BodyId,
+        chains: &[BlendChainSpec],
+        options: &BlendOptions,
+    ) -> Result<Vec<CourseMarker>, BlendError> {
+        blend::course_markers(self, body, chains, options)
+    }
 }
 
 /// Raises [`BugKind::Unnamed`] for the object `cell` of an operation that the naming callback of the feature left
@@ -2579,11 +2704,15 @@ mod curve_sweep_tests;
 #[cfg(test)]
 mod delete_tests;
 #[cfg(test)]
+mod draft_tests;
+#[cfg(test)]
 mod drafted_tests;
 #[cfg(test)]
 mod extend_tests;
 #[cfg(test)]
 mod knit_tests;
+#[cfg(test)]
+mod local_face_tests;
 #[cfg(test)]
 mod meownurbs_tests;
 #[cfg(test)]

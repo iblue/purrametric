@@ -6,17 +6,24 @@
 //! refined by Newton on its derivative g(u) = (S − p) · S_u at the nearest place of the arc, bracketed by a change of
 //! sign of g. Where the place is free (not an end of the range of v), (S − p) · S_v vanishes there for a circle, so
 //! g is the derivative of ½·f² and its root a foot; the fit has x and y perpendicular and of the same length only
-//! within its accuracy, so the best candidate is refined once more by Newton in (u, v) on the surface itself.
+//! within its accuracy, so the best candidate is refined once more by Newton in (u, v) on the surface itself. Where
+//! the point lies on the axis of the circle at u, every place of the arc is nearest and f has a kink there: the slopes
+//! from both sides are the extremes of g over the arc.
 
 use std::cmp::Ordering;
+use std::f64::consts::TAU;
 
 use pm_numerics::{
-    Box2, Box3, BoxTree, Range, Roots, UpperBound, Vec2, Vec3, clamp_exact, compare_exact, larger_exact, smaller_exact,
+    Box2, Box3, BoxTree, Comparison, Range, Roots, TrigPolynomial, UpperBound, Vec2, Vec3, clamp_exact, classify,
+    compare_exact, larger_exact, largest_exact, smaller_exact, smallest_exact,
 };
 
-use super::{BlendSurface, CHORD_PLACE_REACH, SectionCircle, SectionFit, SectionPoint, section_derivatives};
+use super::{
+    BlendSurface, CHORD_PLACE_REACH, SectionCircle, SectionFit, SectionPoint, SectionShape, section_derivatives,
+};
 use crate::bernstein::derivative_coefficient_ranges;
 use crate::eval::SurfaceEval;
+use crate::periodic::representative_in;
 use crate::pieces::PIECE_POINTS;
 use crate::surface::foot;
 use crate::wave::Wave;
@@ -189,14 +196,18 @@ pub(super) fn reach_length(ranges: &[Range; 3], point: Vec3) -> UpperBound {
 }
 
 /// A place of the search: u, the nearest place v on the arc at u ([`SectionCircle::nearest_in`]) and whether it is
-/// free, the distance from the point, the slope g = (S − p) · S_u of ½·f² there and the speed |S_u|.
+/// free, the distance from the point, the slopes of ½·f² from below u and from above it, and the speed |S_u|. Both
+/// slopes are g = (S − p) · S_u at v where the nearest place is determined; where the point lies on the axis of the
+/// circle, every place of the arc is nearest, f has a kink at u, and they are the largest and the least of g over the
+/// arc ([`Search::slopes_over_the_arc`]).
 #[derive(Clone, Copy, Debug)]
 struct Station {
     u: f64,
     v: f64,
     free: bool,
     distance: f64,
-    slope: f64,
+    before: f64,
+    after: f64,
     speed: f64,
 }
 
@@ -295,16 +306,17 @@ impl BlendSurface {
     /// True if a point of the surface over `region` lies within `distance` of `p`: the decision of
     /// [`BlendSurface::nearest`] against a distance, by the same search, which leaves out every part whose bound lies
     /// beyond the distance and stops at the first candidate within it. A candidate is a point of the fit; where none
-    /// lies within the distance, every part was bounded beyond it or searched to its minima as the nearest point is.
-    /// So it agrees with the distance of [`BlendSurface::nearest`] against `distance` up to the `accuracy` of the
-    /// foot.
+    /// lies within the distance, every part was bounded beyond it or searched to its minima as the nearest point is,
+    /// and the best candidate is refined on the surface as there. So it agrees with the distance of
+    /// [`BlendSurface::nearest`] against `distance` up to the `accuracy` of the foot, also where the refinement leaves
+    /// the minimum the search found for a nearer one.
     ///
     /// # Preconditions
     /// As for [`BlendSurface::nearest`]; `distance` is not NaN.
     ///
     /// # Cost
-    /// At most that of [`BlendSurface::nearest`] without its refinement; where a candidate within the distance comes
-    /// early, the spans up to it.
+    /// At most that of [`BlendSurface::nearest`]; where a candidate within the distance comes early, the spans up to
+    /// it, without the refinement.
     pub fn within(&self, p: Vec3, region: Box2, distance: f64, accuracy: f64) -> bool {
         assert!(
             region.is_finite() && !region.is_empty(),
@@ -331,6 +343,9 @@ impl BlendSurface {
             for u in [u0, u1] {
                 search.point(u);
             }
+        }
+        if !search.reached() {
+            search.refine_best();
         }
         search.reached()
     }
@@ -525,14 +540,73 @@ impl Search<'_> {
         let (v, free) = circle.nearest_in(self.q, self.region.min.y, self.region.max.y);
         let d = section_derivatives(&fitted, v, 1, circle.chord, |p| p, |d| d);
         let offset = d.at(0, 0) - self.q;
+        let slope = offset.dot(d.at(1, 0));
+        let (before, after) = self
+            .slopes_over_the_arc(&fitted, &circle)
+            .map_or((slope, slope), |(least, largest)| (largest, least));
         Station {
             u,
             v,
             free,
             distance: offset.length(),
-            slope: offset.dot(d.at(1, 0)),
+            before,
+            after,
             speed: d.at(1, 0).length(),
         }
+    }
+
+    /// The least and the largest slope g(v) = (S(v) − p) · S_u(v) of ½·f² over the arc at u where the point lies on
+    /// the axis of the circle `circle` of the fitted cross section `fitted`, within the accuracy: there every place of
+    /// the arc is nearest, and the slope of a minimum over a family is, from above u, the least of the slopes of its
+    /// minimizers and, from below, the largest. With S = M + cos v · X + sin v · Y and S_u = M′ + cos v · X′ +
+    /// sin v · Y′, g is a trigonometric polynomial of degree 2 in v, whose extremes over the arc lie at its ends or
+    /// where its derivative vanishes. For a constant radius, whose surface is tangent to the ball along the circle,
+    /// g = 0 on the whole circle. None where the point lies off the axis, and on a chord, whose nearest place is
+    /// always determined.
+    ///
+    /// # Cost
+    /// O(1) and a test off the axis; on it the roots of a trigonometric polynomial of degree 2 and a few allocations.
+    fn slopes_over_the_arc(&self, fitted: &[SectionShape; 4], circle: &SectionCircle) -> Option<(f64, f64)> {
+        if circle.chord {
+            return None;
+        }
+        let axis = circle.x.cross(circle.y).normalized()?;
+        let offset = self.q - circle.centre;
+        match classify((offset - axis * axis.dot(offset)).length(), self.accuracy) {
+            Comparison::Greater => return None,
+            Comparison::Less | Comparison::Within => {}
+        }
+        let (shape, rate) = (&fitted[0], &fitted[1]);
+        let to = shape.centre - self.q;
+        let g = (0..3)
+            .map(|k| {
+                TrigPolynomial::sinusoid(to[k], shape.x[k], shape.y[k])
+                    * TrigPolynomial::sinusoid(rate.centre[k], rate.x[k], rate.y[k])
+            })
+            .fold(TrigPolynomial::constant(0.0), |sum, part| sum + part);
+        let (v0, v1) = (self.region.min.y, self.region.max.y);
+        let turn = g.derivative();
+        let inner: Vec<f64> = if turn.is_zero() {
+            Vec::new()
+        } else {
+            turn.roots()
+                .into_iter()
+                .filter_map(|v| representative_in(v, v0, v1, Some(TAU)))
+                .collect()
+        };
+        let values: Vec<f64> = [v0, v1].into_iter().chain(inner).map(|v| g.eval(v)).collect();
+        Some((
+            smallest_exact(
+                values.iter().copied(),
+                f64::INFINITY,
+                "values of one polynomial, the smallest of which; a tie changes nothing",
+            ),
+            largest_exact(
+                values,
+                f64::NEG_INFINITY,
+                "values of one polynomial, the largest of which; a tie changes nothing",
+            ),
+        ))
     }
 
     /// The slope g of ½·f² at u ([`Station`]) and its derivative for Newton on g: the Hessian of ½·|S − p|² at the
@@ -624,7 +698,7 @@ impl Search<'_> {
         if self.excludes((a.distance + b.distance - speed * (b.u - a.u)) / 2.0) {
             return;
         }
-        if Roots::sign(a.slope) != Ordering::Greater && Roots::sign(b.slope) != Ordering::Less {
+        if Roots::sign(a.after) != Ordering::Greater && Roots::sign(b.before) != Ordering::Less {
             self.root(a, b);
             return;
         }
@@ -651,7 +725,18 @@ impl Search<'_> {
             b.speed,
             "speeds at both ends of a bracket, the larger of which scales its target; a tie changes nothing",
         );
-        let Ok(u) = Roots::find_in(|u| self.slope(u), a.u, b.u, self.accuracy * speed) else {
+        // At the ends of the bracket the slopes towards its inside, which differ from that of an arbitrary nearest
+        // place where the point lies on the axis of the circle there.
+        let slope = |u: f64| {
+            let (g, curvature) = self.slope(u);
+            let at = |end: f64| compare_exact(u, end, "a place of the search against an end of its bracket, as given");
+            match (at(a.u), at(b.u)) {
+                (Ordering::Equal, _) => (a.after, curvature),
+                (_, Ordering::Equal) => (b.before, curvature),
+                _ => (g, curvature),
+            }
+        };
+        let Ok(u) = Roots::find_in(slope, a.u, b.u, self.accuracy * speed) else {
             return;
         };
         let s = self.station(u);

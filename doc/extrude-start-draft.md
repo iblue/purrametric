@@ -174,7 +174,7 @@ The errors are those of the end without an offset, referred to the moved object:
 - **A loop that closes in a ridge, and edges that vanish individually.** The rule (section 2, "A loop that closes") is built where a point remains. In CADFS a rectangle ends as a hip roof with a ridge; edges that vanish individually before closing are the earlier events of the straight skeleton of the profile. Both fail cleanly with `DraftCollapses`.
 - **Through All with draft inward** reaches up to the diagonal of the box of the bodies; a draft inward closes the profile there earlier than necessary. Shortening the reach of a side through all to the far side of the box along the side would be a rule for all extrudes through all.
 - From: Surface/Face/Plane and From: Vertex (start plane at an object) are not built; four parts of the library need them (second direction up to an object on the side of the first).
-- Draft over ellipses and splines needs a surface of constant draft over an arbitrary planar curve (2 parts).
+- Draft over ellipses and splines needs a surface of constant draft over an arbitrary planar curve (2 parts). That Surface is the sweep of the ruling along the Edge by `sweep_along`, which the feature Draft builds for every Face extruded along its pull ([draft.md](draft.md)); taking it for the sides of a drafted extrusion is a stage of the extrude.
 - A draft together with a start offset from the second direction of CADFS: its neutral plane is the sketch, not the start plane; not translated.
 
 ## History

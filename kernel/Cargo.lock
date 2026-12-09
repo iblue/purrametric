@@ -285,6 +285,7 @@ dependencies = [
  "pm-arena",
  "pm-errors",
  "pm-exchange",
+ "pm-expression",
  "pm-face-algorithms",
  "pm-features",
  "pm-font",
@@ -338,6 +339,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-expression"
+version = "0.1.0"
+dependencies = [
+ "pm-numerics",
+]
+
+[[package]]
 name = "pm-face-algorithms"
 version = "0.1.0"
 dependencies = [
@@ -359,6 +367,7 @@ dependencies = [
  "pm-arena",
  "pm-cache",
  "pm-errors",
+ "pm-expression",
  "pm-face-algorithms",
  "pm-geometric-algorithms",
  "pm-geometry",
@@ -472,6 +481,7 @@ name = "pm-sketch"
 version = "0.1.0"
 dependencies = [
  "pm-arena",
+ "pm-expression",
  "pm-font",
  "pm-geometric-algorithms",
  "pm-geometry",
@@ -503,6 +513,7 @@ dependencies = [
  "pm-api",
  "pm-errors",
  "pm-exchange",
+ "pm-expression",
  "pm-face-algorithms",
  "pm-features",
  "pm-font",

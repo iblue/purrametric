@@ -1,7 +1,8 @@
 //! Geometric algorithms: intersections, projections and the creation of geometry on untrimmed curves and surfaces,
 //! and the building blocks several layers above share: sampling curves into polylines and the constrained Delaunay
-//! triangulation of a region in the plane ([`Triangulation`]). It draws curves for the trace ([`TracedCurve`],
-//! [`TracedPCurve`]). This layer knows geometry and numerics but no topology.
+//! triangulation of a region in the plane ([`Triangulation`]), and the mesh of triangles in space with shared points
+//! ([`TriangleMesh`]). It draws curves for the trace ([`TracedCurve`], [`TracedPCurve`]). This layer knows geometry
+//! and numerics but no topology.
 //!
 //! # Form of the calls
 //!
@@ -41,6 +42,9 @@ mod create;
 mod curve_curve;
 mod curve_distance;
 mod curve_surface;
+mod draft;
+#[cfg(test)]
+mod draft_tests;
 mod enclosed_surface;
 mod flatten;
 mod flattening;
@@ -59,6 +63,7 @@ mod planar_loop;
 mod plane_crossing;
 mod result;
 mod sample;
+mod spine;
 mod surface_axial;
 mod surface_crest;
 mod surface_distance;
@@ -75,6 +80,7 @@ mod surface_traced;
 #[cfg(test)]
 mod touching_tests;
 mod traced;
+mod triangle_mesh;
 mod triangulation;
 
 pub use align::LoopPiece;
@@ -85,6 +91,7 @@ pub use blend_build::{
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
 pub use curve_curve::{PreparedPCurve, Zone};
 pub use curve_distance::{CurveFoot, PreparedCurve};
+pub use draft::{Draft, DraftRefusal};
 pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
 pub use flattening::{
@@ -105,15 +112,17 @@ pub use result::{
     IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
     UncertainReason, UncertainRegion, Verify,
 };
+pub use spine::GeometricAlgorithmsChain;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
+pub use triangle_mesh::TriangleMesh;
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve,
-    CurveContinuation, CurveEval, DomainLimit, Frame, Line, NurbsCurve, NurbsSurface, PCurve, Plane, Surface,
-    SweepMotion,
+    CurveContinuation, CurveEval, DomainLimit, Frame, Frame2, Line, NormalSide, NurbsCurve, NurbsSurface, PCurve,
+    Plane, Surface, SweepMotion,
 };
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -166,7 +175,8 @@ pub trait GeometricAlgorithmsCurve {
     /// surface, as the extrusion does. A NURBS curve without weights sweeps its NURBS surface of revolution within
     /// [`pm_numerics::FIT_ACCURACY`] ([`pm_geometry::NurbsSurface::revolution`]), with its pole at an end within `tol`
     /// of the axis. Empty where the surface would be a surface of revolution of no analytic type and no NURBS of its
-    /// own (an ellipse, a rational curve, a curve on a surface): the geometry does not have that type yet.
+    /// own (an ellipse, a rational curve, a curve on a surface): its turn is the sweep surface along a circle about the
+    /// axis ([`pm_geometry::SweepSurface::along`]), which the caller builds.
     ///
     /// # Preconditions
     /// t0 < t1; 0 < `angle` ≤ 2π; `tol` > 0; the curve over [t0, t1] lies within `tol` in a plane through the axis, or
@@ -211,7 +221,10 @@ pub trait GeometricAlgorithmsCurve {
     /// parameter `to` of its spine (see [`pm_geometry::SweepSurface`]), with the curves in its parameter plane of its
     /// rims and side lines: a cylinder about a straight spine or a torus about a circular one whose frame lies across
     /// its direction ([`pm_geometry::SweepMotion::lies_across`]) where the curve is a circle in the normal plane with its
-    /// centre on the spine within `tol`, otherwise a sweep surface. See [`SweptAlong`].
+    /// centre on the spine within `tol`; for a line carried without twist, a plane along a straight spine (unless the
+    /// line runs along it) and, along such a circular spine, the cylinder or the cone its turn about the axis of the
+    /// circle gives where the line lies in a plane through that axis on one side of it; otherwise a sweep surface. See
+    /// [`SweptAlong`].
     ///
     /// # Parameters
     /// - `t0`: the start of the range of the curve, in whose middle the orientation is read.
@@ -393,6 +406,64 @@ pub trait GeometricAlgorithmsCurve {
     /// assert!(fitted.eval(0.3).dist(helix.eval(0.3)) < 2.0 * FIT_ACCURACY);
     /// ```
     fn fitted(&self, t0: f64, t1: f64, closed: bool) -> Result<(NurbsCurve, f64), IntersectionError>;
+
+    /// The spine of a sweep along the curve over [t0, t1]: the curve a sweep carries a profile along in its place, one
+    /// rule for every sweep. The curve itself where it has its fourth and fifth derivatives in closed form
+    /// ([`Curve::has_higher_derivatives`]), which the frame of the sweep needs, with the deviation 0; otherwise (a
+    /// curve on a surface that is no straight line in the parameter plane of a cylinder or a cone, a helix, a circle or
+    /// a generator) its fit in space with the same parameter, within [`pm_numerics::FIT_ACCURACY`] of it at the places
+    /// of measurement and [`pm_geometry::FIT_TRUE_ACCURACY`] between them: with `closed` periodic over the range,
+    /// otherwise with the point and the first derivative of the curve held at both ends
+    /// ([`pm_geometry::Nurbs::fit_with_ends`]), so that the spine starts and ends as the curve does and meets its
+    /// neighbours in a chain as the curve does. With the deviation measured.
+    ///
+    /// Who carries the deviation: the sweep builds every Face, Edge and Vertex it makes on the one spine, so they agree
+    /// with each other exactly; they lie within the deviation of where the curve would put them, which is below the
+    /// linear resolution, the least tolerance of an Edge and a Vertex. A point of the profile at a distance from the
+    /// spine moves as well by that distance times the angle by which the frame of the fit turns away from that of the
+    /// curve: a deviation of the shape, the same for every Face of the sweep.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range of the sweep.
+    /// - `t1`: its end.
+    /// - `closed`: the range is one period after which the curve repeats, a closed path of a single curve.
+    ///
+    /// # Returns
+    /// The spine, with the same parameter over [t0, t1], and its largest deviation from the curve measured.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite; the curve is defined and regular over the range; with `closed`, the curve repeats after
+    /// t1 − t0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] at the middle of the range if the fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// A clone of the curve where it is its own spine (a pointer for a NURBS curve), otherwise the fit of
+    /// [`GeometricAlgorithmsCurve::fitted`] and the first derivative at both ends.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{
+    ///     Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line2, OffsetSurface, PCurve, Surface, SurfaceCurve,
+    /// };
+    /// use pm_numerics::{FIT_ACCURACY, Vec2, Vec3};
+    ///
+    /// // A diagonal on the offset of an extruded circle: a curve on a procedural surface, taken by its fit.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let base = Surface::Extrusion(Arc::new(ExtrusionSurface::new(Curve::Circle(Circle::new(frame, 2.0)), Vec3::Z)));
+    /// let offset = Surface::Offset(Arc::new(OffsetSurface::on(base, 0.5).expect("an offset")));
+    /// let diagonal = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)));
+    /// let curve = Curve::Surface(Arc::new(SurfaceCurve::new(offset, diagonal)));
+    /// let (spine, error) = curve.spine(0.0, 1.0, false).expect("a smooth curve");
+    /// assert!(!curve.has_higher_derivatives() && spine.has_higher_derivatives() && error <= FIT_ACCURACY);
+    /// assert!(spine.eval(0.0).dist(curve.eval(0.0)) < 1e-12);
+    /// assert!(spine.derivative(1.0).dist(curve.derivative(1.0)) < 1e-12);
+    /// ```
+    fn spine(&self, t0: f64, t1: f64, closed: bool) -> Result<(Curve, f64), IntersectionError>;
 
     /// The curve of this curve on `surface` over `range` = [t0, t1] that continues `pcurve`, a curve of it on the
     /// surface that holds at `at` (the curve of a lane, at the end of its edge from which the range reaches beyond it):
@@ -1643,6 +1714,91 @@ pub trait GeometricAlgorithmsSurface {
         around: Box2,
     ) -> Result<(SurfaceOffset, Box2), SurfaceOffsetError>;
 
+    /// The drafted surface of the surface about the neutral plane P of `draft`, and the map μ of the parameters that
+    /// takes a point of the surface onto it: the ruled surface T(u, v) = N(u) + v · (cos α · d − sin α · m(u)) through
+    /// the neutral curve N, where the rulings of the surface meet P, with d the pull, α the draft angle and m the unit
+    /// direction in P across N out of the material, so that the part narrows along d. Each ruling of the surface turns
+    /// about its foot on N onto the ruling of T there, and a point keeps its length along it: T(μ(u, v)) is the image of
+    /// the point at (u, v). The kind of the surface decides:
+    ///
+    /// | Surface | Rulings and feet | Drafted surface | μ |
+    /// |---|---|---|---|
+    /// | plane, not parallel to P | its lines across the line L in which it meets P | the plane turned about L, its frame turned rigidly | the identity |
+    /// | cylinder or cone about an axis along d, the cone reaching P off its apex | its generators; its circle in P | the cone of half angle α through that circle | u kept up to a shift; v from P, in the sense the cone widens |
+    /// | extrusion along d whose profile lies in a plane across d | its lines along d; the profile moved into P | the sweep of the new ruling along the profile | the axes exchanged; v from P |
+    /// | sweep of a line across a spine in a plane across d, without twist (a drafted surface) | its lines; where they meet P, at one parameter of the line | the sweep of the new ruling along that spine | u from P |
+    /// | plane parallel to P, a ruling along P, a cone whose half does not reach P or has its apex in it | – | [`DraftRefusal::NoNeutralCurve`] | – |
+    /// | any other surface, or one of the above along another direction | – | [`DraftRefusal::NotDraftable`] | – |
+    ///
+    /// The drafted surface of a surface ruled along a spine is the sweep of its ruling through the foot at one place of
+    /// the spine, carried along it without twist ([`GeometricAlgorithmsCurve::sweep_along`]): a plane along a straight
+    /// spine, the cone of the turn of the ruling about the axis of a circle, a sweep surface otherwise. Its spine is the
+    /// curve the surface carries its rulings along, or any curve of the same frame: the circle of a cylinder or a cone
+    /// in P, the profile of an extrusion (its fit over the range of `region` for a curve without its higher
+    /// derivatives, [`GeometricAlgorithmsCurve::spine`]), the spine of the sweep. Where an axis, a direction or the
+    /// plane of a profile lies along d within `tol`, the drafted surface is built about it, so that its rulings lie
+    /// exactly across its spine; the neutral curve then lies within `tol` of P over the face.
+    ///
+    /// A drafted surface folds where v · sin α · κ = 1, κ the curvature of N bent around the material: a cone ends at
+    /// its apex, a sweep surface where its rulings reach the centres of curvature of its spine. Over the range of the
+    /// rulings from N to the far side of `region` the sweep is taken analytic only where no such fold lies in it, so
+    /// that a region beyond a fold keeps the sweep surface, whose proof
+    /// ([`pm_geometry::SweepSurface::runs_forward_over`]) refuses it. Proving the drafted surface regular over what a
+    /// face needs of it is up to whoever builds on it.
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane of the face: the box whose size is the lever of the directions,
+    ///   and whose range across the rulings places the ruling and the fit of a profile.
+    /// - `draft`: the neutral plane, the pull and the angle.
+    /// - `outside`: the side of the normal of the surface out of the material, the side the face faces.
+    /// - `tol`: the tolerance of the decisions, a length: directions by angle times the size of `region` on the
+    ///   surface, the radius of a cone at P.
+    ///
+    /// # Returns
+    /// The drafted surface and μ, a map that keeps the axes of the parameter plane or exchanges them.
+    ///
+    /// # Preconditions
+    /// `region` is bounded, not empty and lies in the domain of the surface; `tol` > 0.
+    ///
+    /// # Errors
+    /// [`DraftRefusal::NoNeutralCurve`] and [`DraftRefusal::NotDraftable`] as in the table; `NotDraftable` as well where
+    /// the fit of a profile does not reach its accuracy.
+    ///
+    /// # Cost
+    /// The box of the surface over `region`, the frame of a motion and [`GeometricAlgorithmsCurve::sweep_along`]; for a
+    /// profile without its higher derivatives its fit.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::Draft;
+    /// use pm_geometry::{Cylinder, Frame, NormalSide, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // A boss of radius 10 drafted by 3° about its foot at z = 0 with the pull up: a cone narrowing upwards.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let boss = Surface::Cylinder(Cylinder::new(frame, 10.0));
+    /// let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(6.0, 20.0));
+    /// let draft = Draft::new(Vec3::ZERO, Vec3::Z, 3f64.to_radians());
+    /// let (cone, map) = boss.drafted(region, &draft, NormalSide::Positive, 1e-6).expect("a cone");
+    /// assert!(matches!(cone, Surface::Cone(_)));
+    /// // The foot stays; the top circle at the length 20 along the ruling lies 20 · sin 3° further in.
+    /// let at = |u: f64, v: f64| {
+    ///     let uv = map.global(Vec2::new(u, v));
+    ///     cone.eval(uv.x, uv.y)
+    /// };
+    /// assert!(at(1.0, 0.0).dist(boss.eval(1.0, 0.0)) < 1e-9);
+    /// let top = at(1.0, 20.0);
+    /// assert!((Vec2::new(top.x, top.y).length() - (10.0 - 20.0 * 3f64.to_radians().sin())).abs() < 1e-9);
+    /// ```
+    fn drafted(
+        &self,
+        region: Box2,
+        draft: &Draft,
+        outside: NormalSide,
+        tol: f64,
+    ) -> Result<(Surface, Frame2), DraftRefusal>;
+
     /// The surface of a piece of a blend between `left` and `right` along `edge` over [t0, t1], with its contact and
     /// cross curves: folded where the types allow it, otherwise the procedural
     /// [`BlendSurface`](pm_geometry::BlendSurface) through [`Blended::new`], its first cross section found at `start`
@@ -2168,7 +2324,16 @@ impl GeometricAlgorithmsCurve for Curve {
     }
 
     fn fitted(&self, t0: f64, t1: f64, closed: bool) -> Result<(NurbsCurve, f64), IntersectionError> {
-        create::fitted_curve(self, t0, t1, closed)
+        let ends = if closed {
+            create::FitEnds::Closed
+        } else {
+            create::FitEnds::Free
+        };
+        create::fitted_curve(self, t0, t1, ends)
+    }
+
+    fn spine(&self, t0: f64, t1: f64, closed: bool) -> Result<(Curve, f64), IntersectionError> {
+        spine::spine(self, t0, t1, closed)
     }
 
     fn continued_pcurve(
@@ -2466,6 +2631,16 @@ impl GeometricAlgorithmsSurface for Surface {
         surface_offset::offset_with_room(self, distance, held, around)
     }
 
+    fn drafted(
+        &self,
+        region: Box2,
+        draft: &Draft,
+        outside: NormalSide,
+        tol: f64,
+    ) -> Result<(Surface, Frame2), DraftRefusal> {
+        draft::drafted(self, region, draft, outside, tol)
+    }
+
     fn geodesic_curve(&self, from: Vec2, direction: Vec3, length: f64) -> Result<(PCurve, f64), OffsetError> {
         offset::geodesic_curve(self, from, direction, length)
     }
@@ -2631,8 +2806,8 @@ impl GeometricAlgorithmsPCurve for PCurve {
 /// The extensions of this layer, to import with `use pm_geometric_algorithms::prelude::*`.
 pub mod prelude {
     pub use crate::{
-        GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsCurve,
-        GeometricAlgorithmsPCurve, GeometricAlgorithmsSurface,
+        GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsChain,
+        GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgorithmsSurface,
     };
 }
 

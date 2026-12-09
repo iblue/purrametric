@@ -1,0 +1,16 @@
+description = "The block of 40 by 40 by 20 standing on the Top plane, its four sides drafted 5° about it with the pull up: a frustum whose top is 40 − 40 tan 5° = 36.50045 wide."
+
+# Checked by hand: the section at the height z is a square of 40 − 2z tan 5°; its integral over [0, 20] is
+# 32000 − 32000 tan 5° + (32000 / 3) tan² 5° = 29282.008, the area the bottom, the top and four trapezoids of
+# the slant height 20 / cos 5°, 6003.990, the centroid at z = 9.695243.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 29282.00827378966
+area = 6003.990013236674
+centroid = [20.0, 20.0, 9.695243014314576]

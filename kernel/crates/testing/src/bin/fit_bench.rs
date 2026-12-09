@@ -64,7 +64,14 @@ fn restored(content: &str) -> Part {
         std::env::temp_dir().join("pm-fit-bench"),
         "bench".to_string(),
     ));
-    Part::restore(sink, opened.features, opened.rollback, opened.counters)
+    Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply")
 }
 
 /// What one part measures.

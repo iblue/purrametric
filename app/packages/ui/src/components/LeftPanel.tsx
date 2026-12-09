@@ -31,7 +31,7 @@ const EVALUATE_PANELS: Readonly<Record<EvaluateTool, ComponentType>> = {
   massProperties: MassPropertiesPanel,
   section: SectionPanel,
   zebra: ZebraPanel,
-  draft: DraftPanel,
+  draftAnalysis: DraftPanel,
   curvature: CurvaturePanel,
   comb: CombPanel,
   continuity: ContinuityPanel,

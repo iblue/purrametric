@@ -269,6 +269,7 @@ fn a_patched_fillet_gives_the_box_back_with_every_name() {
     let set = FilletSet {
         targets: vec![edge],
         radius: 0.5,
+        controls: Vec::new(),
     };
     let fillet = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], true)));
     part.regenerate(fillet).expect("the fillet");

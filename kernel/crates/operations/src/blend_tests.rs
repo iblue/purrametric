@@ -2,6 +2,7 @@
 //! edges, caps that shrink and grow, mitres, corners of three blends, and the failures; each result checked for valid
 //! topology and geometry and for its volume against the hand calculation.
 
+use crate::SectionCourses;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -91,6 +92,7 @@ fn blend_sections(
             edges: edges.clone(),
             section: section.clone(),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         })
         .collect();
     let name = |w: &World, cell: BlendCell| {
@@ -2392,6 +2394,7 @@ fn a_smooth_edge_is_refused_and_skipped_where_asked() {
         edges: vec![smooth],
         section: radius(1.0),
         skip_unblendable: true,
+        courses: SectionCourses::default(),
     };
     let result = world.blend(body, &[spec], BlendOptions::default(), |_, _| None);
     assert_eq!(
@@ -4353,7 +4356,8 @@ fn twisted_ring(world: &mut World, turns: f64) -> BodyId {
         ),
         Vec3::Y,
         turns * 2.0 * PI / (2.0 * PI * 150.0),
-    );
+    )
+    .expect("a path of curves with their spines");
     let profile = sheet(world, std::slice::from_ref(&profile));
     let name = crate::tests::name(Token::Body, 2);
     world
@@ -7311,6 +7315,7 @@ fn attempt(
             edges: edges.clone(),
             section: radius(*r),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         })
         .collect();
     blend(world, body, &specs, options, |w: &World, cell| match cell {

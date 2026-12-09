@@ -1183,6 +1183,7 @@ const LINE_CANDIDATES: readonly Candidate[] = (['pointPointDistance', 'horizonta
     geometry: { type: 'linear', a: [0, 0, 0], b: [10, 0, 0], axis: type === 'horizontalDistance' ? [1, 0, 0] : null },
     anchor: [5, 0, 0],
     label: null,
+    expression: null,
   },
 }));
 
@@ -1219,7 +1220,13 @@ describe('DIMENSION_TOOL', () => {
       {
         type: 'dimension',
         place: { kind: 'view', at: { x: 12, y: 3 } },
-        draft: { target: { kind: 'existing', constraint: 14 }, unit: 'length', range: 'positive', value: 10 },
+        draft: {
+          target: { kind: 'existing', constraint: 14 },
+          unit: 'length',
+          range: 'positive',
+          value: 10,
+          expression: null,
+        },
       },
     ]);
     expect(instance.preview(null).picked).toEqual([]);
@@ -1352,7 +1359,13 @@ describe('SELECT_TOOL', () => {
       {
         type: 'dimension',
         place: { kind: 'view', at: { x: 5, y: 1 } },
-        draft: { target: { kind: 'existing', constraint: 14 }, unit: 'length', range: 'positive', value: 10 },
+        draft: {
+          target: { kind: 'existing', constraint: 14 },
+          unit: 'length',
+          range: 'positive',
+          value: 10,
+          expression: null,
+        },
       },
     ]);
   });
@@ -1360,7 +1373,13 @@ describe('SELECT_TOOL', () => {
   it('edits a distance ratio on a double click on its label like any other dimension, as a factor', () => {
     const tools = { ...context(), lookup: lookupSketch(RATIO_SKETCH) };
     const click = event('doubleClick', free(5, -3), { kind: 'label', constraint: RATIO });
-    const draft = { target: { kind: 'existing', constraint: RATIO }, unit: 'factor', range: 'positive', value: 0.5 };
+    const draft = {
+      target: { kind: 'existing', constraint: RATIO },
+      unit: 'factor',
+      range: 'positive',
+      value: 0.5,
+      expression: null,
+    };
     expect(run(SELECT_TOOL, [click], tools).effects).toEqual([
       { type: 'dimension', place: { kind: 'view', at: { x: 5, y: -3 } }, draft },
     ]);
@@ -1392,7 +1411,13 @@ describe('SELECT_TOOL', () => {
       {
         type: 'dimension',
         place: OFFSET_PAGE,
-        draft: { target: { kind: 'existingOffset', derivation }, unit: 'length', range: 'positive', value: -2 },
+        draft: {
+          target: { kind: 'existingOffset', derivation },
+          unit: 'length',
+          range: 'positive',
+          value: -2,
+          expression: null,
+        },
       },
     ]);
     // A line of the user has no distance to edit.
@@ -1949,6 +1974,7 @@ describe('the tools on the turns of a Surface Sketch', () => {
         geometry: { type: 'linear', a: [10, 0, 0], b: [50, 0, 0], axis: null },
         anchor: [30, 0, 0],
         label: null,
+        expression: null,
       },
     };
     const picks = [

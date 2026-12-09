@@ -9,6 +9,8 @@ import type { CurvatureMapView } from "./CurvatureMapView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
+import type { EvaluationView } from "./EvaluationView";
+import type { FilletPreviewView } from "./FilletPreviewView";
 import type { FrameView } from "./FrameView";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
@@ -25,6 +27,7 @@ import type { SnapPointView } from "./SnapPointView";
 import type { SubdElement } from "./SubdElement";
 import type { SubdFindingsView } from "./SubdFindingsView";
 import type { SubdView } from "./SubdView";
+import type { U8Buffer } from "./U8Buffer";
 import type { UnwrapStageView } from "./UnwrapStageView";
 
 /**
@@ -50,7 +53,19 @@ content: string, } | { "type": "stepFile",
 /**
  * The content of the file.
  */
-content: string, } | { "type": "fontAdded" } | { "type": "resynced", 
+content: string, } | { "type": "stlFile", 
+/**
+ * The bytes of the file, in the envelope.
+ */
+content: U8Buffer, 
+/**
+ * The number of its triangles.
+ */
+triangles: number, 
+/**
+ * The largest deviation of the file from the solids, in mm: as asked, or resolved from a fraction of the size.
+ */
+deviation: number, } | { "type": "fontAdded" } | { "type": "resynced", 
 /**
  * The numbers of the names in this session, in the order asked for.
  */
@@ -124,7 +139,13 @@ instances: Array<InstanceMarkerView>,
  * of their numbers, for the user to pick those to vary; empty for other changes, other features and other
  * seeds.
  */
-seedParameters: Array<SeedParameterView>, } | { "type": "sketch", 
+seedParameters: Array<SeedParameterView>, 
+/**
+ * The control places of a changed or inserted fillet with courses in the state before it; none for other
+ * changes, other features, a fillet without controls, and where the state before the fillet is not computed
+ * or its controls cannot be placed.
+ */
+fillet: FilletPreviewView | null, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */
@@ -242,7 +263,23 @@ map: CurvatureMapView, } | { "type": "curvatureAt",
 /**
  * The curvature at the point.
  */
-curvature: CurvatureAtView, } | { "type": "sketchClosed", 
+curvature: CurvatureAtView, } | { "type": "evaluated", 
+/**
+ * The value of the expression as the number stores it, or its error.
+ */
+result: EvaluationView, 
+/**
+ * Whether the expression names a variable, so that a number it is typed for follows it.
+ */
+namesVariable: boolean, } | { "type": "variablesEvaluated", 
+/**
+ * Per row its value or its error, in the order of the rows.
+ */
+rows: Array<EvaluationView>, 
+/**
+ * Per row its expression after the renames.
+ */
+expressions: Array<string>, } | { "type": "sketchClosed", 
 /**
  * The part, if it changed.
  */

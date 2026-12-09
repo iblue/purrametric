@@ -1,0 +1,383 @@
+//! Tests of the rule by which the skin decides the edges and vertices of a local operation: from the images of their
+//! places under the images of their faces ([`FaceImage`]), for offsets and for faces taken onto other surfaces.
+
+use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{Cone, Frame, Frame2, Plane, Surface, SurfaceEval};
+use pm_naming::{Name, Token};
+use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, World};
+
+use super::{EdgeKind, FaceImage, Moving, changed_faces, edge_kind, planned, solid_skin};
+use crate::boolean_tests::{block, extruded, name_all};
+use crate::tests::slot;
+
+/// The angle by which a drafted face is turned about its foot in these tests, in rad.
+const DRAFT: f64 = 0.1;
+
+fn name(n: u32) -> Name {
+    Name::numbered(None, Token::Body, n)
+}
+
+/// The face of `body` whose normal at its inner point is `normal`.
+fn facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
+    world
+        .body(body)
+        .faces()
+        .find(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
+        .expect("a face of that normal")
+        .id()
+}
+
+/// The edge the faces `a` and `b` share.
+fn between(world: &World, a: FaceId, b: FaceId) -> EdgeId {
+    world
+        .face(a)
+        .lanes()
+        .map(|lane| lane.edge())
+        .find(|edge| edge.lanes().any(|lane| lane.face().id() == b))
+        .expect("the faces share an edge")
+        .id()
+}
+
+/// What the edge `edge` of `body` is in the skin of all its faces under `image`.
+fn kind(world: &World, body: BodyId, image: &dyn Fn(FaceId) -> FaceImage, edge: EdgeId) -> EdgeKind {
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let index = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
+    let moving: Vec<Moving> = faces.iter().map(|&f| Moving::of(world.face(f), &image(f))).collect();
+    edge_kind(world.edge(edge), &index, &moving)
+}
+
+/// The surface of `face` turned rigidly by `by`: a surface with the parameters of the old one.
+fn turned(world: &World, face: FaceId, by: &Transform) -> FaceImage {
+    FaceImage::onto(world.face(face).surface().transformed(by), identity_map())
+}
+
+/// μ = the identity.
+fn identity_map() -> Frame2 {
+    Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y)
+}
+
+/// The slot 4 long with ends of radius 1 and 5 high ([`slot`]): its flat side at y = 0 and the half cylinder at x = 4
+/// beside it, tangent along the vertical edge at (4, 0).
+fn slot_with_tangent_end(world: &mut World) -> (BodyId, FaceId, FaceId) {
+    let body = extruded(world, 1, 0.0, &[slot()], 5.0);
+    let flat = facing(world, body, -Vec3::Y);
+    let end = facing(world, body, Vec3::X);
+    (body, flat, end)
+}
+
+#[test]
+fn an_edge_is_decided_by_the_images_of_its_places_and_the_normals_there() {
+    // The rule: images that agree give the image; images that differ give a step where the normals agree and a sharp
+    // edge where they do not.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    let (top, side, front) = (
+        facing(&world, body, Vec3::Z),
+        facing(&world, body, Vec3::X),
+        facing(&world, body, -Vec3::Y),
+    );
+    let (rim, corner) = (between(&world, top, side), between(&world, side, front));
+    // A face moved and a neighbour at an angle: sharp; two faces not chosen: the image.
+    let top_up = |face: FaceId| {
+        if face == top {
+            FaceImage::offset(5.0)
+        } else {
+            FaceImage::identity()
+        }
+    };
+    assert_eq!(kind(&world, body, &top_up, rim), EdgeKind::Sharp);
+    assert_eq!(kind(&world, body, &top_up, corner), EdgeKind::Image);
+    // Every face offset by one distance: every sharp edge stays sharp.
+    let all = |_: FaceId| FaceImage::offset(2.0);
+    assert_eq!(kind(&world, body, &all, rim), EdgeKind::Sharp);
+    assert_eq!(kind(&world, body, &all, corner), EdgeKind::Sharp);
+    // The same move of the top as a replaced surface, the plane 5 higher with the parameters of the old one.
+    let lifted = turned(&world, top, &Transform::from_translation(Vec3::Z * 5.0));
+    let top_onto = |face: FaceId| {
+        if face == top {
+            lifted.clone()
+        } else {
+            FaceImage::identity()
+        }
+    };
+    assert_eq!(kind(&world, body, &top_onto, rim), EdgeKind::Sharp);
+    assert_eq!(kind(&world, body, &top_onto, corner), EdgeKind::Image);
+}
+
+#[test]
+fn faces_tangent_along_an_edge_keep_it_where_their_images_agree_and_step_where_only_their_normals_do() {
+    // The flat side of the slot and its end are tangent along the edge at (4, 0), which is stored as smooth. Each case
+    // is decided once by the special case of the stored smoothness and once by the general one, the images and the
+    // normals at the places, with the smoothness cleared.
+    let mut world = World::new();
+    let (body, flat, end) = slot_with_tangent_end(&mut world);
+    let edge = between(&world, flat, end);
+    assert!(world.edge(edge).is_smooth());
+    let pair = |a: FaceImage, b: FaceImage| {
+        move |face: FaceId| {
+            if face == flat {
+                a.clone()
+            } else if face == end {
+                b.clone()
+            } else {
+                FaceImage::identity()
+            }
+        }
+    };
+    let half = LINEAR_RESOLUTION / 2.0;
+    let cases = [
+        // Both moved by one distance: the image.
+        (FaceImage::offset(1.0), FaceImage::offset(1.0), EdgeKind::Image),
+        // A moved face and an unmoved one tangent to it: a step.
+        (FaceImage::offset(1.0), FaceImage::identity(), EdgeKind::Step),
+        // Distances that differ by half the resolution: the images agree, the image.
+        (FaceImage::offset(1.0), FaceImage::offset(1.0 + half), EdgeKind::Image),
+        // Neither moves: the image.
+        (FaceImage::identity(), FaceImage::identity(), EdgeKind::Image),
+    ];
+    for smooth in [true, false] {
+        world.edge_mut(edge).set_smooth(smooth);
+        for (a, b, expected) in &cases {
+            assert_eq!(
+                kind(&world, body, &pair(a.clone(), b.clone()), edge),
+                *expected,
+                "smooth {smooth}: {a:?} and {b:?}"
+            );
+        }
+    }
+    // The flat side moved by 1 onto its plane moved along its normal, with the old parameters: against the end at rest
+    // a step, against the end offset by 1 the image.
+    let moved = turned(&world, flat, &Transform::from_translation(-Vec3::Y));
+    assert_eq!(
+        kind(&world, body, &pair(moved.clone(), FaceImage::identity()), edge),
+        EdgeKind::Step
+    );
+    assert_eq!(
+        kind(&world, body, &pair(moved, FaceImage::offset(1.0)), edge),
+        EdgeKind::Image
+    );
+}
+
+#[test]
+fn a_drafted_face_keeps_its_foot_and_cuts_its_other_neighbours() {
+    // The side x = 20 of the block 20 × 10 × 10 turned by the draft about its foot, the line z = 0 in it, outwards.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    let [side, front, top, bottom] = [Vec3::X, -Vec3::Y, Vec3::Z, -Vec3::Z].map(|n| facing(&world, body, n));
+    let side_draft = turned(
+        &world,
+        side,
+        &Transform::from_rotation_about(Vec3::new(20.0, 0.0, 0.0), Vec3::Y, DRAFT),
+    );
+    let front_draft = turned(
+        &world,
+        front,
+        &Transform::from_rotation_about(Vec3::ZERO, Vec3::X, DRAFT),
+    );
+    let drafted = |faces: Vec<(FaceId, FaceImage)>| {
+        move |face: FaceId| {
+            faces
+                .iter()
+                .find(|(of, _)| *of == face)
+                .map_or_else(FaceImage::identity, |(_, image)| image.clone())
+        }
+    };
+    let one = drafted(vec![(side, side_draft.clone())]);
+    // The parting edge, in the neutral plane: its images agree, it stays.
+    assert_eq!(kind(&world, body, &one, between(&world, side, bottom)), EdgeKind::Image);
+    // The top of the drafted wall and the edge to the undrafted front: their images differ, so do the normals.
+    assert_eq!(kind(&world, body, &one, between(&world, side, top)), EdgeKind::Sharp);
+    assert_eq!(kind(&world, body, &one, between(&world, side, front)), EdgeKind::Sharp);
+    // Two drafted walls at a corner: the two drafted surfaces cut.
+    let two = drafted(vec![(side, side_draft), (front, front_draft)]);
+    assert_eq!(kind(&world, body, &two, between(&world, side, front)), EdgeKind::Sharp);
+}
+
+#[test]
+fn drafted_faces_tangent_along_a_ruling_stay_tangent_and_a_drafted_face_cuts_an_undrafted_tangent_one() {
+    // The flat side of the slot turned by the draft about its foot (y = 0, z = 0) outwards, and the end drafted onto
+    // the cone through its foot circle that opens by the draft, with v the length along the ruling: both rulings
+    // through the foot of the tangent edge become the one ruling of both images.
+    let mut world = World::new();
+    let (body, flat, end) = slot_with_tangent_end(&mut world);
+    let edge = between(&world, flat, end);
+    let flat_draft = turned(
+        &world,
+        flat,
+        &Transform::from_rotation_about(Vec3::ZERO, Vec3::X, DRAFT),
+    );
+    let Surface::Cylinder(cylinder) = world.face(end).surface() else {
+        panic!("the end of a slot lies on a cylinder");
+    };
+    let cone = Surface::Cone(Cone::new(*cylinder.frame(), cylinder.radius(), DRAFT));
+    let end_draft = FaceImage::onto(cone, identity_map());
+    let both = |face: FaceId| {
+        if face == flat {
+            flat_draft.clone()
+        } else if face == end {
+            end_draft.clone()
+        } else {
+            FaceImage::identity()
+        }
+    };
+    assert_eq!(kind(&world, body, &both, edge), EdgeKind::Image);
+    // Only the flat side drafted: the images agree at the foot and part above it, and the drafted plane crosses the
+    // cylinder there.
+    let flat_only = |face: FaceId| {
+        if face == flat {
+            flat_draft.clone()
+        } else {
+            FaceImage::identity()
+        }
+    };
+    assert_eq!(kind(&world, body, &flat_only, edge), EdgeKind::Sharp);
+}
+
+/// The skin of all faces of the solid `body` under `image`, with its volume and its numbers of faces, edges and
+/// vertices.
+fn skin(world: &mut World, body: BodyId, image: impl Fn(FaceId) -> FaceImage) -> (BodyId, f64, [usize; 3]) {
+    let made = solid_skin(world, body, image, |_| name(9))
+        .expect("the skin keeps the topology")
+        .body;
+    let of = world.body(made);
+    assert_eq!(of.kind(), BodyKind::Solid);
+    let counts = [of.faces().count(), of.edges().count(), of.vertices().count()];
+    let volume = of.mass_properties(1e-9).expect("converges").volume;
+    name_all(world);
+    assert_eq!(world.deep_check(Some(made)), vec![], "the full check");
+    (made, volume, counts)
+}
+
+#[test]
+fn a_step_lower_than_the_resolution_is_no_face() {
+    // The slot moved outwards by 1, its end by half the resolution more: the same solid as with 1 everywhere, without
+    // a step face.
+    let mut world = World::new();
+    let (body, _, end) = slot_with_tangent_end(&mut world);
+    name_all(&mut world);
+    let (_, general, counts) = skin(&mut world, body, |_| FaceImage::offset(1.0));
+    let (_, special, near) = skin(&mut world, body, |face| {
+        FaceImage::offset(if face == end {
+            1.0 + LINEAR_RESOLUTION / 2.0
+        } else {
+            1.0
+        })
+    });
+    assert_eq!(near, counts);
+    assert!((special - general).abs() < 1e-3, "{special} against {general}");
+}
+
+#[test]
+fn a_surface_whose_map_exchanges_the_axes_or_reverses_a_sense_is_the_surface_with_the_old_parameters() {
+    // The top of the block 20 × 10 × 10 onto the plane 5 above it: with the parameters of the old plane, with the axes
+    // exchanged (u along the old v, v against the old u) and with the sense of v reversed (and the normal with it).
+    // Each is the block 20 × 10 × 15.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    name_all(&mut world);
+    let top = facing(&world, body, Vec3::Z);
+    let Surface::Plane(plane) = world.face(top).surface() else {
+        panic!("the top of a block is a plane");
+    };
+    let frame = *plane.frame();
+    let origin = frame.origin() + Vec3::Z * 5.0;
+    let (x, y, z) = (frame.x(), frame.y(), frame.z());
+    let images = [
+        FaceImage::onto(
+            Surface::Plane(Plane::new(Frame::new(origin, z, x).expect("axes"))),
+            identity_map(),
+        ),
+        FaceImage::onto(
+            Surface::Plane(Plane::new(Frame::new(origin, z, y).expect("axes"))),
+            Frame2::new(Vec2::ZERO, -Vec2::Y, Vec2::X),
+        ),
+        FaceImage::onto(
+            Surface::Plane(Plane::new(Frame::new(origin, -z, x).expect("axes"))),
+            Frame2::new(Vec2::ZERO, Vec2::X, -Vec2::Y),
+        ),
+    ];
+    let (general, volume, counts) = skin(&mut world, body, |face| {
+        if face == top {
+            images[0].clone()
+        } else {
+            FaceImage::identity()
+        }
+    });
+    assert!((volume - 3000.0).abs() < 1e-6, "{volume}");
+    let corners = |world: &World, of: BodyId| {
+        let mut points: Vec<[i64; 3]> = world
+            .body(of)
+            .vertices()
+            .map(|v| {
+                let p = v.point();
+                [p.x, p.y, p.z].map(|c| (c * 1e6).round() as i64)
+            })
+            .collect();
+        points.sort_unstable();
+        points
+    };
+    let expected = corners(&world, general);
+    for image in &images[1..] {
+        let (made, other, numbers) = skin(&mut world, body, |face| {
+            if face == top {
+                image.clone()
+            } else {
+                FaceImage::identity()
+            }
+        });
+        assert_eq!(numbers, counts, "{image:?}");
+        assert!((other - volume).abs() < 1e-6, "{image:?}: {other}");
+        assert_eq!(corners(&world, made), expected, "{image:?}");
+        let moved = world
+            .body(made)
+            .faces()
+            .find(|f| f.normal(f.inner_point()).coincides(Vec3::Z, 1e-9))
+            .expect("a top");
+        let inner = moved.inner_point();
+        assert!(
+            (moved.surface().eval(inner.x, inner.y).z - 15.0).abs() < 1e-9,
+            "the top faces up on its new surface"
+        );
+    }
+}
+
+#[test]
+fn the_faces_that_change_are_the_moved_ones_and_those_at_a_vertex_of_them() {
+    // The block with its top moved: the top and the four sides change, the bottom keeps its surface and its corners.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+    let (top, bottom) = (facing(&world, body, Vec3::Z), facing(&world, body, -Vec3::Z));
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let images: Vec<FaceImage> = faces
+        .iter()
+        .map(|&face| {
+            if face == top {
+                FaceImage::offset(5.0)
+            } else {
+                FaceImage::identity()
+            }
+        })
+        .collect();
+    let plan = planned(&world, &faces, &images).expect("a block has the skin");
+    let changed = changed_faces(&world, &plan);
+    assert_eq!(changed.len(), 5);
+    assert!(changed.contains(&top) && !changed.contains(&bottom));
+    // Every face offset: every face changes.
+    let all = vec![FaceImage::offset(1.0); faces.len()];
+    let plan = planned(&world, &faces, &all).expect("a block has the skin");
+    assert_eq!(changed_faces(&world, &plan).len(), faces.len());
+}
+
+#[test]
+#[should_panic(expected = "keeps the axes of the plane or exchanges them")]
+fn a_map_that_turns_the_axes_is_no_image() {
+    let ground = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("axes")));
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    FaceImage::onto(
+        ground,
+        Frame2::new(Vec2::ZERO, Vec2::new(half, half), Vec2::new(-half, half)),
+    );
+}

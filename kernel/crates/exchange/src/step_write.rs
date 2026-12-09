@@ -82,13 +82,11 @@ use pm_topology::{
 };
 
 use crate::part21::{Instance, Parameter, Part21};
+use crate::{ExchangeBody, ORIGINATING_SYSTEM};
 
 /// The schema the file declares: AP214, the automotive design, in the form of its international standard (see the
 /// module on the choice).
 pub const STEP_SCHEMA: &str = "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }";
-
-/// The system that writes the file, as the header names it.
-const ORIGINATING_SYSTEM: &str = "purrametric";
 
 /// The implementation level of the header: the second edition of part 21, conformance class 1 (one data section).
 const IMPLEMENTATION_LEVEL: &str = "2;1";
@@ -175,15 +173,6 @@ impl LargestGap {
     }
 }
 
-/// A body to write, with the name the file gives it.
-#[derive(Clone, Copy, Debug)]
-pub struct StepBody<'n> {
-    /// The body.
-    pub body: BodyId,
-    /// The name, e.g. as the user sees the body.
-    pub name: &'n str,
-}
-
 /// What the header of the file says, and the name of the product that holds the solids.
 #[derive(Clone, Copy, Debug)]
 pub struct StepHeader<'h> {
@@ -253,7 +242,7 @@ pub struct WrittenStep {
 /// # use pm_operations::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, OperationsWorld};
 /// # use pm_topology::{Direction, Facing, World};
 /// # use pm_geometry::{Curve, Frame, Line, Plane, Surface};
-/// use pm_exchange::{StepBody, StepHeader, read_step, write_step};
+/// use pm_exchange::{ExchangeBody, StepHeader, read_step, write_step};
 ///
 /// # fn tetrahedron(world: &mut World) -> pm_topology::BodyId {
 /// #     let p = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
@@ -280,7 +269,7 @@ pub struct WrittenStep {
 /// let mut world = World::new();
 /// let body = tetrahedron(&mut world);
 /// let header = StepHeader { file_name: "corner.step", time_stamp: "2026-11-14T12:00:00", product: "corner" };
-/// let written = write_step(&world, &[StepBody { body, name: "Corner" }], &header).expect("plane faces");
+/// let written = write_step(&world, &[ExchangeBody { body, name: "Corner" }], &header).expect("plane faces");
 /// assert_eq!((written.exact_faces, written.fitted_faces), (4, 0));
 /// // Read back: one solid with the four faces.
 /// let mut again = World::new();
@@ -290,7 +279,7 @@ pub struct WrittenStep {
 /// ```
 pub fn write_step(
     world: &World,
-    bodies: &[StepBody<'_>],
+    bodies: &[ExchangeBody<'_>],
     header: &StepHeader<'_>,
 ) -> Result<WrittenStep, StepWriteError> {
     if bodies.is_empty() {
@@ -316,12 +305,7 @@ pub fn write_step(
     for b in bodies {
         items.push(writer.solid(world.body(b.body), b.name)?);
     }
-    let tolerance = largest_tolerance(bodies.iter().flat_map(|b| {
-        let body = world.body(b.body);
-        body.edges()
-            .map(|e| e.tolerance())
-            .chain(body.vertices().map(|v| v.tolerance()))
-    }));
+    let tolerance = largest_tolerance(bodies.iter().map(|b| world.body(b.body).largest_tolerance()));
     let gap = writer.gap.scaled(GAP_MARGIN).larger(writer.vertex_gap);
     if let Some(edge) = gap.edge
         && exceeds_local_tolerance(gap.value)

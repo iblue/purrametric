@@ -12,30 +12,30 @@ import { EvaluateFrame } from './EvaluateFrame';
 
 /** The entries of the legend: the colour of each class of faces and its name. */
 const LEGEND: readonly (readonly [keyof typeof DRAFT_CSS_COLORS, MessageKey])[] = [
-  ['positive', 'draft.positive'],
-  ['negative', 'draft.negative'],
-  ['needed', 'draft.needed'],
+  ['positive', 'draftAnalysis.positive'],
+  ['negative', 'draftAnalysis.negative'],
+  ['needed', 'draftAnalysis.needed'],
 ];
 
 /** The panel of the draft analysis. */
 export function DraftPanel() {
   const t = useTranslate();
   const { ui } = useUiContext();
-  const on = useUi((state) => state.faceAnalysis === 'draft');
+  const on = useUi((state) => state.faceAnalysis === 'draftAnalysis');
   const settings = useUi((state) => state.evaluateSettings.draft);
   const change = (patch: Partial<DraftSettings>) => {
     changeEvaluateSettings(ui, 'draft', patch);
-    ui.setState({ faceAnalysis: 'draft' });
+    ui.setState({ faceAnalysis: 'draftAnalysis' });
   };
   return (
     <EvaluateFrame
-      icon="draft"
-      title="command.draft"
-      shown={{ shown: on, change: (shown) => ui.setState({ faceAnalysis: shown ? 'draft' : null }) }}
+      icon="draftAnalysis"
+      title="command.draftAnalysis"
+      shown={{ shown: on, change: (shown) => ui.setState({ faceAnalysis: shown ? 'draftAnalysis' : null }) }}
     >
-      <DirectionField label="draft.pull" value={settings.pull} change={(pull) => change({ pull })} />
+      <DirectionField label="draftAnalysis.pull" value={settings.pull} change={(pull) => change({ pull })} />
       <MeasureField
-        label="draft.angle"
+        label="draftAnalysis.angle"
         unit="angle"
         range="acute"
         value={settings.angle}

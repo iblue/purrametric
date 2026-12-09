@@ -2333,7 +2333,7 @@ impl SurfaceFile {
                 let law = match *radius {
                     RadiusFile::Constant(r) => Law::Constant(r),
                     RadiusFile::Linear([r0, r1]) => {
-                        Law::linear(vec![Sample { at: 0.0, value: r0 }, Sample { at: 1.0, value: r1 }])
+                        Law::linear(Sample { at: 0.0, value: r0 }, Sample { at: 1.0, value: r1 })
                     }
                 };
                 let right = supports.pop().expect("two supports");

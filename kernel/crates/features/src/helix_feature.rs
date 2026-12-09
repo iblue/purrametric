@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
+use pm_expression::NumberKind;
 use pm_geometry::{Curve, Frame, SurfaceCurve};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, sin_cos};
@@ -13,6 +14,7 @@ use pm_sketch::EntityGeometry;
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::state::{CurveEntry, State};
@@ -159,6 +161,29 @@ impl HelixFeature {
     /// The header, to suppress the feature or bring it back.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the helix has as it is, to read or write: the two of its pitch, its height and its revolutions its
+    /// size gives, then the angle of its taper and the angle it starts at.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        let revolutions = |r| NumberSlot::Real(NumberKind::Plain, r);
+        let mut numbers = match &mut self.size {
+            HelixSize::PitchRevolutions { pitch, revolutions: r } => vec![
+                (FeatureParameter::Pitch, NumberSlot::length(pitch)),
+                (FeatureParameter::Revolutions, revolutions(r)),
+            ],
+            HelixSize::HeightRevolutions { height, revolutions: r } => vec![
+                (FeatureParameter::Height, NumberSlot::length(height)),
+                (FeatureParameter::Revolutions, revolutions(r)),
+            ],
+            HelixSize::HeightPitch { height, pitch } => vec![
+                (FeatureParameter::Pitch, NumberSlot::length(pitch)),
+                (FeatureParameter::Height, NumberSlot::length(height)),
+            ],
+        };
+        numbers.push((FeatureParameter::Taper, NumberSlot::angle(&mut self.taper)));
+        numbers.push((FeatureParameter::StartAngle, NumberSlot::angle(&mut self.start_angle)));
+        numbers
     }
 
     /// True if the curve is hidden: the views of the application do not show it. As for a plane, hiding changes no

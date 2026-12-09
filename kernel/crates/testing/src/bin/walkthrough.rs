@@ -54,7 +54,7 @@ use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, cos, sin};
 use pm_operations::prelude::*;
 use pm_operations::{
     BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, BoundaryEdge, BoundaryFace, BoundarySolid,
-    BoundarySpec, OverflowPolicy, Propagation,
+    BoundarySpec, OverflowPolicy, Propagation, SectionCourses,
 };
 use pm_testing::{BugFiles, IntersectionTest};
 use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
@@ -112,6 +112,9 @@ fn blend_code(e: &BlendError) -> &'static str {
         BlendError::SplitsBody(_) => "Operation.Blend.SplitsBody",
         BlendError::NotManifold(_) => "Operation.Blend.NotManifold",
         BlendError::IntersectionFailed(..) => "Operation.Blend.IntersectionFailed",
+        BlendError::ControlOffRun(_) => "Operation.Blend.ControlOffRun",
+        BlendError::ControlsCoincide(..) => "Operation.Blend.ControlsCoincide",
+        BlendError::CourseWithoutLength(_) => "Operation.Blend.CourseWithoutLength",
         BlendError::Unsupported(u) => match u {
             BlendUnsupported::RunOut(_) => "Operation.Blend.Unsupported.RunOut",
             BlendUnsupported::Surface(_) => "Operation.Blend.Unsupported.Surface",
@@ -126,7 +129,7 @@ fn blend_code(e: &BlendError) -> &'static str {
     }
 }
 
-const BLEND_CODES: [&str; 29] = [
+const BLEND_CODES: [&str; 32] = [
     "Operation.Blend.LaminarEdge",
     "Operation.Blend.SlitEdge",
     "Operation.Blend.SmoothEdge",
@@ -147,6 +150,9 @@ const BLEND_CODES: [&str; 29] = [
     "Operation.Blend.SplitsBody",
     "Operation.Blend.NotManifold",
     "Operation.Blend.IntersectionFailed",
+    "Operation.Blend.ControlOffRun",
+    "Operation.Blend.ControlsCoincide",
+    "Operation.Blend.CourseWithoutLength",
     "Operation.Blend.Unsupported.RunOut",
     "Operation.Blend.Unsupported.Surface",
     "Operation.Blend.Unsupported.Overflow",
@@ -478,7 +484,14 @@ fn before_fillet(parts: &Path, part: &str) -> World {
         .rposition(|f| matches!(f, Feature::Fillet(_)))
         .expect("a fillet");
     opened.rollback = at;
-    let mut built = Part::restore(bug_sink(part), opened.features, opened.rollback, opened.counters);
+    let mut built = Part::restore(
+        bug_sink(part),
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     built.regenerate(0).expect("the part builds up to its fillet");
     built.current().world().clone()
 }
@@ -487,7 +500,14 @@ fn before_fillet(parts: &Path, part: &str) -> World {
 fn built(parts: &Path, part: &str) -> World {
     let content = fs::read_to_string(parts.join(format!("{part}.part.json"))).expect("the part file");
     let opened = read_part(&content, &pm_font::NoFonts).expect("a valid part file");
-    let mut p = Part::restore(bug_sink(part), opened.features, opened.rollback, opened.counters);
+    let mut p = Part::restore(
+        bug_sink(part),
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     p.regenerate(0).expect("the part builds");
     p.current().world().clone()
 }
@@ -505,6 +525,7 @@ fn chain(edges: Vec<EdgeId>, r: f64) -> BlendChainSpec {
         edges,
         section: circular(r),
         skip_unblendable: false,
+        courses: SectionCourses::default(),
     }
 }
 
@@ -978,7 +999,14 @@ fn run_part(parts: &Path, part: &str, radius: Option<f64>, timing_runs: usize) -
             opened.features[at] = sized(&opened.features[at], size).expect("a fillet or a chamfer");
             opened.rollback = at + 1;
         }
-        let mut p = Part::restore(bug_sink(part), opened.features, opened.rollback, opened.counters);
+        let mut p = Part::restore(
+            bug_sink(part),
+            opened.features,
+            opened.rollback,
+            opened.counters,
+            opened.variables,
+        )
+        .expect("the variables of the part apply");
         let records = Arc::new(Mutex::new(Records::default()));
         p.set_trace(level, Some(records.clone()), monotonic_clock);
         let result = catch_unwind(AssertUnwindSafe(|| p.regenerate(0)));

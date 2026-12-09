@@ -1,0 +1,18 @@
+# Checked: the place inside the edge lies within the minimum size of the vertex, so the two controls of the
+# radius are at one place with different values; the block stays.
+description = "The top edge of the block with 1 at a vertex and 2 at a place a billionth of the edge from it: two values at one place."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.ControlsCoincide"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 999.9999999999999
+area = 700.0000000000001
+centroid = [10.0, 5.0, 2.5]

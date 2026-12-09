@@ -48,8 +48,8 @@ use pm_geometric_algorithms::{
     AtDistance, BranchEnds, BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET, SearchRegion,
 };
 use pm_geometry::{
-    Carrier, Circle, Curve, CurveEval, Frame, Line, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
-    covers_period,
+    Carrier, Circle, Curve, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, Plane, Surface, SurfaceCurve,
+    SurfaceEval, covers_period,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -67,6 +67,8 @@ use pm_trace::{Module, Span, Trace};
 use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, normal_along, on_side, ruled_side};
 
 mod gap;
+#[cfg(test)]
+mod rule_tests;
 mod split;
 
 use gap::{Gaps, Node, keeps_no_region};
@@ -78,7 +80,8 @@ pub enum SkinError {
     /// The surface of the face has no offset at the distance over the face: the distance reaches a centre of
     /// curvature in a part of it (a cone beyond its apex), or the surface ends within what the face needs; or it has
     /// none anywhere (a cylinder of radius 20 by 25 towards its axis) and the faces around the face do not close the
-    /// gap it leaves ([`gap`]).
+    /// gap it leaves ([`gap`]). For an image onto another surface: that surface is not proven regular over what the
+    /// face needs of it (a drafted cone beyond its apex, a drafted sweep beyond a centre of curvature of its spine).
     SurfaceEnds(FaceId),
     /// The edge would keep no length or turn around: its new vertices pass each other, and no face of it vanishes
     /// with it, or the faces around the one that does do not close the gap (the middle one of three walls, 20 wide,
@@ -87,9 +90,10 @@ pub enum SkinError {
     /// The step face at the smooth edge between faces that move by different distances does not close: no ruled
     /// surface holds its images, its images end at one point, or a corner of it is no edge of exactly two faces.
     Steps(EdgeId),
-    /// The offsets of the two faces, which share no edge and no vertex, cut each other: the offset of a solid would
-    /// run through itself, e.g. where a hole near a wall grows into the offset of the wall.
-    Crosses(FaceId, FaceId),
+    /// The two faces of the new solid, which share no edge and no vertex, cut each other: the image of a solid would
+    /// run through itself, e.g. where a hole near a wall grows into the offset of the wall. Each named by what it
+    /// comes from: the image of a face, or the step face at a step edge.
+    Crosses(SkinFace, SkinFace),
     /// The new edges of the vertex do not meet in one point, and no rule splits it: a closed fan of three faces, or
     /// one with no triangulation or several in which no face is turned over ([`split`]); for a thickened sheet a
     /// vertex of its boundary that splits in both skins, whose new edges would have to be joined by faces between them.
@@ -106,14 +110,231 @@ pub enum SkinError {
     Unclosed(FaceId),
 }
 
+/// A face of a skin by what it comes from: what a failure names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkinFace {
+    /// The image of this face.
+    Image(FaceId),
+    /// The step face at this step edge, between the images of its two faces.
+    Step(EdgeId),
+}
+
+/// The image of a face under a local operation ([`crate::OperationsWorld::offset_solid`]): the point S(u, v) of its
+/// surface S goes to S′(μ(u, v)) + d · n′(μ(u, v)), with S′ the base surface, μ a map of the parameter plane, d the
+/// distance and n′ the normal of S′ on the side the face faces. μ keeps the axes of the plane or exchanges them, gives
+/// each a sense and adds a shift: an isometry that maps lines along an axis onto lines along an axis, so that a curve of
+/// the face in the parameter plane goes to a curve of the same kind with the same parameter
+/// ([`PCurve::affine_image`]).
+///
+/// | Image | S′ | μ | d |
+/// |---|---|---|---|
+/// | the identity ([`FaceImage::identity`]) | S | the identity | 0 |
+/// | an offset ([`FaceImage::offset`]) | S | the identity | d |
+/// | onto another surface ([`FaceImage::onto`]): a drafted face, a face moved rigidly | given | given | 0 |
+///
+/// The image of the face on S′ faces the side the face faces on S where μ keeps the sense of the plane, the other
+/// side where μ mirrors it: S′ ∘ μ has the orientation of S.
+///
+/// Invariant: the axes of μ lie along the axes of the parameter plane, established by [`FaceImage::onto`]; d is
+/// finite, established by [`FaceImage::offset`]. That S′ is regular over what the face needs of it is established by
+/// the plan of the skin, which fails with [`SkinError::SurfaceEnds`] otherwise.
+///
+/// # Cost
+/// A surface by value (an analytic one, at most about 120 bytes, or an `Arc` to a procedural one), a [`Frame2`] (48
+/// bytes) and a distance.
+#[derive(Clone, Debug)]
+pub struct FaceImage {
+    /// S′; none for the surface of the face itself.
+    base: Option<Surface>,
+    /// μ.
+    carry: Carry,
+    /// d, along the normal of S′ on the side the face faces.
+    distance: f64,
+}
+
+impl FaceImage {
+    /// The identity: the face stays where it is.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_operations::FaceImage;
+    ///
+    /// assert!(FaceImage::identity().is_identity());
+    /// assert_eq!(FaceImage::identity().distance(), 0.0);
+    /// ```
+    pub fn identity() -> FaceImage {
+        FaceImage::offset(0.0)
+    }
+
+    /// The offset by `distance`: every point of the face moved along the normal of the face by it, on its own surface
+    /// with its own parameters.
+    ///
+    /// # Parameters
+    /// - `distance`: how far, in mm, positive towards the side the face faces; 0 is the identity.
+    ///
+    /// # Preconditions
+    /// `distance` is finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_operations::FaceImage;
+    ///
+    /// let image = FaceImage::offset(2.5);
+    /// assert!(!image.is_identity() && image.base().is_none());
+    /// assert_eq!(image.distance(), 2.5);
+    /// assert!(FaceImage::offset(0.0).is_identity());
+    /// ```
+    pub fn offset(distance: f64) -> FaceImage {
+        assert!(
+            distance.is_finite(),
+            "a face is offset by a finite distance, got {distance}"
+        );
+        FaceImage {
+            base: None,
+            carry: Carry(None),
+            distance,
+        }
+    }
+
+    /// The image on the surface `surface` with the parameters `map` (μ): the point S(u, v) of the face goes to
+    /// `surface`(`map`.global((u, v))), at the distance 0.
+    ///
+    /// # Parameters
+    /// - `surface`: S′, the surface the face lies on afterwards.
+    /// - `map`: μ, from the parameters of the surface of the face to those of S′.
+    ///
+    /// # Preconditions
+    /// The axes of `map` lie along the axes of the plane, within [`ANGULAR_RESOLUTION`]. `surface` is oriented under
+    /// `map` like the surface of the face (see the type). `map` carries every curve of the face in its parameter plane
+    /// with its parameter ([`PCurve::affine_image`]): one that exchanges the axes carries no sinusoid.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Frame2, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::FaceImage;
+    ///
+    /// // A plane 5 above the ground plane, whose u runs along y: μ exchanges the axes and turns the second one.
+    /// let frame = Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::Y).expect("a frame");
+    /// let lifted = Surface::Plane(Plane::new(frame));
+    /// let image = FaceImage::onto(lifted, Frame2::new(Vec2::ZERO, Vec2::new(0.0, -1.0), Vec2::X));
+    /// assert!(!image.is_identity() && image.base().is_some());
+    /// assert_eq!(image.map().global(Vec2::new(1.0, 2.0)), Vec2::new(2.0, -1.0));
+    /// ```
+    pub fn onto(surface: Surface, map: Frame2) -> FaceImage {
+        let along_axis = |axis: Vec2| {
+            [Vec2::X, Vec2::Y]
+                .into_iter()
+                .any(|plane| axis.is_parallel_within(plane, 1.0, ANGULAR_RESOLUTION))
+        };
+        // Over the lever 1: the precondition bounds the angle itself.
+        assert!(
+            along_axis(map.x()) && along_axis(map.y()),
+            "the map of the parameters of an image keeps the axes of the plane or exchanges them, got {map:?}"
+        );
+        FaceImage {
+            base: Some(surface),
+            carry: Carry(Some(map)),
+            distance: 0.0,
+        }
+    }
+
+    /// S′; none where the image lies on the surface of the face itself.
+    pub fn base(&self) -> Option<&Surface> {
+        self.base.as_ref()
+    }
+
+    /// μ: the frame whose `global` takes the parameters of the face to those of S′.
+    pub fn map(&self) -> Frame2 {
+        self.carry.frame()
+    }
+
+    /// d, in mm along the normal of S′ on the side the face faces.
+    pub fn distance(&self) -> f64 {
+        self.distance
+    }
+
+    /// Whether the image is the identity: on the surface of the face, with its parameters, at the distance 0.
+    pub fn is_identity(&self) -> bool {
+        self.base.is_none()
+            && self.carry.0.is_none()
+            && compare_exact(self.distance, 0.0, "a distance as given: exactly zero moves nothing") == Ordering::Equal
+    }
+
+    /// The image of the face turned around, whose normal is the opposite one: the same surface and map, the distance
+    /// along the other normal.
+    pub(crate) fn reversed(&self) -> FaceImage {
+        FaceImage {
+            distance: -self.distance,
+            ..self.clone()
+        }
+    }
+}
+
+/// How the parameters of a face go to those of its image: by μ, or not at all where μ is the identity.
+///
+/// Invariant: the axes of μ lie along the axes of the plane, established by [`FaceImage::onto`].
+#[derive(Clone, Copy, Debug)]
+struct Carry(Option<Frame2>);
+
+impl Carry {
+    /// μ as a frame: the identity where the parameters stay.
+    fn frame(self) -> Frame2 {
+        self.0.unwrap_or_else(|| Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y))
+    }
+
+    /// Whether μ mirrors the plane: the image faces the other side of its surface.
+    fn mirrors(self) -> bool {
+        self.0.is_some_and(|map| map.is_mirrored())
+    }
+
+    /// μ(`uv`).
+    fn point(self, uv: Vec2) -> Vec2 {
+        self.0.map_or(uv, |map| map.global(uv))
+    }
+
+    /// The box of the images of the points of `region`: the image of the box, as μ keeps the axes or exchanges them.
+    fn region(self, region: Box2) -> Box2 {
+        match self.0 {
+            None => region,
+            Some(map) => Box2::from_points(region.corners().map(|corner| map.global(corner))),
+        }
+    }
+
+    /// The curve `pcurve` under μ, with its parameter.
+    ///
+    /// # Preconditions
+    /// μ carries the curve with its parameter ([`FaceImage::onto`]).
+    ///
+    /// # Cost
+    /// A clone where μ is the identity; O(1) for a line and a conic, O(control points) for a NURBS curve.
+    fn pcurve(self, pcurve: &PCurve) -> PCurve {
+        let Some(map) = self.0 else {
+            return pcurve.clone();
+        };
+        let (image, scale, shift) = pcurve
+            .affine_image([map.x(), map.y()], map.origin())
+            .expect("the map of an image carries every curve of its face, as its constructor requires");
+        assert!(
+            equal_exact(
+                &scale,
+                &1.0,
+                "the scale of the parameter under an isometry, which is exactly 1 by construction"
+            ) && same_parameter(shift, 0.0),
+            "an isometry of the plane keeps the parameter of a curve, got the scale {scale} and the shift {shift}"
+        );
+        image
+    }
+}
+
 /// What of a skin gets a name from the caller.
 #[derive(Clone, Copy, Debug)]
 pub enum SkinCell<'a> {
     /// The new body.
     Body,
-    /// The face that is the offset of the face of this name.
+    /// The face that is the image of the face of this name.
     Face(&'a Name),
-    /// The step face at the step edge of this name, if it has one: between the offsets of its two faces.
+    /// The step face at the step edge of this name, if it has one: between the images of its two faces.
     Step(Option<&'a Name>),
 }
 
@@ -124,14 +345,16 @@ pub enum SkinCell<'a> {
 /// two, one on the offset of each of its faces; every vertex has one, and a vertex at a step or one that splits one
 /// per point it resolves into. The vertices a face that vanishes draws together are listed as the one of the lowest
 /// ID among them. The maps list the objects in the order of the faces given, each where it first occurs in their
-/// loops; the step faces and the edges between the points of a vertex are images of nothing. Established by the
-/// operation.
+/// loops; the edges between the points of a vertex are images of nothing, and every step face is listed with its step
+/// edge. Established by the operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skin {
     /// The new body: a sheet, or a solid for the offset of a solid.
     pub body: BodyId,
     /// Per face given its image.
     pub faces: Vec<(FaceId, FaceId)>,
+    /// Per step edge its step face, in the order of the plan.
+    pub steps: Vec<(EdgeId, FaceId)>,
     /// Per edge of the faces given its image.
     pub edges: Vec<(EdgeId, EdgeId)>,
     /// Per vertex of the faces given its images: one, or one per point where it splits.
@@ -142,25 +365,64 @@ pub struct Skin {
     pub corners: Vec<((VertexId, usize), EdgeId)>,
 }
 
+impl Skin {
+    /// What the face `face` of the new body comes from: the face it is the image of, or the step edge it is the step
+    /// face of; none for a face that is not of the skin.
+    ///
+    /// # Cost
+    /// O(faces of the skin).
+    pub fn source(&self, face: FaceId) -> Option<SkinFace> {
+        self.faces
+            .iter()
+            .find(|(_, image)| *image == face)
+            .map(|&(old, _)| SkinFace::Image(old))
+            .or_else(|| {
+                self.steps
+                    .iter()
+                    .find(|(_, step)| *step == face)
+                    .map(|&(edge, _)| SkinFace::Step(edge))
+            })
+    }
+}
+
 /// The places along an edge, with its ends, at which its faces are compared: their normals, and a candidate of its
 /// image against the curve on the offset. Four parts: the ends, the middle and the quarters, where a curve between
 /// two analytic surfaces that agrees at the ends and in the middle may still leave.
 const EDGE_PLACES: usize = 4;
 
-/// The offset of a face.
+/// The image of a face: the offset of its base surface.
 struct FacePlan {
-    /// The offset of its surface.
+    /// The offset of its base surface.
     surface: Surface,
-    /// What a point of the face moves by in the parameter plane to lie at its place on the offset.
+    /// μ, from the parameters of the face to those of its base surface.
+    carry: Carry,
+    /// What a point of the base surface moves by in the parameter plane to lie at its place on the offset.
     shift: Vec2,
     /// The region of the offset the face may use.
     region: Box2,
-    /// The distance along the normal of the face, as given.
-    distance: f64,
-    /// The distance along the normal of the surface.
+    /// The distance along the normal of the base surface.
     signed: f64,
+    /// How the image faces the offset.
+    facing: Facing,
+    /// Whether the image is the identity: the surface of the face, with its curves.
+    identity: bool,
+    /// Whether the base surface is the surface of the face, with its parameters.
+    on_own: bool,
     /// How far the offset may lie from the exact one.
     deviation: f64,
+}
+
+impl FacePlan {
+    /// The curve `pcurve` of the face in its parameter plane where it lies on the offset: under μ, then moved by the
+    /// shift.
+    fn carried(&self, pcurve: &PCurve) -> PCurve {
+        self.carry.pcurve(pcurve).shifted(self.shift)
+    }
+
+    /// The unit normal of the offset at `uv`, a place of it, on the side the image faces.
+    fn normal(&self, uv: Vec2) -> Vec3 {
+        self.surface.normal(uv.x, uv.y) * sign_of(self.facing)
+    }
 }
 
 /// The new geometry of an edge.
@@ -372,34 +634,22 @@ impl Plan {
     }
 }
 
-/// The sign of the normal of a face against that of its surface.
-fn facing_sign(face: FaceRef<'_>) -> f64 {
-    match face.facing() {
+/// The sign of the normal of a face that faces its surface so, against that of the surface.
+fn sign_of(facing: Facing) -> f64 {
+    match facing {
         Facing::Outward => 1.0,
         Facing::Inward => -1.0,
     }
 }
 
+/// The sign of the normal of a face against that of its surface.
+fn facing_sign(face: FaceRef<'_>) -> f64 {
+    sign_of(face.facing())
+}
+
 /// The normal of `face` at the place (u, v) of its surface, on the side the face faces.
 fn normal_at(face: FaceRef<'_>, uv: Vec2) -> Vec3 {
     face.surface().normal(uv.x, uv.y) * facing_sign(face)
-}
-
-/// Whether two unit normals agree for an offset by up to `lever`: a point moved by that distance along either lands
-/// at one place within the linear resolution, |a − b| · lever ≤ the resolution. Any two normals agree for a lever of
-/// zero: a point that does not move is its own image on both faces.
-fn agree(a: Vec3, b: Vec3, lever: f64) -> bool {
-    (a * lever.abs()).coincides(b * lever.abs(), LINEAR_RESOLUTION)
-}
-
-/// Whether two faces move by the same distance: the distances as given, which are the same number where the caller
-/// gave one distance to both.
-fn same_distance(a: f64, b: f64) -> bool {
-    equal_exact(
-        &a,
-        &b,
-        "distances of faces as the caller gave them: one distance given to both is the same number",
-    )
 }
 
 /// The lanes of `edge` in the faces of the plan, in the order of the lanes of the edge.
@@ -409,28 +659,29 @@ fn lanes_in<'w>(edge: EdgeRef<'w>, faces: &BTreeMap<FaceId, usize>) -> Vec<LaneR
         .collect()
 }
 
-/// The image of the curve `curve` of an edge over [t0, t1] on the offset `plan` of the surface `base` of one of its
-/// faces: the curve with the parameter of the old one whose point at t is that of the old curve moved along the normal
-/// of the face, with how far it lies from that. The general case is the curve on the offset with the moved curve
-/// `on_offset` in its parameter plane, which closes with the period of the old curve where that has one and
+/// The image of the curve `curve` of an edge over [t0, t1] on the image `plan` of one of its faces, whose surface is
+/// `base`: the curve with the parameter of the old one whose point at t is the image of the point of the old curve,
+/// with how far it lies from that. The general case is the curve on the offset with the carried curve `on_offset` in
+/// its parameter plane ([`FacePlan::carried`]), which closes with the period of the old curve where that has one and
 /// `on_offset` repeats with it. Special cases, each measured against it at [`EDGE_PLACES`] parts and taken only where
 /// it lies within the linear resolution of it:
 ///
 /// | Old curve | Image |
 /// |---|---|
-/// | any, on a plane | the curve moved with the plane |
+/// | any, on a plane offset with its own parameters | the curve moved with the plane |
 /// | a line | the line through the image of a point with the same direction: a ruling of a cylinder or a cone |
 /// | a circle | the circle about the same axis through the image of a point: a circle around a surface of revolution |
 ///
-/// At a distance of exactly 0 nothing moves, and the image is the curve itself.
+/// Where the image is the identity nothing moves, and the image is the curve itself.
 ///
 /// # Cost
-/// One evaluation of the curve and of the offset per place; O(1) on a plane and at a distance of 0.
+/// One evaluation of the curve and of the offset per place; O(1) on a plane offset with its own parameters and for
+/// the identity.
 fn image(curve: &Curve, (t0, t1): (f64, f64), base: &Surface, plan: &FacePlan, on_offset: &PCurve) -> (Curve, f64) {
-    if unmoved(plan) {
+    if plan.identity {
         return (curve.clone(), 0.0);
     }
-    if let Surface::Plane(plane) = base {
+    if let (Surface::Plane(plane), true) = (base, plan.on_own) {
         let by = Transform::from_translation(plane.normal(0.0, 0.0) * plan.signed);
         return (curve.transformed(&by), 0.0);
     }
@@ -495,39 +746,57 @@ fn image(curve: &Curve, (t0, t1): (f64, f64), base: &Surface, plan: &FacePlan, o
     }
 }
 
-/// Whether the face of `plan` moves by exactly 0: its offset is its surface, and every curve on it stays as it is.
-fn unmoved(plan: &FacePlan) -> bool {
-    compare_exact(plan.signed, 0.0, "a distance as given: exactly zero moves nothing") == Ordering::Equal
-}
-
-/// A face of a skin before its offset is a surface: what the points of its new vertices and edges are sought on. Its
-/// offset is the set of the points at its distance from its surface ([`AtDistance`]), which needs no region and no
-/// surface of its own.
+/// A face of a skin before its image is a surface: what the points of its new vertices and edges are sought on. Its
+/// image is the set of the points at its distance from its base surface ([`AtDistance`]), which needs no region and no
+/// surface of its own; a place (u, v) of the face lies there at μ(u, v) ([`FaceImage`]).
 struct Moving {
-    /// The surface of the face, run on straight beside the face ([`Surface::straight_beyond`]), so that offsets of
-    /// faces that are tangent where they meet part beyond and meet what they grow towards.
+    /// The base surface of the image, run on straight beside the image of the box of the face
+    /// ([`Surface::straight_beyond`]), so that images of faces that are tangent where they meet part beyond and meet
+    /// what they grow towards.
     surface: Surface,
+    /// The surface of the face itself.
+    original: Surface,
+    /// Whether the base surface is the surface of the face, with its parameters.
+    on_own: bool,
+    /// μ.
+    carry: Carry,
     /// The distance along the normal of the face, as given.
     distance: f64,
-    /// The distance along the normal of the surface.
+    /// The distance along the normal of the base surface.
     signed: f64,
-    /// The box of the face in the parameter plane of its surface.
+    /// How the image faces its base surface.
+    facing: Facing,
+    /// The image of the box of the face in the parameter plane of its surface.
     own: Box2,
+    /// Whether the image is the identity.
+    identity: bool,
 }
 
 impl Moving {
-    /// The face `face` moved by `distance` along its normal.
-    fn of(face: FaceRef<'_>, distance: f64) -> Moving {
-        let own = face.uv_box();
+    /// The face `face` under the image `image`.
+    fn of(face: FaceRef<'_>, image: &FaceImage) -> Moving {
+        let own = image.carry.region(face.uv_box());
+        let base = image.base.as_ref().unwrap_or(face.surface());
+        let facing = if image.carry.mirrors() {
+            face.facing().reversed()
+        } else {
+            face.facing()
+        };
         Moving {
-            surface: face.surface().straight_beyond(own),
-            distance,
-            signed: distance * facing_sign(face),
+            surface: base.straight_beyond(own),
+            original: face.surface().clone(),
+            on_own: image.base.is_none() && image.carry.0.is_none(),
+            carry: image.carry,
+            distance: image.distance,
+            signed: image.distance * sign_of(facing),
+            facing,
             own,
+            identity: image.is_identity(),
         }
     }
 
-    /// The offset of the face as the points at its distance from its surface, for one whose foot lies near `near`.
+    /// The image of the face as the points at its distance from its base surface, for one whose foot lies near `near`,
+    /// a place of the base surface.
     fn side(&self, near: Vec2) -> AtDistance<'_> {
         AtDistance {
             surface: &self.surface,
@@ -536,9 +805,46 @@ impl Moving {
         }
     }
 
-    /// The image of the point of the surface at `uv`: moved by the distance along the normal.
+    /// [`Moving::side`] for one whose foot lies near the image of the place `uv` of the face.
+    fn side_at(&self, uv: Vec2) -> AtDistance<'_> {
+        self.side(self.carry.point(uv))
+    }
+
+    /// The image of the place `uv` of the face: its point on the base surface at μ(`uv`), moved by the distance along
+    /// the normal.
     fn image_of(&self, uv: Vec2) -> Vec3 {
-        self.surface.eval(uv.x, uv.y) + self.surface.normal(uv.x, uv.y) * self.signed
+        let at = self.carry.point(uv);
+        self.surface.eval(at.x, at.y) + self.surface.normal(at.x, at.y) * self.signed
+    }
+
+    /// How the image moves the point of the face at `uv`: from it to its image. For an offset on the surface of the
+    /// face the distance along the normal of the face; otherwise the image less the point.
+    ///
+    /// # Cost
+    /// A normal; for an image on another surface or with other parameters two evaluations and a normal.
+    fn displacement(&self, uv: Vec2) -> Vec3 {
+        if self.identity {
+            return Vec3::ZERO;
+        }
+        if self.on_own {
+            return self.original.normal(uv.x, uv.y) * self.signed;
+        }
+        self.image_of(uv) - self.original.eval(uv.x, uv.y)
+    }
+
+    /// How far the image moves the point of the face at `uv` ([`Moving::displacement`]): for an offset on the surface
+    /// of the face the distance as given.
+    fn moves(&self, uv: Vec2) -> f64 {
+        if self.on_own {
+            return self.distance.abs();
+        }
+        self.displacement(uv).length()
+    }
+
+    /// The unit normal of the base surface at the image of the place `uv` of the face, on the side the image faces.
+    fn normal_of(&self, uv: Vec2) -> Vec3 {
+        let at = self.carry.point(uv);
+        self.surface.normal(at.x, at.y) * sign_of(self.facing)
     }
 }
 
@@ -551,17 +857,77 @@ enum EdgeKind {
     /// Its image: an edge of one face of the skin, or between two faces whose images of it agree (they are tangent
     /// along it and move by one distance, or neither moves).
     Image,
-    /// An image on the offset of each of its two faces, which are tangent along it and move by different distances.
+    /// An image on each image of its two faces, whose images of it differ and whose normals there agree: an offset of
+    /// two faces tangent along it by different distances.
     Step,
-    /// The branch of the intersection of the offsets of its two faces that continues it.
+    /// The branch of the intersection of the images of its two faces that continues it.
     Sharp,
 }
 
+/// How the two faces of a place of an edge take it: where each image puts the place, and how far the farther of the
+/// two moves it.
+struct PlaceImages {
+    /// The parameter of the place on the edge.
+    t: f64,
+    /// The point of the image of each face, in the order of the lanes.
+    points: [Vec3; 2],
+    /// The larger of the distances by which the two images move the place.
+    lever: f64,
+}
+
+impl PlaceImages {
+    /// The images of the place `t` of the edge of the lanes `lanes` under `moving`, the two faces of the lanes.
+    fn at(t: f64, point: Vec3, lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> PlaceImages {
+        let uv = [lanes[0].pcurve().eval(t), lanes[1].pcurve().eval(t)];
+        PlaceImages {
+            t,
+            points: [0, 1].map(|k| point + moving[k].displacement(uv[k])),
+            lever: lever(moving[0].moves(uv[0]), moving[1].moves(uv[1])),
+        }
+    }
+
+    /// The images of the places of `edge` under `moving`, the faces of its lanes `lanes`: [`EDGE_PLACES`] parts with
+    /// both ends; with the lever of the edge, the longest distance by which an image moves one of its places. The
+    /// normals of the two image surfaces at a place are compared over the lever of the edge: the extent over which
+    /// the new curve of the edge is sought beside it, also at a place that does not move (where an image turns about
+    /// it).
+    ///
+    /// # Cost
+    /// Per place the displacement of both faces.
+    fn along(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> (Vec<PlaceImages>, f64) {
+        let places: Vec<PlaceImages> = (0..=EDGE_PLACES)
+            .map(|k| {
+                let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
+                PlaceImages::at(t, edge.curve().eval(t), lanes, moving)
+            })
+            .collect();
+        let longest = places.iter().fold(0.0, |longest, place| lever(longest, place.lever));
+        (places, longest)
+    }
+
+    /// Whether the two images put the place at one point within the linear resolution.
+    fn agree(&self) -> bool {
+        self.points[0].coincides(self.points[1], LINEAR_RESOLUTION)
+    }
+}
+
 /// What the new curve of `edge` is ([`EdgeKind`]), from its lanes in the faces of the skin (`index` by their IDs) and
-/// how those faces move.
+/// the images of those faces (`moving`), at [`EDGE_PLACES`] + 1 places along it, ends included:
+///
+/// | Images of the places | Normals of the image surfaces at the images | Edge |
+/// |---|---|---|
+/// | agree at every place | – | [`EdgeKind::Image`] |
+/// | differ at a place | agree at every place, the same direction over the lever of the edge ([`PlaceImages::along`]) | [`EdgeKind::Step`] |
+/// | differ at a place | differ at a place | [`EdgeKind::Sharp`] |
+///
+/// An edge of one face of the skin, or of one face on both sides, is its image. Special cases that give the same
+/// without an evaluation: between two faces whose images are the identity the images agree; along an edge stored as
+/// smooth between two faces offset on their own surfaces the normals agree, and the images differ by the difference
+/// of the two distances.
 ///
 /// # Cost
-/// The normals of both faces at [`EDGE_PLACES`] parts of an edge with two faces that is not stored as smooth.
+/// O(1) for the special cases; otherwise per place the displacement of both faces, and where the images differ the
+/// normals of both image surfaces.
 fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Moving]) -> EdgeKind {
     let lanes = lanes_in(edge, index);
     let [first, second] = lanes.as_slice() else {
@@ -570,15 +936,28 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
     if first.face().id() == second.face().id() {
         return EdgeKind::Image;
     }
-    let (da, db) = (
-        moving[index[&first.face().id()]].distance,
-        moving[index[&second.face().id()]].distance,
-    );
-    match (first.meets_smoothly(*second, lever(da, db)), same_distance(da, db)) {
-        (false, _) => EdgeKind::Sharp,
-        (true, false) => EdgeKind::Step,
-        (true, true) => EdgeKind::Image,
+    let (a, b) = (&moving[index[&first.face().id()]], &moving[index[&second.face().id()]]);
+    if a.identity && b.identity {
+        return EdgeKind::Image;
     }
+    if edge.is_smooth() && a.on_own && b.on_own {
+        return match classify((a.distance - b.distance).abs(), LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => EdgeKind::Image,
+            Comparison::Greater => EdgeKind::Step,
+        };
+    }
+    let (places, lever) = PlaceImages::along(edge, [*first, *second], [a, b]);
+    if places.iter().all(PlaceImages::agree) {
+        return EdgeKind::Image;
+    }
+    let normals_agree = places.iter().all(|place| {
+        let (na, nb) = (
+            a.normal_of(first.pcurve().eval(place.t)),
+            b.normal_of(second.pcurve().eval(place.t)),
+        );
+        na.is_same_direction_within(nb, lever, LINEAR_RESOLUTION)
+    });
+    if normals_agree { EdgeKind::Step } else { EdgeKind::Sharp }
 }
 
 /// The other lane of the edge of `lane` in the faces of the skin: the lane of the face beyond the edge.
@@ -633,53 +1012,62 @@ fn plane_across(point: Vec3, along: Vec3, beside: Vec3) -> Option<Surface> {
 }
 
 /// A point of the new curve of a sharp edge beside a place of the old one: the point at the distances of its two faces
-/// in the plane across the old edge there, with (u, v) of its feet on the surfaces of the first and of the second face.
+/// in the plane across the old edge there, or the image of the place where the images of its two faces agree there,
+/// with (u, v) of its feet on the base surfaces of the first and of the second face.
 #[derive(Clone, Copy, Debug)]
 struct Beside {
     position: Vec3,
     uv: [Vec2; 2],
-    /// Whether the offsets are tangent there (the faces are, and move by one distance): the point is the image of the
-    /// place, through which the new curve runs, and no place a branch can be followed from.
+    /// Whether the images touch there (their images of the place agree, and so do their normals: an offset of two faces
+    /// tangent at the place by one distance): the point is the image of the place, through which the new curve runs
+    /// straight on, and no place a branch can be followed from.
     tangent: bool,
 }
 
 /// The points of the new curve of the sharp edge `edge` beside its places: [`EDGE_PLACES`] parts with both ends, each
 /// the point at the distances of the faces `a` and `b` of its lanes `first` and `second` in the plane across the old
-/// edge there ([`MeetingPoint::at_distances`]). Where the faces are tangent at a place and move by one distance, the
-/// offsets are tangent there as well and the point is the image of the place. None for a place whose offsets do not
-/// meet in the plane across it.
+/// edge there ([`MeetingPoint::at_distances`]). At a place whose images under the two faces agree, the point is that
+/// image and nothing is sought there; it is a touch ([`Beside::tangent`]) where the normals of the two image surfaces
+/// agree there as well, over the room of the edge, and otherwise an ordinary point of the branch, which may leave the
+/// image across the old edge. None for a place whose images differ and do not meet in the plane across it. With the
+/// points the room the edge needs beside it: the longest distance by which an image moves one of its places
+/// ([`PlaceImages::along`]).
 ///
 /// # Cost
-/// Per place one point at three distances.
-fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving; 2]) -> Vec<Option<Beside>> {
-    let reach = lever(a.distance, b.distance);
-    (0..=EDGE_PLACES)
-        .map(|k| {
-            let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
+/// Per place the images of both faces, and one point at three distances where they differ.
+fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving; 2]) -> (Vec<Option<Beside>>, f64) {
+    let (images, room) = PlaceImages::along(edge, [first, second], [a, b]);
+    let points = images
+        .iter()
+        .map(|images| {
+            let t = images.t;
             let uv = [first.pcurve().eval(t), second.pcurve().eval(t)];
             let on = edge.curve().derivatives(t, 1);
-            let (na, nb) = (normal_at(first.face(), uv[0]), normal_at(second.face(), uv[1]));
-            if same_distance(a.distance, b.distance) && agree(na, nb, reach) {
+            if images.agree() {
+                let tangent = a
+                    .normal_of(uv[0])
+                    .is_same_direction_within(b.normal_of(uv[1]), room, LINEAR_RESOLUTION);
                 return Some(Beside {
-                    position: on.at(0) + na * a.distance,
-                    uv,
-                    tangent: true,
+                    position: images.points[0],
+                    uv: [a.carry.point(uv[0]), b.carry.point(uv[1])],
+                    tangent,
                 });
             }
-            let across = plane_across(on.at(0), on.at(1), na)?;
+            let across = plane_across(on.at(0), on.at(1), normal_at(first.face(), uv[0]))?;
             let in_plane = AtDistance {
                 surface: &across,
                 distance: 0.0,
                 near: Vec2::ZERO,
             };
-            let found = MeetingPoint::at_distances([a.side(uv[0]), b.side(uv[1]), in_plane], on.at(0)).ok()?;
+            let found = MeetingPoint::at_distances([a.side_at(uv[0]), b.side_at(uv[1]), in_plane], on.at(0)).ok()?;
             Some(Beside {
                 position: found.position,
                 uv: [found.feet[0], found.feet[1]],
                 tangent: false,
             })
         })
-        .collect()
+        .collect();
+    (points, room)
 }
 
 /// Where a corner of a face of a skin ends: the point at which its two new edges meet on the offset of the face.
@@ -688,7 +1076,7 @@ struct CornerPoint {
     /// The parameter of the point on the image of the edge that arrives and of the edge that leaves, where that edge
     /// keeps an image on the face; none for a sharp edge, whose new curve is found after its ends.
     at: [Option<f64>; 2],
-    /// (u, v) of the feet of the point on the surfaces of the faces of the skin it lies at the distance of.
+    /// (u, v) of the feet of the point on the base surfaces of the faces of the skin it lies at the distance of.
     feet: Vec<(FaceId, Vec2)>,
 }
 
@@ -752,14 +1140,16 @@ fn corner_point(
     let own = &moving[index[&corner.face]];
     let here = lanes[0].pcurve().eval(at_vertex(0));
     let of = |lane: LaneRef<'_>| &moving[index[&lane.face().id()]];
-    // The image of the edge of `lane` on the offset of its face.
+    // The image of the edge of `lane` on the image of its face.
     let image_of = |lane: LaneRef<'_>| LiftedCurve {
         carrier: Carrier {
             surface: &of(lane).surface,
-            pcurve: lane.pcurve().clone(),
+            pcurve: of(lane).carry.pcurve(lane.pcurve()),
         },
         lift: of(lane).signed,
     };
+    // The foot on the base surface of the face of `lane` of the place `t` of its edge.
+    let foot = |lane: LaneRef<'_>, t: f64| of(lane).carry.point(lane.pcurve().eval(t));
     match (beyond(0), beyond(1)) {
         (None, None) if across_gap => {
             // Each image runs on along its curve until it reaches the offset of the face beyond the other edge.
@@ -770,7 +1160,7 @@ fn corner_point(
             let reach = |k: usize| {
                 let other = across(1 - k)?;
                 let found = image_of(lanes[k])
-                    .reaching(of(other).side(other.pcurve().eval(at_vertex(1 - k))), at_vertex(k))
+                    .reaching(of(other).side_at(other.pcurve().eval(at_vertex(1 - k))), at_vertex(k))
                     .ok()?;
                 Some((found, other.face().id()))
             };
@@ -782,7 +1172,7 @@ fn corner_point(
                 position: first.position,
                 at: [Some(first.t), Some(second.t)],
                 feet: vec![
-                    (corner.face, lanes[0].pcurve().eval(first.t)),
+                    (corner.face, foot(lanes[0], first.t)),
                     (beyond_out, first.foot),
                     (beyond_into, second.foot),
                 ],
@@ -791,12 +1181,12 @@ fn corner_point(
         (None, None) => Some(CornerPoint {
             position: own.image_of(here),
             at: [Some(at_vertex(0)), Some(at_vertex(1))],
-            feet: vec![(corner.face, here)],
+            feet: vec![(corner.face, own.carry.point(here))],
         }),
         (None, Some((other, at_other))) | (Some((other, at_other)), None) => {
             let kept = usize::from(beyond(0).is_some());
             let found = image_of(lanes[kept])
-                .reaching(of(other).side(other.pcurve().eval(at_other)), at_vertex(kept))
+                .reaching(of(other).side_at(other.pcurve().eval(at_other)), at_vertex(kept))
                 .ok()?;
             let mut at = [None, None];
             at[kept] = Some(found.t);
@@ -804,7 +1194,7 @@ fn corner_point(
                 position: found.position,
                 at,
                 feet: vec![
-                    (corner.face, lanes[kept].pcurve().eval(found.t)),
+                    (corner.face, foot(lanes[kept], found.t)),
                     (other.face().id(), found.foot),
                 ],
             })
@@ -812,9 +1202,9 @@ fn corner_point(
         (Some((first, at_first)), Some((second, at_second))) => {
             let faces = [corner.face, first.face().id(), second.face().id()];
             let sides = [
-                own.side(here),
-                of(first).side(first.pcurve().eval(at_first)),
-                of(second).side(second.pcurve().eval(at_second)),
+                own.side_at(here),
+                of(first).side_at(first.pcurve().eval(at_first)),
+                of(second).side_at(second.pcurve().eval(at_second)),
             ];
             if faces[1] == faces[2] {
                 let along = lanes[0].edge().curve().derivatives(at_vertex(0), 1).at(1);
@@ -873,7 +1263,7 @@ fn corner_point(
                         return Some(CornerPoint {
                             position: found.position,
                             at: [None, None],
-                            feet: vec![(faces[i], lane.pcurve().eval(found.t)), (faces[k], found.foot)],
+                            feet: vec![(faces[i], foot(lane, found.t)), (faces[k], found.foot)],
                         });
                     }
                     EdgeKind::Step => {}
@@ -909,14 +1299,15 @@ fn corner_point(
     }
 }
 
-/// The region of the parameter plane of the surface of a face that its offset is needed over, as the points of its new
-/// edges and vertices are found.
+/// The region of the parameter plane of the base surface of a face that its offset is needed over, as the points of its
+/// new edges and vertices are found.
 struct Needed {
     /// The box of the face and of everything held.
     region: Box2,
-    /// The room beside that box, as a length on the surface: the longest distance by which the face or a face
-    /// beyond one of its sharp edges moves ([`lever`]). A new sharp edge lies on the border of the box of the new
-    /// loops, and the intersection that follows it needs both offsets on either side of it.
+    /// The room beside that box, as a length on the surface: the longest distance by which the image of the face or
+    /// of a face beyond one of its sharp edges moves a place of the edge ([`lever`]). A new sharp edge lies on the
+    /// border of the box of the new loops, and the intersection that follows it needs both offsets on either side of
+    /// it.
     room: f64,
 }
 
@@ -935,11 +1326,12 @@ impl Needed {
     }
 
     /// Holds the new curve of a sharp edge on the face, as far as its points tell it. The new curve runs beside the
-    /// old one and leaves it as its points do: the old curve `old` of the edge in the parameter plane over `range`
-    /// is taken piece by piece between the places of the edge ([`EDGE_PLACES`]), each piece moved by how far the
-    /// point at either of its ends lies from the old curve (`feet`: per place (u, v) of the foot of its point, none
-    /// for a place without one). A piece without a point at either end is not held. `lever` is the longer of the
-    /// distances by which the two faces of the edge move, the room the edge needs beside it.
+    /// image of the old one and leaves it as its points do: the curve `old` of the edge in the parameter plane of the
+    /// base surface (carried by μ) over `range` is taken piece by piece between the places of the edge
+    /// ([`EDGE_PLACES`]), each piece moved by how far the point at either of its ends lies from it (`feet`: per place
+    /// (u, v) of the foot of its point on the base surface, none for a place without one). A piece without a point at
+    /// either end is not held. `lever` is the longest distance by which the images of the two faces of the edge move
+    /// a place of it, the room the edge needs beside it.
     ///
     /// # Cost
     /// Per piece the box of a curve in the parameter plane.
@@ -983,17 +1375,36 @@ impl Needed {
     }
 }
 
-/// The offset of the face `id` ([`FacePlan`]), the face `moving`, over what its new edges and vertices need: the box
-/// of everything held (`needed`), with the room beside its sharp edges as far as the offset has it
-/// ([`GeometricAlgorithmsSurface::offset_with_room`]).
+/// The image of the face `id` ([`FacePlan`]), the face `moving`: the offset of its base surface over what its new
+/// edges and vertices need, the box of everything held (`needed`), with the room beside its sharp edges as far as the
+/// offset has it ([`GeometricAlgorithmsSurface::offset_with_room`]).
+///
+/// A base surface the face does not lie on (an image onto another surface, [`FaceImage::onto`]) is regular only where
+/// that is proven ([`Surface::is_proven_regular_over`]): over the box of what is held, else the face fails, and with the
+/// room where it is proven over that as well. The surface of the face itself is regular where the face lies, by its
+/// creator, and runs on as far as its domain does.
 ///
 /// # Errors
-/// [`SkinError::SurfaceEnds`] where its surface has no offset over the box of what is held.
+/// [`SkinError::SurfaceEnds`] where its base surface has no offset over the box of what is held, or is not proven
+/// regular over it.
 fn face_plan(id: FaceId, moving: &Moving, needed: &Needed) -> Result<FacePlan, SkinError> {
-    // What of that the surface has: beyond an end of the surface there is nothing to offset.
-    let within = |region: Box2| moving.surface.domain(region).range;
-    let held = within(needed.widened(&moving.surface, 0.0));
-    let around = within(needed.widened(&moving.surface, needed.room));
+    let wanted = needed.widened(&moving.surface, 0.0);
+    let room = needed.widened(&moving.surface, needed.room);
+    let (held, around) = if moving.on_own {
+        // What of that the surface has: beyond an end of the surface there is nothing to offset.
+        let within = |region: Box2| moving.surface.domain(region).range;
+        (within(wanted), within(room))
+    } else {
+        if !moving.surface.is_proven_regular_over(wanted) {
+            return Err(SkinError::SurfaceEnds(id));
+        }
+        let around = if moving.surface.is_proven_regular_over(room) {
+            room
+        } else {
+            wanted
+        };
+        (wanted, around)
+    };
     let (found, region) = moving
         .surface
         .offset_with_room(moving.signed, held, around)
@@ -1001,19 +1412,22 @@ fn face_plan(id: FaceId, moving: &Moving, needed: &Needed) -> Result<FacePlan, S
     Ok(FacePlan {
         region: region.translated(found.shift),
         surface: found.surface,
+        carry: moving.carry,
         shift: found.shift,
-        distance: moving.distance,
         signed: moving.signed,
+        facing: moving.facing,
+        identity: moving.identity,
+        on_own: moving.on_own,
         deviation: found.deviation,
     })
 }
 
-/// The longer of two distances, as a lever: how far the offset of either face moves a point.
+/// The longer of two distances, as a lever: how far the image of either face moves a point.
 fn lever(da: f64, db: f64) -> f64 {
     larger_exact(
         da.abs(),
         db.abs(),
-        "lengths as given, the longer of which is how far a point moves",
+        "lengths, the longer of which is how far a point moves; a tie is either",
     )
 }
 
@@ -1037,7 +1451,7 @@ fn edge_plan(
     let lanes = lanes_in(edge, index);
     let plan_of = |face: FaceId| &faces[index[&face]].1;
     let range = (edge.t0(), edge.t1());
-    let moved = |lane: &LaneRef<'_>| lane.pcurve().shifted(plan_of(lane.face().id()).shift);
+    let moved = |lane: &LaneRef<'_>| plan_of(lane.face().id()).carried(lane.pcurve());
     match kind {
         // A step: the offsets lie apart along the edge, each with an image of it.
         EdgeKind::Step => {
@@ -1072,8 +1486,8 @@ fn edge_plan(
             for lane in &lanes {
                 let there = plan_of(lane.face().id());
                 let pcurve = moved(lane);
-                // On a face that does not move, the edge lies on its surface within its own tolerance already.
-                if !unmoved(there) {
+                // On a face whose image is the identity, the edge lies on its surface within its own tolerance already.
+                if !there.identity {
                     let off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
                     deviation = larger_tolerance(deviation, larger_tolerance(off, there.deviation));
                 }
@@ -1315,16 +1729,17 @@ impl VertexPoints<'_> {
 }
 
 /// The points of the new vertex of `node` ([`VertexPoints`]), from the old geometry alone: the image of a vertex where
-/// every face of the skin at it moves by one distance and their normals agree there; otherwise, and at a node of
-/// several vertices, per corner of a face the point it
-/// ends at ([`corner_point`], with the points of the sharp edges beside their ends, `places`). Where the corners end at
-/// different points around a closed fan without a step, or one of them has no point, also the points every three faces
-/// of the fan meet in. At a node of several vertices a point counts only within the reach of each of its faces: the
-/// box of the face in its parameter plane with the feet of the vertices of the node on its surface, and the room of
-/// the longest distance around the node beside it.
+/// the images of it under all faces of the skin at it agree within the linear resolution; otherwise, and at a node of
+/// several vertices, per corner of a face the point it ends at ([`corner_point`], with the points of the sharp edges
+/// beside their ends, `places`). Where the corners end at different points around a closed fan without a step, or one
+/// of them has no point, also the points every three faces of the fan meet in. At a node of several vertices a point
+/// counts only within the reach of each of its faces: the image of the box of the face in the parameter plane of its
+/// base surface with the feet of the vertices of the node on it, and the room of the longest distance around the node
+/// beside it.
 ///
 /// # Cost
-/// Per corner one point problem; for a closed fan that may split, one per triple of its faces.
+/// Per corner the image of the vertex; where they differ one point problem per corner, and for a closed fan that may
+/// split one per triple of its faces.
 fn vertex_points<'w>(
     node: &Node<'w>,
     gaps: &Gaps,
@@ -1335,29 +1750,33 @@ fn vertex_points<'w>(
 ) -> VertexPoints<'w> {
     let none = BTreeSet::new();
     let corners = corners_at(node, index, gaps);
-    // The normals of the faces of the skin around the vertex, with the distances of the faces.
-    let normals: Vec<(Vec3, f64)> = corners
+    // Per corner the image of the vertex of its lane that arrives under its face, and how far that moves the vertex.
+    let images: Vec<(Vec3, f64)> = corners
         .iter()
         .map(|corner| {
             let edge = corner.into.edge();
             let t = [edge.t0(), edge.t1()][lane_end(corner.into, true, &none).1];
-            (
-                normal_at(corner.into.face(), corner.into.pcurve().eval(t)),
-                moving[index[&corner.face]].distance,
-            )
+            let at = corner
+                .into
+                .end_vertex()
+                .expect("a corner at a node has a lane that ends at a vertex of the node")
+                .point();
+            let uv = corner.into.pcurve().eval(t);
+            let face = &moving[index[&corner.face]];
+            (at + face.displacement(uv), face.moves(uv))
         })
         .collect();
-    let (first, distance) = *normals
+    let (first, _) = *images
         .first()
         .expect("a vertex of the skin lies on an edge with a lane in it");
-    let reach = normals.iter().fold(0.0, |most, (_, d)| lever(most, *d));
+    let reach = images.iter().fold(0.0, |most, (_, moves)| lever(most, *moves));
     if !node.is_drawn()
-        && normals
+        && images
             .iter()
-            .all(|(n, d)| same_distance(distance, *d) && agree(first, *n, reach))
+            .all(|(image, _)| image.coincides(first, LINEAR_RESOLUTION))
     {
         return VertexPoints {
-            image: Some(node.vertices()[0].point() + first * distance),
+            image: Some(first),
             points: corners.iter().map(|_| None).collect(),
             corners,
             triples: split::Triples::new(),
@@ -1378,7 +1797,7 @@ fn vertex_points<'w>(
                     lane.pcurve()
                         .eval([edge.t0(), edge.t1()][lane_end(lane, entering, &none).1])
                 };
-                let ends = [end(corner.into, true), end(corner.out, false)];
+                let ends = [end(corner.into, true), end(corner.out, false)].map(|uv| face.carry.point(uv));
                 let domain = face.surface.domain(Box2::unbounded()).range;
                 let mut held = Needed::of(face);
                 for vertex in node.vertices() {
@@ -1722,7 +2141,7 @@ fn opposite(direction: Direction) -> Direction {
 }
 
 /// The step face at the step edge `edge` ([`StepPlan`]) with the images `images` (each with its plan and its range):
-/// the ruled side along the normal of its faces between their offsets ([`ruled_side`]), bounded by the two images and
+/// the ruled side between the images of the edge on the images of its two faces ([`ruled_side`]), bounded by the two images and
 /// by the corners that close it at the vertices of the edge ([`step_vertex_plan`]). Each image runs in it against the
 /// lane of the image in its face, and the face lies left of its lanes, which tells its facing.
 ///
@@ -1734,7 +2153,6 @@ fn opposite(direction: Direction) -> Direction {
 fn step_plan(
     edge: EdgeRef<'_>,
     index: &BTreeMap<FaceId, usize>,
-    faces: &[(FaceId, FacePlan)],
     images: &[(Image, &EdgePlan, (f64, f64))],
     vertices: &BTreeMap<VertexId, &VertexPlan>,
 ) -> Result<StepPlan, SkinError> {
@@ -1750,10 +2168,6 @@ fn step_plan(
             .ok_or(failed)
     };
     let (on_a, on_b) = (image_on(a)?, image_on(b)?);
-    let (da, db) = (
-        faces[index[&a.face().id()]].1.distance,
-        faces[index[&b.face().id()]].1.distance,
-    );
     // The images run in the step against their lanes in the faces: the image on a from the vertex it ends at in a.
     let (dir_a, dir_b) = (opposite(a.direction()), opposite(b.direction()));
     // The end of the edge at which the image on a ends, as it runs in the step.
@@ -1808,25 +2222,6 @@ fn step_plan(
         .collect();
     let tol = floored_tolerance(larger_tolerance(on_a.1.tol, on_b.1.tol));
     let (curve_a, range_a) = (&on_a.1.curve, on_a.2);
-    // The face lies left of its lanes: from the image on a towards that on b, along the normal by db − da.
-    let facing = |surface: &Surface, uv: Vec2| {
-        let middle = (range_a.0 + range_a.1) / 2.0;
-        let tangent = curve_a.derivatives(middle, 1).at(1);
-        let tangent = match dir_a {
-            Direction::Along => tangent,
-            Direction::Against => -tangent,
-        };
-        let towards = normal_along(a, (edge.t0() + edge.t1()) / 2.0) * (db - da);
-        match compare_exact(
-            surface.normal(uv.x, uv.y).cross(tangent).dot(towards),
-            0.0,
-            "the direction into a step face from one image against the other image, which lies to one side of it",
-        ) {
-            Ordering::Greater => Some(Facing::Outward),
-            Ordering::Less => Some(Facing::Inward),
-            Ordering::Equal => None,
-        }
-    };
     // The step spans the edge where both images do: they keep the parameter of the edge.
     let along = (
         larger_exact(
@@ -1840,6 +2235,31 @@ fn step_plan(
             "parameters of images of one edge, which share its parameter",
         ),
     );
+    // At the middle of what the step spans: the way from the image on a to that on b, and how far each image lies
+    // from the edge along the normal of a.
+    let middle = (along.0 + along.1) / 2.0;
+    let (from, normal) = (edge.curve().eval(middle), normal_along(a, middle));
+    let ends = [on_a.1.curve.eval(middle), on_b.1.curve.eval(middle)];
+    let towards = ends[1] - ends[0];
+    let [da, db] = ends.map(|end| (end - from).dot(normal));
+    // The face lies left of its lanes: from the image on a towards that on b.
+    let facing = |surface: &Surface, uv: Vec2| {
+        let middle = (range_a.0 + range_a.1) / 2.0;
+        let tangent = curve_a.derivatives(middle, 1).at(1);
+        let tangent = match dir_a {
+            Direction::Along => tangent,
+            Direction::Against => -tangent,
+        };
+        match compare_exact(
+            surface.normal(uv.x, uv.y).cross(tangent).dot(towards),
+            0.0,
+            "the direction into a step face from one image against the other image, which lies to one side of it",
+        ) {
+            Ordering::Greater => Some(Facing::Outward),
+            Ordering::Less => Some(Facing::Inward),
+            Ordering::Equal => None,
+        }
+    };
     let images = [
         SideImage {
             curve: curve_a,
@@ -1889,50 +2309,49 @@ fn step_plan(
     })
 }
 
-/// The plan of the skin of `faces`, each at its distance in `distances` (same index), read from the world without
-/// changing it ([`crate::OperationsWorld::offset_faces`] names the rule and the failures). In the order of the
-/// dimension, each step from what the one before it found:
+/// The plan of the skin of `faces`, each under its image in `images` (same index, [`FaceImage`]), read from the world
+/// without changing it ([`crate::OperationsWorld::offset_faces`] and [`crate::OperationsWorld::offset_solid`] name the
+/// rule and the failures). Each edge is decided by the images of its places ([`edge_kind`]), each vertex by its images
+/// ([`vertex_points`]). In the order of the dimension, each step from what the one before it found:
 ///
 /// 1. **Points.** Per sharp edge the points of its new curve beside its places ([`beside`]), per vertex the points its
-///    corners end at ([`vertex_points`]): each a point at given distances from the surfaces of the faces, found from
-///    the old point, with no offset as a surface.
-/// 2. **Faces.** The offset of the surface of every face over the box of the face and of those points
+///    corners end at ([`vertex_points`]): each a point at given distances from the base surfaces of the faces, found
+///    from the old point, with no offset as a surface.
+/// 2. **Faces.** The offset of the base surface of every face over the image of the box of the face and those points
 ///    ([`Needed`], [`face_plan`]).
 /// 3. **Edges.** Images, and per sharp edge the branch of the two offsets through its points ([`edge_plan`]).
 /// 4. **Vertices.** The points with the parameters of the new edges at them, and the edges between the points of a
 ///    vertex that splits ([`vertex_plan`]); then the range of every edge between its vertices ([`new_range`]) and the
 ///    step faces ([`step_plan`]).
 ///
-/// Before the first step the faces whose surface is turned inside out everywhere by their distance are taken out as
-/// gaps ([`gap`]), and where an edge collapses in step 4, the faces of it that keep no region are; the plan is then
+/// Before the first step the faces whose base surface is turned inside out everywhere by their distance are taken out
+/// as gaps ([`gap`]), and where an edge collapses in step 4, the faces of it that keep no region are; the plan is then
 /// made again around the gaps, until it holds or fails. A plan that fails at the node of a gap fails with what showed
 /// the gap.
 ///
 /// # Preconditions
-/// At least one face, each named once; as many distances as faces, all finite and not all zero.
+/// At least one face, each named once; as many images as faces, not all the identity.
 ///
 /// # Cost
 /// Per place of a sharp edge and per corner at a vertex one point problem, per face one offset of its surface, per
 /// sharp edge the tracing of one branch of two offsets, per end of an edge a projection onto its new curve; all of it
 /// once more per round in which a face is found to vanish.
-pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Result<Plan, SkinError> {
+pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> Result<Plan, SkinError> {
     Trace::span(Span::SkinPlan, Module::Operations, || {
-        assert!(!faces.is_empty(), "a skin is the offset of at least one face");
+        assert!(!faces.is_empty(), "a skin is the image of at least one face");
         assert!(
             faces.iter().enumerate().all(|(k, face)| !faces[..k].contains(face)),
             "the faces of a skin are named once each"
         );
-        let zero =
-            |d: &f64| compare_exact(*d, 0.0, "a distance as given, checked as the precondition") == Ordering::Equal;
         assert!(
-            distances.len() == faces.len() && distances.iter().all(|d| d.is_finite()) && !distances.iter().all(zero),
-            "a skin has a finite distance per face, not all zero, got {distances:?} for {} faces",
+            images.len() == faces.len() && !images.iter().all(FaceImage::is_identity),
+            "a skin has an image per face, not all the identity, got {images:?} for {} faces",
             faces.len()
         );
         let all: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
         let mut gaps = Gaps::default();
-        for (&face, &distance) in faces.iter().zip(distances) {
-            let moving = Moving::of(world.face(face), distance);
+        for (&face, image) in faces.iter().zip(images) {
+            let moving = Moving::of(world.face(face), image);
             if moving.surface.inverted_by(moving.signed)
                 && let Some(with) = gaps.with(world, &all, face, SkinError::SurfaceEnds(face))
             {
@@ -1940,11 +2359,11 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
             }
         }
         loop {
-            let (kept, at): (Vec<FaceId>, Vec<f64>) = faces
+            let (kept, at): (Vec<FaceId>, Vec<FaceImage>) = faces
                 .iter()
-                .zip(distances)
+                .zip(images)
                 .filter(|(face, _)| !gaps.holds_face(**face))
-                .map(|(&face, &distance)| (face, distance))
+                .map(|(&face, image)| (face, image.clone()))
                 .unzip();
             let failed = gaps.first_cause();
             if kept.is_empty() {
@@ -2011,7 +2430,7 @@ pub(crate) fn patched(world: &World, faces: &[FaceId], gone: &[FaceId]) -> Resul
     if faces.is_empty() {
         return Err(Unpatched::Fails(SkinError::Unclosed(gone[0])));
     }
-    planned_around(world, faces, &vec![0.0; faces.len()], &gaps).map_err(|stop| match stop {
+    planned_around(world, faces, &vec![FaceImage::identity(); faces.len()], &gaps).map_err(|stop| match stop {
         Stop::Fails(error) | Stop::Gone(_, error) => Unpatched::Fails(error),
     })
 }
@@ -2024,7 +2443,7 @@ enum Stop {
     Gone(Vec<FaceId>, SkinError),
 }
 
-/// The plan of the skin of `faces` at `distances` around `gaps` ([`planned`]): the faces that vanish are none of
+/// The plan of the skin of `faces` under `images` around `gaps` ([`planned`]): the faces that vanish are none of
 /// `faces`, their edges are left out of the loops of the faces around them, and the vertices they draw together are
 /// one node each.
 ///
@@ -2034,7 +2453,7 @@ enum Stop {
 /// # Errors
 /// [`Stop::Fails`] with the failure of the plan: at the node of a gap, and where a gap is no disk, the failure that
 /// showed the gap; [`Stop::Gone`] where an edge collapses and a face of it keeps no region.
-fn planned_around(world: &World, faces: &[FaceId], distances: &[f64], gaps: &Gaps) -> Result<Plan, Stop> {
+fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &Gaps) -> Result<Plan, Stop> {
     // A failure at the node `node` of a gap is the failure that showed the gap.
     let at_node = |node: VertexId, error: SkinError| gaps.cause(world, node).unwrap_or(error);
     {
@@ -2079,8 +2498,8 @@ fn planned_around(world: &World, faces: &[FaceId], distances: &[f64], gaps: &Gap
         }
         let moving: Vec<Moving> = faces
             .iter()
-            .zip(distances)
-            .map(|(&face, &distance)| Moving::of(world.face(face), distance))
+            .zip(images)
+            .map(|(&face, image)| Moving::of(world.face(face), image))
             .collect();
         let kinds: BTreeMap<EdgeId, EdgeKind> = edge_ids
             .iter()
@@ -2103,11 +2522,14 @@ fn planned_around(world: &World, faces: &[FaceId], distances: &[f64], gaps: &Gap
                 let lanes = lanes_in(edge, &index);
                 let (first, second) = (lanes[0], lanes[1]);
                 let (a, b) = (index[&first.face().id()], index[&second.face().id()]);
-                let found = beside(edge, [first, second], [&moving[a], &moving[b]]);
+                let (found, room) = beside(edge, [first, second], [&moving[a], &moving[b]]);
                 let range = (edge.t0(), edge.t1());
-                let room = lever(moving[a].distance, moving[b].distance);
-                needed[a].hold_beside(first.pcurve(), range, |k| found[k].map(|place| place.uv[0]), room);
-                needed[b].hold_beside(second.pcurve(), range, |k| found[k].map(|place| place.uv[1]), room);
+                let carried = [
+                    moving[a].carry.pcurve(first.pcurve()),
+                    moving[b].carry.pcurve(second.pcurve()),
+                ];
+                needed[a].hold_beside(&carried[0], range, |k| found[k].map(|place| place.uv[0]), room);
+                needed[b].hold_beside(&carried[1], range, |k| found[k].map(|place| place.uv[1]), room);
                 places.insert(id, found);
             }
             let mut vertex_points_of = Vec::with_capacity(vertex_ids.len());
@@ -2186,8 +2608,7 @@ fn planned_around(world: &World, faces: &[FaceId], distances: &[f64], gaps: &Gap
                     .filter(|((image, _), _)| image.edge() == step)
                     .map(|((image, plan), range)| (*image, plan, *range))
                     .collect();
-                step_plans
-                    .push(step_plan(world.edge(step), &index, &face_plans, &images, &by_vertex).map_err(Stop::Fails)?);
+                step_plans.push(step_plan(world.edge(step), &index, &images, &by_vertex).map_err(Stop::Fails)?);
             }
             // The images of a step and the corners of its face lie on it within its deviation.
             for step in &step_plans {
@@ -2408,13 +2829,13 @@ fn loops_keep_sides(face: FaceRef<'_>, plan: &Plan, index: &BTreeMap<FaceId, usi
                 .collect()
         })
         .collect();
-    let sign = facing_sign(face);
+    let (sign, new_sign) = (facing_sign(face), sign_of(face_plan.facing));
     (0..loops.len()).all(|i| {
         (0..loops.len()).filter(|&j| j != i).all(|j| {
             old[j].iter().zip(&new[j]).all(|(was, is)| {
                 LOOP_PLACES.iter().all(|&part| {
                     let before = side_of(&old[i], face.surface(), sign, was.curve.eval(was.at(part)));
-                    let after = side_of(&new[i], &face_plan.surface, sign, is.curve.eval(is.at(part)));
+                    let after = side_of(&new[i], &face_plan.surface, new_sign, is.curve.eval(is.at(part)));
                     before == after
                 })
             })
@@ -2482,7 +2903,7 @@ pub(crate) fn offset_faces(
 ) -> Result<Vec<Skin>, SkinError> {
     let mut plans = Vec::new();
     for piece in connected(world, faces) {
-        plans.push(planned(world, &piece, &vec![distance; piece.len()])?);
+        plans.push(planned(world, &piece, &vec![FaceImage::offset(distance); piece.len()])?);
     }
     Ok(plans
         .iter()
@@ -2508,48 +2929,98 @@ fn connected(world: &World, faces: &[FaceId]) -> Vec<Vec<FaceId>> {
     sets.groups_of(faces)
 }
 
-/// The skin of all faces of the solid `body`, each moved by its own distance (`distance`), as a new solid: the plan
-/// ([`planned`]) built ([`built`]) and checked for faces apart that cut each other. The first step of
-/// [`crate::OperationsWorld::offset_solid`], which holds where the raw offset keeps the topology of the solid.
+/// The skin of all faces of the solid `body`, each under its own image (`image`), as a new solid: the plan
+/// ([`planned`]) built ([`built`]) and checked for faces apart that cut each other, of which at least one changed
+/// ([`changed_faces`]). The first step of [`crate::OperationsWorld::offset_solid`], which holds where the raw image
+/// keeps the topology of the solid.
 ///
 /// # Preconditions
-/// `body` is a solid; every distance is finite, and not all are zero.
+/// `body` is a solid; not every image is the identity.
 ///
 /// # Errors
 /// Those of [`planned`]; [`SkinError::Crosses`] where two faces of the new solid that share no edge and no vertex cut
 /// each other. The world is unchanged then.
 ///
 /// # Cost
-/// That of the plan for all faces of the solid, and the check of the new solid for faces that cut each other
-/// ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`]).
+/// That of the plan for all faces of the solid, and the check of the changed faces of the new solid against every
+/// face of it ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]).
 pub(crate) fn solid_skin(
     world: &mut World,
     body: BodyId,
-    distance: impl Fn(FaceId) -> f64,
+    image: impl Fn(FaceId) -> FaceImage,
     name: impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Skin, SkinError> {
     assert!(
         world.body(body).kind() == BodyKind::Solid,
-        "the offset of a solid is taken of a solid"
+        "the image of a solid is taken of a solid"
     );
     let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
-    let distances: Vec<f64> = faces.iter().map(|&face| distance(face)).collect();
-    let plan = planned(world, &faces, &distances)?;
+    let images: Vec<FaceImage> = faces.iter().map(|&face| image(face)).collect();
+    let plan = planned(world, &faces, &images)?;
+    let changed = changed_faces(world, &plan);
     let skin = built(world, &plan, BodyKind::Solid, name);
     // The plan holds every face, edge and vertex where its neighbours put it; faces apart may still run into each
-    // other. Such a body is no solid: it is taken back.
-    if let Some(pair) = world.body(skin.body).crossing_faces() {
-        let source = |new: FaceId| {
-            skin.faces
-                .iter()
-                .find(|(_, image)| *image == new)
-                .expect("every face of the offset is the image of a face")
-                .0
+    // other. Such a body is no solid: it is taken back. Two faces that did not change did not cut each other in the
+    // solid given.
+    let asked: Vec<FaceId> = skin
+        .faces
+        .iter()
+        .filter(|(old, _)| changed.contains(old))
+        .map(|&(_, new)| new)
+        .chain(skin.steps.iter().map(|&(_, step)| step))
+        .collect();
+    let crossing = world.body(skin.body).crossing_faces_of(&asked);
+    // In the tests of this crate every answer is compared with the one over all pairs.
+    #[cfg(test)]
+    assert_eq!(
+        crossing,
+        world.body(skin.body).crossing_faces(),
+        "faces that keep their place do not cut each other"
+    );
+    if let Some(pair) = crossing {
+        let source = |face: FaceId| {
+            skin.source(face)
+                .expect("every face of the image of a solid is the image of a face or a step face")
         };
+        let error = SkinError::Crosses(source(pair.0), source(pair.1));
         world.remove_body(skin.body);
-        return Err(SkinError::Crosses(source(pair.0), source(pair.1)));
+        return Err(error);
     }
     Ok(skin)
+}
+
+/// The faces of the plan whose image differs from the face as a point set: those whose image is not the identity, and
+/// those with a vertex, or an edge without vertices, that is not its own image. A vertex is its own image where every
+/// face at it is a face of the plan (none of them vanishes) whose image is the identity; an edge without vertices
+/// likewise. A face whose image is the identity keeps its surface; where its
+/// vertices and its edges without vertices stay as well, each of its edges is the image of itself between the same
+/// points, and the face is the set of points it was.
+///
+/// # Cost
+/// O(lanes of the faces · faces at a vertex · log faces), no geometry.
+fn changed_faces(world: &World, plan: &Plan) -> BTreeSet<FaceId> {
+    let unmoved: BTreeSet<FaceId> = plan
+        .faces
+        .iter()
+        .filter(|(_, face)| face.identity)
+        .map(|&(id, _)| id)
+        .collect();
+    let own_image = |vertex: VertexRef<'_>| vertex.faces().all(|face| unmoved.contains(&face.id()));
+    let stays = |face: FaceRef<'_>| {
+        unmoved.contains(&face.id())
+            && face.lanes().all(|lane| {
+                let edge = lane.edge();
+                match (edge.start(), edge.end()) {
+                    (None, None) => edge.lanes().all(|other| unmoved.contains(&other.face().id())),
+                    (start, end) => [start, end].into_iter().flatten().all(own_image),
+                }
+            })
+    };
+    plan.faces
+        .iter()
+        .map(|&(id, _)| id)
+        .filter(|&id| !stays(world.face(id)))
+        .collect()
 }
 
 /// Builds the body of `plan`, of the kind `kind`: a new body with the topology of the faces the plan was made for, on
@@ -2659,7 +3130,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         let mut made = Vec::with_capacity(plan.faces.len());
         for (id, face) in &plan.faces {
             let old = world.face(*id);
-            let (facing, source) = (old.facing(), old.name().clone());
+            let (facing, source) = (face.facing, old.name().clone());
             let loops: Vec<LoopSpec> = old
                 .loops()
                 .map(|lane_loop| {
@@ -2698,6 +3169,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             );
             made.push((*id, new));
         }
+        let mut steps = Vec::with_capacity(plan.steps.len());
         for step in &plan.steps {
             let source = world.edge(step.edge).name().cloned();
             let loops: Vec<LoopSpec> = step
@@ -2717,7 +3189,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                         .collect(),
                 })
                 .collect();
-            world.add_face(
+            let new = world.add_face(
                 shell,
                 step.surface.clone(),
                 step.facing,
@@ -2725,6 +3197,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                 None,
                 loops,
             );
+            steps.push((step.edge, new));
         }
         // A new vertex covers the ends of the curves of its edges and of their curves on the faces. Each of those lies
         // within the tolerance of its edge of the curve, whose end lies within the planned tolerance of the point: the
@@ -2750,6 +3223,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         Skin {
             body,
             faces: made,
+            steps,
             edges,
             vertices,
             points: vertex_of.into_iter().collect(),

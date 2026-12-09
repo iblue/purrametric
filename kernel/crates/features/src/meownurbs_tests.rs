@@ -81,7 +81,14 @@ fn the_feature_holds_its_pieces_with_their_continuity_then_its_guides() {
     assert_eq!(meow.guides(), &[edge(5)][..]);
     assert_eq!(meow.strength(), 0.25);
     assert!(!feature.is_hideable());
-    assert!(feature.parameters().is_empty());
+    assert_eq!(
+        feature.parameters(),
+        [(
+            crate::FeatureParameter::Strength,
+            pm_expression::NumberKind::Percent,
+            pm_expression::Number::Real(0.25)
+        )]
+    );
 }
 
 #[test]

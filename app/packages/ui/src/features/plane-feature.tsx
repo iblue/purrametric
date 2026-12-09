@@ -3,7 +3,7 @@
 // two points, or through a line at an angle. With the normal reversed if the user wants. Its commands (a new plane, hide
 // or show it), its distance or angle as a mark to drag in the 3D view, and how it is placed on a plane from the context
 // menu.
-import type { Revived, PlaneDefinition, PlaneMiddle } from '@purrametric/protocol';
+import type { FeatureParameter, PlaneDefinition, PlaneMiddle, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
@@ -628,6 +628,7 @@ function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
       {definition.type === 'offset' && (
         <MeasureField
           label="plane.distance"
+          number={{ type: 'distance' }}
           unit="length"
           range="nonNegative"
           value={definition.distance}
@@ -644,6 +645,7 @@ function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
       {definition.type === 'atAngle' && (
         <MeasureField
           label="plane.angle"
+          number={{ type: 'angle' }}
           unit="angle"
           range="nonNegative"
           value={definition.angle}
@@ -668,11 +670,28 @@ function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
   );
 }
 
+/** The numbers of a construction plane: the distance of an offset one, the angle of one at an angle. */
+function planeNumbers(spec: PlaneSpec): readonly Revived<FeatureParameter>[] {
+  switch (spec.definition.type) {
+    case 'offset':
+      return [{ type: 'distance' }];
+    case 'atAngle':
+      return [{ type: 'angle' }];
+    case 'throughPoint':
+    case 'threePoints':
+    case 'normalToLine':
+    case 'normalToCurve':
+    case 'middle':
+      return [];
+  }
+}
+
 /** The plane feature in the registry. */
 export const PLANE_FEATURE: FeatureModule<'plane'> = {
   kind: 'plane',
   icon: 'plane',
   label: 'token.Plane',
+  numbers: planeNumbers,
   fields: fieldsOf,
   previewable: planeComplete,
   // Every way to make a plane has a plane to show, once its objects are picked.

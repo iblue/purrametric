@@ -199,12 +199,25 @@ export const FEATURE_GROUP_PANELS: { readonly [G in FeatureGroup]: FeatureGroupP
   combine: { label: 'panel.combine', promoted: ['boolean', 'deleteFace'] },
 };
 
+/** No numbers: one array, so that every module without numbers gives the same value. */
+const NO_NUMBERS: readonly Revived<FeatureParameter>[] = [];
+
+/** The numbers of the parameters of a feature that has none to type (see `FeatureModule.numbers`). */
+export function noNumbers(): readonly Revived<FeatureParameter>[] {
+  return NO_NUMBERS;
+}
+
 /** A feature in the UI. */
 export interface FeatureModule<K extends FeatureKind> {
   readonly kind: K;
   readonly icon: IconName;
   /** The name of the kind, e.g. as the title of a new feature's page. */
   readonly label: MessageKey;
+  /**
+   * The numbers the parameters have, each a field of the page, as the kernel numbers them (`FeatureParameter`): the
+   * draft keeps the expressions typed for these only.
+   */
+  numbers(spec: SpecOf<K>): readonly Revived<FeatureParameter>[];
   /** The selection fields of the page for the parameters, in the order the page shows them. */
   fields(spec: SpecOf<K>): readonly SelectionField<K>[];
   /** Whether the kernel can preview the parameters. */
@@ -346,6 +359,30 @@ function namedOfKinds(kinds: readonly PickKind[]): (hit: PickedObject) => NameId
  */
 export function pickedBody(hit: PickedObject, state: AppState): NameId | null {
   return hit.kind === 'face' ? bodyOfFace(inputView(state), hit.name) : null;
+}
+
+/**
+ * The solid a picked face belongs to, or none for a face of a surface body and for any other object.
+ *
+ * # Preconditions
+ * None.
+ */
+export function pickedSolid(hit: PickedObject, state: AppState): NameId | null {
+  const body = pickedBody(hit, state);
+  const solid = inputView(state).bodies.find((candidate) => candidate.name === body)?.solid;
+  return solid === true ? body : null;
+}
+
+/**
+ * The selected faces of solids of the input, in the order of the selection: those a new feature that changes faces of
+ * solids starts with.
+ *
+ * # Preconditions
+ * None.
+ */
+export function selectedSolidFaces(state: AppState): NameId[] {
+  const view = inputView(state);
+  return state.selection.filter((name) => view.faces.has(name) && pickedSolid({ kind: 'face', name }, state) !== null);
 }
 
 /**

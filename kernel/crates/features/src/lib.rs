@@ -36,6 +36,8 @@ mod copies;
 mod delete_body;
 mod delete_face;
 mod derive;
+mod draft;
+mod drivers;
 mod edge_piece;
 mod error;
 mod extend_surface;
@@ -47,9 +49,11 @@ mod hole;
 mod hollow;
 mod index;
 mod knit;
+mod local_face;
 mod loft_feature;
 mod meownurbs;
 mod mirror;
+mod move_face;
 mod namer;
 mod offset_surface;
 mod parameter;
@@ -85,6 +89,8 @@ pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
 pub use delete_body::DeleteBodyFeature;
 pub use delete_face::{DeleteFaceFeature, DeleteFaceOption};
+pub use draft::DraftFeature;
+pub use drivers::{DriverRefusal, VariableRefusal};
 pub use edge_piece::EdgePiece;
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
@@ -93,7 +99,10 @@ pub use error::{
 pub use extend_surface::ExtendSurfaceFeature;
 pub use extrude::{Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart};
 pub use feature::{Feature, FeatureHeader};
-pub use fillet::{FilletCrossSection, FilletFeature, FilletSet, Overflow};
+pub use fillet::{
+    ControlMarker, ControlPlace, DEFAULT_CONTROL_FRACTION, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
+    Overflow, Transition,
+};
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use hollow::{HollowFeature, HollowSide};
@@ -104,9 +113,10 @@ pub use loft_feature::{
 };
 pub use meownurbs::{MeowBoundary, MeowNurbsFeature};
 pub use mirror::MirrorFeature;
+pub use move_face::MoveFaceFeature;
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
-pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
 pub use pattern::{
     AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, ModifiedInstance,
@@ -115,6 +125,7 @@ pub use pattern::{
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
+pub use pm_oriented_geometry::SmoothNeighbours;
 pub use point_feature::{PointDefinition, PointFeature};
 pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 pub use regeneration::Regeneration;
@@ -126,7 +137,7 @@ pub use state::{CurveEntry, PlacedCurve, PlaneEntry, PointEntry, SketchEntry, Sk
 pub use subd::{SubdFailure, SubdFeature, SubdMatch};
 pub use subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces, LaidRegion};
-pub use surface_placement::{ImagePiece, PlacedFace, SmoothNeighbours, SurfacePlacement};
+pub use surface_placement::{ImagePiece, PlacedFace, SurfacePlacement};
 pub use surface_regions::{SurfaceRegion, SurfaceRegions};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
@@ -152,6 +163,8 @@ mod chamfer_tests;
 mod consumption_tests;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod draft_tests;
 #[cfg(test)]
 mod edge_piece_tests;
 #[cfg(test)]
@@ -184,6 +197,8 @@ mod loft_tests;
 mod meownurbs_tests;
 #[cfg(test)]
 mod mirror_tests;
+#[cfg(test)]
+mod move_face_tests;
 #[cfg(test)]
 mod offset_surface_tests;
 #[cfg(test)]
@@ -226,3 +241,5 @@ mod tool_tests;
 mod transform_tests;
 #[cfg(test)]
 mod trim_tests;
+#[cfg(test)]
+mod variables_tests;

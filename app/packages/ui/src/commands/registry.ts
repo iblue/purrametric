@@ -209,6 +209,20 @@ const FILE_COMMANDS: readonly Command[] = [
     },
   }),
   command({
+    id: 'exportStl',
+    icon: 'exportStl',
+    label: 'command.exportStl',
+    tip: 'tip.exportStl',
+    enabled: (context) => inModel(context) && hasSolid(context.state),
+    run(context) {
+      if (context.state.document.name === null) {
+        void askName(context, 'exportStl');
+      } else {
+        context.ui.setState({ partDialog: { kind: 'exportStl' } });
+      }
+    },
+  }),
+  command({
     id: 'undo',
     icon: 'undo',
     label: 'command.undo',
@@ -902,7 +916,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
 const TOOLS_ON_PAGES: ReadonlySet<EvaluateTool> = new Set([
   'section',
   'zebra',
-  'draft',
+  'draftAnalysis',
   'curvature',
   'comb',
   'continuity',
@@ -912,7 +926,7 @@ const TOOLS_ON_PAGES: ReadonlySet<EvaluateTool> = new Set([
 function openedDisplay(tool: EvaluateTool, uiState: UiState, state: AppState): Partial<UiState> {
   switch (tool) {
     case 'zebra':
-    case 'draft':
+    case 'draftAnalysis':
     case 'curvature':
       return { faceAnalysis: tool };
     case 'section':
@@ -958,7 +972,7 @@ const EVALUATE_COMMANDS: readonly Command[] = [
   evaluateCommand('massProperties', 'massProperties', 'command.massProperties', 'tip.massProperties'),
   evaluateCommand('section', 'section', 'command.section', 'tip.section'),
   evaluateCommand('zebra', 'zebra', 'command.zebra', 'tip.zebra'),
-  evaluateCommand('draft', 'draft', 'command.draft', 'tip.draft'),
+  evaluateCommand('draftAnalysis', 'draftAnalysis', 'command.draftAnalysis', 'tip.draftAnalysis'),
   evaluateCommand('curvature', 'curvature', 'command.curvature', 'tip.curvature'),
   evaluateCommand('comb', 'comb', 'command.comb', 'tip.comb'),
   evaluateCommand('continuity', 'continuity', 'command.continuity', 'tip.continuity'),
@@ -1011,6 +1025,18 @@ const PART_TEST_COMMANDS: readonly Command[] = [
   }),
 ];
 
+/** The commands about the variables of the part: the equations dialog. */
+const VARIABLE_COMMANDS: readonly Command[] = [
+  command({
+    id: 'equations',
+    icon: 'equations',
+    label: 'command.equations',
+    tip: 'tip.equations',
+    enabled: inModel,
+    run: ({ ui }) => ui.setState({ partDialog: { kind: 'equations' } }),
+  }),
+];
+
 /** Every command. */
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
@@ -1023,6 +1049,7 @@ export const COMMANDS: readonly Command[] = [
   ...SELECTION_COMMANDS,
   ...VIEW_COMMANDS,
   ...EVALUATE_COMMANDS,
+  ...VARIABLE_COMMANDS,
   ...DEBUG_COMMANDS,
   ...PART_TEST_COMMANDS,
 ];
@@ -1089,8 +1116,8 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
     panel({
       id: 'analyze',
       label: 'panel.analyze',
-      sections: [['zebra', 'draft', 'curvature', 'comb', 'continuity']],
-      promoted: ['zebra', 'draft', 'curvature'],
+      sections: [['zebra', 'draftAnalysis', 'curvature', 'comb', 'continuity']],
+      promoted: ['zebra', 'draftAnalysis', 'curvature'],
     }),
     panel({
       id: 'display',
@@ -1099,7 +1126,10 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
       promoted: ['appearance', 'xray'],
     }),
   ],
-  features: featurePanels('features'),
+  features: [
+    ...featurePanels('features'),
+    panel({ id: 'tools', label: 'panel.tools', sections: [['equations']], promoted: ['equations'] }),
+  ],
   surfaces: featurePanels('surfaces'),
   subd: SUBD_TAB_PANELS,
   sketch: [
@@ -1200,6 +1230,7 @@ export const TITLE_COMMANDS: readonly string[] = [
   'savePart',
   'downloadPart',
   'exportStep',
+  'exportStl',
   SEPARATOR,
   'undo',
   'redo',

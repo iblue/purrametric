@@ -10,9 +10,10 @@ use ts_rs::TS;
 use crate::appearance::{AppearanceTarget, AppearanceView, LookView};
 use crate::bytes::Bytes;
 use crate::debug::{DebugField, DebugInspection};
+use crate::envelope::U8Buffer;
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
-    BasePlane, FeatureSpec, InstanceMarkerView, LoftConnectorsView, ParameterView, SeedParameterView,
+    BasePlane, FeatureSpec, FilletPreviewView, InstanceMarkerView, LoftConnectorsView, ParameterView, SeedParameterView,
 };
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
@@ -24,6 +25,7 @@ use crate::sketch::{
     DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView, UnwrapStageView,
 };
 use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
+use crate::variables::{DriverView, EvaluationView, NumberKindView, VariableValueView, VariableView};
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -64,6 +66,16 @@ pub enum RequestBody {
         product: String,
         /// The solids, each with the name the file gives it (as the user sees it), in the order of the file.
         bodies: Vec<NamedBody>,
+    },
+    /// Write solids of the part in the state the main view shows as an STL file of triangles (in millimetres), closed
+    /// and within the deviation asked for, e.g. for 3D printing. Changes nothing. The reply is [`ReplyBody::StlFile`].
+    ExportStl {
+        /// The solids, each with the name an ASCII file gives it (as the user sees it), in the order of the file.
+        bodies: Vec<NamedBody>,
+        /// The largest deviation of the file from the solids, and the largest angle between neighbouring normals.
+        accuracy: StlAccuracyView,
+        /// Binary or ASCII.
+        format: StlFormatView,
     },
     /// Replace the session's part by one read from the kernel's file format and regenerate it.
     OpenPart {
@@ -387,6 +399,24 @@ pub enum RequestBody {
         /// The file of the font (TrueType).
         data: Bytes,
     },
+    /// Evaluate an expression under the variables of the part, as a number of a kind would take it. Changes nothing.
+    /// The reply is [`ReplyBody::Evaluated`].
+    Evaluate {
+        /// The expression as typed, with or without a leading `=`.
+        text: String,
+        /// The kind of the number it is typed for.
+        kind: NumberKindView,
+    },
+    /// Evaluate a table of variables as the equations dialog has it, after renaming variables in its expressions.
+    /// Changes nothing. The reply is [`ReplyBody::VariablesEvaluated`].
+    EvaluateVariables {
+        /// The table, with the names as the dialog shows them.
+        variables: Vec<VariableView>,
+        /// Variables renamed since the expressions of `variables` were written, as pairs (old name, new name): every
+        /// expression that names the first names the second afterwards, where the second is the valid name of exactly
+        /// one row.
+        renames: Vec<[String; 2]>,
+    },
     /// Capture the part for a bug report: the applied part and, if the user is trying something, the part with that
     /// attempt in it, both in the kernel's file format. Changes nothing.
     CaptureBug {
@@ -408,6 +438,48 @@ pub struct NamedBody {
     pub body: NameId,
     /// Its name in the file.
     pub name: String,
+}
+
+/// How accurately an STL file holds the solids ([`RequestBody::ExportStl`]).
+///
+/// Invariant (checked by the kernel, which refuses a request that violates it as a bad request): the fraction or the
+/// deviation and the angle are positive and finite.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StlAccuracyView {
+    /// The largest deviation of the file from the solids.
+    pub deviation: StlDeviationView,
+    /// The largest angle between the normals of neighbouring points of a mesh, in rad.
+    pub angle: f64,
+}
+
+/// The largest deviation of an STL file from the solids.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum StlDeviationView {
+    /// A fraction of the diagonal of the box of the solids of the file, e.g. 1/2500.
+    Relative {
+        /// The fraction.
+        fraction: f64,
+    },
+    /// A length.
+    Absolute {
+        /// The length in mm.
+        mm: f64,
+    },
+}
+
+/// The form of an STL file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum StlFormatView {
+    /// Binary: 50 bytes per triangle.
+    Binary,
+    /// ASCII text, a block per solid with its name.
+    Ascii,
 }
 
 /// A name of the session with its text, as a bug report keeps it.
@@ -443,6 +515,10 @@ pub enum FeatureEdit {
     Insert {
         /// The feature's parameters.
         spec: FeatureSpec,
+        /// The expressions typed for numbers of the spec, at most one per number. Each is evaluated under the
+        /// variables of the part, and its value replaces the number in the spec; one that names a variable is kept as
+        /// the driver of the number ([`FeatureView::drivers`]).
+        expressions: Vec<DriverView>,
     },
     /// Replace the parameters of a feature; its name stays.
     Replace {
@@ -450,6 +526,9 @@ pub enum FeatureEdit {
         feature: NameId,
         /// Its new parameters, of the same kind.
         spec: FeatureSpec,
+        /// The expressions typed for numbers of the spec, as for [`FeatureEdit::Insert`]. They replace the drivers of
+        /// the feature as a whole: a number without an expression here has none afterwards.
+        expressions: Vec<DriverView>,
     },
     /// Delete a feature.
     Remove {
@@ -493,6 +572,16 @@ pub enum FeatureEdit {
     SetRollback {
         /// The number of features before the marker.
         position: u32,
+    },
+    /// Replace the table of variables and set the values of every number and dimension that follows an expression of
+    /// them; the part regenerates from the first feature whose values changed. Refused while a sketch or a cage is
+    /// open, and with the error of the table or of a value that is no value of its number.
+    SetVariables {
+        /// The new table, in the order the user gave it, with the new names.
+        variables: Vec<VariableView>,
+        /// The variables renamed, as pairs (name in the table of the part, name in `variables`): every driver and
+        /// every expression of a dimension that names the first names the second afterwards.
+        renames: Vec<[String; 2]>,
     },
 }
 
@@ -549,6 +638,15 @@ pub enum ReplyBody {
     StepFile {
         /// The content of the file.
         content: String,
+    },
+    /// The answer to [`RequestBody::ExportStl`]: the STL file. The UI saves it as it is.
+    StlFile {
+        /// The bytes of the file, in the envelope.
+        content: U8Buffer,
+        /// The number of its triangles.
+        triangles: u32,
+        /// The largest deviation of the file from the solids, in mm: as asked, or resolved from a fraction of the size.
+        deviation: f64,
     },
     /// The answer to [`RequestBody::AddFont`]: the session has the font.
     FontAdded,
@@ -608,6 +706,10 @@ pub enum ReplyBody {
         /// of their numbers, for the user to pick those to vary; empty for other changes, other features and other
         /// seeds.
         seed_parameters: Vec<SeedParameterView>,
+        /// The control places of a changed or inserted fillet with courses in the state before it; none for other
+        /// changes, other features, a fillet without controls, and where the state before the fillet is not computed
+        /// or its controls cannot be placed.
+        fillet: Option<FilletPreviewView>,
     },
     /// The open sketch changed.
     Sketch {
@@ -735,6 +837,20 @@ pub enum ReplyBody {
         /// The curvature at the point.
         curvature: CurvatureAtView,
     },
+    /// The answer to [`RequestBody::Evaluate`].
+    Evaluated {
+        /// The value of the expression as the number stores it, or its error.
+        result: EvaluationView,
+        /// Whether the expression names a variable, so that a number it is typed for follows it.
+        names_variable: bool,
+    },
+    /// The answer to [`RequestBody::EvaluateVariables`].
+    VariablesEvaluated {
+        /// Per row its value or its error, in the order of the rows.
+        rows: Vec<EvaluationView>,
+        /// Per row its expression after the renames.
+        expressions: Vec<String>,
+    },
     /// The open sketch was closed. After [`RequestBody::FinishSketch`] the part changed as well.
     SketchClosed {
         /// The part, if it changed.
@@ -760,6 +876,8 @@ pub struct PartView {
     /// The looks the part keeps for itself, its features and its faces. Boxed, because it is far larger than the
     /// other fields and the part is in many replies.
     pub appearance: Box<AppearanceView>,
+    /// The variables of the part with their values, in the order of its table.
+    pub variables: Vec<VariableValueView>,
 }
 
 /// A feature in the tree.
@@ -771,6 +889,8 @@ pub struct FeatureView {
     pub name: NameId,
     /// Its parameters.
     pub spec: FeatureSpec,
+    /// The expressions its numbers follow, sorted by the number; the values in `spec` are theirs.
+    pub drivers: Vec<DriverView>,
     /// Whether it is suppressed.
     pub suppressed: bool,
     /// Whether its sketch or its construction plane is hidden: the model views leave it out. False for a feature
@@ -845,5 +965,36 @@ mod tests {
         let views = ReplyBody::Views { views: Vec::new() };
         let json = serde_json::to_string(&views).expect("serializes");
         assert_eq!(json, r#"{"type":"views","views":[]}"#);
+    }
+
+    #[test]
+    fn an_stl_request_names_its_deviation_by_its_type_and_its_format_in_lower_case() {
+        let request = RequestBody::ExportStl {
+            bodies: vec![NamedBody {
+                body: NameId(4),
+                name: "Body 1".to_string(),
+            }],
+            accuracy: StlAccuracyView {
+                deviation: StlDeviationView::Relative { fraction: 0.0004 },
+                angle: 0.3,
+            },
+            format: StlFormatView::Ascii,
+        };
+        let json = serde_json::to_string(&request).expect("serializes");
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"type":"exportStl","bodies":[{"body":4,"name":"Body 1"}],"#,
+                r#""accuracy":{"deviation":{"type":"relative","fraction":0.0004},"angle":0.3},"format":"ascii"}"#
+            )
+        );
+        assert_eq!(serde_json::from_str::<RequestBody>(&json).expect("parses"), request);
+        let absolute = StlDeviationView::Absolute { mm: 0.01 };
+        let json = serde_json::to_string(&absolute).expect("serializes");
+        assert_eq!(json, r#"{"type":"absolute","mm":0.01}"#);
+        assert_eq!(
+            serde_json::to_string(&StlFormatView::Binary).expect("serializes"),
+            r#""binary""#
+        );
     }
 }

@@ -4,21 +4,25 @@ import { createApp, memoryFonts, memoryLibrary, type PartLibrary } from '@purram
 import type { Motion } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
-import { SPEC_NAMES } from '../features/registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { translate } from '../i18n/i18n';
 import { createUiStore } from '../ui-store';
 import type { OpenedFile, OpenedFont, UiEnvironment } from './command';
 import { currentCommandContext } from './current-context';
 import {
   askName,
+  dialogAfterNaming,
   downloadAs,
   exportStepAs,
   nameAnd,
+  namedSolids,
   nameOfFile,
   openFromFile,
   partFileName,
   renameTo,
   stepFileName,
+  stlBodyFileName,
+  stlFileName,
   storeUnder,
   suggestedName,
 } from './part-document';
@@ -47,6 +51,7 @@ function answer(request: Request): ScriptedAnswer {
         rollback: 0,
         canUndo: false,
         canRedo: false,
+        variables: [],
         appearance: { part: null, features: [], faces: [] },
       },
       views: [],
@@ -57,7 +62,7 @@ function answer(request: Request): ScriptedAnswer {
 /** An environment that answers every question as told, chooses `opened`, and records the questions and the files. */
 class Environment implements UiEnvironment {
   readonly questions: string[] = [];
-  readonly saved: { readonly content: string; readonly fileName: string }[] = [];
+  readonly saved: { readonly content: string | Uint8Array<ArrayBuffer>; readonly fileName: string }[] = [];
   constructor(
     public confirms = true,
     public opened: OpenedFile = { kind: 'cancelled' },
@@ -68,7 +73,7 @@ class Environment implements UiEnvironment {
   openFont(): Promise<OpenedFont> {
     return Promise.resolve({ kind: 'cancelled' });
   }
-  saveFile(content: string, fileName: string): void {
+  saveFile(content: string | Uint8Array<ArrayBuffer>, fileName: string): void {
     this.saved.push({ content, fileName });
   }
   openPage(): void {}
@@ -103,6 +108,7 @@ async function started(
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   });
   await app.actions.start();
   const ui = createUiStore('en');
@@ -125,6 +131,22 @@ describe('stepFileName', () => {
   it('is the name made safe as for a part file, with the extension of STEP files', () => {
     expect(stepFileName('Bracket 2 – öl')).toBe('Bracket 2 – öl.step');
     expect(stepFileName('a/b:c')).toBe('a_b_c.step');
+  });
+});
+
+describe('stlFileName and stlBodyFileName', () => {
+  it('are the name of the part, or the part and the solid, made safe as for a part file, as STL files', () => {
+    expect(stlFileName('Bracket 2 – öl')).toBe('Bracket 2 – öl.stl');
+    expect(stlFileName('a/b:c')).toBe('a_b_c.stl');
+    expect(stlBodyFileName('Bracket', 'Body of Extrude 1', t)).toBe('Bracket - Body of Extrude 1.stl');
+    expect(stlBodyFileName('a/b', 'c:d', t)).toBe('a_b - c_d.stl');
+  });
+});
+
+describe('namedSolids', () => {
+  it('is none for a part without solids', async () => {
+    const { context } = await started();
+    expect(namedSolids(context())).toEqual([]);
   });
 });
 
@@ -234,6 +256,18 @@ describe('downloadAs and nameAnd', () => {
     expect(await nameAnd(context(), 'Gear', 'exportStep')).toBe(true);
     expect(app.store.getState().document).toEqual({ name: 'Gear', stored: false });
     expect(environment.saved).toEqual([{ content: 'Gear.step of Gear, 0 solids', fileName: 'Gear.step' }]);
+  });
+
+  it('name the part before it is exported as STL, and leave the export to the dialog that follows', async () => {
+    const { app, environment, context, transport } = await started();
+    expect(await nameAnd(context(), 'Gear', 'exportStl')).toBe(true);
+    expect(app.store.getState().document).toEqual({ name: 'Gear', stored: false });
+    expect(environment.saved).toEqual([]);
+    expect(transport.requestsOf('exportStl')).toEqual([]);
+    expect(dialogAfterNaming('exportStl')).toEqual({ kind: 'exportStl' });
+    for (const purpose of ['store', 'download', 'exportStep'] as const) {
+      expect(dialogAfterNaming(purpose)).toBeNull();
+    }
   });
 
   it('do not download when the user keeps the stored part of the name', async () => {

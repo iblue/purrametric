@@ -6,7 +6,8 @@
 //! The code of an error is the path of its variants, outer to inner, joined by dots: each enum appends the name of
 //! its variant and the enum inside it continues the path. The first segment names the kind of failure as the feature
 //! reports it (`Parameter`, `Reference`, `Operation`, `Sketch`, `Check`), or `Internal` for a bug, `Reorder` for a
-//! feature that cannot move. Examples: `Parameter.LengthNotPositive`, `Operation.Profile.GapAtCorner`,
+//! feature that cannot move, `Expression` for an expression without a value of its number, `Variable` for an error of
+//! the table of variables. Examples: `Parameter.LengthNotPositive`, `Operation.Profile.GapAtCorner`,
 //! `Internal.InvalidId`. The segments are the identifiers of the kernel's variants, so the UI's translations are keyed
 //! by what the kernel names.
 //!
@@ -16,11 +17,13 @@
 
 use pm_analysis::MeasureError;
 use pm_errors::{BugKind, BugPayload};
-use pm_exchange::StepWriteError;
+use pm_exchange::{StepWriteError, StlWriteError};
+use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
-    BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, HoleMeasure, LookError, OperationError,
-    OperationFailure, ParameterError, ReferenceError, ReorderError, SubdFailure,
+    BugReport, CheckError, CheckFailure, DriverRefusal, FeatureError, FeatureParameter as KernelParameter,
+    FeatureWarning, HoleMeasure, LookError, OperationError, OperationFailure, ParameterError, ReferenceError,
+    ReorderError, SubdFailure, VariableRefusal,
 };
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
@@ -36,6 +39,7 @@ use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, SketchError, ValueRange};
 use pm_topology::ImageError;
 
+use crate::features::wire_parameter;
 use crate::names::NameTable;
 
 /// The code and the data of an error while it is described.
@@ -343,6 +347,21 @@ impl Coded for ParameterError {
             ParameterError::NothingToBlend => {
                 data.segment("NothingToBlend");
             }
+            ParameterError::ControlWithoutValue { set, control } => {
+                data.segment("ControlWithoutValue").index(*set).index(*control);
+            }
+            ParameterError::ControlFractionOutOfRange { fraction } => {
+                data.segment("ControlFractionOutOfRange").number(*fraction);
+            }
+            ParameterError::ControlsCoincide { set, controls } => {
+                data.segment("ControlsCoincide").index(*set);
+                for &control in controls {
+                    data.index(control);
+                }
+            }
+            ParameterError::LengthNegative { length } => {
+                data.segment("LengthNegative").number(*length);
+            }
             ParameterError::ChamferAngleOutOfRange { angle } => {
                 data.segment("ChamferAngleOutOfRange").number(*angle);
             }
@@ -410,6 +429,15 @@ impl Coded for ParameterError {
             }
             ParameterError::NoRoomForWalls { body } => {
                 data.segment("NoRoomForWalls").objects([body]);
+            }
+            ParameterError::NothingLeft { body } => {
+                data.segment("NothingLeft").objects([body]);
+            }
+            ParameterError::NoNeutralCurve { face } => {
+                data.segment("NoNeutralCurve").objects([face]);
+            }
+            ParameterError::NotDraftable { face } => {
+                data.segment("NotDraftable").objects([face]);
             }
             ParameterError::NotSheet { body } => {
                 data.segment("NotSheet").objects([body]);
@@ -957,6 +985,15 @@ impl Coded for BlendError {
             BlendError::SplitsBody(_) => {
                 data.segment("SplitsBody");
             }
+            BlendError::ControlOffRun(_) => {
+                data.segment("ControlOffRun");
+            }
+            BlendError::ControlsCoincide(..) => {
+                data.segment("ControlsCoincide");
+            }
+            BlendError::CourseWithoutLength(_) => {
+                data.segment("CourseWithoutLength");
+            }
             BlendError::NotManifold(_) => {
                 data.segment("NotManifold");
             }
@@ -1005,6 +1042,11 @@ impl Coded for SketchError {
                     ValueRange::BelowFullTurn => "BelowFullTurn",
                     ValueRange::Fraction => "Fraction",
                 });
+            }
+            SketchError::WrongQuantity { dimension, found } => {
+                data.segment("WrongQuantity")
+                    .segment(quantity_segment(*found))
+                    .objects([dimension]);
             }
             SketchError::NoShape => {
                 data.segment("NoShape");
@@ -1211,6 +1253,11 @@ pub enum Refusal {
     /// writer (`Export.NoSolid`, `Export.NotSolid`, `Export.Surface`, `Export.Curve`, `Export.Region`, `Export.Gap`,
     /// `Export.Seam`), with the name of the body, the face or the edge it names, if it names one that has a name.
     Export(StepWriteError, Option<Name>),
+    /// The solids could not be written as an STL file. Its code is `ExportStl.<variant>` of the error of the writer:
+    /// `ExportStl.NoSolid`; `ExportStl.NotSolid` with the body; `ExportStl.TooFine` with the finest deviation in mm;
+    /// `ExportStl.Incomplete` with the face; `ExportStl.TooLarge` with the most triangles of a file of the format;
+    /// `ExportStl.Rounding` with the face. The name is that of the body or the face it names.
+    ExportStl(StlWriteError, Option<Name>),
     /// The font of a text could not be taken or the text not be set in it. Its code is `Font.<variant>`
     /// (`Font.Missing`, `Font.Unsupported`, `Font.Malformed`, `Font.TooLarge` with the largest size in bytes,
     /// `Font.TooComplex`, `Font.Taken`, `Font.RightToLeft` with the code point of the character).
@@ -1223,6 +1270,18 @@ pub enum Refusal {
     /// that make no chain, a target without a Face beside it. Its code is the code of the error as a feature would report
     /// it ([`FeatureError`]), with the objects at fault.
     Model(FeatureError),
+    /// An expression typed for a number of an edit or for a dimension of the open sketch has no value of the number.
+    /// Its code is `Expression.<variant>`, with the places in the text.
+    Expression {
+        /// The number of the feature; none for a dimension.
+        number: Option<KernelParameter>,
+        /// Why.
+        error: ExpressionError,
+    },
+    /// The variables of the part cannot be changed as asked: the table has errors (the code of the first,
+    /// `Variable.<variant>` with its row), a variable in use is missing (`Variable.InUse` with its row and the features
+    /// that use it), or a feature cannot take its new values (the code of its error, with the feature first).
+    Variables(VariableRefusal),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -1294,6 +1353,9 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Export(error, object) => RequestError::Refused {
             error: error_view(&Unexported(error, object.as_ref()), names),
         },
+        Refusal::ExportStl(error, object) => RequestError::Refused {
+            error: error_view(&UnexportedStl(error, object.as_ref()), names),
+        },
         Refusal::Font(error) => RequestError::Refused {
             error: error_view(error, names),
         },
@@ -1301,6 +1363,120 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Model(error) => RequestError::Refused {
             error: error_view(error, names),
         },
+        Refusal::Expression { number, error } => RequestError::Expression {
+            number: number.map(wire_parameter),
+            error: error_view(error, names),
+        },
+        Refusal::Variables(refusal) => RequestError::Refused {
+            error: error_view(refusal, names),
+        },
+    }
+}
+
+impl Coded for ExpressionError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Expression");
+        match self {
+            ExpressionError::Syntax { at } => {
+                data.segment("Syntax").index(*at);
+            }
+            ExpressionError::UnknownName { at, len } => {
+                data.segment("UnknownName").index(*at).index(*len);
+            }
+            ExpressionError::Quantities { at } => {
+                data.segment("Quantities").index(*at);
+            }
+            ExpressionError::WrongQuantity { found } => {
+                data.segment("WrongQuantity").segment(quantity_segment(*found));
+            }
+            ExpressionError::NoValue { operation, at } => {
+                data.segment("NoValue")
+                    .segment(match operation {
+                        Operation::Divide => "Divide",
+                        Operation::Power => "Power",
+                        Operation::Root => "Root",
+                        Operation::Tangent => "Tangent",
+                        Operation::Overflow => "Overflow",
+                    })
+                    .index(*at);
+            }
+            ExpressionError::NotACount { value } => {
+                data.segment("NotACount").number(*value);
+            }
+        }
+    }
+}
+
+/// The segment of a quantity in a code.
+fn quantity_segment(quantity: Quantity) -> &'static str {
+    match quantity {
+        Quantity::Plain => "Plain",
+        Quantity::Length => "Length",
+        Quantity::Angle => "Angle",
+    }
+}
+
+impl Coded for VariableError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Variable");
+        match self {
+            VariableError::BadName { row } => {
+                data.segment("BadName").index(*row);
+            }
+            VariableError::Reserved { row } => {
+                data.segment("Reserved").index(*row);
+            }
+            VariableError::Duplicate { row } => {
+                data.segment("Duplicate").index(*row);
+            }
+            VariableError::Expression { row, error } => {
+                data.index(*row);
+                error.describe(data);
+            }
+            VariableError::Cycle { row } => {
+                data.segment("Cycle").index(*row);
+            }
+            VariableError::Upstream { row, on } => {
+                data.segment("Upstream").index(*row).index(*on);
+            }
+        }
+    }
+}
+
+impl Coded for VariableRefusal {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            VariableRefusal::Table(errors) => errors
+                .first()
+                .expect("a table is refused with its errors, at least one")
+                .describe(data),
+            VariableRefusal::InUse { row, users } => {
+                data.segment("Variable").segment("InUse").objects(users).index(*row);
+            }
+            VariableRefusal::Feature { feature, refusal } => {
+                data.objects([feature]);
+                refusal.describe(data);
+            }
+        }
+    }
+}
+
+impl Coded for DriverRefusal {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            DriverRefusal::Missing { .. } => {
+                data.segment("Driver").segment("Missing");
+            }
+            DriverRefusal::Number { error, .. } => error.describe(data),
+            DriverRefusal::Dimension { dimension, error } => {
+                data.objects([dimension]);
+                error.describe(data);
+            }
+            DriverRefusal::OutOfRange { dimension, range } => {
+                data.objects([dimension]);
+                SketchError::OutOfRange(*range).describe(data);
+            }
+        }
     }
 }
 
@@ -1360,6 +1536,36 @@ impl Coded for Unexported<'_> {
             StepWriteError::Gap(_) => "Gap",
             StepWriteError::Seam(_) => "Seam",
         });
+        data.objects(self.1);
+    }
+}
+
+/// Solids that could not be written as an STL file: `ExportStl.<variant>` with the object or the number it names.
+struct UnexportedStl<'a>(&'a StlWriteError, Option<&'a Name>);
+
+impl Coded for UnexportedStl<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("ExportStl");
+        match *self.0 {
+            StlWriteError::NoSolid => {
+                data.segment("NoSolid");
+            }
+            StlWriteError::NotSolid(_) => {
+                data.segment("NotSolid");
+            }
+            StlWriteError::TooFine(finest) => {
+                data.segment("TooFine").number(finest);
+            }
+            StlWriteError::Incomplete(_) => {
+                data.segment("Incomplete");
+            }
+            StlWriteError::TooLarge(most) => {
+                data.segment("TooLarge").number(most as f64);
+            }
+            StlWriteError::Rounding(_) => {
+                data.segment("Rounding");
+            }
+        }
         data.objects(self.1);
     }
 }
@@ -1781,6 +1987,51 @@ mod tests {
             };
             assert_eq!(error.code, code);
             assert_eq!(error.objects, names.ids(object.as_slice()));
+        }
+    }
+
+    #[test]
+    fn an_stl_export_that_fails_is_refused_with_the_variant_of_the_writer_its_object_and_its_number() {
+        use pm_arena::Id;
+        use pm_topology::{BodyId, FaceId};
+
+        let mut names = NameTable::new();
+        let cases = [
+            (StlWriteError::NoSolid, None, "ExportStl.NoSolid", vec![]),
+            (
+                StlWriteError::NotSolid(BodyId::from_index(0)),
+                Some(face()),
+                "ExportStl.NotSolid",
+                vec![],
+            ),
+            (StlWriteError::TooFine(0.0125), None, "ExportStl.TooFine", vec![0.0125]),
+            (
+                StlWriteError::Incomplete(FaceId::from_index(2)),
+                Some(face()),
+                "ExportStl.Incomplete",
+                vec![],
+            ),
+            (
+                StlWriteError::TooLarge(5_368_707),
+                None,
+                "ExportStl.TooLarge",
+                vec![5_368_707.0],
+            ),
+            (
+                StlWriteError::Rounding(FaceId::from_index(3)),
+                Some(face()),
+                "ExportStl.Rounding",
+                vec![],
+            ),
+        ];
+        for (error, object, code, numbers) in cases {
+            let refusal = Refusal::ExportStl(error, object.clone());
+            let RequestError::Refused { error } = request_error(&refusal, &mut names) else {
+                panic!("a refusal for a reason of the model");
+            };
+            assert_eq!(error.code, code);
+            assert_eq!(error.objects, names.ids(object.as_slice()));
+            assert_eq!(error.numbers, numbers);
         }
     }
 

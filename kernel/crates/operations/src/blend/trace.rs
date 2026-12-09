@@ -2460,10 +2460,12 @@ fn sphere_corner(
         return Ok(None);
     }
     let unsupported = || BlendError::Unsupported(BlendUnsupported::Vertex(v));
-    let radius = chain_of(here[0].0).section.constant_size().ok_or_else(unsupported)?;
+    // The ball of each piece at the vertex: one constant radius on every piece, or none.
+    let size_of = |i: usize| chain_of(i).sections[&edges[i].1].constant_size();
+    let radius = size_of(here[0].0).ok_or_else(unsupported)?;
     if here.iter().any(|&(i, _)| {
         !equal_exact(
-            &chain_of(i).section.constant_size(),
+            &size_of(i),
             &Some(radius),
             "radii as the feature gives them: the same radius is the same number",
         )
@@ -2844,10 +2846,12 @@ fn inherited_corner(
 ) -> Result<Option<(SphereCorner, Vec<f64>)>, BlendError> {
     let [(i, end)] = *here else { return Ok(None) };
     let chain = &chains[edges[i].0];
-    if !matches!(&*chain.section, BlendSection::Circular(_)) {
+    // The section of the piece that ends at the vertex: a ball of one radius.
+    let own = &chain.sections[&edges[i].1];
+    if !matches!(&**own, BlendSection::Circular(_)) {
         return Ok(None);
     }
-    let Some(radius) = chain.section.constant_size() else {
+    let Some(radius) = own.constant_size() else {
         return Ok(None);
     };
     let candidates: Vec<_> = world
@@ -2858,7 +2862,7 @@ fn inherited_corner(
                 && !e.is_smooth()
                 && e.faces().count() == 2
                 && e.faces()
-                    .all(|f| matches!(f.blend(), Some(BlendKind::Section(section)) if section == &chain.section))
+                    .all(|f| matches!(f.blend(), Some(BlendKind::Section(section)) if section == own))
         })
         .collect();
     let [mitre] = candidates.as_slice() else {
@@ -2946,8 +2950,8 @@ fn inherited_corner(
     )))
 }
 
-/// The earlier rounds among the faces of `edge` on which the ball of `chain` stands still: rounds of its section,
-/// convex as the chain is ([`round_is_convex`]). On such a round the offset of the support by the radius is the path
+/// The earlier rounds among the faces of `edge` on which the ball of `chain` stands still: rounds of its section, one
+/// constant circle over the whole chain ([`Chain::constant_section`]), convex as the chain is ([`round_is_convex`]). On such a round the offset of the support by the radius is the path
 /// of the centre of its ball ([`spine_of_round`]), and every ball of the chain that touches the round lies on that
 /// path; if the other support meets it in a point, no ball rolls along the edge, which has no cross section
 /// ([`surface_failure`]).
@@ -2955,14 +2959,14 @@ fn inherited_corner(
 /// # Cost
 /// O(1), the two faces of the edge.
 fn rounds_under_a_standing_ball(world: &World, edge: EdgeId, chain: &Chain) -> Vec<FaceId> {
-    let Some(radius) = chain.section.constant_size() else {
+    let Some((own, radius)) = chain.constant_section().and_then(|s| Some((s, s.constant_size()?))) else {
         return Vec::new();
     };
     world
         .edge(edge)
         .faces()
         .filter(|f| {
-            matches!(f.blend(), Some(BlendKind::Section(section)) if section == &chain.section)
+            matches!(f.blend(), Some(BlendKind::Section(section)) if section == own)
                 && round_is_convex(*f, radius) == Some(chain.convex)
         })
         .map(|f| f.id())
@@ -2999,7 +3003,7 @@ fn standing_corner(
     blends: &[EdgeBlended],
     chain: &Chain,
 ) -> Option<(SphereCorner, Vec<f64>)> {
-    let radius = chain.section.constant_size()?;
+    let radius = chain.constant_section()?.constant_size()?;
     let end_of = |(i, k): (usize, usize)| {
         let e = world.edge(edges[i].1);
         if k == 0 { e.t0() } else { e.t1() }
@@ -5149,7 +5153,10 @@ fn walk_beyond(
         let run_out = rolls_on[at.side]
             .and_then(|cliff| cliff_run_out(world, piece, (at.side, cliff), (supports, rolls_on), (edge_end, along)));
         let reaches_run_out = |far: f64| run_out.is_some() && same_parameter(far, edge_end);
-        let blend = |(lo, hi): (f64, f64)| {
+        // The blend over [lo, hi], with the course of the section over that part of the edge; an error where the course
+        // has no place there.
+        let blend = |(lo, hi): (f64, f64)| -> Result<Result<Blended, BlendSurfaceError>, BlendError> {
+            let section = chain.section_over(world, piece.edge, (lo, hi))?;
             let start = match run_out {
                 Some((_, touch)) if reaches_run_out(if upper { hi } else { lo }) => {
                     let mut ends = [None, None];
@@ -5162,18 +5169,18 @@ fn walk_beyond(
                 Some(_) | None => BlendStart::Section(at.t, seeds),
             };
             // On the course of the piece it continues, so that both share the cross section of the change.
-            piece
+            Ok(piece
                 .blended
                 .continued_on(
                     &support(0),
                     &support(1),
-                    &chain.section_along(piece.edge),
+                    &section,
                     e.curve(),
                     (lo, hi),
                     start,
                     along.of(e),
                 )
-                .map(|b| b.extended(window.0, window.1))
+                .map(|b| b.extended(window.0, window.1)))
         };
         let on_edge = compare_parameters(edge_end, at.t) == ahead;
         // Within the parameter resolution of the end of the edge, the end of the piece is that end: never past it.
@@ -5185,7 +5192,7 @@ fn walk_beyond(
         // A ball that comes back over the edge stands on its support at the crossing there, and past it has no cross
         // section to rest on: the piece reaches exactly there, and the walk goes on from the support.
         if let Some((back, on_support)) = at.comes_back {
-            let blended = blend(toward(back)).map_err(|why| surface_failure(piece.edge, why))?;
+            let blended = blend(toward(back))?.map_err(|why| surface_failure(piece.edge, why))?;
             let rolled = rolled_piece(piece, blended, toward(back), supports, rolls_on)?;
             kept_seed = support_place(world, &rolled, 1 - at.side, back, along);
             out.push(rolled);
@@ -5207,7 +5214,7 @@ fn walk_beyond(
         if rolls_on[at.side].is_some() {
             let target = if on_edge { piece_end } else { range_end };
             let found = reaches_towards(at.t, target, piece.width).find_map(|end| {
-                let part = rolled_part(piece, blend(toward(end)).ok()?, toward(end), supports, rolls_on).ok()?;
+                let part = rolled_part(piece, blend(toward(end)).ok()?.ok()?, toward(end), supports, rolls_on).ok()?;
                 let asked = changes(world, rules, (&part, part_joined), false, along).ok()?;
                 let next = next_change(&asked, at.t, leaving, ahead)?;
                 let group = changes_at_one_cross_section(&part, &asked.changes, next, ahead);
@@ -5223,7 +5230,7 @@ fn walk_beyond(
                 continue;
             }
         }
-        let ended = match blend(toward(if on_edge { piece_end } else { range_end })) {
+        let ended = match blend(toward(if on_edge { piece_end } else { range_end }))? {
             Ok(blended) => {
                 // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
                 // does, and the segments decide whether the faces at the vertex cap it before.
@@ -5292,7 +5299,7 @@ fn walk_beyond(
                 // A range not longer than the parameter resolution is a sliver (`is_sliver`), no blend of its own.
                 Comparison::Within | Comparison::Greater => break,
             }
-            if let Ok(blended) = blend(reach) {
+            if let Ok(blended) = blend(reach)? {
                 let part = if rolls_on[at.side].is_some() {
                     rolled_part
                 } else {
@@ -5901,11 +5908,12 @@ fn cliff_from_start(
             };
             // A blend starts at a cross section at an end of its range: first from the middle back to the start of the
             // piece.
+            // Empty where the course of the section has no place over the range, or no blend is built there.
             let blend = |range: (f64, f64), at: f64, seeds: [Vec2; 2]| {
                 Surface::blend_opening(
                     &support_of(0),
                     &support_of(1),
-                    &chain.section_along(piece.edge),
+                    &chain.section_over(world, piece.edge, range).ok()?,
                     e.curve(),
                     range,
                     false,
@@ -5913,14 +5921,15 @@ fn cliff_from_start(
                     None,
                     along.of(e),
                 )
+                .ok()
             };
             // Backwards from the middle in steps that double: a blend that does not get there stops at the first step
             // it fails, before its fit runs into what lies beyond.
             let (a, b) = piece.range;
             let back = reaches_towards(u, a, piece.width)
-                .try_fold(seeds, |_, end| blend((end, u), u, seeds).ok()?.start_places(end));
+                .try_fold(seeds, |_, end| blend((end, u), u, seeds)?.start_places(end));
             let whole = back.and_then(|start| {
-                reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).ok().map(Some))
+                reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).map(Some))
             });
             let Some(Some(blended)) = whole else {
                 return Ok(None);
@@ -10125,7 +10134,7 @@ impl<'w> Builder<'w> {
             } else {
                 Facing::Inward
             },
-            blend: BlendKind::Section(chain.section_of(self.world, piece.edge)),
+            blend: BlendKind::Section(chain.sections[&piece.edge].clone()),
             loops,
         })
     }
@@ -12108,7 +12117,7 @@ impl<'w> Builder<'w> {
             cell: BlendCell::Blend(piece.edge),
             surface: piece.blended.surface.clone(),
             facing,
-            blend: BlendKind::Section(chain.section_of(self.world, piece.edge)),
+            blend: BlendKind::Section(chain.sections[&piece.edge].clone()),
             loops: vec![align_uses(&piece.blended.surface, &uses, &self.curves, facing)],
         })
     }
@@ -13138,6 +13147,7 @@ fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f6
 
 #[cfg(test)]
 mod tests {
+    use crate::SectionCourses;
     use std::sync::Arc;
 
     use pm_geometry::{
@@ -13337,6 +13347,7 @@ mod tests {
             edges: vec![edge],
             section: Arc::new(section),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         };
         let found = chains(
             world,
@@ -13371,6 +13382,7 @@ mod tests {
             edges: arcs,
             section: Arc::new(BlendSection::Circular(Law::Constant(15.0))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         };
         let options = BlendOptions::default();
         let found = chains(
@@ -14721,6 +14733,7 @@ mod tests {
             edges: vec![cap],
             section: Arc::new(BlendSection::Circular(Law::Constant(CAP_EDGE_ROUND))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         };
         let options = BlendOptions::default();
         let found = chains(
@@ -14892,6 +14905,7 @@ mod tests {
             edges: vec![top],
             section: Arc::new(BlendSection::Circular(Law::Constant(1.0))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         };
         let found =
             chains(&world, body, &[spec], (|_| false, crate::blend::NARROW_KINK)).expect("the top edge can be rounded");
@@ -14942,6 +14956,7 @@ mod tests {
             edges: vec![edge],
             section: Arc::new(BlendSection::Circular(Law::Constant(SQUARE_RING_ROUND))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         };
         let found =
             chains(&world, body, &[spec], (|_| false, crate::blend::NARROW_KINK)).expect("the edge can be rounded");

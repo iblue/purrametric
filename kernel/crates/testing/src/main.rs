@@ -14,6 +14,8 @@
 //! pm-testing certify [--parts <dir>] [<test>…]                 the proof of the data of every intersection curve
 //! pm-testing step [--jobs <n>] [--out <dir>] [<test>…]           the solids of every part test that builds written as
 //!                                                               STEP (kept in <dir>), read back and compared
+//! pm-testing stl [--jobs <n>] [--out <dir>] [<test>…]            the solids of every part test that builds written as
+//!                                                               STL (kept in <dir>), read back and judged
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
@@ -54,7 +56,7 @@
 //! for the measurement (see [`Timing`]): without it each time is measured once and a time above its budget is only
 //! reported, so that a run before a commit does not depend on the load of the machine. The last line of `run` sums the
 //! times of the features of the part tests, the measure of a whole run.
-//! `run`, `approve` and `step` run `--jobs` tests at a time, by default one per processor of the machine; the verdicts
+//! `run`, `approve`, `step` and `stl` run `--jobs` tests at a time, by default one per processor of the machine; the verdicts
 //! do not depend on it. The times do, because tests that run beside each other share the machine: `--perf` runs one
 //! test at a time and takes no other `--jobs`, and two sums of times compare only between runs with `--jobs 1`; the
 //! last line names the number of tests at a time where it is more than one.
@@ -135,7 +137,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
@@ -146,7 +148,8 @@ use pm_testing::{
     MANIFEST_FILE, PERF_MIN_TIME, PartTest, PhaseReport, SUBD_CASES, SUBD_PERF_CASES, SUBD_REFUSED, SketchSources,
     TestRunner, Timing, audit_report, build_parts, build_report, interop_cases, interop_part_file, open_parts,
     open_report, processors, repository_library, repository_parts, step_round_trip_report, step_round_trips,
-    step_round_trips_agree, subd_case, subd_part_file, translate_fwpart as translate_fwpart_file, unmatched_filters,
+    step_round_trips_agree, stl_export_report, stl_exports, stl_exports_agree, subd_case, subd_part_file,
+    translate_fwpart as translate_fwpart_file, unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, OPEN_ANGLE, OPEN_CHORD, SURFACE_SURFACE_TARGET};
@@ -203,6 +206,51 @@ fn jobs_of(value: Option<String>) -> Result<usize, String> {
         .and_then(|n| n.parse().ok())
         .filter(|&jobs| jobs >= 1)
         .ok_or("--jobs needs a number of at least 1".to_string())
+}
+
+/// A sweep that writes the solids of the part tests as files of another system and judges them (`step`, `stl`): reads
+/// `--jobs`, `--out` and the filters from `args`, runs `sweep` and prints its report.
+///
+/// # Returns
+/// Success if every solid came out as promised, failure if one did not, [`NOT_RUN`] if the command line is wrong or the
+/// tests cannot be read.
+fn file_sweep(
+    mut args: impl Iterator<Item = String>,
+    sweep: impl FnOnce(&TestRunner, &[String], Option<&Path>) -> Result<(String, bool), String>,
+) -> ExitCode {
+    let (mut filters, mut out, mut jobs) = (Vec::new(), None, processors());
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--jobs" => match jobs_of(args.next()) {
+                Ok(n) => jobs = n,
+                Err(message) => {
+                    eprintln!("{message}");
+                    return ExitCode::from(NOT_RUN);
+                }
+            },
+            "--out" => match args.next() {
+                Some(directory) => out = Some(PathBuf::from(directory)),
+                None => {
+                    eprintln!("--out needs a directory");
+                    return ExitCode::from(NOT_RUN);
+                }
+            },
+            _ => filters.push(arg),
+        }
+    }
+    // A bug while writing or reading is reported for its test; the hook would print it as well.
+    std::panic::set_hook(Box::new(|_| {}));
+    let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(jobs);
+    match sweep(&runner, &filters, out.as_deref()) {
+        Ok((report, agree)) => {
+            print!("{report}");
+            if agree { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::from(NOT_RUN)
+        }
+    }
 }
 
 /// Reads the command line.
@@ -760,7 +808,7 @@ fn written(translation: pm_testing::Translation) -> (String, Option<String>) {
 }
 
 /// The part file of the part file of the earlier code base named on the command line, up to and with the feature that
-/// fails, and how that feature failed.
+/// fails, and how that feature failed; the notes of the translation go to standard error.
 ///
 /// # Errors
 /// A text for the developer if the file cannot be read or translated.
@@ -775,6 +823,9 @@ fn translate_fwpart() -> Result<(String, Option<String>), String> {
     let sink = std::sync::Arc::new(BugFiles::new(bugs, "translate-fwpart".to_string()));
     let translation =
         translate_fwpart_file(&text, sink).map_err(|e| format!("the part cannot be translated: {e:?}"))?;
+    for note in &translation.notes {
+        eprintln!("{note}");
+    }
     Ok(written(translation))
 }
 
@@ -846,43 +897,16 @@ fn main() -> ExitCode {
     }
     if args.peek().map(String::as_str) == Some("step") {
         args.next();
-        let (mut filters, mut out, mut jobs) = (Vec::new(), None, processors());
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--jobs" => match jobs_of(args.next()) {
-                    Ok(n) => jobs = n,
-                    Err(message) => {
-                        eprintln!("{message}");
-                        return ExitCode::from(NOT_RUN);
-                    }
-                },
-                "--out" => match args.next() {
-                    Some(directory) => out = Some(PathBuf::from(directory)),
-                    None => {
-                        eprintln!("--out needs a directory");
-                        return ExitCode::from(NOT_RUN);
-                    }
-                },
-                _ => filters.push(arg),
-            }
-        }
-        // A bug while writing or reading is reported for its test; the hook would print it as well.
-        std::panic::set_hook(Box::new(|_| {}));
-        let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(jobs);
-        return match step_round_trips(&runner, &filters, out.as_deref()) {
-            Ok(results) => {
-                print!("{}", step_round_trip_report(&results));
-                if step_round_trips_agree(&results) {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
-                }
-            }
-            Err(message) => {
-                eprintln!("{message}");
-                ExitCode::from(NOT_RUN)
-            }
-        };
+        return file_sweep(args, |runner, filters, out| {
+            step_round_trips(runner, filters, out)
+                .map(|results| (step_round_trip_report(&results), step_round_trips_agree(&results)))
+        });
+    }
+    if args.peek().map(String::as_str) == Some("stl") {
+        args.next();
+        return file_sweep(args, |runner, filters, out| {
+            stl_exports(runner, filters, out).map(|results| (stl_export_report(&results), stl_exports_agree(&results)))
+        });
     }
     if args.peek().map(String::as_str) == Some("robust") {
         args.next();

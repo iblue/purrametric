@@ -21,6 +21,7 @@ import {
   RECENT_COMMANDS_KEY,
   type RecentCommands,
 } from './commands/recent-commands';
+import { DEFAULT_STL_SETTINGS, parseStlSettings, STL_SETTINGS_KEY, type StlSettings } from './commands/stl-export';
 import { wireValue } from './features/expression';
 import {
   DEFAULT_EVALUATE_SETTINGS,
@@ -106,22 +107,25 @@ export interface ViewSelectorState {
 /** The view selector as it is first shown: the pointer on none of its faces yet. */
 export const VIEW_SELECTOR_SHOWN: ViewSelectorState = { hover: null };
 
-/** What follows once an unnamed part has its name: it is stored, downloaded, or exported as STEP. */
-export type NamingPurpose = 'store' | 'download' | 'exportStep';
+/** What follows once an unnamed part has its name: it is stored, downloaded, or exported as STEP or as STL. */
+export type NamingPurpose = 'store' | 'download' | 'exportStep' | 'exportStl';
 
 /**
  * A dialog about the part as the user's document, which takes the keys while it is open: the library of stored parts
- * to open one from, or the name an unnamed part gets before it is stored, downloaded or exported.
+ * to open one from, the name an unnamed part gets before it is stored, downloaded or exported, the variables of the
+ * part (the equations), or the choices of an export as STL.
  */
 export type PartDialog =
   | { readonly kind: 'library' }
+  | { readonly kind: 'equations' }
   | {
       readonly kind: 'naming';
       /** What follows once the part has its name. */
       readonly purpose: NamingPurpose;
       /** The name the dialog offers to begin with. */
       readonly suggestion: string;
-    };
+    }
+  | { readonly kind: 'exportStl' };
 
 /** What the left column shows on the Debug tab: the debugger, or the part tests. */
 export type DebugColumn = 'debugger' | 'tests';
@@ -242,6 +246,8 @@ export interface UiState {
   readonly massDensity: number;
   /** The settings of the Evaluate tools, kept across reloads (see `keepEvaluateSettings`). */
   readonly evaluateSettings: EvaluateSettings;
+  /** The choices of the dialog of the export as STL, kept across reloads (see `keepStlSettings`). */
+  readonly stlSettings: StlSettings;
   /**
    * The analysis that colours the faces, or none: one at a time. It stays on when its tool closes, until the user
    * switches it off, and also shows while a feature's page is open.
@@ -297,7 +303,7 @@ export type EvaluateTool =
   | 'massProperties'
   | 'section'
   | 'zebra'
-  | 'draft'
+  | 'draftAnalysis'
   | 'curvature'
   | 'comb'
   | 'continuity'
@@ -310,7 +316,7 @@ export const EVALUATE_TOOLS: readonly EvaluateTool[] = [
   'massProperties',
   'section',
   'zebra',
-  'draft',
+  'draftAnalysis',
   'curvature',
   'comb',
   'continuity',
@@ -331,8 +337,8 @@ export function isEvaluateTool(value: unknown): value is EvaluateTool {
   return EVALUATE_TOOLS.some((tool) => tool === value);
 }
 
-/** The analyses that colour the faces, one at a time. */
-export type FaceAnalysisKind = 'zebra' | 'draft' | 'curvature';
+/** The analyses that colour the faces, one at a time, each named as its tool of the Evaluate tab. */
+export type FaceAnalysisKind = 'zebra' | 'draftAnalysis' | 'curvature';
 
 /**
  * The section view: the model cut by a base plane moved along its normal; the side the normal points to is cut away,
@@ -482,6 +488,32 @@ export function changeEvaluateSettings<K extends keyof EvaluateSettings>(
 }
 
 /**
+ * The stored choices of the dialog of the export as STL; every choice not stored, or stored invalid, is its default.
+ *
+ * # Preconditions
+ * None.
+ */
+export function initialStlSettings(preferences: Preferences | null): StlSettings {
+  return parseStlSettings(preferences?.read(STL_SETTINGS_KEY) ?? null);
+}
+
+/**
+ * Keeps the choices of the dialog of the export as STL across reloads whenever they change, until the returned function
+ * is called.
+ *
+ * # Preconditions
+ * None.
+ */
+export function keepStlSettings(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
+  return ui.subscribe((state, previous) => {
+    if (state.stlSettings !== previous.stlSettings) {
+      // A storage that refuses them keeps the choices for this page only.
+      preferences?.write(STL_SETTINGS_KEY, JSON.stringify(state.stlSettings));
+    }
+  });
+}
+
+/**
  * The stored recent commands of the panels; none for what is not stored or stored invalid.
  *
  * # Preconditions
@@ -523,6 +555,7 @@ export function createUiStore(
   evaluateSettings: EvaluateSettings = DEFAULT_EVALUATE_SETTINGS,
   recentCommands: RecentCommands = NO_RECENT_COMMANDS,
   motion: Motion = 'full',
+  stlSettings: StlSettings = DEFAULT_STL_SETTINGS,
 ): StoreApi<UiState> {
   return createStore<UiState>()(() => ({
     locale,
@@ -555,6 +588,7 @@ export function createUiStore(
     evaluateTool: recalled?.evaluateTool ?? null,
     massDensity: DEFAULT_DENSITY,
     evaluateSettings,
+    stlSettings,
     faceAnalysis: null,
     section: null,
     sectionShown: false,

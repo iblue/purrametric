@@ -2,14 +2,15 @@
 
 use std::sync::Arc;
 
-use pm_features::Feature;
+use pm_expression::{Number, Variable, VariableTable};
+use pm_features::{Feature, FeatureParameter, OfTwo, PlaneDefinition};
 use pm_numerics::{Box3, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::EntityGeometry;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::translator::tests::{NoBugs, assert_volumes};
+use crate::translator::tests::{NoBugs, assert_volumes, volumes};
 
 /// The old sketch `id` on the standard plane `plane`: the rectangle from (0, 0) to (20, 10), its lines `e1` to `e4`.
 fn rectangle(id: &str, plane: Value, located: Value) -> Value {
@@ -43,8 +44,33 @@ fn top_located() -> Value {
 
 /// Translates the old part of `features`.
 fn translate(features: Vec<Value>) -> Result<Translation, TranslationError> {
-    let document = json!({"format": document::FORMAT, "version": 1, "features": features});
+    translate_with(json!([]), features)
+}
+
+/// Translates the old part of `variables` and `features`.
+fn translate_with(variables: Value, features: Vec<Value>) -> Result<Translation, TranslationError> {
+    let document = json!({"format": document::FORMAT, "version": 1, "variables": variables, "features": features});
     translate_fwpart(&document.to_string(), Arc::new(NoBugs))
+}
+
+/// The drivers of the feature at `at` of a translation, by the texts of their expressions.
+fn drivers(translation: &Translation, at: usize) -> Vec<(FeatureParameter, String)> {
+    translation.part.features()[at]
+        .drivers()
+        .iter()
+        .map(|(number, expression)| (*number, expression.text().to_string()))
+        .collect()
+}
+
+/// The rows of the table of a translation, as (name, expression).
+fn rows(translation: &Translation) -> Vec<(String, String)> {
+    translation
+        .part
+        .variables()
+        .rows()
+        .iter()
+        .map(|v| (v.name.clone(), v.expression.clone()))
+        .collect()
 }
 
 /// The box of the bodies of the last state of a translation.
@@ -145,6 +171,136 @@ fn a_fillet_rounds_the_edge_at_its_point() {
     assert_volumes(&translation, &[1000.0 - removed]);
 }
 
+/// The control values of the one set of the fillet of `translation`, the third feature, with the points of their
+/// vertices in the state before it.
+fn variable_controls(translation: &Translation) -> Vec<(Vec3, Option<f64>, Option<f64>)> {
+    let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+        panic!("a fillet");
+    };
+    let state = translation.part.state_before(2).expect("the state before the fillet");
+    let world = state.world();
+    fillet.sets()[0]
+        .controls
+        .iter()
+        .map(|c| {
+            let pm_features::ControlPlace::Vertex(v) = &c.place else {
+                panic!("a control at a vertex");
+            };
+            let vertex = world
+                .vertices()
+                .iter()
+                .find(|(_, x)| x.name() == Some(v.name()))
+                .map(|(id, _)| world.vertex(id).point());
+            (vertex.expect("the vertex of the control"), c.size, c.rho)
+        })
+        .collect()
+}
+
+#[test]
+fn a_variable_fillet_puts_its_first_radius_at_the_vertex_nearer_the_pick() {
+    // The edge between the top and the side of e1 runs from (0, 0, 5) to (20, 0, 5); picked near its end at x = 20.
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "fillet", "filletType": "variable", "radii": [1, 2], "radius": 7,
+        "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [18, 0, 5]}]
+    }));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let controls = variable_controls(&translation);
+    assert_eq!(controls.len(), 2);
+    assert!(controls[0].0.coincides(Vec3::new(20.0, 0.0, 5.0), 1e-9), "{controls:?}");
+    assert_eq!((controls[0].1, controls[1].1), (Some(1.0), Some(2.0)));
+    assert!(controls[1].0.coincides(Vec3::new(0.0, 0.0, 5.0), 1e-9), "{controls:?}");
+    // The sections across the straight edge between two planes: (1 − π/4)·r², integrated over the linear course.
+    let removed = (1.0 - std::f64::consts::FRAC_PI_4) * 20.0 * (1.0 + 2.0 + 4.0) / 3.0;
+    assert_volumes(&translation, &[1000.0 - removed]);
+    // The set's radius is the first value; the old constant radius is not read.
+    let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+        panic!("a fillet");
+    };
+    assert_eq!(fillet.sets()[0].radius, 1.0);
+    assert!(fillet.propagate());
+}
+
+#[test]
+fn a_variable_fillet_takes_the_ends_of_the_old_law_where_the_file_locates_them() {
+    // Picked near x = 20, but the located law starts at x = 0: the law decides.
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "fillet", "filletType": "variable", "radii": [1, 2], "profile": "conic", "rho": 0.4,
+        "rhos": [0.3, 0.6],
+        "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [18, 0, 5]}],
+        "located": {"law": {"start": [0, 0, 5], "end": [20, 0, 5]}}
+    }));
+    let translation = translate(features).expect("translated");
+    let controls = variable_controls(&translation);
+    assert!(controls[0].0.coincides(Vec3::new(0.0, 0.0, 5.0), 1e-9), "{controls:?}");
+    assert_eq!(
+        controls.iter().map(|c| (c.1, c.2)).collect::<Vec<_>>(),
+        [(Some(1.0), Some(0.3)), (Some(2.0), Some(0.6))]
+    );
+}
+
+#[test]
+fn a_variable_fillet_refuses_what_it_cannot_read() {
+    let fillet = |extra: Value| {
+        let mut f = json!({
+            "id": "F3", "type": "fillet", "filletType": "variable", "radii": [1, 2],
+            "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [18, 0, 5]}]
+        });
+        for (k, v) in extra.as_object().expect("an object") {
+            f[k] = v.clone();
+        }
+        let mut features = block();
+        features.push(f);
+        translate(features).map(|t| t.result.is_ok())
+    };
+    // The radii are two numbers.
+    assert!(matches!(
+        fillet(json!({"radii": [1]})),
+        Err(TranslationError::Syntax(_))
+    ));
+    assert!(matches!(
+        fillet(json!({"radii": [1, 2, 3]})),
+        Err(TranslationError::Syntax(_))
+    ));
+    // One edge.
+    let two = json!({"edges": [
+        {"faces": ["F2.C1", "F2.S.e1"], "at": [18, 0, 5]},
+        {"faces": ["F2.C1", "F2.S.e2"], "at": [20, 5, 5]}
+    ]});
+    assert!(matches!(fillet(two), Err(TranslationError::Unsupported(_))));
+    // A pick in the middle is as near to both ends.
+    let middle = json!({"edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]});
+    assert!(matches!(fillet(middle), Err(TranslationError::Query(_))));
+    // An end of the old law at no vertex of the edge.
+    let lost = json!({"located": {"law": {"start": [5, 0, 5], "end": [20, 0, 5]}}});
+    assert!(matches!(fillet(lost), Err(TranslationError::Query(_))));
+}
+
+#[test]
+fn a_fillet_propagates_unless_the_file_says_it_does_not() {
+    let fillet = |propagate: Value| {
+        let mut features = block();
+        let mut f = json!({
+            "id": "F3", "type": "fillet", "radius": 1,
+            "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]
+        });
+        if !propagate.is_null() {
+            f["propagate"] = propagate;
+        }
+        features.push(f);
+        let translation = translate(features).expect("translated");
+        let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+            panic!("a fillet");
+        };
+        fillet.propagate()
+    };
+    assert!(fillet(Value::Null));
+    assert!(fillet(json!(true)));
+    assert!(!fillet(json!(false)));
+}
+
 #[test]
 fn a_delete_face_with_fill_fills_the_hole_and_knits_the_solid_again() {
     let mut features = block();
@@ -181,6 +337,363 @@ fn a_fill_merged_with_the_sheet_of_its_edges_closes_it_to_a_solid() {
     };
     assert_eq!(knit.result(), pm_features::KnitResult::Solid);
     assert_volumes(&translation, &[1000.0]);
+}
+
+#[test]
+fn a_moved_face_takes_the_magnitude_of_the_old_distance_and_the_side_of_its_sign_and_flip() {
+    // The top of the box 20 × 10 × 5 moved by 2: out of the material for a positive distance without flip and for a
+    // negative one with flip (1400), into it otherwise (600).
+    for (distance, flip, into, volume) in [
+        (2.0, false, false, 1400.0),
+        (-2.0, false, true, 600.0),
+        (2.0, true, true, 600.0),
+        (-2.0, true, false, 1400.0),
+    ] {
+        let mut features = block();
+        features.push(json!({
+            "id": "F3", "type": "moveFace", "faces": ["F2.C1"], "distance": distance, "flip": flip,
+            "located": top_located()
+        }));
+        let translation = translate(features).expect("translated");
+        assert!(
+            translation.result.is_ok(),
+            "{distance} {flip}: {:?}",
+            translation.result
+        );
+        let Feature::MoveFace(moved) = &translation.part.features()[2] else {
+            panic!("a move face");
+        };
+        assert_eq!((moved.distance(), moved.flip()), (2.0, into), "{distance} {flip}");
+        assert_volumes(&translation, &[volume]);
+    }
+}
+
+#[test]
+fn a_moved_face_of_no_distance_fails_as_it_failed_there_and_one_without_faces_is_not_translated() {
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "moveFace", "faces": ["F2.C1"], "distance": 0, "located": top_located()
+    }));
+    let translation = translate(features).expect("translated");
+    assert!(
+        matches!(
+            &translation.result,
+            Err(failure) if matches!(
+                failure.error,
+                pm_features::FeatureError::Parameter(pm_features::ParameterError::LengthNotPositive { .. })
+            )
+        ),
+        "{:?}",
+        translation.result
+    );
+    let mut features = block();
+    features.push(json!({"id": "F3", "type": "moveFace", "faces": [], "distance": 2}));
+    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+}
+
+/// The located block of a feature that names the sides of the box, `F2.S.e1` to `F2.S.e4`, by their middles, each
+/// `inset` into the material, its bottom `F2.C0` and its top `F2.C1`.
+fn sides_located(inset: f64) -> Value {
+    let side = |at: [f64; 3], normal: [f64; 3]| json!([{"at": at, "normal": normal}]);
+    json!({"faces": {
+        "F2.S.e1": side([10.0, inset, 2.5], [0.0, -1.0, 0.0]),
+        "F2.S.e2": side([20.0 - inset, 5.0, 2.5], [1.0, 0.0, 0.0]),
+        "F2.S.e3": side([10.0, 10.0 - inset, 2.5], [0.0, 1.0, 0.0]),
+        "F2.S.e4": side([inset, 5.0, 2.5], [-1.0, 0.0, 0.0]),
+        "F2.C0": side([10.0, 5.0, 0.0], [0.0, 0.0, -1.0]),
+        "F2.C1": side([10.0, 5.0, 5.0], [0.0, 0.0, 1.0]),
+    }})
+}
+
+/// The old draft `id` of `faces` by `angle` degrees about the old plane `neutral`.
+fn old_draft(id: &str, neutral: Value, faces: &[&str], angle: Value, flip: bool, located: Value) -> Value {
+    json!({
+        "id": id, "type": "draft", "neutral": neutral, "faces": faces, "angle": angle, "flip": flip,
+        "located": located
+    })
+}
+
+/// The four sides of the box.
+const SIDES: [&str; 4] = ["F2.S.e1", "F2.S.e2", "F2.S.e3", "F2.S.e4"];
+
+/// The volume of the box 20 × 10 × 5 whose four sides lean by `angle` (rad) towards +Z from its bottom: narrowing
+/// upward for a positive angle, widening for a negative one.
+fn leaning_box(angle: f64) -> f64 {
+    let (a, b, h, t) = (20.0, 10.0, 5.0, pm_numerics::tan(angle));
+    a * b * h - (a + b) * h * h * t + 4.0 / 3.0 * h * h * h * t * t
+}
+
+/// The Drafts of a translation, in their order.
+fn drafts(translation: &Translation) -> Vec<&pm_features::DraftFeature> {
+    translation
+        .part
+        .features()
+        .iter()
+        .filter_map(|f| match f {
+            Feature::Draft(draft) => Some(draft),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_old_draft_of_upright_sides_is_one_draft_by_its_angle_about_the_same_pull() {
+    let five = 5f64.to_radians();
+    // About the bottom face or the old front plane the pull is +Z: the box narrows upward. About the top face it is
+    // −Z, so the box narrows downward and has the same volume, and the other way with `flip`.
+    for (neutral, flip, volume) in [
+        (json!({"kind": "face", "id": "F2.C0"}), false, leaning_box(five)),
+        (json!({"kind": "std", "id": "front"}), false, leaning_box(five)),
+        (json!({"kind": "face", "id": "F2.C1"}), false, leaning_box(five)),
+        (json!({"kind": "face", "id": "F2.C1"}), true, leaning_box(-five)),
+    ] {
+        let mut features = block();
+        features.push(old_draft(
+            "F3",
+            neutral.clone(),
+            &SIDES,
+            json!(5),
+            flip,
+            sides_located(0.0),
+        ));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{neutral} {flip}: {:?}", translation.result);
+        let drafts = drafts(&translation);
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(
+            (
+                drafts[0].angle(),
+                drafts[0].flip(),
+                drafts[0].propagate(),
+                drafts[0].faces().len()
+            ),
+            (five, flip, false, 4)
+        );
+        assert_volumes(&translation, &[volume]);
+    }
+}
+
+#[test]
+fn an_old_draft_about_the_old_top_plane_keeps_its_pull_with_the_flip_reversed() {
+    // The old top plane has the normal +Y, the kernel's Front −Y: the pull stays +Y, and the sides across X narrow
+    // away from the plane y = 0.
+    let mut features = block();
+    let top = json!({"kind": "std", "id": "top"});
+    features.push(old_draft(
+        "F3",
+        top,
+        &["F2.S.e2", "F2.S.e4"],
+        json!(5),
+        false,
+        sides_located(0.0),
+    ));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(drafts(&translation)[0].flip());
+    assert_volumes(
+        &translation,
+        &[5.0 * (200.0 - 100.0 * pm_numerics::tan(5f64.to_radians()))],
+    );
+}
+
+#[test]
+fn an_old_angle_relative_to_a_leaning_face_becomes_the_absolute_angle_with_the_side_of_its_sign() {
+    // The sides of an extrude drafted 10° inward lean 10° towards the pull: a draft of 5° leaves them at 15°, one of
+    // −20° at −10°, which the kernel writes as 10° with the pull reversed.
+    let inset = 2.5 * pm_numerics::tan(10f64.to_radians());
+    for (old, angle, flip, volume) in [(5, 15.0, false, 15.0), (-20, 10.0, true, -10.0)] {
+        let mut features = block();
+        features[1]["draft"] = json!(10);
+        let bottom = json!({"kind": "face", "id": "F2.C0"});
+        features.push(old_draft("F3", bottom, &SIDES, json!(old), false, sides_located(inset)));
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{old}: {:?}", translation.result);
+        let drafts = drafts(&translation);
+        assert_eq!(drafts.len(), 1);
+        let draft = drafts[0];
+        assert!(
+            (draft.angle() - f64::to_radians(angle)).abs() < 1e-12,
+            "{}",
+            draft.angle()
+        );
+        assert_eq!((draft.flip(), draft.propagate(), draft.faces().len()), (flip, false, 4));
+        assert_volumes(&translation, &[leaning_box(f64::to_radians(volume))]);
+    }
+}
+
+#[test]
+fn faces_an_old_draft_leaves_at_different_angles_are_one_draft_per_angle_in_their_order() {
+    // The side e1 drafted 10°, then e1 and e2 by 5° more: e1 at 15°, e2 at 5°.
+    let mut features = block();
+    let bottom = json!({"kind": "face", "id": "F2.C0"});
+    features.push(old_draft(
+        "F3",
+        bottom.clone(),
+        &["F2.S.e1"],
+        json!(10),
+        false,
+        sides_located(0.0),
+    ));
+    let inset = 2.5 * pm_numerics::tan(10f64.to_radians());
+    let mut located = sides_located(0.0);
+    located["faces"]["F2.S.e1"] = sides_located(inset)["faces"]["F2.S.e1"].clone();
+    features.push(old_draft(
+        "F4",
+        bottom,
+        &["F2.S.e1", "F2.S.e2"],
+        json!(5),
+        false,
+        located,
+    ));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(kinds(&translation), ["Sketch", "Extrude", "Draft", "Draft", "Draft"]);
+    let drafts = drafts(&translation);
+    let angles: Vec<f64> = drafts[1..].iter().map(|d| d.angle().to_degrees()).collect();
+    assert!(
+        (angles[0] - 15.0).abs() < 1e-9 && (angles[1] - 5.0).abs() < 1e-9,
+        "{angles:?}"
+    );
+    let (t5, t15) = (
+        pm_numerics::tan(5f64.to_radians()),
+        pm_numerics::tan(15f64.to_radians()),
+    );
+    // The width 20 − z tan 5° times the depth 10 − z tan 15°, from z = 0 to 5.
+    let volume = 1000.0 - 125.0 * t5 - 250.0 * t15 + 125.0 / 3.0 * t5 * t15;
+    assert_volumes(&translation, &[volume]);
+}
+
+#[test]
+fn an_old_draft_of_upright_faces_keeps_its_propagation_and_builds_what_the_faces_listed_build() {
+    // The vertical edge between e1 and e2 rounded by 1; e1 drafted 3° along tangent reaches the round and e2, all
+    // upright.
+    let round = json!([{"at": [19.0 + std::f64::consts::FRAC_1_SQRT_2, 1.0 - std::f64::consts::FRAC_1_SQRT_2, 2.5]}]);
+    let drafted = |faces: &[&str], propagate: bool| {
+        let mut features = block();
+        features.push(json!({
+            "id": "F3", "type": "fillet", "radius": 1,
+            "edges": [{"faces": ["F2.S.e1", "F2.S.e2"], "at": [20, 0, 2.5]}]
+        }));
+        let mut located = sides_located(0.0);
+        located["faces"]["F3.R"] = round.clone();
+        let bottom = json!({"kind": "face", "id": "F2.C0"});
+        let mut draft = old_draft("F4", bottom, faces, json!(3), false, located);
+        draft["propagate"] = json!(propagate);
+        features.push(draft);
+        let translation = translate(features).expect("translated");
+        assert!(translation.result.is_ok(), "{faces:?}: {:?}", translation.result);
+        translation
+    };
+    let along = drafted(&["F2.S.e1"], true);
+    let draft = drafts(&along)[0];
+    assert_eq!((draft.propagate(), draft.faces().len()), (true, 1));
+    let listed = drafted(&["F2.S.e1", "F3.R", "F2.S.e2"], false);
+    assert_eq!(drafts(&listed)[0].faces().len(), 3);
+    assert_volumes(&along, &volumes(&listed));
+}
+
+#[test]
+fn an_old_draft_the_kernel_cannot_write_is_not_translated_and_a_refused_angle_fails_as_it_failed_there() {
+    let bottom = json!({"kind": "face", "id": "F2.C0"});
+    let with = |neutral: Option<&Value>, faces: &[&str], angle: Value| {
+        let mut features = block();
+        features[1]["draft"] = json!(10);
+        let inset = 2.5 * pm_numerics::tan(10f64.to_radians());
+        let mut draft = old_draft("F3", bottom.clone(), faces, angle, false, sides_located(inset));
+        match neutral {
+            Some(neutral) => draft["neutral"] = neutral.clone(),
+            None => draft["neutral"] = Value::Null,
+        }
+        features.push(draft);
+        translate(features)
+    };
+    assert!(matches!(with(None, &SIDES, json!(5)), Err(TranslationError::Query(_))));
+    assert!(matches!(
+        with(Some(&bottom), &[], json!(5)),
+        Err(TranslationError::Query(_))
+    ));
+    assert!(matches!(
+        with(Some(&bottom), &SIDES, json!("a + 2")),
+        Err(TranslationError::Unsupported(_))
+    ));
+    // −10° on sides that lean 10° makes them upright, which no Draft gives.
+    assert!(matches!(
+        with(Some(&bottom), &SIDES, json!(-10)),
+        Err(TranslationError::Unsupported(_))
+    ));
+    let refused = with(Some(&bottom), &SIDES, json!(0)).expect("translated");
+    assert!(
+        matches!(
+            &refused.result,
+            Err(failure) if matches!(
+                failure.error,
+                pm_features::FeatureError::Parameter(pm_features::ParameterError::DraftAngleOutOfRange { .. })
+            )
+        ),
+        "{:?}",
+        refused.result
+    );
+}
+
+#[test]
+fn the_angle_of_an_old_draft_follows_its_expression_where_the_faces_stand_upright_and_is_unsupported_where_they_lean() {
+    let five = 5f64.to_radians();
+    let drafted = |lean: i32, angle: &str| {
+        let mut features = block();
+        features[1]["draft"] = json!(lean);
+        let inset = 2.5 * pm_numerics::tan(f64::from(lean).to_radians());
+        let bottom = json!({"kind": "face", "id": "F2.C0"});
+        features.push(old_draft(
+            "F3",
+            bottom,
+            &SIDES,
+            json!(angle),
+            false,
+            sides_located(inset),
+        ));
+        translate_with(json!([{"name": "a", "expr": "5"}]), features)
+    };
+    // Upright sides: the Draft takes the old angle, negated with the pull reversed where it is negative.
+    for (angle, flip, driver, volume) in [
+        ("=a", false, "a", leaning_box(five)),
+        ("=-a", true, "-(-a)", leaning_box(-five)),
+    ] {
+        let translation = drafted(0, angle).expect("translated");
+        assert!(translation.result.is_ok(), "{angle}: {:?}", translation.result);
+        let drafts = drafts(&translation);
+        assert_eq!(drafts.len(), 1);
+        assert!((drafts[0].angle() - five).abs() < 1e-12, "{}", drafts[0].angle());
+        assert_eq!(drafts[0].flip(), flip);
+        assert_eq!(
+            drivers(&translation, 2),
+            [(FeatureParameter::Draft, driver.to_string())]
+        );
+        assert_volumes(&translation, &[volume]);
+    }
+    // Sides that lean 10° are drafted to 15°: the old angle plus a measured lean, which no expression of it gives.
+    assert!(matches!(drafted(10, "=a"), Err(TranslationError::Unsupported(_))));
+    // An expression that names no variable leaves its value only, which is translated as a number is.
+    let translation = drafted(10, "=5").expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert!(drivers(&translation, 2).is_empty());
+    assert!((drafts(&translation)[0].angle() - 15f64.to_radians()).abs() < 1e-12);
+}
+
+#[test]
+fn a_drafted_angle_is_written_reduced_by_half_turns_with_the_pull_reversed_for_a_negative_one() {
+    let degrees = |angle: f64| angle.to_radians();
+    let written = |gamma: f64| solids::drafted_angle(degrees(gamma), 10.0).map(|(a, r)| (a.to_degrees(), r));
+    let near = |got: Option<(f64, bool)>, angle: f64, reversed: bool| {
+        got.is_some_and(|(a, r)| (a - angle).abs() < 1e-9 && r == reversed)
+    };
+    assert!(near(written(30.0), 30.0, false));
+    assert!(near(written(-30.0), 30.0, true));
+    // Beyond a right angle the line of the face is that of the angle less a half turn.
+    assert!(near(written(100.0), 80.0, true));
+    assert!(near(written(-100.0), 80.0, false));
+    for gamma in [0.0, 90.0, -90.0, 1e-9, 90.0 - 1e-9] {
+        assert_eq!(written(gamma), None, "{gamma}");
+    }
 }
 
 #[test]
@@ -337,4 +850,220 @@ fn a_feature_the_old_regeneration_failed_does_nothing_where_features_follow_it()
     let translation = translate(features).expect("translated");
     assert!(!translation.part.features()[2].header().is_suppressed());
     assert_volumes(&translation, &[1000.0 - removed]);
+}
+
+#[test]
+fn the_variables_of_an_old_part_are_its_table_and_the_depth_of_an_extrude_follows_them() {
+    let variables = json!([{"name": "h", "expr": "5"}, {"name": "w", "expr": "h*2"}, {"name": "n", "expr": 3}]);
+    let mut features = block();
+    features[1]["depth"] = json!("=h");
+    let mut translation = translate_with(variables, features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(
+        rows(&translation),
+        [("h", "5"), ("w", "h*2"), ("n", "3")].map(|(n, e)| (n.to_string(), e.to_string()))
+    );
+    assert!(translation.notes.is_empty());
+    assert_eq!(drivers(&translation, 1), [(FeatureParameter::Extent, "h".to_string())]);
+    assert_volumes(&translation, &[1000.0]);
+    // The depth follows the variable: the part with h = 8 is 8 high.
+    let row = |name: &str, expression: &str| Variable {
+        name: name.to_string(),
+        expression: expression.to_string(),
+    };
+    let table = VariableTable::new(vec![row("h", "8"), row("w", "h*2"), row("n", "3")]);
+    translation.part.set_variables(table, &[]).expect("a valid table");
+    translation.result = translation.part.regenerate(0);
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_volumes(&translation, &[1600.0]);
+}
+
+#[test]
+fn the_depths_of_two_sides_follow_first_and_second_and_a_constant_expression_leaves_its_value() {
+    let variables = json!([{"name": "a", "expr": "2"}]);
+    let mut features = block();
+    features[1]["depth"] = json!("=a");
+    features[1]["dir2"] = json!({"end": "blind", "depth": "=2*a"});
+    let translation = translate_with(variables.clone(), features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(
+        drivers(&translation, 1),
+        [
+            (FeatureParameter::First, "a".to_string()),
+            (FeatureParameter::Second, "2*a".to_string())
+        ]
+    );
+    assert_volumes(&translation, &[1200.0]);
+    // A constant expression is its value: no driver, the same part as the number.
+    let mut features = block();
+    features[1]["depth"] = json!("=10/2");
+    let translation = translate_with(variables, features).expect("translated");
+    assert!(drivers(&translation, 1).is_empty());
+    assert_eq!(
+        translation.part.features()[1].number(FeatureParameter::Extent),
+        Some(Number::Real(5.0))
+    );
+    assert_volumes(&translation, &[1000.0]);
+}
+
+#[test]
+fn the_offset_of_a_plane_follows_its_expression_composed_where_the_kernel_measures_it_the_other_way() {
+    let plane = |offset: &str, flip: bool| {
+        let mut features = block();
+        features.push(json!({
+            "id": "F3", "type": "plane", "mode": "offset", "base": {"kind": "std", "id": "front"},
+            "offset": offset, "flip": flip
+        }));
+        let translation = translate_with(json!([{"name": "d", "expr": "3"}]), features).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result);
+        let Feature::Plane(feature) = &translation.part.features()[2] else {
+            panic!("a plane")
+        };
+        let PlaneDefinition::Offset { distance, reverse, .. } = feature.definition() else {
+            panic!("an offset plane")
+        };
+        (*distance, *reverse, drivers(&translation, 2))
+    };
+    let distance = |text: &str| vec![(FeatureParameter::Distance, text.to_string())];
+    // Along the normal of the base: the distance is the offset.
+    assert_eq!(plane("=d", false), (3.0, false, distance("d")));
+    // A negative offset lies on the other side: the distance measures the other way.
+    assert_eq!(plane("=-d", false), (3.0, true, distance("-(-d)")));
+    // Turned with the plane: the offset runs against the normal of the base, as the distance of the kernel does.
+    assert_eq!(plane("=d", true), (3.0, true, distance("d")));
+}
+
+#[test]
+fn the_distance_of_a_moved_face_follows_its_expression_composed_where_the_kernel_measures_it_the_other_way() {
+    let moved = |distance: &str, flip: bool| {
+        let mut features = block();
+        features.push(json!({
+            "id": "F3", "type": "moveFace", "faces": ["F2.C1"], "distance": distance, "flip": flip,
+            "located": top_located()
+        }));
+        let translation = translate_with(json!([{"name": "d", "expr": "2"}]), features).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result);
+        let Feature::MoveFace(feature) = &translation.part.features()[2] else {
+            panic!("a move face")
+        };
+        (feature.distance(), feature.flip(), drivers(&translation, 2))
+    };
+    let distance = |text: &str| vec![(FeatureParameter::Distance, text.to_string())];
+    // Out of the material: the distance is the old one.
+    assert_eq!(moved("=d", false), (2.0, false, distance("d")));
+    // Into the material by a negative distance: the kernel's distance is the old one negated.
+    assert_eq!(moved("=-d", false), (2.0, true, distance("-(-d)")));
+    // Into the material by flip: the old distance is the kernel's, flip and all.
+    assert_eq!(moved("=d", true), (2.0, true, distance("d")));
+    // Out of it by a negative distance and flip: negated again.
+    assert_eq!(moved("=-d", true), (2.0, false, distance("-(-d)")));
+}
+
+#[test]
+fn the_count_of_a_pattern_follows_its_expression_and_a_count_that_is_not_whole_is_unsupported() {
+    let variables = json!([{"name": "n", "expr": "3"}, {"name": "half", "expr": "n/2"}]);
+    let linear = |count: &str| {
+        let mut features = block();
+        features.push(json!({
+            "id": "F3", "type": "lpattern", "seeds": ["F2"], "dir": {"kind": "axis", "axis": "x"},
+            "spacing": 30, "count": count
+        }));
+        features
+    };
+    let translation = translate_with(variables.clone(), linear("=n")).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(
+        drivers(&translation, 2),
+        [(FeatureParameter::Count(OfTwo::First), "n".to_string())]
+    );
+    assert_eq!(
+        translation.part.features()[2].number(FeatureParameter::Count(OfTwo::First)),
+        Some(Number::Count(3))
+    );
+    let total: f64 = crate::translator::tests::volumes(&translation).iter().sum();
+    assert!((total - 3000.0).abs() < 1e-6 * 3000.0, "{total}");
+    // The old code base rounded 1.5; the kernel takes no count that is not whole.
+    assert!(matches!(
+        translate_with(variables.clone(), linear("=half")),
+        Err(TranslationError::Unsupported(_))
+    ));
+    // The count of a circular pattern is its first.
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "cpattern", "seeds": ["F2"], "axis": {"kind": "axis", "axis": "z"}, "count": "=n"
+    }));
+    let translation = translate_with(variables, features).expect("translated");
+    assert_eq!(
+        drivers(&translation, 2),
+        [(FeatureParameter::Count(OfTwo::First), "n".to_string())]
+    );
+}
+
+#[test]
+fn a_variable_the_old_part_could_not_evaluate_is_left_out_with_a_note() {
+    let variables = json!([
+        {"name": "a", "expr": "1"},
+        {"name": "2x", "expr": "1"},
+        {"name": "b", "expr": "c+1"},
+        {"name": "c", "expr": "d"},
+        {"name": "d", "expr": "c"},
+        {"name": "e", "expr": "a+1"},
+        {"name": "a", "expr": "4"},
+        {"name": "f", "expr": "1/0"}
+    ]);
+    let translation = translate_with(variables, block()).expect("translated");
+    assert_eq!(
+        rows(&translation),
+        [("a", "1"), ("e", "a+1")].map(|(n, e)| (n.to_string(), e.to_string()))
+    );
+    // A bad name, a row behind a cycle, the two rows of the cycle, a duplicate and an expression without a value.
+    assert_eq!(translation.notes.len(), 6, "{:?}", translation.notes);
+    // One that mixes quantities, which the old code base took, has no counterpart.
+    let mixed = json!([{"name": "x", "expr": "10 mm + 30 deg"}]);
+    assert!(matches!(
+        translate_with(mixed, block()),
+        Err(TranslationError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn a_feature_with_an_expression_without_a_value_failed_in_the_old_part() {
+    let fillet = json!({
+        "id": "F4", "type": "fillet", "radius": 1,
+        "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]
+    });
+    let plane = json!({
+        "id": "F3", "type": "plane", "mode": "offset", "base": {"kind": "std", "id": "front"}, "offset": "=missing"
+    });
+    // Followed by a feature: it did nothing in the old part, and the part holds no number without a value, so it is
+    // left out.
+    let mut features = block();
+    features.push(plane.clone());
+    features.push(fillet);
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    assert_eq!(kinds(&translation), ["Sketch", "Extrude", "Fillet"]);
+    // As the last feature the kernel has no number to ask with.
+    let mut features = block();
+    features.push(plane);
+    assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
+}
+
+#[test]
+fn the_expressions_of_an_old_feature_are_those_the_old_regeneration_evaluated() {
+    let extrude = json!({
+        "id": "F2", "type": "extrude", "depth": "=h", "dir2": {"depth": "=2*h"}, "name": "=not a number",
+        "located": {"after": {"error": "=x"}}
+    });
+    let f = document::OldFeature::new(&extrude).expect("a feature");
+    let mut texts = f.expressions();
+    texts.sort_unstable();
+    assert_eq!(texts, ["=2*h", "=h", "=not a number"]);
+    // Of a sketch, the expressions of its dimensions, which have no leading `=`.
+    let sketch = json!({
+        "id": "F1", "type": "sketch", "name": "=s",
+        "constraints": [{"id": "k1", "type": "distance", "value": 5, "expr": "w/2"}, {"id": "k2", "type": "horizontal"}]
+    });
+    let f = document::OldFeature::new(&sketch).expect("a feature");
+    assert_eq!(f.expressions(), ["w/2"]);
 }

@@ -2704,6 +2704,7 @@ impl PieceCap {
 
 #[cfg(test)]
 mod tests {
+    use crate::SectionCourses;
     use std::sync::Arc;
 
     use pm_geometry::{BlendSection, CurveEval, Law, SurfaceEval};
@@ -2784,6 +2785,7 @@ mod tests {
             edges: vec![edge],
             section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         };
         let options = BlendOptions::default();
         let found = chains(
@@ -2823,6 +2825,7 @@ mod tests {
             edges: vec![edge],
             section: Arc::new(BlendSection::Circular(Law::Constant(r))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         };
         let options = BlendOptions::default();
         let found = chains(
@@ -2901,6 +2904,7 @@ mod tests {
             edges: vec![edge],
             section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         };
         let found =
             chains(&world, body, &[spec], (|_| false, crate::blend::NARROW_KINK)).expect("the edge can be rounded");
@@ -3040,6 +3044,7 @@ mod tests {
                 edges: vec![edge],
                 section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
                 skip_unblendable: false,
+                courses: SectionCourses::default(),
             }],
             (|_| false, crate::blend::NARROW_KINK),
         )
@@ -3087,6 +3092,7 @@ mod tests {
                 edges: vec![ridge],
                 section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
                 skip_unblendable: false,
+                courses: SectionCourses::default(),
             }],
             (|_| false, crate::blend::NARROW_KINK),
         )
@@ -3142,6 +3148,7 @@ mod tests {
                 edges: vec![edge],
                 section: Arc::new(BlendSection::Circular(Law::Constant(radius))),
                 skip_unblendable: false,
+                courses: SectionCourses::default(),
             }],
             (|_| false, crate::blend::NARROW_KINK),
         )
@@ -3194,6 +3201,7 @@ mod tests {
                 edges: vec![edge],
                 section: Arc::new(BlendSection::Circular(Law::Constant(6.0))),
                 skip_unblendable: false,
+                courses: SectionCourses::default(),
             }],
             (|_| false, crate::blend::NARROW_KINK),
         )

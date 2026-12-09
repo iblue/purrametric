@@ -29,8 +29,8 @@ export interface UiEnvironment {
    * than a font the kernel takes is not read.
    */
   openFont(): Promise<OpenedFont>;
-  /** Offers content as a file to download. */
-  saveFile(content: string, fileName: string): void;
+  /** Offers content, text or bytes, as a file to download. */
+  saveFile(content: string | Uint8Array<ArrayBuffer>, fileName: string): void;
   /** Opens a page in a new tab, beside the app. */
   openPage(url: string): void;
   /** Asks the user to confirm something that cannot be undone. */

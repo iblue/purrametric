@@ -1,7 +1,7 @@
 // The helix feature: a construction curve that winds about the axis of a circle (of a sketch, or an edge on a circle),
 // starting on it, by two of its pitch, height and revolutions, right- or left-handed, from a start angle, optionally
 // tapered. Its commands (a new helix, hide or show it) and how it is placed on a circle from the context menu.
-import type { HelixSize, NameId } from '@purrametric/protocol';
+import type { FeatureParameter, HelixSize, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, inputView, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
@@ -211,6 +211,7 @@ function SizeField({ value, size, invalid, change }: SizeFieldProps) {
   return (
     <MeasureField
       label={SIZE_LABELS[value]}
+      number={{ type: value }}
       unit={value === 'revolutions' ? 'revolutions' : 'length'}
       value={values[value]}
       change={(entered) => change(sized(size, value, entered))}
@@ -270,6 +271,7 @@ function HelixPage({ spec, failure, change }: FeaturePageProps<'helix'>) {
       />
       <MeasureField
         label="helix.startAngle"
+        number={{ type: 'startAngle' }}
         unit="angle"
         range="any"
         value={spec.startAngle}
@@ -281,6 +283,7 @@ function HelixPage({ spec, failure, change }: FeaturePageProps<'helix'>) {
         <>
           <MeasureField
             label="helix.taperAngle"
+            number={{ type: 'taper' }}
             unit="angle"
             range="acute"
             value={taper.angle}
@@ -298,11 +301,23 @@ function HelixPage({ spec, failure, change }: FeaturePageProps<'helix'>) {
   );
 }
 
+/** The numbers of a helix: the two values of its size, its taper and the angle it starts at. */
+function helixNumbers(spec: HelixSpec): readonly Revived<FeatureParameter>[] {
+  const size: Revived<FeatureParameter>[] =
+    spec.size.type === 'pitchRevolutions'
+      ? [{ type: 'pitch' }, { type: 'revolutions' }]
+      : spec.size.type === 'heightRevolutions'
+        ? [{ type: 'height' }, { type: 'revolutions' }]
+        : [{ type: 'pitch' }, { type: 'height' }];
+  return [...size, { type: 'taper' }, { type: 'startAngle' }];
+}
+
 /** The helix feature in the registry. */
 export const HELIX_FEATURE: FeatureModule<'helix'> = {
   kind: 'helix',
   icon: 'helix',
   label: 'token.Helix',
+  numbers: helixNumbers,
   fields: () => [CIRCLE],
   previewable: helixComplete,
   // A helix has a curve to show once its circle is picked.

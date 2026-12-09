@@ -10,6 +10,7 @@ import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { ExtrudeStart } from "./ExtrudeStart";
 import type { FilletCrossSection } from "./FilletCrossSection";
 import type { FilletSet } from "./FilletSet";
+import type { FilletTransition } from "./FilletTransition";
 import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
@@ -179,7 +180,7 @@ result: ProfileResult, } | { "type": "boolean",
  */
 operation: BooleanOperation, } | { "type": "fillet", 
 /**
- * The sets of edges with their radius; at least one.
+ * The sets of edges with their radius and control places; at least one.
  */
 sets: Array<FilletSet>, 
 /**
@@ -197,7 +198,11 @@ overflow: Overflow,
 /**
  * The cross section of all rounds.
  */
-crossSection: FilletCrossSection, } | { "type": "chamfer", 
+crossSection: FilletCrossSection, 
+/**
+ * How every course of the cross section goes between two control places.
+ */
+transition: FilletTransition, } | { "type": "chamfer", 
 /**
  * The sets of edges with their measure; at least one.
  */
@@ -461,7 +466,40 @@ thickness: number,
 /**
  * On which side of the faces of the solids the walls lie.
  */
-side: HollowSide, } | { "type": "splitLine", 
+side: HollowSide, } | { "type": "moveFace", 
+/**
+ * The faces to move, of solids; at least one.
+ */
+faces: Array<NameId>, 
+/**
+ * How far, in mm; above 0.
+ */
+distance: number, 
+/**
+ * Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
+ */
+flip: boolean, } | { "type": "draft", 
+/**
+ * The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
+ * for a face (away from the material of the face).
+ */
+neutral: PlaneChoice, 
+/**
+ * The faces to draft, of solids; at least one.
+ */
+faces: Array<NameId>, 
+/**
+ * The draft angle, in rad; in (0, π/2).
+ */
+angle: number, 
+/**
+ * Whether the pull runs the other way.
+ */
+flip: boolean, 
+/**
+ * Whether the faces joined to those chosen along smooth edges are drafted as well.
+ */
+propagate: boolean, } | { "type": "splitLine", 
 /**
  * The Surface Sketch. None while a draft awaits it.
  */

@@ -91,7 +91,7 @@ function useEvaluatedAnalysis(): FaceAnalysis | null {
         const z = settings.zebra;
         return { kind: 'zebra', mode: z.mode, light: z.light, stripes: z.stripes, width: z.width, turned: z.turned };
       }
-      case 'draft':
+      case 'draftAnalysis':
         return { kind: 'draft', pull: settings.draft.pull, angle: settings.draft.angle };
       case 'curvature': {
         const answer = map?.value?.map ?? null;

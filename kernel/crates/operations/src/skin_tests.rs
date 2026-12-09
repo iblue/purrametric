@@ -16,7 +16,7 @@ use crate::boolean_tests::{block, column, extruded, name_all};
 use crate::prelude::*;
 use crate::tests::segment as side;
 use crate::tests::{segment, slot};
-use crate::{BoolOp, ProfileLoop, SkinCell, SkinError, SolidOffsetError};
+use crate::{BoolOp, FaceImage, ProfileLoop, SkinCell, SkinError, SolidOffsetError};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -542,7 +542,7 @@ fn a_solid_whose_offset_splits_a_vertex_is_the_solid_between_its_planes() {
     let body = world.knit(&[sides, bottom], true).expect("a closed surface").body;
     name_all(&mut world);
     let offset = world
-        .offset_solid(body, |_| -1.0, |_| name(Token::Body, 9))
+        .offset_solid(body, |_| FaceImage::offset(-1.0), |_| name(Token::Body, 9))
         .expect("the solid has an offset");
     let [offset] = offset.as_slice() else {
         panic!("one solid, got {offset:?}");
@@ -598,15 +598,19 @@ fn solid_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> f6
     name_all(world);
     let before = counts(world, body);
     let offset = world
-        .offset_solid(body, distance, |cell| match cell {
-            SkinCell::Body => name(Token::Body, 9),
-            SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
-            SkinCell::Step(source) => Name::created(
-                name(Token::Hollow, 9),
-                Token::Side,
-                source.into_iter().cloned().collect(),
-            ),
-        })
+        .offset_solid(
+            body,
+            |face| FaceImage::offset(distance(face)),
+            |cell| match cell {
+                SkinCell::Body => name(Token::Body, 9),
+                SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
+                SkinCell::Step(source) => Name::created(
+                    name(Token::Hollow, 9),
+                    Token::Side,
+                    source.into_iter().cloned().collect(),
+                ),
+            },
+        )
         .expect("the solid has an offset");
     let [offset] = offset.as_slice() else {
         panic!("one solid, got {offset:?}");
@@ -627,15 +631,19 @@ fn regular_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> 
     let before = counts(world, body);
     let bodies_before = world.bodies().iter().count();
     let offset = world
-        .offset_solid(body, distance, |cell| match cell {
-            SkinCell::Body => name(Token::Body, 9),
-            SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
-            SkinCell::Step(source) => Name::created(
-                name(Token::Hollow, 9),
-                Token::Side,
-                source.into_iter().cloned().collect(),
-            ),
-        })
+        .offset_solid(
+            body,
+            |face| FaceImage::offset(distance(face)),
+            |cell| match cell {
+                SkinCell::Body => name(Token::Body, 9),
+                SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
+                SkinCell::Step(source) => Name::created(
+                    name(Token::Hollow, 9),
+                    Token::Side,
+                    source.into_iter().cloned().collect(),
+                ),
+            },
+        )
         .expect("the solid has an offset");
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     assert_eq!(counts(world, body), before, "the solid given stays");
@@ -655,7 +663,7 @@ fn regular_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> 
 /// The skin of all faces of the solid `body` at `distance`, without a decomposition, taken back: whether the raw
 /// offset keeps the topology of the solid and runs into nothing.
 fn raw_skin(world: &mut World, body: BodyId, distance: f64) -> Result<(), SkinError> {
-    let skin = crate::skin::solid_skin(world, body, |_| distance, |_| name(Token::Body, 9))?;
+    let skin = crate::skin::solid_skin(world, body, |_| FaceImage::offset(distance), |_| name(Token::Body, 9))?;
     world.remove_body(skin.body);
     Ok(())
 }
@@ -808,7 +816,7 @@ fn a_plate_thinner_than_twice_the_distance_turns_its_side_inside_out() {
     let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 3.0);
     name_all(&mut world);
     let before = sizes(&world);
-    let failed = world.offset_solid(body, |_| -2.0, |_| name(Token::Body, 9));
+    let failed = world.offset_solid(body, |_| FaceImage::offset(-2.0), |_| name(Token::Body, 9));
     assert!(
         matches!(failed, Err(SolidOffsetError::Skin(SkinError::LoopsPass(_)))),
         "{failed:?}"
@@ -1028,7 +1036,7 @@ fn the_image_of_a_closed_edge_closes_with_the_period_of_the_edge() {
         .id();
     let rims: Vec<_> = world.face(round).lanes().map(|lane| lane.edge().id()).collect();
     assert_eq!(rims.len(), 2, "a rim at either end of the hole");
-    let plan = crate::skin::planned(&world, &[round], &[2.0]).expect("a sphere grows");
+    let plan = crate::skin::planned(&world, &[round], &[FaceImage::offset(2.0)]).expect("a sphere grows");
     for rim in rims {
         let old = world.edge(rim);
         assert!(old.is_ring());

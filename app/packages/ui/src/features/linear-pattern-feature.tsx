@@ -1,7 +1,7 @@
 // The linear pattern: copies of features or bodies along one or two directions; a copy of a body is a body of its own,
 // a copy of features the features regenerated again there. A direction is an axis of the world or a picked object; the
 // kernel takes the direction of a line or the normal of a plane from it.
-import type { LinearDirection, Revived, UpTo, UpToGiven } from '@purrametric/protocol';
+import type { FeatureParameter, LinearDirection, OfTwo, Revived, UpTo, UpToGiven } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -28,7 +28,7 @@ import {
 } from './feature-module';
 import { type Axis, AxisRow, axisChoiceField, instanceMarkers, MIN_INSTANCES, SkipList } from './pattern';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
-import { NO_VARY, VaryRows } from './vary';
+import { modifiedPlaceNumbers, NO_VARY, VaryRows } from './vary';
 
 type LinearSpec = SpecOf<'linearPattern'>;
 type Direction = Revived<LinearDirection>;
@@ -258,6 +258,7 @@ function DirectionRows({ field, slot, spec, awaiting, change, failure, direction
   const spacing = (
     <MeasureField
       label="pattern.spacing"
+      number={{ type: 'spacing', direction: slot }}
       unit="length"
       value={direction.spacing}
       change={(next) => set({ ...direction, spacing: next })}
@@ -267,6 +268,7 @@ function DirectionRows({ field, slot, spec, awaiting, change, failure, direction
   const count = (
     <WholeNumberField
       label="pattern.count"
+      number={{ type: 'count', direction: slot }}
       value={direction.count}
       min={MIN_INSTANCES}
       change={(next) => set({ ...direction, count: next })}
@@ -313,6 +315,7 @@ function DirectionRows({ field, slot, spec, awaiting, change, failure, direction
           {count}
           <MeasureField
             label="pattern.increment"
+            number={{ type: 'increment', direction: slot }}
             unit="length"
             range="any"
             value={direction.increment}
@@ -328,6 +331,7 @@ function DirectionRows({ field, slot, spec, awaiting, change, failure, direction
             <>
               <MeasureField
                 label="pattern.offset"
+                number={{ type: 'upToOffset', direction: slot }}
                 unit="length"
                 range="nonNegative"
                 value={upTo.offset}
@@ -426,11 +430,37 @@ function LinearPatternPage({ spec, awaiting, failure, change }: FeaturePageProps
   );
 }
 
+/**
+ * The numbers of the direction `direction`, the `which` one of a linear pattern: its spacing, its number of instances,
+ * the increment of its spacing and, if it goes up to a reference, the offset from it.
+ */
+function directionNumbers(direction: Direction, which: OfTwo): Revived<FeatureParameter>[] {
+  return [
+    { type: 'spacing', direction: which },
+    { type: 'count', direction: which },
+    { type: 'increment', direction: which },
+    ...(direction.upTo === null ? [] : [{ type: 'upToOffset', direction: which } as const]),
+  ];
+}
+
+/**
+ * The numbers of a linear pattern: per direction its spacing, its number of instances, the increment of its spacing
+ * and the offset from the reference it goes up to; the places of its modified instances.
+ */
+function linearNumbers(spec: LinearSpec): readonly Revived<FeatureParameter>[] {
+  return [
+    ...directionNumbers(spec.first, 'first'),
+    ...(spec.second === null ? [] : directionNumbers(spec.second, 'second')),
+    ...modifiedPlaceNumbers(spec.vary),
+  ];
+}
+
 /** The linear pattern in the registry. */
 export const LINEAR_PATTERN_FEATURE: FeatureModule<'linearPattern'> = {
   kind: 'linearPattern',
   icon: 'linearPattern',
   label: 'token.LinearPattern',
+  numbers: linearNumbers,
   fields: (spec) => [
     ...(spec.second === null ? [FIRST] : [FIRST, SECOND]),
     ...upToFields(spec),

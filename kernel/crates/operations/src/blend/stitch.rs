@@ -7030,6 +7030,7 @@ fn beside_a_lane(world: &World, face: FaceId, e: EdgeId) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::SectionCourses;
     use std::f64::consts::{PI, TAU};
     use std::sync::Arc;
 
@@ -7069,6 +7070,7 @@ mod tests {
             edges,
             section: Arc::new(pm_geometry::BlendSection::Circular(pm_geometry::Law::Constant(radius))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         };
         let options = BlendOptions::default();
         let found = chains(

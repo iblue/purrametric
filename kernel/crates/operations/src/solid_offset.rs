@@ -30,11 +30,11 @@ use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_naming::Name;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, FaceId, LoopSpec, World};
+use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, LoopSpec, VertexId, World};
 
 use crate::boolean::{BoolOp, BooleanError};
 use crate::merge;
-use crate::skin::{self, SkinCell, SkinError};
+use crate::skin::{self, FaceImage, SkinCell, SkinError};
 
 /// Why a solid has no offset.
 #[derive(Clone, Debug, PartialEq)]
@@ -425,35 +425,46 @@ fn shell_pieces(world: &mut World, body: BodyId) -> (Piece, Vec<Piece>) {
 pub(crate) fn offset_solid(
     world: &mut World,
     body: BodyId,
-    distance: impl Fn(FaceId) -> f64,
+    image: impl Fn(FaceId) -> FaceImage,
     name: impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Vec<BodyId>, SolidOffsetError> {
     assert!(
         world.body(body).kind() == BodyKind::Solid,
-        "the offset of a solid is taken of a solid"
+        "the image of a solid is taken of a solid"
     );
-    let distances: BTreeMap<FaceId, f64> = world.body(body).faces().map(|f| (f.id(), distance(f.id()))).collect();
-    regularized(world, body, &distances, &name)
+    let images: BTreeMap<FaceId, FaceImage> = world.body(body).faces().map(|f| (f.id(), image(f.id()))).collect();
+    assert!(
+        !images.values().all(FaceImage::is_identity),
+        "a local operation moves a face of the solid: not every image is the identity"
+    );
+    regularized(world, body, &images, &name)
 }
 
-/// The regularized offset of `body`, each face at its distance in `distances`: its skin, or its pieces offset and
-/// combined (see the module).
+/// The regularized image of `body`, each face under its image in `images`: its skin, or its pieces taken and combined
+/// (see the module). A piece every face of which keeps its place is its own result ([`unchanged`]).
 fn regularized(
     world: &mut World,
     body: BodyId,
-    distances: &BTreeMap<FaceId, f64>,
+    images: &BTreeMap<FaceId, FaceImage>,
     name: &dyn Fn(SkinCell<'_>) -> Name,
 ) -> Result<Vec<BodyId>, SolidOffsetError> {
-    let failure = match skin::solid_skin(world, body, |face| distances[&face], name) {
+    if images.values().all(FaceImage::is_identity) {
+        return Ok(vec![unchanged(world, body, name)]);
+    }
+    let failure = match skin::solid_skin(world, body, |face| images[&face].clone(), name) {
         Ok(skin) => return Ok(vec![skin.body]),
         Err(error @ (SkinError::LoopsPass(_) | SkinError::Crosses(..))) => error,
         Err(error) => return Err(SolidOffsetError::Skin(error)),
     };
-    let moved = |piece: &Piece| -> BTreeMap<FaceId, f64> {
+    // A face of a piece takes the image of the face it comes from, along the other normal where it is turned.
+    let moved = |piece: &Piece| -> BTreeMap<FaceId, FaceImage> {
         piece
             .sources
             .iter()
-            .map(|(&new, &(old, flipped))| (new, if flipped { -distances[&old] } else { distances[&old] }))
+            .map(|(&new, &(old, flipped))| {
+                let image = &images[&old];
+                (new, if flipped { image.reversed() } else { image.clone() })
+            })
             .collect()
     };
     if world.body(body).shells().count() > 1 {
@@ -519,6 +530,31 @@ fn regularized(
         result = combined(world, result, parts, op)?;
     }
     Ok(result)
+}
+
+/// The result of a piece `body` every face of which keeps its place: a copy of it, with the names the skin would give
+/// it (the body and each face from `name`, the edges and vertices none, for the namer at the end of the feature). The
+/// skin of such a piece would be the piece itself: every face on its surface with its loops, every edge on its curve
+/// between the same points.
+///
+/// # Cost
+/// A copy of the body ([`World::copy_body_mapped`]).
+fn unchanged(world: &mut World, body: BodyId, name: &dyn Fn(SkinCell<'_>) -> Name) -> BodyId {
+    let copy = world.copy_body_mapped(body);
+    world.body_mut(copy.body).set_name(name(SkinCell::Body));
+    for &(_, new) in &copy.faces {
+        let renamed = name(SkinCell::Face(world.face(new).name()));
+        world.face_mut(new).set_name(renamed);
+    }
+    let edges: Vec<EdgeId> = world.body(copy.body).edges().map(|e| e.id()).collect();
+    for edge in edges {
+        world.edge_mut(edge).clear_name();
+    }
+    let vertices: Vec<VertexId> = world.body(copy.body).vertices().map(|v| v.id()).collect();
+    for vertex in vertices {
+        world.vertex_mut(vertex).clear_name();
+    }
+    copy.body
 }
 
 /// The bodies `target` combined with `parts` by `op`, a union or a difference, with the faces the boolean leaves side

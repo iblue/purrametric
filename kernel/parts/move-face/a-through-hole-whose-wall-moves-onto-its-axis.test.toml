@@ -1,0 +1,19 @@
+description = "The through hole of diameter 10 with its wall moved 5 out of the material, onto its axis: by the rule the hole closes; the skin fails cleanly at the wall."
+
+# By the rule the hole closes (a wall moved by its radius); the skin does not build a surface that ends, and the
+# feature fails at the wall. The body before it: 32000 − 25π · 20 = 30429.204.
+
+[fails]
+feature = "MoveFace 1"
+error = "Operation.Offset.SurfaceEnds"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 14
+vertices = 8
+genus = 1
+volume = 30429.20367320511
+area = 6871.2388980384685
+centroid = [20.0, 20.0, 10.0]

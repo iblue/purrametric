@@ -1,5 +1,4 @@
 use super::*;
-use crate::CurveEval;
 use crate::circle::Circle;
 use crate::cylinder::Cylinder;
 use crate::extrusion::ExtrusionSurface;
@@ -10,6 +9,8 @@ use crate::loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
 use crate::nurbs::NurbsCurve;
 use crate::sweep_surface::{SweepSurface, Twist};
 use crate::test_support::*;
+use crate::{CurveEval, Line2, PCurve, SurfaceCurve};
+use pm_numerics::Vec2;
 
 fn frame() -> Frame {
     Frame::new(Vec3::new(0.5, -1.0, 0.25), Vec3::Z, Vec3::X).expect("not parallel")
@@ -409,18 +410,14 @@ fn the_constructor_refuses_the_analytic_surfaces_those_without_fourth_derivative
     let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
     let cylinder = Surface::Cylinder(Cylinder::new(frame(), 2.0));
     assert!(StraightSurface::beside(cylinder, region).is_none());
-    // A quarter circle as a rational quadratic has no fourth derivative in closed form.
-    let w = std::f64::consts::FRAC_1_SQRT_2;
-    let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
-    let points = vec![
-        Vec3::new(1.0, 0.0, 0.0),
-        Vec3::new(1.0, 1.0, 0.0),
-        Vec3::new(0.0, 1.0, 0.0),
-    ];
-    let rational = Curve::Nurbs(Arc::new(
-        NurbsCurve::new(Arc::new(knots), points, vec![1.0, w, 1.0]).expect("regular"),
-    ));
-    let extruded = Surface::Extrusion(Arc::new(ExtrusionSurface::new(rational, Vec3::Z)));
+    // The equator of a sphere has no fourth derivative in closed form: a sphere has no partial derivatives of the
+    // fifth order.
+    let sphere = Surface::Sphere(crate::Sphere::new(frame(), 1.0));
+    let equator = Curve::Surface(Arc::new(SurfaceCurve::new(
+        sphere,
+        PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0))),
+    )));
+    let extruded = Surface::Extrusion(Arc::new(ExtrusionSurface::new(equator, Vec3::Z)));
     assert!(!extruded.has_fourth_derivatives());
     assert!(StraightSurface::beside(extruded, region).is_none());
     // A cone of lines from a circle to a point: a pole at the node of the point.

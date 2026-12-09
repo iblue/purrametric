@@ -5,18 +5,15 @@
 //! boundaries meet at the open faces only, put together from their faces ([`OperationsWorld::subtract_nested`]),
 //! otherwise by the boolean ([`OperationsWorld::boolean`]). The result keeps the name of the solid.
 
-use std::cmp::Ordering;
-
-use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::compare_exact;
+use pm_naming::{Name, Reference, Token};
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, SkinCell, SolidOffsetError};
-use pm_topology::{BodyId, BodyKind, FaceId};
+use pm_operations::{BoolOp, FaceImage, SkinCell};
+use pm_topology::{BodyId, FaceId};
 
-use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::offset_surface::skin_objects;
-use crate::reference::{Located, Need};
+use crate::local_face::{offset_failure, solids_of};
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
 
 /// On which side of the faces of a solid a hollow feature lays its walls.
@@ -102,12 +99,17 @@ impl HollowFeature {
         &mut self.header
     }
 
-    /// The references to the faces to open, each resolved with [`Need::Many`].
+    /// The numbers the feature has, to read or write: the thickness of the walls.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Thickness, NumberSlot::length(&mut self.thickness))]
+    }
+
+    /// The references to the faces to open, each resolved with [`crate::Need::Many`].
     pub fn faces(&self) -> &[Reference] {
         &self.faces
     }
 
-    /// The references to the solids to hollow, each resolved with [`Need::Many`].
+    /// The references to the solids to hollow, each resolved with [`crate::Need::Many`].
     pub fn bodies(&self) -> &[Reference] {
         &self.bodies
     }
@@ -144,7 +146,7 @@ impl HollowFeature {
     /// Regenerates the feature:
     ///
     /// 1. **Checking** the thickness: above 0 and finite.
-    /// 2. **Resolving** every face with [`Need::Many`] and every body to the solids to hollow: the solids of the faces
+    /// 2. **Resolving** every face with [`crate::Need::Many`] and every body to the solids to hollow: the solids of the faces
     ///    and the bodies, each once, in the order of their names; each has to be a solid.
     /// 3. **The offset** of each solid ([`OperationsWorld::offset_solid`]): the faces chosen on it by 0, every other
     ///    face by the thickness, against its normal for walls inside and along it for walls outside. Its faces are
@@ -169,40 +171,12 @@ impl HollowFeature {
     /// # Cost
     /// The resolutions, and per solid its offset and a boolean with it.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let positive =
-            compare_exact(self.thickness, 0.0, "a thickness as given, checked against zero") == Ordering::Greater;
-        if !positive || !self.thickness.is_finite() {
-            return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
-                length: self.thickness,
-            }));
-        }
-        let mut open: Vec<FaceId> = Vec::new();
-        for index in 0..self.faces.len() {
-            for hit in ctx.resolve(index, EntityKind::Face, Need::Many)?.hits {
-                let Located::Face(face) = hit else {
-                    panic!("a reference to a face resolves to faces");
-                };
-                if !open.contains(&face) {
-                    open.push(face);
-                }
-            }
-        }
+        ParameterError::check_length(self.thickness).map_err(FeatureError::Parameter)?;
+        let open = ctx.resolve_faces(0..self.faces.len())?;
         let first_body = self.faces.len();
-        let mut solids: Vec<(Name, BodyId)> = ctx.resolve_bodies(first_body..first_body + self.bodies.len())?;
+        let bodies = ctx.resolve_bodies(first_body..first_body + self.bodies.len())?;
         let world = ctx.input().world();
-        for &face in &open {
-            let body = world.face(face).body();
-            if !solids.iter().any(|(_, b)| *b == body.id()) {
-                solids.push((body.name().clone(), body.id()));
-            }
-        }
-        solids.sort();
-        if let Some((name, _)) = solids
-            .iter()
-            .find(|(_, body)| world.body(*body).kind() != BodyKind::Solid)
-        {
-            return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
-        }
+        let solids = solids_of(world, bodies, &open)?;
         // A solid all of whose faces are open has no face left to become a wall.
         if let Some((name, _)) = solids
             .iter()
@@ -219,7 +193,13 @@ impl HollowFeature {
         let creator = ctx.creator().clone();
         let open_names: Vec<Name> = open.iter().map(|&f| world.face(f).name().clone()).collect();
         for (body_name, solid) in solids {
-            let distance = |face: FaceId| if open.contains(&face) { 0.0 } else { moved };
+            let image = |face: FaceId| {
+                if open.contains(&face) {
+                    FaceImage::identity()
+                } else {
+                    FaceImage::offset(moved)
+                }
+            };
             let name = |cell: SkinCell<'_>| match cell {
                 SkinCell::Body => body_name.clone(),
                 SkinCell::Face(source) if open_names.contains(source) => {
@@ -230,22 +210,9 @@ impl HollowFeature {
             };
             let offset = ctx
                 .operation(OperationKind::OffsetSolid, |world| {
-                    world.offset_solid(solid, distance, name)
+                    world.offset_solid(solid, image, name)
                 })
-                .map_err(|error| {
-                    let world = ctx.state().world();
-                    let (error, objects) = match error {
-                        SolidOffsetError::Skin(error) => (OperationError::Skin(error), skin_objects(world, error)),
-                        // The boolean ran on pieces of the solid that are gone again: its objects have no names.
-                        SolidOffsetError::Boolean(error) => (OperationError::Boolean(Box::new(error)), Vec::new()),
-                    };
-                    FeatureError::Operation(OperationFailure {
-                        operation: OperationKind::OffsetSolid,
-                        error,
-                        objects,
-                        position: None,
-                    })
-                })?;
+                .map_err(|error| offset_failure(ctx.state().world(), error))?;
             match self.side {
                 HollowSide::Inside if offset.is_empty() => {
                     return Err(FeatureError::Parameter(ParameterError::NoRoomForWalls {

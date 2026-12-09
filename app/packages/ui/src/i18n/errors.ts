@@ -15,6 +15,7 @@ import {
 import type { NoticeMessage } from '@purrametric/store';
 
 import {
+  formatNumber,
   isMessageKey,
   type MessageKey,
   listMessage,
@@ -23,6 +24,7 @@ import {
   type MessagePart,
   type MessageValues,
   messageText,
+  translate,
   translateMessage,
 } from './i18n';
 
@@ -47,27 +49,57 @@ function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameText
 }
 
 /**
- * The first segments of codes that wrap the error of another feature: where it arose (the instance of a pattern or the
- * image of a mirror, and the seed feature), with the objects and numbers of the wrapper first, then those of the error.
+ * A code that wraps another error: the segment of its own (`own`) is followed by the code of the wrapped error, which
+ * begins with `wraps` if the wrapper wraps errors of one family only. The objects and numbers of the wrapper come
+ * first, then those of the wrapped error.
  */
-const WRAPPERS: Readonly<
-  Record<string, { readonly key: MessageKey; readonly objects: number; readonly numbers: number }>
-> = {
-  Instance: { key: 'error.Instance', objects: 1, numbers: 2 },
-  Image: { key: 'error.Image', objects: 1, numbers: 0 },
-};
+interface Wrapper {
+  readonly own: string;
+  readonly wraps: string | null;
+  readonly key: MessageKey;
+  readonly objects: number;
+  readonly numbers: number;
+}
+
+/**
+ * The codes that wrap another error: where the error of a seed feature arose (the instance of a pattern or the image of
+ * a mirror, and the seed feature), and the row of a table of variables whose expression has the wrapped error.
+ */
+const WRAPPERS: readonly Wrapper[] = [
+  { own: 'Instance', wraps: null, key: 'error.Instance', objects: 1, numbers: 2 },
+  { own: 'Image', wraps: null, key: 'error.Image', objects: 1, numbers: 0 },
+  { own: 'Variable', wraps: 'Expression', key: 'error.Variable.Expression', objects: 0, numbers: 1 },
+];
+
+/** The wrapper of a code and the code it wraps, or none for a code that wraps nothing. */
+function wrapperOf(code: string): { readonly wrapper: Wrapper; readonly inner: string } | null {
+  for (const wrapper of WRAPPERS) {
+    const inner = code.startsWith(`${wrapper.own}.`) ? code.slice(wrapper.own.length + 1) : null;
+    if (inner !== null && (wrapper.wraps === null || inner.startsWith(`${wrapper.wraps}.`))) {
+      return { wrapper, inner };
+    }
+  }
+  return null;
+}
 
 /** The start of the code of a stored match that failed on the cage: the rest is the code of the error of the cage. */
 const STORED_MATCH_FAILURE = 'Subd.Match.';
 
 /**
  * The message of an error of the kernel, by its code; a code without a text shows a general text with the code. A code
- * that wraps the error of a seed feature in a copy (`WRAPPERS`) says where it arose and then words the error itself.
+ * that wraps another error (`WRAPPERS`: of a seed feature in a copy, of an expression in a row of a table of variables)
+ * says where it arose and then words the error itself. With the text of an expression as it was `entered`, the message
+ * of a name that is no variable names it.
  *
  * # Preconditions
  * None.
  */
-export function errorMessage(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): Message {
+export function errorMessage(
+  locale: Locale,
+  error: Revived<ErrorView>,
+  nameOf: NameTextOf,
+  entered: string | null = null,
+): Message {
   if (error.code.startsWith(STORED_MATCH_FAILURE)) {
     // The tool of a stored match failed on the cage: the number of the match first, then those of the error of the cage.
     const reason = subdErrorMessage(locale, {
@@ -78,9 +110,9 @@ export function errorMessage(locale: Locale, error: Revived<ErrorView>, nameOf: 
     });
     return translateMessage(locale, 'error.Subd.Match', { ...errorValues(locale, error, nameOf), reason });
   }
-  const [first, ...rest] = error.code.split('.');
-  const wrapper = first === undefined ? undefined : WRAPPERS[first];
-  if (wrapper !== undefined && rest.length > 0) {
+  const wrapped = wrapperOf(error.code);
+  if (wrapped !== null) {
+    const { wrapper } = wrapped;
     const own = {
       ...error,
       objects: error.objects.slice(0, wrapper.objects),
@@ -88,14 +120,22 @@ export function errorMessage(locale: Locale, error: Revived<ErrorView>, nameOf: 
     };
     const inner = {
       ...error,
-      code: rest.join('.'),
+      code: wrapped.inner,
       objects: error.objects.slice(wrapper.objects),
       numbers: error.numbers.slice(wrapper.numbers),
     };
     return translateMessage(locale, wrapper.key, {
       ...errorValues(locale, own, nameOf),
-      error: errorMessage(locale, inner, nameOf),
+      error: errorMessage(locale, inner, nameOf, entered),
     });
+  }
+  const [at, length] = error.numbers;
+  if (entered !== null && error.code === 'Expression.UnknownName' && at !== undefined && length !== undefined) {
+    // The kernel counts characters, as the user typed them, not the units of the string.
+    const name = Array.from(entered)
+      .slice(at, at + length)
+      .join('');
+    return translateMessage(locale, 'expression.unknownName', { name });
   }
   const key = `error.${error.code}`;
   return translateMessage(locale, isMessageKey(key) ? key : 'error.unknownCode', errorValues(locale, error, nameOf));
@@ -192,6 +232,7 @@ export function requestErrorMessage(locale: Locale, error: Revived<RequestError>
       });
     case 'refused':
     case 'sketch':
+    case 'expression':
       return errorMessage(locale, error.error, nameOf);
     case 'subd':
       return subdErrorMessage(locale, error.error);
@@ -226,6 +267,12 @@ export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: Na
       return translateMessage(locale, 'notice.opened');
     case 'stored':
       return translateMessage(locale, 'notice.stored', { name: message.name });
+    case 'stlWritten':
+      return translateMessage(locale, 'notice.stlWritten', {
+        file: message.file,
+        triangles: message.triangles,
+        deviation: `${formatNumber(locale, message.deviation)} ${translate(locale, 'unit.mm')}`,
+      });
     case 'libraryFailed':
       return translateMessage(locale, `notice.libraryFailed.${message.operation}`);
     case 'fileUnreadable':

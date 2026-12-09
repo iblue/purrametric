@@ -188,6 +188,19 @@ impl SketchFeature {
         &self.sketch
     }
 
+    /// Replaces the sketch, e.g. by one with the values of its driven dimensions.
+    ///
+    /// # Preconditions
+    /// `sketch` has the name of the feature and its space.
+    pub(crate) fn set_sketch(&mut self, sketch: Arc<Sketch>) {
+        assert!(
+            sketch.name() == self.sketch.name() && sketch.space() == self.sketch.space(),
+            "the sketch of {} keeps its name and space",
+            self.header.name().to_text()
+        );
+        self.sketch = sketch;
+    }
+
     /// The references: those of the placement ([`SketchPlacement::references`]), then the sources of the derivations
     /// of the sketch ([`Sketch::sources`]).
     pub fn references(&self) -> Vec<&Reference> {

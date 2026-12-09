@@ -24,7 +24,7 @@ use pm_topology::{BodyId, EdgeChain, EdgeId};
 use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
@@ -105,13 +105,9 @@ impl SweepFeature {
         &mut self.header
     }
 
-    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
-    /// feature does not have as it is (e.g. the second side of a one-sided extent).
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
-        match parameter {
-            FeatureParameter::Twist => Some(&mut self.twist),
-            _ => None,
-        }
+    /// The numbers the sweep has, to read or write: the angle of its twist.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Twist, NumberSlot::angle(&mut self.twist))]
     }
 
     /// Takes the sweep into a mirror image: a reflection reverses the sense of the twist.
@@ -188,12 +184,13 @@ impl SweepFeature {
     ///    ([`SweepFeature::PATH_KINDS`]); entities of one sketch alone joined into one chain
     ///    ([`pm_sketch::Sketch::path`]), otherwise into chains per sketch, carried into space, and each construction
     ///    curve a chain of its own ([`pm_sketch::SketchPath::of_curve`]), joined there where their ends meet within the
-    ///    linear resolution ([`pm_sketch::SketchPath::joined`]); each segment with the direction its frame takes its
-    ///    binormal from (the normal of the plane of its curve, the axis of a helix; for a curve in space the direction
-    ///    of [`SweepFeature::direction`], else none, the frame that does not turn about the path), and the twist as a
-    ///    rate: the whole angle over the length of the path, the sum of the lengths of its pieces; on a closed path
-    ///    without corners on top of the least twist that brings the profile back unturned by the frames, which in space
-    ///    turn about the path as they go round ([`SweepPath::frames_closed`]).
+    ///    linear resolution ([`pm_sketch::SketchPath::joined`]); each segment taken as its spine ([`SweepPath::new`]:
+    ///    a curve on the Faces of a Surface Sketch without its higher derivatives by its fit in space), with the
+    ///    direction its frame takes its binormal from (the normal of the plane of its curve, the axis of a helix; for a
+    ///    curve in space the direction of [`SweepFeature::direction`], else none, the frame that does not turn about
+    ///    the path), and the twist as a rate: the whole angle over the length of the path, the sum of the lengths of
+    ///    its spines; on a closed path without corners on top of the least twist that brings the profile back unturned
+    ///    by the frames, which in space turn about the path as they go round ([`SweepPath::frames_closed`]).
     /// 4. **Start:** the profile begins its way where the path meets the plane of the profile nearest to the profile
     ///    (the middle of the box of its loops or contours; the plane of curves of a spatial sketch or of edges is read
     ///    from them, see the module): at an end of an open path or a point between two entities
@@ -904,28 +901,29 @@ fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]
     })
 }
 
-/// The path `path` in space, by the transform `place` from its coordinates, each segment carried by the direction of
-/// its own (the normal of its plane, the axis of a helix) or, a curve in space without one, by the direction `chosen`
-/// in space or else the frame that does not turn about the path, twisted by the whole angle `twist` over its length;
-/// a closed path on top of the least twist that brings the profile back unturned by its frames, where it takes a twist
-/// ([`SweepPath::frames_closed`]), so that it closes where `twist` makes whole turns.
+/// The path `path` in space, by the transform `place` from its coordinates, with the spines of its segments
+/// ([`SweepPath::new`]), each segment carried by the direction of its own (the normal of its plane, the axis of a
+/// helix) or, a curve in space without one, by the direction `chosen` in space or else the frame that does not turn
+/// about the path, twisted by the whole angle `twist` over its length; a closed path on top of the least twist that
+/// brings the profile back unturned by its frames, where it takes a twist ([`SweepPath::frames_closed`]), so that it
+/// closes where `twist` makes whole turns.
 ///
 /// # Errors
-/// Those of [`SweepPath::frames_closed`]: a segment that is no motion of the profile.
+/// Those of [`SweepPath::new`] and [`SweepPath::frames_closed`]: a segment that is no motion of the profile.
 fn swept_path(path: &SketchPath, place: &Transform, twist: f64, chosen: Option<Vec3>) -> Result<SweepPath, SweepError> {
-    let length = path
-        .chain
-        .length()
-        .expect("an entity of a sketch has its length in closed form or converges");
     let directions = path
         .directions
         .iter()
         .map(|n| n.map(|n| place.apply_vector(n)).or(chosen))
         .collect();
+    let swept = SweepPath::new(path.chain.transformed(place), directions, 0.0)?;
+    let length = swept
+        .chain
+        .length()
+        .expect("a spine is an entity of a sketch or its fit, with its length in closed form or converging");
     SweepPath {
-        chain: path.chain.transformed(place),
-        directions,
         twist: twist / length,
+        ..swept
     }
     .frames_closed()
 }

@@ -11,11 +11,15 @@ import type { MeshQualityView } from "./MeshQualityView";
 import type { NameId } from "./NameId";
 import type { NameNode } from "./NameNode";
 import type { NamedBody } from "./NamedBody";
+import type { NumberKindView } from "./NumberKindView";
 import type { SketchOp } from "./SketchOp";
+import type { StlAccuracyView } from "./StlAccuracyView";
+import type { StlFormatView } from "./StlFormatView";
 import type { SubdElement } from "./SubdElement";
 import type { SubdExport } from "./SubdExport";
 import type { SubdOp } from "./SubdOp";
 import type { SubdSelectQuery } from "./SubdSelectQuery";
+import type { VariableView } from "./VariableView";
 import type { ViewKind } from "./ViewKind";
 
 /**
@@ -45,7 +49,19 @@ product: string,
 /**
  * The solids, each with the name the file gives it (as the user sees it), in the order of the file.
  */
-bodies: Array<NamedBody>, } | { "type": "openPart", 
+bodies: Array<NamedBody>, } | { "type": "exportStl", 
+/**
+ * The solids, each with the name an ASCII file gives it (as the user sees it), in the order of the file.
+ */
+bodies: Array<NamedBody>, 
+/**
+ * The largest deviation of the file from the solids, and the largest angle between neighbouring normals.
+ */
+accuracy: StlAccuracyView, 
+/**
+ * Binary or ASCII.
+ */
+format: StlFormatView, } | { "type": "openPart", 
 /**
  * The content of a file written by [`RequestBody::SavePart`].
  */
@@ -324,7 +340,25 @@ name: string,
 /**
  * The file of the font (TrueType).
  */
-data: Bytes, } | { "type": "captureBug", 
+data: Bytes, } | { "type": "evaluate", 
+/**
+ * The expression as typed, with or without a leading `=`.
+ */
+text: string, 
+/**
+ * The kind of the number it is typed for.
+ */
+kind: NumberKindView, } | { "type": "evaluateVariables", 
+/**
+ * The table, with the names as the dialog shows them.
+ */
+variables: Array<VariableView>, 
+/**
+ * Variables renamed since the expressions of `variables` were written, as pairs (old name, new name): every
+ * expression that names the first names the second afterwards, where the second is the valid name of exactly
+ * one row.
+ */
+renames: Array<[string, string]>, } | { "type": "captureBug", 
 /**
  * The change of the feature list the user is drafting on a page of a feature, if any. Ignored while a sketch
  * is open: then the attempt is the open sketch.

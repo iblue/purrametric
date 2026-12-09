@@ -1,8 +1,9 @@
 // The reusable fields the pages of the feature settings are built from: sections, lengths and angles with their unit
-// in the field (stepped by the wheel), whole numbers typed in, toggle buttons, check boxes, choices as a list, as icons or as a list with icons,
-// values shown as they are, selection boxes that take objects picked in the 3D view, and lists of objects the page only
-// shows.
-import type { NameId } from '@purrametric/protocol';
+// in the field (stepped by the wheel), whole numbers typed in (both also as expressions the kernel evaluates), toggle
+// buttons, check boxes, choices as a list, as icons or as a list with icons, values shown as they are, selection boxes
+// that take objects picked in the 3D view, and lists of objects the page only shows.
+import type { FeatureParameter, NameId, NumberKindView, Revived } from '@purrametric/protocol';
+import { expressionOf, sameParameter } from '@purrametric/store';
 import {
   type ChangeEvent,
   type KeyboardEvent,
@@ -15,9 +16,22 @@ import {
 } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
-import { formatNumber, type MessageKey } from '../i18n/i18n';
+import { errorMessage } from '../i18n/errors';
+import { formatNumber, type MessageKey, messageText } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
-import { displayValue, enteredWireValue, type ExpressionUnit, type ValueRange } from './expression';
+import {
+  displayValue,
+  drivenText,
+  errorPlace,
+  evaluatedWireValue,
+  type ExpressionUnit,
+  numberKind,
+  plainNumber,
+  plainWireValue,
+  type ValueRange,
+  withinRange,
+} from './expression';
+import { type Evaluation, useEvaluation } from './evaluation';
 import { itemName, type PickedItem, type SpecField } from './feature-module';
 import { stepped, WheelSteps } from './stepping';
 
@@ -52,16 +66,29 @@ export interface MeasureFieldProps {
   readonly label: MessageKey;
   /** The quantity and its input unit: mm, degrees or g/cm³; angles and densities are converted for the wire. */
   readonly unit: ExpressionUnit;
-  /** The value on the wire: millimetres, radians or g/mm³. */
-  readonly value: number;
+  /** The value on the wire: millimetres, radians or g/mm³; none for a field that may stay empty (see `clear`). */
+  readonly value: number | null;
   /** Called with every valid value the user types: one of `range`, on the wire. */
   readonly change: (value: number) => void;
+  /**
+   * Called when the user empties the field, for a value that may be absent; without it an empty field is an invalid
+   * entry. The field is empty while the value is none.
+   */
+  readonly clear?: () => void;
+  /** What an empty field shows in place of a value, on the wire: e.g. the value the kernel takes where none is given. */
+  readonly placeholder?: number | undefined;
   /** The values the field accepts; by default `positive`, the range of lengths and of the angles of a turn. */
   readonly range?: ValueRange;
   /** A control in front of the input that belongs to the value, e.g. the button that reverses its direction. */
   readonly leading?: ReactNode;
   /** Whether the value is why the feature failed: the field is marked, as an invalid entry is. */
   readonly invalid?: boolean;
+  /**
+   * The number of the feature of the open page the field enters, if it is one: an expression typed into it goes with
+   * the draft (see `FeatureDraft.expressions`), and an expression the number follows is shown. Without it the field
+   * only takes the value of what is typed, e.g. outside the part.
+   */
+  readonly number?: Revived<FeatureParameter>;
 }
 
 /** The unit shown in a field of each kind of value. */
@@ -78,19 +105,24 @@ export const UNIT_LABELS: Readonly<Record<ExpressionUnit, MessageKey>> = {
 
 /**
  * Steps the value by the wheel turned over the input (see `WheelSteps` and `stepped`): a millimetre or a degree per
- * notch, up when turned away from the user. The wheel does not scroll the page meanwhile.
+ * notch, up when turned away from the user. The wheel does not scroll the page meanwhile. A number that follows an
+ * expression is not stepped: its value is the expression's.
  */
 function useWheelSteps(
   input: HTMLInputElement | null,
   unit: ExpressionUnit,
   range: ValueRange,
-  value: number,
+  value: number | null,
   change: (v: number) => void,
+  driven: boolean,
 ) {
   const turned = useEffectEvent((event: WheelEvent, wheel: WheelSteps) => {
     event.preventDefault();
+    if (value === null) {
+      return;
+    }
     const steps = wheel.steps(event);
-    const next = steps === 0 ? value : stepped(unit, value, steps, range);
+    const next = steps === 0 || driven ? value : stepped(unit, value, steps, range);
     if (next !== value) {
       change(next);
     }
@@ -107,34 +139,249 @@ function useWheelSteps(
   }, [input]);
 }
 
+/** What a field of a number needs to know of its number (see `useNumberEntry`). */
+interface NumberEntryOptions {
+  /** The kind the kernel evaluates an expression typed into the field as. */
+  readonly kind: NumberKindView;
+  /** The number of the feature of the open page the field enters, if it is one. */
+  readonly number: Revived<FeatureParameter> | undefined;
+  /** The value on the wire; none for a number that may be absent, which an empty field stands for (see `clear`). */
+  readonly value: number | null;
+  /**
+   * Called when the user empties the field, for a number that may be absent; without it an empty field is an entry
+   * the field does not take.
+   */
+  readonly clear?: (() => void) | undefined;
+  /** The text of a value on the wire as the field shows it. */
+  readonly format: (value: number) => string;
+  /** Whether `text` is a plain number, which the field takes without the kernel. */
+  readonly isPlain: (text: string) => boolean;
+  /** The value on the wire of a plain number `text`, none if the field does not take it. */
+  readonly plain: (text: string) => number | null;
+  /** The value on the wire of the kernel's evaluation of an expression, none if the field does not take it. */
+  readonly evaluated: (value: number) => number | null;
+  /** Called with every value the field takes. */
+  readonly change: (value: number) => void;
+}
+
+/** What a field of a number shows (see `useNumberEntry`). */
+interface NumberEntry {
+  /** The properties of the input. */
+  readonly input: {
+    readonly ref: (input: HTMLInputElement | null) => void;
+    readonly value: string;
+    readonly onChange: (event: ChangeEvent<HTMLInputElement>) => void;
+    readonly onFocus: () => void;
+    readonly onBlur: () => void;
+  };
+  /** The input element, once it is mounted. */
+  readonly element: HTMLInputElement | null;
+  /** Whether the entry is not taken: no number of the field, or an expression with an error. */
+  readonly invalid: boolean;
+  /** Why the expression has no value, for the tooltip of the input; none without such an error. */
+  readonly error: string | null;
+  /** Whether the kernel's answer for the expression typed is awaited. */
+  readonly pending: boolean;
+  /** The expression of variables the number follows while the field is not being edited, none if it follows none. */
+  readonly driven: string | null;
+  /** Whether the number follows an expression of variables, edited or not. */
+  readonly follows: boolean;
+}
+
+/**
+ * What a field of a number does with what the user types. A plain number is taken as it is, in the unit of the field.
+ * Anything more is an expression: the field asks the kernel for its value (`useEvaluation`), is pending until the
+ * answer, and then takes the value or marks the error at its place in the text. A field of a number of the open page
+ * also puts the expression into the draft at once, so that a commit before the answer sends the text; an expression
+ * that names no variable leaves only its value once the kernel has answered. A number that may be absent (see
+ * `clear`) is absent while its field is empty: the draft keeps expressions of present numbers only, so an expression
+ * typed into the empty field goes into the draft once the kernel's value has made the number present, and a commit
+ * before that answer takes the number as absent. A number that follows an expression shows its value with the mark Σ,
+ * and `=` with the expression while it is edited.
+ */
+function useNumberEntry(options: NumberEntryOptions): NumberEntry {
+  const { app } = useUiContext();
+  const locale = useUi((state) => state.locale);
+  const nameLabel = useNameLabel();
+  const { kind, number, value, format, isPlain, plain } = options;
+  const expression = useAppState((state) =>
+    number === undefined || state.mode.kind !== 'editFeature'
+      ? null
+      : expressionOf(state.mode.draft.expressions, number),
+  );
+  // The kernel refused the expression of the number with the preview of the draft.
+  const refused = useAppState((state) => {
+    if (number === undefined || state.mode.kind !== 'editFeature' || state.mode.draft.preview.status !== 'refused') {
+      return null;
+    }
+    const { error } = state.mode.draft.preview;
+    return error.type === 'expression' && error.number !== null && sameParameter(error.number, number)
+      ? error.error
+      : null;
+  });
+  const [element, setElement] = useState<HTMLInputElement | null>(null);
+  const { clear } = options;
+  // The text of a value: empty for an absent one.
+  const textOf = (wire: number | null) => (wire === null ? '' : format(wire));
+  const [text, setText] = useState(() => textOf(value));
+  const [focused, setFocused] = useState(false);
+  // The value of the text typed, which a change from outside does not replace.
+  const [typed, setTyped] = useState<number | null>(value);
+  const [shown, setShown] = useState(value);
+  if (shown !== value) {
+    // A value changed from outside (e.g. switching the extent) replaces what is shown, unless it is what was typed.
+    setShown(value);
+    if (value !== typed) {
+      setText(textOf(value));
+      setTyped(value);
+    }
+  }
+  const empty = text.trim() === '';
+  const plainText = isPlain(text) || empty;
+  // The kernel's value is taken as typed; an expression that names no variable leaves only its value.
+  const answered = (answer: Evaluation) => {
+    if (answer.status !== 'value') {
+      return;
+    }
+    const next = options.evaluated(answer.value);
+    setTyped(next);
+    if (next === null) {
+      return;
+    }
+    if (next !== value) {
+      options.change(next);
+    }
+    if (number === undefined) {
+      return;
+    }
+    if (!answer.namesVariable && expression === text) {
+      app.actions.setExpression(number, null);
+    } else if (answer.namesVariable && value === null) {
+      // The number was absent, so its expression goes with the draft once its value made it present.
+      app.actions.setExpression(number, text);
+    }
+  };
+  const evaluation = useEvaluation(plainText ? null : text, kind, answered);
+  const failure = evaluation.status === 'error' ? evaluation.error : null;
+  const error = failure ?? refused;
+  // Marks where the error lies in the text while it is edited.
+  useEffect(() => {
+    const place = error === null ? null : errorPlace(error, text);
+    if (element !== null && focused && place !== null && document.activeElement === element) {
+      element.setSelectionRange(place[0], place[1]);
+    }
+  }, [element, error, focused, text]);
+  // An empty field is taken where the number may be absent.
+  const untaken = plainText
+    ? !(empty && clear !== undefined) && plain(text) === null
+    : evaluation.status === 'value' && options.evaluated(evaluation.value) === null;
+  const driven = focused ? null : expression;
+  return {
+    input: {
+      ref: setElement,
+      value: driven === null || value === null ? text : format(value),
+      onChange: (event) => {
+        const next = event.target.value;
+        setText(next);
+        if (next.trim() === '' && clear !== undefined) {
+          // The number goes, and the draft drops its expression with it.
+          setTyped(null);
+          clear();
+          return;
+        }
+        if (isPlain(next) || next.trim() === '') {
+          const own = plain(next);
+          setTyped(own);
+          if (own !== null) {
+            options.change(own);
+          }
+          if (number !== undefined && expression !== null) {
+            app.actions.setExpression(number, null);
+          }
+          return;
+        }
+        // An expression: it goes with the draft at once if the number is present, its value comes from the kernel.
+        if (number !== undefined && value !== null) {
+          app.actions.setExpression(number, next);
+        }
+      },
+      onFocus: () => {
+        setFocused(true);
+        if (expression !== null) {
+          setText(drivenText(expression));
+        }
+      },
+      onBlur: () => setFocused(false),
+    },
+    element,
+    invalid: untaken || error !== null,
+    error: error === null ? null : messageText(errorMessage(locale, error, nameLabel, text)),
+    pending: evaluation.status === 'pending',
+    driven,
+    follows: expression !== null,
+  };
+}
+
+/** Properties of the marks of a field of a number: the expression it follows and whether its value is awaited. */
+interface EntryMarksProps {
+  readonly entry: NumberEntry;
+}
+
+/** The mark Σ of a field whose number follows an expression, with the expression as its tooltip. */
+function DrivenMark({ entry }: EntryMarksProps) {
+  const t = useTranslate();
+  if (entry.driven === null) {
+    return null;
+  }
+  return (
+    <span className="pm-driven" title={t('field.driven', { expression: entry.driven })}>
+      {t('field.drivenMark')}
+    </span>
+  );
+}
+
+/** The class of the input of a field of a number: invalid, or pending until the kernel answers. */
+function entryClass(entry: NumberEntry, invalid: boolean): string {
+  return `pm-input${entry.invalid || invalid ? ' invalid' : ''}${entry.pending ? ' pending' : ''}`;
+}
+
 /**
  * A length or an angle of a range (positive unless the field says otherwise), its unit inside the field. The user
- * types a number or an expression with units, as for a dimension (see `evaluateExpression`); an invalid entry, or one
- * outside the range, is marked and not passed on. The wheel over the input steps the value by a millimetre or a degree.
+ * types a plain number in the unit of the field, or an expression the kernel evaluates (see `useNumberEntry`); an
+ * entry without a value or outside the range is marked and not passed on. The wheel over the input steps the value by
+ * a millimetre or a degree.
  */
 export function MeasureField({
   label,
   unit,
   value,
   change,
+  clear,
+  placeholder,
   range = 'positive',
   leading,
   invalid = false,
+  number,
 }: MeasureFieldProps) {
   const t = useTranslate();
-  const [input, setInput] = useState<HTMLInputElement | null>(null);
-  useWheelSteps(input, unit, range, value, change);
   const locale = useUi((state) => state.locale);
-  const [text, setText] = useState(() => formatNumber(locale, displayValue(unit, value)));
-  const [shown, setShown] = useState(value);
-  if (shown !== value) {
-    // A value changed from outside (e.g. switching the extent) replaces what is shown, unless it is what was typed.
-    setShown(value);
-    if (enteredWireValue(text, unit, range) !== value) {
-      setText(formatNumber(locale, displayValue(unit, value)));
-    }
-  }
-  const valid = enteredWireValue(text, unit, range) !== null;
+  const format = (wire: number) => formatNumber(locale, displayValue(unit, wire));
+  const entry = useNumberEntry({
+    kind: numberKind(unit),
+    number,
+    value,
+    clear,
+    format,
+    isPlain: (text) => plainNumber(text) !== null,
+    plain: (text) => plainWireValue(text, unit, range),
+    evaluated: (evaluated) => {
+      const wire = evaluatedWireValue(unit, evaluated);
+      return withinRange(range, wire) ? wire : null;
+    },
+    change,
+  });
+  // The wheel steps from the value, or from what an empty field shows in its place.
+  useWheelSteps(entry.element, unit, range, value ?? placeholder ?? null, change, entry.follows);
   // Not a wrapping label: a click on the label would also press a button in front of the input.
   const id = useId();
   return (
@@ -147,19 +394,15 @@ export function MeasureField({
         <span className="pm-unit-input">
           <input
             id={id}
-            ref={setInput}
-            className={`pm-input${valid && !invalid ? '' : ' invalid'}`}
-            aria-invalid={!valid || invalid}
+            {...entry.input}
+            className={entryClass(entry, invalid)}
+            aria-invalid={entry.invalid || invalid}
+            aria-busy={entry.pending}
+            title={entry.error ?? undefined}
             inputMode="decimal"
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value);
-              const next = enteredWireValue(event.target.value, unit, range);
-              if (next !== null) {
-                change(next);
-              }
-            }}
+            placeholder={placeholder === undefined ? undefined : format(placeholder)}
           />
+          <DrivenMark entry={entry} />
           <span className="pm-unit">{t(UNIT_LABELS[unit])}</span>
         </span>
       </span>
@@ -178,6 +421,8 @@ export interface WholeNumberFieldProps {
   readonly change: (value: number) => void;
   /** Whether the value is why the feature failed: the field is marked, as an invalid entry is. */
   readonly invalid?: boolean;
+  /** The number of the feature of the open page the field enters, if it is one (see `MeasureFieldProps.number`). */
+  readonly number?: Revived<FeatureParameter>;
 }
 
 /**
@@ -196,21 +441,30 @@ export function enteredWholeNumber(text: string, min: number, max = Number.MAX_S
 }
 
 /**
- * A whole number of at least `min` and at most `max`, typed in, e.g. the number of instances of a pattern. An entry that
- * is no such number is marked and not passed on.
+ * A whole number of at least `min` and at most `max`, typed in, e.g. the number of instances of a pattern, or an
+ * expression the kernel evaluates as a count (see `useNumberEntry`). An entry that is no such number is marked and not
+ * passed on.
  */
-export function WholeNumberField({ label, value, min, max, change, invalid = false }: WholeNumberFieldProps) {
+export function WholeNumberField({
+  label,
+  value,
+  min,
+  max = Number.MAX_SAFE_INTEGER,
+  change,
+  invalid = false,
+  number,
+}: WholeNumberFieldProps) {
   const t = useTranslate();
-  const [text, setText] = useState(() => String(value));
-  const [shown, setShown] = useState(value);
-  if (shown !== value) {
-    // A value changed from outside replaces what is shown, unless it is what was typed.
-    setShown(value);
-    if (enteredWholeNumber(text, min, max) !== value) {
-      setText(String(value));
-    }
-  }
-  const valid = enteredWholeNumber(text, min, max) !== null;
+  const entry = useNumberEntry({
+    kind: 'count',
+    number,
+    value,
+    format: String,
+    isPlain: (text) => /^\s*\d+\s*$/.test(text),
+    plain: (text) => enteredWholeNumber(text, min, max),
+    evaluated: (count) => (count >= min && count <= max ? count : null),
+    change,
+  });
   const id = useId();
   return (
     <div className="pm-row">
@@ -218,20 +472,18 @@ export function WholeNumberField({ label, value, min, max, change, invalid = fal
         {t(label)}
       </label>
       <span className="pm-field">
-        <input
-          id={id}
-          className={`pm-input${valid && !invalid ? '' : ' invalid'}`}
-          aria-invalid={!valid || invalid}
-          inputMode="numeric"
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            const next = enteredWholeNumber(event.target.value, min);
-            if (next !== null) {
-              change(next);
-            }
-          }}
-        />
+        <span className="pm-unit-input">
+          <input
+            id={id}
+            {...entry.input}
+            className={entryClass(entry, invalid)}
+            aria-invalid={entry.invalid || invalid}
+            aria-busy={entry.pending}
+            title={entry.error ?? undefined}
+            inputMode="numeric"
+          />
+          <DrivenMark entry={entry} />
+        </span>
       </span>
     </div>
   );
@@ -243,16 +495,18 @@ export interface DirectionToggleProps {
   readonly change: (pressed: boolean) => void;
   /** What it reverses, as its tooltip; by default the direction of the feature. */
   readonly label?: MessageKey;
+  /** What each state means, as its tooltip instead of the label, where the label alone does not say it. */
+  readonly hint?: MessageKey;
 }
 
 /** A small button with the flip icon that is either pressed or not: it reverses a direction or a side of a feature. */
-export function DirectionToggle({ pressed, change, label = 'pm.reverse' }: DirectionToggleProps) {
+export function DirectionToggle({ pressed, change, label = 'pm.reverse', hint }: DirectionToggleProps) {
   const t = useTranslate();
   return (
     <button
       type="button"
       className={`pm-toggle${pressed ? ' active' : ''}`}
-      title={t(label)}
+      title={t(hint ?? label)}
       aria-label={t(label)}
       aria-pressed={pressed}
       onClick={() => change(!pressed)}

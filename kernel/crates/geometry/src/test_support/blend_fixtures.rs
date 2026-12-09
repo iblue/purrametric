@@ -216,7 +216,7 @@ pub(crate) fn box_round_beyond() -> BlendSurface {
 pub(crate) fn growing() -> BlendSurface {
     let (front, top, edge) = box_parts();
     let negative = |s: Surface| (s, NormalSide::Negative);
-    let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
+    let law = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
     let d = definition(negative(front), negative(top), circular(law), edge, (0.0, 10.0));
     surface_from(d, include_str!("blend_fixtures/growing.txt"))
 }

@@ -1,0 +1,18 @@
+description = "The block of 40 by 40 by 20 whose vertical edge at (40, 40) is rounded by 5, the side at y = 40 drafted 3° along tangent about its bottom: the round and the other side beside it are drafted with it, the round a cone tangent to both."
+
+# Checked by hand: at the height z the two drafted sides are 40 − d from the origin and the round about (35, 35)
+# has the radius 5 − d, d = z tan 3°: the section (40 − d)² − (1 − π / 4)(5 − d)², integrated over [0, 20],
+# 31082.421; area the bottom, the top, the two upright sides of 800 − 200 tan 3°, the two drafted flats of
+# 35 · 20 / cos 3° and the half cone π / 2 · (100 − 200 tan 3°) / cos 3°, 6230.296; the centroid at
+# x = y = 19.688125, z = 9.913413 by the moments of the sections.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 31082.42063846106
+area = 6230.296073233032
+centroid = [19.68812467608597, 19.68812467608597, 9.9134127673356]
