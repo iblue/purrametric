@@ -134,6 +134,21 @@ describe('a number field', () => {
     });
   });
 
+  it('marks the place of an error under the text and leaves the caret where the user types', async () => {
+    // The kernel reads the text without its trailing space, so an operand missing at the end lies on that space.
+    const error = { code: 'Expression.Syntax', objects: [], numbers: [4], position: null };
+    renderShell({ answer: scripted({ '10 + ': { result: { type: 'error', error }, namesVariable: false } }) });
+    const field = await lengthField();
+    field.focus();
+    fireEvent.change(field, { target: { value: '10 + ' } });
+    field.setSelectionRange(5, 5);
+    await waitFor(() => expect(field.classList).toContain('invalid'));
+    // The answer took neither the caret nor a selection, so that the next keystroke adds to the text.
+    expect([field.selectionStart, field.selectionEnd]).toEqual([5, 5]);
+    const marked = field.parentElement?.querySelector('.pm-error-chars');
+    expect(marked?.textContent).toBe(' ');
+  });
+
   it('shows a driven value with Σ and its expression as the tooltip, and = with it when edited', async () => {
     renderShell({ answer: scripted({}, [{ number: { type: 'extent' }, expression: 'w/2' }]) });
     const field = await lengthField();

@@ -770,6 +770,27 @@ button {
 .dim-editor input.pending {
   border-style: dashed;
 }
+/*
+ * The place of an error in the text of a field: a copy of the text over the input, in its font and padding, invisible
+ * but for the wavy underline of the error's characters.
+ */
+.pm-error-place {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: pre;
+  color: transparent;
+  background: transparent;
+  border-color: transparent;
+  pointer-events: none;
+}
+.pm-error-place > span {
+  display: inline-block;
+}
+.pm-error-chars {
+  text-decoration: underline wavy var(--err);
+  text-decoration-skip-ink: none;
+}
 /* The mark of a number that follows an expression of variables, inside its field before the unit. */
 .pm-driven {
   position: absolute;

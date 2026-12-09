@@ -8,6 +8,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
   type ReactNode,
+  type UIEvent,
   useEffect,
   useEffectEvent,
   useId,
@@ -180,6 +181,7 @@ interface NumberEntry {
     readonly onChange: (event: ChangeEvent<HTMLInputElement>) => void;
     readonly onFocus: () => void;
     readonly onBlur: () => void;
+    readonly onScroll: (event: UIEvent<HTMLInputElement>) => void;
   };
   /** The input element, once it is mounted. */
   readonly element: HTMLInputElement | null;
@@ -189,6 +191,12 @@ interface NumberEntry {
   readonly error: string | null;
   /** Whether the kernel's answer for the expression typed is awaited. */
   readonly pending: boolean;
+  /** Where the error lies in the text shown, as the start and end of its characters; none without a placed error. */
+  readonly place: readonly [number, number] | null;
+  /** The text the field shows, which `place` counts in. */
+  readonly shown: string;
+  /** How far the text of the input is scrolled to the left, in CSS pixels, so that the mark of `place` follows it. */
+  readonly scrolled: number;
   /** The expression of variables the number follows while the field is not being edited, none if it follows none. */
   readonly driven: string | null;
   /** Whether the number follows an expression of variables, edited or not. */
@@ -204,7 +212,9 @@ interface NumberEntry {
  * text: a number that may be absent (see `absent`) is absent while its field is empty, and an entry into the empty
  * field makes it present, an expression at the value the field showed in its place, which the kernel replaces with the
  * value of the expression within every preview and edit. A number that follows an expression shows its value with the
- * mark Σ, and `=` with the expression while it is edited.
+ * mark Σ, and `=` with the expression while it is edited. The place of an error is marked under the text
+ * (`ErrorPlaceMark`); the caret and the selection stay the user's, so that an answer arriving while the user types
+ * never turns the next keystroke into a replacement.
  */
 function useNumberEntry(options: NumberEntryOptions): NumberEntry {
   const { app } = useUiContext();
@@ -268,22 +278,17 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
   const evaluation = useEvaluation(plainText ? null : text, kind, answered);
   const failure = evaluation.status === 'error' ? evaluation.error : null;
   const error = failure ?? refused;
-  // Marks where the error lies in the text while it is edited.
-  useEffect(() => {
-    const place = error === null ? null : errorPlace(error, text);
-    if (element !== null && focused && place !== null && document.activeElement === element) {
-      element.setSelectionRange(place[0], place[1]);
-    }
-  }, [element, error, focused, text]);
+  const [scrolled, setScrolled] = useState(0);
   // An empty field is taken where the number may be absent.
   const untaken = plainText
     ? !(empty && absent !== undefined) && plain(text) === null
     : evaluation.status === 'value' && options.evaluated(evaluation.value) === null;
   const driven = focused ? null : expression;
+  const shownText = driven === null || value === null ? text : format(value);
   return {
     input: {
       ref: setElement,
-      value: driven === null || value === null ? text : format(value),
+      value: shownText,
       onChange: (event) => {
         const next = event.target.value;
         setText(next);
@@ -321,11 +326,15 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
         }
       },
       onBlur: () => setFocused(false),
+      onScroll: (event) => setScrolled(event.currentTarget.scrollLeft),
     },
     element,
     invalid: untaken || error !== null,
     error: error === null ? null : messageText(errorMessage(locale, error, nameLabel, text)),
     pending: evaluation.status === 'pending',
+    place: error === null || shownText !== text ? null : errorPlace(error, text),
+    shown: shownText,
+    scrolled,
     driven,
     follows: expression !== null,
   };
@@ -334,6 +343,37 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
 /** Properties of the marks of a field of a number: the expression it follows and whether its value is awaited. */
 interface EntryMarksProps {
   readonly entry: NumberEntry;
+}
+
+/** Properties of the mark of the place of an error in the text of a field. */
+export interface ErrorPlaceMarkProps {
+  /** The text the field shows. */
+  readonly text: string;
+  /** Where the error lies in `text`, as the start and end of its characters; none for no mark. */
+  readonly place: readonly [number, number] | null;
+  /** How far the text of the field is scrolled to the left, in CSS pixels. */
+  readonly scrolled: number;
+}
+
+/**
+ * The mark under the characters of an error in the text of a field: a copy of the text laid over the input, invisible
+ * but for the underline of the error's characters, in the input's font and padding. An error at the end of the text
+ * (e.g. an operand missing) is marked as one character's width after it. It takes no pointer and no focus.
+ */
+export function ErrorPlaceMark({ text, place, scrolled }: ErrorPlaceMarkProps) {
+  if (place === null) {
+    return null;
+  }
+  const [start, end] = place;
+  const marked = text.slice(start, end);
+  return (
+    <span className="pm-input pm-error-place" aria-hidden="true">
+      <span style={{ transform: `translateX(${-scrolled}px)` }}>
+        {text.slice(0, start)}
+        <span className="pm-error-chars">{marked === '' ? '\u00a0' : marked}</span>
+      </span>
+    </span>
+  );
 }
 
 /** The mark Σ of a field whose number follows an expression, with the expression as its tooltip. */
@@ -410,6 +450,7 @@ export function MeasureField({
             inputMode="decimal"
             placeholder={absent === undefined ? undefined : format(absent.shown)}
           />
+          <ErrorPlaceMark text={entry.shown} place={entry.place} scrolled={entry.scrolled} />
           <DrivenMark entry={entry} />
           <span className="pm-unit">{t(UNIT_LABELS[unit])}</span>
         </span>
@@ -491,6 +532,7 @@ export function WholeNumberField({
             title={entry.error ?? undefined}
             inputMode="numeric"
           />
+          <ErrorPlaceMark text={entry.shown} place={entry.place} scrolled={entry.scrolled} />
           <DrivenMark entry={entry} />
         </span>
       </span>
