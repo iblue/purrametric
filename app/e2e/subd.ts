@@ -279,7 +279,10 @@ export async function startNewPart(page: Page, url: string): Promise<void> {
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'New', exact: true }).click();
-  await expect.poll(async () => (await snapshot(page)).features).toEqual([]);
+  // The kernel answers the new part before anything else starts: its answer returns the page to the model, which would
+  // end a mode opened before it. The empty part the page held before is no sign of that answer.
+  await settled(page);
+  expect((await snapshot(page)).features).toEqual([]);
 }
 
 /** Opens the tab SubD. */

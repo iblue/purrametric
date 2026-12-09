@@ -35,7 +35,10 @@ export async function openSketch(page: Page, url: string): Promise<void> {
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'New', exact: true }).click();
-  await expect.poll(async () => (await snapshot(page)).features).toEqual([]);
+  // The kernel answers the new part before the sketch starts: its answer returns the page to the model, which would
+  // close a sketch started before it. The empty part the page held before is no sign of that answer.
+  await settled(page);
+  expect((await snapshot(page)).features).toEqual([]);
   await page.getByRole('button', { name: 'Sketch', exact: true }).click();
   await page.locator('.pm-ok').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');

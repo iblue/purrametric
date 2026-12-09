@@ -23,9 +23,13 @@ const WINDOW_WIDTHS = [1280, 1920] as const;
 /** The height of the windows, in CSS pixels. */
 const WINDOW_HEIGHT = 800;
 
-/** Waits until the page is connected to the kernel. */
+/**
+ * Waits until the page is connected to the kernel and holds the part it opens then (the kept one, or a new one): the
+ * commands of the model are enabled only with a part, and the connection comes before it.
+ */
 async function connected(page: Page): Promise<void> {
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
+  await expect.poll(() => page.evaluate(() => (window.purrametric?.store.getState().part ?? null) !== null)).toBe(true);
 }
 
 /** The ids of the commands a panel shows as buttons, in order. */

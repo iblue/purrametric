@@ -725,6 +725,9 @@ test('a text is placed with one click, typed at once, and changed with a double 
   await expect(field).toBeFocused();
   await page.keyboard.type('I');
   await page.keyboard.press('Escape');
+  // The kernel has answered the preview of what was typed and its end: the string the page held before is no sign of
+  // either.
+  await settled(page);
   await expect.poll(() => texts(page)).toEqual([['IL', 'OpenSans-Regular.ttf']]);
   await page.getByRole('combobox', { name: 'Font', exact: true }).selectOption({ label: 'Roboto Slab' });
   await expect.poll(() => texts(page)).toEqual([['IL', 'RobotoSlab-Regular.ttf']]);

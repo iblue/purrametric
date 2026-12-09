@@ -140,12 +140,32 @@ export async function isEnabled(page: Page, command: string): Promise<boolean> {
   return disabled !== 'true';
 }
 
-/** Opens a part file as a user does: through the library's dialog, whose "Open file…" lets the user choose it. */
+/**
+ * Opens a part file as a user does: through the library's dialog, whose "Open file…" lets the user choose it. Resolves
+ * once the kernel has answered the opening and the page has taken its answer, which returns the page to the model: what
+ * the test reads or does next is on the opened part, also where it equals the part before (the same part saved and
+ * opened again).
+ *
+ * # Preconditions
+ * The page runs a build that exposes the app; the file is a part file, which the page sends to the kernel to open.
+ */
 export async function openFile(page: Page, files: Parameters<FileChooser['setFiles']>[0]): Promise<void> {
+  const before = await page.evaluate(() => window.purrametric?.store.getState().requestLog.at(-1)?.id ?? 0);
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Open…', exact: true }).click();
   await page.getByRole('button', { name: 'Open file…', exact: true }).click();
   await (await chooser).setFiles(files);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (after) =>
+          (window.purrametric?.store.getState().requestLog ?? []).some(
+            (entry) => entry.type === 'openPart' && entry.id > after && entry.doneAt !== null,
+          ),
+        before,
+      ),
+    )
+    .toBe(true);
 }
 
 /**
