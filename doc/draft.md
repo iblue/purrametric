@@ -78,7 +78,7 @@ The decision of every Edge and Vertex is the table of [local-face-operations.md]
 | a neighbour that runs out partly (a chamfer narrowed to nothing) | `Operation.Offset.Collapses` until the skin builds it | the same table |
 | Faces of several Bodies | each Body drafted; one failure leaves all as they were | one plan, then the Bodies replaced |
 
-*Superseded, not built:* the section "Rounds and chamfers" of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), written after this design was built, takes every round and chamfer that touches a changed Face out of the solid and builds it again on the result. Once it is built, it replaces the two rows of a round above and their tests: a round beside a drafted side follows the side, tangent to it, instead of being cut back or lost. Whether a round in the smooth closure of `propagate` is drafted into a Cone (the row "both drafted") or taken out and built again (rule 2 there) is the one point the two documents decide differently; it is decided there before that section is built (open point 5).
+**A round that is a blend, and one that is not.** The two rows of a round above speak of a Face tangent to a side that is a Face like any other: the Cylinder of an arc in an extruded profile. Such a Face is drafted with its side into a Cone, or cut back where it stays, as the rows say. A round or a chamfer that a Fillet or a Chamfer made is no such Face: the Body records it as a blend, and the rule of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers) holds for it under every local operation. It is taken out, the Faces are drafted on the sharp solid, and it is built again between the drafted side and its other support, with its radius. Chosen with `propagate` or not, its own image is not applied (rule 2 there): a fillet stays a fillet of its radius, tangent to the drafted side, and does not become a Cone. This is what the user stated for Move Face, and it is one rule for every local operation. It is built with that section, in `offset_solid`, which Draft calls; nothing of it is a rule of Draft.
 
 ## Feature definition
 
@@ -275,7 +275,7 @@ Decided at the sign-off:
 
 Opened after the sign-off:
 
-5. **A round in the smooth closure.** This design drafts it with its side into a Cone tangent to the turned Plane (row "a side Plane tangent to a round, both drafted"); rule 2 of "Rounds and chamfers" in [local-face-operations.md](local-face-operations.md#rounds-and-chamfers) takes a blend whose own image is not the identity out and builds it again between the drafted side and its other support.
+5. **A round in the smooth closure is drafted where it is a Face like any other and built again where it is a blend** (section "Which Faces are drafted", the paragraph on rounds). The Cylinder of an arc of the profile becomes a Cone with its side; the round of a Fillet is taken out and built again between the drafted side and its other support ([local-face-operations.md](local-face-operations.md#rounds-and-chamfers), rule 2).
 
 ## Links
 
