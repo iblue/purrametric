@@ -2042,6 +2042,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.captureBug': 'Für Bug-Report festhalten',
   'log.request.resync': 'Gehaltene Namen neu nummerieren',
   'log.request.addFont': 'Schrift laden',
+  'log.request.assembly': 'Baugruppe',
   'bug.note': 'Was hast du versucht, und was ging schief?',
   'bug.hint':
     'Der Report enthält das Teil, was du gerade versuchst (den offenen Sketch oder die offene Seite), die markierten ' +

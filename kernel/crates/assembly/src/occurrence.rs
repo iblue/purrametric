@@ -83,7 +83,10 @@ pub struct OccurrenceReference {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Origin {
     /// A component of the assembly, placed by its stored pose.
-    Component,
+    Component {
+        /// Its instance number.
+        instance: u32,
+    },
     /// An instance of a component pattern.
     PatternInstance {
         /// The pattern.

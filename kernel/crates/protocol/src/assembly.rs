@@ -1,0 +1,658 @@
+//! The assembly document on the wire: what the requests of an assembly carry and what its replies show.
+//!
+//! An assembly places definitions (parts, assemblies and the mirror images of parts and assemblies) by poses. A
+//! definition is sent by its id, which is unique in the session's document; an object of an assembly (a component, a
+//! pattern, a mirror, an exploded view, a step) by the [`NameId`] of its name, and an occurrence by the path of the
+//! component names from the root assembly down. The meshes of a definition are sent once per revision and shown once
+//! per occurrence under its pose.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::appearance::LookView;
+use crate::error::ErrorView;
+use crate::feature::{AxisChoice, BasePlane, CircularDirection, CircularSecond, InstanceIndex, LinearDirection};
+use crate::model::{MeshQualityView, ModelView};
+use crate::name::NameId;
+
+/// What the UI asks of an assembly document. Every request that changes the assembly or what is shown of it is
+/// answered by [`crate::part::ReplyBody::Assembly`]; while a part is edited in context, the requests that change the
+/// assembly are refused but those of the edit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum AssemblyRequest {
+    /// Replace the session's document by an assembly without components. The reply is [`crate::part::ReplyBody::Assembly`], as
+    /// for every request of an assembly that changes it.
+    NewAssembly {
+        /// The name the user gives the assembly.
+        label: String,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Replace the session's document by an assembly read from the kernel's file format, and regenerate it.
+    OpenAssembly {
+        /// The content of a file written by [`AssemblyRequest::SaveAssembly`].
+        content: String,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Write the session's assembly in the kernel's file format. The reply is [`crate::part::ReplyBody::AssemblyFile`].
+    SaveAssembly,
+    /// Add a component to the root assembly, placed (not fixed) with its origin at a point.
+    InsertComponent {
+        /// Its definition.
+        source: ComponentSource,
+        /// Where its origin goes, in mm.
+        at: [f64; 3],
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Add an empty part as a new definition and a fixed component of it with its origin at a point, and edit it in
+    /// context. The reply is [`crate::part::ReplyBody::InContext`].
+    NewComponent {
+        /// The name the user gives the part.
+        label: String,
+        /// Where its origin goes, in mm.
+        at: [f64; 3],
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Give a component of the root a definition of its own with the content of its old one.
+    MakeIndependent {
+        /// The component.
+        component: NameId,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Change the flags or the look of a component of the root; what is none stays.
+    SetComponent {
+        /// The component.
+        component: NameId,
+        /// Fixed or placed.
+        fixed: Option<bool>,
+        /// Suppressed.
+        suppressed: Option<bool>,
+        /// Hidden.
+        hidden: Option<bool>,
+        /// The look.
+        look: Option<LookChange>,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Delete components of the root, and with them the patterns and mirrors of which they were all the seeds.
+    DeleteComponents {
+        /// The components.
+        components: Vec<NameId>,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Let a component of the root place another definition; references to it are resolved again by name.
+    ReplaceDefinition {
+        /// The component.
+        component: NameId,
+        /// The definition.
+        source: ComponentSource,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Move a component of the root by a motion after its pose.
+    MoveComponent {
+        /// The component.
+        component: NameId,
+        /// The motion.
+        motion: ComponentMotion,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Add a component pattern to the root.
+    AddComponentPattern {
+        /// What it is made of.
+        spec: ComponentPatternSpec,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Change a component pattern of the root; its kind stays.
+    EditComponentPattern {
+        /// The pattern.
+        pattern: NameId,
+        /// What it is made of now.
+        spec: ComponentPatternSpec,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Add a component mirror to the root.
+    AddComponentMirror {
+        /// What it is made of.
+        spec: ComponentMirrorSpec,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Change a component mirror of the root.
+    EditComponentMirror {
+        /// The mirror.
+        mirror: NameId,
+        /// What it is made of now.
+        spec: ComponentMirrorSpec,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Delete a component pattern, a component mirror, an exploded view or a step of one, of the root.
+    DeleteAssemblyObject {
+        /// Its name.
+        name: NameId,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Add an exploded view without steps to the root.
+    AddExplodedView {
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Add a step at the end of an exploded view, or change one of its steps.
+    EditExplodeStep {
+        /// The exploded view.
+        view: NameId,
+        /// The step to change; none to add one.
+        step: Option<NameId>,
+        /// What it moves; at least one.
+        moved: Vec<MovedView>,
+        /// How.
+        motion: ExplodeMotionView,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Show an exploded view, or none for the assembled poses. Only what is shown changes.
+    ShowExploded {
+        /// The exploded view.
+        view: Option<NameId>,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// The bill of materials of the assembly. Changes nothing. The reply is [`crate::part::ReplyBody::Bom`].
+    Bom {
+        /// Its structure.
+        structure: BomStructureView,
+    },
+    /// Edit the part at the end of an occurrence in context: the requests of a part act on its definition, and
+    /// every change is a step of the assembly's history. The reply is [`crate::part::ReplyBody::InContext`].
+    EditInContext {
+        /// The occurrence.
+        path: Vec<NameId>,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// End the edit in context.
+    ExitInContext {
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// While a part is edited in context: add a construction plane fixed where a planar face or a plane of another
+    /// occurrence lies, in the part's coordinates, and link it to its source. The reply is [`crate::part::ReplyBody::InContext`].
+    AddInContextPlane {
+        /// The face or plane.
+        source: OccurrenceReferenceView,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Take the in-context values of a definition from their sources again, at the current poses.
+    UpdateInContext {
+        /// The definition.
+        definition: u32,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Replace the content of a definition taken from the library by the library's content now.
+    UpdateFromLibrary {
+        /// The definition.
+        definition: u32,
+        /// The content of the library entry, a file of the definition's kind.
+        content: String,
+        /// The hash of that content, as 16 hexadecimal digits.
+        hash: String,
+        /// The quality of the meshes; none for the kernel's default.
+        quality: Option<MeshQualityView>,
+    },
+    /// Write a definition as a file of its own: a part file, or an assembly file with the definition as its root.
+    /// Changes nothing. The reply is [`crate::part::ReplyBody::DefinitionFile`].
+    ExportDefinition {
+        /// The definition.
+        definition: u32,
+    },
+}
+
+/// A pose: the rigid motion from the coordinates of a definition into those of the assembly, as the columns of its
+/// matrix. `x`, `y` and `z` are orthonormal and right-handed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PoseView {
+    /// Where the origin of the definition lies, in mm.
+    pub origin: [f64; 3],
+    /// The direction of the definition's x axis.
+    pub x: [f64; 3],
+    /// The direction of the definition's y axis.
+    pub y: [f64; 3],
+    /// The direction of the definition's z axis.
+    pub z: [f64; 3],
+}
+
+/// A rigid motion the UI asks to apply to a component after its pose, e.g. by the handles of the move gizmo.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ComponentMotion {
+    /// A shift, in mm.
+    Translate {
+        /// The vector of the shift.
+        shift: [f64; 3],
+    },
+    /// A turn about an axis, right-handed.
+    Rotate {
+        /// A point of the axis, in mm.
+        origin: [f64; 3],
+        /// The direction of the axis; not zero.
+        axis: [f64; 3],
+        /// In rad.
+        angle: f64,
+    },
+}
+
+/// Where the definition of a new component comes from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ComponentSource {
+    /// A part or an assembly file. A content the document already has reuses that definition.
+    File {
+        /// The content of the file, as the kernel wrote it.
+        content: String,
+        /// The name the user gives the part, shown as it is typed; for an assembly file its own root's label is kept.
+        label: String,
+        /// Where the file was taken from, if from the library.
+        library: Option<LibrarySource>,
+    },
+    /// A definition of the document.
+    Existing {
+        /// Its id.
+        definition: u32,
+    },
+}
+
+/// Where a definition was taken from: an entry of the library and the hash of its content then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LibrarySource {
+    /// The name of the entry in the library.
+    pub library: String,
+    /// The hash of the content, as 16 hexadecimal digits.
+    pub hash: String,
+}
+
+/// A reference through an occurrence: the path of component names from the root down, and an object of the
+/// definition at its end; no object names the occurrence as a whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OccurrenceReferenceView {
+    /// The path, at least one name.
+    pub path: Vec<NameId>,
+    /// The object in the definition at the end of the path.
+    pub reference: Option<NameId>,
+}
+
+/// The layout of a component pattern: that of the pattern feature, its directions and axis chosen in the definition
+/// at the end of their carrier paths.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ComponentPatternLayout {
+    /// Along one or two directions.
+    Linear {
+        /// The first direction.
+        first: LinearDirection,
+        /// The second direction, if any.
+        second: Option<LinearDirection>,
+        /// With a second direction: copy only the seeds along it.
+        seed_only: bool,
+    },
+    /// About an axis.
+    Circular {
+        /// The axis.
+        axis: AxisChoice,
+        /// Reverses the sense of the turn.
+        flip: bool,
+        /// The first arm.
+        first: CircularDirection,
+        /// The second arm, if any.
+        second: Option<CircularSecond>,
+    },
+}
+
+/// What a component pattern is made of.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ComponentPatternSpec {
+    /// The components it copies, components of the root assembly; at least one.
+    pub seeds: Vec<NameId>,
+    /// The layout.
+    pub layout: ComponentPatternLayout,
+    /// Per direction of the layout (the first, the second; the axis of a circular one), the occurrence whose
+    /// definition holds the object it is chosen on; none for a base axis.
+    pub carriers: Vec<Option<Vec<NameId>>>,
+    /// The instances not to place; the seeds are the instance (1, 1).
+    pub skip: Vec<InstanceIndex>,
+}
+
+/// The plane of a component mirror.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum MirrorPlaneSpec {
+    /// A base plane of the assembly.
+    Base {
+        /// Which.
+        plane: BasePlane,
+    },
+    /// A planar face or a construction plane of an occurrence.
+    On {
+        /// The occurrence and the object.
+        source: OccurrenceReferenceView,
+    },
+}
+
+/// What a component mirror is made of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ComponentMirrorSpec {
+    /// The components it mirrors, components of the root assembly; at least one.
+    pub seeds: Vec<NameId>,
+    /// The plane.
+    pub plane: MirrorPlaneSpec,
+}
+
+/// How a step of an exploded view moves what it moves.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ExplodeMotionView {
+    /// Along a direction.
+    Translate {
+        /// The direction, a unit vector.
+        direction: [f64; 3],
+        /// The distance, in mm.
+        distance: f64,
+    },
+    /// About an axis, right-handed.
+    Rotate {
+        /// A point of the axis, in mm.
+        origin: [f64; 3],
+        /// The direction of the axis, a unit vector.
+        axis: [f64; 3],
+        /// In rad.
+        angle: f64,
+    },
+    /// Every moved occurrence away from the centre of all of them, by the factor times its distance; above 0.
+    Spread {
+        /// The factor.
+        factor: f64,
+    },
+}
+
+/// What a step of an exploded view moves: an occurrence, or one body of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MovedView {
+    /// The occurrence.
+    pub path: Vec<NameId>,
+    /// A body of the part at its end; none for the whole occurrence.
+    pub body: Option<NameId>,
+}
+
+/// A change of a component's look: a look of its own, or none to show its definition's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LookChange {
+    /// The look.
+    pub look: Option<LookView>,
+}
+
+/// The structure of a bill of materials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum BomStructureView {
+    /// The definitions the root places directly, a sub-assembly as one row.
+    TopLevel,
+    /// Every part definition, counted through all levels.
+    PartsOnly,
+    /// The tree of definitions, each row counted in its parent.
+    Indented,
+}
+
+/// A row of a bill of materials.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BomRowView {
+    /// The level of nesting, 0 at the top; always 0 but in the indented structure.
+    pub level: u32,
+    /// The definition.
+    pub definition: u32,
+    /// How many occurrences that are not suppressed it has, as the structure counts them.
+    pub quantity: u32,
+    /// The volume of one occurrence's solids, in mm³; none for an assembly or where it does not converge.
+    pub volume: Option<f64>,
+}
+
+/// What a definition is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum DefinitionKind {
+    /// A part.
+    Part,
+    /// An assembly.
+    Assembly,
+    /// The mirror image (opposite hand) of a definition.
+    Mirror {
+        /// The original.
+        of: u32,
+    },
+}
+
+/// A definition of the document.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DefinitionView {
+    /// Its id.
+    pub id: u32,
+    /// The name the user gave it (user data, not i18n).
+    pub label: String,
+    /// What it is.
+    pub kind: DefinitionKind,
+    /// Where it was taken from, if from the library.
+    pub source: Option<LibrarySource>,
+    /// Why its part does not regenerate completely, or why its mirror image is not made: the component shows what
+    /// it builds.
+    pub failure: Option<DefinitionFailureView>,
+}
+
+/// Why a definition does not build completely.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DefinitionFailureView {
+    /// The first failing feature of the part; none for a mirror image.
+    pub feature: Option<NameId>,
+    /// The error.
+    pub error: ErrorView,
+}
+
+/// Where an occurrence comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum OriginView {
+    /// A component, placed by its stored pose.
+    Component {
+        /// Its instance number, the `k` of `Label<k>`.
+        instance: u32,
+    },
+    /// An instance of a component pattern.
+    PatternInstance {
+        /// The pattern.
+        pattern: NameId,
+        /// The seed it copies.
+        seed: NameId,
+        /// Its index.
+        index: InstanceIndex,
+    },
+    /// A mirrored component.
+    Mirrored {
+        /// The mirror.
+        mirror: NameId,
+        /// The seed it mirrors.
+        seed: NameId,
+    },
+}
+
+/// An occurrence of the root assembly: a component at any level of nesting, with its pose in the root.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OccurrenceView {
+    /// The path of component names from the root down.
+    pub path: Vec<NameId>,
+    /// What it places.
+    pub definition: u32,
+    /// Its pose in the root, or in the exploded view shown.
+    pub pose: PoseView,
+    /// Where it comes from.
+    pub origin: OriginView,
+    /// Fixed: its pose is not moved by a solve.
+    pub fixed: bool,
+    /// Suppressed, or under a suppressed component: not shown, not counted.
+    pub suppressed: bool,
+    /// Hidden, or under a hidden component.
+    pub hidden: bool,
+    /// The look that overrides its definition's, its own or that of a component above it.
+    pub look: Option<LookView>,
+    /// In the exploded view shown: bodies of its part moved on their own, with their poses in the root.
+    pub bodies: Vec<ShownBodyView>,
+}
+
+/// A body of an occurrence moved on its own by an exploded view.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ShownBodyView {
+    /// The body in the definition.
+    pub body: NameId,
+    /// Its pose in the root.
+    pub pose: PoseView,
+}
+
+/// A component pattern of the root assembly.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ComponentPatternView {
+    /// Its name.
+    pub name: NameId,
+    /// What it is made of.
+    pub spec: ComponentPatternSpec,
+}
+
+/// A component mirror of the root assembly.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ComponentMirrorView {
+    /// Its name.
+    pub name: NameId,
+    /// What it is made of.
+    pub spec: ComponentMirrorSpec,
+}
+
+/// A step of an exploded view.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExplodeStepView {
+    /// Its name.
+    pub name: NameId,
+    /// What it moves.
+    pub moved: Vec<MovedView>,
+    /// How.
+    pub motion: ExplodeMotionView,
+}
+
+/// An exploded view of the root assembly.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExplodedViewView {
+    /// Its name.
+    pub name: NameId,
+    /// Its steps, in the order they apply.
+    pub steps: Vec<ExplodeStepView>,
+}
+
+/// The part edited in context.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InContextView {
+    /// The occurrence it is edited from; its pose is the frame of the part.
+    pub path: Vec<NameId>,
+    /// The part's definition.
+    pub definition: u32,
+}
+
+/// The assembly document as the tree and the views show it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AssemblyView {
+    /// The root assembly's definition.
+    pub root: u32,
+    /// Every definition of the document, by id.
+    pub definitions: Vec<DefinitionView>,
+    /// Every occurrence of the root, depth first: a component before the components inside it.
+    pub occurrences: Vec<OccurrenceView>,
+    /// The component patterns of the root.
+    pub patterns: Vec<ComponentPatternView>,
+    /// The component mirrors of the root.
+    pub mirrors: Vec<ComponentMirrorView>,
+    /// The exploded views of the root.
+    pub explodes: Vec<ExplodedViewView>,
+    /// The exploded view shown, if one is.
+    pub exploded: Option<NameId>,
+    /// Why patterns, mirrors or the exploded view shown place or move nothing.
+    pub problems: Vec<ErrorView>,
+    /// The part edited in context, if one is.
+    pub editing: Option<InContextView>,
+    /// Whether the session's history has a step to go back to.
+    pub can_undo: bool,
+    /// Whether the session's history has a step to go forward to.
+    pub can_redo: bool,
+}
+
+/// The meshes of a definition: a change of the model view of its bodies in its own coordinates, against what the
+/// session sent last for the same definition.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DefinitionMeshes {
+    /// The definition.
+    pub definition: u32,
+    /// The change of its view.
+    pub view: ModelView,
+}

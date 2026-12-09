@@ -819,6 +819,19 @@ impl AssemblyDocument {
         Ok(())
     }
 
+    /// Sets where the definition `id` was taken from: an entry of the library, or none for a definition of its own.
+    ///
+    /// # Errors
+    /// [`AssemblyError::DefinitionMissing`].
+    pub fn set_source(&mut self, id: DefinitionId, source: Option<Source>) -> Result<(), AssemblyError> {
+        if self.find(id).is_none() {
+            return Err(AssemblyError::DefinitionMissing { definition: id });
+        }
+        let at = self.table.binary_search_by_key(&id, |e| e.id).expect("found above");
+        Arc::make_mut(&mut Arc::make_mut(&mut self.table)[at].definition).source = source;
+        Ok(())
+    }
+
     /// Applies `change` to a copy of the root assembly and keeps it if it meets the invariant of an assembly; `change`
     /// returns its result and the name of the object it changed, which a broken seed or carrier names.
     fn change_root<T>(

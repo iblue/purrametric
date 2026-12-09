@@ -228,36 +228,46 @@ The file is written and read in `pm-api`, in a module beside the part file (`fil
 
 `SessionState` holds a document: a part (as now) or an assembly (`AssemblyHistory`: steps of `AssemblyDocument`, each a cheap clone, with the failure of the step). One session per open document; editing in context is a mode of the assembly's session, and its part edits are steps of the assembly's history, so undo crosses the edit as the user expects.
 
+The requests of a part act on the part document, or on the part edited in context; outside an edit an assembly refuses them (`WrongState` `PartOpen`). Within an edit, undo goes back only over the steps made in it and redo forward only to a step made editing the same definition, so that the edit is never left by undo; once it ended, undo walks every step, those of the edit included. While a part is edited in context the requests that change the assembly are refused (`InContextClosed`) but those of the edit (`AddInContextPlane`, `UpdateInContext` of the edited definition). A step made in the edit keeps the part with the failure of its regeneration up to the rollback marker, which the part view shows.
+
 Views: a part document sends `ModelView`s as now. An assembly sends an `AssemblyView`:
 
 ```text
+ReplyBody::Assembly { assembly: AssemblyView, meshes: [DefinitionMeshes { definition, view: ModelView }] }
 AssemblyView
-  definitions: [{ id, revision, bodies: [BodyView] }]     only those whose revision the UI does not have
-  occurrences: [{ path: [NameId], definition, pose: [f64; 12], state, hidden, look }]
-  base: [BasePlaneView]
+  root, definitions: [{ id, label, kind: Part | Assembly | Mirror { of }, source?, failure? }]
+  occurrences: [{ path: [NameId], definition, pose: { origin, x, y, z }, origin: Component { instance }
+                  | PatternInstance { pattern, seed, index } | Mirrored { mirror, seed }, fixed, suppressed, hidden,
+                  look?, bodies: [{ body, pose }] }]                    depth first, the tree's order
+  patterns, mirrors, explodes                                            of the root, with their specs for the pages
+  exploded?, problems: [ErrorView], editing?: { path, definition }, can_undo, can_redo
 ```
 
-The meshes of a definition are sent once per revision and drawn once per occurrence under its pose; a drag sends only `occurrences`. `state` is the solve's state of the component (fixed, fully defined, degrees of freedom left, conflicting; [mates.md](mates.md)).
+The meshes of a definition are a model view of its bodies in its own coordinates, sent when its build or the quality changed (the session keeps per definition the build it sent, compared by identity, so that a step back in the history sends what it shows) and drawn once per occurrence under its pose; a drag sends only `occurrences`. In an exploded view shown an occurrence's pose is its shown pose, and the bodies a step moves on their own have their own poses. The base planes are those of the handshake, as for a part. A reply inside an edit in context is that of a part, `ReplyBody::Part`; the assembly around it comes with `ReplyBody::InContext` when the edit starts, when an in-context value changes it, and as `ReplyBody::Assembly` when it ends. Once the mates exist, an occurrence also carries the solve's state of its component (fixed, fully defined, degrees of freedom left, conflicting; [mates.md](mates.md)).
 
 ### Protocol requests
 
+The requests of an assembly are `RequestBody::Assembly { request: AssemblyRequest }`; `Undo`, `Redo` and `Refresh` act on whatever document the session holds. Components are named by their names in the root, whose components are the ones an edit acts on; an occurrence below is named by its path. The UI sends no pose it computed: a component is inserted at a point the kernel gave, and moved by the motion of the gizmo's handle after its pose (`ComponentMotion`: a shift, or a turn about an axis through a point).
+
 | Request | Effect |
 |---|---|
-| `NewAssembly`, `OpenAssembly { bytes }`, `SaveAssembly` | as for parts |
-| `InsertComponent { definition: Bytes(part or assembly file, label, source) or Existing(DefinitionId), pose }` | adds a component to the root assembly; bytes whose content a definition of the document has reuse that definition (section Cases: where a definition comes from); an assembly file brings its definitions, each reused or added by the same rule; a definition that reaches the root is refused (`Definition.Cycle`) |
+| `NewAssembly { label }`, `OpenAssembly { bytes }`, `SaveAssembly` | as for parts |
+| `InsertComponent { definition: Bytes(part or assembly file, label, source) or Existing(DefinitionId), at }` | adds a component to the root assembly; bytes whose content a definition of the document has reuse that definition (section Cases: where a definition comes from); an assembly file brings its definitions, each reused or added by the same rule; a definition that reaches the root is refused (`Definition.Cycle`) |
 | `MakeIndependent { component }` | gives the component a new definition with the content of its old one; its mates and the references to it are kept, because the names in the content are the same |
-| `NewComponent { pose }` | section New component |
-| `SetComponent { path, fixed?, suppressed?, hidden?, appearance? }` | |
-| `DeleteComponents { paths, with_mates }` | mates that reference a deleted component are deleted with it, or kept and reported `Lost` |
+| `NewComponent { label, at }` | section New component |
+| `SetComponent { component, fixed?, suppressed?, hidden?, look? }` | |
+| `DeleteComponents { components, with_mates }` | mates that reference a deleted component are deleted with it, or kept and reported `Lost` (`with_mates` comes with the mates) |
 | `ReplaceDefinition { component, definition }` | references are resolved again by name in the new definition; the lost ones are reported |
-| `MoveComponent { path, pose }` | solves with the component anchored at the pose ([mates.md](mates.md), Drag) |
+| `MoveComponent { component, motion }` | the pose followed by the motion; with the mates, solves with the component anchored there ([mates.md](mates.md), Drag) |
 | `Drag { path, grab, target }`, `EndDrag` | [mates.md](mates.md) |
 | `AddMate`, `EditMate`, `DeleteMates`, `SuppressMate`, `PreviewMate` | [mates.md](mates.md) |
 | `AddComponentPattern`, `AddComponentMirror` and their edits | |
-| `AddExplodedView`, `EditExplodeStep`, `ShowExploded { view or none }` | |
+| `DeleteAssemblyObject { name }` | a component pattern, a component mirror, an exploded view or a step |
+| `AddExplodedView`, `EditExplodeStep { view, step?, moved, motion }`, `ShowExploded { view or none }` | |
 | `Bom { structure }` | rows (definition, label, quantity, volume, mass) |
 | `Interference { scope, options }` | [interference.md](interference.md) |
 | `EditInContext { path }`, `ExitInContext`, `UpdateInContext { definition }` | |
+| `AddInContextPlane { source: OccurrenceReference }` | in an edit: a fixed plane where the face or plane of another occurrence lies, linked to it; a sketch is then placed on it as on any plane, so that no request of a part has to name an object of another definition |
 | `UpdateFromLibrary { definition, bytes, hash }` | replaces the content; references resolved again |
 | `ExportDefinition { definition }` | the part file of a part definition, or the assembly file with an assembly definition as its root and the definitions it reaches, e.g. to put it into the library |
 

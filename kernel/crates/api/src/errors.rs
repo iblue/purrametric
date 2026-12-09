@@ -16,7 +16,7 @@
 //! convention is written once and every error follows it.
 
 use pm_analysis::MeasureError;
-use pm_assembly::{AssemblyError, Malformed};
+use pm_assembly::{AssemblyError, BuildFailure, Malformed, Moved};
 use pm_errors::{BugKind, BugPayload};
 use pm_exchange::{StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
@@ -665,11 +665,8 @@ impl Coded for OperationFailure {
                 });
             }
             OperationError::Image(error) => {
-                data.segment("Image").segment(match error {
-                    ImageError::Surface(_) => "Surface",
-                    ImageError::Curve(_) | ImageError::PCurve(_) => "Curve",
-                    ImageError::EdgeTolerance(_) | ImageError::VertexTolerance(_) => "Tolerance",
-                });
+                data.segment("Image");
+                error.describe(data);
             }
             OperationError::Thicken(error) => {
                 data.segment("Thicken").segment(match error {
@@ -1397,6 +1394,48 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Assembly(error) => RequestError::Refused {
             error: error_view(error, names),
         },
+    }
+}
+
+impl Coded for ImageError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment(match self {
+            ImageError::Surface(_) => "Surface",
+            ImageError::Curve(_) | ImageError::PCurve(_) => "Curve",
+            ImageError::EdgeTolerance(_) | ImageError::VertexTolerance(_) => "Tolerance",
+        });
+    }
+}
+
+impl Coded for BuildFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            BuildFailure::Feature(failure) => failure.error.describe(data),
+            BuildFailure::Image(error) => {
+                data.segment("Definition").segment("MirrorImage");
+                error.describe(data);
+            }
+        }
+    }
+}
+
+/// An object a step of an exploded view moves that is not there: an occurrence that is gone or suppressed, or a body
+/// its definition does not have. Its code is `Explode.Missing`, its objects the step, the names of the occurrence's
+/// path and the body.
+pub(crate) struct ExplodeMissing<'a> {
+    /// The step.
+    pub step: &'a Name,
+    /// What it moves.
+    pub moved: &'a Moved,
+}
+
+impl Coded for ExplodeMissing<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Explode")
+            .segment("Missing")
+            .objects([self.step])
+            .objects(self.moved.path.names())
+            .objects(&self.moved.body);
     }
 }
 

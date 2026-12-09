@@ -520,6 +520,8 @@ export function answer(request: Request): ScriptedAnswer {
     case 'evaluate':
     case 'evaluateVariables':
       return { kind: 'failed', error: { type: 'unsupported', code: 'Evaluate' } };
+    case 'assembly':
+      return { kind: 'failed', error: { type: 'wrongState', code: 'AssemblyOpen' } };
     case 'massProperties':
       return {
         kind: 'ok',

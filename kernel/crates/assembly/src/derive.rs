@@ -46,7 +46,9 @@ impl Member {
             suppressed: component.suppressed,
             hidden: component.hidden,
             appearance: component.appearance.clone(),
-            origin: Origin::Component,
+            origin: Origin::Component {
+                instance: component.instance,
+            },
         }
     }
 

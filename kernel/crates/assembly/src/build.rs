@@ -110,9 +110,10 @@ impl AssemblyDocument {
     }
 
     /// What the definition `id` built: for a part or the mirror image of a part, after a regeneration; none for an
-    /// assembly, the mirror image of one, and before the first regeneration.
-    pub fn built(&self, id: DefinitionId) -> Option<&Built> {
-        self.entry(id).and_then(|e| e.built.as_deref())
+    /// assembly, the mirror image of one, and before the first regeneration. Shared by the clones of the document
+    /// that did not build it again, so that whoever keeps it can tell by identity ([`Arc::ptr_eq`]) whether it changed.
+    pub fn built(&self, id: DefinitionId) -> Option<&Arc<Built>> {
+        self.entry(id).and_then(|e| e.built.as_ref())
     }
 
     /// The final state of the definition `id`, as [`AssemblyDocument::built`].

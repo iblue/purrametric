@@ -1940,6 +1940,7 @@ export const en = {
   'log.request.captureBug': 'Capture for a bug report',
   'log.request.resync': 'Number held names anew',
   'log.request.addFont': 'Load font',
+  'log.request.assembly': 'Assembly',
   'bug.note': 'What did you try, and what went wrong?',
   'bug.hint':
     'The report holds the part, what you are trying now (the open sketch or the open page), the marked objects with ' +
