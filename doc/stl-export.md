@@ -1,6 +1,6 @@
 # STL export
 
-Status: signed off, not built.
+Status: built. The deviations of the code from the signed-off draft are corrected in the text and listed under [Corrections while building](#corrections-while-building); what the sweep over the part tests found is under [Open points](#open-points).
 
 This document specifies the export of solids as an STL file, a mesh of triangles, in the new architecture: its rule and its cases, the options, where it lives in the layers, what it needs from the tessellation, its contracts, costs, UI and tests. The STEP export beside it is described in the module of its writer (`kernel/crates/exchange/src/step_write.rs`) and in the [README](../README.md); the tessellation it builds on in the module of `kernel/crates/analysis/src/tessellate.rs` and in [tessellation-seam.md](tessellation-seam.md). What the earlier application did is at the end ([The earlier application](#the-earlier-application)).
 
@@ -64,7 +64,7 @@ Why it deviates by at most d: the refinement keeps every triangle within the cho
 | Files | one file, or one file per Body | one file | — |
 | Accuracy | Coarse, Standard, Fine (relative to the size), Custom (absolute) | Standard | — |
 | Deviation | relative: a fraction f > 0 of the diagonal L of the box of the Bodies of the file; absolute: d > 0 | Standard: f = 1/2500 | mm |
-| Angle | the largest angle between the normals of neighbouring points of a mesh, as for the view; > 0, at most a right angle in the dialog | Standard: 0.3 rad | rad on the wire, degrees in the dialog |
+| Angle | the largest angle between the normals of neighbouring points of a mesh, as for the view; > 0, below a right angle in the dialog (the range `acute` of its fields) | Standard: 0.3 rad | rad on the wire, degrees in the dialog |
 | Format | binary or ASCII | binary | — |
 
 The presets are constants of the dialog:
@@ -80,7 +80,7 @@ The deviation is resolved by the kernel, which alone knows the geometry:
 
 - d = f · L for a relative deviation, L the diagonal of the union of the boxes of the Bodies of the file ([`AnalysisBodyRef::bounding_box`]); d as given for an absolute one. A file that holds several Bodies takes one box for all of them.
 - t is the largest tolerance of an Edge or a Vertex of the Bodies of the file, at least the linear resolution.
-- r is the most a point moves when its coordinates are rounded to `f32`: √3 · m · ε₃₂ / 2, m the largest magnitude of a coordinate of that box and ε₃₂ the spacing of `f32` numbers at 1 (a number below 2^(k+1) has a spacing of at most 2^(k−23), and rounding to the nearest moves it by half of that; √3 for the three coordinates).
+- r is the most a point moves when its coordinates are rounded to `f32`: √3 · m · ε₃₂ / 2, m the largest magnitude of a coordinate of that box widened by t (the box is that of the Surfaces of the Faces; a point of an Edge or a Vertex may lie t off them) and ε₃₂ the spacing of `f32` numbers at 1 (a number below 2^(k+1) has a spacing of at most 2^(k−23), and rounding to the nearest moves it by half of that; √3 for the three coordinates). Below the smallest normal `f32` the spacing no longer shrinks with the number: m counts as at least that number, so that r is a bound there too.
 - c = d − t − r is the chord of the tessellation. The file is written if c is larger than the linear resolution ([`pm_numerics::LINEAR_RESOLUTION`], the shortest length of the model); otherwise the writer refuses with `TooFine` and the finest deviation it can hold, t + r + `LINEAR_RESOLUTION`. The comparison is exact: d is a number asked for, t a stored tolerance and r a bound of the rounding to `f32`, none of them measured, and at equality the file is refused.
 - The quality of the tessellation is `MeshQuality::new(c, angle)`.
 
@@ -128,9 +128,10 @@ One block per Body, named with the name the request gives it (the text the user 
 | Crate | What | New or extended |
 |---|---|---|
 | `pm-numerics` | `single_precision_rounding(extent)`: r of a point within `extent` of the origin | new |
-| `pm-geometric-algorithms` | `TriangleMesh`: points and triangles as indices, with `joined`, `unpaired_sides` and `volume` | new |
+| `pm-geometric-algorithms` | `TriangleMesh`: points and triangles as indices, with `joined`, `unpaired_sides`, `volume`, `corners`, `pieces` and `euler_characteristic` | new |
 | `pm-topology` | `BodyRef::largest_tolerance`: the largest tolerance of an Edge or a Vertex of the Body | new; the STEP writer uses it in place of computing it inline |
-| `pm-analysis` | `MeshEdge::samples` and `FaceMesh::copies`: what the points of a mesh sample; `BodyMesh::new`: the meshes of the Faces of a solid joined into one closed mesh | extended; new |
+| `pm-geometry` | `Surface::pole_at`: the pole a place of the Surface lies on, by its index among the poles, so that the points of one pole are one point and those of two poles (a sphere) are not | new, beside `Surface::pole_axis`, which now calls it |
+| `pm-analysis` | `MeshEdge::samples` and `FaceMesh::copies`: what the points of a mesh sample; `BodyMesh::new`: the meshes of the Faces of a solid joined into one closed mesh, with `face_of` and `face_at_side` to name the Face of a triangle | extended; new |
 | `pm-exchange` | `write_stl`, `read_stl` and their types; `ExchangeBody`, the Body with the name a file gives it: the `StepBody` of the STEP writer renamed, one type for both writers | new; `pm-analysis` becomes a dependency of the crate (`kernel/layers.toml` allows it; today it is only a development dependency) |
 | `pm-protocol` | `RequestBody::ExportStl`, `ReplyBody::StlFile`, `U8Buffer`, `EnvelopeWriter::push_u8` | new |
 | `pm-api` | `export::stl_file`, `Refusal::ExportStl`, `STL_MAX_BYTES` | new |
@@ -159,7 +160,7 @@ One block per Body, named with the name the request gives it (the text the user 
 3. **`write_stl(world, bodies, options)`** (`pm-exchange`):
    1. `NoSolid` without a Body, `NotSolid` for a sheet, as `write_step`.
    2. The deviation resolved: L, m, d, t (`BodyRef::largest_tolerance`, the largest over the Bodies), r (`single_precision_rounding(m)`), c; `TooFine` if c is not larger than the linear resolution.
-   3. The most triangles of the file: `max_bytes` / the most bytes of a triangle in the format (50 binary, `ASCII_FACET_MAX_BYTES` ASCII).
+   3. The most triangles of the file: (`max_bytes` less the bytes of the file that are no triangle) / the most bytes of a triangle in the format (50 binary, `ASCII_FACET_MAX_BYTES` ASCII), at most the largest `u32` (the count of the binary form). The bytes that are no triangle: 84 binary (header and count); in ASCII per Body its first and last line, 17 bytes and twice its name.
    4. Per Body in order: `BodyMesh::new(body, quality, the triangles still free)`.
    5. Rounding: `BodyMesh::joined` with the key of a point the bits of its three coordinates rounded to `f32` (−0 as +0): the points of equal numbers become one, at the rounded position, and the triangles without three different corners drop out. An unpaired side after that is `Rounding` with the Face of its triangle.
    6. Encoding into one buffer allocated once: binary of 84 + 50 n bytes, the count written when all Bodies are joined; ASCII as text; the normals as defined.
@@ -190,8 +191,8 @@ One block per Body, named with the name the request gives it (the text the user 
 pub fn write_stl(world: &World, bodies: &[ExchangeBody<'_>], options: &StlOptions) -> Result<WrittenStl, StlWriteError>
 ```
 
-- **Parameters:** `world`, the World of the solids; `bodies`, the solids with the names an ASCII file gives them, in the order of the file; `options`: `accuracy` (`StlAccuracy::Relative { fraction }` or `Absolute { deviation }` in mm, and `angle` in rad), `format` (`Binary` or `Ascii`), `max_bytes` (the most bytes the file may have).
-- **Preconditions:** the Bodies are Bodies of `world`, distinct and valid (their full check is empty); `fraction`, `deviation` and `angle` are positive and finite (the API refuses others as a bad request); `max_bytes` holds at least one triangle.
+- **Parameters:** `world`, the World of the solids; `bodies`, the solids with the names an ASCII file gives them, in the order of the file; `options`: `accuracy` (`StlAccuracy { deviation, angle }`, the deviation `StlDeviation::Relative { fraction }` or `Absolute { deviation }` in mm, the angle in rad), `format` (`Binary` or `Ascii`), `max_bytes` (the most bytes the file may have).
+- **Preconditions:** the Bodies are Bodies of `world`, distinct and valid (their full check is empty); the accuracy is one `StlAccuracy::checked` gives: `fraction`, `deviation` and `angle` positive and finite (the API refuses others as a bad request, by the same function); `max_bytes` holds at least one triangle.
 - **Postconditions:** the bytes are laid out as defined; every Body is closed and oriented in the file: every side of a triangle of a Body meets exactly one other triangle of the Body at the same two points of the file, running the other way; the mesh and the boundary of the Body lie within d of each other as the refinement measures them (at the corners, the middles of the sides and the centres of the triangles); a triangle smaller than the moves of its corners (t + r) may turn over, within d; the same arguments give the same bytes.
 - **Returns:** `WrittenStl { bytes, triangles, deviation, chord }`: the file, the number of its triangles, d and c in mm.
 - **Errors:** see the table below.
@@ -209,13 +210,14 @@ pub fn write_stl(world: &World, bodies: &[ExchangeBody<'_>], options: &StlOption
 ### `pm_geometric_algorithms::TriangleMesh`
 
 - **Invariant** (established by its constructors): every index of a triangle is below the number of points; the three corners of a triangle differ.
-- `joined(key) -> (TriangleMesh, Vec<u32>)`: the points with the same key (`Ord`) as one point at the position of the first of them, in the order of first use; the triangles without three different points left out; and per triangle kept its index in this mesh. Cost O(points · log points + triangles).
+- `joined(key) -> (TriangleMesh, Vec<u32>)`: the points with the same key (`Ord`) as one point at the position of the first of them, in the order of first use; the triangles without three different points left out; and per triangle kept its index in this mesh. A key that tells all points apart gives the mesh itself where the points are numbered in the order of their first use, else the same mesh renumbered. Cost O(points · log points + triangles).
 - `unpaired_sides() -> Vec<(u32, u32)>`: the sides (from, to) of triangles for which the mesh does not hold exactly one side (to, from), or holds (from, to) more than once; empty for a closed, consistently oriented mesh. Cost O(triangles · log triangles), the 3 · triangles sides sorted.
-- `volume() -> f64`: Σ a · (b × c) / 6 over the triangles: the volume enclosed by a closed mesh, positive when it is oriented outward. Precondition: no unpaired side.
+- `volume() -> f64`: Σ (a − o) · ((b − o) × (c − o)) / 6 over the triangles, o the centre of the box of the points, which does not change the sum of a closed mesh and keeps its terms small far from the origin: the volume enclosed by a closed mesh, positive when it is oriented outward. Of a mesh with unpaired sides the sum depends on o and encloses nothing (no precondition: the sweep computes it before it judges the sides).
+- `corners(t)`: the three points of a triangle; `pieces()`: the meshes of the triangles connected by their sides, each with the points it uses; `euler_characteristic()`: V − E + F of the points the triangles use, their sides (each pair of corners once) and the triangles.
 
 ### `pm_numerics::single_precision_rounding`
 
-`single_precision_rounding(extent: f64) -> f64` = √3 · extent · ε₃₂ / 2: the most a point within `extent` of the origin (every coordinate of magnitude at most `extent`) moves when its coordinates are rounded to the nearest `f32`. Precondition: `extent` ≥ 0, finite and below the largest `f32`. The bound lives in `pm-numerics` with the other precisions.
+`single_precision_rounding(extent: f64) -> f64` = √3 · max(extent, m₃₂) · ε₃₂ / 2, m₃₂ the smallest normal `f32`: the most a point within `extent` of the origin (every coordinate of magnitude at most `extent`) moves when its coordinates are rounded to the nearest `f32`; below m₃₂ the spacing of the subnormal numbers is that at m₃₂. Precondition: 0 ≤ `extent` ≤ the largest `f32`. The bound lives in `pm-numerics` with the other precisions.
 
 ### `pm_topology::BodyRef::largest_tolerance`
 
@@ -246,7 +248,7 @@ ReplyBody::StlFile {
 }
 ```
 
-`StlAccuracyView` is `{ deviation: { kind: "relative", fraction } | { kind: "absolute", mm }, angle }`; the kernel refuses a fraction, a deviation or an angle that is not positive and finite as a bad request. `U8Buffer` is a buffer of bytes in the envelope like `F32Buffer` and `U32Buffer` (tag `u8`, the same alignment); the UI makes a `Uint8Array` view of it.
+`StlAccuracyView` is `{ deviation: { type: "relative", fraction } | { type: "absolute", mm }, angle }` (the tag `type`, as every tagged enum of the protocol has it); the kernel refuses a fraction, a deviation or an angle that is not positive and finite as a bad request. `U8Buffer` is a buffer of bytes in the envelope like `F32Buffer` and `U32Buffer` (tag `u8`, the same alignment); the UI makes a `Uint8Array` view of it.
 
 ### Errors
 
@@ -258,7 +260,7 @@ Codes and data as the UI receives them (`Refusal::ExportStl(StlWriteError, Optio
 | `ExportStl.NotSolid` | `o0`: the Body | a Body is a sheet |
 | `ExportStl.TooFine` | `n0`: the finest deviation, mm | c = d − t − r is not larger than the linear resolution |
 | `ExportStl.Incomplete` | `o0`: the Face | its refinement stopped at the most points a mesh may have before every triangle met the quality |
-| `ExportStl.TooLarge` | `n0`: the most triangles of a file of the format | the meshes have more triangles |
+| `ExportStl.TooLarge` | `n0`: the most triangles of the file in the format | the meshes have more triangles |
 | `ExportStl.Rounding` | `o0`: the Face | after rounding to the numbers of the file a side of a triangle of the Face is unpaired |
 | a bad request (`RequestError::BadRequest`, no text for the user: a bug of the UI) | the detail | a name the session never gave or that is no Body of the state; a fraction, deviation or angle not positive and finite |
 | `Internal.*` | the Face | a Face that cannot be tessellated, or a joined mesh with an unpaired side: bugs |
@@ -293,11 +295,11 @@ A long export can be cancelled as every request is (the kernel restarts).
 - **Dialog** (a `PartDialog` of the kind `exportStl`):
   - Bodies: a check box per solid of the main view, named as the user sees it (`nameLabel`), all on; Export is disabled with none on.
   - Files: "One file" or "One file per Body"; the second only with two or more Bodies on.
-  - Accuracy: Coarse, Standard, Fine, Custom; Custom shows the deviation (a length input in the units of the app, sent in mm) and the angle (in degrees, sent in rad, at most 90°).
+  - Accuracy: Coarse, Standard, Fine, Custom; Custom shows the deviation (a length input in the units of the app, sent in mm) and the angle (in degrees, sent in rad, below 90°: the range `acute` of the fields of the app).
   - Format: Binary or ASCII.
   - Export (primary) and Cancel.
   - The choices are remembered as preferences of the user (as the light of the view), not in the part.
-- **Export:** one request per file. A file is named `stlFileName(part)` (`fileNameOf` with `.stl`), or per Body `stl.bodyFileName` with the part and the Body, made safe the same way. On the reply the UI offers the bytes for download (`saveFile`, which now takes text or bytes) and shows `notice.stlWritten` with the file, the triangles and the deviation (in the units of the app). On a refusal the store shows the text of the error, as for STEP. The request appears in the log of requests as `log.request.exportStl`.
+- **Export:** one request per file (`exportStlFiles`), one after the other: each file is offered and told before the next is asked for. A file is named `stlFileName(part)` (`fileNameOf` with `.stl`), or per Body `stl.bodyFileName` with the part and the Body, made safe the same way. On the reply the UI offers the bytes for download (`saveFile`, which now takes text or bytes) and shows `notice.stlWritten` with the file, the triangles and the deviation (in the units of the app). On a refusal the store shows the text of the error, as for STEP. The request appears in the log of requests as `log.request.exportStl`.
 - **Store:** `actions.exportStl(request): Promise<StlWritten | null>`, `StlWritten` holding the bytes (a `Uint8Array` view on the envelope), the triangles and the deviation; the envelope revives a `U8Buffer` as a `Uint8Array`.
 - **Texts** (English and German, every key in both dictionaries): `command.exportStl`, `tip.exportStl`, `naming.titleExportStl`, `log.request.exportStl`, `stl.title`, `stl.bodies`, `stl.files`, `stl.filesOne`, `stl.filesPerBody`, `stl.accuracy`, `stl.coarse`, `stl.standard`, `stl.fine`, `stl.custom`, `stl.deviation`, `stl.angle`, `stl.format`, `stl.binary`, `stl.ascii`, `stl.bodyFileName` (`{part} - {body}`), `notice.stlWritten` (`“{file}” written: {triangles} triangles, at most {deviation} from the model.`), `error.ExportStl.NoSolid`, `error.ExportStl.NotSolid`, `error.ExportStl.TooFine` (with `{n0}`), `error.ExportStl.Incomplete`, `error.ExportStl.TooLarge` (with `{n0}`), `error.ExportStl.Rounding`. The units come from `unit.mm` and `unit.deg`.
 
@@ -305,11 +307,11 @@ A long export can be cancelled as every request is (the kernel restarts).
 
 ### Unit tests
 
-- **`single_precision_rounding`:** points of random coordinates within an extent move by at most the bound when rounded; at extent 0 the bound is 0; at 1 it is √3 · 2⁻²⁴.
+- **`single_precision_rounding`:** points of random coordinates within an extent move by at most the bound when rounded, also below the smallest normal `f32`; at 1 it is √3 · 2⁻²⁴; at and below the smallest normal `f32` (0 included) it is √3 · 2⁻¹⁵⁰, half the spacing of the subnormal numbers; a negative extent is a bug.
 - **`TriangleMesh`:** a tetrahedron has no unpaired side and the volume of its closed form; without one triangle its three sides are unpaired; two tetrahedra sharing a triangle report the sides used by three triangles; a turned triangle reports its sides; turned over, the volume changes sign. `joined` with a key that joins nothing gives the mesh itself (the special case against the general one); an octahedron with every point doubled, joined by position, is closed; a triangle whose corners join drops out, and the indices of the kept triangles are returned.
 - **`BodyRef::largest_tolerance`:** the linear resolution on a block; the tolerance of a tolerant Edge or Vertex where there is one; the value the STEP writer computed before.
 - **`MeshEdge::samples` and `FaceMesh::copies`:** on a block with a hole, the band of a cylinder, a groove that runs out across the seam of a cylinder, a whole sphere, a torus, an apple and a lemon: the parameters at `samples` are the shared samples in the direction of travel of the Lane, every sample of the Edge at least once; every copy lies at the place of its first copy within the rounding of the Surface and at another (u, v); a plane has no copies, a band one per point on the seam, a whole sphere the points of each of its poles.
-- **`BodyMesh::new`** on the Bodies above, a cone with its apex a Vertex, a solid with a cavity, a blend and a SubD Body: no unpaired side; no triangle with two corners at one point; for each piece (connected triangles) V − E + F = 2 − 2 G of its Shell (`OrientedShellRef::genus`); the volume (`TriangleMesh::volume`) within (c + t) · A of `mass_properties` (A the area of the Body; the bound as in the part tests below, without the rounding, which the mesh of the Body does not have), negative for the piece of the cavity; on a convex Body (sphere, cylinder) not above the exact volume by more than t · A, since chords lie inside; every point of a Vertex is the point of the Vertex and every point of a sample the point of the Curve, bit for bit; `Incomplete` for a Face at a quality it cannot meet within `MESH_MAX_POINTS`; `TooLarge` with a budget below the triangles of the Body; the same mesh in a pool of one thread and of several, and after `Part::rebuild` into a new family of IDs.
+- **`BodyMesh::new`** on the Bodies above, a cone with its apex a Vertex, a solid with a cavity, a blend and a SubD Body (the Bodies `pm-analysis` can build in its own tests there: a block, a cylinder, a sphere, a torus, a block with a cavity; the cone, the apple, the blend and the SubD Body through `write_stl` in the tests of `pm-exchange` and in the part tests of the sweep, which build them with the operations above `pm-analysis`; the comparison after `Part::rebuild` in the sweep, which alone has a `Part`): no unpaired side; no triangle with two corners at one point; for each piece (connected triangles) V − E + F = 2 − 2 G of its Shell (`OrientedShellRef::genus`); the volume (`TriangleMesh::volume`) within (c + t) · A of `mass_properties` (A the area of the Body; the bound as in the part tests below, without the rounding, which the mesh of the Body does not have), negative for the piece of the cavity; on a convex Body (sphere, cylinder) not above the exact volume by more than t · A, since chords lie inside; every point of a Vertex is the point of the Vertex and every point of a sample the point of the Curve, bit for bit; `Incomplete` for a Face at a quality it cannot meet within `MESH_MAX_POINTS`; `TooLarge` with a budget below the triangles of the Body; the same mesh in a pool of one thread and of several, and after `Part::rebuild` into a new family of IDs.
 - **`write_stl`, binary:** 84 + 50 n bytes; the header `STL_HEADER` followed by zero bytes, not beginning with `solid`; the count; attribute 0; every normal of length 1 or 0, and those of length 1 on the side of the winding; read back with `read_stl`, the triangles and numbers written; byte-identical when written again and after `Part::rebuild`; a Vertex at a coordinate −0 written with the bytes of +0.
 - **`write_stl`, ASCII:** the grammar of the layout; one block per Body with its name, non-ASCII characters replaced; every number reads back to the same `f32`; read back, the same triangles as the binary file of the same options.
 - **Deviation:** a relative deviation gives the bytes of the absolute one with d = f · L (the special case against the general one); `TooFine` at d = t + r + the linear resolution and a file just above it; a block 4 · 10⁵ mm from the origin with d below its r refused, the same block at the origin written.
@@ -321,13 +323,13 @@ A long export can be cancelled as every request is (the kernel restarts).
 
 ### Part tests
 
-A sweep over the part tests like the STEP round trip: `cargo run --release -p pm-testing -- stl` and `crates/testing/tests/stl.rs`. Every solid of every part test that builds is written at Standard, binary, read back with `read_stl` and judged as a reader sees it, by the numbers of the file:
+A sweep over the part tests like the STEP round trip: `cargo run --release -p pm-testing -- stl` (the command shares its options and its loop with `step`) and `crates/testing/tests/stl.rs`, built in the module `stl_export` of `pm-testing`. Every solid of every part test that builds is written at Standard, binary, read back with `read_stl` and judged as a reader sees it, by the numbers of the file:
 
 - **Closed and oriented:** no unpaired side (`TriangleMesh::unpaired_sides`).
 - **Topology:** every piece has V − E + F = 2 − 2 G of its Shell.
-- **Volume:** the signed volume of the mesh of each Body within d · A + `MASS_TARGET` of the volume of `mass_properties`, A the exact area of the Body (`area`). The bound follows from the deviation: on every Face the mesh lies within d of the Surface, so the region between them is a layer no thicker than d over the Face, of volume at most d · A_f to first order in d times the curvature, which the presets keep small. The usual error is far below it (plane Faces contribute only by the moves of their corners, and chords deviate by two thirds of their sagitta on average).
-- **Normals:** every written normal of length 1 lies on the side of the winding of its triangle.
-- **Determinism:** a second export is byte-identical.
+- **Volume:** the signed volume of the mesh of each Body within d · A of the volume of `mass_properties`, A the exact area of the Body (`area`), plus the accuracy `MASS_TARGET` of both measurements relative to the box of the Body (MASS_TARGET · L³ for the volume, d · MASS_TARGET · L² for the area). The bound follows from the deviation: on every Face the mesh lies within d of the Surface, so the region between them is a layer no thicker than d over the Face, of volume at most d · A_f to first order in d times the curvature, which the presets keep small. The usual error is far below it (plane Faces contribute only by the moves of their corners, and chords deviate by two thirds of their sagitta on average).
+- **Normals:** every written normal that is not zero has length 1 within the rounding to `f32` at 1 and lies on the side of the winding of its triangle.
+- **Determinism:** a second export is byte-identical, also after `Part::rebuild` into a new family of IDs.
 
 In the gate it runs on a few part tests (a plate with a hole, a loft, the apple from an arc ending on its axis, a groove that runs out across a seam, a SubD Body, a blend); over all part tests as an ignored test, before a push or after a change to the tessellation or the writer. A Body that fails is a finding about the tessellation or the writer, listed with the kinds of its Surfaces.
 
@@ -342,7 +344,24 @@ In the gate it runs on a few part tests (a plate with a hole, a loft, the apple 
 
 ## Open points
 
-Nothing is left for a decision. What the draft asked is decided in the text: ASCII is built with binary, since it shares everything but the encoding ("ASCII layout"); the binary header names no part, so that the same part gives the same bytes ("Binary layout"); a sheet and a Face that does not meet the quality are refused ("Cases"); the unit is the millimetre, which STL cannot state and slicers assume ("Goal"); the dialog starts with every solid on and does not consult the selection, so that it always starts the same ("UI"); the presets and `STL_MAX_BYTES` have the values of their tables, Standard being the accuracy of the earlier application ("Options", "Costs").
+What the draft asked is decided in the text: ASCII is built with binary, since it shares everything but the encoding ("ASCII layout"); the binary header names no part, so that the same part gives the same bytes ("Binary layout"); a sheet and a Face that does not meet the quality are refused ("Cases"); the unit is the millimetre, which STL cannot state and slicers assume ("Goal"); the dialog starts with every solid on and does not consult the selection, so that it always starts the same ("UI"); the presets and `STL_MAX_BYTES` have the values of their tables, Standard being the accuracy of the earlier application ("Options", "Costs").
+
+The sweep over all part tests found two kinds of solid that the principle does not cover. Both are refused as bugs (`Internal`), as the principle demands of a mesh that is not closed; neither is built around, since each needs a decision first:
+
+1. **A lens thinner than the chord.** Two Faces that meet along two Edges ending at one Vertex (an intersection curve that ends where the Faces touch) enclose a lens that tapers to the Vertex. Where it is thinner than the chord, both Faces mesh three of their common points on Lanes at the Vertex (the Vertex and a sample of each Edge, or the Vertex and the first two samples of one Edge) as one triangle, in opposite orientations: a fin of zero volume. The side of the fin that is no Lane is then a side of two triangles of each Face, used twice in each direction, so the mesh is a closed, oriented cycle but no 2-manifold there, and `unpaired_sides` reports it. The argument of "Why the mesh is closed" assumed that a side inside a Face is a side of no other Face; it fails where three points on Lanes of a Face are also points on Lanes of the other Face. Found in `bugs/report-222211-square-cut-through-a-loft-under-a-dome` (a Loft and two Planes; the fin at a Vertex of the Loft and the cut Plane) and `meownurbs/earlier-cut-circle-as-wide-as-the-part-175922` (two Cylinders and a NURBS Surface; two fins between a Cylinder and the NURBS Surface). The full check of both Bodies is empty. The candidates, each a change of the principle: (a) "closed" means every side is used as often in one direction as in the other (a cycle), and the file keeps the fin, non-manifold at its side as row "A Vertex at which the Body touches itself" is at its Vertex, within d of the solid; (b) two triangles on the same three points in opposite orientations sum to nothing and are both left out, as a triangle with two corners at one point is: the file is a 2-manifold there, but loses the tip of the lens beyond the chord of the fin, which may lie farther than d from the mesh; (c) the tessellation gives a Face an inner point at such a corner, so that the corners of the two Faces differ: a further rule of the refinement.
+2. **Two Loops of a Face that touch at a point that is no Vertex.** In `chamfer/a-grid-of-holes-whose-chamfers-reach-each-other-exactly` the rims of radius 12.5 around neighbouring holes touch at points that are no Vertex of either rim (each rim is a ring with one Vertex). The mesh of the top Plane has one point for a sample of each rim (they lie 5 · 10⁻¹⁵ apart in the parameter plane), so two objects of the Body lie at one point of a Face, which step 2 calls a bug. The full check of the Body is empty: it reports Loops that run along each other (`LoopsCoincide`), not Loops that touch at a point. The principle holds if the Body has a Vertex there, shared by both rims (then the point is the Vertex, non-manifold as in the row named above); the decision lies with the topology (a check of Loops that touch off a Vertex, and the operation that makes them), not with the writer.
+
+## Corrections while building
+
+What the code does differently from the signed-off draft, corrected in the text above:
+
+- `single_precision_rounding` is total down to 0: below the smallest normal `f32` the bound is that at it, since the spacing of the subnormal numbers no longer shrinks; the draft's bound √3 · extent · ε₃₂ / 2 was too small there and 0 at extent 0. Its extent is that of the box widened by t, since the box is that of the Surfaces and a point of an Edge or a Vertex may lie t off them.
+- The most triangles of a file subtract the bytes that are no triangle (header and count; the first and last line of every solid in ASCII), so that a file at the limit holds them.
+- `TriangleMesh` has `corners`, `pieces` and `euler_characteristic` for the checks of the tests and the sweep, and `volume` is defined for every mesh (about the centre of its box, so that its terms stay small far from the origin); `BodyMesh` names the Face of a triangle (`face_of`, `face_at_side`) for the errors; `Surface::pole_at` tells the poles of a Surface apart, so that the points of one pole are one point and those of the two poles of a sphere are not.
+- The accuracy is a struct of a deviation (`StlDeviation`) and an angle, checked in one place (`StlAccuracy::checked`) by the writer and the API.
+- The protocol tags the deviation with `type`, as every tagged enum of the protocol, not `kind`.
+- The dialog takes an angle below a right angle (the range `acute` the fields of the app have), not at most one.
+- The Bodies of the tests of `BodyMesh::new` that need operations above `pm-analysis` are tested through `write_stl` in `pm-exchange` and in the sweep; the comparison after `Part::rebuild` is in the sweep, which alone has a `Part`.
 
 ## The earlier application
 

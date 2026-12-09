@@ -17,7 +17,7 @@
 
 use pm_analysis::MeasureError;
 use pm_errors::{BugKind, BugPayload};
-use pm_exchange::StepWriteError;
+use pm_exchange::{StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
@@ -31,7 +31,7 @@ use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
     BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError,
-    ProfileError, SkinError, SweepEnd, SweepError, ThickenError,
+    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -436,6 +436,15 @@ impl Coded for ParameterError {
             ParameterError::NothingLeft { body } => {
                 data.segment("NothingLeft").objects([body]);
             }
+            ParameterError::OnlyBlends { faces } => {
+                data.segment("OnlyBlends").objects(faces);
+            }
+            ParameterError::NoNeutralCurve { face } => {
+                data.segment("NoNeutralCurve").objects([face]);
+            }
+            ParameterError::NotDraftable { face } => {
+                data.segment("NotDraftable").objects([face]);
+            }
             ParameterError::NotSheet { body } => {
                 data.segment("NotSheet").objects([body]);
             }
@@ -648,6 +657,13 @@ impl Coded for OperationFailure {
                     SkinError::Crosses(..) => "Crosses",
                     SkinError::LoopsPass(_) => "LoopsPass",
                     SkinError::Unclosed(_) => "Unclosed",
+                });
+            }
+            OperationError::Rebuild(error) => {
+                data.segment("Offset").segment(match error {
+                    RebuildError::InTheWay(_) => "BlendInTheWay",
+                    RebuildError::Lost(_) => "BlendLost",
+                    RebuildError::Fails(..) => "Blend",
                 });
             }
             OperationError::Image(error) => {
@@ -1250,6 +1266,11 @@ pub enum Refusal {
     /// writer (`Export.NoSolid`, `Export.NotSolid`, `Export.Surface`, `Export.Curve`, `Export.Region`, `Export.Gap`,
     /// `Export.Seam`), with the name of the body, the face or the edge it names, if it names one that has a name.
     Export(StepWriteError, Option<Name>),
+    /// The solids could not be written as an STL file. Its code is `ExportStl.<variant>` of the error of the writer:
+    /// `ExportStl.NoSolid`; `ExportStl.NotSolid` with the body; `ExportStl.TooFine` with the finest deviation in mm;
+    /// `ExportStl.Incomplete` with the face; `ExportStl.TooLarge` with the most triangles of a file of the format;
+    /// `ExportStl.Rounding` with the face. The name is that of the body or the face it names.
+    ExportStl(StlWriteError, Option<Name>),
     /// The font of a text could not be taken or the text not be set in it. Its code is `Font.<variant>`
     /// (`Font.Missing`, `Font.Unsupported`, `Font.Malformed`, `Font.TooLarge` with the largest size in bytes,
     /// `Font.TooComplex`, `Font.Taken`, `Font.RightToLeft` with the code point of the character).
@@ -1344,6 +1365,9 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         },
         Refusal::Export(error, object) => RequestError::Refused {
             error: error_view(&Unexported(error, object.as_ref()), names),
+        },
+        Refusal::ExportStl(error, object) => RequestError::Refused {
+            error: error_view(&UnexportedStl(error, object.as_ref()), names),
         },
         Refusal::Font(error) => RequestError::Refused {
             error: error_view(error, names),
@@ -1525,6 +1549,36 @@ impl Coded for Unexported<'_> {
             StepWriteError::Gap(_) => "Gap",
             StepWriteError::Seam(_) => "Seam",
         });
+        data.objects(self.1);
+    }
+}
+
+/// Solids that could not be written as an STL file: `ExportStl.<variant>` with the object or the number it names.
+struct UnexportedStl<'a>(&'a StlWriteError, Option<&'a Name>);
+
+impl Coded for UnexportedStl<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("ExportStl");
+        match *self.0 {
+            StlWriteError::NoSolid => {
+                data.segment("NoSolid");
+            }
+            StlWriteError::NotSolid(_) => {
+                data.segment("NotSolid");
+            }
+            StlWriteError::TooFine(finest) => {
+                data.segment("TooFine").number(finest);
+            }
+            StlWriteError::Incomplete(_) => {
+                data.segment("Incomplete");
+            }
+            StlWriteError::TooLarge(most) => {
+                data.segment("TooLarge").number(most as f64);
+            }
+            StlWriteError::Rounding(_) => {
+                data.segment("Rounding");
+            }
+        }
         data.objects(self.1);
     }
 }
@@ -1946,6 +2000,51 @@ mod tests {
             };
             assert_eq!(error.code, code);
             assert_eq!(error.objects, names.ids(object.as_slice()));
+        }
+    }
+
+    #[test]
+    fn an_stl_export_that_fails_is_refused_with_the_variant_of_the_writer_its_object_and_its_number() {
+        use pm_arena::Id;
+        use pm_topology::{BodyId, FaceId};
+
+        let mut names = NameTable::new();
+        let cases = [
+            (StlWriteError::NoSolid, None, "ExportStl.NoSolid", vec![]),
+            (
+                StlWriteError::NotSolid(BodyId::from_index(0)),
+                Some(face()),
+                "ExportStl.NotSolid",
+                vec![],
+            ),
+            (StlWriteError::TooFine(0.0125), None, "ExportStl.TooFine", vec![0.0125]),
+            (
+                StlWriteError::Incomplete(FaceId::from_index(2)),
+                Some(face()),
+                "ExportStl.Incomplete",
+                vec![],
+            ),
+            (
+                StlWriteError::TooLarge(5_368_707),
+                None,
+                "ExportStl.TooLarge",
+                vec![5_368_707.0],
+            ),
+            (
+                StlWriteError::Rounding(FaceId::from_index(3)),
+                Some(face()),
+                "ExportStl.Rounding",
+                vec![],
+            ),
+        ];
+        for (error, object, code, numbers) in cases {
+            let refusal = Refusal::ExportStl(error, object.clone());
+            let RequestError::Refused { error } = request_error(&refusal, &mut names) else {
+                panic!("a refusal for a reason of the model");
+            };
+            assert_eq!(error.code, code);
+            assert_eq!(error.objects, names.ids(object.as_slice()));
+            assert_eq!(error.numbers, numbers);
         }
     }
 

@@ -40,6 +40,8 @@ The fit is the general case that every surface has; all rows above it are exact 
 
 An offset surface over an analytic surface or over an offset surface never exists: the table folds both. That is an invariant of the type.
 
+A drafted Surface ([draft.md](draft.md)) is a Plane, a Cone or the sweep of a ruling along a curve; its offset is that of its kind by the table, the offset surface over the sweep where it is no Plane or Cone, with the same contract. A Face that a local operation carries onto it and offsets as well (Hollow after Draft) needs nothing of its own ([local-face-operations.md](local-face-operations.md)).
+
 ### The contract of the surface, method by method
 
 O over the base S with distance d (`SurfaceEval` and the methods of `Surface`):

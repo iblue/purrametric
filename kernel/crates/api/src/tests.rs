@@ -23,6 +23,7 @@ use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView,
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{
     FeatureEdit, FeatureStatus, NamedBody, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody,
+    StlAccuracyView, StlDeviationView, StlFormatView,
 };
 use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchOp, SketchPointView,
@@ -7388,6 +7389,99 @@ fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
 }
 
 #[test]
+fn faces_are_drafted_by_a_feature_that_keeps_their_names_and_survives_the_file() {
+    // The block 20 × 10 × 10 with its sides drafted by 3° about the top plane: the solid keeps its name and its faces
+    // with theirs. The reversed pull and the propagation are written only where they are on.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, faces) = (views[0].bodies[0].name, views[0].bodies[0].faces.clone());
+    let lid = face_named(&ui, &views[0], "· End(");
+    let sides: Vec<NameId> = faces
+        .iter()
+        .copied()
+        .filter(|&f| ui.text(f).contains("· Side("))
+        .collect();
+    assert_eq!(sides.len(), 4);
+    let top = PlaneChoice::Base { plane: BasePlane::Top };
+    let drafted = |faces: Vec<NameId>, angle: f64, flip: bool, propagate: bool| FeatureSpec::Draft {
+        neutral: top,
+        faces,
+        angle,
+        flip,
+        propagate,
+    };
+    let angle = 3f64.to_radians();
+
+    for (spec, code) in [
+        (
+            drafted(sides.clone(), 0.0, false, false),
+            "Parameter.DraftAngleOutOfRange",
+        ),
+        (drafted(vec![lid], angle, false, false), "Parameter.NoNeutralCurve"),
+    ] {
+        let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        let FeatureStatus::Failed { error } = &failed.features[2].status else {
+            panic!("{:?}", failed.features[2].status);
+        };
+        assert_eq!(error.code, code);
+    }
+
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: drafted(Vec::new(), angle, false, false),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let mut feature: Option<NameId> = None;
+    for (flip, propagate) in [(false, false), (true, true)] {
+        let spec = drafted(sides.clone(), angle, flip, propagate);
+        let edit = match feature {
+            None => FeatureEdit::Insert {
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+            Some(feature) => FeatureEdit::Replace {
+                feature,
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+        };
+        let (built, views) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+        assert_eq!(built.features[2].status, FeatureStatus::Ok);
+        assert_eq!(built.features[2].spec, spec);
+        assert_eq!(ui.text(built.features[2].name), "Draft 1");
+        feature = Some(built.features[2].name);
+        assert_eq!(views[0].bodies.len(), 1);
+        assert_eq!(views[0].bodies[0].name, body);
+        let mut kept = views[0].bodies[0].faces.clone();
+        kept.sort();
+        let mut before = faces.clone();
+        before.sort();
+        assert_eq!(kept, before, "every face keeps its name");
+
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(r#""type":"draft""#));
+        assert_eq!(content.contains(r#""flip":true"#), flip, "{content}");
+        assert_eq!(content.contains(r#""propagate":true"#), propagate, "{content}");
+        let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(reopened.features.len(), 3);
+        assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+        assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    }
+}
+
+#[test]
 fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_from_its_image() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);
@@ -10541,6 +10635,101 @@ fn the_solids_of_the_part_are_exported_as_a_step_file_that_reads_back() {
         panic!("refused for a reason of the model");
     };
     assert_eq!(error.code, "Export.NoSolid");
+}
+
+/// The request of an STL file of `bodies` with `deviation`, `angle` and `format`.
+fn export_stl(bodies: Vec<NamedBody>, deviation: StlDeviationView, angle: f64, format: StlFormatView) -> RequestBody {
+    RequestBody::ExportStl {
+        bodies,
+        accuracy: StlAccuracyView { deviation, angle },
+        format,
+    }
+}
+
+/// The bytes of the buffer whose entry in the header of `envelope` is `buffer`.
+fn u8s<'e>(envelope: &'e [u8], buffer: &serde_json::Value) -> &'e [u8] {
+    assert_eq!(buffer["$buffer"], "u8");
+    let buffers = pm_protocol::split_envelope(envelope).expect("an envelope").buffers;
+    let at = |key: &str| usize::try_from(buffer[key].as_u64().expect("a buffer")).expect("an offset");
+    let (offset, len) = (at("offset"), at("len"));
+    &buffers[offset..offset + len]
+}
+
+#[test]
+fn the_solids_of_the_part_are_exported_as_an_stl_file_in_the_envelope() {
+    // The block of 20 × 10 × 10 mm: twelve triangles, the deviation 1/2500 of its diagonal of √600 mm.
+    let mut ui = Ui::new();
+    let (region, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let named = |body: NameId| NamedBody {
+        body,
+        name: "Körper 1".to_string(),
+    };
+    let standard = StlDeviationView::Relative { fraction: 1.0 / 2500.0 };
+    let (reply, header, envelope) = ui.send_raw(export_stl(vec![named(body)], standard, 0.3, StlFormatView::Binary));
+    let ReplyResult::Ok {
+        body: ReplyBody::StlFile {
+            triangles, deviation, ..
+        },
+    } = reply.result
+    else {
+        panic!("an STL file");
+    };
+    assert_eq!(triangles, 12);
+    assert!(
+        (deviation - pm_numerics::sqrt(600.0) / 2500.0).abs() < 1e-12,
+        "{deviation}"
+    );
+    let bytes = u8s(&envelope, &header["result"]["body"]["content"]);
+    assert_eq!(bytes.len(), 84 + 50 * 12);
+    let read = pm_exchange::read_stl(bytes).expect("the file reads back");
+    assert!(read[0].mesh.unpaired_sides().is_empty());
+    assert!((read[0].mesh.volume() - 2000.0).abs() < 1e-9);
+    // ASCII names the solid as the request does, outside printable ASCII replaced.
+    let (_, header, envelope) = ui.send_raw(export_stl(vec![named(body)], standard, 0.3, StlFormatView::Ascii));
+    let text = u8s(&envelope, &header["result"]["body"]["content"]);
+    assert!(text.starts_with(b"solid K_rper 1\n"));
+    // An absolute deviation is taken as it is.
+    let absolute = StlDeviationView::Absolute { mm: 0.05 };
+    let ReplyBody::StlFile { deviation, .. } =
+        ui.send(export_stl(vec![named(body)], absolute, 0.3, StlFormatView::Binary))
+    else {
+        panic!("an STL file");
+    };
+    assert_eq!(deviation, 0.05);
+    // Numbers that are not positive and finite and what is no body are bad requests.
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        for (deviation, angle) in [
+            (StlDeviationView::Relative { fraction: bad }, 0.3),
+            (StlDeviationView::Absolute { mm: bad }, 0.3),
+            (standard, bad),
+        ] {
+            assert!(matches!(
+                ui.refused(export_stl(vec![named(body)], deviation, angle, StlFormatView::Binary)),
+                RequestError::BadRequest { .. }
+            ));
+        }
+    }
+    for bodies in [vec![named(region)], vec![named(NameId(9999))]] {
+        assert!(matches!(
+            ui.refused(export_stl(bodies, standard, 0.3, StlFormatView::Binary)),
+            RequestError::BadRequest { .. }
+        ));
+    }
+    // The writer refuses no body, and a deviation that leaves no chord with the finest one.
+    let RequestError::Refused { error } = ui.refused(export_stl(Vec::new(), standard, 0.3, StlFormatView::Binary))
+    else {
+        panic!("refused for a reason of the model");
+    };
+    assert_eq!(error.code, "ExportStl.NoSolid");
+    let fine = StlDeviationView::Absolute { mm: 1e-9 };
+    let RequestError::Refused { error } = ui.refused(export_stl(vec![named(body)], fine, 0.3, StlFormatView::Binary))
+    else {
+        panic!("refused for a reason of the model");
+    };
+    assert_eq!(error.code, "ExportStl.TooFine");
+    assert_eq!(error.numbers.len(), 1);
+    assert!(error.numbers[0] > 1e-9);
 }
 
 #[test]

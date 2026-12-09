@@ -1,17 +1,20 @@
 //! The move face feature: faces of solids moved along their normals by a distance, out of the material or into it, and
-//! the faces around them grown or cut back to meet them ([`OperationsWorld::offset_solid`] with the offset on the faces
-//! chosen and the identity on every other face). Every face keeps its name, a step face at a tangent neighbour that
-//! does not move is named after the edge it stands on, and each result keeps the name of its solid.
+//! the faces around them grown or cut back to meet them ([`OperationsWorld::local_operation`] with the offset on the
+//! faces chosen and the identity on every other face). A round or a chamfer beside a moved face follows it: it is taken
+//! out and built again on the result with its cross section. Every face keeps its name, a step face at a tangent
+//! neighbour that does not move is named after the edge it stands on, and each result keeps the name of its solid.
 
+use pm_face_algorithms::prelude::*;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_operations::prelude::*;
-use pm_operations::{FaceImage, SkinCell, SolidOffsetError};
-use pm_topology::{BodyId, BodyKind, FaceId};
+use pm_operations::{FaceImage, SkinCell};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, FaceId};
 
-use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::offset_surface::skin_objects;
-use crate::parameter::{FeatureParameter, NumberSlot};
+use crate::local_face::{local_failure, solids_of};
+use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
@@ -82,7 +85,7 @@ impl MoveFaceFeature {
         vec![(FeatureParameter::Distance, NumberSlot::length(&mut self.distance))]
     }
 
-    /// The references to the faces to move, each resolved with [`Need::Many`].
+    /// The references to the faces to move, each resolved with [`crate::Need::Many`].
     pub fn faces(&self) -> &[Reference] {
         &self.faces
     }
@@ -118,10 +121,10 @@ impl MoveFaceFeature {
     /// 1. **Checking** the distance: above 0 and finite.
     /// 2. **Resolving** every face with [`Need::Many`], double hits removed, and grouping the faces by their solids, in
     ///    the order of the names of the solids; each has to be a solid.
-    /// 3. **The local operation** on each solid ([`OperationsWorld::offset_solid`]): the faces chosen on it offset by
-    ///    the distance along the normal they face (against it with `flip`), every other face at rest. Every face
-    ///    keeps its name, a step face is named `Side(edge)` after the edge it stands on, and every solid of the
-    ///    result has the name of the solid.
+    /// 3. **The local operation** on each solid ([`OperationsWorld::local_operation`]): the faces chosen on it offset
+    ///    by the distance along the normal they face (against it with `flip`), every other face at rest, and the blends
+    ///    beside what changes built again on the result. Every face keeps its name, a step face is named `Side(edge)`
+    ///    after the edge it stands on, and every solid of the result has the name of the solid.
     /// 4. **Replacing:** once every solid has its result, each replaces its solid. Several solids of one result keep
     ///    the one name, which the naming at the end of the feature tells apart as pieces.
     /// 5. **Naming** at the end of the feature, as for every feature: the new edges and vertices.
@@ -129,51 +132,28 @@ impl MoveFaceFeature {
     /// # Errors
     /// [`ParameterError::LengthNotPositive`] for a distance not above 0 or not finite; [`FeatureError::Reference`] for
     /// a face that does not resolve; [`ParameterError::NotSolid`] for a face of a sheet;
-    /// [`ParameterError::NothingLeft`] for a solid of which nothing is left; [`FeatureError::Operation`] with the
-    /// error of the operation ([`OperationKind::OffsetSolid`]) and the face, the edge or the vertex it names (a
-    /// boolean between pieces of the solid names none).
+    /// [`ParameterError::NothingLeft`] for a solid of which nothing is left; [`ParameterError::OnlyBlends`] for a
+    /// solid on which every face chosen is a round, a chamfer or a face of a corner of blends;
+    /// [`FeatureError::Operation`] with the error of the operation ([`OperationKind::OffsetSolid`]) and the face, the
+    /// edge or the vertex it names (a boolean between pieces of the solid names none, a blend that is not built again
+    /// names the blend).
     ///
     /// # Cost
     /// The resolutions, and per solid the local operation, about the objects of the solid.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         ParameterError::check_length(self.distance).map_err(FeatureError::Parameter)?;
-        let mut chosen: Vec<FaceId> = Vec::new();
-        for index in 0..self.faces.len() {
-            for hit in ctx.resolve(index, EntityKind::Face, Need::Many)?.hits {
-                let Located::Face(face) = hit else {
-                    panic!("a reference to a face resolves to faces");
-                };
-                if !chosen.contains(&face) {
-                    chosen.push(face);
-                }
-            }
-        }
-        let world = ctx.input().world();
-        let mut solids: Vec<(Name, BodyId)> = Vec::new();
-        for &face in &chosen {
-            let body = world.face(face).body();
-            if !solids.iter().any(|(_, b)| *b == body.id()) {
-                solids.push((body.name().clone(), body.id()));
-            }
-        }
-        solids.sort();
-        if let Some((name, _)) = solids
-            .iter()
-            .find(|(_, body)| world.body(*body).kind() != BodyKind::Solid)
-        {
-            return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
-        }
+        let chosen = ctx.resolve_faces(0..self.faces.len())?;
+        let solids = solids_of(ctx.input().world(), Vec::new(), &chosen)?;
         let distance = if self.flip { -self.distance } else { self.distance };
         let creator = ctx.creator().clone();
         let mut replaced: Vec<BodyId> = Vec::with_capacity(solids.len());
         for (body_name, solid) in solids {
-            let image = |face: FaceId| {
-                if chosen.contains(&face) {
-                    FaceImage::offset(distance)
-                } else {
-                    FaceImage::identity()
-                }
-            };
+            let world = ctx.input().world();
+            let faces: Vec<FaceId> = chosen
+                .iter()
+                .copied()
+                .filter(|&face| world.face(face).body().id() == solid)
+                .collect();
             let name = |cell: SkinCell<'_>| match cell {
                 SkinCell::Body => body_name.clone(),
                 SkinCell::Face(source) => source.clone(),
@@ -181,22 +161,9 @@ impl MoveFaceFeature {
             };
             let result = ctx
                 .operation(OperationKind::OffsetSolid, |world| {
-                    world.offset_solid(solid, image, name)
+                    world.local_operation(solid, &faces, |_| FaceImage::offset(distance), name)
                 })
-                .map_err(|error| {
-                    let world = ctx.state().world();
-                    let (error, objects) = match error {
-                        SolidOffsetError::Skin(error) => (OperationError::Skin(error), skin_objects(world, error)),
-                        // The boolean ran on pieces of the solid that are gone again: its objects have no names.
-                        SolidOffsetError::Boolean(error) => (OperationError::Boolean(Box::new(error)), Vec::new()),
-                    };
-                    FeatureError::Operation(OperationFailure {
-                        operation: OperationKind::OffsetSolid,
-                        error,
-                        objects,
-                        position: None,
-                    })
-                })?;
+                .map_err(|error| local_failure(ctx.state().world(), error, &faces))?;
             if result.is_empty() {
                 return Err(FeatureError::Parameter(ParameterError::NothingLeft { body: body_name }));
             }
@@ -207,5 +174,31 @@ impl MoveFaceFeature {
             world.remove_body(solid);
         }
         Ok(())
+    }
+
+    /// Where the distance lies in `ctx`'s input ([`crate::Feature::parameter_locations`]): the distance as
+    /// [`FeatureParameter::Distance`] on the line from the inner point of the first face chosen (the first hit of the
+    /// first reference, [`FaceAlgorithmsFaceRef::inner_point`]) along the normal of that face out of the material,
+    /// against it with `flip`: the value 0 lies on the face and the point at the distance is where that point of the
+    /// face moves to.
+    ///
+    /// # Errors
+    /// Those of resolving the first reference, as for [`MoveFaceFeature::regenerate`].
+    ///
+    /// # Cost
+    /// The resolution of the first reference and an inner point of its first face.
+    pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
+        let hits = ctx.resolve(0, EntityKind::Face, Need::Many)?.hits;
+        let Some(&Located::Face(face)) = hits.first() else {
+            panic!("a reference to a face resolves to at least one face");
+        };
+        let face = ctx.input().world().face(face);
+        let uv = face.inner_point();
+        let normal = face.normal(uv);
+        let direction = if self.flip { -normal } else { normal };
+        Ok(vec![ParameterLocation {
+            parameter: FeatureParameter::Distance,
+            geometry: ParameterGeometry::linear(face.point(uv), direction, 1.0),
+        }])
     }
 }

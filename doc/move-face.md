@@ -1,6 +1,6 @@
 # Move Face
 
-Status: signed off, built.
+Status: signed off, built. Rounds and chamfers beside a moved Face follow it by the rule of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), built up to step 1 of its stages: a chamfer, a ring round, a round with a course, a corner or an end Face in the way is refused (`Operation.Offset.BlendInTheWay`) until the later steps. The drag handle of the distance is built.
 
 This document specifies the feature Move Face (in German "Fläche verschieben", in the earlier application `moveFace`): Faces of a solid moved along their normals by a distance, the Faces around them following. It is a local face operation; the rule, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md).
 
@@ -10,9 +10,9 @@ The Faces chosen move by a distance out of the material (the solid grows) or int
 
 ## Principle
 
-**Rule: every chosen Face is replaced by its offset by the distance d along its normal, out of the material, or into it with `flip`; every other Face keeps its Surface. The result is the local operation with these images: the offset of the solid with the distance d on the chosen Faces and 0 on all others.**
+**Rule: every chosen Face is replaced by its offset by the distance d along its normal, out of the material, or into it with `flip`; every other Face keeps its Surface. The result is the local operation with these images: the offset of the solid with the distance d on the chosen Faces and 0 on all others, with the rule of rounds and chamfers of the local operations: a blend beside what changes is taken out and built again on the result with its cross section, and a chosen blend gets no offset of its own.**
 
-This is exactly the offset O of Hollow with other distances ([hollow.md](hollow.md), Principle): Hollow keeps the difference of the solid and O, Move Face keeps O. So the operation exists (`OperationsWorld::offset_solid`), and every case follows from its tables, without a rule of Move Face.
+Without its blends this is exactly the offset O of Hollow with other distances ([hollow.md](hollow.md), Principle): Hollow keeps the difference of the solid and O, Move Face keeps O. So the operation exists (`OperationsWorld::local_operation`, which takes the blends out, calls `offset_solid` and builds them again), and every case follows from its tables, without a rule of Move Face.
 
 ### Cases
 
@@ -20,10 +20,17 @@ This is exactly the offset O of Hollow with other distances ([hollow.md](hollow.
 |---|---|---|
 | a Face moved, its neighbours at an angle to it | the neighbours grow (moved out of the material at a convex Edge) or are cut back to the new Edge | sharp Edges |
 | a Face and the Faces tangent to it all chosen | they move together, the smooth Edges between them are images | images agree |
-| a Face moved, a tangent neighbour not chosen | a step Face `Side(Edge)` between the old Edge and its image, on the ruled Surface between the two | step |
+| a Face moved, a tangent neighbour not chosen that is no blend (the Cylinder of an arc of the profile) | a step Face `Side(Edge)` between the old Edge and its image, on the ruled Surface between the two | step |
+| a Face moved beside a round a Fillet made (on an Edge of the Face, or capping it) | the round is taken out, the Face moves on the sharp solid, and the round is built again on the Edge between its supports, with its radius and its name: it follows the Face, no step | [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), rule 1 |
+| a round chosen with its supports | the supports move, the round is built again with its radius: its own offset is not applied | rule 2 |
+| only rounds or chamfers chosen (on a solid) | `Parameter.OnlyBlends` with the Faces: their size is changed in their feature | rule 2 |
+| rounds that meet a round taken out in a mitre | taken out and built again with it | rule 3 |
+| a chamfer, a ring round, a round with a course, a corner or an end Face among the blends to take out, or a round whose supports share another Edge | `Operation.Offset.BlendInTheWay` with the blend, until the stage that takes it out | the stages there |
+| the supports of a round no longer meet once moved | `Operation.Offset.BlendLost` with the round | |
+| the round does not fit its new Edge | `Operation.Offset.Blend` with the round | |
 | a hole wall moved out of the material by less than its radius | the hole narrows (the material lies outside the Cylinder); the floor of a blind hole is cut back to the new wall | the offset of the Cylinder, sharp Edges |
 | a moved Face runs into a boss or a hole beside it | the regularization: decomposition, then the Boolean | [local-face-operations.md](local-face-operations.md#regularization) |
-| a narrow neighbour with one Loop of three to five Edges runs out entirely (a chamfer whose two long Edges meet) | it vanishes, and the Faces around close over it | Faces that vanish ([hollow.md](hollow.md#faces-that-vanish)) |
+| a narrow neighbour with one Loop of three to five Edges that is no blend runs out entirely (a narrow Face of the profile whose two long Edges meet) | it vanishes, and the Faces around close over it | Faces that vanish ([hollow.md](hollow.md#faces-that-vanish)) |
 | the Boolean of decomposed pieces leaves nothing | `Parameter.NothingLeft` | an empty list from `offset_solid` |
 | the offset falls into several solids (by the Boolean of decomposed pieces) | several Bodies, all with the name of the solid, which the namer distinguishes as pieces | the namer of `pm-features` |
 | a Surface with no offset at d over the Face (a Cone beyond its apex, a Torus beyond its tube) and no Faces around that close over it | `Operation.Offset.SurfaceEnds` | the skin |
@@ -67,10 +74,10 @@ A new feature on the page: the Faces of solids in the selection, `distance` = `D
 
 1. Resolve the Faces; a Face of a sheet fails with `NotSolid`.
 2. Per Body the images: `FaceImage::offset(s · distance)` on the chosen Faces with s = +1 out of the material and −1 with `flip`, measured along the normal the Face faces; `FaceImage::identity()` elsewhere.
-3. Per Body `offset_solid` ([local-face-operations.md](local-face-operations.md#new-or-changed)); an empty list of solids is `NothingLeft`.
+3. Per Body `local_operation` with the chosen Faces of the Body ([local-face-operations.md](local-face-operations.md#new-or-changed), change 9); an empty list of solids is `NothingLeft`.
 4. Every result replaces its Body under its name, after all Bodies are planned.
 
-**New functions.** None in the operations: Move Face is a caller of `offset_solid`. In `pm-features`: `MoveFaceFeature` and the mapping of `SolidOffsetError` (as Hollow's); `ParameterError::NothingLeft { body }`.
+**New functions.** None in the operations of its own: Move Face is a caller of `local_operation`, as Draft is. In `pm-features`: `MoveFaceFeature`, its failures through the mapping it shares with Draft and Hollow (`local_face`), `ParameterError::NothingLeft { body }` and `ParameterError::OnlyBlends { faces }`, and `MoveFaceFeature::parameter_locations` for the drag handle.
 
 **Tolerances.** The distance is a parameter as given: finite and above 0 by `ParameterError::check_length`, the one check of a length as given that Hollow, Thicken, Offset Surface and Extend Surface share (`LengthNotPositive`). Everything else is the shared rule ([local-face-operations.md](local-face-operations.md#tolerances)) and the skin.
 
@@ -82,7 +89,9 @@ A new feature on the page: the Faces of solids in the selection, `distance` = `D
 | `Parameter.LengthNotPositive` | the distance | not above 0 or not finite |
 | `Parameter.NotSolid` | the Body | a Face of a sheet |
 | `Parameter.NothingLeft` (new) | the Body | the operation returns no solid |
+| `Parameter.OnlyBlends` (new) | the chosen Faces of the Body | every chosen Face of a Body is a blend |
 | `Operation.Offset.*` | the objects of the skin | the local operation fails ([local-face-operations.md](local-face-operations.md#contracts)) |
+| `Operation.Offset.BlendInTheWay`, `BlendLost`, `Blend` (new) | the blend | a blend is not taken out, its supports part, or it does not fit its new Edge |
 | `Operation.Boolean.*` | – | the Boolean of a decomposition fails |
 
 ## Costs
@@ -94,6 +103,7 @@ Those of the local operation ([local-face-operations.md](local-face-operations.m
 - **Module** `app/packages/ui/src/features/move-face-feature.tsx`, `MOVE_FACE_FEATURE`, registered in `features/registry.ts`; group `modify`, on the features tab.
 - **Page** (section `moveFace.section`): the Faces to move (`SelectionBox`, kind `face`, only Faces of solids, hint `moveFace.facesHint`); the distance (`MeasureField`, unit length, `moveFace.distance`, marked invalid on `Parameter.LengthNotPositive`); the reversal (`DirectionToggle`, `moveFace.reverse`, in front of the distance) with the hint `moveFace.reverseHint` as its tooltip.
 - **Preview:** the ghost preview with its modes (`ghostPreview`), as Hollow.
+- **Drag handle** of the distance, as Extrude has for its length: the kernel places it (`MoveFaceFeature::parameter_locations`), the module reads and writes the number (`MOVE_FACE_MEASURES`, a length above 0). **Rule:** one handle, on the line from the inner point of the first chosen Face (the first hit of the first reference, the Face the user picked first) along its normal out of the material, against it with `flip`. The value 0 lies on the Face, and the knob at the distance is where that point of the Face moves to, so the knob rides on the moved Face. Only the first Face carries it: the feature has one distance, which every chosen Face moves by.
 - **Complete** when at least one Face is chosen.
 
 **i18n keys** (the English texts; the German dictionary gets its entries when the feature is built):
@@ -108,6 +118,10 @@ Those of the local operation ([local-face-operations.md](local-face-operations.m
 | `moveFace.reverse` | Into the material |
 | `moveFace.reverseHint` | Off: the faces move outward and add material. On: they move inward and remove it. |
 | `error.Parameter.NothingLeft` | Nothing of {o0} is left. |
+| `error.Parameter.OnlyBlends` (shared with Draft) | {objects} are rounds or chamfers, which follow the faces they stand on and are not moved or drafted themselves. Choose the faces beside them, or change the size in the fillet or chamfer. |
+| `error.Operation.Offset.BlendInTheWay` (shared) | {o0} cannot yet be taken out and built again on the changed faces, so they are not changed. |
+| `error.Operation.Offset.BlendLost` (shared) | The faces {o0} stands on no longer meet once they are changed. |
+| `error.Operation.Offset.Blend` (shared) | {objects} cannot be built again on the changed faces: they no longer fit there. |
 
 `token.MoveFace` exists.
 
@@ -146,9 +160,12 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes the fe
 | block 40 × 40 × 20 with a through hole Ø10, the hole wall moved 1 out of the material | hole Ø8, volume 32000 − 320π = 30994.690 |
 | the same moved 5 and 6 | `Operation.Offset.SurfaceEnds` with the wall (by the rule the hole closes; the test fixes the clean failure until the skin builds it) |
 | block 40 × 40 × 20 with a blind hole Ø10 of depth 10, the hole wall moved 1 out of the material | hole Ø8 with its floor cut back, volume 32000 − 160π = 31497.345 |
-| block 40 × 40 × 20 with one vertical Edge rounded R5, the side next to the round moved 1 | a step Face `Side(Edge)` between the old Edge and its image; volume 31892.699 + 700 = 32592.699 |
-| the same with the round and the other side chosen too | no step; the round grows to R6 |
-| block 40 × 40 × 20 with a chamfer 1 × 1 on a top Edge, its top moved 2 with `flip` | the chamfer vanishes, the top meets the side in a sharp Edge: 40 × 40 × 18, volume 28800 |
+| block 40 × 40 × 20 with one vertical Edge rounded R5, the side next to the round moved 1 | the round follows: 40 × 41 × 20 less the round R5, volume 32800 − 107.301 = 32692.699, seven Faces, the round under its name; the same as the sharp block moved, then rounded |
+| the same with the round and the other side chosen too | no step; the round keeps R5 on the Edge at (41, 41): 33620 − 107.301 = 33512.699 |
+| the round alone | `Parameter.OnlyBlends` with the round |
+| block 20 × 10 × 5 with a slot profile (two half circles joined by lines), the side y = 0 moved 1 | the half Cylinders are no blends: two step Faces `Side(Edge)`; 5 · (200 + 25π) + 100 |
+| block 40 × 40 × 20 with a chamfer 1 × 1 on a top Edge, its top moved 2 with `flip` | by the rule the chamfer is built again on the new Edge, 40 × 40 × 18 less the chamfer, 28780; until step 2 `Operation.Offset.BlendInTheWay` with the chamfer |
+| the drag handle of the top of a block moved 2 | one location of the distance on the line from a point inside the top along +z (−z with `flip`), the point at the distance 2 above it |
 | plate 40 × 40 × 2, its top moved 3 with `flip` | `Operation.Offset.Collapses` (by the rule nothing is left) |
 | block 40 × 40 × 20 with a hole Ø10 whose axis lies 7 from a side, that side moved 3 with `flip` | the wall runs into the hole: decomposed, the hole subtracted from the moved block; volume by hand |
 | two Faces of one Body, one of another Body | both Bodies changed, each replaced under its name |
@@ -160,10 +177,10 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes the fe
 
 | # | Part and feature | Measure | Decides |
 |---|---|---|---|
-| M1 | block 40 × 40 × 20 with one vertical Edge rounded R5; Move Face, Offset 1 outward, of the side next to the round only | builds with a step Face (volume 32592.699), builds otherwise (which shape), or refuses | a step at a tangent neighbour |
+| M1 | block 40 × 40 × 20 with one vertical Edge rounded R5; Move Face, Offset 1 outward, of the side next to the round only | the round follows (volume 32692.699, the rule of rounds), builds with a step Face (32592.699), or refuses | a round beside a moved Face |
 | M2 | block 40 × 40 × 20 with a through hole Ø10; Move Face, Offset 1 of the hole wall towards its axis | Ø8, volume 30994.690 | the side of the material at holes |
 | M3 | the same with 5 and with 6 | builds (no hole, 32000) or refuses | a hole that closes |
-| M4 | block 40 × 40 × 20 with a chamfer 1 × 1 on a top Edge; Move Face, Offset 2 of the top into the material | builds without the chamfer (volume 28800), or refuses | a Face that vanishes |
+| M4 | block 40 × 40 × 20 with a chamfer 1 × 1 on a top Edge; Move Face, Offset 2 of the top into the material | the chamfer is built again (volume 28780), builds without it (28800), or refuses | a chamfer on a moved Face |
 | M5 | Move Face of the types Translate and Rotate on a boss, and on a Face with a tangent neighbour | the shapes | the stage of rigid motions |
 | M6 | block 40 × 40 × 20 with a boss Ø10 of height 3 on its top; Move Face, Offset 5 of the top outward | builds without the boss (volume 40000), or refuses | a Face moved past a boss |
 
@@ -171,7 +188,7 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes the fe
 
 None. Decided at the sign-off:
 
-1. **A step at a tangent neighbour is built** (M1). The earlier application refused it and asked for the tangent neighbours to be chosen.
+1. **A step at a tangent neighbour is built** where the neighbour is no blend (the Cylinder of an arc of the profile). The earlier application refused it and asked for the tangent neighbours to be chosen. A round a Fillet made is no such neighbour: it follows the moved Face.
 2. **Holes that close, Faces passed over and plates that vanish** (M3, M6) are defined by the rule and not built by the skin; they fail cleanly and are left to the skin ([local-face-operations.md](local-face-operations.md#open-points), item 2).
 3. **Translate and Rotate** (M5) are a later stage: a parameter `kind` (`Offset`, `Translate { vector }`, `Rotate { axis, angle }`); the file then writes `kind` only when it is not `Offset`, so files of this stage load unchanged.
 4. **One distance per feature,**; the operation takes one per Face, and the feature gets several when a part needs it.

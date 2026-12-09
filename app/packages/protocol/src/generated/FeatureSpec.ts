@@ -483,7 +483,28 @@ distance: number,
 /**
  * Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
  */
-flip: boolean, } | { "type": "splitLine", 
+flip: boolean, } | { "type": "draft", 
+/**
+ * The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
+ * for a face (away from the material of the face).
+ */
+neutral: PlaneChoice, 
+/**
+ * The faces to draft, of solids; at least one.
+ */
+faces: Array<NameId>, 
+/**
+ * The draft angle, in rad; in (0, π/2).
+ */
+angle: number, 
+/**
+ * Whether the pull runs the other way.
+ */
+flip: boolean, 
+/**
+ * Whether the faces joined to those chosen along smooth edges are drafted as well.
+ */
+propagate: boolean, } | { "type": "splitLine", 
 /**
  * The Surface Sketch. None while a draft awaits it.
  */

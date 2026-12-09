@@ -277,10 +277,35 @@ struct SideOrigin(f64, f64, f64, f64);
 
 impl SweptAlong {
     /// The path of the point curve(t) in the parameter plane, with the parameter of the spine: a line along v on a
-    /// sweep surface, an oblique line on a cylinder or a torus, where the twist runs along u.
+    /// sweep surface, an oblique line on a cylinder or a torus, where the twist runs along u, a line along u on the cone
+    /// or the cylinder of a line turned about the axis of a circle, a line along the motion on a plane.
     pub fn side(&self, t: f64) -> PCurve {
+        PCurve::Line2(Line2::new(self.place(t, 0.0), self.side_direction))
+    }
+
+    /// The place in the parameter plane of the point curve(t) carried to the parameter `v` of the spine: on its side
+    /// line ([`SweptAlong::side`]) at v. Affine in (t, v), so the map of the parameters of the curve and the spine to
+    /// those of the surface, e.g. for whoever takes points to the surface by them.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Line, SurfaceEval, SweepMotion, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line along x carried along y sweeps the plane z = 0: line(t) carried to v is (t, v, 0).
+    /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let swept = line.sweep_along(0.0, 2.0, &SweepMotion::new(spine, Vec3::Z, 0.0, Twist::Rate(0.0)), 3.0, 1e-6);
+    /// let uv = swept.place(1.5, 2.0);
+    /// assert!(swept.surface.eval(uv.x, uv.y).dist(Vec3::new(1.5, 2.0, 0.0)) < 1e-12);
+    /// ```
+    pub fn place(&self, t: f64, v: f64) -> Vec2 {
         let SideOrigin(a, b, c, d) = self.side_origin;
-        PCurve::Line2(Line2::new(Vec2::new(a * t + b, c * t + d), self.side_direction))
+        Vec2::new(a * t + b, c * t + d) + self.side_direction * v
     }
 }
 
@@ -291,8 +316,10 @@ impl SweptAlong {
 /// the tolerance of the spine. On the torus the twist is a line in its parameter plane where the frame turns at a
 /// constant rate about the tangent, along a circle that lies across the direction of the motion
 /// ([`pm_geometry::SweepMotion::lies_across`]); along a line the frame does not turn by itself whatever the direction.
-/// Every other curve sweeps a [`SweepSurface`]. Whether the normal is reversed is read in
-/// the middle of the range of the curve, from the derivatives of the sweep surface.
+/// A line without twist sweeps a plane along a straight spine ([`line_along_line`]) and, along a circle that lies
+/// across the direction, what its turn about the axis of the circle gives where its side lines run along u, a cylinder
+/// or a cone ([`line_about_axis`]). Every other curve sweeps a [`SweepSurface`]. Whether the normal is reversed is read
+/// in the middle of the range of the curve, from the derivatives of the sweep surface.
 pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f64, tol: f64) -> SweptAlong {
     assert!(
         compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
@@ -341,6 +368,12 @@ pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f
                 Vec2::new(1.0, -slope),
             ))
         }
+        (Curve::Line(line), Curve::Line(path)) if general.motion().untwisted() => {
+            line_along_line(line, path, (t0, t1), (at, to), tol)
+        }
+        (Curve::Line(_), Curve::Circle(s)) if general.motion().untwisted() && general.motion().lies_across() => {
+            line_about_axis(curve, (t0, t1), s, (at, to), tol)
+        }
         _ => None,
     };
     let middle = (t0 + t1) / 2.0;
@@ -367,6 +400,109 @@ pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f
         side_origin,
         side_direction,
     }
+}
+
+/// The parts of a [`SweptAlong`] where an analytic surface takes the sweep: the surface, its start and end curves, and
+/// the side line of the parameter t of the curve.
+type SweptParts = (Surface, PCurve, PCurve, SideOrigin, Vec2);
+
+/// A line carried without twist along a straight spine sweeps the plane through it and the direction T of the spine:
+/// its frame has its origin at line(0), x along the line and y along T made perpendicular to it, so the point line(t)
+/// carried to v lies at (t + (v − at) · T · x, (v − at) · T · y). None where the line runs along the spine within `tol`
+/// over the range [t0, t1] (|line′ × T| · (t1 − t0)): it slides along itself and sweeps no surface.
+fn line_along_line(
+    line: &Line,
+    path: &Line,
+    (t0, t1): (f64, f64),
+    (at, to): (f64, f64),
+    tol: f64,
+) -> Option<SweptParts> {
+    let travel = path.direction();
+    if line.direction().is_parallel_within(travel, t1 - t0, tol) {
+        return None;
+    }
+    let normal = line.direction().cross(travel);
+    let frame = Frame::new(line.origin(), normal, line.direction())?;
+    let (along, across) = (travel.dot(frame.x()), travel.dot(frame.y()));
+    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new((v - at) * along, (v - at) * across), Vec2::X));
+    Some((
+        Surface::Plane(Plane::new(frame)),
+        rim(at),
+        rim(to),
+        SideOrigin(1.0, -at * along, 0.0, -at * across),
+        Vec2::new(along, across),
+    ))
+}
+
+/// A line carried without twist along a circular spine whose frame lies across its direction turns about the axis of
+/// the circle by the angle v − at, the parameter of the spine running counterclockwise about x × y of its frame: what
+/// [`revolve`] gives for the line about that axis, where it takes the line (a meridian line on one side of the axis,
+/// [`GeometricAlgorithmsCurve::is_meridian`](crate::GeometricAlgorithmsCurve::is_meridian)) and its side lines run along
+/// u: a cylinder or a cone, on which the point line(t) carried to v lies at start(t) + (v − at, 0). None for a line
+/// across the axis, whose turn sweeps a plane on which the side lines are circles, for a line that passes the axis
+/// over [t0, t1], and for every other line.
+fn line_about_axis(
+    curve: &Curve,
+    (t0, t1): (f64, f64),
+    spine: &Circle,
+    (at, to): (f64, f64),
+    tol: f64,
+) -> Option<SweptParts> {
+    let f = spine.frame();
+    let axis = Line::new(f.origin(), f.x().cross(f.y()));
+    let ordered =
+        compare_exact(t0, t1, "the ends of a range as given, whose order is a precondition") == Ordering::Less;
+    if !ordered || !is_meridian(curve, t0, t1, &axis, tol) || passes_axis(curve, (t0, t1), &axis, tol) {
+        return None;
+    }
+    let revolved = revolve(curve, t0, t1, &axis, TAU, tol)?;
+    let PCurve::Line2(start) = &revolved.start else {
+        return None;
+    };
+    let (o, d) = (start.origin(), start.direction());
+    match revolved.surface {
+        Surface::Cylinder(_) | Surface::Cone(_) => Some((
+            revolved.surface.clone(),
+            revolved.start.clone(),
+            revolved.start.shifted(Vec2::new(to - at, 0.0)),
+            SideOrigin(d.x, o.x - at, d.y, o.y),
+            Vec2::X,
+        )),
+        Surface::Plane(_)
+        | Surface::Sphere(_)
+        | Surface::Torus(_)
+        | Surface::Nurbs(_)
+        | Surface::Extrusion(_)
+        | Surface::Sweep(_)
+        | Surface::Loft(_)
+        | Surface::GuidedLoft(_)
+        | Surface::Offset(_)
+        | Surface::Blend(_)
+        | Surface::Straight(_) => None,
+    }
+}
+
+/// True if the curve over [t0, t1] passes from one side of `axis` to the other: the offsets of its ends from the axis
+/// point against each other, the nearer one beyond `tol` on the far side of the line through the axis and the farther
+/// one. An end within `tol` of the axis lies on it, not beyond it; a curve with both ends on the axis passes it.
+fn passes_axis(curve: &Curve, (t0, t1): (f64, f64), axis: &Line, tol: f64) -> bool {
+    let offset = |t: f64| (curve.eval(t) - axis.origin()).perpendicular_to(axis.direction());
+    let (a, b) = (offset(t0), offset(t1));
+    let (far, near) = match compare_exact(
+        a.length(),
+        b.length(),
+        "distances of the ends from the axis, the farther of which names the side; a tie takes either",
+    ) {
+        Ordering::Less => (b, a),
+        Ordering::Greater | Ordering::Equal => (a, b),
+    };
+    // A distance is not negative: within the tolerance both ends lie on the axis.
+    match classify(far.length(), tol) {
+        Comparison::Less | Comparison::Within => return true,
+        Comparison::Greater => {}
+    }
+    let side = far.normalized().expect("an offset beyond the tolerance is not zero");
+    classify(near.dot(side), tol) == Comparison::Less
 }
 
 /// True if the circle lies in the normal plane of the spine at `at` with its centre on the spine there: its tilt
@@ -2853,6 +2989,47 @@ mod tests {
                 assert!(matches!(s.surface, Surface::Sweep(_)), "{}", s.surface);
                 check_swept(&profile, &spine, span, twist, &s);
             }
+        }
+    }
+
+    #[test]
+    fn a_line_without_twist_sweeps_a_plane_along_a_line_and_a_cone_or_a_cylinder_about_a_circle() {
+        let check = |profile: &Curve, spine: &Curve, (at, to): (f64, f64), twist: Twist| {
+            let s = profile.sweep_along(0.0, 5.6, &SweepMotion::new(spine.clone(), Vec3::Z, at, twist), to, 1e-6);
+            check_swept(profile, spine, (at, to), twist, &s);
+            s.surface
+        };
+        // Along a straight spine a line across it and an oblique one sweep planes, a twisted one a sweep surface.
+        let path = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.6, 0.8, 0.0)));
+        for direction in [Vec3::Z, Vec3::new(0.0, 0.6, 0.8)] {
+            let line = Curve::Line(Line::new(Vec3::new(1.5, 0.5, 0.0), direction));
+            for span in [(0.5, 4.0), (2.0, -1.0)] {
+                assert!(matches!(check(&line, &path, span, Twist::Rate(0.0)), Surface::Plane(_)));
+                assert!(matches!(check(&line, &path, span, Twist::Rate(0.4)), Surface::Sweep(_)));
+            }
+        }
+        // About a circle of radius 3 in z = 0 a ruling leaning towards the axis sweeps a cone, one along the axis a
+        // cylinder; one that leans across the axis, or passes it within the range, a sweep surface.
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            3.0,
+        ));
+        let at = 0.5;
+        let foot = circle.eval(at);
+        let radial = Vec3::new(foot.x, foot.y, 0.0).normalized().expect("off the axis");
+        let (s, c) = sin_cos(0.2);
+        let ruling = |direction: Vec3| Curve::Line(Line::new(foot, direction));
+        for span in [(at, 4.0), (at, -1.0)] {
+            let cone = check(&ruling(Vec3::Z * c - radial * s), &circle, span, Twist::Rate(0.0));
+            assert!(matches!(cone, Surface::Cone(_)), "{cone}");
+            let cylinder = check(&ruling(Vec3::Z), &circle, span, Twist::Rate(0.0));
+            assert!(matches!(cylinder, Surface::Cylinder(_)), "{cylinder}");
+            let across = check(&ruling(radial), &circle, span, Twist::Rate(0.0));
+            assert!(matches!(across, Surface::Sweep(_)), "{across}");
+            let passing = check(&ruling(-radial), &circle, span, Twist::Rate(0.0));
+            assert!(matches!(passing, Surface::Sweep(_)), "{passing}");
+            let twisted = check(&ruling(Vec3::Z * c - radial * s), &circle, span, Twist::Rate(0.3));
+            assert!(matches!(twisted, Surface::Sweep(_)), "{twisted}");
         }
     }
 

@@ -35,6 +35,8 @@ export {
   REFRESH_TAG,
   type SmoothNeighbours,
   type StepExport,
+  type StlExport,
+  type StlWritten,
   SUBD_PREVIEW_TAG,
   type SubdOpResult,
   type VariablesOutcome,

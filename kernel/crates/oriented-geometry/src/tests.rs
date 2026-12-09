@@ -11,11 +11,11 @@ use pm_geometry::{
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Vec2, Vec3, cos, sin};
-use pm_topology::{BodyKind, Direction, FaceId, Facing, LaneSpec, LoopSpec, World};
+use pm_topology::{BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
-use crate::faces_space_box;
 use crate::prelude::*;
+use crate::{SmoothNeighbours, faces_space_box};
 
 const EPS: f64 = 1e-12;
 
@@ -886,4 +886,117 @@ fn a_loop_that_winds_has_no_centroid() {
     let (face, _) = mantle(&mut world, Facing::Outward, Direction::Along);
     let lp = world.face(face).loops().next().expect("a rim");
     let _ = lp.uv_area_centroid(1e-12);
+}
+
+/// A sheet of planar quadrilaterals, each given by its four corners counterclockwise seen from its normal; corners that
+/// are equal are one vertex, and two quadrilaterals with a side between the same two corners share its edge.
+fn quads(world: &mut World, corners: &[[Vec3; 4]]) -> Vec<FaceId> {
+    let body = world.add_body(BodyKind::Sheet, Name::numbered(None, Token::Extrude, 1));
+    let shell = world.add_shell(body);
+    let mut vertices: Vec<(Vec3, VertexId)> = Vec::new();
+    let mut edges: Vec<((usize, usize), EdgeId)> = Vec::new();
+    let mut faces = Vec::new();
+    for quad in corners {
+        let x = (quad[1] - quad[0]).normalized().expect("corners apart");
+        let normal = x.cross(quad[3] - quad[0]).normalized().expect("a quadrilateral");
+        let frame = Frame::new(quad[0], normal, x).expect("not parallel");
+        let uv = |p: Vec3| Vec2::new((p - quad[0]).dot(frame.x()), (p - quad[0]).dot(frame.y()));
+        let mut lanes = Vec::new();
+        for k in 0..4 {
+            let ends = [quad[k], quad[(k + 1) % 4]];
+            let ids = ends.map(|p| match vertices.iter().position(|&(q, _)| q == p) {
+                Some(i) => i,
+                None => {
+                    vertices.push((p, world.add_vertex(p, None, None)));
+                    vertices.len() - 1
+                }
+            });
+            let (from, to, direction) = if ids[0] < ids[1] {
+                (ids[0], ids[1], Direction::Along)
+            } else {
+                (ids[1], ids[0], Direction::Against)
+            };
+            let (a, b) = (vertices[from].0, vertices[to].0);
+            let edge = match edges.iter().find(|(key, _)| *key == (from, to)) {
+                Some(&(_, edge)) => edge,
+                None => {
+                    let line = Line::new(a, (b - a).normalized().expect("corners apart"));
+                    let ends = (Some(vertices[from].1), Some(vertices[to].1));
+                    let edge = world.add_edge(Curve::Line(line), 0.0, a.dist(b), ends.0, ends.1, None, None);
+                    edges.push(((from, to), edge));
+                    edge
+                }
+            };
+            let d = uv(b) - uv(a);
+            lanes.push(LaneSpec {
+                edge,
+                direction,
+                pcurve: PCurve::Line2(Line2::new(uv(a), d * (1.0 / d.length()))),
+            });
+        }
+        let surface = Surface::Plane(Plane::new(frame));
+        let name = Name::numbered(None, Token::Extrude, 2);
+        faces.push(world.add_face(shell, surface, Facing::Outward, name, None, vec![LoopSpec { lanes }]));
+    }
+    faces
+}
+
+fn point(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+#[test]
+fn the_smooth_closure_follows_chains_of_smooth_edges_nearest_first_and_stops_at_a_sharp_one() {
+    // Three unit squares in a row on the ground plane, then one folded up at x = 3.
+    let p = point;
+    let flat = |x: f64| {
+        [
+            p(x, 0.0, 0.0),
+            p(x + 1.0, 0.0, 0.0),
+            p(x + 1.0, 1.0, 0.0),
+            p(x, 1.0, 0.0),
+        ]
+    };
+    let up = [p(3.0, 0.0, 0.0), p(3.0, 0.0, 1.0), p(3.0, 1.0, 1.0), p(3.0, 1.0, 0.0)];
+    let mut world = World::new();
+    let faces = quads(&mut world, &[flat(0.0), flat(1.0), flat(2.0), up]);
+    let [a, b, c, folded] = faces[..] else {
+        unreachable!("four faces")
+    };
+    let from_a = world.smooth_closure(&[a]);
+    assert_eq!(from_a.adjacent, vec![b]);
+    assert_eq!(from_a.reachable, vec![b, c]);
+    // The set is never among its closure, and a face reached from two of the set comes once.
+    let from_ends = world.smooth_closure(&[a, c]);
+    assert_eq!((from_ends.adjacent, from_ends.reachable), (vec![b], vec![b]));
+    // Across the fold nothing is smooth.
+    assert_eq!(world.smooth_closure(&[folded]), SmoothNeighbours::default());
+    assert_eq!(world.smooth_closure(&[]), SmoothNeighbours::default());
+}
+
+#[test]
+fn an_edge_stored_as_smooth_joins_its_faces_whatever_their_normals() {
+    // Two squares at a right angle along an edge marked smooth: the stored mark is taken as it is.
+    let p = point;
+    let mut world = World::new();
+    let faces = quads(
+        &mut world,
+        &[
+            [p(0.0, 0.0, 0.0), p(1.0, 0.0, 0.0), p(1.0, 1.0, 0.0), p(0.0, 1.0, 0.0)],
+            [p(1.0, 0.0, 0.0), p(1.0, 0.0, 1.0), p(1.0, 1.0, 1.0), p(1.0, 1.0, 0.0)],
+        ],
+    );
+    let [flat, wall] = faces[..] else {
+        unreachable!("two faces")
+    };
+    assert!(world.smooth_closure(&[flat]).reachable.is_empty());
+    let shared = world
+        .face(flat)
+        .lanes()
+        .find(|lane| lane.partner().is_some())
+        .expect("the edge between them")
+        .edge()
+        .id();
+    world.edge_mut(shared).set_smooth(true);
+    assert_eq!(world.smooth_closure(&[flat]).reachable, vec![wall]);
 }

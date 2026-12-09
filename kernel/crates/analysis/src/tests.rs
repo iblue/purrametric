@@ -31,11 +31,11 @@ use crate::{
     DeepCheckError, FaceMesh, MassProperties, MeshQuality, Tessellation, TracedSurface, TracedTessellation, TracedWorld,
 };
 
-fn name(n: u32) -> Name {
+pub(crate) fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
 }
 
-fn frame(z: f64) -> Frame {
+pub(crate) fn frame(z: f64) -> Frame {
     Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel")
 }
 
@@ -97,7 +97,7 @@ fn square(world: &mut World, s: f64, facing: Facing) -> FaceId {
 }
 
 /// The mantle of a cylinder of radius 2 from z = 0 to z = 3, `Outward`; the top ring starts at the angle `offset`.
-fn mantle(world: &mut World, offset: f64) -> FaceId {
+pub(crate) fn mantle(world: &mut World, offset: f64) -> FaceId {
     let shell = sheet(world, 2);
     let low = world.add_edge(
         Curve::Circle(Circle::new(frame(0.0), 2.0)),
@@ -2039,7 +2039,7 @@ const BOX_FACES: [[usize; 4]; 6] = [
 
 /// A box from `min` with the sides `size` as faces of `shell`, each on a plane whose normal points out of the box;
 /// with `cavity` the faces are turned to the inside, a hole in a solid.
-fn add_box(world: &mut World, shell: ShellId, min: Vec3, size: Vec3, cavity: bool) {
+pub(crate) fn add_box(world: &mut World, shell: ShellId, min: Vec3, size: Vec3, cavity: bool) {
     let corner = |i: usize| {
         let pick = |bit: usize, side: f64| if i & bit == 0 { 0.0 } else { side };
         min + Vec3::new(pick(1, size.x), pick(2, size.y), pick(4, size.z))
@@ -2103,7 +2103,7 @@ pub(crate) fn solid_box(world: &mut World, min: Vec3, size: Vec3) -> (BodyId, Sh
 
 /// A solid cylinder of radius `r` from z = 0 to z = `h` about the z axis: a mantle with two rings, the bottom an
 /// `Inward` face on the plane z = 0 (whose normal points up), the top an `Outward` one.
-fn solid_cylinder(world: &mut World, r: f64, h: f64) -> BodyId {
+pub(crate) fn solid_cylinder(world: &mut World, r: f64, h: f64) -> BodyId {
     turned_solid_cylinder(world, r, h, 0.0)
 }
 

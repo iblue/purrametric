@@ -16,7 +16,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use pm_analysis::prelude::*;
-use pm_exchange::{StepBody, StepHeader, read_step, write_step};
+use pm_exchange::{ExchangeBody, StepHeader, read_step, write_step};
 use pm_geometry::CurveEval;
 use pm_numerics::{Comparison, Transform, Vec3, compare_with_tolerance, larger_exact};
 use pm_topology::{BodyId, BodyKind, BodyRef, EdgeRef, FaceId, FaceRef, World};
@@ -115,7 +115,7 @@ pub enum TestRoundTrip {
 }
 
 /// The kinds of the surfaces of the faces of `bodies` with their counts.
-fn surface_kinds<'w>(bodies: impl IntoIterator<Item = BodyRef<'w>>) -> BTreeMap<&'static str, usize> {
+pub(crate) fn surface_kinds<'w>(bodies: impl IntoIterator<Item = BodyRef<'w>>) -> BTreeMap<&'static str, usize> {
     let mut kinds = BTreeMap::new();
     for body in bodies {
         for face in body.faces() {
@@ -227,10 +227,10 @@ fn face_differences(
 /// A text for the developer if writing, reading or a measurement fails.
 fn compared(world: &World, solids: &[BodyId], out: Option<&Path>) -> Result<Vec<BodyRoundTrip>, String> {
     let names: Vec<String> = solids.iter().map(|&b| world.body(b).name().to_text()).collect();
-    let bodies: Vec<StepBody<'_>> = solids
+    let bodies: Vec<ExchangeBody<'_>> = solids
         .iter()
         .zip(&names)
-        .map(|(&body, name)| StepBody { body, name })
+        .map(|(&body, name)| ExchangeBody { body, name })
         .collect();
     let written = write_step(world, &bodies, &HEADER).map_err(|e| format!("not written: {e:?}"))?;
     if let Some(path) = out {

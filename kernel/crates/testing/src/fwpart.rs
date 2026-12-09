@@ -13,6 +13,7 @@
 //! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken |
 //! | `shell` | Hollow |
 //! | `moveFace` | Move Face: the distance as a magnitude, `flip` where the old sign and flip point into the material |
+//! | `draft` | Draft: one per group of faces drafted to one angle, the old angle relative to each face made absolute |
 //! | `moveBody`, `mirror`, `cpattern`, `lpattern` | Transform, Mirror, Circular and Linear Pattern |
 //! | `deleteFace` | Delete Face, with "Delete and Patch" for the mode `patch`; the mode `fill` below |
 //! | `deleteBody` | Delete Body |
@@ -277,6 +278,7 @@ impl Builder {
             "plane" => self.plane(f),
             "shell" => self.shell(f),
             "moveFace" => self.move_face(f),
+            "draft" => self.draft(f),
             "sweep" => self.sweep(f),
             "loft" => self.loft(f),
             "moveBody" => self.move_body(f),

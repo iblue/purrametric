@@ -776,6 +776,116 @@ impl SweepSurface {
         self.motion.twist
     }
 
+    /// True if the surface is proven regular over `region` and lies there on the side of its folds on which its spine
+    /// lies: every point of the profile over the u range of the region, carried from the start of the motion to every
+    /// v of the region, moves through the plane of the profile the way the spine moves through it
+    /// ([`SweepMotion::plane_crossing`] from [`SweepSurface::at`] to the ends of the v range, each
+    /// [`PlaneCrossing::Forward`] with the linear resolution). Then S_v leaves the plane in which S_u lies, so
+    /// S_u × S_v ≠ 0, and the orientation is the one the surface has where its profile meets the spine: a profile across
+    /// a spine in a plane stays short of the centres of curvature of the spine (1 − κ·x > 0, x towards them). For
+    /// whoever builds a sweep surface through its spine and needs it regular, with that orientation, over a region found
+    /// later, e.g. the surface of a drafted face.
+    ///
+    /// The plane of the profile is the one it lies in ([`Curve::plane`] within the linear resolution); a straight
+    /// profile lies in every plane through its line, and the one taken is the plane across the tangent of the spine at
+    /// the start of the motion made perpendicular to the line. Its normal is turned to the side the tangent points to.
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane, u along the profile and v along the spine.
+    ///
+    /// # Returns
+    /// False where the profile lies in no plane, where the tangent of the spine at the start of the motion lies in its
+    /// plane within the angular resolution, and where the proof does not give `Forward`: the surface folds within the
+    /// region or between it and the start of the motion, lies beyond a fold, or comes too near to one for the proof.
+    /// False is no proof that it folds.
+    ///
+    /// # Preconditions
+    /// `region` is bounded, not empty, and lies in the domain of the surface.
+    ///
+    /// # Cost
+    /// One or two runs of [`SweepMotion::plane_crossing`] over the piece of the profile from the start of the motion to
+    /// the ends of the region: a few cells per span of the spine, at most 4^[`FOLD_HALVINGS`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, Line, SweepSurface, Twist};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // A segment across the circle of radius 2 about the origin, in its normal plane at (2, 0, 0): short of the centre
+    /// // it is regular, through the centre it folds.
+    /// let spine = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let across = Curve::Line(Line::new(Vec3::new(2.0, 0.0, 0.0), -Vec3::X));
+    /// let sweep = SweepSurface::new(across, spine, Vec3::Z, 0.0, Twist::Rate(0.0));
+    /// let region = |u1: f64| Box2::new(Vec2::new(0.0, -1.0), Vec2::new(u1, 1.0));
+    /// assert!(sweep.runs_forward_over(region(1.5)));
+    /// assert!(!sweep.runs_forward_over(region(3.0)));
+    /// ```
+    pub fn runs_forward_over(&self, region: Box2) -> bool {
+        let at = self.at();
+        let tangent = self
+            .spine()
+            .derivative(at)
+            .normalized()
+            .expect("the spine of a sweep has a tangent everywhere");
+        let (u0, u1) = (region.min.x, region.max.x);
+        let normal = match self.profile.plane(LINEAR_RESOLUTION) {
+            CurvePlane::In(plane) => plane.frame().z(),
+            CurvePlane::Straight => {
+                let Some(along) = self.profile.derivative(u0).normalized() else {
+                    return false;
+                };
+                let Some(across) = tangent.perpendicular_to(along).normalized() else {
+                    return false;
+                };
+                across
+            }
+            CurvePlane::Spatial => return false,
+        };
+        // The side of the tangent against the plane over the lever 1: it only orients the plane, the proof decides.
+        let normal = match normal.side_within(tangent, 1.0, ANGULAR_RESOLUTION) {
+            Comparison::Greater => normal,
+            Comparison::Less => -normal,
+            Comparison::Within => return false,
+        };
+        let curves = [CarriedCurve {
+            curve: self.profile.clone(),
+            t0: u0,
+            t1: u1,
+            analytic: false,
+        }];
+        let ends = [
+            (
+                smaller_exact(
+                    region.min.y,
+                    at,
+                    "the lower end of a hull of parameters of the spine as given",
+                ),
+                -1.0,
+            ),
+            (
+                larger_exact(
+                    region.max.y,
+                    at,
+                    "the upper end of a hull of parameters of the spine as given",
+                ),
+                1.0,
+            ),
+        ];
+        ends.into_iter()
+            .filter(|&(to, _)| {
+                compare_exact(
+                    to,
+                    at,
+                    "an end of a hull against the start of the motion it holds: an equal one carries nothing",
+                ) != Ordering::Equal
+            })
+            .all(|(to, forward)| {
+                self.motion
+                    .plane_crossing(&curves, normal * forward, (to, forward), None, LINEAR_RESOLUTION)
+                    == PlaneCrossing::Forward
+            })
+    }
+
     /// The ranges of the local coordinates X = x·cos θ − y·sin θ and Y = x·sin θ + y·cos θ for (x, y) in the box `x`,
     /// `y` and θ in `theta`: X and Y are linear in (x, y) for each θ, so their extremes lie at the corners, and over θ
     /// each corner is a [`Wave`]. E.g. where a profile in the frame of the motion lies across the spine while it turns.

@@ -1,0 +1,15 @@
+description = "The cylinder of radius 10 and height 20 standing on the Top plane, its wall drafted 3° about its foot with the pull up: a frustum of a cone whose top radius is 10 − 20 tan 3° = 8.95184."
+
+# Checked by hand: the cone frustum of the radii 10 and 10 − 20 tan 3°, π · 20 / 3 · (r0² + r0 r1 + r1²) =
+# 5647.619, area 100π + π r1² + π (r0 + r1) · 20 / cos 3° = 1758.326, the centroid at z = 9.631667.
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 5647.619385306183
+area = 1758.3260864818376
+centroid = [-0.0000000000000006081770473715919, 0.00000000000000031791072930787764, 9.63166716719576]

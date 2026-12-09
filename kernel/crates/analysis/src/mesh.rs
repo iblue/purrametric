@@ -67,8 +67,13 @@ impl MeshQuality {
 /// The mesh names its face, edges and vertices by ID in the world it was made for, not by name, so it can be drawn
 /// for a world in the middle of a feature; whoever holds the world resolves the names.
 ///
+/// The mesh records what its points sample, so that the meshes of the faces of a body can be joined into one mesh by
+/// the topology ([`crate::BodyMesh`]): per point of a lane the sample of its edge ([`MeshEdge::samples`]), and the
+/// points that are further copies of another point of the face ([`FaceMesh::copies`]). Neither changes a triangle.
+///
 /// Invariants: `points`, `normals` and `uvs` have one entry per point; `side_normals` three per triangle; every index
-/// is below the number of points. Established by the tessellation.
+/// is below the number of points; `copies` holds every point that lies at one place of the face with a point of a
+/// smaller index, with the smallest of them, in ascending order of the points. Established by the tessellation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceMesh {
     /// The face.
@@ -92,6 +97,13 @@ pub struct FaceMesh {
     /// False if the refinement stopped at the most points a mesh may have before every triangle met the
     /// quality, so that whoever shows the mesh can tell that it is coarser than asked for.
     pub complete: bool,
+    /// For every point that is a further copy of a point of the face, the point and its first copy (the smallest
+    /// index of the points at that place of the face), in ascending order of the points: the two copies of a point on
+    /// the line where the mesh of a periodic surface closes (the seam of a strip, the opposite sides and the four
+    /// corners of the rectangle of a face around a torus), and the points on one pole of the surface (the apex of a
+    /// cone, a pole of a sphere), which are one point at every value of the coordinate along the pole. Copies lie at
+    /// one place of the surface up to its rounding, at different (u, v); a plane has none.
+    pub copies: Vec<(u32, u32)>,
 }
 
 /// The boundary of a face along one lane.
@@ -105,6 +117,11 @@ pub struct MeshEdge {
     pub edge: EdgeId,
     /// Points of the mesh on the lane, in the direction of travel of the lane; consecutive ones form the segments.
     pub indices: Vec<u32>,
+    /// Per entry of `indices` the position of the parameter of the point among the samples the faces of the edge
+    /// share ([`Tessellation::samples`], ascending from t0 to t1): 0 at t0, the last at t1. A point the lane passes
+    /// twice where it crosses the seam (both copies) has the same sample twice; every sample of the edge occurs at
+    /// least once.
+    pub samples: Vec<u32>,
     /// The unit tangent of the curve at each point, in the direction of travel of the lane.
     pub tangents: Vec<Vec3>,
     /// The curvature vector at each point: towards the centre of curvature, of length 1/r; zero on a line.

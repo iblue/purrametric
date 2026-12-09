@@ -1,0 +1,88 @@
+{
+  "test": "draft/a-side-and-its-round-drafted-along-tangent",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 31061.88927239986,
+      "area": 6224.031714831755,
+      "centroid": [
+        19.676190171487704,
+        19.676190171487708,
+        9.911194694785626
+      ],
+      "min": [
+        0.0,
+        0.0,
+        -0.1078855311205178
+      ],
+      "max": [
+        40.00565404110281,
+        40.0056540411028,
+        20.10788553112052
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 336,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 18,
+        "CurveEvaluations": 640,
+        "CurveSurfaceIntersections": 14,
+        "IsolationParts": 364,
+        "LeafCopies": 12,
+        "Projections": 90,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 515,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Draft 1",
+      "counters": {
+        "Classifications": 18,
+        "CurveEvaluations": 2679,
+        "CurveSurfaceIntersections": 20,
+        "IsolationParts": 376,
+        "LeafCopies": 52,
+        "NewtonSolves": 273,
+        "NewtonSteps": 238,
+        "Projections": 434,
+        "RootSteps": 66,
+        "SurfaceEvaluations": 1623,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

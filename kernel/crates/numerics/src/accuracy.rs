@@ -215,6 +215,33 @@ pub fn largest_tolerance(tols: impl IntoIterator<Item = f64>) -> f64 {
     tols.into_iter().fold(LINEAR_RESOLUTION, larger_tolerance)
 }
 
+/// The most a point moves when each of its coordinates is rounded to the nearest `f32`, for a point within `extent` of
+/// the origin (every coordinate of magnitude at most `extent`), in mm: √3 · m · ε₃₂ / 2, m the larger of `extent` and
+/// the smallest normal `f32` ([`f32::MIN_POSITIVE`]) and ε₃₂ the spacing of `f32` numbers at 1 ([`f32::EPSILON`]). A
+/// normal number below 2^(k+1) in magnitude has neighbours in `f32` at most 2^(k−23) apart, so rounding it to the
+/// nearest moves it by at most half of that, at most |x| · ε₃₂ / 2; below the smallest normal number the spacing no
+/// longer shrinks with the magnitude, and a number there moves by at most [`f32::MIN_POSITIVE`] · ε₃₂ / 2; √3 for the
+/// three coordinates. E.g. the rounding of the corners of the triangles of a file that stores them as `f32`. The one
+/// place of this rule.
+///
+/// # Preconditions
+/// 0 ≤ `extent` ≤ the largest `f32`.
+///
+/// # Cost
+/// O(1).
+pub fn single_precision_rounding(extent: f64) -> f64 {
+    assert!(
+        (0.0..=f64::from(f32::MAX)).contains(&extent),
+        "the extent of the coordinates rounded to f32 lies from 0 to the largest f32, got {extent}"
+    );
+    let normal = if extent < f64::from(f32::MIN_POSITIVE) {
+        f64::from(f32::MIN_POSITIVE)
+    } else {
+        extent
+    };
+    sqrt(3.0) * normal * f64::from(f32::EPSILON) / 2.0
+}
+
 /// The residual a solve reaches at least, in units of the spacing of `f64` numbers at the size of its coordinates: the
 /// sums of the residual round each by about one unit in the last place, and a few of them add up.
 pub const RESIDUAL_ROUNDING: f64 = 16.0;
@@ -602,6 +629,64 @@ pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{SplitMix64, Vec3};
+
+    #[test]
+    fn a_point_rounded_to_f32_moves_by_at_most_the_bound_of_its_extent() {
+        let mut random = SplitMix64::new(21);
+        // Extents that are f32 numbers themselves, so that the halfway case below lies within them; the first two
+        // below the smallest normal f32, where the spacing is fixed.
+        let subnormal = f64::from(f32::MIN_POSITIVE) / 8.0;
+        for extent in [
+            subnormal,
+            f64::from(f32::MIN_POSITIVE),
+            0.0009765625,
+            0.75,
+            1.0,
+            3.0,
+            255.875,
+            1024.0,
+            4e5,
+        ] {
+            let bound = single_precision_rounding(extent);
+            for _ in 0..1000 {
+                let p = Vec3::new(
+                    random.between(-extent, extent),
+                    random.between(-extent, extent),
+                    random.between(-extent, extent),
+                );
+                let rounded = Vec3::new(f64::from(p.x as f32), f64::from(p.y as f32), f64::from(p.z as f32));
+                assert!(p.dist(rounded) <= bound, "{p:?} moves by {} > {bound}", p.dist(rounded));
+            }
+            // A coordinate halfway between two neighbours in f32 just below the extent moves by half their spacing.
+            let below = extent as f32;
+            let next = f32::from_bits(below.to_bits() - 1);
+            let middle = (f64::from(below) + f64::from(next)) / 2.0;
+            assert!((middle - f64::from(middle as f32)).abs() * sqrt(3.0) <= bound);
+        }
+    }
+
+    /// 2 to the power `e`, from its bits: a normal f64 with the mantissa 1 and the exponent `e` (bias 1023).
+    fn power_of_two(e: i32) -> f64 {
+        f64::from_bits(u64::try_from(1023 + e).expect("a normal exponent") << 52)
+    }
+
+    #[test]
+    fn the_rounding_to_f32_of_the_unit_cube_and_below_the_least_normal() {
+        assert_eq!(single_precision_rounding(1.0), sqrt(3.0) * power_of_two(-24));
+        // Below the smallest normal f32 the bound is that of the smallest normal: half the spacing of the subnormals.
+        let least = single_precision_rounding(f64::from(f32::MIN_POSITIVE));
+        assert_eq!(least, sqrt(3.0) * power_of_two(-150));
+        for extent in [0.0, 1e-300, f64::from(f32::MIN_POSITIVE) / 2.0] {
+            assert_eq!(single_precision_rounding(extent), least);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "lies from 0 to the largest f32")]
+    fn the_rounding_to_f32_of_a_negative_extent_is_a_bug() {
+        single_precision_rounding(-1.0);
+    }
 
     #[test]
     fn a_tolerance_at_the_bound_is_kept_and_one_above_exceeds_it() {

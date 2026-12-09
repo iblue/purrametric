@@ -1,0 +1,15 @@
+description = "The block of 40 by 40 by 20 extruded symmetrically about the Top plane, its four sides drafted 5° about it with the pull up: the bottom 41.74977 wide, the top 38.25023."
+
+# Checked by hand: the section at the height z in [−10, 10] is a square of 40 − 2z tan 5°:
+# 32000 + (8000 / 3) tan² 5° = 32020.411, area 6418.347, the centroid at z = −0.291443.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 32020.411376654803
+area = 6418.3468931351545
+centroid = [20.0, 20.0, -0.29144297990611157]

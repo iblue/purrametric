@@ -1,0 +1,79 @@
+{
+  "test": "draft/a-fillet-drafted-without-its-sides-is-refused-since-it-follows-them",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Draft 1",
+    "error": "Parameter.OnlyBlends"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 31892.699081698735,
+      "area": 6346.349540849362,
+      "centroid": [
+        19.93646883144022,
+        19.93646883144022,
+        10.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        40.0,
+        40.0,
+        20.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 336,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 18,
+        "CurveEvaluations": 640,
+        "CurveSurfaceIntersections": 14,
+        "IsolationParts": 364,
+        "LeafCopies": 12,
+        "Projections": 90,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 515,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Draft 1",
+      "counters": {}
+    }
+  ]
+}

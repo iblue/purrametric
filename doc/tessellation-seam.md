@@ -1,6 +1,6 @@
 # The seam of a strip in the tessellation
 
-A face on a surface that is periodic in one direction (the mantle of a cylinder, a cone, a torus, a sphere around its axis) may have loops that wind around the surface. In the parameter plane such a face is a strip without end along the period; the tessellation cuts it open along one line across it, u = a (or v = a), the **seam**, and triangulates the band between the seam and its copy one period on. The meshes of the two copies of the seam share their points, so that the mesh closes ([tessellate.rs](../kernel/crates/analysis/src/tessellate.rs), step 2).
+A face on a surface that is periodic in one direction (the mantle of a cylinder, a cone, a torus, a sphere around its axis) may have loops that wind around the surface. In the parameter plane such a face is a strip without end along the period; the tessellation cuts it open along one line across it, u = a (or v = a), the **seam**, and triangulates the band between the seam and its copy one period on. The meshes of the two copies of the seam share their points, so that the mesh closes ([tessellate.rs](../kernel/crates/analysis/src/tessellate.rs), step 2); the STL export takes the two copies as one point of the file ([stl-export.md](stl-export.md)).
 
 ## Rule
 

@@ -1,5 +1,5 @@
 {
-  "test": "move-face/a-round-moved-with-both-its-sides-grows",
+  "test": "move-face/a-round-moved-with-both-its-sides-keeps-its-radius",
   "outcome": {
     "type": "built"
   },
@@ -12,11 +12,11 @@
       "edges": 15,
       "vertices": 10,
       "genus": 0,
-      "volume": 33465.48667764616,
-      "area": 6575.044226980003,
+      "volume": 33512.699081698716,
+      "area": 6588.349540849362,
       "centroid": [
-        20.41153742353587,
-        20.41153742353587,
+        20.437939021406002,
+        20.437939021406002,
         10.0
       ],
       "min": [
@@ -71,15 +71,17 @@
     {
       "feature": "MoveFace 1",
       "counters": {
-        "CurveEvaluations": 596,
-        "IsolationParts": 404,
-        "LeafCopies": 19,
-        "NewtonSolves": 72,
-        "NewtonSteps": 52,
-        "Projections": 42,
+        "Classifications": 18,
+        "CurveEvaluations": 1110,
+        "CurveSurfaceIntersections": 18,
+        "IsolationParts": 364,
+        "LeafCopies": 52,
+        "NewtonSolves": 60,
+        "NewtonSteps": 51,
+        "Projections": 135,
         "RootSteps": 8,
-        "SurfaceEvaluations": 1014,
-        "SurfaceIntersections": 8
+        "SurfaceEvaluations": 1354,
+        "SurfaceIntersections": 10
       }
     }
   ]

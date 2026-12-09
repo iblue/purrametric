@@ -92,19 +92,21 @@ export function startingChoice(state: AppState, on: PickedObject | null): Choice
 
 /**
  * The selection field of a choice of a plane, on parameters of type `S` that hold it where `get` and `set` say. It
- * holds exactly one item: removing it falls back to the default plane.
+ * holds exactly one item: removing it falls back to the default plane. Its hint is that of `texts`, by default the
+ * general one of a plane to pick.
  *
  * # Preconditions
  * None.
  */
 export function planeChoiceField<S>(
-  texts: Pick<SpecField<S>, 'id' | 'label'>,
+  texts: Pick<SpecField<S>, 'id' | 'label'> & Partial<Pick<SpecField<S>, 'hint'>>,
   get: (spec: S) => Choice,
   set: (spec: S, choice: Choice) => S,
 ): SpecField<S> {
   return {
-    ...texts,
-    hint: 'planeChoice.hint',
+    id: texts.id,
+    label: texts.label,
+    hint: texts.hint ?? 'planeChoice.hint',
     kinds: ['basePlane', 'face', 'plane'],
     items(spec): readonly PickedItem[] {
       const choice = get(spec);

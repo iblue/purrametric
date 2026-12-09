@@ -1,6 +1,7 @@
-//! Analysis: everything that only reads a world and changes nothing: the tessellation, bounding boxes, polylines of
-//! edges, the mass properties, the area and the area sensitivity of bodies, the full check and the drawing of surfaces and worlds for the
-//! trace ([`TracedSurface`], [`TracedWorld`]).
+//! Analysis: everything that only reads a world and changes nothing: the tessellation, the closed mesh of the
+//! boundary of a solid joined from it ([`BodyMesh`]), bounding boxes, polylines of edges, the mass properties, the area
+//! and the area sensitivity of bodies, the full check and the drawing of surfaces and worlds for the trace
+//! ([`TracedSurface`], [`TracedWorld`]).
 //! Together with the feature layer it is the public interface of the kernel.
 //!
 //! What it gives out names the objects by ID in the world it was given, not by name, e.g. a mesh per face with the
@@ -15,6 +16,7 @@
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+mod body_mesh;
 mod boundary;
 mod check;
 mod continuity;
@@ -28,6 +30,7 @@ mod surface_curvature;
 mod tessellate;
 mod traced;
 
+pub use body_mesh::{BODY_MESH_GROUP, BodyMesh, BodyMeshError};
 pub use check::DeepCheckError;
 pub use continuity::{
     CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
@@ -848,6 +851,8 @@ pub mod prelude {
     pub use crate::{AnalysisBodyRef, AnalysisEdgeRef, AnalysisFaceRef, AnalysisVertexRef, AnalysisWorld};
 }
 
+#[cfg(test)]
+mod body_mesh_tests;
 #[cfg(test)]
 mod continuity_tests;
 #[cfg(test)]

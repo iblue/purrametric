@@ -53,7 +53,8 @@ pub enum FeatureParameter {
     EndOffset(OfTwo),
     /// The distance of the start plane of an extrusion from its sketch, in mm.
     StartOffset,
-    /// The angle of the draft of the one side of an extrusion, of its first, or of both halves of a symmetric one.
+    /// The angle of a draft: of the faces of a draft feature; of the one side of an extrusion, of its first, or of
+    /// both halves of a symmetric one.
     Draft,
     /// The angle of the draft of the second of two sides of an extrusion.
     SecondDraft,

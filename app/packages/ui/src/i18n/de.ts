@@ -81,6 +81,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.savePart': 'Speichern',
   'command.downloadPart': 'Herunterladen',
   'command.exportStep': 'STEP exportieren',
+  'command.exportStl': 'STL exportieren',
   'command.undo': 'Rückgängig',
   'command.debugContinue': 'Fortsetzen',
   'command.debugPause': 'Anhalten',
@@ -150,6 +151,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Export.Gap':
     'Die Edge {o0} läge in der STEP-Datei weiter von ihren Faces entfernt, als eine Toleranz sein darf.',
   'error.Export.Seam': '{o0} läuft zweimal durch eine ihrer Edges; das kann der STEP-Export noch nicht schreiben.',
+  'error.ExportStl.NoSolid': 'Es ist kein Volumenkörper zum Exportieren gewählt.',
+  'error.ExportStl.NotSolid': '{o0} ist kein Volumenkörper: Als STL werden nur Volumenkörper exportiert.',
+  'error.ExportStl.TooFine':
+    'Die Abweichung ist feiner, als die Toleranzen des Bauteils erlauben: mehr als {n0} mm oder eine gröbere Genauigkeit wählen.',
+  'error.ExportStl.Incomplete':
+    'Die Face {o0} braucht bei dieser Genauigkeit mehr Dreiecke, als ein Netz haben darf: eine gröbere Genauigkeit wählen.',
+  'error.ExportStl.TooLarge':
+    'Die Datei hätte mehr Dreiecke, als sie haben darf ({n0}): eine gröbere Genauigkeit oder eine Datei je Körper wählen.',
+  'error.ExportStl.Rounding':
+    'Die Face {o0} hat feinere Details, als die Zahlen einer STL-Datei in ihrem Abstand vom Ursprung fassen können.',
   'command.xray': 'Röntgenblick',
   'command.finishSketch': 'Skizze beenden',
   'command.cancelSketch': 'Änderungen der Skizze verwerfen',
@@ -194,6 +205,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.downloadPart': 'Das Bauteil als Datei mit seinem Namen herunterladen.',
   'tip.exportStep':
     'Die Volumenkörper des Bauteils als STEP-Datei mit seinem Namen exportieren, für andere CAD-Systeme.',
+  'tip.exportStl':
+    'Volumenkörper des Bauteils als geschlossenes Netz aus Dreiecken (STL) exportieren, etwa für den 3D-Druck.',
   'tip.undo': 'Die letzte Änderung rückgängig machen.',
   'tip.debugContinue': 'Den angehaltenen Kernel bis zum nächsten Breakpoint weiterlaufen lassen.',
   'tip.debugPause': 'Den laufenden Kernel anhalten, wo er gerade ist.',
@@ -246,6 +259,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Aus einem Volumenkörper Wände einer Dicke machen, offen an den gewählten Flächen oder geschlossen um einen Hohlraum.',
   'tip.moveFace':
     'Flächen eines Volumenkörpers entlang ihrer Normalen um einen Abstand verschieben; die Flächen um sie folgen.',
+  'tip.draft':
+    'Flächen eines Volumenkörpers um einen Winkel gegen eine Entformungsrichtung neigen, um die Linie, in der sie eine neutrale Ebene schneiden.',
   'tip.planarSurface':
     'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen und Kanten von Körpern.',
   'tip.meowNurbs':
@@ -459,6 +474,23 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'naming.titleStore': 'Bauteil speichern',
   'naming.titleDownload': 'Bauteil herunterladen',
   'naming.titleExportStep': 'Bauteil als STEP exportieren',
+  'naming.titleExportStl': 'Bauteil als STL exportieren',
+  'stl.title': 'STL exportieren',
+  'stl.bodies': 'Körper',
+  'stl.files': 'Dateien',
+  'stl.filesOne': 'Eine Datei',
+  'stl.filesPerBody': 'Eine Datei je Körper',
+  'stl.accuracy': 'Genauigkeit',
+  'stl.coarse': 'Grob',
+  'stl.standard': 'Standard',
+  'stl.fine': 'Fein',
+  'stl.custom': 'Benutzerdefiniert',
+  'stl.deviation': 'Abweichung',
+  'stl.angle': 'Winkel',
+  'stl.format': 'Format',
+  'stl.binary': 'Binär',
+  'stl.ascii': 'ASCII',
+  'stl.bodyFileName': '{part} - {body}',
   'naming.name': 'Name',
 
   'sketch.placementSection': 'Lage',
@@ -891,6 +923,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'moveFace.reverse': 'Ins Material',
   'moveFace.reverseHint':
     'Aus: Die Flächen wandern nach außen und fügen Material hinzu. An: Sie wandern nach innen und nehmen es weg.',
+  'draft.section': 'Formschräge',
+  'draft.neutral': 'Neutrale Ebene',
+  'draft.neutralHint':
+    'Eine ebene Fläche oder eine Ebene wählen. Wo die Flächen sie schneiden, behalten sie ihre Größe.',
+  'draft.faces': 'Zu neigende Flächen',
+  'draft.facesHint': 'Flächen von Volumenkörpern wählen.',
+  'draft.angle': 'Formschrägenwinkel',
+  'draft.reversePull': 'Entformungsrichtung umkehren',
+  'draft.propagate': 'Tangential fortsetzen',
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
@@ -1218,6 +1259,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.newPart': 'Neues Bauteil',
   'log.request.savePart': 'Bauteil speichern',
   'log.request.exportStep': 'STEP exportieren',
+  'log.request.exportStl': 'STL exportieren',
   'log.request.inspect': 'Inspizieren',
   'log.request.tangentChain': 'Tangentenzug suchen',
   'log.request.smoothNeighbours': 'Tangentiale Flächen suchen',
@@ -1273,6 +1315,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'notice.unavailable': 'Der Kernel hat nicht verwertbar geantwortet.',
   'notice.opened': 'Bauteil geöffnet.',
   'notice.stored': '„{name}“ ist im Browser gespeichert.',
+  'notice.stlWritten': '„{file}“ geschrieben: {triangles} Dreiecke, höchstens {deviation} vom Modell entfernt.',
   'notice.libraryFailed.read': 'Die im Browser gespeicherten Bauteile ließen sich nicht lesen.',
   'notice.libraryFailed.write':
     'Der Browser hat die Änderung nicht gespeichert; sein Speicher ist eventuell voll oder deaktiviert.',
@@ -1567,7 +1610,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Wände füllen {o0} ganz aus: Für diese Dicke ist darin kein Platz, nichts wird ausgehöhlt.',
   'error.Parameter.EveryFaceOpen': 'Jede Fläche von {o0} ist geöffnet: Es bleibt keine Fläche, die zur Wand wird.',
   'error.Parameter.NothingLeft': 'Von {o0} bleibt nichts übrig.',
+  'error.Parameter.OnlyBlends':
+    '{objects} sind Verrundungen oder Fasen, die den Flächen folgen, auf denen sie stehen, und selbst weder verschoben noch geneigt werden. Die Flächen daneben wählen oder die Größe in der Verrundung oder Fase ändern.',
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; hier werden nur Volumenkörper genommen.',
+  'error.Parameter.NoNeutralCurve':
+    '{o0} erreicht die neutrale Ebene nicht: Es gibt nichts, um das sie sich neigen ließe.',
+  'error.Parameter.NotDraftable':
+    '{o0} lässt sich nicht neigen: Nur Ebenen und Zylinder, Kegel und entlang der Entformungsrichtung extrudierte Flächen lassen sich neigen.',
   'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
   'error.Parameter.NothingTrimmed': 'Nichts wurde getrimmt: Das Werkzeug schneidet {o0} nicht.',
   'error.Parameter.NoContact': 'Der Körper von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
@@ -1879,6 +1928,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.LoopsPass':
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Fläche wird zu weit verschoben.',
   'error.Operation.Offset.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
+  'error.Operation.Offset.BlendInTheWay':
+    '{o0} lässt sich noch nicht herausnehmen und auf den geänderten Flächen neu aufbauen, deshalb werden sie nicht geändert.',
+  'error.Operation.Offset.BlendLost': 'Die Flächen, auf denen {o0} steht, treffen sich nach der Änderung nicht mehr.',
+  'error.Operation.Offset.Blend':
+    '{objects} lassen sich auf den geänderten Flächen nicht neu aufbauen: Sie passen dort nicht mehr.',
   'error.Operation.Extend.NotBoundary': '{o0} ist keine Randkante eines Flächenkörpers.',
   'error.Operation.Extend.EdgeEnds':
     '{o0} müsste über das Ende ihrer Kurve hinaus wachsen, die dort nicht definiert ist.',
@@ -2019,8 +2073,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Modell an einer Ebene aufschneiden, um hineinzusehen. Der Schnitt bleibt, bis er ausgeschaltet wird.',
   'command.zebra': 'Zebrastreifen',
   'tip.zebra': 'Streifen auf den Flächen spiegeln: Knicke brechen sie, Sprünge der Krümmung knicken sie.',
-  'command.draft': 'Formschräge',
-  'tip.draft': 'Die Flächen nach ihrer Formschräge gegen eine Entformungsrichtung einfärben.',
+  'command.draftAnalysis': 'Formschräge',
+  'tip.draftAnalysis': 'Die Flächen nach ihrer Formschräge gegen eine Entformungsrichtung einfärben.',
   'command.curvature': 'Krümmung',
   'tip.curvature': 'Die Flächen nach ihrer Krümmung einfärben.',
   'command.comb': 'Krümmungskamm',
@@ -2065,11 +2119,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'zebra.width': 'Dunkler Anteil (%)',
   'zebra.turned': 'Streifen drehen',
   'zebra.light': 'Licht',
-  'draft.pull': 'Entformungsrichtung',
-  'draft.angle': 'Formschräge',
-  'draft.positive': 'Positive Schräge',
-  'draft.negative': 'Negative Schräge',
-  'draft.needed': 'Schräge fehlt',
+  'draftAnalysis.pull': 'Entformungsrichtung',
+  'draftAnalysis.angle': 'Formschräge',
+  'draftAnalysis.positive': 'Positive Schräge',
+  'draftAnalysis.negative': 'Negative Schräge',
+  'draftAnalysis.needed': 'Schräge fehlt',
   'curvature.quantity': 'Größe',
   'curvature.gaussian': 'Gaußsche',
   'curvature.mean': 'Mittlere',

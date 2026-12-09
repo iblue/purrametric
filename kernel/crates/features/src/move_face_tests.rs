@@ -1,6 +1,7 @@
 //! Tests of the move face feature over the part: the block 20 × 10 × 5 with its top or a side moved out of the material
-//! and into it, a side beside a round with the step face it gets, faces of two solids, a solid of which nothing is
-//! left, the failures a user can cause, and the distance as a number of the feature that an expression can drive.
+//! and into it, a side beside a round that follows it, a side tangent to a curved side with the step faces it gets,
+//! faces of two solids, a solid of which nothing is left, the failures a user can cause, the distance as a number of
+//! the feature that an expression can drive, and where it lies for a mark to drag.
 
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -12,18 +13,18 @@ use pm_geometry::Surface;
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::Vec3;
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::{SketchEdit, SketchRef};
-use pm_topology::BodyKind;
+use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit, SketchRef};
+use pm_topology::{BlendKind, BodyKind};
 
 use crate::planar_tests::{box_walls, last};
 use crate::tests::{
-    Collect, block, body_reference, circle, extrude, extrude_into, extrude_with, face_reference, rectangle,
-    region_reference, sketch_feature, sketch_on,
+    Collect, block, body_reference, circle, created, extrude, extrude_into, extrude_with, face_reference, locations_at,
+    rectangle, region_reference, sketch_feature, sketch_on,
 };
 use crate::tool_tests::reference;
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletFeature, FilletSet,
-    MoveFaceFeature, ParameterError, Part, PlaneChoice, State, ToolOperation,
+    MoveFaceFeature, ParameterError, ParameterGeometry, Part, PlaneChoice, State, ToolOperation,
 };
 
 /// Inserts a move face feature moving the faces named `faces` by `distance` (into the material with `flip`) and
@@ -119,11 +120,9 @@ fn the_top_or_a_side_moves_out_of_the_material_or_into_it_and_every_face_keeps_i
     }
 }
 
-#[test]
-fn a_side_beside_a_round_steps_with_a_face_named_after_the_edge_it_stands_on() {
-    // The block 20 × 10 × 5 with a vertical edge rounded by 2; a side beside the round moved out by 1, the round at
-    // rest: a step face joins the moved side to the round, named Side of the edge between them, and the side grows
-    // by its length beside the round times 5 × 1.
+/// The block 20 × 10 × 5 with one vertical edge rounded by 2: the part, the index of the fillet, and the names of the
+/// round and of a side beside it with the length of that side.
+fn rounded_block() -> (Part, usize, Name, Name, f64) {
     let mut part = block().part;
     let state = last(&part).clone();
     let world = state.world();
@@ -134,53 +133,174 @@ fn a_side_beside_a_round_steps_with_a_face_named_after_the_edge_it_stands_on() {
         .map(|e| e.name().expect("named").clone())
         .min()
         .expect("a vertical edge");
-    let radius = 2.0;
     let name = part.new_feature_name(Token::Fillet);
     let set = FilletSet {
         targets: vec![reference(&part, &vertical)],
-        size: radius,
+        size: 2.0,
         controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], true)));
     part.regenerate(at).expect("the edge is rounded");
-    let rounded = part.state_after(at).expect("computed").clone();
+    let rounded = part.state_after(at).expect("computed");
     let world = rounded.world();
-    let body = world.body(rounded.bodies()[0]);
-    let round = body
+    let round = world
+        .body(rounded.bodies()[0])
         .faces()
         .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
         .expect("the round");
-    let tangent = round
-        .lanes()
-        .map(|l| l.edge())
-        .filter(|e| e.lanes().all(|l| l.face().normal(l.face().inner_point()).z.abs() < 0.5))
-        .min_by_key(|e| e.name().cloned())
-        .expect("an edge between the round and a side");
-    let side = tangent
-        .lanes()
-        .map(|l| l.face())
-        .find(|f| f.id() != round.id())
-        .expect("the side beside the round");
-    let normal = side.normal(side.inner_point());
-    let length = if normal.x.abs() > 0.5 { 10.0 } else { 20.0 };
-    let (side_name, edge_name) = (side.name().clone(), tangent.name().expect("named").clone());
+    let side = round
+        .edges()
+        .flat_map(|e| e.faces().collect::<Vec<_>>())
+        .filter(|f| f.id() != round.id() && f.normal(f.inner_point()).z.abs() < 0.5)
+        .min_by_key(|f| f.name().clone())
+        .expect("a side beside the round");
+    let length = if side.normal(side.inner_point()).x.abs() > 0.5 {
+        10.0
+    } else {
+        20.0
+    };
+    let (round, side) = (round.name().clone(), side.name().clone());
+    (part, at, round, side, length)
+}
+
+#[test]
+fn a_side_beside_a_round_moves_and_the_round_follows_it_under_its_name() {
+    // The block 20 × 10 × 5 with a vertical edge rounded by 2; a side beside the round moved out by 1. The round is
+    // taken out, the side moves on the sharp block and the round is built again on the edge it meets its neighbour
+    // in: the block grows by the whole side, its length times 5 × 1, and keeps the round of 2. No step face; every
+    // face keeps its name, the round as a blend.
+    let (mut part, fillet, round, side, length) = rounded_block();
+    let rounded = part.state_after(fillet).expect("computed").clone();
     let before = volume(&rounded, 0);
     assert!(
-        (before - (1000.0 - (1.0 - PI / 4.0) * radius * radius * 5.0)).abs() < 1e-6,
+        (before - (1000.0 - (1.0 - PI / 4.0) * 4.0 * 5.0)).abs() < 1e-6,
         "{before}"
     );
-    let at = move_faces(&mut part, &[side_name], 1.0, false).expect("a step");
+    let at = move_faces(&mut part, &[side], 1.0, false).expect("the round follows");
     let state = part.state_after(at).expect("computed");
     assert!(
-        (volume(state, 0) - (before + (length - radius) * 5.0)).abs() < 1e-6,
+        (volume(state, 0) - (before + length * 5.0)).abs() < 1e-6,
         "{}",
         volume(state, 0)
     );
+    assert_eq!(face_names(state, 0), face_names(&rounded, 0));
+    let world = state.world();
+    let again = world
+        .body(state.bodies()[0])
+        .faces()
+        .find(|f| *f.name() == round)
+        .expect("the round, under its name");
+    assert!(matches!(again.blend(), Some(BlendKind::Section(_))));
+}
+
+#[test]
+fn rounds_chosen_alone_are_refused_since_they_follow_their_faces() {
+    let (mut part, _, round, _, _) = rounded_block();
+    let failed = move_faces(&mut part, std::slice::from_ref(&round), 1.0, false);
+    assert!(
+        matches!(&failed, Err(FeatureError::Parameter(ParameterError::OnlyBlends { faces })) if *faces == [round]),
+        "{failed:?}"
+    );
+}
+
+/// The edits of the slot of two half circles of radius 5 about (0, 5) and (20, 5) joined by the lines y = 0 and
+/// y = 10, which meet the half circles tangentially.
+fn slot() -> Vec<SketchEdit> {
+    let points = [
+        (0.0, 0.0),
+        (20.0, 0.0),
+        (20.0, 10.0),
+        (0.0, 10.0),
+        (20.0, 5.0),
+        (25.0, 5.0),
+        (0.0, 5.0),
+        (-5.0, 5.0),
+    ];
+    let mut edits: Vec<SketchEdit> = points
+        .into_iter()
+        .map(|(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    let line = |start, end| {
+        EntityGeometry::Line(LineEntity {
+            start: created(start),
+            end: created(end),
+        })
+    };
+    let arc = |center, start, mid, end| {
+        EntityGeometry::Arc(ArcEntity {
+            center: created(center),
+            start: created(start),
+            mid: created(mid),
+            end: created(end),
+        })
+    };
+    for geometry in [line(0, 1), arc(4, 1, 5, 2), line(2, 3), arc(6, 3, 7, 0)] {
+        edits.push(SketchEdit::AddEntity {
+            geometry,
+            construction: false,
+        });
+    }
+    edits
+}
+
+#[test]
+fn a_side_tangent_to_a_curved_side_steps_with_faces_named_after_the_edges_it_stands_on() {
+    // The slot extruded by 5, its side y = 0 moved out by 1: the half cylinders tangent to it stay, and a step face
+    // joins each of them to the moved side, named Side of the edge between them. The slot, 5 · (200 + 25π), grows by
+    // 20 × 1 × 5.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &slot());
+    let blind = ExtrudeExtent::OneSide(EndCondition::Blind(5.0));
+    let solid = extrude_with(&mut part, sketch, blind, false).expect("the slot");
+    let before = part.state_after(solid).expect("computed").clone();
+    let world = before.world();
+    let side = face_facing(&before, 0, -Vec3::Y);
+    let tangent: Vec<Name> = world
+        .body(before.bodies()[0])
+        .edges()
+        .filter(|e| {
+            e.faces().any(|f| *f.name() == side) && e.faces().any(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        })
+        .map(|e| e.name().expect("named").clone())
+        .collect();
+    assert_eq!(tangent.len(), 2, "the side meets both half cylinders");
+    let at = move_faces(&mut part, &[side], 1.0, false).expect("two steps");
+    let state = part.state_after(at).expect("computed");
+    let expected = 5.0 * (200.0 + 25.0 * PI) + 100.0;
+    assert!((volume(state, 0) - expected).abs() < 1e-6, "{}", volume(state, 0));
     let feature = part.features()[at].header().name().clone();
-    let step = Name::created(feature, Token::Side, vec![edge_name]);
     let names = face_names(state, 0);
-    assert!(names.contains(&step), "{step:?} among {names:?}");
-    assert_eq!(names.len(), face_names(&rounded, 0).len() + 1);
+    for edge in tangent {
+        let step = Name::created(feature.clone(), Token::Side, vec![edge]);
+        assert!(names.contains(&step), "{step:?} among {names:?}");
+    }
+    assert_eq!(names.len(), face_names(&before, 0).len() + 2);
+}
+
+#[test]
+fn the_distance_lies_on_the_normal_of_the_first_face_from_a_point_inside_it() {
+    // The top of the block 20 × 10 × 5 moved by 2: the distance lies on the line from a point inside the top along
+    // +z, the point at 2 where that point of the top moves to; reversed, along -z.
+    for (flip, direction) in [(false, Vec3::Z), (true, -Vec3::Z)] {
+        let mut part = block().part;
+        let top = face_facing(last(&part), 0, Vec3::Z);
+        let at = move_faces(&mut part, &[top], 2.0, flip).expect("the top moves");
+        let locations = locations_at(&part, at);
+        assert_eq!(locations.len(), 1);
+        assert_eq!(locations[0].parameter, FeatureParameter::Distance);
+        let ParameterGeometry::Linear { frame, rate } = locations[0].geometry else {
+            panic!("a length lies on a line");
+        };
+        assert_eq!(rate, 1.0);
+        let origin = frame.origin();
+        assert!(
+            (origin.z - 5.0).abs() < 1e-9 && origin.x > 0.0 && origin.x < 20.0 && origin.y > 0.0 && origin.y < 10.0
+        );
+        let at_two = locations[0].geometry.point(2.0);
+        assert!(at_two.coincides(origin + direction * 2.0, 1e-9), "{at_two:?}");
+    }
 }
 
 #[test]

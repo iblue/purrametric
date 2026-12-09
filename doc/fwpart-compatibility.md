@@ -31,7 +31,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 2 | Variables and expressions | [variables.md](variables.md) | | built |
 | 3 | Variable fillet, stage 1 | [fillet-variable.md](fillet-variable.md) | | built |
 | 4 | Move Face, with the rule of the local face operations | [local-face-operations.md](local-face-operations.md), [move-face.md](move-face.md) | | built |
-| 5 | Draft | [draft.md](draft.md) | 1, 4 | not built |
+| 5 | Draft | [draft.md](draft.md) | 1, 4 | built |
 | 6 | Dome, with the pole of the sweep Surface before it | [dome.md](dome.md) | 4 | not built |
 | 7 | Lip and Groove, with the shared pieces of the tools along Edges | [edge-sweeps.md](edge-sweeps.md), [lip.md](lip.md) | 4 | not built |
 | 8 | Pipe Cut | [pipe-cut.md](pipe-cut.md) | 1, 7 | not built |
@@ -44,7 +44,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 15 | Curve features, with Project Curve | [curve-features.md](curve-features.md), [project-curve.md](project-curve.md) | 1 | not built |
 | 16 | Edit Curve | [edit-curve.md](edit-curve.md) | 15 | not built |
 | 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points) | 16 | not built |
-| 18 | STL export | [stl-export.md](stl-export.md) | | not built |
+| 18 | STL export | [stl-export.md](stl-export.md) | | built |
 | 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | not built |
 | 20 | Assemblies | [assemblies.md](assemblies.md) | | not built |
 | 21 | Mates | [mates.md](mates.md) | 20 | not built |

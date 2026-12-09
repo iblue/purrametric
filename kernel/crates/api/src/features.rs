@@ -11,13 +11,13 @@ use pm_features::{
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
     CircularSecond as KernelSecond, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
     DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption, Draft as KernelDraft,
-    EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature,
-    ExtrudeStart as KernelStart, Feature, FeatureError, FeatureFailure, FeatureParameter as KernelParameter,
-    FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature, HelixSize as KernelHelixSize,
-    HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape,
-    HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide, KnitFeature,
-    KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors, LoftFeature,
-    LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
+    DraftFeature, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent,
+    ExtrudeFeature, ExtrudeStart as KernelStart, Feature, FeatureError, FeatureFailure,
+    FeatureParameter as KernelParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature,
+    HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
+    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
+    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
+    LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
     Motion as KernelMotion, MoveFaceFeature, OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint,
     Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
     PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
@@ -548,6 +548,13 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             distance: f.distance(),
             flip: f.flip(),
         },
+        Feature::Draft(f) => FeatureSpec::Draft {
+            neutral: choice_view(f.neutral(), names),
+            faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
+            angle: f.angle(),
+            flip: f.flip(),
+            propagate: f.propagate(),
+        },
         Feature::Hole(f) => FeatureSpec::Hole {
             locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
             shape: wire_hole_shape(f.shape()),
@@ -1007,6 +1014,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Transform { .. } => Token::Transform,
         FeatureSpec::Hollow { .. } => Token::Hollow,
         FeatureSpec::MoveFace { .. } => Token::MoveFace,
+        FeatureSpec::Draft { .. } => Token::Draft,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
         FeatureSpec::Subd { .. } => Token::Subd,
     }
@@ -1586,6 +1594,19 @@ pub fn build_feature(
             let faces = references(faces, "a move face feature moves at least one face", input, names)?;
             Ok(Feature::MoveFace(MoveFaceFeature::new(name, faces, *distance, *flip)))
         }
+        FeatureSpec::Draft {
+            neutral,
+            faces,
+            angle,
+            flip,
+            propagate,
+        } => {
+            let neutral = kernel_choice(neutral, input, names)?;
+            let faces = references(faces, "a draft feature drafts at least one face", input, names)?;
+            Ok(Feature::Draft(DraftFeature::new(
+                name, neutral, faces, *angle, *flip, *propagate,
+            )))
+        }
         FeatureSpec::Hole {
             locations,
             shape,
@@ -2096,6 +2117,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::ExtendSurface { edges, .. }) => found.extend(edges),
         Some(FeatureSpec::OffsetSurface { faces, .. }) | Some(FeatureSpec::MoveFace { faces, .. }) => {
             found.extend(faces)
+        }
+        Some(FeatureSpec::Draft { neutral, faces, .. }) => {
+            found.extend(neutral.reference());
+            found.extend(faces);
         }
         Some(FeatureSpec::PlanarSurface { boundary }) => found.extend(boundary),
         Some(FeatureSpec::MeowNurbs { boundary, guides, .. }) => {
