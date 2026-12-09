@@ -9,8 +9,13 @@
 # (`cargo nextest run --workspace --no-run`, the build of `tools/kernel_tests.sh`), then the debug server the
 # end-to-end tests talk to (`cargo build -p pm-server`, the build of their servers). The two are two calls of cargo,
 # as they build in two profiles (the tests in `test`, the server in `dev`), which share no artifacts. The lints build
-# with a toolchain of their own into a build directory of their own, so they start at once, beside the builds. Then the tests, the doc tests and the end-to-end
-# tests run side by side and build nothing: each step finds its build done.
+# with a toolchain of their own into a build directory of their own, so they start at once, beside the builds. Then
+# the tests, the doc tests and the end-to-end tests run side by side and build nothing: each step finds its build done.
+#
+# The end-to-end tests take the processors first and the kernel's tests fill what they leave (`FILLER_NICENESS`): the
+# end-to-end tests are the longer chain (pages that each wait for their own rendering and kernel), the kernel's tests
+# the larger amount of work in shorter pieces, so that both end together instead of the end-to-end tests running on
+# after the kernel's tests are done.
 #
 # Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=6G`, `MEMORY_LIMIT`) and
 # writes into a log of its own. A line tells when each step started and when it ended, with its status and its wall
@@ -47,6 +52,11 @@ MEMORY_LIMIT=6G
 limited() {
   systemd-run --user --scope --quiet -p MemoryMax="$MEMORY_LIMIT" "$@"
 }
+
+# The niceness of the step that fills the processors the others leave: 10, under which the scheduler gives a process
+# about a tenth of the share of one at the default niceness of 0, so that the steps at 0 take what they ask for and the
+# filler still never stalls.
+FILLER_NICENESS=10
 
 declare -A step_of started summary
 failed=()
@@ -91,7 +101,7 @@ while ((${#step_of[@]} > 0)); do
   await_one
   # The tests and the end-to-end tests run once their builds are done, and not after a failed build.
   if [[ $ended == build ]] && ((ended_status == 0)); then
-    start kernel-tests "$root" '^ +Summary |^test result:' tools/kernel_tests.sh
+    start kernel-tests "$root" '^ +Summary |^test result:' nice -n "$FILLER_NICENESS" tools/kernel_tests.sh
     start e2e "$app" '^ +[0-9]+ (passed|failed|flaky|skipped|did not run)' npm run e2e
   fi
 done
