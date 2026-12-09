@@ -22,6 +22,7 @@ use pm_sketch::{EntityId, SketchContour, SketchPath, SketchProfile, SketchSpace}
 use pm_topology::{BodyId, EdgeChain, EdgeId};
 
 use crate::axis_choice::AxisChoice;
+use crate::curves::curve_path;
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
@@ -50,7 +51,7 @@ pub struct SweepFeature {
 }
 
 impl SweepFeature {
-    /// The kinds of objects the path takes: entities of sketches and construction curves (a helix).
+    /// The kinds of objects the path takes: entities of sketches and construction curves (a Helix, a Project Curve).
     pub const PATH_KINDS: [EntityKind; 2] = [EntityKind::SketchEntity, EntityKind::Curve];
 
     /// A sweep named `name` (e.g. Sweep 1), not suppressed: the profile along the entities of `path` and the
@@ -182,9 +183,10 @@ impl SweepFeature {
     /// 2. **Scope** of a solid: as for the extrusion ([`crate::ToolOperation`]).
     /// 3. **Path:** every reference resolved with [`Need::Many`] to entities and construction curves
     ///    ([`SweepFeature::PATH_KINDS`]); entities of one sketch alone joined into one chain
-    ///    ([`pm_sketch::Sketch::path`]), otherwise into chains per sketch, carried into space, and each construction
-    ///    curve a chain of its own ([`pm_sketch::SketchPath::of_curve`]), joined there where their ends meet within the
-    ///    linear resolution ([`pm_sketch::SketchPath::joined`]); each segment taken as its spine ([`SweepPath::new`]:
+    ///    ([`pm_sketch::Sketch::path`]), a construction curve alone its chain, open or closed, a segment per piece
+    ///    named after the piece ([`pm_sketch::SketchPath::of_chain`]), otherwise into chains per sketch, carried into
+    ///    space, and each construction curve a chain of its own, joined there where their ends meet within the linear
+    ///    resolution ([`pm_sketch::SketchPath::joined`]); each segment taken as its spine ([`SweepPath::new`]:
     ///    a curve on the Faces of a Surface Sketch without its higher derivatives by its fit in space), with the
     ///    direction its frame takes its binormal from (the normal of the plane of its curve, the axis of a helix; for a
     ///    curve in space the direction of [`SweepFeature::direction`], else none, the frame that does not turn about
@@ -633,8 +635,9 @@ impl SweepFeature {
         }
         curves.sort_unstable();
         curves.dedup();
-        let (path, to_world) = match (by_sketch.as_slice(), curves.is_empty()) {
-            ([(sketch, entities)], true) => {
+        let (path, to_world) = match (by_sketch.as_slice(), curves.as_slice()) {
+            ([], &[c]) => (curve_path(ctx.input().curve_at(c)), Transform::IDENTITY),
+            ([(sketch, entities)], []) => {
                 let entry = ctx.input().sketch_at(*sketch);
                 let path = entry.sketch.path(entities).map_err(FeatureError::Sketch)?;
                 match entry.place().to_world() {
@@ -653,16 +656,7 @@ impl SweepFeature {
                     }
                 }
                 for &c in &curves {
-                    let entry = ctx.input().curve_at(c);
-                    // A helix carries the profile about its axis, the screw.
-                    let direction = entry.curve.turning_axis(entry.t0, entry.t1, LINEAR_RESOLUTION);
-                    chains.push(SketchPath::of_curve(
-                        entry.name.clone(),
-                        entry.curve.clone(),
-                        entry.t0,
-                        entry.t1,
-                        direction,
-                    ));
+                    chains.push(curve_path(ctx.input().curve_at(c)));
                 }
                 let path = SketchPath::joined(&chains, LINEAR_RESOLUTION).map_err(FeatureError::Sketch)?;
                 (path, Transform::IDENTITY)

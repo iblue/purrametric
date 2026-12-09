@@ -107,7 +107,7 @@ export const NO_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map();
  * the curve: a curve the sketch has no entity for, e.g. a spline, still gives it its ends.
  */
 export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | 'ellipse' | null {
-  if (object.kind === 'vertex' || object.kind === 'sketchPoint') {
+  if (object.kind === 'vertex' || object.kind === 'sketchPoint' || object.kind === 'curvePoint') {
     return 'point';
   }
   if (

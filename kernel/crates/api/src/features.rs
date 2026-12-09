@@ -12,7 +12,7 @@ use pm_features::{
     CircularSecond as KernelSecond, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
     DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption, Draft as KernelDraft,
     DraftFeature, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent,
-    ExtrudeFeature, ExtrudeStart as KernelStart, Feature, FeatureError, FeatureFailure,
+    ExtrudeFeature, ExtrudeStart as KernelStart, FaceScope, Feature, FeatureError, FeatureFailure,
     FeatureParameter as KernelParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature,
     HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
@@ -22,14 +22,14 @@ use pm_features::{
     Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
     PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
     PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
-    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, State, SubdFeature,
-    SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
-    Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
-    UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber,
-    Vary as KernelVary, resolve_faces, seed_numbers,
+    ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement,
+    SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
+    ThickenSide as KernelThickenSide, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    TransformFeature, Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature,
+    TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation,
+    VariedNumber as KernelNumber, Vary as KernelVary, resolve_faces, seed_numbers,
 };
 use pm_geometry::CarriedParameters;
 use pm_naming::{EntityKind, Name, Reference, Token};
@@ -40,15 +40,16 @@ use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, ControlMarkerView,
-    ControlPlace as WireControlPlace, Coordinate, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
-    FeatureParameter, FeatureSpec, FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection,
-    FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, HelixSize, HoleEnd, HoleHead,
-    HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection,
-    LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, OfTwo,
-    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed,
-    SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ControlPlace as WireControlPlace, Coordinate, CurvePreviewView, DeleteFaceOption, DirectionMarkerView, Draft,
+    EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl as WireFilletControl,
+    FilletCrossSection as WireCrossSection, FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind,
+    FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex,
+    InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
+    MeowPieceSpec, ModifiedInstance, Motion, OfTwo, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
+    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
+    ProfileResult, ProjectionSense, PropagatesOver, RevolveExtent, Seed, SeedParameterView, SpringView,
+    SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
@@ -448,6 +449,19 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             left_handed: f.is_left_handed(),
             start_angle: f.start_angle(),
             reverse: f.is_reversed(),
+        },
+        Feature::ProjectCurve(f) => FeatureSpec::ProjectCurve {
+            source: f.source().iter().map(|r| names.id(r.name())).collect(),
+            along: f.along().map(|choice| choice_view(choice, names)),
+            faces: match f.faces() {
+                FaceScope::Every => None,
+                FaceScope::Chosen(faces) => Some(faces.iter().map(|r| names.id(r.name())).collect()),
+            },
+            sense: match f.sense() {
+                KernelSense::Both => ProjectionSense::Both,
+                KernelSense::Along => ProjectionSense::Along,
+                KernelSense::Against => ProjectionSense::Against,
+            },
         },
         Feature::Mirror(f) => FeatureSpec::Mirror {
             plane: choice_view(f.plane(), names),
@@ -1012,6 +1026,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Plane { .. } => Token::Plane,
         FeatureSpec::Point { .. } => Token::ConstructionPoint,
         FeatureSpec::Helix { .. } => Token::Helix,
+        FeatureSpec::ProjectCurve { .. } => Token::ProjectCurve,
         FeatureSpec::Hole { .. } => Token::Hole,
         FeatureSpec::Mirror { .. } => Token::Mirror,
         FeatureSpec::LinearPattern { .. } => Token::LinearPattern,
@@ -1371,6 +1386,27 @@ pub fn build_feature(
                 *left_handed,
                 *start_angle,
                 *reverse,
+            )))
+        }
+        FeatureSpec::ProjectCurve {
+            source,
+            along,
+            faces,
+            sense,
+        } => {
+            let source = references(source, "a projection needs the curves to project", input, names)?;
+            let along = along.map(|plane| kernel_choice(&plane, input, names)).transpose()?;
+            let faces = match faces {
+                None => FaceScope::Every,
+                Some(faces) => FaceScope::Chosen(references(faces, "a projection needs its Faces", input, names)?),
+            };
+            let sense = match sense {
+                ProjectionSense::Both => KernelSense::Both,
+                ProjectionSense::Along => KernelSense::Along,
+                ProjectionSense::Against => KernelSense::Against,
+            };
+            Ok(Feature::ProjectCurve(ProjectCurveFeature::new(
+                name, source, along, faces, sense,
             )))
         }
         FeatureSpec::Mirror { plane, seed, propagate } => {
@@ -2050,6 +2086,13 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::Plane { definition, .. }) => found.extend(definition_names(definition)),
         Some(FeatureSpec::Point { definition }) => found.extend(definition.references()),
         Some(FeatureSpec::Helix { circle, .. }) => found.extend(circle),
+        Some(FeatureSpec::ProjectCurve {
+            source, along, faces, ..
+        }) => {
+            found.extend(source);
+            found.extend(along.and_then(|plane| plane.reference()));
+            found.extend(faces.iter().flatten());
+        }
         Some(FeatureSpec::Extrude {
             profile,
             extent,
@@ -2292,6 +2335,41 @@ pub fn fillet_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTabl
             })
             .collect(),
     })
+}
+
+/// What the curve feature that `edit` inserts or replaces in `part` (the part with the edit applied) reports for its
+/// page ([`pm_features::CurveReport::of`] of its curve in the state after it), with the direction of a projection in
+/// the state before it ([`Feature::projection_direction`]); none for other edits and other features. Where the curve
+/// fails the report counts nothing and only the direction is given, where it resolves.
+///
+/// # Cost
+/// The length of the curve, and for a projection the resolution of its source and plane.
+pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<CurvePreviewView> {
+    let at = edited_at(part, edit, names)?;
+    let features = part.features();
+    let name = features[at].name();
+    let direction = part
+        .state_before(at)
+        .and_then(|input| features[at].projection_direction(input, &features[..at]))
+        .map(|(at, direction)| DirectionMarkerView {
+            at: at.into(),
+            direction: direction.into(),
+        });
+    let report = part.state_after(at).and_then(|state| match state.locate(name) {
+        Some(pm_features::Located::Curve(c)) => Some(pm_features::CurveReport::of(state.curve_at(c))),
+        _ => None,
+    });
+    let count = |n: usize| u32::try_from(n).expect("a curve has fewer than 2³² pieces");
+    match (report, direction) {
+        (None, None) => None,
+        (report, direction) => Some(CurvePreviewView {
+            pieces: report.map_or(0, |r| count(r.pieces)),
+            corners: report.map_or(0, |r| count(r.corners)),
+            length: report.and_then(|r| r.length),
+            closed: report.is_some_and(|r| r.closed),
+            direction,
+        }),
+    }
 }
 
 /// The numbers of the seed of the pattern that `edit` inserts or replaces in `part` (the part with the edit applied),

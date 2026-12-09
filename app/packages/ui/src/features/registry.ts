@@ -41,6 +41,7 @@ import { MOVE_FACE_FEATURE } from './move-face-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
 import { PLANE_FEATURE } from './plane-feature';
 import { POINT_FEATURE } from './point-feature';
+import { PROJECT_CURVE_FEATURE } from './project-curve-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 import { SPLIT_LINE_FEATURE } from './split-line-feature';
@@ -63,6 +64,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   plane: PLANE_FEATURE,
   point: POINT_FEATURE,
   helix: HELIX_FEATURE,
+  projectCurve: PROJECT_CURVE_FEATURE,
   extrude: EXTRUDE_FEATURE,
   revolve: REVOLVE_FEATURE,
   sweep: SWEEP_FEATURE,
@@ -136,6 +138,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.point, spec);
     case 'helix':
       return apply(FEATURES.helix, spec);
+    case 'projectCurve':
+      return apply(FEATURES.projectCurve, spec);
     case 'mirror':
       return apply(FEATURES.mirror, spec);
     case 'linearPattern':

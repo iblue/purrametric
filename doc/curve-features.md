@@ -1,6 +1,6 @@
 # Curve features: construction curves made from other objects
 
-Status: signed off, not built.
+Status: signed off, built with Project Curve ([project-curve.md](project-curve.md)); Edit Curve and the Extrude of curves in space are open (rows 16 and 17 of [fwpart-compatibility.md](fwpart-compatibility.md)). Where the code deviates from the text below, the section [As built](#as-built) says how.
 
 This document specifies what a curve feature is in the kernel: a feature whose result is one construction curve in the state, made from other objects (a circle, a sketch, Faces, Edges, other curves). It decides how the curve is stored, named, referenced and selected, and how every feature that takes a curve takes it. The two curve features of the earlier application are specified on top of it: Project Curve in [project-curve.md](project-curve.md) and Edit Curve in [edit-curve.md](edit-curve.md). The Helix, the first curve feature of the kernel, is in [space-curves.md](space-curves.md) (principle 3); the sweep along a curve is in [sweep.md](sweep.md); Convert of a curve into a sketch is in [sketch-outside.md](sketch-outside.md) and, into a Surface Sketch, in [surface-sketch.md](surface-sketch.md) (section 10); B-splines the kernel holds only as pieces are in [spline-kinks.md](spline-kinks.md).
 
@@ -118,9 +118,11 @@ The Helix becomes a chain of one piece (`Curve::Surface(helix)` over [0, 1]) nam
 - `chain: CurveChain` — the pieces in the direction of the curve.
 - `pieces: Vec<Name>` — one name per piece, in the order of `chain`.
 - `points: Vec<Name>` — the names of the points: the start, the joints in order, and the end of an open chain. That is n + 1 for an open chain of n pieces and n for a closed one.
-- `on: Vec<Option<(Surface, PCurve)>>` — per piece, for a piece its feature made on one Face (a piece of a Project Curve that its rebuild did not replace): the Surface of the Face and the curve of the piece in its parameter plane, in the parameter of the piece; none for every other piece. It is what a Convert source carries for an Edge (`CurveSource::faces`).
+- `joints: Vec<Option<JointKind>>` — per point the kind of its joint (`ChainPiece::joint_with`), none at an end of an open chain.
+- `tolerances: Vec<f64>` — per point the tolerance within which the pieces meet there (see Tolerances).
+- `on: Vec<Option<PieceOnFace>>` — per piece, for a piece its feature made on one Face (a piece of a Project Curve that its rebuild did not replace): the name of the Face, its Surface and the curve of the piece in its parameter plane, in the parameter of the piece; none for every other piece. It is what a Convert source carries for an Edge (`CurveSource::faces`).
 
-Invariant (established by `CurveEntry::new`, which every curve feature calls): the invariant of `CurveChain`; no joint of `chain` is a `Reversal`; no piece is a sliver; `pieces`, `points` and `on` have the lengths above; a piece lies on the Surface of its `on` over that curve; the names are distinct. The entry may be closed, which today's invariant ("its ends differ") excludes. `State::push_curve` takes the entry. `State::curve_pieces(Located::Curve)` returns the pieces with their names; `State::box_of` the union of the pieces' boxes; `State::locate` and `State::candidates` find `CurvePoint` too.
+Invariant (established by `CurveEntry::new`, which every curve feature calls): the invariant of `CurveChain`; no joint of `chain` is a `Reversal`; no piece is a sliver; `pieces`, `points`, `joints`, `tolerances` and `on` have the lengths above; a piece lies on the Surface of its `on` over that curve; the names are distinct. The entry may be closed, which today's invariant ("its ends differ") excludes. `State::push_curve` takes the entry. `State::curve_pieces(Located::Curve)` returns the pieces with their names; `State::box_of` the union of the pieces' boxes; `State::locate` and `State::candidates` find `CurvePoint` too.
 
 **Parameters, references.** Each feature's own (see its document). All references go through `Regeneration::resolve_among` with the feature's kinds.
 
@@ -130,7 +132,7 @@ Invariant (established by `CurveEntry::new`, which every curve feature calls): t
 
 **File.** Each feature gets its `FeatureFile` variant (`ProjectCurve`, `EditCurve`) next to `Helix`, and the reference kinds gain `KindFile::CurvePoint`. A file of an older kernel version is read unchanged: a Helix in it is a curve of one piece.
 
-**Protocol.** `CurveDisplay { name, polyline, middle }` gains `points: Vec<(NameId, [f64; 3])>`, the named points of the curve, for picking and for drawing them as markers when a field takes points. The polyline runs over the whole chain (the pieces are joined, so one polyline). The tessellation is per piece, so a joint is always a vertex of the polyline. The page of each feature gets its report in `Previewed` (see the features).
+**Protocol.** `CurveDisplay { name, polyline, middle }` gains `points: Vec<PointDisplay>` (a name and a position each, the type of the construction points), the named points of the curve, for picking and for drawing them as markers when a field takes points. The polyline runs over the whole chain (the pieces are joined, so one polyline). The tessellation is per piece, so a joint is always a vertex of the polyline. The page of each feature gets its report in `Previewed` (see the features).
 
 ## Algorithm (common part)
 
@@ -165,7 +167,7 @@ Common errors (a new group `FeatureError::Curve(CurveFailure)`, beside `FeatureE
 
 Each feature adds its own variants to `CurveFailure` (see its document). Errors of references are the common `Reference` errors.
 
-`CurveEntry::new(name, chain, pieces, on)`: preconditions the invariant of `CurveChain` and one name per piece; a `Reversal` or a sliver is the feature's error to report before (`Curve.TurnsBack`) and a bug here (`assert!`).
+`CurveEntry::new(name, chain, pieces, tolerances, on)`: preconditions the invariant of `CurveChain`, no reversed piece and no sliver, one name per piece and one tolerance per point (a violation is a bug, `assert!`); it decides the joints itself, so a `Reversal` is its error, `Curve.TurnsBack` with the point, which the feature returns.
 
 ## Costs
 
@@ -178,6 +180,16 @@ A curve of n pieces holds n curves (a NURBS or a Curve on a Surface shared by `A
 - **Selection.** The viewer's `ModelPickKind` `'curve'` picks a whole curve. A new `'curvePoint'` picks its points, drawn as markers where a field takes points.
 - **Hints.** The hints of fields that now take curves mention them, e.g. `sweep.pathHint`.
 - **The UI computes no geometry:** polylines, points, frames, control points and deviations come from the kernel.
+
+## As built
+
+What the code does where it differs from the text above, and why:
+
+- **`CurveEntry::new`** takes the tolerance of every point and returns `Result`: the kind of a joint needs the tolerance of the place where the pieces meet (a group of an arrangement has its own), and only `new` classifies the joints, so it reports the `Reversal` (`Curve.TurnsBack`) instead of asserting that the caller found none.
+- **`PieceOnFace`** carries the name of the Face beside its Surface and parameter curve: the names of the pieces are made from what they lie on, and Convert into a Surface Sketch matches the Face by its name as well as its Surface.
+- **`BoundaryCurve::plane_of(curves, planes)`** is the rule of the planar surface made callable for both features, an associated function of `BoundaryCurve` in pm-operations.
+- **`CurveDisplay::points`** is `Vec<PointDisplay>`, the type the construction points already have, not tuples.
+- **Hide and show** are one pair of commands, `hideCurve` and `showCurve`, which the helix module holds for every kind of curve feature (`CURVE_KINDS` in `hiding.ts`), as the sketch module holds those of every kind of sketch.
 
 ## Translation of old files (common part)
 
@@ -227,14 +239,3 @@ Part tests: those of [project-curve.md](project-curve.md) and [edit-curve.md](ed
 None. Decided at the sign-off:
 
 - **Extrude of curves in space is built, as a change of Extrude.** 3 old files extrude an Edit Curve into a sheet (`surfaceExtrude` with `curves` and no direction: `fill-fillet-gap-195123`, `fill-ripples-on-strip-202022`, `knit-solid-over-a-sliver-below-a-micron`); the old feature also took Edges and curves of a 3D sketch, and a chosen direction. The kernel has the parts: Sweep and Loft take chains of Edges as a surface profile (`ProfileResult::section_kinds`, `OperationsWorld::edge_profile`), `OperationsWorld::extrude_curves` extrudes a profile of curves, Extrude has a chosen direction ([extrude-start-draft.md](extrude-start-draft.md)), and `ParameterError::ProfileInNoPlane` exists. The rule that joins them: a surface Extrude takes the profile a surface Sweep takes, plus `Curve`; its direction is the chosen one, else the normal of the plane its curves lie in (the plane rule of the planar surface, step 1 of `planar.rs`); curves in no plane without a direction fail with `ProfileInNoPlane`; the ends are lengths, as for every surface. Its table of cases is written as a section of [surface-features.md](surface-features.md) before its code, because it is a change to Extrude and not to the curve features; the plan lists it ([fwpart-compatibility.md](fwpart-compatibility.md)).
-
-## Links to add
-
-For the coordinator, in existing files:
-
-- [space-curves.md](space-curves.md), in its open points, where Project Curve and Edit Curve "come later as curve features of their own": link to this document, [project-curve.md](project-curve.md) and [edit-curve.md](edit-curve.md). In principle 3 (the Helix as a construction curve): link to principle 7 here.
-- [surface-sketch.md](surface-sketch.md), where "A projection of a planar sketch along a direction ... is the Projected Curve, a feature of its own (later)" and in section 10: link to [project-curve.md](project-curve.md).
-- [sweep.md](sweep.md), where the path is described: a path may be a curve feature, and a piece that is a Curve on a Surface is swept along its fit (principle 6 here); its table of cases gets that row in place of `UnsupportedPath` for such a piece.
-- [meownurbs.md](meownurbs.md), guides and boundary: curve features, see principle 6.
-- [spline-kinks.md](spline-kinks.md): its `Cut` moves into pm-geometry (Algorithm here).
-- README.md, list of documents: this document, [project-curve.md](project-curve.md), [edit-curve.md](edit-curve.md).

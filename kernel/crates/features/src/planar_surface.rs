@@ -11,7 +11,6 @@
 
 use pm_geometry::Plane;
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::LINEAR_RESOLUTION;
 use pm_operations::prelude::*;
 use pm_operations::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, ProfileLoop};
 use pm_sketch::SketchError;
@@ -35,8 +34,14 @@ pub struct PlanarSurfaceFeature {
 }
 
 impl PlanarSurfaceFeature {
-    /// The kinds a reference of the boundary resolves to: regions and curves of sketches and edges of bodies.
-    pub const KINDS: [EntityKind; 3] = [EntityKind::Region, EntityKind::SketchEntity, EntityKind::Edge];
+    /// The kinds a reference of the boundary resolves to: regions and curves of sketches, edges of bodies and
+    /// construction curves.
+    pub const KINDS: [EntityKind; 4] = [
+        EntityKind::Region,
+        EntityKind::SketchEntity,
+        EntityKind::Edge,
+        EntityKind::Curve,
+    ];
 
     /// The feature named `name` (e.g. PlanarSurface 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
     ///
@@ -110,8 +115,9 @@ impl PlanarSurfaceFeature {
     /// 1. **Resolving:** every reference with [`Need::Many`] to regions and curves of sketches and to edges, double
     ///    hits removed.
     /// 2. **The boundary:** per sketch the loops of the profiles of its chosen regions
-    ///    ([`pm_sketch::Sketch::profiles`]), carried into space; every chosen curve of a sketch as a whole, and every
-    ///    chosen edge with its curve, its range and its tolerance, as curves still to be joined.
+    ///    ([`pm_sketch::Sketch::profiles`]), carried into space; every chosen curve of a sketch as a whole, every
+    ///    chosen edge with its curve, its range and its tolerance, and every piece of a chosen construction curve
+    ///    ([`crate::State::curve_pieces`]), as curves still to be joined.
     /// 3. **The plane and the side** ([`PlanarSide`]): the faces lie in the plane through the boundary. Where that
     ///    is the plane of a chosen sketch, the first that holds the whole boundary, they face along its normal.
     ///    Otherwise the loop of the new face runs against the first lane of the first chosen edge: the face continues
@@ -165,17 +171,11 @@ impl PlanarSurfaceFeature {
                     Some((_, names)) => names.push(source),
                     None => regions.push((sketch, vec![source])),
                 },
-                Located::SketchEntity(..) => {
-                    let (curve, t0, t1) = state
-                        .curve_of(hit)?
+                Located::SketchEntity(..) | Located::Curve(_) => {
+                    let pieces = state
+                        .curve_pieces(hit)?
                         .ok_or_else(|| FeatureError::Sketch(SketchError::WrongEntityKind(source.clone())))?;
-                    curves.push(BoundaryCurve {
-                        curve,
-                        t0,
-                        t1,
-                        tol: LINEAR_RESOLUTION,
-                        source,
-                    });
+                    curves.extend(pieces);
                 }
                 Located::Edge(edge) => {
                     let edge = state.world().edge(edge);
@@ -194,7 +194,10 @@ impl PlanarSurfaceFeature {
                         source,
                     });
                 }
-                _ => panic!("a reference of the boundary resolves to a region, a curve of a sketch or an edge"),
+                _ => panic!(
+                    "a reference of the boundary resolves to a region, a curve of a sketch, an edge or a construction \
+                     curve"
+                ),
             }
         }
         let side = PlanarSide {

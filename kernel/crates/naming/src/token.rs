@@ -228,10 +228,12 @@ pub enum Token {
     /// Creator of the objects of a mirrored definition of an assembly, the mirror image of another definition: its
     /// objects are the copies of those of the original under it.
     MirroredDefinition = 104,
+    /// Feature: a curve of a sketch or a curve feature projected along a direction onto Faces.
+    ProjectCurve = 105,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::MirroredDefinition as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::ProjectCurve as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -340,6 +342,7 @@ impl Token {
         Token::ExplodedView,
         Token::ExplodeStep,
         Token::MirroredDefinition,
+        Token::ProjectCurve,
     ];
 
     /// The stored value.
@@ -469,6 +472,7 @@ impl Token {
             Token::ExplodedView => "ExplodedView",
             Token::ExplodeStep => "ExplodeStep",
             Token::MirroredDefinition => "MirroredDefinition",
+            Token::ProjectCurve => "ProjectCurve",
         }
     }
 }
@@ -544,7 +548,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 104] = [
+    const STORED: [(Token, u16); 105] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -649,6 +653,7 @@ mod tests {
         (Token::ExplodedView, 102),
         (Token::ExplodeStep, 103),
         (Token::MirroredDefinition, 104),
+        (Token::ProjectCurve, 105),
     ];
 
     #[test]

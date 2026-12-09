@@ -222,7 +222,7 @@ impl Seed {
 fn moves(input: &State, feature: &Feature, before: &[&Feature]) -> bool {
     if matches!(
         feature,
-        Feature::Sketch(_) | Feature::Plane(_) | Feature::Point(_) | Feature::Helix(_)
+        Feature::Sketch(_) | Feature::Plane(_) | Feature::Point(_) | Feature::Helix(_) | Feature::ProjectCurve(_)
     ) {
         return false;
     }

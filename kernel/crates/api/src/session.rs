@@ -33,8 +33,8 @@ use crate::evaluate::{
 };
 use crate::export::{step_file, stl_file};
 use crate::features::{
-    Input, apply_edit, base_plane_views, connector_views, feature_at, fillet_preview_view, marker_views, names_in_edit,
-    parameter_views, part_view, seed_parameter_views, shown_in_edit, sketch_feature,
+    Input, apply_edit, base_plane_views, connector_views, curve_preview_view, feature_at, fillet_preview_view,
+    marker_views, names_in_edit, parameter_views, part_view, seed_parameter_views, shown_in_edit, sketch_feature,
 };
 use crate::file::{open_part, write_part};
 use crate::measure::mass_properties_view;
@@ -1074,6 +1074,7 @@ impl SessionState {
             instances: marker_views(&step.part, edit, &self.names),
             seed_parameters: seed_parameter_views(&step.part, edit, &mut self.names),
             fillet: fillet_preview_view(&step.part, edit, &mut self.names),
+            curve: curve_preview_view(&step.part, edit, &self.names).map(Box::new),
         })
     }
 

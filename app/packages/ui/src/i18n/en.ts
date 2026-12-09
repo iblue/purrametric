@@ -175,8 +175,8 @@ export const en = {
   'command.showPlane': 'Show plane',
   'command.hidePoint': 'Hide point',
   'command.showPoint': 'Show point',
-  'command.hideHelix': 'Hide helix',
-  'command.showHelix': 'Show helix',
+  'command.hideCurve': 'Hide curve',
+  'command.showCurve': 'Show curve',
   'command.rollbackHere': 'Roll back to before this feature',
   'command.rollbackToEnd': 'Roll forward to the end',
   'command.deleteFeature': 'Delete feature',
@@ -216,6 +216,8 @@ export const en = {
   'tip.spatialSketch': 'Draw a 3D sketch: points, lines and splines in space, on the work planes of the part.',
   'tip.constructionPoint': 'Make a construction point on an edge or a curve of a sketch, at a share of its length.',
   'tip.helix': 'Make a helix about the axis of a circle or an arc of a sketch or of a circular edge, starting on it.',
+  'tip.projectCurve':
+    'Project curves of a sketch or construction curves along the normal of a plane onto faces, as a construction curve on them.',
   'tip.plane':
     'Make a construction plane: parallel, through points, perpendicular to a line or a curve, in the middle, or at an angle.',
   'tip.extrude':
@@ -280,8 +282,8 @@ export const en = {
   'tip.showPlane': 'Show the plane in the 3D view again.',
   'tip.hidePoint': 'Hide the point in the 3D view; planes through it stay where they are.',
   'tip.showPoint': 'Show the point in the 3D view again.',
-  'tip.hideHelix': 'Hide the helix in the 3D view; what is built on it stays as it is.',
-  'tip.showHelix': 'Show the helix in the 3D view again.',
+  'tip.hideCurve': 'Hide the curve in the 3D view; what is built on it stays as it is.',
+  'tip.showCurve': 'Show the curve in the 3D view again.',
   'tip.rollbackHere': 'Move the rollback bar above this feature.',
   'tip.rollbackToEnd': 'Move the rollback bar below the last feature.',
   'tip.deleteFeature': 'Delete the feature.',
@@ -612,7 +614,8 @@ export const en = {
   'revolve.secondAngle': 'Angle of direction 2',
   'sweep.contoursHint': 'Pick regions or curves of one sketch, also of a 3D sketch, or edges of bodies.',
   'sweep.path': 'Path',
-  'sweep.pathHint': 'Pick lines, arcs, ellipses and splines of sketches or a helix that form a chain.',
+  'sweep.pathHint':
+    'Pick lines, arcs, ellipses and splines of sketches or a construction curve (a helix, a projected curve) that form a chain.',
   'sweep.direction': 'Direction for curves in space',
   'sweep.directionHint':
     'Pick an edge, a line or circle of a sketch, a face or a plane: along a curve of the path in space that is no ' +
@@ -644,16 +647,17 @@ export const en = {
   'surfaceSketch.addTangentFaces': 'Add tangent faces',
   'loft.guides': 'Guides',
   'loft.guidesHint':
-    'Optional: pick curves of sketches or edges that meet the outer boundary of every section once. Curves that touch ' +
-    'each other form one guide and must meet tangentially. The side of the loft follows them.',
+    'Optional: pick curves of sketches, construction curves or edges that meet the outer boundary of every section ' +
+    'once. Curves that touch each other form one guide and must meet tangentially. The side of the loft follows them.',
   'loft.points': 'Points',
   'loft.firstPoint': 'First point',
   'loft.firstPointHint':
-    'Optional: pick a vertex, a point of a sketch or the origin before the first section: the loft begins there in a ' +
-    'tip.',
+    'Optional: pick a vertex, a point of a sketch or of a construction curve, or the origin before the first ' +
+    'section: the loft begins there in a tip.',
   'loft.lastPoint': 'Last point',
   'loft.lastPointHint':
-    'Optional: pick a vertex, a point of a sketch or the origin after the last section: the loft ends there in a tip.',
+    'Optional: pick a vertex, a point of a sketch or of a construction curve, or the origin after the last section: ' +
+    'the loft ends there in a tip.',
   'toolBody.operationSection': 'Result',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'New body',
@@ -789,17 +793,18 @@ export const en = {
   'plane.line': 'Line',
   'plane.lineHint': 'Pick a straight edge or a line of a sketch, or a circle or an arc for its axis.',
   'plane.curve': 'Curve',
-  'plane.curveHint': 'Pick an edge or a curve of a sketch.',
+  'plane.curveHint': 'Pick an edge, a curve of a sketch or a construction curve.',
   'plane.firstPlane': 'First plane',
   'plane.secondPlane': 'Second plane',
   'plane.from': 'Measured from',
   'plane.fromHint': 'Optional: pick a plane, a point or a line to measure the angle from.',
   'plane.angle': 'Angle',
   'plane.otherBisector': 'The other plane between them',
-  'pointChoice.hint': 'Pick a vertex, a point of a sketch, a construction point or the origin.',
+  'pointChoice.hint':
+    'Pick a vertex, a point of a sketch or of a construction curve, a construction point or the origin.',
   'point.definitionSection': 'Definition',
   'point.curve': 'Curve',
-  'point.curveHint': 'Pick an edge or a curve of a sketch.',
+  'point.curveHint': 'Pick an edge, a curve of a sketch or a construction curve.',
   'point.share': 'At the share of its length',
   'helix.definitionSection': 'Definition',
   'helix.circle': 'Circle',
@@ -818,6 +823,30 @@ export const en = {
   'helix.taper': 'Taper',
   'helix.taperAngle': 'Taper angle',
   'helix.taperOutward': 'Taper outward',
+  'projectCurve.sourceSection': 'Source',
+  'projectCurve.source': 'Curves',
+  'projectCurve.sourceHint': 'Pick lines, arcs and splines of sketches or construction curves that form one chain.',
+  'projectCurve.directionSection': 'Direction',
+  'projectCurve.along': 'Plane',
+  'projectCurve.alongHint':
+    'Pick a plane, a planar face or a construction plane: the curves are projected along its normal. Without one, along the normal of the plane the curves lie in.',
+  'projectCurve.alongDefault': 'Plane of the source',
+  'projectCurve.sense': 'Sense',
+  'projectCurve.sense.both': 'Both ways',
+  'projectCurve.sense.along': 'Along the normal',
+  'projectCurve.sense.against': 'Against the normal',
+  'projectCurve.facesSection': 'Faces',
+  'projectCurve.allFaces': 'All faces',
+  'projectCurve.faces': 'Faces',
+  'projectCurve.facesHint': 'Pick the faces to project onto.',
+  'curve.resultSection': 'Result',
+  'curve.pieces': 'Pieces',
+  'curve.corners': 'Corners',
+  'curve.length': 'Length',
+  'curve.lengthValue': '{n0} mm',
+  'curve.closed': 'Closed',
+  'curve.closedYes': 'Yes',
+  'curve.closedNo': 'No',
   'plane.flip': 'Reverse the normal',
   'boolean.section': 'Bodies',
   'boolean.operation': 'Operation',
@@ -913,11 +942,11 @@ export const en = {
   'planarSurface.section': 'Planar surface',
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
-    'Pick regions or curves of sketches and edges of bodies that close in one plane. Curves of a sketch and edges may close a loop together.',
+    'Pick regions or curves of sketches, construction curves and edges of bodies that close in one plane. Curves of a sketch and edges may close a loop together.',
   'meowNurbs.section': 'meowNURBS',
   'meowNurbs.boundary': 'Boundary',
   'meowNurbs.boundaryHint':
-    'Pick edges of bodies and curves of sketches that close into a loop around the hole to fill. Curves of a sketch and edges may close it together. Where points of a sketch lie on an edge or a curve, the piece between them is picked.',
+    'Pick edges of bodies, curves of sketches and construction curves that close into a loop around the hole to fill. Curves of a sketch and edges may close it together. Where points of a sketch lie on an edge or a curve, the piece between them is picked.',
   'meowNurbs.continuity': 'Continuity',
   'meowNurbs.allEdges': 'All edges',
   'meowNurbs.mixed': 'Mixed',
@@ -935,7 +964,7 @@ export const en = {
     'G1 to G3 apply to the face at the edge; edges without a face beside them, edges between two faces and curves of sketches get G0.',
   'meowNurbs.guides': 'Guide curves',
   'meowNurbs.guidesHint':
-    'Optional: pick curves of sketches or edges inside the hole. The fill nestles to them but does not pass through them.',
+    'Optional: pick curves of sketches, construction curves or edges inside the hole. The fill nestles to them but does not pass through them.',
   'meowNurbs.strength': 'Strength',
   'trimSurface.section': 'Trim surface',
   'trimSurface.targets': 'Surfaces to trim',
@@ -1295,6 +1324,7 @@ export const en = {
   'token.Plane': 'Plane',
   'token.ConstructionPoint': 'Point',
   'token.Helix': 'Helix',
+  'token.ProjectCurve': 'Projected Curve',
   'token.SurfaceSketch': 'Surface Sketch',
   'token.Boundary': 'Boundary',
   'token.SplitLine': 'Split Line',
@@ -1611,6 +1641,24 @@ export const en = {
   'error.Reference.Unclear': 'A reference is unclear between {objects}. Choose the one meant.',
   'error.Reference.NotSingle': 'A reference hits several objects ({objects}). Choose one.',
   'error.Reorder.DependsOn': 'The feature depends on {o0} and cannot move before it.',
+  'error.Curve.TurnsBack': 'The curve turns back on itself at the marked point, so nothing can follow it there.',
+  'error.Curve.NotAChain':
+    'More than two of the curves {objects} end at one point, so they make no chain. Choose curves that follow each other.',
+  'error.Curve.NotOneChain':
+    'The chosen curves make several chains (they start at {objects}), and a projection takes one. Choose the curves of one chain.',
+  'error.Curve.ProjectionNoDirection':
+    'The curves {objects} lie in no plane, so they give no direction. Choose the plane to project along.',
+  'error.Curve.SourceAlongDirection':
+    '{o0} runs along the direction of the projection at the marked point, where its image would stop. Choose another plane.',
+  'error.Curve.SourceImageOverlaps': 'Seen along the direction, {o0} and {o1} lie on each other. Choose another plane.',
+  'error.Curve.ProjectionMisses': 'The projection meets no face: choose other faces or another sense.',
+  'error.Curve.ProjectionSeveral':
+    'The projection falls apart into {n0} curves (on {objects}), and it must be one. Choose fewer faces or one sense; the marked point is the first loose end.',
+  'error.Curve.ProjectionBranches':
+    'More than two pieces of the projection meet at the marked point (on {objects}). Choose fewer faces.',
+  'error.Curve.FaceOnProjection':
+    '{o0} lies along the direction under {o1}, so the projection covers an area of it. Leave the face out or choose another plane.',
+  'error.Curve.ProjectionFailed': 'The projection onto {objects} could not be computed.',
   'error.Subd.Fold':
     'The surface of the cage folds over itself at {objects}: move the vertices of these faces apart or smooth them.',
   'error.Subd.Degenerate': 'The vertices of {objects} coincide, so the face has no extent.',

@@ -303,6 +303,7 @@ function previewing(shown: boolean): AppState {
               instances: [],
               seedParameters: [],
               fillet: null,
+              curve: null,
             }
           : { status: 'pending', previous: null },
       },

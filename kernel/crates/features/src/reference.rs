@@ -44,6 +44,9 @@ pub enum Located {
     Point(u32),
     /// A construction curve, by its index in the curves of the state.
     Curve(u32),
+    /// A point of a construction curve: the index of the curve, the index of the point along it
+    /// ([`crate::CurveEntry::point_names`]).
+    CurvePoint(u32, u32),
 }
 
 impl Located {
@@ -63,7 +66,8 @@ impl Located {
             | Located::EdgePiece(..)
             | Located::Plane(_)
             | Located::Point(_)
-            | Located::Curve(_) => None,
+            | Located::Curve(_)
+            | Located::CurvePoint(..) => None,
         }
     }
 
@@ -83,6 +87,7 @@ impl Located {
             Located::Plane(_) => EntityKind::Plane,
             Located::Point(_) => EntityKind::Point,
             Located::Curve(_) => EntityKind::Curve,
+            Located::CurvePoint(..) => EntityKind::CurvePoint,
         }
     }
 }

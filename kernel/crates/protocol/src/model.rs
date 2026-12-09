@@ -319,7 +319,7 @@ pub struct PointDisplay {
     pub position: [f64; 3],
 }
 
-/// A construction curve of the state (a helix), as the model view shows it.
+/// A construction curve of the state (a helix, a projection of curves), as the model view shows it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -331,6 +331,8 @@ pub struct CurveDisplay {
     /// The point of the curve in the middle of its range by parameter, in world coordinates, where the UI can show a
     /// label of it.
     pub middle: [f64; 3],
+    /// Its named points: its start, its joints in order and the end of an open curve, for picking and as markers.
+    pub points: Vec<PointDisplay>,
 }
 
 /// An entity of a solved sketch as a polyline.

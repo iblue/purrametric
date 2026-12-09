@@ -9,7 +9,7 @@
 //! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, not of a 3D sketch |
 //! | `sweep`, `loft` | Sweep, Loft |
 //! | `fillet`, `chamfer` | Fillet, Chamfer |
-//! | `plane` | Plane: offset from a plane, or through three points of the edges and points it is made of |
+//! | `plane` | Plane: offset from a plane, through three points of its edges and points, or normal to a curve feature |
 //! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken |
 //! | `shell` | Hollow |
 //! | `moveFace` | Move Face: the distance as a magnitude, `flip` where the old sign and flip point into the material |
@@ -18,6 +18,7 @@
 //! | `deleteFace` | Delete Face, with "Delete and Patch" for the mode `patch`; the mode `fill` below |
 //! | `deleteBody` | Delete Body |
 //! | `fill` | meowNURBS, with a Knit after it for `merge` |
+//! | `projectCurve` | Project Curve: the exact pieces on the Faces, not rebuilt as one NURBS |
 //!
 //! A filled surface, `fill`, is a meowNURBS through its edges and the curves of sketches, each edge with its own
 //! continuity or that of the feature; every fairing of the old fill is the one of meowNURBS, and its tension has no
@@ -67,6 +68,7 @@
 //! [`assembly::translate_fwassembly`], each embedded part by this translation.
 
 pub mod assembly;
+mod curves;
 mod document;
 mod locate;
 mod sketch;
@@ -298,6 +300,7 @@ impl Builder {
             "surfacePlanar" => self.planar_surface(f),
             "surfaceOffset" => self.offset_surface(f),
             "extend" => self.extend(f),
+            "projectCurve" => self.project_curve(f),
             other => Err(TranslationError::Unsupported(format!("the feature type {other}"))),
         }
     }

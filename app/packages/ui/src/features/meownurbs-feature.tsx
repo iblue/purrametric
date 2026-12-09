@@ -49,9 +49,10 @@ const MIXED = 'mixed';
 
 /**
  * The kinds of objects that bound a fill or guide it: pieces of curves of sketches, where the curve under the pointer
- * is cut, else the curve, and pieces of edges of bodies, where the edge under the pointer is cut, else the edge.
+ * is cut, else the curve, pieces of edges of bodies, where the edge under the pointer is cut, else the edge, and
+ * construction curves.
  */
-const CURVE_KINDS = ['sketchPiece', 'sketchCurve', 'edgePiece', 'edge'] as const;
+const CURVE_KINDS = ['sketchPiece', 'sketchCurve', 'edgePiece', 'edge', 'curve'] as const;
 
 /**
  * The field of the boundary: edges and curves of sketches and pieces of either, in the order picked; a pick toggles one. A

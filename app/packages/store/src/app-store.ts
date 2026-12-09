@@ -1343,7 +1343,8 @@ export function createApp(dependencies: AppDependencies): App {
       return;
     }
     if (outcome.kind === 'ok' && outcome.body.type === 'previewed') {
-      const { part, parameters, connectors, instances, seedParameters, fillet, changedObjects, views } = outcome.body;
+      const { part, parameters, connectors, instances, seedParameters, fillet, curve, changedObjects, views } =
+        outcome.body;
       setDraft({
         ...current,
         reference: views.some((view) => view.kind === 'Base') ? 'Base' : current.reference,
@@ -1356,6 +1357,7 @@ export function createApp(dependencies: AppDependencies): App {
           instances,
           seedParameters,
           fillet,
+          curve,
           changedObjects,
         },
       });

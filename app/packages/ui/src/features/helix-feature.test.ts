@@ -195,7 +195,7 @@ describe('withSizeType', () => {
 describe('the registry', () => {
   it('holds the helix with its commands to make, hide and show one', () => {
     expect(FEATURES.helix).toBe(HELIX_FEATURE);
-    expect(HELIX_FEATURE.commands.map((command) => command.id)).toEqual(['helix', 'hideHelix', 'showHelix']);
-    expect(HELIX_FEATURE.treeMenu).toEqual(['hideHelix', 'showHelix']);
+    expect(HELIX_FEATURE.commands.map((command) => command.id)).toEqual(['helix', 'hideCurve', 'showCurve']);
+    expect(HELIX_FEATURE.treeMenu).toEqual(['hideCurve', 'showCurve']);
   });
 });
