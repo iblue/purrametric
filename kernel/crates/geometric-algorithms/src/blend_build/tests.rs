@@ -2096,6 +2096,9 @@ fn the_area_density_is_the_norm_of_the_area_vector_and_turns_negative_behind_a_f
                 "{density} {norm} at ({u}, {v})"
             );
             behind += usize::from(density < -1e-6);
+            // Both from one evaluation are the same values, also behind the fold.
+            let (together, its_density) = b.derivatives_and_area_density(u, v);
+            assert_eq!((together, its_density), (d, density), "at ({u}, {v})");
         }
     }
     assert!(behind > 0, "the surface folds");

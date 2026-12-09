@@ -295,8 +295,8 @@ pub(crate) fn area_and_mass_properties(
 }
 
 /// The area of one face and the integrals of its [`moments`] about `centre` in units of 1 / `unit`, in one quadrature
-/// ([`face_density_integral`]): per node one evaluation of the first derivatives gives the area density
-/// ([`SurfaceEval::area_density_from`]) and the area vector. The area is integrated scaled by the ratio of the targets,
+/// ([`face_density_integral`]): per node one evaluation of the first derivatives gives the area density and the area
+/// vector ([`SurfaceEval::derivatives_and_area_density`]). The area is integrated scaled by the ratio of the targets,
 /// so that one target bounds both: as the error of a piece is that of its worst component, the area meets `targets.0`
 /// and every moment `targets.1`.
 ///
@@ -315,13 +315,13 @@ fn face_area_and_moments(
     let sign = face.facing().normal_sign();
     let both: [f64; AREA_AND_MOMENTS] =
         face_density_integral(face, region, QuadratureTarget::absolute(mass_target), &|uv: Vec2| {
-            let d = surface.derivatives(uv.x, uv.y, 1);
+            let (d, density) = surface.derivatives_and_area_density(uv.x, uv.y);
             let m = moments(
                 (d.at(0, 0) - centre) * unit,
                 d.at(1, 0).cross(d.at(0, 1)) * (sign * unit * unit),
             );
             std::array::from_fn(|k| match k {
-                0 => surface.area_density_from(uv.x, uv.y, &d) * scale,
+                0 => density * scale,
                 _ => m[k - 1],
             })
         })?;

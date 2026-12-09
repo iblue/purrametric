@@ -153,8 +153,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.area_density(u, v))
     }
 
-    fn area_density_from(&self, u: f64, v: f64, d: &SurfaceDerivatives) -> f64 {
-        each!(self, s => s.area_density_from(u, v, d))
+    /// Counted as the one evaluation of the derivatives it is.
+    fn derivatives_and_area_density(&self, u: f64, v: f64) -> (SurfaceDerivatives, f64) {
+        Trace::count(Counter::SurfaceEvaluations, 1);
+        each!(self, s => s.derivatives_and_area_density(u, v))
     }
 
     fn periods(&self) -> (Option<f64>, Option<f64>) {

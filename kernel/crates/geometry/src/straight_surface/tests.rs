@@ -153,6 +153,18 @@ fn inside_the_box_it_is_the_base() {
 }
 
 #[test]
+fn the_derivatives_and_the_area_density_together_are_each_of_them_inside_and_beyond_the_box() {
+    for (base, over) in bases() {
+        let s = straight(base, over);
+        for uv in places(over).into_iter().chain([over.center()]) {
+            let (d, density) = s.derivatives_and_area_density(uv.x, uv.y);
+            assert_eq!(d, s.derivatives(uv.x, uv.y, 1), "at {uv:?}");
+            assert_eq!(density, s.area_density(uv.x, uv.y), "at {uv:?}");
+        }
+    }
+}
+
+#[test]
 fn beyond_the_box_the_points_are_those_of_the_definition() {
     for (base, over) in bases() {
         let s = straight(base.clone(), over);

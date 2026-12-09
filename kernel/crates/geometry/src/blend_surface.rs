@@ -1438,6 +1438,46 @@ impl BlendSurface {
         chunk.shape.derivatives_at(at, order)
     }
 
+    /// ∂uⁱ∂vʲ S up to `order` at the angle (or the place on a chord) v, from the centre and the axes `shaped` of the
+    /// cross section and their derivatives by u ([`Self::shaped`] at u of at least that order), with the placement.
+    fn placed_derivatives(&self, shaped: &[SectionShape; 4], v: f64, order: usize) -> SurfaceDerivatives {
+        section_derivatives(
+            shaped,
+            v,
+            order,
+            self.is_chord(),
+            |p| self.placement.apply_point(p),
+            |d| self.placement.apply_vector(d),
+        )
+    }
+
+    /// The area density ([`SurfaceEval::area_density`]) at the angle (or the place on a chord) v, from the centre and
+    /// the axes `shaped` of the cross section and their first derivatives by u ([`Self::shaped`] at u of at least the
+    /// first order), in the space of the definition: |S_u × S_v| with the sign of the side of the radius it lies on.
+    fn density_of(&self, shaped: &[SectionShape; 4], v: f64) -> f64 {
+        let [p, rate, ..] = shaped;
+        let (radius, along_u, along_v) = if self.is_chord() {
+            // The normal of the chord away from its centre takes the place of the radius.
+            (p.y, rate.centre + rate.x * v, p.x)
+        } else {
+            let (s, c) = sin_cos(v);
+            (
+                p.x * c + p.y * s,
+                rate.centre + rate.x * c + rate.y * s,
+                p.y * c - p.x * s,
+            )
+        };
+        let area = along_u.cross(along_v);
+        match compare_exact(
+            area.dot(radius),
+            0.0,
+            "the side of the area vector, on which only the sign of a length hangs: a tie is an area vector of no length",
+        ) {
+            Ordering::Less => -area.length(),
+            Ordering::Equal | Ordering::Greater => area.length(),
+        }
+    }
+
     /// The value of [`Self::shaped`] alone: the centre and the axes of the fitted cross section at u.
     ///
     /// # Preconditions
@@ -3023,14 +3063,7 @@ impl SurfaceEval for BlendSurface {
     /// ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾, the derivatives of the fit in u and of the circle in
     /// v ([`section_derivatives`]), with the placement.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
-        section_derivatives(
-            &self.shaped(u, order),
-            v,
-            order,
-            self.is_chord(),
-            |p| self.placement.apply_point(p),
-            |d| self.placement.apply_vector(d),
-        )
+        self.placed_derivatives(&self.shaped(u, order), v, order)
     }
 
     /// (S_u × S_v) / |S_u × S_v| from the derivatives with the placement, which keeps the orientation of a mirror
@@ -3053,36 +3086,17 @@ impl SurfaceEval for BlendSurface {
     /// # Cost
     /// One evaluation of the first derivatives of the fit, a sine and a cosine.
     fn area_density(&self, u: f64, v: f64) -> f64 {
-        let [p, rate, ..] = self.shaped(u, 1);
-        let (radius, along_u, along_v) = if self.is_chord() {
-            // The normal of the chord away from its centre takes the place of the radius.
-            (p.y, rate.centre + rate.x * v, p.x)
-        } else {
-            let (s, c) = sin_cos(v);
-            (
-                p.x * c + p.y * s,
-                rate.centre + rate.x * c + rate.y * s,
-                p.y * c - p.x * s,
-            )
-        };
-        let area = along_u.cross(along_v);
-        match compare_exact(
-            area.dot(radius),
-            0.0,
-            "the side of the area vector, on which only the sign of a length hangs: a tie is an area vector of no length",
-        ) {
-            Ordering::Less => -area.length(),
-            Ordering::Equal | Ordering::Greater => area.length(),
-        }
+        self.density_of(&self.shaped(u, 1), v)
     }
 
-    /// [`SurfaceEval::area_density`] at (u, v): the side of the radius is not among the derivatives, so the density is
-    /// computed anew.
+    /// The derivatives and the density from one evaluation of the first derivatives of the fit, each as
+    /// [`SurfaceEval::derivatives`] and [`SurfaceEval::area_density`] form it from that evaluation.
     ///
     /// # Cost
-    /// That of [`SurfaceEval::area_density`].
-    fn area_density_from(&self, u: f64, v: f64, _d: &SurfaceDerivatives) -> f64 {
-        self.area_density(u, v)
+    /// One evaluation of the first derivatives of the fit, two sines and cosines.
+    fn derivatives_and_area_density(&self, u: f64, v: f64) -> (SurfaceDerivatives, f64) {
+        let shaped = self.shaped(u, 1);
+        (self.placed_derivatives(&shaped, v, 1), self.density_of(&shaped, v))
     }
 
     /// (the period of the edge if it is closed, 2π).

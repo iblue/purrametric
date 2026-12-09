@@ -188,20 +188,21 @@ pub trait SurfaceEval {
     /// # Cost
     /// First derivatives of the surface.
     fn area_density(&self, u: f64, v: f64) -> f64 {
-        self.area_density_from(u, v, &self.derivatives(u, v, 1))
+        self.derivatives_and_area_density(u, v).1
     }
 
-    /// [`SurfaceEval::area_density`] at (u, v) from the derivatives `d` of the surface there, for a caller that has
-    /// them anyway (e.g. an integral of the area beside one of the area vector): |S_u × S_v| of `d`, without another
-    /// evaluation. A type whose density is not that norm everywhere (one that continues beyond a fold) computes its own.
-    ///
-    /// # Preconditions
-    /// `d` is [`SurfaceEval::derivatives`] at (u, v) of an order ≥ 1.
+    /// The first derivatives at (u, v) ([`SurfaceEval::derivatives`] of the order 1) and the area density there
+    /// ([`SurfaceEval::area_density`]), the same values as those two give, from one evaluation: for a caller that needs
+    /// both (an integral of the area beside one of the area vector). By default |S_u × S_v| of the derivatives; a type
+    /// whose density is not that norm everywhere (one that continues beyond a fold) computes its own from what it
+    /// evaluated for the derivatives.
     ///
     /// # Cost
-    /// A cross product and a length; a type that computes its own density, what [`SurfaceEval::area_density`] costs.
-    fn area_density_from(&self, _u: f64, _v: f64, d: &SurfaceDerivatives) -> f64 {
-        d.at(1, 0).cross(d.at(0, 1)).length()
+    /// First derivatives of the surface and a cross product.
+    fn derivatives_and_area_density(&self, u: f64, v: f64) -> (SurfaceDerivatives, f64) {
+        let d = self.derivatives(u, v, 1);
+        let density = d.at(1, 0).cross(d.at(0, 1)).length();
+        (d, density)
     }
 
     /// The period in u and in v; empty where the direction is not periodic.
