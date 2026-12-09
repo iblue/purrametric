@@ -5,6 +5,7 @@ import { EXTRUDE_MEASURES } from './extrude-feature';
 import type { SpecOf } from './feature-module';
 import { CHAMFER_MEASURES } from './chamfer-feature';
 import { FILLET_MEASURES } from './fillet-feature';
+import { MOVE_FACE_MEASURES } from './move-face-feature';
 import { REVOLVE_MEASURES } from './revolve-feature';
 import { SWEEP_MEASURES } from './sweep-feature';
 
@@ -171,6 +172,19 @@ describe('the numbers of a chamfer', () => {
     });
     expect(measureOf(CHAMFER_MEASURES.withValue(chamfer, angle(2), 1), 2)).toMatchObject({ width: 4, angle: 1 });
     expect(CHAMFER_MEASURES.withValue(chamfer, EXTENT, 9)).toBe(chamfer);
+  });
+});
+
+describe('the distance of a move of faces', () => {
+  it('is a length above zero, its one number, and the direction stays as it is', () => {
+    const move: SpecOf<'moveFace'> = { type: 'moveFace', faces: [4], distance: 2, flip: true };
+    const distance: FeatureParameter = { type: 'distance' };
+    expect(MOVE_FACE_MEASURES.unit(distance)).toBe('length');
+    expect(MOVE_FACE_MEASURES.range(distance)).toBe('positive');
+    expect(MOVE_FACE_MEASURES.value(move, distance)).toBe(2);
+    expect(MOVE_FACE_MEASURES.withValue(move, distance, 5)).toEqual({ ...move, distance: 5 });
+    expect(MOVE_FACE_MEASURES.value(move, EXTENT)).toBeNull();
+    expect(MOVE_FACE_MEASURES.withValue(move, EXTENT, 5)).toBe(move);
   });
 });
 

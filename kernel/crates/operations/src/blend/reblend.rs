@@ -46,11 +46,17 @@ pub(super) const SHARP_EDGE_REACH: f64 = 64.0;
 /// The points at which a cross curve of a round is sampled: an arc is known by three points on one sphere.
 const CROSS_SAMPLES: usize = 3;
 
-/// An older round as [`unblend`] takes it out: the sharp edge it stood on, its cross section and its name.
+/// A round taken out of a body, to be built again: the sharp edges it stands on, its cross section and its name.
+///
+/// Invariant: `edges` is not empty; the edges are sharp edges of one body between the same two faces, the supports of
+/// the round. Established by [`unblend`], which makes one edge per round, and by the local operation, which finds the
+/// edges between the supports in its result.
 #[derive(Clone, Debug)]
-pub(super) struct Spine {
-    /// The sharp edge under the round.
-    pub edge: EdgeId,
+pub(crate) struct Spine {
+    /// The face of the round in the body it was taken out of.
+    pub round: FaceId,
+    /// The sharp edges under the round.
+    pub edges: Vec<EdgeId>,
     /// The cross section of the round.
     pub section: Arc<BlendSection>,
     /// The name of the round, which its new faces keep.
@@ -59,7 +65,7 @@ pub(super) struct Spine {
 
 /// What [`unblend`] did to the body.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Unblended {
+pub(crate) struct Unblended {
     /// The sharp edges, one per round, the largest radius first. The order of the rounds is not recorded in the body,
     /// and a ball rolls on over a larger round where it cannot over a smaller one: the smaller round goes last.
     pub spines: Vec<Spine>,
@@ -402,14 +408,16 @@ fn sharp_vertex(
 /// The sharp vertices at the ends of `rounds`, per round with ends. The ends of rounds that share a vertex of their
 /// contact curves stand on one sharp vertex: a mitre of two rounds on one support pinches there, and a round that ends
 /// on a neighbour of that kind may have no edge of its own that reaches its end, only the one of the round beside it (a
-/// round capped by a face that is the support of the round it mitres with). None where the ends of one group find
-/// no sharp vertex or two, or the two ends of a round fall on one.
+/// round capped by a face that is the support of the round it mitres with).
+///
+/// # Errors
+/// The round at an end of a group that finds no sharp vertex or two, or whose two ends fall on one.
 fn sharp_ends(
     world: &mut World,
     work: &mut Work,
     out: &BTreeSet<FaceId>,
     rounds: &BTreeMap<FaceId, Round>,
-) -> Option<BTreeMap<FaceId, [VertexId; 2]>> {
+) -> Result<BTreeMap<FaceId, [VertexId; 2]>, FaceId> {
     // The ends as a list, grouped by the vertices they share.
     let mut ends: Vec<(FaceId, usize, [VertexId; 2])> = Vec::new();
     for round in rounds.values() {
@@ -435,9 +443,9 @@ fn sharp_ends(
         let round = &rounds[&face];
         let [s0, s1] = round.supports;
         for (p, sides) in [(vertices[0], (s0, s1)), (vertices[1], (s1, s0))] {
-            if let Some(vertex) = sharp_vertex(world, work, out, p, sides, round.radius)? {
+            if let Some(vertex) = sharp_vertex(world, work, out, p, sides, round.radius).ok_or(face)? {
                 match at.get(&group[i]) {
-                    Some(&known) if known != vertex => return None,
+                    Some(&known) if known != vertex => return Err(face),
                     _ => {
                         at.insert(group[i], vertex);
                     }
@@ -447,13 +455,13 @@ fn sharp_ends(
     }
     let mut result: BTreeMap<FaceId, [Option<VertexId>; 2]> = BTreeMap::new();
     for (i, &(face, k, _)) in ends.iter().enumerate() {
-        result.entry(face).or_default()[k] = Some(*at.get(&group[i])?);
+        result.entry(face).or_default()[k] = Some(*at.get(&group[i]).ok_or(face)?);
     }
     result
         .into_iter()
         .map(|(face, [a, b])| match (a, b) {
-            (Some(a), Some(b)) if a != b => Some((face, [a, b])),
-            _ => None,
+            (Some(a), Some(b)) if a != b => Ok((face, [a, b])),
+            _ => Err(face),
         })
         .collect()
 }
@@ -684,20 +692,30 @@ fn plan_reroutes(
 /// Takes the rounds `faces` out of the body and brings back the sharp edges under them: each support grows to its
 /// sharp edge with the other support, and each edge that ended on a contact curve or at an end of a round grows to the
 /// sharp vertex at the end of that sharp edge. The edge keeps its ID, name and flags; the rest of the body is not
-/// touched. None if a round is no band between two supports, or its sharp edge or a sharp vertex cannot be found
-/// (an end of a round no edge reaches, such as a corner face); the world is a working copy then and its state is
-/// meaningless.
+/// touched.
+///
+/// # Parameters
+/// - `world`: the world of the body, changed in place.
+/// - `faces`: the rounds to take out, faces of one body.
+///
+/// # Returns
+/// The spines, one sharp edge per round, and the sharp vertices with the vertices they stand for.
 ///
 /// # Preconditions
 /// `faces` are faces of `world` with a blend of a constant circular section.
 ///
+/// # Errors
+/// The round that cannot be taken out: it is no band between two supports, its sharp edge or a sharp vertex at its
+/// ends cannot be found (an end of a round no edge reaches, such as a corner face), or a support or an edge that grows
+/// at its end cannot be rebuilt around it. The world is a working copy then and its state is meaningless.
+///
 /// # Cost
 /// Per round its lanes, two intersections of an edge with a surface and one of two surfaces; per support its lanes.
-pub(super) fn unblend(world: &mut World, faces: &[FaceId]) -> Option<Unblended> {
+pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, FaceId> {
     let out: BTreeSet<FaceId> = faces.iter().copied().collect();
     let mut rounds = BTreeMap::new();
     for &f in faces {
-        rounds.insert(f, read_round(world, &out, f)?);
+        rounds.insert(f, read_round(world, &out, f).ok_or(f)?);
     }
     let mut work = Work {
         sharp: Vec::new(),
@@ -708,8 +726,23 @@ pub(super) fn unblend(world: &mut World, faces: &[FaceId]) -> Option<Unblended> 
     let mut sharp = BTreeMap::new();
     for round in rounds.values() {
         let ends = sharp_ends.get(&round.face).copied();
-        sharp.insert(round.face, sharp_edge(world, round, ends)?);
+        sharp.insert(round.face, sharp_edge(world, round, ends).ok_or(round.face)?);
     }
+    // The round at a support or a vertex, for a failure there: the first of `faces` it borders.
+    let bordering = |world: &World, face: FaceId| -> FaceId {
+        faces
+            .iter()
+            .copied()
+            .find(|&f| world.face(f).edges().any(|e| e.faces().any(|g| g.id() == face)))
+            .unwrap_or(faces[0])
+    };
+    let at_vertex = |world: &World, vertex: VertexId| -> FaceId {
+        faces
+            .iter()
+            .copied()
+            .find(|&f| world.face(f).edges().any(|e| e.vertices().any(|v| v.id() == vertex)))
+            .unwrap_or(faces[0])
+    };
     let neighbours: BTreeSet<FaceId> = faces
         .iter()
         .flat_map(|&f| {
@@ -722,8 +755,13 @@ pub(super) fn unblend(world: &mut World, faces: &[FaceId]) -> Option<Unblended> 
         .collect();
     let mut plans = Vec::new();
     for &n in &neighbours {
-        plans.extend(plan_reroutes(world, &out, &rounds, &sharp, &work.growths, n)?);
+        plans.extend(plan_reroutes(world, &out, &rounds, &sharp, &work.growths, n).ok_or_else(|| bordering(world, n))?);
     }
+    let growing_at: BTreeMap<(EdgeId, VertexId), FaceId> = work
+        .growths
+        .keys()
+        .map(|&(edge, p)| ((edge, p), at_vertex(world, p)))
+        .collect();
     for plan in plans {
         let path = plan.lanes.iter().map(PlannedLane::spec).collect();
         world.reroute_loop(plan.face, plan.from, plan.to, path);
@@ -731,7 +769,8 @@ pub(super) fn unblend(world: &mut World, faces: &[FaceId]) -> Option<Unblended> 
     let mut spines: Vec<Spine> = faces
         .iter()
         .map(|f| Spine {
-            edge: sharp[f].edge,
+            round: *f,
+            edges: vec![sharp[f].edge],
             section: rounds[f].section.clone(),
             name: world.face_name(*f),
         })
@@ -742,14 +781,14 @@ pub(super) fn unblend(world: &mut World, faces: &[FaceId]) -> Option<Unblended> 
             a.section.max_size(),
             "the given sizes of two sections: an order of the rounds, the same one on every run",
         ) {
-            Ordering::Equal => a.edge.cmp(&b.edge),
+            Ordering::Equal => a.edges.cmp(&b.edges),
             other => other,
         }
     });
     for &f in faces {
         world.remove_face(f);
     }
-    for ((edge, _), growth) in &work.growths {
+    for ((edge, p), growth) in &work.growths {
         if merge_extension(
             world,
             *edge,
@@ -760,10 +799,10 @@ pub(super) fn unblend(world: &mut World, faces: &[FaceId]) -> Option<Unblended> 
         )
         .is_err()
         {
-            return None;
+            return Err(growing_at[&(*edge, *p)]);
         }
     }
-    Some(Unblended {
+    Ok(Unblended {
         spines,
         vertices: work.stands_for,
     })

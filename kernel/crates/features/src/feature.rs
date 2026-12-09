@@ -868,7 +868,8 @@ impl Feature {
     /// ([`ExtrudeFeature::parameter_locations`]), the angles of a revolution
     /// ([`RevolveFeature::parameter_locations`]), the radii of a fillet ([`FilletFeature::parameter_locations`]), the
     /// measures of a chamfer ([`ChamferFeature::parameter_locations`]), the distance of a construction plane ([`PlaneFeature::parameter_locations`]), the twist of a sweep
-    /// ([`SweepFeature::parameter_locations`]), the measures of a hole ([`HoleFeature::parameter_locations`]); none for the kinds without such a
+    /// ([`SweepFeature::parameter_locations`]), the measures of a hole ([`HoleFeature::parameter_locations`]), the
+    /// distance of a move of faces ([`MoveFaceFeature::parameter_locations`]); none for the kinds without such a
     /// number. The references resolve as in [`Feature::regenerate`], through a context of
     /// the feature on `input` whose state is never written; the feature's result does not count, so a feature that
     /// fails (e.g. a radius too large) still tells where its numbers lie.
@@ -889,6 +890,7 @@ impl Feature {
             Feature::Hole(f) => f.parameter_locations(&mut ctx),
             Feature::Plane(f) => f.parameter_locations(&mut ctx),
             Feature::Sweep(f) => f.parameter_locations(&mut ctx),
+            Feature::MoveFace(f) => f.parameter_locations(&mut ctx),
             Feature::Sketch(_)
             | Feature::Point(_)
             | Feature::Helix(_)
@@ -906,7 +908,6 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
-            | Feature::MoveFace(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
             | Feature::Knit(_) => Ok(Vec::new()),

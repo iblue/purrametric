@@ -1,12 +1,13 @@
 // The move face feature: faces of solids moved along their normals by a distance, out of the material or into it. The
 // faces around them follow, and every face keeps its name. Where the faces meet again and whether they still do, the
-// kernel decides.
+// kernel decides. The distance shows in the 3D view as a mark to drag, on the normal of the first face chosen.
 import type { FeatureParameter, Revived } from '@purrametric/protocol';
 import { type AppState, inputView } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
 import {
+  type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
   ghostPreview,
@@ -78,6 +79,17 @@ function MoveFacePage({ spec, failure, change }: FeaturePageProps<'moveFace'>) {
 /** The numbers of a move of faces: its distance. */
 const DISTANCE_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'distance' }];
 
+/**
+ * The distance of a move of faces, the one number the 3D view shows as a mark: a length above zero, along the normal of
+ * the first face chosen and against it once the direction is reversed, as the kernel places it.
+ */
+export const MOVE_FACE_MEASURES: FeatureMeasures<MoveFaceSpec> = {
+  unit: () => 'length',
+  range: () => 'positive',
+  value: (spec, parameter) => (parameter.type === 'distance' ? spec.distance : null),
+  withValue: (spec, parameter, distance) => (parameter.type === 'distance' ? { ...spec, distance } : spec),
+};
+
 /** The move face feature in the registry. */
 export const MOVE_FACE_FEATURE: FeatureModule<'moveFace'> = {
   kind: 'moveFace',
@@ -91,7 +103,7 @@ export const MOVE_FACE_FEATURE: FeatureModule<'moveFace'> = {
   focus: null,
   complete,
   Page: MoveFacePage,
-  measures: null,
+  measures: MOVE_FACE_MEASURES,
   markers: null,
   commands: [
     command({
