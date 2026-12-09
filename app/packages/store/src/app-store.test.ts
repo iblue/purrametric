@@ -366,6 +366,8 @@ class FakeKernel {
       case 'evaluate':
       case 'evaluateVariables':
         return { kind: 'failed', error: { type: 'unsupported', code: 'Evaluate' } };
+      case 'assembly':
+        return { kind: 'failed', error: { type: 'wrongState', code: 'AssemblyOpen' } };
       case 'inspect':
         if (!this.inspects) {
           return { kind: 'failed', error: { type: 'unsupported', code: 'Inspect.Kind' } };

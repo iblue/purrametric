@@ -867,3 +867,40 @@ fn a_pattern_and_a_mirror_of_a_plane_make_planes_through_its_images() {
     assert!(near(frame.origin(), Vec3::new(-10.0, 0.0, 0.0)), "{frame:?}");
     assert!(!frame.is_mirrored(), "the frame of a plane is right-handed");
 }
+
+/// Inserts a fixed plane through `point` with the normal `normal` at the marker and regenerates from it; returns its
+/// index and the failure of the regeneration, if any.
+fn fixed_plane(part: &mut Part, point: Vec3, normal: Vec3) -> (usize, Option<FeatureError>) {
+    let name = part.new_feature_name(Token::Plane);
+    let definition = PlaneDefinition::Fixed { point, normal };
+    let at = part.insert(Feature::Plane(PlaneFeature::new(name, definition, false)));
+    (at, part.regenerate(at).err().map(|f| f.error))
+}
+
+#[test]
+fn a_fixed_plane_has_the_frame_of_the_offset_plane_it_coincides_with() {
+    // The general case, an offset from Top by 7, against the value: a plane through any point at z = 7 along Z.
+    let mut part = block().part;
+    let offset = plane(&mut part, PlaneChoice::Base(BasePlane::Top), 7.0, false);
+    let (fixed, error) = fixed_plane(&mut part, Vec3::new(3.0, -4.0, 7.0), Vec3::Z);
+    assert!(error.is_none(), "{error:?}");
+    let (a, b) = (plane_frame(&part, offset), plane_frame(&part, fixed));
+    assert!(a.origin().dist(b.origin()) < LINEAR_RESOLUTION);
+    assert!(a.z().dist(b.z()) < LINEAR_RESOLUTION && a.x().dist(b.x()) < LINEAR_RESOLUTION);
+    assert!(
+        part.features()[fixed].references().is_empty(),
+        "a value refers to nothing"
+    );
+}
+
+#[test]
+fn a_fixed_plane_whose_normal_is_no_unit_vector_is_undetermined() {
+    for normal in [Vec3::Z * 2.0, Vec3::ZERO, Vec3::new(f64::NAN, 0.0, 1.0)] {
+        let mut part = block().part;
+        let (_, error) = fixed_plane(&mut part, Vec3::ZERO, normal);
+        assert!(
+            matches!(error, Some(FeatureError::Parameter(ParameterError::PlaneUndetermined))),
+            "{normal:?}: {error:?}"
+        );
+    }
+}

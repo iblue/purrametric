@@ -69,8 +69,10 @@ Assembly
   patterns:    Vec<ComponentPattern>
   mirrors:     Vec<ComponentMirror>
   explodes:    Vec<ExplodedView>
-  base:        visibility of the base planes, base axes and origin
-  counters:    NameCounters (Component, Mate, ComponentPattern, ComponentMirror, ExplodedView, ExplodeStep)
+  links:       Vec<InContextLink>         the in-context links of the definitions the document reaches; only the
+                                          root's list is used (section Editing a part in context)
+  counters:    NameCounters (Component, Mate, ComponentLinearPattern, ComponentCircularPattern, ComponentMirror,
+                             ExplodedView, ExplodeStep)
   instances:   Vec<(DefinitionId, u32)>   per definition it uses, the next instance number
 
 Component
@@ -86,13 +88,17 @@ OccurrenceReference { path: OccurrencePath, reference: Reference }
                                           an empty `reference` names the occurrence as a whole
 ```
 
+The visibility of the base planes, base axes and origin is a setting of the view, as it is for a part, not data of the assembly.
+
 Invariants of the document, established by `AssemblyDocument::new` and the reader and kept by every edit: the root is an assembly; every definition a component names exists; no assembly reaches itself through its components (the definitions form a directed graph without a cycle); every definition is reached from the root, so the edit that removes the last use of a definition removes the definition, and undo brings both back with the step before.
 
 `Pose` is a `pm_numerics::Transform` with the invariant: rigid (`is_rigid`) and not a mirror (`!is_mirror`); established by `Pose::new`, which asserts both, and kept by `Pose::then` and `Pose::inverse`. Translation in mm, within `MODEL_EXTENT`.
 
-`ComponentPattern { name, seeds: Vec<OccurrencePath of a top-level component>, layout: PatternLayout, direction or axis as OccurrenceReference or BaseAxis, skipped: Vec<(u32, u32)> }`: its instances are derived components named `Name::created(pattern, Copy, [seed, instance (i, j)])` by the constructor `copies::image` uses for copies of faces, so that a reference to an instance survives a change of the count. `ComponentMirror { name, seeds, plane: OccurrenceReference or BasePlane }` likewise with one instance per seed. A pattern or a mirror belongs to the assembly its seeds are components of.
+`ComponentPattern { name, seeds: Vec<Name>, layout: PatternLayout, carriers: Vec<Option<OccurrencePath>>, skipped: Vec<(u32, u32)> }`: the layout is the feature pattern's; each of its directions or its axis (`AxisChoice`, in the order `PatternLayout` lists them) is chosen in the definition at the end of its carrier path and carried into the assembly by that occurrence's pose, or, without a carrier, in the assembly's own base planes and axes. A layout that reaches into the features of a part (a direction along a dimension, `up_to`, a varied sketch) is refused (`Assembly.PatternUnsupported`). Its instances are derived components named `CopyOf { owner: pattern, instance: (i, j) }.copied(seed)`, the constructor the copies of faces use, so that a reference to an instance survives a change of the count. `ComponentMirror { name, seeds, plane: OccurrenceReference or BasePlane }` likewise with one instance per seed, named `CopyOf { owner: mirror }.copied(seed)`. A pattern or a mirror belongs to the assembly its seeds are components of; the patterns and mirrors are edited in the root assembly, whose sub-assemblies are definitions shared by every use.
 
-`ExplodedView { name, steps: Vec<ExplodeStep> }`, `ExplodeStep { name, moved: Vec<(OccurrencePath, Option<Reference of a body>)>, motion: Translate { direction, distance } | Rotate { axis, angle } | Spread { factor } }` (section Exploded views).
+The seeds of a pattern or a mirror and the first component of each carrier path and plane path are stored components, never instances: a derived pose is a function of stored poses only, so there is no order in which derived poses are computed and no chain of instances of instances. Deleting the last seed of a pattern or a mirror deletes it.
+
+`ExplodedView { name, steps: Vec<ExplodeStep> }`, `ExplodeStep { name, moved: Vec<(OccurrencePath, Option<Name of a body>)>, motion: Translate { direction, distance } | Rotate { origin, axis, angle } | Spread { factor } }` (section Exploded views); a rotation needs a point of its axis.
 
 ### Parameters
 
@@ -133,8 +139,8 @@ An assembly file is JSON, `{"format": "purrametric-assembly", "version": 1, …}
   "next":        id
   "definitions": [{ "id", "label", "source"?,
                     "part": <part file>
-                    | "assembly": { "names", "counters", "components", "mates", "patterns", "mirrors", "explodes",
-                                    "instances", "base" }
+                    | "assembly": { "names", "groups", "counters", "components", "mates"?, "patterns"?, "mirrors"?,
+                                    "explodes"?, "links"?, "instances" }
                     | "mirror": {"of": id} }, …] }
 
 component: { "name", "definition": id, "instance", "pose": {"origin", "x", "y"}, "fixed"?, "suppressed"?, "hidden"?,
@@ -193,9 +199,9 @@ A selection of geometry of another occurrence in a part request becomes a value,
 | Edges or curves converted into a sketch | fixed curves (`FixedCurveEntity`) in the sketch's coordinates | (sketch entity, occurrence reference) |
 | A point or vertex | a fixed point of the sketch | likewise |
 
-A plane as a value is a construction plane given by its frame, `PlaneDefinition::Fixed { origin, normal, x }`, which the part does not have yet (section Where the code lives); a sketch in context lies on such a plane, made before it. Fixed curves and a fixed point are what a sketch has today (`FixedCurveEntity`, `GeometricConstraint::Fix`).
+A plane as a value is a construction plane given by a point and its normal, `PlaneDefinition::Fixed { point, normal }`, which the part does not have yet (section Where the code lives); its frame follows from the normal by the rule of every construction plane, the frame of the offset plane it coincides with, so the value has no x axis of its own to store. A sketch in context lies on such a plane, made before it. Fixed curves and a fixed point are what a sketch has today (`FixedCurveEntity`, `GeometricConstraint::Fix`).
 
-The links live in the assembly, per definition: `InContextLink { definition, entity: Reference in the part, source: OccurrenceReference, edited_from: OccurrencePath }`. `UpdateInContext { definition }` evaluates each source at the current poses, transforms it into the frame of the occurrence it was edited from, and writes the new value into the part as one edit (a new revision of the definition that every occurrence shares). A source that no longer resolves is reported (`InContext.Lost`) and its value stays. A definition used by several components shares the edit, as in the earlier application, where every instance with identical content took it.
+The links live in the root assembly of the document, per definition: `InContextLink { definition, feature: Name of the part feature, source: OccurrenceReference, edited_from: OccurrencePath }`. The root is where the paths of `source` and `edited_from` start; a link of a definition that is no longer reached is dropped with it. `UpdateInContext { definition }` evaluates each source at the current poses, transforms it into the frame of the occurrence it was edited from, and writes the new value into the part as one edit (a new revision of the definition that every occurrence shares). A source that no longer resolves is reported (`InContext.Lost`) and its value stays. A definition used by several components shares the edit, as in the earlier application, where every instance with identical content took it.
 
 ### New component
 
@@ -209,8 +215,8 @@ A new crate `pm-assembly` (`kernel/crates/assembly`) holds the document, its def
 testing  = [ …, "assembly", … ]
 api      = [ "protocol", "assembly", "features", … ]
 assembly = [
-  "features", "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "geometric-algorithms",
-  "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
+  "features", "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "subd", "font",
+  "expression", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
 ```
 
@@ -222,36 +228,46 @@ The file is written and read in `pm-api`, in a module beside the part file (`fil
 
 `SessionState` holds a document: a part (as now) or an assembly (`AssemblyHistory`: steps of `AssemblyDocument`, each a cheap clone, with the failure of the step). One session per open document; editing in context is a mode of the assembly's session, and its part edits are steps of the assembly's history, so undo crosses the edit as the user expects.
 
+The requests of a part act on the part document, or on the part edited in context; outside an edit an assembly refuses them (`WrongState` `PartOpen`). Within an edit, undo goes back only over the steps made in it and redo forward only to a step made editing the same definition, so that the edit is never left by undo; once it ended, undo walks every step, those of the edit included. While a part is edited in context the requests that change the assembly are refused (`InContextClosed`) but those of the edit (`AddInContextPlane`, `UpdateInContext` of the edited definition). A step made in the edit keeps the part with the failure of its regeneration up to the rollback marker, which the part view shows.
+
 Views: a part document sends `ModelView`s as now. An assembly sends an `AssemblyView`:
 
 ```text
+ReplyBody::Assembly { assembly: AssemblyView, meshes: [DefinitionMeshes { definition, view: ModelView }] }
 AssemblyView
-  definitions: [{ id, revision, bodies: [BodyView] }]     only those whose revision the UI does not have
-  occurrences: [{ path: [NameId], definition, pose: [f64; 12], state, hidden, look }]
-  base: [BasePlaneView]
+  root, definitions: [{ id, label, kind: Part | Assembly | Mirror { of }, source?, failure? }]
+  occurrences: [{ path: [NameId], definition, pose: { origin, x, y, z }, origin: Component { instance }
+                  | PatternInstance { pattern, seed, index } | Mirrored { mirror, seed }, fixed, suppressed, hidden,
+                  look?, bodies: [{ body, pose }] }]                    depth first, the tree's order
+  patterns, mirrors, explodes                                            of the root, with their specs for the pages
+  exploded?, problems: [ErrorView], editing?: { path, definition }, can_undo, can_redo
 ```
 
-The meshes of a definition are sent once per revision and drawn once per occurrence under its pose; a drag sends only `occurrences`. `state` is the solve's state of the component (fixed, fully defined, degrees of freedom left, conflicting; [mates.md](mates.md)).
+The meshes of a definition are a model view of its bodies in its own coordinates, sent when its build or the quality changed (the session keeps per definition the build it sent, compared by identity, so that a step back in the history sends what it shows) and drawn once per occurrence under its pose; a drag sends only `occurrences`. In an exploded view shown an occurrence's pose is its shown pose, and the bodies a step moves on their own have their own poses. The base planes are those of the handshake, as for a part. A reply inside an edit in context is that of a part, `ReplyBody::Part`; the assembly around it comes with `ReplyBody::InContext` when the edit starts, when an in-context value changes it, and as `ReplyBody::Assembly` when it ends. Once the mates exist, an occurrence also carries the solve's state of its component (fixed, fully defined, degrees of freedom left, conflicting; [mates.md](mates.md)).
 
 ### Protocol requests
 
+The requests of an assembly are `RequestBody::Assembly { request: AssemblyRequest }`; `Undo`, `Redo` and `Refresh` act on whatever document the session holds. Components are named by their names in the root, whose components are the ones an edit acts on; an occurrence below is named by its path. The UI sends no pose it computed: a component is inserted at a point the kernel gave, and moved by the motion of the gizmo's handle after its pose (`ComponentMotion`: a shift, or a turn about an axis through a point).
+
 | Request | Effect |
 |---|---|
-| `NewAssembly`, `OpenAssembly { bytes }`, `SaveAssembly` | as for parts |
-| `InsertComponent { definition: Bytes(part or assembly file, label, source) or Existing(DefinitionId), pose }` | adds a component to the root assembly; bytes whose content a definition of the document has reuse that definition (section Cases: where a definition comes from); an assembly file brings its definitions, each reused or added by the same rule; a definition that reaches the root is refused (`Definition.Cycle`) |
+| `NewAssembly { label }`, `OpenAssembly { bytes }`, `SaveAssembly` | as for parts |
+| `InsertComponent { definition: Bytes(part or assembly file, label, source) or Existing(DefinitionId), at }` | adds a component to the root assembly; bytes whose content a definition of the document has reuse that definition (section Cases: where a definition comes from); an assembly file brings its definitions, each reused or added by the same rule; a definition that reaches the root is refused (`Definition.Cycle`) |
 | `MakeIndependent { component }` | gives the component a new definition with the content of its old one; its mates and the references to it are kept, because the names in the content are the same |
-| `NewComponent { pose }` | section New component |
-| `SetComponent { path, fixed?, suppressed?, hidden?, appearance? }` | |
-| `DeleteComponents { paths, with_mates }` | mates that reference a deleted component are deleted with it, or kept and reported `Lost` |
+| `NewComponent { label, at }` | section New component |
+| `SetComponent { component, fixed?, suppressed?, hidden?, look? }` | |
+| `DeleteComponents { components, with_mates }` | mates that reference a deleted component are deleted with it, or kept and reported `Lost` (`with_mates` comes with the mates) |
 | `ReplaceDefinition { component, definition }` | references are resolved again by name in the new definition; the lost ones are reported |
-| `MoveComponent { path, pose }` | solves with the component anchored at the pose ([mates.md](mates.md), Drag) |
+| `MoveComponent { component, motion }` | the pose followed by the motion; with the mates, solves with the component anchored there ([mates.md](mates.md), Drag) |
 | `Drag { path, grab, target }`, `EndDrag` | [mates.md](mates.md) |
 | `AddMate`, `EditMate`, `DeleteMates`, `SuppressMate`, `PreviewMate` | [mates.md](mates.md) |
 | `AddComponentPattern`, `AddComponentMirror` and their edits | |
-| `AddExplodedView`, `EditExplodeStep`, `ShowExploded { view or none }` | |
+| `DeleteAssemblyObject { name }` | a component pattern, a component mirror, an exploded view or a step |
+| `AddExplodedView`, `EditExplodeStep { view, step?, moved, motion }`, `ShowExploded { view or none }` | |
 | `Bom { structure }` | rows (definition, label, quantity, volume, mass) |
 | `Interference { scope, options }` | [interference.md](interference.md) |
 | `EditInContext { path }`, `ExitInContext`, `UpdateInContext { definition }` | |
+| `AddInContextPlane { source: OccurrenceReference }` | in an edit: a fixed plane where the face or plane of another occurrence lies, linked to it; a sketch is then placed on it as on any plane, so that no request of a part has to name an object of another definition |
 | `UpdateFromLibrary { definition, bytes, hash }` | replaces the content; references resolved again |
 | `ExportDefinition { definition }` | the part file of a part definition, or the assembly file with an assembly definition as its root and the definitions it reaches, e.g. to put it into the library |
 
@@ -266,11 +282,13 @@ The meshes of a definition are sent once per revision and drawn once per occurre
 | `File.DefinitionCycle` | definitions | a file with an assembly that reaches itself |
 | `File.DefinitionMissing`, `File.DefinitionUnused` | definition | a file with a component of a definition it does not hold, or with a definition its root does not reach |
 | `Definition.Cycle` | definition | inserting or replacing a definition that reaches the assembly it would be placed in |
-| `Reference.Lost`, `.Ambiguous`, `.WrongKind`, … | path, name | from `OccurrenceReference::resolve` (above) |
+| `Reference.Lost`, `.Ambiguous`, `.WrongKind`, … | the objects of the part's error, then the path | from `OccurrenceReference::resolve` (above); a component of the path that is gone is `Reference.Lost` |
+| `Reference.Suppressed` | path | a reference through a suppressed component |
+| `Assembly.PatternUnsupported` | pattern | a component pattern whose layout reaches into the features of a part |
 | `Definition.Failed` | definition, its first failing feature | a part definition whose regeneration failed: the component shows what it builds, the tree marks it (a warning, not an error of the assembly) |
-| `Pattern.*` | pattern, the error of `PatternLayout` | a component pattern's direction or axis does not resolve or does not fit |
-| `Mirror.PlaneLost` | mirror | its plane does not resolve |
-| `InContext.Lost` | link | a source no longer resolves; the value stays |
+| `Pattern.*` | pattern, then the error of `PatternLayout` | a component pattern's direction or axis does not resolve or does not fit |
+| `Mirror.PlaneLost.*` | mirror, then the error of the plane | its plane does not resolve or is no plane |
+| `InContext.Lost.*` | the part feature, then the error of the source | a source no longer resolves; the value stays |
 | `Mate.*` | | [mates.md](mates.md) |
 
 Preconditions (violated = bug, `assert!`): a pose is rigid and proper; a path is not empty; a definition id is one of the document; the invariants of the document hold (checked when reading, `File.DefinitionCycle`, `File.DefinitionMissing`, `File.DefinitionUnused`).
@@ -335,6 +353,8 @@ What the translator needs from the old file's located block, written by the earl
 3. Per pattern copy of components: its final placement.
 4. Per exploded key: the name of one face of the lump and an interior point of it, so that the translator finds the occurrence (and the body of its definition) the offset moves.
 5. Per embedded part: its own located block (the part translator needs it as for a part on its own), and per embedded assembly the same blocks recursively.
+
+The translator reads item 1 as `located: { placed: { origin, x, y }, after: { error } }`, the error where the part features of the old file carry theirs. Built so far (`kernel/crates/testing/src/fwpart/assembly.rs`): the kind and the inference, inserts at their located placements, embedded parts and nested assemblies with equal contents as one definition, failed inserts as suppressed components, exploded views of whole components and of the spread, and `stdRefs` and `material` left out. Not built yet, each making an old assembly unsupported: mates (with their solve), patterns of components (item 3), offsets of single lumps (item 4) and `ctxFace` planes. The corpus files have no located block yet, so the five assemblies are not translated and their tests are not run.
 
 The translation is checked by solving the translated assembly: every mate holds at the translated poses (the solve moves nothing beyond `MATE_RESOLUTION`, [mates.md](mates.md)), and each component's degrees of freedom match the old tree's markers. A mate that does not hold makes the translation fail with the mate, not a silently different assembly.
 

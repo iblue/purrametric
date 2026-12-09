@@ -34,6 +34,7 @@ use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
 use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
+mod assembly;
 mod evaluate;
 mod subd;
 mod subd_codes;

@@ -121,7 +121,7 @@ pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, Para
 pub use part::{Part, ReorderError};
 pub use pattern::{
     AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, ModifiedInstance,
-    PatternFeature, PatternLayout, SEED, UpTo, UpToGiven, Variation, Vary,
+    PatternFeature, PatternLayout, Reach, SEED, UpTo, UpToGiven, Variation, Vary,
 };
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};

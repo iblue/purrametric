@@ -5,7 +5,7 @@ use pm_analysis::prelude::*;
 use pm_analysis::{Element, Shape};
 use pm_geometry::{Curve, Line};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify};
 use pm_sketch::DimensionGeometry;
 
 use crate::error::{FeatureError, ParameterError};
@@ -76,6 +76,36 @@ impl ChosenAxis {
         match self {
             ChosenAxis::Line(line) => Some(*line),
             ChosenAxis::Normal(_) => None,
+        }
+    }
+
+    /// The axis carried by the rigid motion `motion`: a line through the image of its origin along the image of its
+    /// direction, a normal turned with the motion. What an axis chosen in the coordinates of a part is in those of an
+    /// assembly the part lies in.
+    ///
+    /// # Preconditions
+    /// `motion` is rigid ([`Transform::is_rigid`]), so that a unit direction stays one.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{BaseAxis, ChosenAxis};
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// let moved = ChosenAxis::Line(BaseAxis::Z.line()).transformed(&Transform::from_translation(Vec3::X));
+    /// assert_eq!(moved.line().map(|l| l.origin()), Some(Vec3::X));
+    /// assert_eq!(moved.direction(), Vec3::Z);
+    /// ```
+    pub fn transformed(&self, motion: &Transform) -> ChosenAxis {
+        assert!(
+            motion.is_rigid(),
+            "an axis is carried only by a rigid motion, got {motion:?}"
+        );
+        match self {
+            ChosenAxis::Line(line) => ChosenAxis::Line(Line::new(
+                motion.apply_point(line.origin()),
+                motion.apply_direction(line.direction()),
+            )),
+            ChosenAxis::Normal(normal) => ChosenAxis::Normal(motion.apply_direction(*normal)),
         }
     }
 }
@@ -161,7 +191,7 @@ impl AxisChoice {
     ///
     /// # Cost
     /// The resolution; O(1) for a curve, the range of the face for a face of revolution.
-    pub(crate) fn chosen(
+    pub fn chosen(
         &self,
         input: &State,
         resolve: impl FnOnce(&Reference) -> Result<Resolution, FeatureError>,
@@ -274,6 +304,26 @@ mod tests {
         let normal = ChosenAxis::Normal(Vec3::Y);
         assert_eq!(normal.direction(), Vec3::Y);
         assert_eq!(normal.line(), None);
+    }
+
+    #[test]
+    fn a_moved_axis_is_the_axis_through_the_moved_points() {
+        let motion = Transform::from_rotation_about(Vec3::new(1.0, 2.0, 3.0), Vec3::Y, 0.7);
+        let line = Line::new(Vec3::new(0.5, -1.0, 2.0), Vec3::X);
+        let moved = ChosenAxis::Line(line).transformed(&motion);
+        let ahead = line.origin() + line.direction() * 3.0;
+        let on = moved.line().expect("a line stays a line");
+        assert!(on.origin().dist(motion.apply_point(line.origin())) < 1e-14);
+        assert!((on.origin() + on.direction() * 3.0).dist(motion.apply_point(ahead)) < 1e-14);
+        let normal = ChosenAxis::Normal(Vec3::Z).transformed(&motion);
+        assert_eq!(normal.line(), None);
+        assert!(normal.direction().dist(motion.apply_direction(Vec3::Z)) < 1e-15);
+    }
+
+    #[test]
+    #[should_panic(expected = "only by a rigid motion")]
+    fn an_axis_is_not_scaled() {
+        let _ = ChosenAxis::Normal(Vec3::Z).transformed(&Transform::from_scale(2.0));
     }
 
     #[test]

@@ -20,6 +20,7 @@ verify-special-cases = ["pm-operations/verify-special-cases", "pm-features/verif
 [dependencies]
 pm-analysis = { path = "../analysis" }
 pm-api = { path = "../api" }
+pm-assembly = { path = "../assembly" }
 pm-errors = { path = "../errors" }
 pm-exchange = { path = "../exchange" }
 pm-face-algorithms = { path = "../face-algorithms" }

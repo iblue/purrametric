@@ -46,7 +46,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points) | 16 | not built |
 | 18 | STL export | [stl-export.md](stl-export.md) | | built |
 | 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | not built |
-| 20 | Assemblies | [assemblies.md](assemblies.md) | | not built |
+| 20 | Assemblies | [assemblies.md](assemblies.md) | | kernel, file, session and protocol built; UI and the translation of mates, component patterns and lumps not built |
 | 21 | Mates | [mates.md](mates.md) | 20 | not built |
 | 22 | Interference detection in assemblies | [interference.md](interference.md) | 19, 20 | not built |
 

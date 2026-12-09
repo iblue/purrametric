@@ -759,6 +759,14 @@ pub enum PlaneDefinition {
         /// Turn the other way.
         reverse: bool,
     },
+    /// A plane given as a value, made from no object of the part, e.g. the plane of a face of another component taken
+    /// while the part is edited in its assembly. It follows nothing.
+    Fixed {
+        /// A point of the plane, in the coordinates of the part.
+        point: [f64; 3],
+        /// The unit normal of the plane.
+        normal: [f64; 3],
+    },
 }
 
 /// What a construction plane lies in the middle of.

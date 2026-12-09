@@ -711,6 +711,10 @@ fn definition_view(definition: &KernelDefinition, names: &mut NameTable) -> Plan
             angle: *angle,
             reverse: *reverse,
         },
+        KernelDefinition::Fixed { point, normal } => PlaneDefinition::Fixed {
+            point: (*point).into(),
+            normal: (*normal).into(),
+        },
     }
 }
 
@@ -743,6 +747,7 @@ fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
             };
             line.iter().copied().chain(other).collect()
         }
+        PlaneDefinition::Fixed { .. } => Vec::new(),
     }
 }
 
@@ -806,7 +811,41 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
         .iter()
         .map(|&(first, second)| InstanceIndex { first, second })
         .collect();
-    let mut linear = |d: &KernelLinear| LinearDirection {
+    match f.layout() {
+        PatternLayout::Linear {
+            first,
+            second,
+            seed_only,
+        } => FeatureSpec::LinearPattern {
+            seed,
+            first: linear_view(first, names),
+            second: second.as_ref().map(|d| linear_view(d, names)),
+            seed_only: *seed_only,
+            skip,
+            propagate: f.propagate(),
+            vary: vary_view(f.vary(), names),
+        },
+        PatternLayout::Circular {
+            axis,
+            flip,
+            first,
+            second,
+        } => FeatureSpec::CircularPattern {
+            seed,
+            axis: axis_view(axis, names),
+            flip: *flip,
+            first: circular_view(first),
+            second: second.as_ref().map(second_view),
+            skip,
+            propagate: f.propagate(),
+            vary: vary_view(f.vary(), names),
+        },
+    }
+}
+
+/// The wire form of a direction of a linear pattern.
+pub(crate) fn linear_view(d: &KernelLinear, names: &mut NameTable) -> LinearDirection {
+    LinearDirection {
         direction: axis_view(&d.direction, names),
         flip: d.flip,
         spacing: d.spacing,
@@ -823,46 +862,21 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
         }),
         increment: d.increment,
         vary_sketch: d.vary_sketch,
-    };
-    match f.layout() {
-        PatternLayout::Linear {
-            first,
-            second,
-            seed_only,
-        } => FeatureSpec::LinearPattern {
-            seed,
-            first: linear(first),
-            second: second.as_ref().map(linear),
-            seed_only: *seed_only,
-            skip,
-            propagate: f.propagate(),
-            vary: vary_view(f.vary(), names),
-        },
-        PatternLayout::Circular {
-            axis,
-            flip,
-            first,
-            second,
-        } => FeatureSpec::CircularPattern {
-            seed,
-            axis: axis_view(axis, names),
-            flip: *flip,
-            first: circular_view(first),
-            second: second.map(|second| match second {
-                KernelSecond::Symmetric => CircularSecond::Symmetric,
-                KernelSecond::Own(direction) => CircularSecond::Own {
-                    direction: circular_view(&direction),
-                },
-            }),
-            skip,
-            propagate: f.propagate(),
-            vary: vary_view(f.vary(), names),
+    }
+}
+
+/// The wire form of the second arm of a circular pattern.
+pub(crate) fn second_view(second: &KernelSecond) -> CircularSecond {
+    match second {
+        KernelSecond::Symmetric => CircularSecond::Symmetric,
+        KernelSecond::Own(direction) => CircularSecond::Own {
+            direction: circular_view(direction),
         },
     }
 }
 
 /// The wire form of an arm of a circular pattern.
-fn circular_view(direction: &KernelCircular) -> CircularDirection {
+pub(crate) fn circular_view(direction: &KernelCircular) -> CircularDirection {
     CircularDirection {
         spacing: match direction.spacing {
             KernelSpacing::Instance(angle) => AngularSpacing::Instance { angle },
@@ -874,7 +888,7 @@ fn circular_view(direction: &KernelCircular) -> CircularDirection {
 }
 
 /// The wire form of a choice of a direction or an axis.
-fn axis_view(choice: &KernelAxisChoice, names: &mut NameTable) -> AxisChoice {
+pub(crate) fn axis_view(choice: &KernelAxisChoice, names: &mut NameTable) -> AxisChoice {
     match choice {
         KernelAxisChoice::Base(axis) => AxisChoice::Base {
             axis: match axis {
@@ -1387,15 +1401,7 @@ pub fn build_feature(
                     }),
                     None => None,
                 };
-                Ok(KernelLinear {
-                    direction: kernel_axis(&d.direction, input, names)?,
-                    flip: d.flip,
-                    spacing: d.spacing,
-                    count: d.count,
-                    up_to,
-                    increment: d.increment,
-                    vary_sketch: d.vary_sketch,
-                })
+                Ok(kernel_linear(d, kernel_axis(&d.direction, input, names)?, up_to))
             };
             let layout = PatternLayout::Linear {
                 first: linear(first)?,
@@ -1422,10 +1428,7 @@ pub fn build_feature(
                 axis: kernel_axis(axis, input, names)?,
                 flip: *flip,
                 first: kernel_circular(first),
-                second: second.map(|second| match second {
-                    CircularSecond::Symmetric => KernelSecond::Symmetric,
-                    CircularSecond::Own { direction } => KernelSecond::Own(kernel_circular(&direction)),
-                }),
+                second: second.as_ref().map(kernel_second),
             };
             let seed = kernel_seed(seed, input, names)?;
             Ok(Feature::Pattern(
@@ -1715,6 +1718,10 @@ fn kernel_definition(
             angle: *angle,
             reverse: *reverse,
         },
+        PlaneDefinition::Fixed { point, normal } => KernelDefinition::Fixed {
+            point: Vec3::from(*point),
+            normal: Vec3::from(*normal),
+        },
     })
 }
 
@@ -1764,11 +1771,7 @@ fn kernel_choice(choice: &PlaneChoice, input: &mut Input<'_>, names: &NameTable)
 /// Those of [`reference`].
 fn kernel_axis(choice: &AxisChoice, input: &mut Input<'_>, names: &NameTable) -> Result<KernelAxisChoice, Refusal> {
     Ok(match choice {
-        AxisChoice::Base { axis } => KernelAxisChoice::Base(match axis {
-            BaseAxis::X => KernelBaseAxis::X,
-            BaseAxis::Y => KernelBaseAxis::Y,
-            BaseAxis::Z => KernelBaseAxis::Z,
-        }),
+        AxisChoice::Base { axis } => KernelAxisChoice::Base(kernel_base_axis(*axis)),
         AxisChoice::On { reference: on } => KernelAxisChoice::On(reference(*on, input, names)?),
         AxisChoice::Dimension { dimension } => KernelAxisChoice::Dimension(known(*dimension, names)?),
     })
@@ -1806,8 +1809,43 @@ fn kernel_motion(motion: &Motion, input: &mut Input<'_>, names: &NameTable) -> R
     })
 }
 
+/// The kernel's base axis.
+pub(crate) fn kernel_base_axis(axis: BaseAxis) -> KernelBaseAxis {
+    match axis {
+        BaseAxis::X => KernelBaseAxis::X,
+        BaseAxis::Y => KernelBaseAxis::Y,
+        BaseAxis::Z => KernelBaseAxis::Z,
+    }
+}
+
+/// The kernel's direction of a linear pattern of the numbers of `d`, running along `direction`, with the end
+/// `up_to`: the choices, which name objects, are made by the caller in the state they are chosen in.
+pub(crate) fn kernel_linear(
+    d: &LinearDirection,
+    direction: KernelAxisChoice,
+    up_to: Option<KernelUpTo>,
+) -> KernelLinear {
+    KernelLinear {
+        direction,
+        flip: d.flip,
+        spacing: d.spacing,
+        count: d.count,
+        up_to,
+        increment: d.increment,
+        vary_sketch: d.vary_sketch,
+    }
+}
+
+/// The kernel's second arm of a circular pattern.
+pub(crate) fn kernel_second(second: &CircularSecond) -> KernelSecond {
+    match second {
+        CircularSecond::Symmetric => KernelSecond::Symmetric,
+        CircularSecond::Own { direction } => KernelSecond::Own(kernel_circular(direction)),
+    }
+}
+
 /// The kernel's arm of a circular pattern.
-fn kernel_circular(direction: &CircularDirection) -> KernelCircular {
+pub(crate) fn kernel_circular(direction: &CircularDirection) -> KernelCircular {
     KernelCircular {
         spacing: match direction.spacing {
             AngularSpacing::Instance { angle } => KernelSpacing::Instance(angle),

@@ -127,6 +127,8 @@ The row of the scaled sketch follows from T(o + a · x + b · y) = T(o) + s · (
 
 **Data.** The feature holds one list of objects (`objects`, references of the kinds Body, Sketch, Plane, Point) instead of `bodies`. The file format reads `bodies` of older files as `objects` (same meaning, fewer kinds); an older kernel refuses a file with `objects` as an unknown field, so the format keeps its version. The app has one selection box: a face picks its body, a curve, point or region of a sketch picks its sketch, a construction plane or point picks itself. The command is available as soon as the part has an object to move.
 
+A component's pose in an assembly is a rigid motion as well, but of a placement, not of geometry: moving bodies inside a part stays this feature, moving a component changes its pose ([assemblies.md](assemblies.md)).
+
 ## Cases and errors
 
 | Case | Result |

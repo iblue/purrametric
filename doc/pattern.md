@@ -202,6 +202,8 @@ Mirror is a pattern with exactly one instance whose motion is the reflection in 
 
 That is one method per feature (`reflected`) that implements the table; the regeneration calls it for an instance with reversal of orientation, not for a rigid motion.
 
+Component patterns of an assembly place their instances by the same motions: `PatternLayout::instances` is the one function the feature and the component pattern call ([assemblies.md](assemblies.md), section Patterns and mirrors of components).
+
 ## Costs
 
 - **Bodies:** per instance and body one copy, O(objects of the body), plus O(faces of the World) for finding. With k bodies and N instances O(k · N · objects). The motions are data (one `Transform` per instance), no allocation per object. The check for coinciding instances sorts the images of the center of the box by x and compares only instances whose centers lie within the linear resolution in x: O(N log N) plus 8 points per compared pair.
