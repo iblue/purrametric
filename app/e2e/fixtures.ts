@@ -41,6 +41,9 @@ export const test = base.extend<TestOptions>({
  */
 const POLL_INTERVAL = 16;
 
+/** The timeout of a poll that only the test's own timeout bounds (Playwright's `0`). */
+const UNBOUNDED = 0;
+
 /** Playwright's assertions, with polls that look again every `POLL_INTERVAL` ms unless a poll names its own intervals. */
 export const expect = baseExpect.configure({});
 const poll = expect.poll.bind(expect);
@@ -55,10 +58,11 @@ expect.poll = (generator, messageOrOptions) =>
 /**
  * Waits until the kernel has answered everything sent so far and the page shows it: the page has passed two animation
  * frames, in the first of which the app hands the answers to the viewer, and in the second the viewer paints what the
- * UI hits (the model's draw may still wait for a slow GPU).
+ * UI hits (the model's draw may still wait for a slow GPU). How long the kernel takes depends on the request and the
+ * load of the machine, not on the page, so the wait has no bound of its own: the test's timeout bounds it.
  */
 export async function settled(page: Page): Promise<void> {
-  await expect.poll(async () => (await snapshot(page)).busy).toBe(false);
+  await expect.poll(async () => (await snapshot(page)).busy, { timeout: UNBOUNDED }).toBe(false);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
