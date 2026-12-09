@@ -23,11 +23,13 @@
 //! | the supports of a blend share no edge in the result | [`RebuildError::Lost`] |
 //! | the blend does not fit its edges in the result | [`RebuildError::Fails`] |
 //!
-//! **Stage.** Taken out are bands of a constant cross section (a ball of one size with any curve between its contacts:
-//! the arc, a conic, the curvature-continuous section; or a chamfer) between two supports, that end at vertices, where
-//! they meet other bands in mitres or end at faces that cap them, or that are rings; every other blend in T is in the
-//! way: a cross section with a course, a corner face, an end face, a band whose sides its face does not record. A
-//! round of a chord width is built again with its width, its ball solved anew on its new edge.
+//! **Stage.** Taken out are bands between two supports (a ball with any curve between its contacts: the arc, a conic,
+//! the curvature-continuous section; or a chamfer) that end at vertices, where they meet other bands in mitres or end
+//! at faces that cap them, or that are rings: of a constant cross section, or with a course along an open run, whose
+//! faces are one band from end to end of the run and are built again by the control places of the course at the same
+//! shares of the length of the run in the result. Every other blend in T is in the way: a course on a closed run, a
+//! run whose supports change, a corner face, an end face, a band whose sides its face does not record. A round of a
+//! chord width is built again with its width, its ball solved anew on its new edge.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,8 +56,8 @@ pub enum LocalOperationError {
 /// Why a blend that a local operation takes out is not built again. Each names the blend faces of the solid given.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RebuildError {
-    /// The blend cannot be taken out at this stage (a cross section with a course, a corner or an end face, a band
-    /// whose sides its face does not record), its sharp edge cannot be brought back, or its supports share another edge
+    /// The blend cannot be taken out at this stage (a course on a closed run, a corner or an end face, a band whose
+    /// sides its face does not record), its sharp edge cannot be brought back, or its supports share another edge
     /// besides it: the operation is refused rather than built against the old blend surface.
     InTheWay(FaceId),
     /// The faces with the names of the two supports of the blend share no edge in the result: the change has parted
@@ -134,13 +136,23 @@ pub(crate) fn local_operation(
                 .id()
         };
         let blend_name = world.face(spine.round).name().clone();
-        let spine = Spine {
+        let mut spine = Spine {
             round: spine.round,
             supports: [named(a), named(b)],
             section: spine.section.clone(),
             name: Some(name(SkinCell::Face(&blend_name))),
             edges,
+            courses: spine.courses.clone(),
+            parts: spine
+                .parts
+                .iter()
+                .map(|(part, old)| (*part, old.as_ref().map(|n| name(SkinCell::Face(n)))))
+                .collect(),
         };
+        // A course is placed by the shares of the length of its run: its edges in the order of the run.
+        if spine.has_courses() {
+            spine.edges = spine.in_run_order(&work).ok_or_else(|| in_the_way(spine.round))?;
+        }
         rebuilt.entry(result).or_default().push(spine);
     }
     for (&result, spines) in &rebuilt {
@@ -208,11 +220,16 @@ fn supports(face: FaceRef<'_>) -> Vec<FaceId> {
         .collect()
 }
 
-/// Whether this stage takes the blend face `face` out: a band of a constant cross section. Whether it is a band between
-/// two supports, as its face records them, is found by taking it out.
+/// Whether this stage takes the blend face `face` out: a band whose every course is constant or a part of the course of
+/// a run, as the blend records it ([`pm_geometry::Law::of_run`]). Whether it is a band between two supports, as its
+/// face records them, and the faces of its run one band, is found by taking it out.
 fn can_be_taken_out(face: FaceRef<'_>) -> bool {
     match face.blend() {
-        Some(BlendKind::Section(section)) => section.is_constant(),
+        Some(BlendKind::Section(section)) => section
+            .laws()
+            .into_iter()
+            .flatten()
+            .all(|law| law.is_constant() || law.of_run().is_some()),
         Some(BlendKind::Corner | BlendKind::End) | None => false,
     }
 }
@@ -296,6 +313,18 @@ pub(crate) mod tests {
 
     /// Blends `edges` of `body` with `section` in one call, as a fillet feature names its faces; the new faces.
     pub(crate) fn blended(world: &mut World, body: BodyId, edges: &[EdgeId], section: BlendSection) -> Vec<FaceId> {
+        blended_with(world, body, edges, section, &SectionCourses::default())
+    }
+
+    /// Blends `edges` of `body` with `section` and the courses `courses` along them in one call, as a fillet feature
+    /// names its faces; the new faces.
+    pub(crate) fn blended_with(
+        world: &mut World,
+        body: BodyId,
+        edges: &[EdgeId],
+        section: BlendSection,
+        courses: &SectionCourses,
+    ) -> Vec<FaceId> {
         name_all(world);
         let section = Arc::new(section);
         let specs: Vec<BlendChainSpec> = edges
@@ -304,7 +333,7 @@ pub(crate) mod tests {
                 edges: vec![e],
                 section: section.clone(),
                 skip_unblendable: false,
-                courses: SectionCourses::default(),
+                courses: courses.clone(),
             })
             .collect();
         let feature = named(Token::Fillet, 1);
@@ -655,6 +684,107 @@ pub(crate) mod tests {
         let sharp = block(&mut general, 1, Vec3::ZERO, Vec3::new(40.0, 41.0, 20.0));
         let vertical = edge(&general, sharp, Vec3::new(40.0, 41.0, 0.0), Vec3::new(40.0, 41.0, 20.0));
         blended(&mut general, sharp, &[vertical], section());
+        let expected = general.body(sharp).mass_properties(1e-9).expect("converges").volume;
+        assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
+    }
+
+    /// The courses of a round of the vertical edge of a block at (x, y) from z = 0 to z = 20: the radius 2 at the
+    /// bottom, 4 at the middle, 3 at the top, smooth between them.
+    fn varying(world: &World, body: BodyId, (x, y): (f64, f64)) -> (EdgeId, SectionCourses) {
+        let vertical = edge(world, body, Vec3::new(x, y, 0.0), Vec3::new(x, y, 20.0));
+        let at = |z: f64| {
+            world
+                .edge(vertical)
+                .vertices()
+                .find(|v| v.point().coincides(Vec3::new(x, y, z), 1e-9))
+                .expect("an end of the edge")
+                .id()
+        };
+        let control = |place, value| crate::Control { place, value };
+        let courses = SectionCourses {
+            size: vec![
+                control(crate::ControlPlace::Vertex(at(0.0)), 2.0),
+                control(
+                    crate::ControlPlace::Along {
+                        path: vec![vertical],
+                        from: Some(at(0.0)),
+                        fraction: 0.5,
+                    },
+                    4.0,
+                ),
+                control(crate::ControlPlace::Vertex(at(20.0)), 3.0),
+            ],
+            rho: Vec::new(),
+            transition: crate::Transition::Smooth,
+        };
+        (vertical, courses)
+    }
+
+    #[test]
+    fn a_round_with_a_course_follows_a_moved_face_at_the_same_shares_of_its_run() {
+        // The vertical edge at (40, 40) rounded from 2 at the bottom to 4 at the middle and 3 at the top, which splits
+        // the round in two faces at the middle; the side y = 40 moved out by 1. The two faces are one band, the sharp
+        // edge under them one edge, and the round is built again on the edge at (40, 41) with the same course: the same
+        // as the sharp block with the side moved and then rounded. Each face keeps its name, the lower one and the
+        // upper one, by its part of the run.
+        let section = || BlendSection::circular(Law::Constant(4.0));
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+        let (vertical, courses) = varying(&world, body, (40.0, 40.0));
+        let faces = blended_with(&mut world, body, &[vertical], section(), &courses);
+        assert_eq!(faces.len(), 2, "the round is split at the middle control");
+        let recorded = |world: &World, face: FaceId| -> Vec<(f64, f64)> {
+            let Some(BlendKind::Section(section)) = world.face(face).blend() else {
+                panic!("a round");
+            };
+            let [Some(size), None] = section.laws() else {
+                panic!("a circle");
+            };
+            let (course, ..) = size.of_run().expect("the course of its run");
+            course.samples().iter().map(|s| (s.at, s.value)).collect()
+        };
+        assert_eq!(recorded(&world, faces[0]), vec![(0.0, 2.0), (0.5, 4.0), (1.0, 3.0)]);
+        // A name of its own for each face, as the namer of a feature tells them apart.
+        let lower = |world: &World, face: FaceId| world.face(face).space_box().max.z < 10.0 + 1e-9;
+        let rank = |world: &World, face: FaceId| named(Token::Fillet, if lower(world, face) { 11 } else { 12 });
+        for &face in &faces {
+            let name = rank(&world, face);
+            world.face_mut(face).set_name(name);
+        }
+        let side = facing(&world, body, Vec3::Y);
+        let result = moved(&mut world, body, &[side], 1.0).expect("the round is built again");
+        let volume = volume_of_one(&mut world, &result);
+        let again: Vec<FaceId> = world
+            .body(result[0])
+            .faces()
+            .filter(|f| f.blend().is_some())
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(again.len(), 2);
+        for &face in &again {
+            assert_eq!(*world.face(face).name(), rank(&world, face));
+        }
+        // The new faces record the course of the new run, which may read from the other end: the same places.
+        let given = [(0.0, 2.0), (0.5, 4.0), (1.0, 3.0)];
+        for face in again {
+            let mut course = recorded(&world, face);
+            if course[0].1 != given[0].1 {
+                course = course
+                    .into_iter()
+                    .rev()
+                    .map(|(share, value)| (1.0 - share, value))
+                    .collect();
+            }
+            assert_eq!(course.len(), given.len());
+            for ((share, value), (place, expected)) in course.into_iter().zip(given) {
+                assert!((share - place).abs() < 1e-12 && value == expected, "{share} {value}");
+            }
+        }
+
+        let mut general = World::new();
+        let sharp = block(&mut general, 1, Vec3::ZERO, Vec3::new(40.0, 41.0, 20.0));
+        let (vertical, courses) = varying(&general, sharp, (40.0, 41.0));
+        blended_with(&mut general, sharp, &[vertical], section(), &courses);
         let expected = general.body(sharp).mass_properties(1e-9).expect("converges").volume;
         assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
     }

@@ -38,6 +38,7 @@ use crate::line2::Line2;
 use crate::pcurve::PCurve;
 use crate::periodic::unroll;
 use crate::plane::Plane;
+use crate::run_course::RunCourse;
 use crate::sphere::Sphere;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -78,8 +79,9 @@ pub struct Sample {
 /// curvature is two courses on two edges, split at that place.
 ///
 /// Invariant: the samples of `Linear` and `Smooth` lie in [0, 1], the first strictly before the second (exactly, as
-/// given); `Part` has f0 ≠ f1 and a whole that is neither constant nor a part. Established by [`Law::linear`],
-/// [`Law::smooth`] and [`Law::restricted`].
+/// given); `Part` has f0 ≠ f1 and a whole that is neither constant nor a part; `Stretch` has f0 ≠ f1 in [0, 1] with no
+/// control place of its course strictly between them, so that it is one polynomial, that of its stretch. Established by
+/// [`Law::linear`], [`Law::smooth`], [`Law::restricted`] and [`RunCourse::part`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Law {
     /// The same value everywhere.
@@ -92,6 +94,11 @@ pub enum Law {
     /// The fraction [f0, f1] of a course, with the fraction counted anew from 0 at f0 to 1 at f1; f0 > f1 reads the
     /// course backwards (see [`Law::restricted`]).
     Part(Arc<Law>, f64, f64),
+    /// The part [f0, f1] of the course of a run, the shares of the arc length of the run at the start and the end of
+    /// an edge, with the fraction of the edge counted from 0 at f0 to 1 at f1 ([`RunCourse::part`]): the polynomial of
+    /// the stretch of the course that holds it ([`Law::polynomial`]). What the face of a blend records of a course, so
+    /// that the course of its run and the place of its edge on it can be read back.
+    Stretch(Arc<RunCourse>, f64, f64),
 }
 
 impl Law {
@@ -176,6 +183,7 @@ impl Law {
             Law::Linear(a, b) => Law::Linear(sample(a), sample(b)),
             Law::Smooth(a, b) => Law::Smooth(sample(a), sample(b)),
             Law::Part(law, f0, f1) => Law::Part(Arc::new(law.scaled(factor)), *f0, *f1),
+            Law::Stretch(course, f0, f1) => Law::Stretch(Arc::new(course.scaled(factor)), *f0, *f1),
         }
     }
 
@@ -219,6 +227,10 @@ impl Law {
                 Law::between(a.value, b.value, t * t * (3.0 - 2.0 * t))
             }
             Law::Part(whole, f0, f1) => whole.at(Law::of_whole(*f0, *f1, fraction)),
+            Law::Stretch(course, f0, f1) => {
+                let (polynomial, t0, t1) = course.stretch(*f0, *f1);
+                polynomial.at(Law::of_whole(t0, t1, fraction))
+            }
         }
     }
 
@@ -235,6 +247,10 @@ impl Law {
                 (b.value - a.value) * (6.0 * t * (1.0 - t)) / (b.at - a.at)
             }
             Law::Part(whole, f0, f1) => whole.derivative(Law::of_whole(*f0, *f1, fraction)) * (f1 - f0),
+            Law::Stretch(course, f0, f1) => {
+                let (polynomial, t0, t1) = course.stretch(*f0, *f1);
+                polynomial.derivative(Law::of_whole(t0, t1, fraction)) * (t1 - t0)
+            }
         }
     }
 
@@ -261,12 +277,17 @@ impl Law {
                 let span = f1 - f0;
                 whole.second_derivative(Law::of_whole(*f0, *f1, fraction)) * (span * span)
             }
+            Law::Stretch(course, f0, f1) => {
+                let (polynomial, t0, t1) = course.stretch(*f0, *f1);
+                let span = t1 - t0;
+                polynomial.second_derivative(Law::of_whole(t0, t1, fraction)) * (span * span)
+            }
         }
     }
 
     /// Whether the course has the same value everywhere: a constant, a course whose two samples have the same value
-    /// as given, a part of such a course. A part of any other course is not constant, since its whole is one polynomial
-    /// that is not.
+    /// as given, a part of such a course, a part of the course of a run whose stretch is constant. A part of any other
+    /// course is not constant, since its whole is one polynomial that is not.
     ///
     /// A constant course lets a blend fold and skips the arc length of its edge.
     pub fn is_constant(&self) -> bool {
@@ -280,6 +301,7 @@ impl Law {
                 ) == Ordering::Equal
             }
             Law::Part(whole, ..) => whole.is_constant(),
+            Law::Stretch(course, f0, f1) => course.stretch(*f0, *f1).0.is_constant(),
         }
     }
 
@@ -290,6 +312,10 @@ impl Law {
             Law::Constant(value) => return (*value, *value),
             Law::Part(whole, f0, f1) => {
                 return whole.bounds_between(Law::of_whole(*f0, *f1, lo), Law::of_whole(*f0, *f1, hi));
+            }
+            Law::Stretch(course, f0, f1) => {
+                let (polynomial, t0, t1) = course.stretch(*f0, *f1);
+                return polynomial.bounds_between(Law::of_whole(t0, t1, lo), Law::of_whole(t0, t1, hi));
             }
             Law::Linear(a, b) | Law::Smooth(a, b) => (a, b),
         };
@@ -341,7 +367,9 @@ impl Law {
     /// the part read backwards, e.g. the course over an edge that runs against the run of its course. A constant
     /// course stays itself, and so does the part [0, 1]; every other part refers to the whole, so that it stays
     /// exactly the same: the value of the part at 0 is that of the whole at f0 and at 1 that at f1, to the last bit,
-    /// and at f, also beyond [0, 1], that of the whole at f0 + f · (f1 − f0), up to the rounding of that fraction.
+    /// and at f, also beyond [0, 1], that of the whole at f0 + f · (f1 − f0), up to the rounding of that fraction. A
+    /// part of the course of a run stays one, over the shares of the run at the ends of the new part, so that the
+    /// course of its run can still be read back, also where its stretch is constant.
     ///
     /// # Preconditions
     /// f0 ≠ f1.
@@ -371,8 +399,58 @@ impl Law {
             Law::Part(whole, g0, g1) => {
                 Law::Part(whole.clone(), Law::of_whole(*g0, *g1, f0), Law::of_whole(*g0, *g1, f1))
             }
+            Law::Stretch(course, g0, g1) => {
+                Law::Stretch(course.clone(), Law::of_whole(*g0, *g1, f0), Law::of_whole(*g0, *g1, f1))
+            }
             Law::Linear(..) | Law::Smooth(..) => Law::Part(Arc::new(self.clone()), f0, f1),
         }
+    }
+
+    /// The course of the run this law is a part of, with the shares of the run at the start and the end of its edge
+    /// ([`Law::Stretch`]); none for every other law.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn of_run(&self) -> Option<(&Arc<RunCourse>, f64, f64)> {
+        match self {
+            Law::Stretch(course, f0, f1) => Some((course, *f0, *f1)),
+            Law::Constant(_) | Law::Linear(..) | Law::Smooth(..) | Law::Part(..) => None,
+        }
+    }
+
+    /// The law as a blend builds with it: the part of the course of a run as the polynomial of its stretch, the
+    /// constant where that is constant and otherwise the part of that polynomial ([`Law::Part`]), with the same values
+    /// and derivatives to the last bit; every other law as it is.
+    ///
+    /// # Cost
+    /// O(control places of the course) and one allocation for a part of the course of a run; a clone otherwise.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Law, RunCourse, Sample, Transition};
+    ///
+    /// let course = Arc::new(RunCourse::new(
+    ///     vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 0.5, value: 3.0 }],
+    ///     Transition::Smooth,
+    ///     false,
+    /// ));
+    /// let recorded = RunCourse::part(&course, 0.1, 0.4);
+    /// let built = recorded.polynomial();
+    /// assert!(built.of_run().is_none());
+    /// assert_eq!((built.at(0.0), built.at(0.7)), (recorded.at(0.0), recorded.at(0.7)));
+    /// assert_eq!(RunCourse::part(&course, 0.5, 1.0).polynomial(), Law::Constant(3.0));
+    /// ```
+    pub fn polynomial(&self) -> Law {
+        let Law::Stretch(course, f0, f1) = self else {
+            return self.clone();
+        };
+        let (polynomial, t0, t1) = course.stretch(*f0, *f1);
+        if polynomial.is_constant() {
+            return polynomial;
+        }
+        Law::Part(Arc::new(polynomial), t0, t1)
     }
 }
 
@@ -622,8 +700,8 @@ impl BlendSection {
     }
 
     /// The fraction [f0, f1] of the edge as a cross section of its own: the same kind, every course restricted to the
-    /// fraction ([`Law::restricted`]); f0 > f1 reads it backwards. A section whose courses are all constant stays the
-    /// shared section it is.
+    /// fraction ([`Law::restricted`]); f0 > f1 reads it backwards. A section whose courses are all constant and none a
+    /// part of the course of a run stays the shared section it is.
     ///
     /// # Preconditions
     /// f0 ≠ f1.
@@ -631,10 +709,79 @@ impl BlendSection {
     /// # Cost
     /// O(1) for a constant section; one allocation otherwise.
     pub fn restricted(section: &Arc<BlendSection>, f0: f64, f1: f64) -> Arc<BlendSection> {
-        if section.is_constant() {
+        if section.is_constant() && !section.records_a_run() {
             return section.clone();
         }
         Arc::new(section.mapped(|law| law.restricted(f0, f1), |law| law.restricted(f0, f1)))
+    }
+
+    /// The courses of the section: the size of a ball and the rho of a conic, or the two offsets of a chamfer.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn laws(&self) -> [Option<&Law>; 2] {
+        match self {
+            BlendSection::Ball { size, curve } => [
+                Some(size.law()),
+                match curve {
+                    BallCurve::Conic { rho } => Some(rho),
+                    BallCurve::Arc | BallCurve::Curvature { .. } => None,
+                },
+            ],
+            BlendSection::Chamfer(left, right) => [Some(left), Some(right)],
+        }
+    }
+
+    /// Whether a course of the section is a part of the course of a run ([`Law::of_run`]): what the face of a blend
+    /// records of a course.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn records_a_run(&self) -> bool {
+        self.laws().into_iter().flatten().any(|law| law.of_run().is_some())
+    }
+
+    /// The section as a blend builds with it from what a face records: every part of the course of a run as the
+    /// polynomial of its stretch ([`Law::polynomial`]). A section without such a part stays the shared section it is.
+    ///
+    /// # Cost
+    /// O(1) without a part of a run; O(control places) and one allocation per course otherwise.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, Law, RunCourse, Sample, Transition};
+    ///
+    /// let course = Arc::new(RunCourse::new(
+    ///     vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }],
+    ///     Transition::Straight,
+    ///     false,
+    /// ));
+    /// let recorded = Arc::new(BlendSection::circular(RunCourse::part(&course, 0.0, 0.5)));
+    /// let built = BlendSection::polynomial(&recorded);
+    /// assert!(!built.records_a_run());
+    /// assert_eq!(built.at(1.0), recorded.at(1.0));
+    /// ```
+    pub fn polynomial(section: &Arc<BlendSection>) -> Arc<BlendSection> {
+        if !section.records_a_run() {
+            return section.clone();
+        }
+        Arc::new(section.mapped(Law::polynomial, Law::polynomial))
+    }
+
+    /// The section with every part of the course of a run held at the largest value of that course
+    /// ([`RunCourse::largest`]), every other course as it is: the section a blend of the whole run is given with its
+    /// control places, whose largest size is the lever of its decisions.
+    ///
+    /// # Cost
+    /// O(control places) and one clone of the section.
+    pub fn with_runs_held(&self) -> BlendSection {
+        let held = |law: &Law| match law.of_run() {
+            Some((course, ..)) => Law::Constant(course.largest()),
+            None => law.clone(),
+        };
+        self.mapped(held, held)
     }
 
     /// The same kind of section with every course of a length (the size of the ball, the offsets of a chamfer) replaced
@@ -4768,5 +4915,79 @@ mod tests {
         );
         // The circle of the opening at the edge is only a measure of it on curved supports.
         assert!((radius - BallSize::radius_of_width(width, pm_numerics::acos(0.6))).abs() > 1e-3);
+    }
+
+    /// The course of a run 1 at the start, 4 at the middle and 2 at the end, smooth.
+    fn run_course() -> Arc<crate::RunCourse> {
+        Arc::new(crate::RunCourse::new(
+            vec![
+                Sample { at: 0.0, value: 1.0 },
+                Sample { at: 0.5, value: 4.0 },
+                Sample { at: 1.0, value: 2.0 },
+            ],
+            crate::Transition::Smooth,
+            false,
+        ))
+    }
+
+    #[test]
+    fn the_polynomial_of_a_part_of_a_run_is_the_part_at_every_place() {
+        // The part from a quarter to the middle and the same part read backwards: the polynomial of the stretch over
+        // its share of the stretch gives the value of the record at every place and is no part of a run.
+        let course = run_course();
+        for (f0, f1) in [(0.25, 0.5), (0.5, 0.25), (0.5, 0.9)] {
+            let recorded = crate::RunCourse::part(&course, f0, f1);
+            let built = recorded.polynomial();
+            assert!(built.of_run().is_none() && recorded.of_run().is_some());
+            for t in [0.0, 0.3, 0.7, 1.0] {
+                assert!((built.at(t) - recorded.at(t)).abs() < 1e-12, "{f0} {f1} at {t}");
+                assert!(
+                    (built.derivative(t) - recorded.derivative(t)).abs() < 1e-9,
+                    "{f0} {f1} at {t}"
+                );
+            }
+        }
+        // Any other law is its own polynomial.
+        let linear = Law::Linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
+        assert_eq!(linear.polynomial(), linear);
+        assert!(linear.of_run().is_none());
+    }
+
+    #[test]
+    fn a_section_records_a_run_where_a_course_is_part_of_one() {
+        let course = run_course();
+        let part = crate::RunCourse::part(&course, 0.0, 0.5);
+        let circle = Arc::new(BlendSection::circular(part.clone()));
+        assert!(matches!(circle.laws(), [Some(size), None] if *size == part));
+        assert!(circle.records_a_run());
+        let conic = BlendSection::conic(Law::Constant(3.0), part.clone());
+        assert!(matches!(conic.laws(), [Some(Law::Constant(_)), Some(rho)] if *rho == part));
+        assert!(conic.records_a_run());
+        let chamfer = BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0));
+        assert!(!chamfer.records_a_run());
+
+        // Built: the polynomial of the part, the same values; held: the largest value of the course, 4.
+        let built = BlendSection::polynomial(&circle);
+        assert!(!built.records_a_run());
+        assert!((built.max_size() - circle.max_size()).abs() < 1e-12);
+        let held = circle.with_runs_held();
+        assert!(held.is_constant());
+        assert_eq!(held.max_size(), 4.0);
+        // A section without a run is shared as it is, and held as it is.
+        let plain = Arc::new(BlendSection::circular(Law::Constant(2.0)));
+        assert!(Arc::ptr_eq(&BlendSection::polynomial(&plain), &plain));
+        assert_eq!(plain.with_runs_held(), *plain);
+        // The record is restricted as a part of a run, not shared as constant even where its stretch is constant.
+        let flat = Arc::new(crate::RunCourse::new(
+            vec![Sample { at: 0.0, value: 2.0 }, Sample { at: 1.0, value: 2.0 }],
+            crate::Transition::Straight,
+            false,
+        ));
+        let constant_part = Arc::new(BlendSection::circular(crate::RunCourse::part(&flat, 0.0, 1.0)));
+        assert!(constant_part.is_constant());
+        assert!(!Arc::ptr_eq(
+            &BlendSection::restricted(&constant_part, 0.0, 0.5),
+            &constant_part
+        ));
     }
 }

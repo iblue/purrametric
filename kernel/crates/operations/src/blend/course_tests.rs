@@ -149,15 +149,56 @@ fn the_course_is_held_beyond_the_outermost_places_and_varies_between_them() {
     let (places, _) = placed(&world, &run, &course).expect("placed");
     let values: Vec<(f64, f64)> = places.iter().map(|p| (p.place.s, p.value)).collect();
     let section = Arc::new(BlendSection::circular(Law::Constant(2.0)));
-    let first = run.section_of(&section, (&values, &[]), Transition::Straight, (0.0, 20.0));
+    let straight = run.course(&values, Transition::Straight).expect("controls");
+    let first = run.section_of(&section, (Some(&straight), None), (0.0, 20.0));
     assert_eq!(first.constant_size(), Some(1.0));
-    let second = run.section_of(&section, (&values, &[]), Transition::Straight, (20.0, 30.0));
+    let second = run.section_of(&section, (Some(&straight), None), (20.0, 30.0));
     assert_eq!(second.min_size(), 1.0);
     assert_eq!(second.max_size(), 3.0);
     assert!((second.at(0.5).max_size() - 2.0).abs() < 1e-12);
     // Smooth: the same ends, the cubic between them.
-    let smooth = run.section_of(&section, (&values, &[]), Transition::Smooth, (20.0, 30.0));
+    let smooth = run.course(&values, Transition::Smooth).expect("controls");
+    let smooth = run.section_of(&section, (Some(&smooth), None), (20.0, 30.0));
     assert!((smooth.at(0.25).max_size() - (1.0 + 2.0 * (3.0 * 0.0625 - 2.0 * 0.015625))).abs() < 1e-12);
+}
+
+#[test]
+fn every_edge_records_the_course_of_its_run_and_its_part_and_builds_with_its_polynomial() {
+    let (world, edges, vertices) = block_with_two_top_edges();
+    let run = run_of_two_edges(&world, edges, vertices);
+    // 1 at the corner, 3 at the far end, the run 30 long: the corner at the share 2/3.
+    let course = controls(
+        &[ControlPlace::Vertex(vertices[1]), ControlPlace::Vertex(vertices[2])],
+        &[1.0, 3.0],
+    );
+    let (places, _) = placed(&world, &run, &course).expect("placed");
+    let values: Vec<(f64, f64)> = places.iter().map(|p| (p.place.s, p.value)).collect();
+    let straight = run.course(&values, Transition::Straight).expect("controls");
+    let shares: Vec<(f64, f64)> = straight.samples().iter().map(|s| (s.at, s.value)).collect();
+    assert_eq!(shares, vec![(20.0 / 30.0, 1.0), (1.0, 3.0)]);
+    assert!(!straight.is_closed());
+    let section = Arc::new(BlendSection::circular(Law::Constant(2.0)));
+    // Both edges record the one course and the shares at their ends, also the first, where the course is held.
+    for (ends, shares) in [((0.0, 20.0), (0.0, 20.0 / 30.0)), ((20.0, 30.0), (20.0 / 30.0, 1.0))] {
+        let recorded = run.section_of(&section, (Some(&straight), None), ends);
+        let [Some(size), None] = recorded.laws() else {
+            panic!("a circle records its size alone");
+        };
+        let (of, f0, f1) = size.of_run().expect("the part of the course of the run");
+        assert!(Arc::ptr_eq(of, &straight));
+        assert_eq!((f0, f1), shares);
+        let built = BlendSection::polynomial(&recorded);
+        assert!(!built.records_a_run());
+        for fraction in [0.0, 0.3, 1.0] {
+            assert_eq!(built.at(fraction), recorded.at(fraction));
+        }
+    }
+    // Without a course the section of the spec holds.
+    assert!(Arc::ptr_eq(
+        &run.section_of(&section, (None, None), (0.0, 20.0)),
+        &section
+    ));
+    assert!(run.course(&[], Transition::Straight).is_none());
 }
 
 #[test]
@@ -174,8 +215,9 @@ fn two_edges_give_the_same_value_at_their_common_vertex_exactly() {
     let section = Arc::new(BlendSection::circular(Law::Constant(1.0)));
     let corner = run.arc_length_at(edges[0], 1.0);
     assert_eq!(corner, run.arc_length_at(edges[1], 0.0));
-    let first = run.section_of(&section, (&values, &[]), Transition::Straight, (0.0, corner));
-    let second = run.section_of(&section, (&values, &[]), Transition::Straight, (corner, 30.0));
+    let straight = run.course(&values, Transition::Straight).expect("controls");
+    let first = run.section_of(&section, (Some(&straight), None), (0.0, corner));
+    let second = run.section_of(&section, (Some(&straight), None), (corner, 30.0));
     assert_eq!(first.at(1.0).max_size(), second.at(0.0).max_size());
     assert!((first.at(1.0).max_size() - 3.0).abs() < 1e-12);
 }
