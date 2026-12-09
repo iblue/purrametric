@@ -128,7 +128,15 @@ constraint: SketchRef,
 /**
  * Its new value, in millimetres or radians as the constraint measures.
  */
-value: number, } | { "type": "setText", 
+value: number, } | { "type": "setExpression", 
+/**
+ * The value constraint.
+ */
+constraint: SketchRef, 
+/**
+ * The expression as typed, with or without a leading `=`.
+ */
+expression: string, } | { "type": "setText", 
 /**
  * The text.
  */

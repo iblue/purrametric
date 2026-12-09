@@ -17,6 +17,7 @@ const EMPTY_PART: PartView = {
   rollback: 0,
   canUndo: false,
   canRedo: false,
+  variables: [],
   appearance: { part: null, features: [], faces: [] },
 };
 const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [] };

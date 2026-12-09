@@ -10,9 +10,10 @@ import {
   type FeaturePageProps,
   fullPreview,
   nameListField,
+  noNumbers,
+  ON_BOTH_TABS,
   openPage,
   type SpecOf,
-  ON_BOTH_TABS,
 } from './feature-module';
 
 type DeleteFaceSpec = SpecOf<'deleteFace'>;
@@ -74,6 +75,7 @@ export const DELETE_FACE_FEATURE: FeatureModule<'deleteFace'> = {
   kind: 'deleteFace',
   icon: 'deleteFace',
   label: 'token.DeleteFace',
+  numbers: noNumbers,
   fields: () => [FACES],
   previewable: complete,
   previewModes: true,

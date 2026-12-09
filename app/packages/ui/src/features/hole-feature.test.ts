@@ -26,7 +26,7 @@ import {
   threadExtentOfKind,
   withThreadNumbers,
 } from './hole-feature';
-import { FEATURE_COMMANDS, SPEC_NAMES } from './registry';
+import { FEATURE_COMMANDS, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 type HoleSpec = SpecOf<'hole'>;
 
@@ -60,6 +60,7 @@ function stateWithBody(): AppState {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   }).store.getState();
   const main = composeView(
     EMPTY_VIEW,
@@ -274,6 +275,7 @@ function previewing(shown: boolean): AppState {
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' as const },
     warnings: [],
   };
@@ -287,6 +289,7 @@ function previewing(shown: boolean): AppState {
         spec: HOLE_SPEC,
         awaiting: [],
         previewable: true,
+        expressions: [],
         accepted: null,
         previewMode: 'ghost',
         reference: 'Main',
@@ -299,6 +302,7 @@ function previewing(shown: boolean): AppState {
               connectors: null,
               instances: [],
               seedParameters: [],
+              fillet: null,
             }
           : { status: 'pending', previous: null },
       },

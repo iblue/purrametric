@@ -1,7 +1,9 @@
 // What the user is doing: looking at the model, editing a sketch, or editing a feature's parameters on its page.
 import type {
+  DriverView,
   FeatureSpec,
   FeatureView,
+  FilletPreviewView,
   InstanceMarkerView,
   SeedParameterView,
   LoftConnectorsView,
@@ -25,7 +27,8 @@ export type PreviewAnswer =
    * `parameters` its lengths and angles with where they lie in the model, for the marks the user drags, and
    * `connectors` those of a loft with the outlines of its sections, for the handles the user drags along them, and
    * `instances` the markers of the instances of a pattern, for the user to pick the instances to skip, and
-   * `seedParameters` the numbers of the seed features of a pattern of features, for the user to pick those to vary.
+   * `seedParameters` the numbers of the seed features of a pattern of features, for the user to pick those to vary, and
+   * `fillet` the control places of a fillet with courses, with the radius at each.
    */
   | {
       readonly status: 'shown';
@@ -36,6 +39,7 @@ export type PreviewAnswer =
       readonly connectors: Revived<LoftConnectorsView> | null;
       readonly instances: readonly Revived<InstanceMarkerView>[];
       readonly seedParameters: readonly Revived<SeedParameterView>[];
+      readonly fillet: Revived<FilletPreviewView> | null;
     }
   /** The kernel refused the preview as a whole, e.g. as unsupported. */
   | { readonly status: 'refused'; readonly error: Revived<RequestError> };
@@ -75,6 +79,12 @@ export interface FeatureDraft {
    * `tryDraft` of the store) returns to them when the kernel refuses it.
    */
   readonly accepted: Spec | null;
+  /**
+   * The expressions of numbers of the parameters, one per number: the texts the user typed that are more than a plain
+   * number, and the expressions the edited feature follows. The kernel sets each number to the value of its expression
+   * with the preview and the edit, which take precedence over the value in `spec`.
+   */
+  readonly expressions: readonly Revived<DriverView>[];
 }
 
 /**

@@ -8,6 +8,7 @@ use pm_topology::EdgeId;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
@@ -67,6 +68,11 @@ impl ExtendSurfaceFeature {
     /// The writing access to the header.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the feature has, to read or write: the distance the boundary moves.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Distance, NumberSlot::length(&mut self.distance))]
     }
 
     /// The references to the edges to move, each resolved with [`Need::Many`].

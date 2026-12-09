@@ -1,5 +1,6 @@
 //! How an operation on a sketch fails.
 
+use pm_expression::Quantity;
 use pm_naming::Name;
 
 use crate::constraint::ValueRange;
@@ -26,6 +27,14 @@ pub enum SketchError {
     /// The value of a dimension lies outside the range of its kind, e.g. an angle between two lines above a half turn,
     /// or is not finite.
     OutOfRange(ValueRange),
+    /// The value of an expression for a dimension is of a quantity the dimension does not take, e.g. a length for an
+    /// angle.
+    WrongQuantity {
+        /// The dimension.
+        dimension: Name,
+        /// The quantity of the value.
+        found: Quantity,
+    },
     /// `add_shape`: the clicks determine no shape, e.g. three points on a line or two that coincide.
     NoShape,
     /// `add_shape`: a polygon has fewer sides than [`MIN_POLYGON_SIDES`](crate::MIN_POLYGON_SIDES) or more than

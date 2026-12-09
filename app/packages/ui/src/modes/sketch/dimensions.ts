@@ -55,6 +55,8 @@ export interface DimensionDraft {
   readonly range: ValueRange;
   /** The current value on the wire: millimetres or radians. */
   readonly value: number;
+  /** The expression of variables an existing dimension follows; none if it follows none, and for every other draft. */
+  readonly expression: string | null;
 }
 
 /** Whether a constraint, of the sketch or in an operation, is a dimension. */
@@ -111,10 +113,25 @@ export function rangeOf(type: ValueConstraint['type']): ValueRange {
   }
 }
 
-/** The draft that changes the value of an existing dimension. */
-export function existingDimension(name: NameId, constraint: ValueConstraint): DimensionDraft {
+/**
+ * The draft that changes the value of an existing dimension, which follows `expression` (none if it follows none).
+ *
+ * # Preconditions
+ * None.
+ */
+export function existingDimension(
+  name: NameId,
+  constraint: ValueConstraint,
+  expression: string | null,
+): DimensionDraft {
   const { type, value } = constraint;
-  return { target: { kind: 'existing', constraint: name }, unit: unitOf(type), range: rangeOf(type), value };
+  return {
+    target: { kind: 'existing', constraint: name },
+    unit: unitOf(type),
+    range: rangeOf(type),
+    value,
+    expression,
+  };
 }
 
 /** The draft of the distance of an offset of objects of the model, starting at `DEFAULT_OFFSET`. */
@@ -124,6 +141,7 @@ export function offsetDraft(sources: readonly NameId[], construction: boolean): 
     unit: 'length',
     range: 'positive',
     value: DEFAULT_OFFSET,
+    expression: null,
   };
 }
 
@@ -139,6 +157,7 @@ export function existingOffsetDraft(derivation: Revived<SketchDerivationView>): 
         unit: 'length',
         range: 'positive',
         value: kind.distance,
+        expression: null,
       }
     : null;
 }
@@ -175,6 +194,30 @@ export function dimensionOps(draft: DimensionDraft, value: number): readonly Op[
       return [
         { type: 'setDerivationKind', derivation: named(target.derivation), kind: { type: 'offset', distance: value } },
       ];
+  }
+}
+
+/**
+ * The batch that makes the dimension of `draft` follow the expression `text` as typed: a new one placed with the
+ * draft's value and then given the expression, an existing one given it; the kernel evaluates it within the edit and
+ * keeps it only if it names a variable. None for the distance of an offset, which follows no expression.
+ *
+ * # Preconditions
+ * None.
+ */
+export function dimensionExpressionOps(draft: DimensionDraft, text: string): readonly Op[] | null {
+  const { target } = draft;
+  switch (target.kind) {
+    case 'new':
+      return [
+        { type: 'addConstraint', constraint: { ...target.constraint, value: draft.value } },
+        { type: 'setExpression', constraint: { type: 'created', op: 0, index: 0 }, expression: text },
+      ];
+    case 'existing':
+      return [{ type: 'setExpression', constraint: named(target.constraint), expression: text }];
+    case 'offset':
+    case 'existingOffset':
+      return null;
   }
 }
 

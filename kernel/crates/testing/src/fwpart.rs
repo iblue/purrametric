@@ -41,15 +41,26 @@
 //! faces the reference names). A name the file does not locate, an object that is not there or one that is not told
 //! apart from another makes the translation fail.
 //!
+//! The variables of the old part become the table of the part, in the order of the file, their names and expressions
+//! as they are (the grammar of the earlier code base is the language of the kernel); one the earlier code base could
+//! not evaluate either (a bad name, a bad expression, a cycle) is left out, with a note, and one that mixes quantities,
+//! which the earlier code base took, makes the part unsupported. A number of a feature given as `=…` follows its
+//! expression where the kernel's number is the old one: the depth of an extrude (Extent, or First and Second for two
+//! sides), the offset of a plane (Distance, composed as `-(…)` where the kernel measures it the other way) and the
+//! count of a pattern (the first Count); an expression at another number makes the part unsupported. The old
+//! regeneration evaluated every expression of a feature before it built it, so a feature with an expression without a
+//! value failed there, as below. The dimensions of sketches follow no expression yet: a sketch comes without its
+//! constraints.
+//!
 //! The old part holds one solid (all its lumps) and sheets by the feature that made them: an operation on the solid
 //! acts on every solid of the kernel, a reference to a sheet by its feature takes the bodies of the kernel the
 //! translation of that feature left; a solid a sheet feature makes (a knit, a thickening) joins the solids it touches
 //! by a Boolean, as the old solid took it. A feature the old regeneration failed did nothing there: where features
-//! follow it, it is suppressed (or left out where it cannot be translated), so that they build on what the old part
-//! had. A feature type, an option or a sketch entity the kernel lacks makes the part unsupported, not failed: among
-//! them trimming both surfaces (`mutual`), a mirror of a sheet that lies on its own image (which the old mirror trims
-//! again), a plane of a curve without three points that span it (a circular edge without vertices), a knit with a
-//! tolerance of its own, cut thickening and rotating moves.
+//! follow it, it is suppressed (or left out where it cannot be translated, which a feature with an expression without
+//! a value cannot), so that they build on what the old part had. A feature type, an option or a sketch entity the
+//! kernel lacks makes the part unsupported, not failed: among them trimming both surfaces (`mutual`), a mirror of a
+//! sheet that lies on its own image (which the old mirror trims again), a plane of a curve without three points that
+//! span it (a circular edge without vertices), a knit with a tolerance of its own, cut thickening and rotating moves.
 
 mod document;
 mod locate;
@@ -60,6 +71,7 @@ mod surfaces;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use pm_expression::{ExpressionError, Variable, VariableError, VariableTable};
 use pm_features::prelude::*;
 use pm_features::{BugSink, Feature, FeatureFailure, Part, State, ToolOperation};
 use pm_naming::{Name, Reference, Token};
@@ -83,8 +95,9 @@ type Step = Result<Result<(), FeatureFailure>, TranslationError>;
 ///
 /// # Errors
 /// [`TranslationError::Syntax`] for a file that is no part of the earlier code base; [`TranslationError::Unsupported`]
-/// for a feature type, an option or an entity the kernel lacks; [`TranslationError::Query`] for a reference that does
-/// not resolve to one object of the kernel.
+/// for a feature type, an option or an entity the kernel lacks, a variable that mixes quantities, and an expression at
+/// a number that follows none in the kernel or whose value the number does not take; [`TranslationError::Query`] for
+/// a reference that does not resolve to one object of the kernel.
 ///
 /// # Cost
 /// One regeneration per feature of the kernel, of that feature only, and per reference a pass over the faces or edges
@@ -102,8 +115,12 @@ pub fn translate_fwpart(text: &str, sink: Arc<dyn BugSink>) -> Result<Translatio
         Some(rollback) => usize::try_from(rollback).map_or(features.len(), |r| r.min(features.len())),
         None => features.len(),
     };
+    let (table, notes) = variable_table(&document)?;
+    let mut part = Part::new(sink);
+    part.set_variables(table, &[])
+        .expect("the rows with errors are left out, and a part without features takes every valid table");
     let mut builder = Builder {
-        part: Part::new(sink),
+        part,
         sketches: BTreeMap::new(),
         planes: BTreeMap::new(),
         surfaces: BTreeMap::new(),
@@ -122,13 +139,69 @@ pub fn translate_fwpart(text: &str, sink: Arc<dyn BugSink>) -> Result<Translatio
             return Ok(Translation {
                 part: builder.part,
                 result: Err(failure),
+                notes,
             });
         }
     }
     Ok(Translation {
         part: builder.part,
         result: Ok(()),
+        notes,
     })
+}
+
+/// The table of variables of the old part `document`, in the order of the file, and a note per variable left out: one
+/// whose name or expression has an error, or that names one left out. A variable left out is one the earlier code base
+/// could not evaluate either; what remains is a valid table, since a valid row names valid rows only.
+///
+/// # Errors
+/// [`TranslationError::Syntax`] for variables that are no list of names and expressions;
+/// [`TranslationError::Unsupported`] for a variable whose expression mixes quantities, which the earlier code base
+/// took.
+fn variable_table(document: &Value) -> Result<(VariableTable, Vec<String>), TranslationError> {
+    let mut rows = Vec::new();
+    for entry in document
+        .get("variables")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = entry.get("name").and_then(Value::as_str);
+        let expression = match entry.get("expr") {
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(Value::Number(number)) => Some(number.to_string()),
+            _ => None,
+        };
+        let (Some(name), Some(expression)) = (name, expression) else {
+            return Err(TranslationError::Syntax(format!("the variable {entry}")));
+        };
+        rows.push(Variable {
+            name: name.to_string(),
+            expression,
+        });
+    }
+    let all = VariableTable::new(rows);
+    let mut kept = Vec::new();
+    let mut notes = Vec::new();
+    for (row, value) in all.rows().iter().zip(all.evaluate_rows()) {
+        match value {
+            Ok(_) => kept.push(row.clone()),
+            Err(VariableError::Expression {
+                error: ExpressionError::Quantities { .. },
+                ..
+            }) => {
+                return Err(TranslationError::Unsupported(format!(
+                    "the variable {} mixes quantities: {}",
+                    row.name, row.expression
+                )));
+            }
+            Err(error) => notes.push(format!(
+                "the variable {} = {} is left out: {error:?}",
+                row.name, row.expression
+            )),
+        }
+    }
+    Ok((VariableTable::new(kept), notes))
 }
 
 /// The state of a translation.
@@ -150,11 +223,19 @@ struct Builder {
 impl Builder {
     /// Translates one old feature and keeps the names of the features of the kernel it became.
     ///
-    /// A feature the old regeneration failed did nothing in the old part. Where features follow it (`followed`), they
-    /// build on the part without it: its features of the kernel are suppressed, and one that cannot be translated is
-    /// left out. The last feature stays as it is, so that the part asks the kernel what the old part asked.
+    /// A feature the old regeneration failed did nothing in the old part: one the block `located` gives an error, or
+    /// one with an expression without a value, which the old regeneration evaluated before it built the feature.
+    /// Where features follow it (`followed`), they build on the part without it: its features of the kernel are
+    /// suppressed, and one that cannot be translated is left out. The last feature stays as it is, so that the part
+    /// asks the kernel what the old part asked.
     fn feature(&mut self, f: &OldFeature<'_>, followed: bool) -> Step {
-        let failed_before = followed && f.old_error().is_some();
+        let values = self.part.variable_values();
+        let unevaluated = f.expressions().into_iter().any(|text| {
+            pm_expression::Expression::parse(text)
+                .and_then(|e| e.evaluate(values))
+                .is_err()
+        });
+        let failed_before = followed && (f.old_error().is_some() || unevaluated);
         let first = self.part.features().len();
         let kept = (self.sketches.clone(), self.planes.clone(), self.surfaces.clone());
         let step = self.translate(f);

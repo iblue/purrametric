@@ -1,11 +1,12 @@
 //! Tests of the move face feature over the part: the block 20 × 10 × 5 with its top or a side moved out of the material
-//! and into it, a side beside a round with the step face it gets, faces of two solids, a solid of which nothing is left,
-//! and the failures a user can cause.
+//! and into it, a side beside a round with the step face it gets, faces of two solids, a solid of which nothing is
+//! left, the failures a user can cause, and the distance as a number of the feature that an expression can drive.
 
 use std::f64::consts::PI;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
+use pm_expression::{Expression, Number, NumberKind, Variable, VariableTable};
 use pm_face_algorithms::prelude::*;
 use pm_geometry::Surface;
 use pm_naming::{Name, NameBody, Reference, Token};
@@ -21,8 +22,8 @@ use crate::tests::{
 };
 use crate::tool_tests::reference;
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FilletFeature, FilletSet, MoveFaceFeature,
-    ParameterError, Part, PlaneChoice, State, ToolOperation,
+    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletFeature, FilletSet,
+    MoveFaceFeature, ParameterError, Part, PlaneChoice, State, ToolOperation,
 };
 
 /// Inserts a move face feature moving the faces named `faces` by `distance` (into the material with `flip`) and
@@ -138,6 +139,7 @@ fn a_side_beside_a_round_steps_with_a_face_named_after_the_edge_it_stands_on() {
     let set = FilletSet {
         targets: vec![reference(&part, &vertical)],
         radius,
+        controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], true)));
     part.regenerate(at).expect("the edge is rounded");
@@ -313,5 +315,59 @@ fn a_suppressed_move_leaves_the_block_and_its_names() {
             kind: Token::MoveFace,
             ..
         }
+    ));
+}
+
+/// The table with the one variable `d` of the expression `expression`.
+fn distance_table(expression: &str) -> VariableTable {
+    VariableTable::new(vec![Variable {
+        name: "d".into(),
+        expression: expression.into(),
+    }])
+}
+
+#[test]
+fn the_distance_is_a_length_and_a_driven_distance_not_above_0_fails_at_regeneration() {
+    // The distance is the one number of the feature, a length. Driven by `d`, it takes the value of `d`; a table that
+    // makes it 0 is accepted, as a distance of 0 typed into the feature is, and the feature fails at regeneration
+    // with the check of a length as given.
+    let mut part = block().part;
+    let top = face_facing(last(&part), 0, Vec3::Z);
+    let at = move_faces(&mut part, &[top], 5.0, false).expect("the top moves");
+    let moved = &part.features()[at];
+    assert_eq!(
+        moved.parameters(),
+        [(FeatureParameter::Distance, NumberKind::Length, Number::Real(5.0))]
+    );
+    let farther = moved.with_number(FeatureParameter::Distance, Number::Real(8.0));
+    let Feature::MoveFace(farther) = farther else {
+        panic!("a move face feature");
+    };
+    assert_eq!((farther.distance(), farther.flip()), (8.0, false));
+
+    part.set_variables(distance_table("5"), &[]).expect("a valid table");
+    let mut driven = part.features()[at].clone();
+    driven.set_drivers(vec![(
+        FeatureParameter::Distance,
+        Expression::parse("d").expect("an expression"),
+    )]);
+    part.replace(at, driven);
+    part.regenerate(0).expect("the top moves by d");
+    part.set_variables(distance_table("3"), &[]).expect("a length of 3 mm");
+    part.regenerate(0).expect("the top moves by the new d");
+    let state = part.state_after(at).expect("computed");
+    assert!((volume(state, 0) - 1600.0).abs() < 1e-6, "{}", volume(state, 0));
+
+    part.set_variables(distance_table("0"), &[])
+        .expect("a length of 0 is a value of the length");
+    assert_eq!(
+        part.features()[at].number(FeatureParameter::Distance),
+        Some(Number::Real(0.0))
+    );
+    let failure = part.regenerate(0).expect_err("a distance of 0");
+    assert_eq!(failure.feature, at);
+    assert!(matches!(
+        failure.error,
+        FeatureError::Parameter(ParameterError::LengthNotPositive { length }) if length == 0.0
     ));
 }

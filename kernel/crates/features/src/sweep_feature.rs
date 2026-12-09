@@ -24,7 +24,7 @@ use pm_topology::{BodyId, EdgeChain, EdgeId};
 use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
@@ -105,13 +105,9 @@ impl SweepFeature {
         &mut self.header
     }
 
-    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
-    /// feature does not have as it is (e.g. the second side of a one-sided extent).
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
-        match parameter {
-            FeatureParameter::Twist => Some(&mut self.twist),
-            _ => None,
-        }
+    /// The numbers the sweep has, to read or write: the angle of its twist.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Twist, NumberSlot::angle(&mut self.twist))]
     }
 
     /// Takes the sweep into a mirror image: a reflection reverses the sense of the twist.

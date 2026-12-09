@@ -5,16 +5,45 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pm_arena::ID_REBUILD_THRESHOLD;
 use pm_errors::{Bug, BugPayload};
+use pm_expression::{VariableTable, VariableValues};
 use pm_naming::{Name, NameBody, NameCounters, Token};
 use pm_trace::{Clock, Module, Span, Trace, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
 use crate::KERNEL_VERSION;
 use crate::appearance::{Appearance, AppearanceTarget, Look, LookError};
+use crate::drivers::VariableRefusal;
 use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, FeatureWarning, OperationKind};
 use crate::feature::Feature;
 use crate::reference::{FeaturesReference, Resolution};
 use crate::regeneration::Regeneration;
 use crate::state::State;
+
+/// The features `feature(0)` … `feature(count − 1)` that change with the values of their drivers and dimensions under
+/// `values` ([`Feature::driven`]), each with its index, in their order.
+///
+/// # Errors
+/// [`VariableRefusal::Feature`] for the first feature that cannot take its values.
+fn driven_features<'f>(
+    feature: impl Fn(usize) -> &'f Feature,
+    count: usize,
+    values: &VariableValues,
+) -> Result<Vec<(usize, Feature)>, VariableRefusal> {
+    let mut driven = Vec::new();
+    for at in 0..count {
+        let f = feature(at);
+        match f.driven(values) {
+            Ok(Some(new)) => driven.push((at, new)),
+            Ok(None) => {}
+            Err(refusal) => {
+                return Err(VariableRefusal::Feature {
+                    feature: f.name().clone(),
+                    refusal,
+                });
+            }
+        }
+    }
+    Ok(driven)
+}
 
 /// Why a feature cannot be moved.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +61,8 @@ pub enum ReorderError {
 ///   the references of the deleted one.
 /// - **Every feature has exactly one input**, the state after its predecessor; the first one the empty state.
 /// - **The rollback marker:** features behind it are not computed. New features are inserted at the marker.
+/// - **The variables** are a table of named expressions; a driven number of a feature or a dimension of a sketch holds
+///   the value of its expression under the table ([`Part::set_variables`]).
 ///
 /// A part is a value and cheap to clone: the list of features and the cache are shared until one of the clones
 /// changes. A session keeps its history for undo and redo as clones, and previews a draft on a clone, which leaves
@@ -39,8 +70,11 @@ pub enum ReorderError {
 ///
 /// Invariants: `states` has one slot per feature; `states[i]` is set only if `i < rollback` and `states[i − 1]` is
 /// set (or `i` is 0), and then it is the state after `features[i]` on the input `states[i − 1]` (or `empty`); the
-/// names of the features are unique; `empty` is the empty state of the family of all states. Established by
-/// [`Part::new`] and kept by every method, which empties the cache from the first feature it changes.
+/// names of the features are unique; `empty` is the empty state of the family of all states; the table of variables
+/// is valid, its values are its evaluation, and every driven number and dimension holds the value of its expression
+/// under them, identical to the last bit. Established by [`Part::new`] and [`Part::restore`] and kept by every method,
+/// which empties the cache from the first feature it changes; the edits that set a driver set its value with it
+/// ([`Feature::driven`]).
 ///
 /// # Cost
 /// Clone O(1): a few counts of `Arc`s plus the counters, [`pm_naming::TOKEN_SLOTS`] × 4 bytes inline. A change of a
@@ -59,6 +93,17 @@ pub struct Part {
     clock: Clock,
     revision: u64,
     appearance: Arc<Appearance>,
+    variables: Arc<PartVariables>,
+}
+
+/// The variables of a part: the table as the user gives it and the values of its variables.
+///
+/// Invariant: `values` is the evaluation of `table`, which is valid. Established by [`Part::set_variables`] and
+/// [`Part::restore`].
+#[derive(Debug, Default)]
+struct PartVariables {
+    table: VariableTable,
+    values: VariableValues,
 }
 
 impl Part {
@@ -77,20 +122,65 @@ impl Part {
             clock: monotonic_clock,
             revision: 0,
             appearance: Arc::new(Appearance::default()),
+            variables: Arc::new(PartVariables::default()),
         }
     }
 
-    /// A part with these features, the rollback marker before `features[rollback]` and the counters the numbers of
-    /// its features were drawn from; nothing is computed yet, and the states will lie in a new family. The trace is
-    /// off. Fills a gap: a part is opened from a file, and the application regenerates it afterwards.
+    /// A part with these features, the rollback marker before `features[rollback]`, the counters the numbers of its
+    /// features were drawn from and the table of variables `variables`, whose values are applied to the drivers of
+    /// the features and the expressions of the dimensions of their sketches as [`Part::set_variables`] applies them,
+    /// without a rename; nothing is computed yet, and the states will lie in a new family. The trace is off. Fills a
+    /// gap: a part is opened from a file, and the application regenerates it afterwards. For a part whose numbers
+    /// hold the values of their expressions already, as every part the kernel wrote, no number changes.
+    ///
+    /// # Parameters
+    /// - `sink`: where the reproduction files of bugs go.
+    /// - `features`: the features in their order.
+    /// - `rollback`: the number of features before the rollback marker.
+    /// - `counters`: the counters the numbers of the features were drawn from.
+    /// - `variables`: the table of variables.
+    ///
+    /// # Returns
+    /// The part.
     ///
     /// # Preconditions
     /// The names of the features are unique and each lies below the counter of its kind (it was drawn from
     /// `counters`); `rollback` is at most the number of features.
     ///
+    /// # Errors
+    /// [`VariableRefusal::Table`] for a table with errors; [`VariableRefusal::Feature`] for a feature that cannot take
+    /// the values of its drivers or dimensions ([`Feature::driven`]).
+    ///
     /// # Cost
-    /// O(features²) comparisons of names for the check of uniqueness, a few per feature in practice.
-    pub fn restore(sink: Arc<dyn BugSink>, features: Vec<Feature>, rollback: usize, counters: NameCounters) -> Part {
+    /// O(features²) comparisons of names for the check of uniqueness, a few per feature in practice; the evaluation
+    /// of the table and of every driver and driven dimension.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_expression::{Variable, VariableTable};
+    /// use pm_features::{BugFile, BugSink, Part, VariableRefusal};
+    /// use pm_naming::NameCounters;
+    /// # struct NoBugs;
+    /// # impl BugSink for NoBugs {
+    /// #     fn write(&self, _file: BugFile) -> pm_errors::BugId {
+    /// #         unreachable!("nothing regenerates")
+    /// #     }
+    /// # }
+    ///
+    /// let table = VariableTable::new(vec![Variable { name: "w".into(), expression: "40".into() }]);
+    /// let part = Part::restore(Arc::new(NoBugs), Vec::new(), 0, NameCounters::new(), table)?;
+    /// assert_eq!(part.variable_values().get("w").map(|v| v.value), Some(40.0));
+    /// # Ok::<(), VariableRefusal>(())
+    /// ```
+    pub fn restore(
+        sink: Arc<dyn BugSink>,
+        features: Vec<Feature>,
+        rollback: usize,
+        counters: NameCounters,
+        variables: VariableTable,
+    ) -> Result<Part, VariableRefusal> {
         assert!(
             rollback <= features.len(),
             "the marker lies within the list, got {rollback}"
@@ -109,14 +199,133 @@ impl Part {
                 );
             }
         }
+        let values = variables.evaluate().map_err(VariableRefusal::Table)?;
+        let mut features = features;
+        for (at, feature) in driven_features(|at| &features[at], features.len(), &values)? {
+            features[at] = feature;
+        }
         let states = vec![None; features.len()];
-        Part {
+        Ok(Part {
             features: Arc::new(features),
             rollback,
             counters,
             states: Arc::new(states),
+            variables: Arc::new(PartVariables {
+                table: variables,
+                values,
+            }),
             ..Part::new(sink)
+        })
+    }
+
+    /// The table of variables, in the order the user gave it.
+    pub fn variables(&self) -> &VariableTable {
+        &self.variables.table
+    }
+
+    /// The values of the variables.
+    pub fn variable_values(&self) -> &VariableValues {
+        &self.variables.values
+    }
+
+    /// Replaces the table of variables by `table` and applies its values, in this order:
+    ///
+    /// 1. **Rename:** `renames`, pairs of an old and a new name, are applied at once to every driver and every
+    ///    expression of a dimension ([`pm_expression::Expression::renamed`]); no value changes, and a feature changed
+    ///    only so keeps its state.
+    /// 2. **Check the table:** it is evaluated ([`VariableTable::evaluate`]).
+    /// 3. **Check deletions:** a variable missing from `table` must be named by no driver or dimension.
+    /// 4. **Collect the changes:** every feature, suppressed or not, on either side of the rollback marker, takes the
+    ///    values of its drivers and dimensions ([`Feature::driven`]); one whose values do not change is left alone.
+    /// 5. **Set the numbers** of the changed features, which solves no sketch and computes nothing.
+    /// 6. **Replace** them, dropping the cache from the first changed one.
+    ///
+    /// A refusal at any step leaves the part as it was. Regenerating is the caller's next step, as after every edit.
+    ///
+    /// # Parameters
+    /// - `table`: the new table, its expressions in the new names.
+    /// - `renames`: pairs (old name, new name) of variables renamed from the table before to `table`.
+    ///
+    /// # Preconditions
+    /// Every old name of `renames` is a variable of the table before, every new name one of `table`.
+    ///
+    /// # Errors
+    /// [`VariableRefusal::Table`] for a table with errors; [`VariableRefusal::InUse`] for a variable missing from the
+    /// table that a driver or a dimension names, the first in the order of the table before;
+    /// [`VariableRefusal::Feature`] for the first feature that cannot take its new values ([`Feature::driven`]).
+    ///
+    /// # Cost
+    /// The evaluation of the table and of every driver and driven dimension; a clone of every changed feature, and of
+    /// the list of features where any changes. Computes no state; counts one revision.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_expression::{Variable, VariableTable};
+    /// use pm_features::{BugFile, BugSink, Part, VariableRefusal};
+    /// # struct NoBugs;
+    /// # impl BugSink for NoBugs {
+    /// #     fn write(&self, _file: BugFile) -> pm_errors::BugId {
+    /// #         unreachable!("nothing regenerates")
+    /// #     }
+    /// # }
+    ///
+    /// let row = |name: &str, expression: &str| Variable { name: name.into(), expression: expression.into() };
+    /// let mut part = Part::new(Arc::new(NoBugs));
+    /// part.set_variables(VariableTable::new(vec![row("w", "40"), row("h", "w/2")]), &[])?;
+    /// assert_eq!(part.variable_values().get("h").map(|v| v.value), Some(20.0));
+    /// // A table with an error is refused, and the part keeps its table.
+    /// let cycle = VariableTable::new(vec![row("w", "h"), row("h", "w/2")]);
+    /// assert!(matches!(part.set_variables(cycle, &[]), Err(VariableRefusal::Table(_))));
+    /// assert_eq!(part.variables().rows().len(), 2);
+    /// # Ok::<(), VariableRefusal>(())
+    /// ```
+    pub fn set_variables(&mut self, table: VariableTable, renames: &[(String, String)]) -> Result<(), VariableRefusal> {
+        let pairs: Vec<(&str, &str)> = renames.iter().map(|(old, new)| (old.as_str(), new.as_str())).collect();
+        for (old, new) in &pairs {
+            assert!(
+                self.variables.table.rows().iter().any(|row| row.name == *old)
+                    && table.rows().iter().any(|row| row.name == *new),
+                "a rename names a variable of the table before ({old}) and one of the new table ({new})"
+            );
         }
+        let renamed: Vec<Option<Feature>> = self.features.iter().map(|f| f.renamed(&pairs)).collect();
+        let current = |at: usize| renamed[at].as_ref().unwrap_or(&self.features[at]);
+        let values = table.evaluate().map_err(VariableRefusal::Table)?;
+        for (row, variable) in self.variables.table.rows().iter().enumerate() {
+            if values.get(&variable.name).is_some() {
+                continue;
+            }
+            let users: Vec<Name> = (0..self.features.len())
+                .map(current)
+                .filter(|f| f.variables_named().contains(&variable.name.as_str()))
+                .map(|f| f.name().clone())
+                .collect();
+            if !users.is_empty() {
+                return Err(VariableRefusal::InUse { row, users });
+            }
+        }
+        let driven = driven_features(current, self.features.len(), &values)?;
+        let first = driven.first().map(|(at, _)| *at);
+        let mut changed: Vec<Option<Feature>> = renamed;
+        for (at, feature) in driven {
+            changed[at] = Some(feature);
+        }
+        if changed.iter().any(Option::is_some) {
+            let features = Arc::make_mut(&mut self.features);
+            for (at, feature) in changed.into_iter().enumerate() {
+                if let Some(feature) = feature {
+                    features[at] = feature;
+                }
+            }
+        }
+        self.variables = Arc::new(PartVariables { table, values });
+        if let Some(first) = first {
+            self.drop_cache(first);
+        }
+        self.revision += 1;
+        Ok(())
     }
 
     /// The counters the numbers of the features are drawn from. Fills a gap: a file stores them, so that a part
@@ -204,13 +413,19 @@ impl Part {
     /// Inserts a feature at the rollback marker; the marker moves behind it. Returns its index.
     ///
     /// # Preconditions
-    /// No feature of the part has the name of `feature`, which was drawn with [`Part::new_feature_name`].
+    /// No feature of the part has the name of `feature`, which was drawn with [`Part::new_feature_name`]; its driven
+    /// numbers and dimensions hold the values of their expressions under the variables of the part
+    /// ([`Feature::driven`] changes nothing).
+    ///
+    /// # Cost
+    /// O(features) for the name; one evaluation per driver and driven dimension.
     pub fn insert(&mut self, feature: Feature) -> usize {
         assert!(
             self.position(feature.name()).is_none(),
             "the name {} is new in the part",
             feature.name().to_text()
         );
+        self.assert_driven(&feature);
         let at = self.rollback;
         Arc::make_mut(&mut self.features).insert(at, feature);
         Arc::make_mut(&mut self.states).insert(at, None);
@@ -223,7 +438,11 @@ impl Part {
     /// the most frequent edit.
     ///
     /// # Preconditions
-    /// `at` is a feature; `feature` has its name and kind.
+    /// `at` is a feature; `feature` has its name and kind; its driven numbers and dimensions hold the values of their
+    /// expressions under the variables of the part ([`Feature::driven`] changes nothing).
+    ///
+    /// # Cost
+    /// One evaluation per driver and driven dimension.
     pub fn replace(&mut self, at: usize, feature: Feature) {
         let old = &self.features[at];
         assert!(
@@ -231,6 +450,7 @@ impl Part {
             "a replacement keeps the name and kind of {}",
             old.name().to_text()
         );
+        self.assert_driven(&feature);
         Arc::make_mut(&mut self.features)[at] = feature;
         self.changed(at);
     }
@@ -456,6 +676,22 @@ impl Part {
         }
     }
 
+    /// Checks the precondition of an edit that the driven numbers and dimensions of `feature` hold the values of their
+    /// expressions under the variables of the part, the invariant of the part.
+    fn assert_driven(&self, feature: &Feature) {
+        match feature.driven(&self.variables.values) {
+            Ok(None) => {}
+            Ok(Some(_)) => panic!(
+                "the driven numbers of {} hold the values of their expressions",
+                feature.name().to_text()
+            ),
+            Err(refusal) => panic!(
+                "the drivers of {} have values of their numbers, got {refusal:?}",
+                feature.name().to_text()
+            ),
+        }
+    }
+
     /// Notes a change from `at` on: the cache from there is dropped, the revision counts.
     fn changed(&mut self, at: usize) {
         self.drop_cache(at);
@@ -630,6 +866,7 @@ impl Part {
         let id = self.sink.write(BugFile {
             version: KERNEL_VERSION.to_string(),
             features: self.features.to_vec(),
+            variables: self.variables.table.clone(),
             feature: at,
             input: input.clone(),
             payload,

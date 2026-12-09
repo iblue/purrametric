@@ -31,10 +31,10 @@ use crate::evaluate::{
 };
 use crate::export::{step_file, stl_file};
 use crate::features::{
-    Input, apply_edit, base_plane_views, connector_views, feature_at, marker_views, names_in_edit, parameter_views,
-    part_view, seed_parameter_views, shown_in_edit, sketch_feature,
+    Input, apply_edit, base_plane_views, connector_views, feature_at, fillet_preview_view, marker_views, names_in_edit,
+    parameter_views, part_view, seed_parameter_views, shown_in_edit, sketch_feature,
 };
-use crate::file::{read_part, write_part};
+use crate::file::{open_part, write_part};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
@@ -435,9 +435,7 @@ impl SessionState {
             }
             RequestBody::OpenPart { content, quality } => {
                 let quality = mesh_quality(*quality)?;
-                let opened = read_part(content, self.fonts.as_ref())?;
-                let mut part = Part::restore(config.sink.clone(), opened.features, opened.rollback, opened.counters);
-                part.replace_appearance(opened.appearance);
+                let mut part = open_part(content, self.fonts.as_ref(), config.sink.clone())?;
                 let failure = regenerate(&mut part);
                 self.sketch = None;
                 self.subd = None;
@@ -685,6 +683,7 @@ impl SessionState {
                     input: &open.input,
                     faces: open.faces.as_ref().map(|faces| &*faces.placement),
                     fonts: self.fonts.as_ref(),
+                    values: self.history.current().part.variable_values(),
                 };
                 Ok(ReplyBody::DimensionCandidates {
                     candidates: dimension_candidates(scope, picks, &mut self.names)?,
@@ -722,6 +721,17 @@ impl SessionState {
                     .map_err(Refusal::Font)?;
                 Ok(ReplyBody::FontAdded)
             }
+            RequestBody::Evaluate { text, kind } => Ok(crate::variables::evaluated(
+                text,
+                *kind,
+                self.history.current().part.variable_values(),
+                &mut self.names,
+            )),
+            RequestBody::EvaluateVariables { variables, renames } => Ok(crate::variables::variables_evaluated(
+                variables,
+                renames,
+                &mut self.names,
+            )),
             RequestBody::Resync { nodes, names } => Ok(ReplyBody::Resynced {
                 names: self.names.resync(nodes, names)?,
             }),
@@ -951,6 +961,7 @@ impl SessionState {
             connectors: connector_views(&step.part, edit, &mut self.names),
             instances: marker_views(&step.part, edit, &self.names),
             seed_parameters: seed_parameter_views(&step.part, edit, &mut self.names),
+            fillet: fillet_preview_view(&step.part, edit, &mut self.names),
         })
     }
 
@@ -1071,6 +1082,7 @@ impl SessionState {
             input: &open.input,
             faces: open.faces.as_ref().map(|faces| &*faces.placement),
             fonts: self.fonts.as_ref(),
+            values: self.history.current().part.variable_values(),
         };
         let batch = sketch_edits(ops, &self.names, scope)?;
         let (sketch, mut created) = current.edit(&batch.edits).map_err(Refusal::Sketch)?;

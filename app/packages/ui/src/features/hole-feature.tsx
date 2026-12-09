@@ -4,7 +4,7 @@
 // through all, and may carry a cosmetic thread, which is data and no geometry. The page fills the measures of the
 // standard holes of metric screws from presets (see `hole-standards`) and shows the faces the kernel puts the thread on
 // in the preview.
-import type { HoleEnd, HoleHead, NameId, Revived, Thread, ThreadExtent } from '@purrametric/protocol';
+import type { FeatureParameter, HoleEnd, HoleHead, NameId, Revived, Thread, ThreadExtent } from '@purrametric/protocol';
 import { type AppState, bodyNames, shownAnswer } from '@purrametric/store';
 import { useMemo } from 'react';
 
@@ -240,11 +240,40 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'headDiameter':
         return headDiameter(shape.head);
       case 'headDepth':
+      case 'endOffset':
+      case 'startOffset':
+      case 'draft':
+      case 'secondDraft':
+      case 'conicShape':
+      case 'headAngle':
+      case 'tipAngle':
+      case 'threadDiameter':
+      case 'threadPitch':
+      case 'threadDepth':
+      case 'engagement':
+      case 'pitch':
+      case 'height':
+      case 'revolutions':
+      case 'taper':
+      case 'startAngle':
+      case 'spacing':
+      case 'count':
+      case 'increment':
+      case 'upToOffset':
+      case 'modifiedPlace':
+      case 'thickness':
+      case 'strength':
+      case 'vector':
+      case 'factor':
+      case 'share':
         return shape.head.type === 'counterbore' ? shape.head.depth : null;
       case 'extent':
       case 'first':
       case 'second':
       case 'radius':
+      case 'controlSize':
+      case 'controlRho':
+      case 'controlFraction':
       case 'chamferFirst':
       case 'chamferSecond':
       case 'chamferAngle':
@@ -265,11 +294,40 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'headDiameter':
         return head.type === 'plain' ? spec : { ...spec, shape: { ...shape, head: { ...head, diameter: value } } };
       case 'headDepth':
+      case 'endOffset':
+      case 'startOffset':
+      case 'draft':
+      case 'secondDraft':
+      case 'conicShape':
+      case 'headAngle':
+      case 'tipAngle':
+      case 'threadDiameter':
+      case 'threadPitch':
+      case 'threadDepth':
+      case 'engagement':
+      case 'pitch':
+      case 'height':
+      case 'revolutions':
+      case 'taper':
+      case 'startAngle':
+      case 'spacing':
+      case 'count':
+      case 'increment':
+      case 'upToOffset':
+      case 'modifiedPlace':
+      case 'thickness':
+      case 'strength':
+      case 'vector':
+      case 'factor':
+      case 'share':
         return head.type === 'counterbore' ? { ...spec, shape: { ...shape, head: { ...head, depth: value } } } : spec;
       case 'extent':
       case 'first':
       case 'second':
       case 'radius':
+      case 'controlSize':
+      case 'controlRho':
+      case 'controlFraction':
       case 'chamferFirst':
       case 'chamferSecond':
       case 'chamferAngle':
@@ -467,6 +525,7 @@ function ShapeSection({ spec, change, failure }: SectionProps) {
       />
       <MeasureField
         label="hole.diameter"
+        number={{ type: 'holeDiameter' }}
         unit="length"
         value={shape.diameter}
         change={(diameter) => change({ ...spec, shape: { ...shape, diameter } })}
@@ -475,6 +534,7 @@ function ShapeSection({ spec, change, failure }: SectionProps) {
         <>
           <MeasureField
             label="hole.counterboreDiameter"
+            number={{ type: 'headDiameter' }}
             unit="length"
             value={head.diameter}
             invalid={failure !== null && HEAD_DIAMETER_FAILURES.has(failure)}
@@ -482,6 +542,7 @@ function ShapeSection({ spec, change, failure }: SectionProps) {
           />
           <MeasureField
             label="hole.counterboreDepth"
+            number={{ type: 'headDepth' }}
             unit="length"
             value={head.depth}
             invalid={failure !== null && HEAD_DEPTH_FAILURES.has(failure)}
@@ -493,6 +554,7 @@ function ShapeSection({ spec, change, failure }: SectionProps) {
         <>
           <MeasureField
             label="hole.countersinkDiameter"
+            number={{ type: 'headDiameter' }}
             unit="length"
             value={head.diameter}
             invalid={failure !== null && (HEAD_DIAMETER_FAILURES.has(failure) || HEAD_DEPTH_FAILURES.has(failure))}
@@ -500,6 +562,7 @@ function ShapeSection({ spec, change, failure }: SectionProps) {
           />
           <MeasureField
             label="hole.countersinkAngle"
+            number={{ type: 'headAngle' }}
             unit="angle"
             range="belowHalfTurn"
             value={head.angle}
@@ -537,6 +600,7 @@ function ExtentSection({ spec, change }: SectionProps) {
         <>
           <MeasureField
             label="hole.depth"
+            number={{ type: 'holeDepth' }}
             unit="length"
             value={end.depth}
             leading={direction}
@@ -544,6 +608,7 @@ function ExtentSection({ spec, change }: SectionProps) {
           />
           <MeasureField
             label="hole.tipAngle"
+            number={{ type: 'tipAngle' }}
             unit="angle"
             range="belowHalfTurn"
             value={shape.tipAngle}
@@ -579,6 +644,7 @@ function ThreadSection({ spec, change, failure }: SectionProps) {
           {thread.designation !== null && <ValueRow label="hole.designation" value={thread.designation.size} />}
           <MeasureField
             label="hole.majorDiameter"
+            number={{ type: 'threadDiameter' }}
             unit="length"
             value={thread.majorDiameter}
             invalid={failure !== null && MAJOR_DIAMETER_FAILURES.has(failure)}
@@ -586,6 +652,7 @@ function ThreadSection({ spec, change, failure }: SectionProps) {
           />
           <MeasureField
             label="hole.pitch"
+            number={{ type: 'threadPitch' }}
             unit="length"
             value={thread.pitch}
             change={(pitch) => withThread(withThreadNumbers(thread, { pitch }))}
@@ -599,6 +666,7 @@ function ThreadSection({ spec, change, failure }: SectionProps) {
           {thread.extent.type === 'depth' && (
             <MeasureField
               label="hole.threadDepth"
+              number={{ type: 'threadDepth' }}
               unit="length"
               value={thread.extent.depth}
               invalid={failure !== null && THREAD_DEPTH_FAILURES.has(failure)}
@@ -629,11 +697,41 @@ function HolePage({ spec, change, failure }: FeaturePageProps<'hole'>) {
   );
 }
 
+/**
+ * The numbers of a hole: the diameter of the bore, its depth if it is blind, the measures of its head, the angle of the
+ * drill point, and of a thread its diameter, its pitch, its depth if it does not run the full length and the share of
+ * engagement of its designation.
+ */
+function holeNumbers(spec: HoleSpec): readonly Revived<FeatureParameter>[] {
+  const { shape, end, thread } = spec;
+  const numbers: Revived<FeatureParameter>[] = [{ type: 'holeDiameter' }];
+  if (end.type === 'blind') {
+    numbers.push({ type: 'holeDepth' });
+  }
+  if (shape.head.type === 'counterbore') {
+    numbers.push({ type: 'headDiameter' }, { type: 'headDepth' });
+  } else if (shape.head.type === 'countersink') {
+    numbers.push({ type: 'headDiameter' }, { type: 'headAngle' });
+  }
+  numbers.push({ type: 'tipAngle' });
+  if (thread !== null) {
+    numbers.push({ type: 'threadDiameter' }, { type: 'threadPitch' });
+    if (thread.extent.type === 'depth') {
+      numbers.push({ type: 'threadDepth' });
+    }
+    if (thread.designation?.engagement !== undefined && thread.designation.engagement !== null) {
+      numbers.push({ type: 'engagement' });
+    }
+  }
+  return numbers;
+}
+
 /** The hole feature in the registry. */
 export const HOLE_FEATURE: FeatureModule<'hole'> = {
   kind: 'hole',
   icon: 'hole',
   label: 'token.Hole',
+  numbers: holeNumbers,
   fields: () => [LOCATIONS, SCOPE],
   previewable: complete,
   previewModes: true,

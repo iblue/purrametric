@@ -16,7 +16,7 @@ use pm_numerics::{
 use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
 use crate::tool::{
@@ -96,14 +96,17 @@ impl RevolveFeature {
         &mut self.header
     }
 
-    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
-    /// feature does not have as it is (e.g. the second side of a one-sided extent).
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
-        match (&mut self.extent, parameter) {
-            (RevolveExtent::OneSide(angle) | RevolveExtent::Symmetric(angle), FeatureParameter::Extent)
-            | (RevolveExtent::TwoSides { first: angle, .. }, FeatureParameter::First)
-            | (RevolveExtent::TwoSides { second: angle, .. }, FeatureParameter::Second) => Some(angle),
-            _ => None,
+    /// The numbers the revolution has as it is, to read or write: its angle ([`FeatureParameter::Extent`] of one side
+    /// or a symmetric extent, [`FeatureParameter::First`] and [`FeatureParameter::Second`] of two sides).
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        match &mut self.extent {
+            RevolveExtent::OneSide(angle) | RevolveExtent::Symmetric(angle) => {
+                vec![(FeatureParameter::Extent, NumberSlot::angle(angle))]
+            }
+            RevolveExtent::TwoSides { first, second } => vec![
+                (FeatureParameter::First, NumberSlot::angle(first)),
+                (FeatureParameter::Second, NumberSlot::angle(second)),
+            ],
         }
     }
 

@@ -11,6 +11,7 @@ import {
   PART_FILE_EXTENSION,
   Shell,
   SPEC_NAMES,
+  SPEC_NUMBERS,
 } from '@purrametric/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -41,6 +42,7 @@ const app = createApp({
   ),
   now: () => performance.now(),
   specNames: SPEC_NAMES,
+  specNumbers: SPEC_NUMBERS,
 });
 exposeApp(app);
 createRoot(root).render(

@@ -808,7 +808,7 @@ fn written(translation: pm_testing::Translation) -> (String, Option<String>) {
 }
 
 /// The part file of the part file of the earlier code base named on the command line, up to and with the feature that
-/// fails, and how that feature failed.
+/// fails, and how that feature failed; the notes of the translation go to standard error.
 ///
 /// # Errors
 /// A text for the developer if the file cannot be read or translated.
@@ -823,6 +823,9 @@ fn translate_fwpart() -> Result<(String, Option<String>), String> {
     let sink = std::sync::Arc::new(BugFiles::new(bugs, "translate-fwpart".to_string()));
     let translation =
         translate_fwpart_file(&text, sink).map_err(|e| format!("the part cannot be translated: {e:?}"))?;
+    for note in &translation.notes {
+        eprintln!("{note}");
+    }
     Ok(written(translation))
 }
 

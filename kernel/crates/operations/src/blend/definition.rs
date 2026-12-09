@@ -13,7 +13,7 @@
 //! beyond a place where one contact curve alone crosses the edge stays as it is. A run-out is no joint: pieces that
 //! meet at it end there each for itself, and a chain does not go on through it.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -21,17 +21,21 @@ use std::sync::Arc;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{BlendSection, BlendSurfaceError, Coincidence, CurveEval};
+use pm_geometry::{BlendSection, BlendSurfaceError, Coincidence, Curve, CurveEval, Law};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots, Vec3, classify, compare_exact,
-    compare_with_tolerance, cos, larger_exact, larger_tolerance, largest_exact, part_bounds, same_parameter,
-    second_order_reach, smaller_exact,
+    compare_with_tolerance, cos, equal_exact, larger_exact, larger_tolerance, largest_exact, part_bounds,
+    same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
+use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
 
+use super::course::{Placed, Run, RunPlace, places_on};
 use super::trace::{Continuations, contact_offsets_at, edge_blend, support_lanes};
-use super::{BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, MixedOrder};
+use super::{
+    BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, ControlRef, CourseKind, CourseMarker, Lineage,
+    MixedOrder, SectionCourses,
+};
 use crate::imprint::{EdgePieces, EdgeSplit, split_edges};
 
 /// A chain of edges the blend treats as one: tangential at every vertex inside, of one convexity and one cross
@@ -47,8 +51,13 @@ pub(super) struct Chain {
     pub joints: Vec<Joint>,
     /// The last edge continues into the first.
     pub closed: bool,
-    /// The cross section along the chain.
+    /// The cross section of the spec of the chain, its values where no course varies them.
     pub section: Arc<BlendSection>,
+    /// Per edge of the chain, its own cross section: that of the chain with every course over the edge
+    /// ([`Run::section_of`]), the same as `section` where the courses are constant.
+    pub sections: BTreeMap<EdgeId, Arc<BlendSection>>,
+    /// Per edge of the chain, the range of its curve when the chain was defined, over which its own section runs.
+    pub ranges: BTreeMap<EdgeId, (f64, f64)>,
     /// The largest radius of the cross section along the chain, its radius where it is constant: the lever of the rule
     /// of tangency and the measure of the strip.
     pub radius: f64,
@@ -76,14 +85,30 @@ impl Chain {
     /// # Preconditions
     /// `edge` belongs to the chain.
     ///
+    /// The section is the own section of the edge ([`Chain::sections`]), whose courses run over the fraction of its arc
+    /// length from its start.
+    ///
     /// # Cost
     /// O(log edges) and a clone of the courses of an exchanged chamfer.
     pub fn section_along(&self, edge: EdgeId) -> Arc<BlendSection> {
+        let own = &self.sections[&edge];
         if self.convex == self.runs_along[&edge] {
-            BlendSection::swapped(&self.section)
+            BlendSection::swapped(own)
         } else {
-            self.section.clone()
+            own.clone()
         }
+    }
+
+    /// The cross section of the chain where it is one constant section over every edge: none where a course varies it
+    /// along the chain. What a construction of one ball for the whole chain asks, e.g. a ball that stands still on
+    /// earlier rounds.
+    ///
+    /// # Cost
+    /// O(edges) comparisons of sections, O(1) per edge that shares the section of the first.
+    pub fn constant_section(&self) -> Option<&Arc<BlendSection>> {
+        let mut own = self.sections.values();
+        let first = own.next()?;
+        (first.is_constant() && own.all(|s| Arc::ptr_eq(s, first) || s == first)).then_some(first)
     }
 
     /// The vertices where the chain ends, one per end: the ends of its edges that continue into no other edge of the
@@ -108,34 +133,59 @@ impl Chain {
         out
     }
 
-    /// The part of the cross section of the chain over `edge`: every course restricted to the fraction of the arc
-    /// length of the chain that the edge covers ([`BlendSection::restricted`]); a constant one stays itself.
+    /// The cross section of the chain as a blend of `edge` over the part `range` of its curve takes it: that of
+    /// [`Chain::section_along`] with every course restricted to the shares of the arc length of the edge at the ends of
+    /// the part ([`part_of`]), so that a blend over a part of the edge, or beyond it, runs the course of its places.
     ///
     /// # Preconditions
-    /// `edge` belongs to the chain.
+    /// `edge` belongs to the chain and has the range it had when the chain was defined; `range` ascends.
+    ///
+    /// # Errors
+    /// [`BlendError::CourseWithoutLength`] where an arc length of the edge does not converge.
     ///
     /// # Cost
-    /// For a course that is not constant the arc length of every edge of the chain.
-    pub fn section_of(&self, world: &World, edge: EdgeId) -> Arc<BlendSection> {
-        if self.section.constant_offsets().is_some() {
-            return self.section.clone();
-        }
-        let lengths: Vec<f64> = self
-            .edges
-            .iter()
-            .map(|&e| {
-                let x = world.edge(e);
-                x.curve().length(x.t0(), x.t1()).unwrap_or(x.t1() - x.t0())
-            })
-            .collect();
-        let total: f64 = lengths.iter().sum();
-        let at = self
-            .edges
-            .iter()
-            .position(|&e| e == edge)
-            .expect("the edge belongs to the chain");
-        let before: f64 = lengths[..at].iter().sum();
-        self.section.restricted(before / total, (before + lengths[at]) / total)
+    /// That of [`Chain::section_along`]; for a course that varies two arc lengths per end of the part inside the edge.
+    pub fn section_over(
+        &self,
+        world: &World,
+        edge: EdgeId,
+        range: (f64, f64),
+    ) -> Result<Arc<BlendSection>, BlendError> {
+        part_of(
+            world.edge(edge).curve(),
+            &self.section_along(edge),
+            edge,
+            self.ranges[&edge],
+            range,
+        )
+    }
+
+    /// The own section of `piece`, a piece of the edge `edge` of the chain split off after the chain was defined, on
+    /// the curve of the edge: the own section of the edge restricted to the part of its range the piece covers
+    /// ([`part_of`]).
+    ///
+    /// # Preconditions
+    /// `edge` belongs to the chain; `piece` lies on its curve within its range when the chain was defined.
+    ///
+    /// # Errors
+    /// [`BlendError::CourseWithoutLength`] where an arc length of the curve does not converge.
+    ///
+    /// # Cost
+    /// O(log edges); for a course that varies two arc lengths per end of the piece inside the range.
+    pub fn section_of_piece(
+        &self,
+        world: &World,
+        edge: EdgeId,
+        piece: EdgeId,
+    ) -> Result<Arc<BlendSection>, BlendError> {
+        let x = world.edge(piece);
+        part_of(
+            x.curve(),
+            &self.sections[&edge],
+            edge,
+            self.ranges[&edge],
+            (x.t0(), x.t1()),
+        )
     }
 }
 
@@ -243,13 +293,123 @@ impl Place {
 }
 
 /// An edge to blend with its cross section and whether it was named explicitly.
+///
+/// Invariant: `own` is `section` where `courses` are constant and no own section was known before; `placed` holds where
+/// `own` is the section of the place of the edge (courses constant, known before, or placed on the run); `radius` is the
+/// largest size of the spec and of the own sections known before ([`SectionCourses::largest_size`]). Established by
+/// [`chains_with`].
 #[derive(Clone, Debug)]
 struct Chosen {
+    /// The cross section of the spec, its values where no course varies them.
     section: Arc<BlendSection>,
+    /// The courses of the spec; with `section`, what two edges of one chain share.
+    courses: Arc<SectionCourses>,
+    /// The index of the spec that named the edge or that of the edge it was propagated from.
+    spec: usize,
+    /// The own section of the edge, every course over it ([`Run::section_of`]); before the courses are placed, that of
+    /// the spec.
+    own: Arc<BlendSection>,
+    /// Whether `own` is the section of the place of the edge.
+    placed: bool,
+    /// The lever of the decisions about the run, the largest size of the spec.
     radius: f64,
     opening: Opening,
     /// The rank among the edges the caller gave, in the order given; empty for an edge that propagation added.
     given: Option<usize>,
+}
+
+impl Chosen {
+    /// The ball of the check of the edge `e` over its range: the own section at the place of the sample with its
+    /// largest size as the lever where it is placed ([`Ball::of`]); before, the largest size of the spec everywhere. For
+    /// a constant spec both are its size.
+    fn ball<'a>(&'a self, world: &'a World, e: EdgeId) -> Ball<'a> {
+        if !self.placed {
+            return Ball::constant(self.radius);
+        }
+        let x = world.edge(e);
+        Ball::of(&self.own, x.curve(), (x.t0(), x.t1()))
+    }
+
+    /// The size below which the own section fails as too small where it is placed; none before, when the size of no
+    /// place is known ([`check`]).
+    fn smallest(&self) -> Option<f64> {
+        self.placed.then(|| self.own.min_size())
+    }
+
+    /// The size of the ball at the start of the edge, or at its end where `at_end`: that of the own section there where
+    /// it is placed ([`BlendSection::at`]), the lever before.
+    fn radius_at(&self, at_end: bool) -> f64 {
+        match self.placed {
+            true => self.own.at(if at_end { 1.0 } else { 0.0 }).max_size(),
+            false => self.radius,
+        }
+    }
+}
+/// The ball of the check of a range of an edge ([`check`]): its radius at a place of the range, and the lever of the
+/// decisions that must not depend on a place, the largest radius.
+///
+/// Invariant: `course` is a radius that varies, over the range of the curve it runs over, the share of the arc length
+/// from its start; `failed` holds where an arc length did not converge. Established by [`Ball::of`].
+struct Ball<'a> {
+    lever: f64,
+    course: Option<(&'a Law, &'a Curve, (f64, f64))>,
+    failed: Cell<bool>,
+}
+
+impl<'a> Ball<'a> {
+    /// The ball of one radius `radius` at every place.
+    fn constant(radius: f64) -> Ball<'static> {
+        Ball {
+            lever: radius,
+            course: None,
+            failed: Cell::new(false),
+        }
+    }
+
+    /// The ball of the section `own` over `range` of `curve`: its radius at a place the course of the ball at the
+    /// share of the arc length there ([`BlendSection::varying_ball`]), the lever its largest size; a constant section
+    /// is the ball of that size.
+    fn of(own: &'a BlendSection, curve: &'a Curve, range: (f64, f64)) -> Ball<'a> {
+        Ball {
+            lever: own.max_size(),
+            course: own.varying_ball().map(|law| (law, curve, range)),
+            failed: Cell::new(false),
+        }
+    }
+
+    /// The radius of the ball at the parameter t of the edge. Where the arc length there does not converge, the lever,
+    /// and the ball has failed ([`Ball::failed`]).
+    ///
+    /// # Cost
+    /// O(1) for a constant ball; one arc length otherwise.
+    fn at(&self, t: f64) -> f64 {
+        let Some((law, curve, (t0, t1))) = self.course else {
+            return self.lever;
+        };
+        match curve.length_share(t0, t1, t) {
+            Ok(share) => law.at(share),
+            Err(_) => {
+                self.failed.set(true);
+                self.lever
+            }
+        }
+    }
+}
+
+/// The chains of the blend, from the given ones: every edge checked, split at the places where the blend runs out
+/// inside it, continued along the tangential edges that `propagate` admits, and united where chains continue each
+/// other ([`chains_with`] without own sections known before).
+///
+/// # Errors
+/// As for [`chains_with`].
+pub(super) fn chains(
+    world: &mut World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    propagate: (impl Fn(EdgeId) -> bool, f64),
+    splits: &mut Vec<EdgePieces>,
+) -> Result<Vec<Chain>, BlendError> {
+    chains_with(world, body, specs, &BTreeMap::new(), propagate, splits)
 }
 
 /// The chains of the blend, from the given ones: every edge checked, split at the places where the blend runs out
@@ -261,95 +421,52 @@ struct Chosen {
 /// where it continues the chain and runs out; the pieces beyond are rounded where a blend can be built on them, and
 /// the propagation goes on from the far end of the edge.
 ///
+/// Where a spec has courses ([`SectionCourses`]), the edges are first checked, grown and linked with the largest size
+/// of the spec as the lever of every decision and without the test of the minimum size, which needs the value of a
+/// place. The edges of the body that the links of its edges join, through the pieces of one edge as well, are its runs
+/// ([`Run`]); its controls are placed on them, every edge is split at a control place inside it, and each edge takes the
+/// courses over it as its own section ([`Run::section_of`]). Then every edge is checked again with its own section:
+/// the minimum size against its smallest value, the opening against its largest, and the side of the ball at a place
+/// with the ball of that place; places where the blend runs out are split as before.
+///
 /// # Parameters
 /// - `world`: the world of the body; the edges of the blend are split in it.
 /// - `body`: the body whose edges are blended.
-/// - `specs`: the chains as the caller gives them: their edges, cross sections and whether unblendable edges are
-///   passed over.
+/// - `specs`: the chains as the caller gives them: their edges, cross sections, courses and whether unblendable edges
+///   are passed over.
+/// - `known`: the own sections of edges an earlier round defined, which the edges keep instead of those of their spec;
+///   an edge propagation reaches from such an edge is not admitted.
 /// - `propagate`: whether a chain continues along the given tangential edge, and the largest kink at a vertex over
 ///   which an edge is tangential, in radians ([`crate::blend::Propagation::kink`]).
 /// - `splits`: receives the splits of edges in the order they happened, also where phase A fails afterwards; the
 ///   errors and the chains name the pieces.
 ///
 /// # Preconditions
-/// Every edge belongs to `body`, and an edge given in two chains has the same cross section in both.
+/// Every edge belongs to `body`, and an edge given in two chains has the same cross section and courses in both.
 ///
 /// # Errors
 /// [`BlendError::LaminarEdge`], [`BlendError::SlitEdge`] and [`BlendError::SmoothEdge`] for an edge of a chain
 /// without `skip_unblendable`; [`BlendError::TooSmall`]; [`BlendError::ChainConflict`] where chains of different
-/// cross sections continue each other; [`BlendUnsupported::RunOut`] for an edge whose opening becomes smooth inside it
-/// without changing its sign, or over more than the sample at an end ([`check`]); [`BlendError::CannotRunOut`] for a
-/// cross section without a ball where the blend runs out.
+/// cross sections or courses continue each other; [`BlendUnsupported::RunOut`] for an edge whose opening becomes smooth
+/// inside it without changing its sign, or over more than the sample at an end ([`check`]), and for a control value of
+/// zero; [`BlendError::CannotRunOut`] for a cross section without a ball where the blend runs out;
+/// [`BlendError::ControlOffRun`], [`BlendError::ControlsCoincide`] and [`BlendError::CourseWithoutLength`] for the
+/// controls of a course.
 ///
 /// # Cost
 /// Per edge [`CONVEXITY_SAMPLES`] + 1 openings, per place where the blend runs out inside it a root search on the
 /// opening, one split and the openings of the pieces; per vertex of a chain the openings and tangents of its edges.
-pub(super) fn chains(
+/// With courses, per edge of a run an arc length, per control the search of its place and a split, and the check of
+/// every edge again, with an arc length per place of its ball.
+pub(super) fn chains_with(
     world: &mut World,
     body: BodyId,
     specs: &[BlendChainSpec],
+    known: &BTreeMap<EdgeId, Arc<BlendSection>>,
     propagate: (impl Fn(EdgeId) -> bool, f64),
     splits: &mut Vec<EdgePieces>,
 ) -> Result<Vec<Chain>, BlendError> {
-    let mut edges: BTreeMap<EdgeId, Chosen> = BTreeMap::new();
-    let mut rank = 0;
-    for spec in specs {
-        let radius = spec.section.max_size();
-        let smallest = spec.section.min_size();
-        for &edge in &spec.edges {
-            assert!(
-                world.edge(edge).lanes().all(|l| l.face().body().id() == body),
-                "the edges of a blend belong to its body"
-            );
-            let given = edges.get(&edge).and_then(|known| known.given).unwrap_or(rank);
-            rank += 1;
-            // The edge, or the pieces it splits into where the blend runs out inside it; a piece is checked again,
-            // since its own samples may find a place that those of the edge passed.
-            let mut pending = vec![edge];
-            while let Some(e) = pending.pop() {
-                let x = world.edge(e);
-                let opening = match check_for(&spec.section, world, e, (x.t0(), x.t1()), radius, smallest) {
-                    Ok(Checked::Opens(opening)) => opening,
-                    Ok(Checked::RunsOutAt { places, open }) => {
-                        let pieces = split_at(world, e, &places);
-                        pending.extend(
-                            pieces
-                                .pieces
-                                .iter()
-                                .zip(&open)
-                                .rev()
-                                .filter(|&(_, &opens)| opens)
-                                .map(|(&piece, _)| piece),
-                        );
-                        splits.push(pieces);
-                        continue;
-                    }
-                    Err(BlendError::LaminarEdge(_) | BlendError::SlitEdge(_) | BlendError::SmoothEdge(_))
-                        if spec.skip_unblendable =>
-                    {
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-                if let Some(known) = edges.get(&e) {
-                    assert!(
-                        known.section == spec.section,
-                        "an edge given in two chains has the same cross section in both"
-                    );
-                }
-                edges.insert(
-                    e,
-                    Chosen {
-                        section: spec.section.clone(),
-                        radius,
-                        opening,
-                        given: Some(given),
-                    },
-                );
-            }
-        }
-    }
-    let refused = grow(world, &mut edges, propagate, splits);
+    let Defined { edges, refused, .. } = defined(world, body, specs, known, propagate, splits)?;
     let links = links(world, &edges)?;
     let mut chains = order(world, &edges, &links);
     for chain in &mut chains {
@@ -360,6 +477,592 @@ pub(super) fn chains(
             .collect();
     }
     Ok(chains)
+}
+
+/// The edges of the blend as phase A chooses them, before [`links`] joins them into chains.
+///
+/// Invariant: every edge is an edge of the world [`defined`] split; every vertex of `controls` is a vertex of a chosen
+/// edge with courses. Established by [`defined`].
+struct Defined {
+    /// The chosen edges, each with its own section.
+    edges: BTreeMap<EdgeId, Chosen>,
+    /// The ends of chosen edges where propagation was refused, with the reason.
+    refused: BTreeMap<End, BlendError>,
+    /// The vertices at control places with the controls placed there.
+    controls: BTreeMap<VertexId, Vec<ControlRef>>,
+}
+
+/// The chosen edges of [`chains_with`], from the same arguments, without the links between them.
+///
+/// # Errors
+/// Those of [`chains_with`] but [`BlendError::ChainConflict`] between chains that are not one group of courses.
+///
+/// # Cost
+/// That of [`chains_with`] without its links and its order.
+fn defined(
+    world: &mut World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    known: &BTreeMap<EdgeId, Arc<BlendSection>>,
+    propagate: (impl Fn(EdgeId) -> bool, f64),
+    splits: &mut Vec<EdgePieces>,
+) -> Result<Defined, BlendError> {
+    let input = world.clone();
+    let mut edges: BTreeMap<EdgeId, Chosen> = BTreeMap::new();
+    let mut rank = 0;
+    for (k, spec) in specs.iter().enumerate() {
+        let courses = Arc::new(spec.courses.clone());
+        let radius = spec.edges.iter().filter_map(|e| known.get(e)).fold(
+            spec.courses.largest_size(&spec.section),
+            |most, own| {
+                larger_exact(
+                    most,
+                    own.max_size(),
+                    "sizes as given, the largest of which; a tie changes nothing",
+                )
+            },
+        );
+        for &edge in &spec.edges {
+            assert!(
+                world.edge(edge).lanes().all(|l| l.face().body().id() == body),
+                "the edges of a blend belong to its body"
+            );
+            let given = edges.get(&edge).and_then(|known| known.given).unwrap_or(rank);
+            rank += 1;
+            let own = known.get(&edge);
+            let chosen = Chosen {
+                section: spec.section.clone(),
+                courses: courses.clone(),
+                spec: k,
+                own: own.cloned().unwrap_or_else(|| spec.section.clone()),
+                placed: spec.courses.is_constant() || own.is_some(),
+                radius,
+                opening: Opening {
+                    run_outs: [None, None],
+                    convex: false,
+                },
+                given: Some(given),
+            };
+            if let Some(known) = edges.get(&edge) {
+                assert!(
+                    known.section == spec.section && known.courses == courses,
+                    "an edge given in two chains has the same cross section and courses in both"
+                );
+            }
+            // The edge, or the pieces it splits into where the blend runs out inside it; a piece is checked again,
+            // since its own samples may find a place that those of the edge passed.
+            let found = checked_pieces(world, edge, chosen, splits, |error| {
+                matches!(
+                    error,
+                    BlendError::LaminarEdge(_) | BlendError::SlitEdge(_) | BlendError::SmoothEdge(_)
+                ) && spec.skip_unblendable
+            })?;
+            edges.extend(found);
+        }
+    }
+    let refused = grow(world, &mut edges, propagate, splits);
+    let mut controls = BTreeMap::new();
+    if specs.iter().any(|s| !s.courses.is_constant()) {
+        controls = place_courses(&input, world, specs, &mut edges, splits)?;
+        check_placed_courses(world, &mut edges, splits)?;
+    }
+    Ok(Defined {
+        edges,
+        refused,
+        controls,
+    })
+}
+
+/// The places of the courses of `specs` on the edges of `body` that a blend of them would round
+/// ([`crate::OperationsWorld::course_markers`]): phase A on a copy of `world`, then every vertex of an edge with courses
+/// once, with the size of its section there and the controls placed there.
+///
+/// # Errors
+/// Those of [`chains_with`] but [`BlendError::ChainConflict`] between chains that are not one group of courses.
+///
+/// # Cost
+/// That of phase A on a copy of the world, which is O(1) until written; per vertex of an edge with courses one value
+/// of its law.
+pub(super) fn course_markers(
+    world: &World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    propagate: (impl Fn(EdgeId) -> bool, f64),
+) -> Result<Vec<CourseMarker>, BlendError> {
+    let input = world;
+    let mut world = world.clone();
+    let Defined { edges, controls, .. } =
+        defined(&mut world, body, specs, &BTreeMap::new(), propagate, &mut Vec::new())?;
+    let mut markers: BTreeMap<VertexId, CourseMarker> = BTreeMap::new();
+    for (&e, chosen) in edges.iter().filter(|(_, c)| !c.courses.is_constant()) {
+        let edge = world.edge(e);
+        for (vertex, at_end) in [(edge.start(), false), (edge.end(), true)] {
+            let Some(vertex) = vertex else { continue };
+            markers.entry(vertex.id()).or_insert_with(|| CourseMarker {
+                spec: chosen.spec,
+                point: vertex.point(),
+                vertex: input.vertices().try_get(vertex.id()).map(|_| vertex.id()),
+                size: chosen.radius_at(at_end),
+                controls: controls.get(&vertex.id()).cloned().unwrap_or_default(),
+            });
+        }
+    }
+    Ok(markers.into_values().collect())
+}
+
+/// The edge `edge` checked with `chosen` ([`check_for`]), or the pieces it splits into where the blend runs out inside
+/// it, each checked again and taking the part of the own section over it: the pieces that open, with their openings.
+/// An error for which `pass` holds drops the edge.
+///
+/// # Errors
+/// That of the check of the edge or a piece, unless `pass` holds for it; [`BlendError::CourseWithoutLength`] for the
+/// part of a course over a piece; [`BlendUnsupported::RunOut`] for a piece whose placed course varies and whose
+/// supports become tangent at an end ([`RunOut::Tangent`]), where the plane of the cross section is the limit of the
+/// planes beside it, which the blend surface does not build.
+///
+/// # Cost
+/// That of [`check`] per piece, one split per place where the blend runs out, four arc lengths per piece of a course
+/// that varies.
+fn checked_pieces(
+    world: &mut World,
+    edge: EdgeId,
+    chosen: Chosen,
+    splits: &mut Vec<EdgePieces>,
+    pass: impl Fn(&BlendError) -> bool,
+) -> Result<Vec<(EdgeId, Chosen)>, BlendError> {
+    let mut found = Vec::new();
+    let mut pending = vec![(edge, chosen)];
+    while let Some((e, chosen)) = pending.pop() {
+        let x = world.edge(e);
+        let range = (x.t0(), x.t1());
+        let checked = check_for(&chosen.own, world, e, range, &chosen.ball(world, e), chosen.smallest());
+        match checked {
+            Ok(Checked::Opens(opening)) => {
+                let varies = chosen.placed && !chosen.own.is_constant();
+                if varies && opening.run_outs.contains(&Some(RunOut::Tangent)) {
+                    return Err(BlendError::Unsupported(BlendUnsupported::RunOut(e)));
+                }
+                found.push((e, Chosen { opening, ..chosen }));
+            }
+            Ok(Checked::RunsOutAt { places, open }) => {
+                let pieces = split_at(world, e, &places);
+                let mut parts = Vec::new();
+                for (&piece, &opens) in pieces.pieces.iter().zip(&open) {
+                    if !opens {
+                        continue;
+                    }
+                    let p = world.edge(piece);
+                    let own = part_of(p.curve(), &chosen.own, piece, range, (p.t0(), p.t1()))?;
+                    parts.push((piece, Chosen { own, ..chosen.clone() }));
+                }
+                pending.extend(parts.into_iter().rev());
+                splits.push(pieces);
+            }
+            Err(error) if pass(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(found)
+}
+
+/// The part of the section `own` over the range `whole` of the curve `curve` of the edge `edge` that a blend over the
+/// range `part` takes: every course restricted to the shares of the arc length over `whole` at the ends of `part`
+/// ([`Curve::length_share`], [`BlendSection::restricted`]), which lie below 0 and above 1 where the part reaches beyond
+/// the edge; `own` itself where it is constant or the part is the whole.
+///
+/// # Errors
+/// [`BlendError::CourseWithoutLength`] for `edge` where an arc length does not converge.
+///
+/// # Cost
+/// O(1) for a constant section and for the whole; otherwise two arc lengths per end of the part inside the range.
+fn part_of(
+    curve: &Curve,
+    own: &Arc<BlendSection>,
+    edge: EdgeId,
+    whole: (f64, f64),
+    part: (f64, f64),
+) -> Result<Arc<BlendSection>, BlendError> {
+    if own.is_constant() || equal_exact(&part, &whole, "parameters of one curve, as split or as given") {
+        return Ok(own.clone());
+    }
+    let share = |t: f64| {
+        curve
+            .length_share(whole.0, whole.1, t)
+            .map_err(|_| BlendError::CourseWithoutLength(edge))
+    };
+    Ok(BlendSection::restricted(own, share(part.0)?, share(part.1)?))
+}
+
+/// A run of a group of specs with the places of its courses on it: those of the size, then those of the rho.
+type PlacedRun = (Run, [Vec<Placed>; 2]);
+
+/// The courses of the specs placed on their runs (see [`chains_with`]): the specs of one cross section and one course
+/// are one group, as a caller that gives the edges of one set in specs of their own gives them; the runs of each group
+/// from the links of its edges, through the pieces of one edge of `input` as well; its controls placed on them, the
+/// places of the size first and those of the rho at them where they are one; every chosen piece split at the control
+/// places inside it; and every chosen edge of a run given the section of the courses over it, `placed`.
+///
+/// # Errors
+/// [`BlendError::ChainConflict`] from the links; [`BlendError::ControlOffRun`] for a control on no run of its group,
+/// named by the first spec of the group;
+/// [`BlendError::ControlsCoincide`], [`BlendError::CourseWithoutLength`] and [`BlendUnsupported::RunOut`] for a
+/// control value of zero ([`course::places_on`]).
+///
+/// # Cost
+/// The links of the edges and two lineages of the splits; per run an arc length per edge, per control the search of
+/// its place, per edge with control places inside it one split, and per piece two arc lengths.
+fn place_courses(
+    input: &World,
+    world: &mut World,
+    specs: &[BlendChainSpec],
+    edges: &mut BTreeMap<EdgeId, Chosen>,
+    splits: &mut Vec<EdgePieces>,
+) -> Result<BTreeMap<VertexId, Vec<ControlRef>>, BlendError> {
+    let links = links(world, edges)?;
+    let lineage = Lineage::new(input, world, splits);
+    let root = |e: EdgeId| lineage.edge(e).unwrap_or(e);
+    // The groups of specs with courses, each by its first spec.
+    let mut groups: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (k, spec) in specs.iter().enumerate().filter(|(_, s)| !s.courses.is_constant()) {
+        let first = groups
+            .keys()
+            .copied()
+            .find(|&g| specs[g].section == spec.section && specs[g].courses == spec.courses)
+            .unwrap_or(k);
+        groups.entry(first).or_default().insert(k);
+    }
+    // Per group, its runs, each with the places of both courses.
+    let mut courses: Vec<(usize, Vec<PlacedRun>)> = Vec::new();
+    for (&k, group) in &groups {
+        let spec = &specs[k];
+        let mine: BTreeSet<EdgeId> = edges
+            .iter()
+            .filter(|(_, c)| group.contains(&c.spec))
+            .map(|(&e, _)| e)
+            .collect();
+        let mut found = [BTreeSet::new(), BTreeSet::new()];
+        let mut runs = Vec::new();
+        for run in runs_of(input, world, &mine, &links, &root)? {
+            // The vertices of the run, and those where phase A split its edges, are anchors of the control places.
+            let mut anchors = run.vertices(input);
+            for &(e, _) in run.edges() {
+                anchors.extend(split_vertices(input, world, &lineage, &run, e)?);
+            }
+            let refs = |course| move |index| ControlRef { spec: k, course, index };
+            let size = places_on(
+                input,
+                &run,
+                &spec.courses.size,
+                (refs(CourseKind::Size), &anchors),
+                &mut found[0],
+            )?;
+            anchors.extend(size.iter().map(|p| p.place));
+            let rho = places_on(
+                input,
+                &run,
+                &spec.courses.rho,
+                (refs(CourseKind::Rho), &anchors),
+                &mut found[1],
+            )?;
+            runs.push((run, [size, rho]));
+        }
+        for (course, controls, found) in [
+            (CourseKind::Size, &spec.courses.size, &found[0]),
+            (CourseKind::Rho, &spec.courses.rho, &found[1]),
+        ] {
+            if let Some(index) = (0..controls.len()).find(|i| !found.contains(i)) {
+                return Err(BlendError::ControlOffRun(ControlRef { spec: k, course, index }));
+            }
+        }
+        courses.push((k, runs));
+    }
+    // Every chosen piece split at the control places inside it; the vertices there at the arc length of their place.
+    let mut at_control: BTreeMap<VertexId, f64> = BTreeMap::new();
+    for (_, runs) in &courses {
+        let mut inside: BTreeMap<EdgeId, Vec<(f64, f64)>> = BTreeMap::new();
+        for p in runs.iter().flat_map(|(_, placed)| placed.iter().flatten()) {
+            if let Some(t) = p.place.inside {
+                inside.entry(p.place.edge).or_default().push((t, p.place.s));
+            }
+        }
+        for (e, mut places) in inside {
+            places.sort_by(|a, b| compare_exact(a.0, b.0, "parameters of places of one curve, apart or one"));
+            places.dedup_by(|a, b| equal_exact(&a.1, &b.1, "the arc length of an anchor a place took"));
+            for piece in lineage.pieces(world, e) {
+                if edges.contains_key(&piece) {
+                    split_at_controls(world, edges, splits, (piece, &places), &mut at_control);
+                }
+            }
+        }
+    }
+    let lineage = Lineage::new(input, world, splits);
+    // The controls at their vertices: a place at a vertex at that vertex, one inside an edge at the vertex its split
+    // made, which carries the arc length of the place.
+    let mut controls: BTreeMap<VertexId, Vec<ControlRef>> = BTreeMap::new();
+    for (k, runs) in &courses {
+        for (_, placed) in runs {
+            for (course, places) in [CourseKind::Size, CourseKind::Rho].into_iter().zip(placed) {
+                for p in places {
+                    let at = p.place.vertex.or_else(|| {
+                        at_control
+                            .iter()
+                            .find(|(_, s)| equal_exact(*s, &p.place.s, "the arc length a split took from its place"))
+                            .map(|(&v, _)| v)
+                    });
+                    if let Some(v) = at {
+                        controls.entry(v).or_default().push(ControlRef {
+                            spec: *k,
+                            course,
+                            index: p.index,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    for (k, runs) in &courses {
+        let spec = &specs[*k];
+        let group = &groups[k];
+        for (run, [size, rho]) in runs {
+            let values = |p: &Vec<Placed>| p.iter().map(|c| (c.place.s, c.value)).collect::<Vec<(f64, f64)>>();
+            let (size, rho) = (values(size), values(rho));
+            for &(e, _) in run.edges() {
+                let edge = input.edge(e);
+                for piece in lineage.pieces(world, e) {
+                    let Some(chosen) = edges.get(&piece).filter(|c| group.contains(&c.spec)) else {
+                        continue;
+                    };
+                    let x = world.edge(piece);
+                    let s = |vertex: Option<VertexRef<'_>>, t: f64| -> Result<f64, BlendError> {
+                        if let Some(&s) = vertex.and_then(|v| at_control.get(&v.id())) {
+                            return Ok(s);
+                        }
+                        let share = edge
+                            .curve()
+                            .length_share(edge.t0(), edge.t1(), t)
+                            .map_err(|_| BlendError::CourseWithoutLength(e))?;
+                        Ok(run.arc_length_at(e, share))
+                    };
+                    let ends = (s(x.start(), x.t0())?, s(x.end(), x.t1())?);
+                    let own = run.section_of(&chosen.section, (&size, &rho), spec.courses.transition, ends);
+                    edges.insert(
+                        piece,
+                        Chosen {
+                            own,
+                            placed: true,
+                            ..chosen.clone()
+                        },
+                    );
+                }
+            }
+        }
+    }
+    Ok(controls)
+}
+
+/// The vertices where phase A split the edge `e` of `input`, an edge of `run`, as places on the run: the ends of its
+/// pieces in `world` inside it.
+///
+/// # Errors
+/// [`BlendError::CourseWithoutLength`] where the arc length of the edge does not converge.
+///
+/// # Cost
+/// Per piece two arc lengths.
+fn split_vertices(
+    input: &World,
+    world: &World,
+    lineage: &Lineage,
+    run: &Run,
+    e: EdgeId,
+) -> Result<Vec<RunPlace>, BlendError> {
+    let edge = input.edge(e);
+    let pieces = lineage.pieces(world, e);
+    let mut places = Vec::new();
+    for &piece in pieces.iter().skip(1) {
+        let x = world.edge(piece);
+        let Some(vertex) = x.start() else { continue };
+        let share = edge
+            .curve()
+            .length_share(edge.t0(), edge.t1(), x.t0())
+            .map_err(|_| BlendError::CourseWithoutLength(e))?;
+        places.push(RunPlace {
+            s: run.arc_length_at(e, share),
+            edge: e,
+            inside: None,
+            vertex: Some(vertex.id()),
+            tol: x.largest_tolerance(),
+        });
+    }
+    Ok(places)
+}
+
+/// The runs of the edges `mine` of one spec: the edges of `input` they are or are pieces of (`root`), joined where the
+/// links join two of their pieces at a vertex of `input`, each in order with its direction along the run; a run closes
+/// where its links lead around, and a ring edge alone is closed. The links do not pass a place where the blend runs out
+/// and an edge that is not blended: a run ends there, and the pieces of one edge split where the blend runs out inside
+/// it stay on one run.
+///
+/// # Errors
+/// [`BlendError::CourseWithoutLength`] for an edge without an arc length ([`Run::new`]).
+///
+/// # Cost
+/// O(edges · log edges) and an arc length per edge.
+fn runs_of(
+    input: &World,
+    world: &World,
+    mine: &BTreeSet<EdgeId>,
+    links: &BTreeMap<End, End>,
+    root: &impl Fn(EdgeId) -> EdgeId,
+) -> Result<Vec<Run>, BlendError> {
+    // Per end of an edge of the input, the end of the edge of the input it goes on into.
+    let mut next: BTreeMap<End, End> = BTreeMap::new();
+    let end_of = |piece: EdgeId, at_end: bool| -> Option<End> {
+        let r = root(piece);
+        let x = world.edge(piece);
+        let v = if at_end { x.end() } else { x.start() }?.id();
+        let e = input.edge(r);
+        if e.end().is_some_and(|x| x.id() == v) {
+            Some((r, true))
+        } else if e.start().is_some_and(|x| x.id() == v) {
+            Some((r, false))
+        } else {
+            None
+        }
+    };
+    for (&a, &b) in links {
+        if !mine.contains(&a.0) || !mine.contains(&b.0) {
+            continue;
+        }
+        if let (Some(from), Some(to)) = (end_of(a.0, a.1), end_of(b.0, b.1))
+            && from.0 != to.0
+        {
+            next.insert(from, to);
+        }
+    }
+    let roots: BTreeSet<EdgeId> = mine.iter().map(|&e| root(e)).collect();
+    let mut done: BTreeSet<EdgeId> = BTreeSet::new();
+    let mut runs = Vec::new();
+    for &first in &roots {
+        if done.contains(&first) {
+            continue;
+        }
+        // Back to the free end of the run, or around it once.
+        let mut start: End = (first, false);
+        let mut closed = false;
+        while let Some(&(e, at_end)) = next.get(&start) {
+            if e == first {
+                closed = true;
+                break;
+            }
+            start = (e, !at_end);
+        }
+        // From the free end on: an edge whose free end is its start runs along the run, and leaves it at its end.
+        let mut at: End = if closed { (first, true) } else { (start.0, !start.1) };
+        let mut list = vec![at];
+        done.insert(at.0);
+        while let Some(&(e, at_end)) = next.get(&at) {
+            if !done.insert(e) {
+                break;
+            }
+            // Entered at its start, an edge runs along the run and leaves it at its end.
+            at = (e, !at_end);
+            list.push(at);
+        }
+        let ring = input.edge(first).is_ring();
+        runs.push(Run::new(input, list, closed || ring)?);
+    }
+    Ok(runs)
+}
+
+/// The chosen piece `piece` split at the control places `places` inside it, each a parameter of its curve with its arc
+/// length along the run, ascending: the pieces chosen as it was, the first with the run-out of its start and the last
+/// with that of its end; the vertex at each place into `at_control` with its arc length. A ring becomes closed at its
+/// first place. Places that are not inside the piece, or not apart from its ends ([`Place::apart_from`]), are passed
+/// over.
+///
+/// # Cost
+/// One vertex and one split per place.
+fn split_at_controls(
+    world: &mut World,
+    edges: &mut BTreeMap<EdgeId, Chosen>,
+    splits: &mut Vec<EdgePieces>,
+    (piece, places): (EdgeId, &[(f64, f64)]),
+    at_control: &mut BTreeMap<VertexId, f64>,
+) {
+    let x = world.edge(piece);
+    let ring = x.is_ring();
+    let largest = x.largest_tolerance();
+    let ends = [Place::on(x, x.t0(), 0.0), Place::on(x, x.t1(), 0.0)];
+    let inside: Vec<(Place, f64)> = places
+        .iter()
+        .filter(|&&(t, _)| {
+            ring || (compare_exact(x.t0(), t, "parameters of one curve, as split and as found") == Ordering::Less
+                && compare_exact(t, x.t1(), "parameters of one curve, as split and as found") == Ordering::Less)
+        })
+        .map(|&(t, s)| (Place::on(x, t, 0.0), s))
+        .filter(|(place, _)| ring || ends.iter().all(|end| end.apart_from(place, largest)))
+        .collect();
+    if inside.is_empty() {
+        return;
+    }
+    let chosen = edges.remove(&piece).expect("the piece is chosen");
+    let at: Vec<Place> = inside.iter().map(|&(place, _)| place).collect();
+    let pieces = split_at(world, piece, &at);
+    let n = pieces.pieces.len();
+    for (i, &p) in pieces.pieces.iter().enumerate() {
+        // An open edge: the place i at the end of the piece i; a ring closed at its first place: at its start.
+        let vertex = if ring {
+            world.edge(p).start()
+        } else {
+            world.edge(p).end()
+        };
+        if let (Some(vertex), Some(&(_, s))) = (vertex, inside.get(i)) {
+            at_control.insert(vertex.id(), s);
+        }
+        let [start, end] = chosen.opening.run_outs;
+        let run_outs = match ring {
+            true => [None, None],
+            false => [if i == 0 { start } else { None }, if i + 1 == n { end } else { None }],
+        };
+        edges.insert(
+            p,
+            Chosen {
+                opening: Opening {
+                    run_outs,
+                    ..chosen.opening
+                },
+                ..chosen.clone()
+            },
+        );
+    }
+    splits.push(pieces);
+}
+
+/// Every edge of a spec with courses checked again with its placed section (see [`chains_with`]): the minimum size
+/// against its smallest value, the side at a sample with the ball of its place; split where the blend runs out inside
+/// it.
+///
+/// # Errors
+/// That of the check of an edge ([`checked_pieces`]).
+///
+/// # Cost
+/// That of [`checked_pieces`] per edge.
+fn check_placed_courses(
+    world: &mut World,
+    edges: &mut BTreeMap<EdgeId, Chosen>,
+    splits: &mut Vec<EdgePieces>,
+) -> Result<(), BlendError> {
+    let again: Vec<EdgeId> = edges
+        .iter()
+        .filter(|(_, c)| !c.courses.is_constant())
+        .map(|(&e, _)| e)
+        .collect();
+    for e in again {
+        let chosen = edges.remove(&e).expect("an edge of the map");
+        let found = checked_pieces(world, e, chosen, splits, |_| false)?;
+        edges.extend(found);
+    }
+    Ok(())
 }
 
 /// [`chains`] on a copy of `world`, for tests whose blends run out inside no edge, so that the chains hold for `world`
@@ -384,15 +1087,22 @@ pub(super) fn chains_of_whole_edges(
 /// ball fails with [`BlendError::CannotRunOut`], at the end that runs out, at the first place inside the range where
 /// the blend would run out, or else at the middle of the range. The straight line keeps the distance of its contact
 /// points and would lie on the supports there.
+///
+/// # Errors
+/// Those of [`check`]; [`BlendError::CourseWithoutLength`] where the ball did not find its radius at a place
+/// ([`Ball::at`]).
 fn check_for(
     section: &BlendSection,
     world: &World,
     edge: EdgeId,
     range: (f64, f64),
-    radius: f64,
-    smallest: f64,
+    ball: &Ball<'_>,
+    smallest: Option<f64>,
 ) -> Result<Checked, BlendError> {
-    let result = check(world, edge, range, radius, smallest);
+    let result = check(world, edge, range, ball, smallest);
+    if ball.failed.get() {
+        return Err(BlendError::CourseWithoutLength(edge));
+    }
     if section.rolls_a_ball() {
         return result;
     }
@@ -451,7 +1161,13 @@ fn check_for(
 /// ball at each sample where the band is narrow enough for a contact curve to meet the edge ([`side_at`]); per place a
 /// root search by bisection down to the parameter resolution, about 50 openings, or about 50 cross sections where one
 /// contact curve crosses the edge.
-fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: f64) -> Result<Checked, BlendError> {
+fn check(
+    world: &World,
+    edge: EdgeId,
+    range: (f64, f64),
+    ball: &Ball<'_>,
+    smallest: Option<f64>,
+) -> Result<Checked, BlendError> {
     let e = world.edge(edge);
     if e.lanes().count() != 2 {
         return Err(BlendError::LaminarEdge(edge));
@@ -465,20 +1181,22 @@ fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: 
     let largest = e.largest_tolerance();
     // A measured length: within the tolerance (of the edge and its vertices) of the minimum size it does not surely
     // reach it, and fails as below it.
-    match compare_with_tolerance(smallest, MIN_FEATURE_FACTOR * largest, largest) {
-        Comparison::Less | Comparison::Within => return Err(BlendError::TooSmall(edge)),
-        Comparison::Greater => {}
+    if let Some(smallest) = smallest {
+        match compare_with_tolerance(smallest, MIN_FEATURE_FACTOR * largest, largest) {
+            Comparison::Less | Comparison::Within => return Err(BlendError::TooSmall(edge)),
+            Comparison::Greater => {}
+        }
     }
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(edge));
     let openings: Vec<(f64, Option<(bool, f64)>)> = part_bounds(range.0, range.1, CONVEXITY_SAMPLES - 1)
-        .map(|t| (t, opening(e, t, radius)))
+        .map(|t| (t, opening(e, t, ball.lever)))
         .collect();
     if openings.iter().all(|&(_, opens)| opens.is_none()) {
         return Err(BlendError::SmoothEdge(edge));
     }
     let sides: Vec<Option<Side>> = openings
         .iter()
-        .map(|&(t, opens)| opens.and_then(|o| side_at(e, t, radius, o)))
+        .map(|&(t, opens)| opens.and_then(|o| side_at(e, t, ball.at(t), o)))
         .collect();
     let samples: Vec<(f64, Option<bool>)> = openings
         .iter()
@@ -533,7 +1251,7 @@ fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: 
         let Some(convex) = samples[next].1 else {
             continue;
         };
-        match meeting_near_end(e, (samples[end].0, samples[next].0), radius, convex)? {
+        match meeting_near_end(e, (samples[end].0, samples[next].0), ball, convex)? {
             Meeting::AtEnd(how) => runs_out[k] = Some(how),
             Meeting::Inside { t, width, tangent } => {
                 let place = Place::where_one_meets(e, t, width);
@@ -654,18 +1372,23 @@ enum Meeting {
 /// opening, about 50 openings; a bisection down to the parameter resolution on the cross sections per contact curve
 /// that crosses the edge, about 50; where the faces open to the other side at the end, instead a bisection on the
 /// opening, about 50 openings.
-fn meeting_near_end(e: EdgeRef<'_>, (end, next): (f64, f64), radius: f64, convex: bool) -> Result<Meeting, BlendError> {
+fn meeting_near_end(
+    e: EdgeRef<'_>,
+    (end, next): (f64, f64),
+    ball: &Ball<'_>,
+    convex: bool,
+) -> Result<Meeting, BlendError> {
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
     let tol = e.tolerance();
     let (lo, hi) = match compare_exact(end, next, "two samples of one range, constructed in its order") {
         Ordering::Less => (end, next),
         Ordering::Greater | Ordering::Equal => (next, end),
     };
-    let (asked, tangent) = match opening(e, end, radius) {
+    let (asked, tangent) = match opening(e, end, ball.lever) {
         None => {
             // The band of the opening against the tolerance of the edge, by which the faces open: it is wider at
             // `next`, which opens, and no wider at the end, which does not.
-            let band = |t: f64| (e.convexity(t).signed_angle().abs() * radius - tol, 0.0);
+            let band = |t: f64| (e.convexity(t).signed_angle().abs() * ball.at(t) - tol, 0.0);
             let closes = Roots::find_in(band, lo, hi, 0.0).expect("the opening between two faces is finite");
             (closes, true)
         }
@@ -676,7 +1399,7 @@ fn meeting_near_end(e: EdgeRef<'_>, (end, next): (f64, f64), radius: f64, convex
         }
         Some(_) => (end, false),
     };
-    let at_asked = clearances(e, asked, radius, convex).map_err(|_| unsupported())?;
+    let at_asked = clearances(e, asked, ball.at(asked), convex).map_err(|_| unsupported())?;
     let crossing: Vec<usize> = (0..2)
         .filter(|&side| classify(at_asked[side], tol) == Comparison::Less)
         .collect();
@@ -687,7 +1410,7 @@ fn meeting_near_end(e: EdgeRef<'_>, (end, next): (f64, f64), radius: f64, convex
             closing(e, at_asked, convex)
         }));
     }
-    let at_next = clearances(e, next, radius, convex).map_err(|_| unsupported())?;
+    let at_next = clearances(e, next, ball.at(next), convex).map_err(|_| unsupported())?;
     let mut nearest: Option<f64> = None;
     for side in crossing {
         // Surely beyond the edge at the place asked and surely on its side at the next sample: the contact curve
@@ -695,7 +1418,7 @@ fn meeting_near_end(e: EdgeRef<'_>, (end, next): (f64, f64), radius: f64, convex
         if classify(at_next[side], tol) != Comparison::Greater {
             return Err(unsupported());
         }
-        let clearance = |t: f64| (clearances(e, t, radius, convex).map_or(f64::NAN, |c| c[side]), 0.0);
+        let clearance = |t: f64| (clearances(e, t, ball.at(t), convex).map_or(f64::NAN, |c| c[side]), 0.0);
         let (from_asked, from_next) = ((asked, (at_asked[side], 0.0)), (next, (at_next[side], 0.0)));
         let found = match compare_exact(
             asked,
@@ -720,7 +1443,7 @@ fn meeting_near_end(e: EdgeRef<'_>, (end, next): (f64, f64), radius: f64, convex
         }
     }
     let t = nearest.expect("a contact curve crosses the edge");
-    let [left, right] = clearances(e, t, radius, convex).map_err(|_| unsupported())?;
+    let [left, right] = clearances(e, t, ball.at(t), convex).map_err(|_| unsupported())?;
     Ok(Meeting::Inside {
         t,
         width: left + right,
@@ -787,33 +1510,33 @@ fn clearances(e: EdgeRef<'_>, t: f64, radius: f64, convex: bool) -> Result<[f64;
     Ok([-left, right])
 }
 
-/// The side the edge opens to at t, convex or not, with the band of the opening, its angle times the radius: how far
-/// apart its contact points lie. Empty where it does not open: within the tolerance of the edge the band is zero, the
-/// contact points lie closer than it.
+/// The side the edge opens to at t, convex or not, with the angle of the opening. Empty where it does not open for
+/// the ball of radius `radius`: within the tolerance of the edge its band, the angle times the radius, how far apart
+/// its contact points lie, is zero, the contact points lie closer than it.
 fn opening(e: EdgeRef<'_>, t: f64, radius: f64) -> Option<(bool, f64)> {
     let (convex, angle) = match e.convexity(t) {
         Convexity::Convex(angle) => (true, angle),
         Convexity::Concave(angle) => (false, angle),
         Convexity::Smooth => return None,
     };
-    let band = angle * radius;
-    match classify(band, e.tolerance()) {
-        Comparison::Greater => Some((convex, band)),
+    match classify(angle * radius, e.tolerance()) {
+        Comparison::Greater => Some((convex, angle)),
         Comparison::Less | Comparison::Within => None,
     }
 }
 
 /// The side the ball of radius `radius` opens to at t, convex or not, where it touches both supports each surely on
-/// its side of the edge; empty where it does not. `opening` is the opening of the edge there ([`opening`]). Where its
-/// band is wider than the band within which a contact curve can meet the edge ([`search_bound`]), the opening tells
+/// its side of the edge; empty where it does not. `opening` is the opening of the edge there ([`opening`]), its side
+/// and angle; its band is the angle times the radius. Where its band is wider than the band within which a contact curve can meet the edge ([`search_bound`]), the opening tells
 /// the side; within it the cross section of the ball does: each contact point farther than the tolerance of the edge on
 /// its side ([`clearances`]). Empty also where no ball touches both supports there. With the side, the width of the
 /// cross section ([`Side`]).
 ///
 /// # Cost
 /// The bound, the second derivatives of both supports; within it a cross section, about a dozen Newton solves.
-fn side_at(e: EdgeRef<'_>, t: f64, radius: f64, (convex, band): (bool, f64)) -> Option<Side> {
+fn side_at(e: EdgeRef<'_>, t: f64, radius: f64, (convex, angle): (bool, f64)) -> Option<Side> {
     let tol = e.tolerance();
+    let band = angle * radius;
     // The band against its bound for the search, a bound and no decision: within the tolerance the cross section
     // decides as below it.
     match compare_with_tolerance(band, search_bound(e, t, radius, convex), tol) {
@@ -1214,6 +1937,10 @@ fn grow(
     let mut queue: Vec<EdgeId> = edges.keys().copied().collect();
     while let Some(e) = queue.pop() {
         let blended = edges[&e].clone();
+        // A course that varies over the edge says nothing about the edges beyond it.
+        if !blended.own.is_constant() {
+            continue;
+        }
         let edge = world.edge(e);
         let vertices: Vec<(VertexId, bool)> = [(edge.start(), false), (edge.end(), true)]
             .into_iter()
@@ -1314,12 +2041,12 @@ fn continuation(
     let mut cut = None;
     let opening = loop {
         match check_for(
-            &blended.section,
+            &blended.own,
             world,
             f,
             range,
-            blended.radius,
-            blended.section.min_size(),
+            &blended.ball(world, f),
+            blended.smallest(),
         )? {
             Checked::Opens(opening) => break opening,
             Checked::RunsOutAt { places, open } => {
@@ -1341,7 +2068,7 @@ fn continuation(
             }
         }
     };
-    if !runs_out_cleanly(world, f, range, &blended.section, &opening) {
+    if !runs_out_cleanly(world, f, range, &blended.own, &opening) {
         return Err(BlendError::Unsupported(BlendUnsupported::RunOut(f)));
     }
     Ok((opening.convex == blended.opening.convex).then_some((opening, cut)))
@@ -1391,10 +2118,16 @@ fn open_pieces(
     while let Some(e) = pending.pop() {
         let x = world.edge(e);
         let range = (x.t0(), x.t1());
-        let smallest = blended.section.min_size();
-        match check_for(&blended.section, world, e, range, blended.radius, smallest) {
+        match check_for(
+            &blended.own,
+            world,
+            e,
+            range,
+            &blended.ball(world, e),
+            blended.smallest(),
+        ) {
             Ok(Checked::Opens(opening)) => {
-                if runs_out_cleanly(world, e, range, &blended.section, &opening) {
+                if runs_out_cleanly(world, e, range, &blended.own, &opening) {
                     found.push((e, opening));
                 }
             }
@@ -1480,18 +2213,20 @@ fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End
                 .iter()
                 .copied()
                 .filter(|&b| {
-                    let radius = edges[&a.0].radius;
+                    let chosen = &edges[&a.0];
                     b != a
-                        && continues(world, a.0, b.0, v, radius)
-                        && meet_at_the_cross_section(world, a.0, b.0, v, radius)
+                        && continues(world, a.0, b.0, v, chosen.radius)
+                        && meet_at_the_cross_section(world, a.0, b.0, v, chosen.radius_at(a.1))
                 })
                 .collect();
             if let [b] = partners[..] {
                 // Two ends of the same kind: the edges run against each other through the vertex, and the side that is
                 // left of one is right of the other. Their sections then describe one chord swapped.
-                let (first, second) = (&edges[&a.0].section, &edges[&b.0].section);
+                let (first, second) = (&edges[&a.0], &edges[&b.0]);
                 let opposed = a.1 == b.1;
-                if first != second && !(opposed && *first == BlendSection::swapped(second)) {
+                let same = first.section == second.section
+                    || (opposed && *first.section == *BlendSection::swapped(&second.section));
+                if !same || first.courses != second.courses {
                     return Err(BlendError::ChainConflict(v));
                 }
                 links.insert(a, b);
@@ -1554,21 +2289,25 @@ fn order(world: &World, edges: &BTreeMap<EdgeId, Chosen>, links: &BTreeMap<End, 
             continue;
         }
         let (list, along, joints, closed) = walk(e, !at_end, &mut done);
-        chains.push(chain(edges, list, along, joints, closed));
+        chains.push(chain(world, edges, list, along, joints, closed));
     }
     for &e in edges.keys() {
         if !done.contains(&e) {
             let (list, along, joints, closed) = walk(e, true, &mut done);
-            chains.push(chain(edges, list, along, joints, closed));
+            chains.push(chain(world, edges, list, along, joints, closed));
         }
     }
     chains
 }
 
-/// The chain of `list` with the cross section and the opening of its first edge, shared by all by the links. Its
-/// direction is that of the edge among them the caller gave first, along its own parameter, so that it does not depend
-/// on the order in which the walk found its edges (`along`, each edge along the walk); on a closed chain too.
+/// The chain of `list` with the cross section and the opening of its first edge, shared by all by the links, and the
+/// own section of every edge over its range in `world`, read in the direction of the chain as its section is: an edge
+/// whose spec names the section swapped (the links admit that only for a chord against the other edge) has its own
+/// section swapped back, and one whose own section is that of its spec shares the section of the chain. Its direction is that of the edge among them the caller gave
+/// first, along its own parameter, so that it does not depend on the order in which the walk found its edges (`along`,
+/// each edge along the walk); on a closed chain too.
 fn chain(
+    world: &World,
     edges: &BTreeMap<EdgeId, Chosen>,
     list: Vec<EdgeId>,
     along: BTreeMap<EdgeId, bool>,
@@ -1580,9 +2319,31 @@ fn chain(
     let turned = reference.is_some_and(|(_, e)| !along[&e]);
     // The section is read in the direction of the reference, whose own it is; edges against it may name it swapped.
     let section = reference.map_or_else(|| first.section.clone(), |(_, e)| edges[&e].section.clone());
+    let sections = list
+        .iter()
+        .map(|e| {
+            let chosen = &edges[e];
+            let own = if Arc::ptr_eq(&chosen.own, &chosen.section) {
+                section.clone()
+            } else if chosen.section == section {
+                chosen.own.clone()
+            } else {
+                BlendSection::swapped(&chosen.own)
+            };
+            (*e, own)
+        })
+        .collect();
     Chain {
         runs_along: along.into_iter().map(|(e, a)| (e, a != turned)).collect(),
         section,
+        sections,
+        ranges: list
+            .iter()
+            .map(|&e| {
+                let x = world.edge(e);
+                (e, (x.t0(), x.t1()))
+            })
+            .collect(),
         radius: first.radius,
         convex: first.opening.convex,
         run_outs: list.iter().map(|e| (*e, edges[e].opening.run_outs)).collect(),
@@ -1682,6 +2443,7 @@ mod tests {
             edges: vec![edge],
             section: Arc::new(BlendSection::Circular(Law::Constant(r))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         }];
         let mut splits = Vec::new();
         let chains = chains(world, body, &specs, (|_| false, NARROW_KINK), &mut splits);
@@ -1720,6 +2482,7 @@ mod tests {
             edges: edges.to_vec(),
             section: Arc::new(BlendSection::Circular(Law::Constant(r))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         }];
         chains(world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("the edges open")
     }
@@ -1931,6 +2694,7 @@ mod tests {
             edges: vec![lower],
             section: Arc::new(BlendSection::Circular(Law::Constant(1.0))),
             skip_unblendable: false,
+            courses: SectionCourses::default(),
         }];
         let mut splits = Vec::new();
         let chains = chains(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut splits)
@@ -2000,7 +2764,7 @@ mod tests {
             Some(true),
             "convex below"
         );
-        let Ok(Meeting::Turns(t)) = meeting_near_end(e, (end, next), 1.0, true) else {
+        let Ok(Meeting::Turns(t)) = meeting_near_end(e, (end, next), &Ball::constant(1.0), true) else {
             panic!("the faces turn between the samples");
         };
         let place = e.curve().eval(t);
@@ -2194,7 +2958,7 @@ mod tests {
             "concave below"
         );
         assert!(matches!(
-            meeting_near_end(e, (top, next), CROSSED_ROUND, false),
+            meeting_near_end(e, (top, next), &Ball::constant(CROSSED_ROUND), false),
             Ok(Meeting::AtEnd(RunOut::Tangent))
         ));
     }
@@ -2205,7 +2969,7 @@ mod tests {
         let (body, edge, top, next) = crossed_cylinders(&mut world, CROSSED_GAP);
         let e = world.edge(edge);
         assert!(opening(e, top, CROSSED_ROUND).is_none(), "tangent at the top");
-        let met = meeting_near_end(e, (top, next), CROSSED_ROUND, false);
+        let met = meeting_near_end(e, (top, next), &Ball::constant(CROSSED_ROUND), false);
         let Ok(Meeting::Inside { t, width, tangent }) = met else {
             panic!("a contact curve crosses the edge before the top, got {met:?}");
         };

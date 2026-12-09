@@ -2,6 +2,7 @@
 
 use std::f64::consts::PI;
 
+use pm_expression::{Expression, Quantity, Value};
 use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::{Vec3, Vector};
@@ -10,7 +11,7 @@ use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as
 use crate::edit::{SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{EllipseEntity, EllipticalArcEntity, EntityGeometry};
 use crate::error::SketchError;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 use crate::solve::DragPull;
 use crate::system::System;
@@ -1241,4 +1242,120 @@ fn a_constraint_on_an_ellipse_stays_with_its_piece() {
         panic!("a point on a curve");
     };
     assert_eq!(*curve, entity_id(&rest, &trimmed[0][0]));
+}
+
+/// The value of the dimension `name` of `s`.
+fn dimension_value(s: &Sketch, name: &Name) -> Option<f64> {
+    match s.object(name) {
+        Ok(SketchObject::Constraint(id)) => s.constraint(id).constraint.value(),
+        _ => None,
+    }
+}
+
+#[test]
+fn with_values_sets_values_and_moves_no_point_until_the_sketch_is_solved() {
+    let edits = dimensioned_rectangle();
+    let (s, c) = build(&edits);
+    let width = c[edits.len() - 2][0].clone();
+    let height = c[edits.len() - 1][0].clone();
+    let changed = s
+        .with_values(&[(width.clone(), 30.0), (height.clone(), 9.0)])
+        .expect("values in range");
+    assert_eq!(dimension_value(&changed, &width), Some(30.0));
+    assert_eq!(dimension_value(&changed, &height), Some(9.0));
+    for (id, p) in s.points() {
+        assert_eq!(changed.point(id).position, p.position);
+    }
+    assert_eq!(changed.analysis(), s.analysis());
+    // Solved, the sketch is the one the edits of the same values give.
+    let solved = changed.solve().expect("solves");
+    let edited = s
+        .set_value(&width, 30.0)
+        .and_then(|e| e.set_value(&height, 9.0))
+        .expect("solves");
+    for (id, p) in edited.points() {
+        assert!(solved.point(id).position.dist(p.position) <= pm_numerics::LINEAR_RESOLUTION);
+    }
+}
+
+#[test]
+fn with_values_refuses_what_is_no_dimension_or_out_of_its_range() {
+    let edits = dimensioned_rectangle();
+    let (s, c) = build(&edits);
+    let width = c[edits.len() - 2][0].clone();
+    let fix = c[edits.len() - 3][0].clone();
+    let corner = c[0][0].clone();
+    let unknown = Name::numbered(Some(s.name().clone()), pm_naming::Token::Constraint, 99);
+    assert_eq!(
+        s.with_values(&[(unknown.clone(), 1.0)]).err(),
+        Some(SketchError::Unknown(unknown))
+    );
+    assert_eq!(
+        s.with_values(&[(fix.clone(), 1.0)]).err(),
+        Some(SketchError::WrongEntityKind(fix))
+    );
+    assert_eq!(
+        s.with_values(&[(corner.clone(), 1.0)]).err(),
+        Some(SketchError::WrongEntityKind(corner))
+    );
+    assert!(matches!(
+        s.with_values(&[(width.clone(), 30.0), (width.clone(), -1.0)]),
+        Err(SketchError::OutOfRange(_))
+    ));
+    assert_eq!(dimension_value(&s, &width), Some(20.0), "the sketch is left as it was");
+}
+
+#[test]
+fn an_expression_sets_the_value_of_a_dimension_as_its_kind_takes_it_and_a_typed_value_replaces_it() {
+    let edits = dimensioned_rectangle();
+    let (s, c) = build(&edits);
+    let width = c[edits.len() - 2][0].clone();
+    let fix = c[edits.len() - 3][0].clone();
+    let expression = Expression::parse("=w").expect("an expression");
+    let length = |value: f64| Value {
+        value,
+        quantity: Quantity::Length,
+    };
+    let set = |constraint: &Name, expression: Option<Expression>, value: Value| {
+        s.edit(&[SketchEdit::SetExpression {
+            constraint: named(constraint),
+            expression,
+            value,
+        }])
+        .map(|(sketch, _)| sketch)
+    };
+    let driven = set(&width, Some(expression.clone()), length(25.0)).expect("a dimension");
+    let Ok(SketchObject::Constraint(id)) = driven.object(&width) else {
+        panic!("the width is a constraint");
+    };
+    assert_eq!(driven.constraint(id).expression, Some(expression.clone()));
+    assert_eq!(dimension_value(&driven, &width), Some(25.0));
+    // A plain value is a length in millimetres; an expression without a variable sets the value only.
+    let plain = set(&width, None, Value::plain(30.0)).expect("a dimension");
+    assert_eq!(dimension_value(&plain, &width), Some(30.0));
+    assert_eq!(plain.constraint(id).expression, None);
+    // An angle is no length, a constraint without a value takes no expression, a value outside the range is refused.
+    let angle = Value {
+        value: 30.0,
+        quantity: Quantity::Angle,
+    };
+    assert_eq!(
+        set(&width, Some(expression.clone()), angle).err(),
+        Some(SketchError::WrongQuantity {
+            dimension: width.clone(),
+            found: Quantity::Angle
+        })
+    );
+    assert_eq!(
+        set(&fix, Some(expression.clone()), length(1.0)).err(),
+        Some(SketchError::WrongEntityKind(fix))
+    );
+    assert!(matches!(
+        set(&width, Some(expression), length(-1.0)),
+        Err(SketchError::OutOfRange(_))
+    ));
+    // A typed value replaces the expression.
+    let typed = driven.set_value(&width, 22.0).expect("solves");
+    assert_eq!(typed.constraint(id).expression, None);
+    assert_eq!(dimension_value(&typed, &width), Some(22.0));
 }

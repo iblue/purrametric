@@ -1,27 +1,43 @@
 // The editors of a value of the sketch (a new dimension, the value of an existing one, which keeps its name, or the
-// distance of an offset, new or existing): it takes a number or an expression with units (see `evaluateExpression`),
-// checked as it is typed. A value placed or picked in the 3D view, a dimension, which has no side, is typed at that
-// point: Enter, the button, or leaving the field applies a valid value, Escape drops it. The distance of an offset has
-// no point there and is typed on a page of the feature settings (see `FeatureSettings`), which previews the sketch
-// with every valid value as it is typed; both share `useValueEntry`.
+// distance of an offset, new or existing): it takes a plain number or an expression, which the kernel evaluates as it
+// is typed; a dimension follows an expression that names variables. A value placed or picked in the 3D view, a
+// dimension, which has no side, is typed at that point: Enter, the button, or leaving the field applies a valid value,
+// Escape drops it. The distance of an offset has no point there and is typed on a page of the feature settings (see
+// `FeatureSettings`), which previews the sketch with every valid value as it is typed; both share `useValueEntry`.
 import type { RequestError, Revived } from '@purrametric/protocol';
 import type { Op } from '@purrametric/store';
 import { type InputHTMLAttributes, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useTranslate, useUi, useUiContext } from '../context';
-import { displayValue, enteredWireValue } from '../features/expression';
-import { formatNumber } from '../i18n/i18n';
+import { useNameLabel, useTranslate, useUi, useUiContext } from '../context';
+import { type Evaluation, useEvaluation } from '../features/evaluation';
+import {
+  displayValue,
+  drivenText,
+  evaluatedWireValue,
+  numberKind,
+  plainNumber,
+  plainWireValue,
+  withinRange,
+} from '../features/expression';
+import { errorMessage } from '../i18n/errors';
+import { formatNumber, messageText } from '../i18n/i18n';
 import { Icon } from '../icons';
-import { type DimensionDraft, dimensionOps, isSigned } from '../modes/sketch/dimensions';
+import { type DimensionDraft, dimensionExpressionOps, dimensionOps, isSigned } from '../modes/sketch/dimensions';
 import type { DimensionEditing } from '../ui-store';
 
 /**
- * The batch that applies an entered value, or none if the text is no expression of a value in the range of the draft.
- * A draft with a side (see `isSigned`) takes the other side if `reversed`; any other draft ignores it.
+ * The batch that applies a plain number typed for `draft` (see `plainNumber`), or none if the text is no plain number
+ * in the range of the draft. A draft with a side (see `isSigned`) takes the other side if `reversed`; any other draft
+ * ignores it. A number typed for a dimension removes the expression it followed.
  */
 export function dimensionBatch(draft: DimensionDraft, text: string, reversed = false): readonly Op[] | null {
-  const value = enteredWireValue(text, draft.unit, draft.range);
-  return value === null ? null : dimensionOps(draft, isSigned(draft) && reversed ? -value : value);
+  const value = plainWireValue(text, draft.unit, draft.range);
+  return value === null ? null : signedOps(draft, value, reversed);
+}
+
+/** The batch that applies `value` on the wire to `draft`, on the other side if it has one and `reversed`. */
+function signedOps(draft: DimensionDraft, value: number, reversed: boolean): readonly Op[] {
+  return dimensionOps(draft, isSigned(draft) && reversed ? -value : value);
 }
 
 /** An editor of a value as the user fills it in, and what it does. */
@@ -33,14 +49,16 @@ export interface ValueEntry {
    */
   readonly input: Pick<
     InputHTMLAttributes<HTMLInputElement>,
-    'autoFocus' | 'inputMode' | 'value' | 'onChange' | 'onKeyDown'
+    'autoFocus' | 'inputMode' | 'value' | 'onChange' | 'onKeyDown' | 'title' | 'aria-invalid' | 'aria-busy'
   >;
+  /** The class of the input: marked while the entry is invalid, or pending until the kernel's answer. */
+  readonly className: string;
   /** Whether the value has a side to choose (see `isSigned`). */
   readonly signed: boolean;
   /** Whether the other side is chosen. */
   readonly reversed: boolean;
   readonly setReversed: (reversed: boolean) => void;
-  /** The batch the entry applies, or none while the text is no valid value. */
+  /** The batch the entry applies, or none while the text is no valid value or its value is awaited. */
   readonly batch: readonly Op[] | null;
   /** Why the kernel refused the preview of the batch, or none; the sketch shows the last preview it accepted. */
   readonly refused: Revived<RequestError> | null;
@@ -51,9 +69,34 @@ export interface ValueEntry {
 }
 
 /**
- * The state of an editor of `editing`: the text starts with the draft's value (its size, with its sign as the side).
- * If `previewed`, the open sketch shows the batch of every valid value as it is typed, until the editor goes; a value
- * applied replaces the preview.
+ * The batch of an expression typed for `draft`, which the field has as `evaluation`: none while it has an error or a
+ * value outside the range of the draft. A dimension takes the text (see `dimensionExpressionOps`) before its value
+ * arrives, so that a commit does not wait; the distance of an offset follows no expression and takes the value once
+ * it arrives.
+ */
+function expressionBatch(
+  draft: DimensionDraft,
+  text: string,
+  evaluation: Evaluation,
+  reversed: boolean,
+): readonly Op[] | null {
+  const wire = evaluation.status === 'value' ? evaluatedWireValue(draft.unit, evaluation.value) : null;
+  if (evaluation.status === 'error' || (wire !== null && !withinRange(draft.range, wire))) {
+    return null;
+  }
+  const driven = dimensionExpressionOps(draft, text);
+  if (driven !== null) {
+    return driven;
+  }
+  return wire === null ? null : signedOps(draft, wire, reversed);
+}
+
+/**
+ * The state of an editor of `editing`: the text starts with the draft's value (its size, with its sign as the side),
+ * or with `=` and the expression a dimension follows. The text is a plain number, which the editor converts itself, or
+ * an expression, which the kernel evaluates as it is typed (see `useEvaluation`): a dimension follows it if it names a
+ * variable. If `previewed`, the open sketch shows the batch of every valid value as it is typed, until the editor
+ * goes; a value applied replaces the preview.
  *
  * # Preconditions
  * Used by one component per value being typed, which is created anew for every new value (e.g. by its `key`).
@@ -62,12 +105,22 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
   const t = useTranslate();
   const { app, ui } = useUiContext();
   const locale = useUi((state) => state.locale);
+  const nameLabel = useNameLabel();
   const { draft } = editing;
-  const [text, setText] = useState(() => formatNumber(locale, displayValue(draft.unit, Math.abs(draft.value))));
+  const [text, setText] = useState(() =>
+    draft.expression === null
+      ? formatNumber(locale, displayValue(draft.unit, Math.abs(draft.value)))
+      : drivenText(draft.expression),
+  );
   const [reversed, setReversed] = useState(() => draft.value < 0);
   const [refused, setRefused] = useState<Revived<RequestError> | null>(null);
+  const plain = plainNumber(text) !== null || text.trim() === '';
+  const evaluation = useEvaluation(plain ? null : text, numberKind(draft.unit));
   // The same batch while the entry stays the same, so that it is previewed once.
-  const batch = useMemo(() => dimensionBatch(draft, text, reversed), [draft, text, reversed]);
+  const batch = useMemo(
+    () => (plain ? dimensionBatch(draft, text, reversed) : expressionBatch(draft, text, evaluation, reversed)),
+    [draft, text, reversed, plain, evaluation],
+  );
   // Set once the value is applied: the edit replaces the preview in the kernel, so that it needs no end.
   const applied = useRef(false);
   useEffect(() => {
@@ -100,6 +153,9 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
       close();
     }
   };
+  const pending = evaluation.status === 'pending';
+  const invalid = batch === null && !pending;
+  const error = evaluation.status === 'error' ? evaluation.error : null;
   return {
     title: isSigned(draft) ? t('dimension.title.offset') : t(`dimension.title.${draft.unit}`),
     input: {
@@ -114,7 +170,11 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
           close();
         }
       },
+      title: error === null ? undefined : messageText(errorMessage(locale, error, nameLabel, text)),
+      'aria-invalid': invalid,
+      'aria-busy': pending,
     },
+    className: `${invalid ? 'invalid' : ''}${pending ? ' pending' : ''}`.trim(),
     signed: isSigned(draft),
     reversed,
     setReversed,
@@ -131,7 +191,7 @@ function Editor({ editing, x, y }: { readonly editing: DimensionEditing; readonl
   return (
     <div className="dim-editor" style={{ left: x, top: y }} role="dialog">
       <div className="dim-editor-title">{entry.title}</div>
-      <input {...entry.input} aria-label={entry.title} className={entry.batch ? '' : 'invalid'} onBlur={entry.commit} />
+      <input {...entry.input} aria-label={entry.title} className={entry.className} onBlur={entry.commit} />
       <button title={t('common.ok')} aria-label={t('common.ok')} disabled={!entry.batch} onClick={entry.commit}>
         <Icon name="ok" />
       </button>

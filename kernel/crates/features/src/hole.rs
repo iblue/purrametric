@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
 use pm_errors::{Bug, BugKind};
+use pm_expression::NumberKind;
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment3, FaceIndex, LineCrossing, LineCrossingError, Passage};
 use pm_geometry::{Curve, Frame, Line, Plane};
@@ -26,7 +27,7 @@ use pm_trace::Module;
 use crate::copies::Creator;
 use crate::error::{FeatureError, HoleMeasure, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::thread::{Thread, ThreadEntry, ThreadExtent, ThreadPlacement, positive};
@@ -176,20 +177,53 @@ impl HoleFeature {
         &mut self.header
     }
 
-    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
-    /// feature does not have as it is (e.g. the second side of a one-sided extent).
-    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
-        match (parameter, &mut self.shape.head, &mut self.end) {
-            (FeatureParameter::HoleDiameter, _, _) => Some(&mut self.shape.diameter),
-            (FeatureParameter::HoleDepth, _, HoleEnd::Blind(depth)) => Some(depth),
-            (
-                FeatureParameter::HeadDiameter,
-                HoleHead::Counterbore { diameter, .. } | HoleHead::Countersink { diameter, .. },
-                _,
-            ) => Some(diameter),
-            (FeatureParameter::HeadDepth, HoleHead::Counterbore { depth, .. }, _) => Some(depth),
-            _ => None,
+    /// The numbers the holes have as they are, to read or write, in this order: the diameter of the bore, the depth of
+    /// a blind hole, the diameter of the head with the depth of a counterbore or the angle of a countersink, the angle
+    /// of the drill point; of a thread its major diameter, its pitch, its depth if it does not run the full length and
+    /// the engagement its table names, a share.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        let HoleFeature { shape, end, thread, .. } = self;
+        let HoleShape {
+            diameter,
+            head,
+            tip_angle,
+        } = shape;
+        let mut numbers = vec![(FeatureParameter::HoleDiameter, NumberSlot::length(diameter))];
+        if let HoleEnd::Blind(depth) = end {
+            numbers.push((FeatureParameter::HoleDepth, NumberSlot::length(depth)));
         }
+        match head {
+            HoleHead::Plain => {}
+            HoleHead::Counterbore { diameter, depth } => {
+                numbers.push((FeatureParameter::HeadDiameter, NumberSlot::length(diameter)));
+                numbers.push((FeatureParameter::HeadDepth, NumberSlot::length(depth)));
+            }
+            HoleHead::Countersink { diameter, angle } => {
+                numbers.push((FeatureParameter::HeadDiameter, NumberSlot::length(diameter)));
+                numbers.push((FeatureParameter::HeadAngle, NumberSlot::angle(angle)));
+            }
+        }
+        numbers.push((FeatureParameter::TipAngle, NumberSlot::angle(tip_angle)));
+        if let Some(Thread {
+            major_diameter,
+            pitch,
+            extent,
+            designation,
+        }) = thread
+        {
+            numbers.push((FeatureParameter::ThreadDiameter, NumberSlot::length(major_diameter)));
+            numbers.push((FeatureParameter::ThreadPitch, NumberSlot::length(pitch)));
+            if let ThreadExtent::Depth(depth) = extent {
+                numbers.push((FeatureParameter::ThreadDepth, NumberSlot::length(depth)));
+            }
+            if let Some(engagement) = designation.as_mut().and_then(|d| d.engagement.as_mut()) {
+                numbers.push((
+                    FeatureParameter::Engagement,
+                    NumberSlot::Real(NumberKind::Percent, engagement),
+                ));
+            }
+        }
+        numbers
     }
 
     /// Takes the holes into a mirror image: their sketches lie mirrored with the opposite normal, so the side they

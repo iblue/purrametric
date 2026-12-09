@@ -11,6 +11,7 @@ use pm_topology::{BodyId, BodyKind, FaceId};
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::offset_surface::skin_objects;
+use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
@@ -74,6 +75,11 @@ impl MoveFaceFeature {
     /// The writing access to the header.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         &mut self.header
+    }
+
+    /// The numbers the feature has, to read or write: the distance the faces move.
+    pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
+        vec![(FeatureParameter::Distance, NumberSlot::length(&mut self.distance))]
     }
 
     /// The references to the faces to move, each resolved with [`Need::Many`].

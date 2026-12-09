@@ -1025,6 +1025,18 @@ const PART_TEST_COMMANDS: readonly Command[] = [
   }),
 ];
 
+/** The commands about the variables of the part: the equations dialog. */
+const VARIABLE_COMMANDS: readonly Command[] = [
+  command({
+    id: 'equations',
+    icon: 'equations',
+    label: 'command.equations',
+    tip: 'tip.equations',
+    enabled: inModel,
+    run: ({ ui }) => ui.setState({ partDialog: { kind: 'equations' } }),
+  }),
+];
+
 /** Every command. */
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
@@ -1037,6 +1049,7 @@ export const COMMANDS: readonly Command[] = [
   ...SELECTION_COMMANDS,
   ...VIEW_COMMANDS,
   ...EVALUATE_COMMANDS,
+  ...VARIABLE_COMMANDS,
   ...DEBUG_COMMANDS,
   ...PART_TEST_COMMANDS,
 ];
@@ -1113,7 +1126,10 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
       promoted: ['appearance', 'xray'],
     }),
   ],
-  features: featurePanels('features'),
+  features: [
+    ...featurePanels('features'),
+    panel({ id: 'tools', label: 'panel.tools', sections: [['equations']], promoted: ['equations'] }),
+  ],
   surfaces: featurePanels('surfaces'),
   subd: SUBD_TAB_PANELS,
   sketch: [

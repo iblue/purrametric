@@ -2,42 +2,20 @@ import { describe, expect, it } from 'vitest';
 
 import {
   displayValue,
-  enteredWireValue,
-  evaluateExpression,
-  positiveWireValue,
+  drivenText,
+  errorPlace,
+  evaluatedWireValue,
+  FULL_TURN,
+  HALF_TURN,
+  numberKind,
+  plainNumber,
+  plainWireValue,
   RADIANS_PER_DEGREE,
+  RIGHT_ANGLE,
+  unitOfKind,
   wireValue,
+  withinRange,
 } from './expression';
-
-describe('evaluateExpression', () => {
-  it('reads numbers with a decimal comma or point, and the operations in their order', () => {
-    expect(evaluateExpression('25,4', 'length')).toBe(25.4);
-    expect(evaluateExpression(' 2*(10+5) - 4/2 ', 'length')).toBe(28);
-    expect(evaluateExpression('2^3^2', 'length')).toBe(512);
-    expect(evaluateExpression('-3+10', 'length')).toBe(7);
-  });
-
-  it('converts lengths to millimetres and knows pi, sqrt and the trigonometry of degrees', () => {
-    expect(evaluateExpression('1in', 'length')).toBeCloseTo(25.4);
-    expect(evaluateExpression('2cm + 5mm', 'length')).toBeCloseTo(25);
-    expect(evaluateExpression('0.1 m', 'length')).toBeCloseTo(100);
-    expect(evaluateExpression('sqrt(2)*sqrt(2)', 'length')).toBeCloseTo(2);
-    expect(evaluateExpression('2*pi', 'length')).toBeCloseTo(2 * Math.PI);
-    expect(evaluateExpression('100*sin(30)', 'length')).toBeCloseTo(50);
-  });
-
-  it('takes angles in degrees and refuses the units of the other kind', () => {
-    expect(evaluateExpression('90-30deg', 'angle')).toBe(60);
-    expect(evaluateExpression('45°', 'angle')).toBe(45);
-    expect(evaluateExpression('45°', 'length')).toBeNull();
-    expect(evaluateExpression('3mm', 'angle')).toBeNull();
-  });
-
-  it('has no value for what is no expression', () => {
-    const texts = ['', '2+', '(3', 'foo(2)', '3 4', '1/0', 'abc', '2 $'];
-    expect(texts.map((text) => evaluateExpression(text, 'length'))).toEqual(texts.map(() => null));
-  });
-});
 
 describe('the value on the wire', () => {
   it('sends a percentage as a share and curvatures as they are, without units', () => {
@@ -45,20 +23,13 @@ describe('the value on the wire', () => {
     expect(displayValue('percent', 0.05)).toBeCloseTo(5);
     expect(wireValue('curvature', 0.2)).toBe(0.2);
     expect(displayValue('gaussianCurvature', 0.04)).toBe(0.04);
-    expect(positiveWireValue('10', 'percent')).toBeCloseTo(0.1);
-    for (const unit of ['percent', 'curvature', 'gaussianCurvature'] as const) {
-      expect(positiveWireValue('2mm', unit)).toBeNull();
-    }
   });
 
-  it('converts density from g/cm³ to g/mm³ once and accepts only positive unitless expressions', () => {
+  it('converts density from g/cm³ to g/mm³ once', () => {
     expect(wireValue('density', 7.85)).toBeCloseTo(0.00785);
     expect(displayValue('density', 0.00785)).toBeCloseTo(7.85);
-    expect(positiveWireValue('2*3,925', 'density')).toBeCloseTo(0.00785);
-    for (const text of ['0', '-1', '2mm', '3deg', '1/0']) {
-      expect(positiveWireValue(text, 'density')).toBeNull();
-    }
   });
+
   it('is an angle in radians, entered and shown in degrees', () => {
     expect(wireValue('angle', 180)).toBeCloseTo(Math.PI);
     expect(displayValue('angle', Math.PI / 2)).toBeCloseTo(90);
@@ -71,85 +42,115 @@ describe('the value on the wire', () => {
   });
 });
 
-describe('positiveWireValue', () => {
-  it('is the value on the wire of a positive expression', () => {
-    expect(positiveWireValue('2cm + 5mm', 'length')).toBeCloseTo(25);
-    expect(positiveWireValue('90', 'angle')).toBeCloseTo(Math.PI / 2);
+describe('the kind of number the kernel evaluates an entry as', () => {
+  it('is a length, an angle or a percentage for those units, and plain for every other one', () => {
+    expect(numberKind('length')).toBe('length');
+    expect(numberKind('angle')).toBe('angle');
+    expect(numberKind('percent')).toBe('percent');
+    for (const unit of ['density', 'curvature', 'gaussianCurvature', 'factor', 'revolutions'] as const) {
+      expect(numberKind(unit)).toBe('plain');
+    }
   });
 
-  it('is none for zero, a negative value and what is no expression of the unit', () => {
-    expect(positiveWireValue('0', 'length')).toBeNull();
-    expect(positiveWireValue('-5', 'length')).toBeNull();
-    expect(positiveWireValue('abc', 'length')).toBeNull();
-    expect(positiveWireValue('3mm', 'angle')).toBeNull();
+  it('gives back the unit of a kind, a count shown as a plain factor', () => {
+    for (const unit of ['length', 'angle', 'percent'] as const) {
+      expect(unitOfKind(numberKind(unit))).toBe(unit);
+    }
+    expect(unitOfKind('plain')).toBe('factor');
+    expect(unitOfKind('count')).toBe('factor');
+  });
+
+  it('takes the kernel value of a length, an angle and a percentage as it is, and converts a plain one', () => {
+    expect(evaluatedWireValue('angle', Math.PI)).toBe(Math.PI);
+    expect(evaluatedWireValue('percent', 0.25)).toBe(0.25);
+    // A plain number evaluated for a density is in the unit of the field, as a plain number typed is.
+    expect(evaluatedWireValue('density', 7.85)).toBe(wireValue('density', 7.85));
+    expect(evaluatedWireValue('factor', 2)).toBe(2);
   });
 });
 
-describe('enteredWireValue', () => {
-  it('takes an acute angle only strictly between its ends', () => {
-    expect(enteredWireValue('45', 'angle', 'acute')).toBeCloseTo(Math.PI / 4);
-    expect(enteredWireValue('0', 'angle', 'acute')).toBeNull();
-    expect(enteredWireValue('90', 'angle', 'acute')).toBeNull();
-    expect(enteredWireValue('-1', 'angle', 'acute')).toBeNull();
+describe('plainNumber', () => {
+  it('reads digits with a decimal point or comma and a leading minus', () => {
+    expect(plainNumber('12')).toBe(12);
+    expect(plainNumber(' 4,5 ')).toBe(4.5);
+    expect(plainNumber('-0.25')).toBe(-0.25);
+    expect(plainNumber('.5')).toBe(0.5);
   });
 
-  it('takes an angle below a half turn only strictly between 0 and 180°', () => {
-    expect(enteredWireValue('118', 'angle', 'belowHalfTurn')).toBeCloseTo((118 * Math.PI) / 180);
-    expect(enteredWireValue('90', 'angle', 'belowHalfTurn')).toBeCloseTo(Math.PI / 2);
-    expect(enteredWireValue('0', 'angle', 'belowHalfTurn')).toBeNull();
-    expect(enteredWireValue('180', 'angle', 'belowHalfTurn')).toBeNull();
-    expect(enteredWireValue('-1', 'angle', 'belowHalfTurn')).toBeNull();
+  it('is none for an expression, a unit or nothing, which the kernel evaluates or nobody takes', () => {
+    for (const text of ['', '1+2', '2 mm', '=w', 'w', '1e3', '--1', '1,2,3']) {
+      expect(plainNumber(text)).toBeNull();
+    }
+  });
+});
+
+describe('withinRange', () => {
+  it('takes an acute angle and angles below a half or a full turn only strictly between their ends', () => {
+    expect(withinRange('acute', RIGHT_ANGLE / 2)).toBe(true);
+    expect(withinRange('acute', RIGHT_ANGLE)).toBe(false);
+    expect(withinRange('belowHalfTurn', HALF_TURN)).toBe(false);
+    expect(withinRange('belowFullTurn', HALF_TURN)).toBe(true);
+    expect(withinRange('belowFullTurn', FULL_TURN)).toBe(false);
+    expect(withinRange('belowFullTurn', 0)).toBe(false);
   });
 
-  it('takes an angle below a full turn only strictly between 0 and 360°', () => {
-    expect(enteredWireValue('270', 'angle', 'belowFullTurn')).toBeCloseTo((3 * Math.PI) / 2);
-    expect(enteredWireValue('0', 'angle', 'belowFullTurn')).toBeNull();
-    expect(enteredWireValue('360', 'angle', 'belowFullTurn')).toBeNull();
-    expect(enteredWireValue('1200', 'angle', 'belowFullTurn')).toBeNull();
+  it('takes a share from 0 to the whole and a fraction strictly between them', () => {
+    expect(withinRange('share', 0)).toBe(true);
+    expect(withinRange('share', 1)).toBe(true);
+    expect(withinRange('share', 1.01)).toBe(false);
+    expect(withinRange('fraction', 0)).toBe(false);
+    expect(withinRange('fraction', 0.5)).toBe(true);
   });
 
-  it('takes a number of revolutions as it is, without a unit, not necessarily whole', () => {
-    expect(enteredWireValue('2.5', 'revolutions', 'positive')).toBe(2.5);
-    expect(enteredWireValue('10 / 4', 'revolutions', 'positive')).toBe(2.5);
-    expect(enteredWireValue('0', 'revolutions', 'positive')).toBeNull();
+  it('takes zero but no negative value when not negative, and any finite value of any sign', () => {
+    expect(withinRange('nonNegative', 0)).toBe(true);
+    expect(withinRange('nonNegative', -1)).toBe(false);
+    expect(withinRange('positive', 0)).toBe(false);
+    expect(withinRange('any', -3)).toBe(true);
+    expect(withinRange('any', Number.POSITIVE_INFINITY)).toBe(false);
+  });
+});
+
+describe('plainWireValue', () => {
+  it('is the value on the wire of a plain number in the range', () => {
+    expect(plainWireValue('90', 'angle', 'belowHalfTurn')).toBeCloseTo(Math.PI / 2);
+    expect(plainWireValue('10', 'percent', 'share')).toBeCloseTo(0.1);
+    expect(plainWireValue('7,85', 'density', 'positive')).toBeCloseTo(0.00785);
   });
 
-  it('takes a factor as it is, without a unit', () => {
-    expect(enteredWireValue('1.5', 'factor', 'positive')).toBe(1.5);
-    expect(enteredWireValue('2 / 4', 'factor', 'positive')).toBe(0.5);
-    expect(enteredWireValue('0', 'factor', 'positive')).toBeNull();
+  it('is none outside the range and for an expression, which the field leaves to the kernel', () => {
+    expect(plainWireValue('180', 'angle', 'belowHalfTurn')).toBeNull();
+    expect(plainWireValue('-1', 'length', 'positive')).toBeNull();
+    expect(plainWireValue('2*3', 'length', 'positive')).toBeNull();
+  });
+});
+
+/** An error of the kernel with the code `code` and the numbers `numbers`, as an evaluation answers it. */
+function error(code: string, numbers: number[]) {
+  return { code, objects: [], numbers, position: null };
+}
+
+describe('errorPlace', () => {
+  it('marks a name that is no variable over its length, and an error of an operation at its character', () => {
+    expect(errorPlace(error('Expression.UnknownName', [1, 3]), '=abc+1')).toEqual([1, 4]);
+    expect(errorPlace(error('Expression.Syntax', [3]), '1+*2')).toEqual([3, 4]);
+    expect(errorPlace(error('Expression.NoValue.Divide', [1]), '1/0')).toEqual([1, 2]);
   });
 
-  it('takes a share from 0 % to 100 % of the whole and nothing beyond', () => {
-    expect(enteredWireValue('50', 'percent', 'share')).toBe(0.5);
-    expect(enteredWireValue('0', 'percent', 'share')).toBe(0);
-    expect(enteredWireValue('100', 'percent', 'share')).toBe(1);
-    expect(enteredWireValue('101', 'percent', 'share')).toBeNull();
-    expect(enteredWireValue('-1', 'percent', 'share')).toBeNull();
+  it('counts the characters as typed, not the units of the string', () => {
+    // 𝑥 is one character and two units of a JavaScript string.
+    expect(errorPlace(error('Expression.UnknownName', [2, 1]), '𝑥+y')).toEqual([3, 4]);
   });
 
-  it('takes zero but no negative value in the range that is not negative', () => {
-    expect(enteredWireValue('0', 'length', 'nonNegative')).toBe(0);
-    expect(enteredWireValue('0', 'angle', 'nonNegative')).toBe(0);
-    expect(enteredWireValue('12.5', 'length', 'nonNegative')).toBe(12.5);
-    expect(enteredWireValue('30', 'angle', 'nonNegative')).toBeCloseTo(Math.PI / 6);
-    expect(enteredWireValue('-0.1', 'length', 'nonNegative')).toBeNull();
-    expect(enteredWireValue('-1', 'angle', 'nonNegative')).toBeNull();
+  it('is none for an error of the whole expression', () => {
+    expect(errorPlace(error('Expression.WrongQuantity.Length', []), '10 mm')).toBeNull();
+    expect(errorPlace(error('Expression.NotACount', [2.5]), '2.5')).toBeNull();
   });
+});
 
-  it('takes zero and negative values in the range of any sign, not in the positive one', () => {
-    expect(enteredWireValue('-90', 'angle', 'any')).toBeCloseTo(-Math.PI / 2);
-    expect(enteredWireValue('0', 'angle', 'any')).toBe(0);
-    expect(enteredWireValue('720', 'angle', 'any')).toBeCloseTo(4 * Math.PI);
-    expect(enteredWireValue('-90', 'angle', 'positive')).toBeNull();
-  });
-
-  it('is none for what is no expression of the unit in either range', () => {
-    expect(enteredWireValue('abc', 'angle', 'any')).toBeNull();
-    expect(enteredWireValue('3mm', 'angle', 'any')).toBeNull();
-  });
-
-  it('is in the positive range what positiveWireValue is', () => {
-    expect(enteredWireValue('2cm + 5mm', 'length', 'positive')).toBe(positiveWireValue('2cm + 5mm', 'length'));
+describe('drivenText', () => {
+  it('is the expression with a leading = for editing, once', () => {
+    expect(drivenText('w/2')).toBe('=w/2');
+    expect(drivenText('=w/2')).toBe('=w/2');
   });
 });

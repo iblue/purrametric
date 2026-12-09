@@ -61,7 +61,10 @@ impl Seen {
     /// Inserts a feature at the end of the part and takes the main view of the reply.
     pub(super) fn insert(&mut self, ui: &mut Ui, spec: FeatureSpec) -> (PartView, Vec<ModelView>) {
         let (view, views) = part(ui.send(RequestBody::Edit {
-            edit: FeatureEdit::Insert { spec },
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
             quality: None,
         }));
         self.take(&views[0]);

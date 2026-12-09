@@ -120,6 +120,27 @@ pub(crate) fn blend_each_body<M>(
     edges: BTreeMap<EdgeId, Chosen<M>>,
     mut blend: impl FnMut(&mut Regeneration<'_>, BodyId, Vec<TargetEdge<M>>) -> Result<Vec<FaceId>, FeatureError>,
 ) -> Result<(), FeatureError> {
+    let mut faces = 0;
+    for (body, edges) in by_body(ctx, edges) {
+        let new = blend(ctx, body, edges)?;
+        faces += new.len();
+        ctx.merge_blended(&new);
+    }
+    if faces == 0 {
+        return Err(FeatureError::Parameter(ParameterError::NothingToBlend));
+    }
+    Ok(())
+}
+
+/// The `edges` of [`collect`] by the body each lies in, found through one of its faces: the bodies by the order of
+/// their names and the edges in each by the order of theirs, so that the order of the chains does not depend on IDs.
+///
+/// # Cost
+/// A walk of four handles per edge to its body, a sort of the edges by name.
+pub(crate) fn by_body<M>(
+    ctx: &Regeneration<'_>,
+    edges: BTreeMap<EdgeId, Chosen<M>>,
+) -> Vec<(BodyId, Vec<TargetEdge<M>>)> {
     let world = ctx.input().world();
     let mut by_body: BTreeMap<BodyId, Vec<TargetEdge<M>>> = BTreeMap::new();
     for (edge, chosen) in edges {
@@ -136,18 +157,14 @@ pub(crate) fn blend_each_body<M>(
     }
     let mut bodies: Vec<(Name, BodyId)> = by_body.keys().map(|&b| (world.body(b).name().clone(), b)).collect();
     bodies.sort();
-    let mut faces = 0;
-    for (_, body) in bodies {
-        let mut edges = by_body.remove(&body).expect("every body of the list has edges");
-        edges.sort_by(|a, b| a.0.cmp(&b.0));
-        let new = blend(ctx, body, edges)?;
-        faces += new.len();
-        ctx.merge_blended(&new);
-    }
-    if faces == 0 {
-        return Err(FeatureError::Parameter(ParameterError::NothingToBlend));
-    }
-    Ok(())
+    bodies
+        .into_iter()
+        .map(|(_, body)| {
+            let mut edges = by_body.remove(&body).expect("every body of the list has edges");
+            edges.sort_by(|a, b| a.0.cmp(&b.0));
+            (body, edges)
+        })
+        .collect()
 }
 
 /// The name of a new face of the blend of `feature`, with the names in the world before the blend: a face of a blend
@@ -206,7 +223,15 @@ pub(crate) fn between_faces(world: &World, hit: Located) -> Option<ParameterGeom
         Located::Face(face) => world.face(face).lanes().next()?.edge(),
         other => panic!("a reference to an edge or a face hit {other:?}"),
     };
-    let t = (edge.t0() + edge.t1()) / 2.0;
+    between_faces_at(world, edge.id(), (edge.t0() + edge.t1()) / 2.0)
+}
+
+/// The line of a size at the parameter `t` of the edge `edge`, as [`between_faces`] gives it at the middle of an edge.
+///
+/// # Cost
+/// One evaluation per lane of the edge.
+pub(crate) fn between_faces_at(world: &World, edge: EdgeId, t: f64) -> Option<ParameterGeometry> {
+    let edge = world.edge(edge);
     let normals = edge.lanes().fold(Vec3::ZERO, |sum, lane| sum + lane.normal(t));
     // The normals of the faces cancel where they meet back to back: the faces fold onto each other at the blade of a
     // wedge without angle. As the wedge closes, the sum of the normals turns towards the tip of the wedge, out of the
@@ -242,7 +267,10 @@ pub(crate) fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         | BlendError::TooSmall(e)
         | BlendError::Consumed(e)
         | BlendError::ConsumesBody(e)
-        | BlendError::SplitsBody(e) => (vec![world.edge_name(*e)], None),
+        | BlendError::SplitsBody(e)
+        | BlendError::CourseWithoutLength(e) => (vec![world.edge_name(*e)], None),
+        // The feature names a control by its place.
+        BlendError::ControlOffRun(_) | BlendError::ControlsCoincide(..) => (Vec::new(), None),
         BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
             (vec![world.vertex_name(*v)], None)
         }

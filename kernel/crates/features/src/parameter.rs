@@ -1,14 +1,45 @@
-//! Where the lengths and angles of a feature's parameters lie in space: for each of them (the length of an extrusion,
-//! the angle of a revolution, the radius of a set of a fillet, the measures of a chamfer, the distance of a construction plane) the line or the
-//! circle along which its value is measured, in the state before the feature. An application draws a mark there and
-//! lets the user drag it to change the value. The feature decides where, because only it knows from which objects it
-//! builds; the application only evaluates the line or the circle at the value it shows.
+//! The numbers of a feature ([`FeatureParameter`]): every number a feature takes by value, with its kind, to read,
+//! to set from an expression of the variables of the part or from a pattern that varies it, and to drive. And where
+//! the lengths and angles among them lie in space: for each of them (the length of an extrusion, the angle of a
+//! revolution, the radius of a set of a fillet, the measures of a chamfer, the distance of a construction plane) the
+//! line or the circle along which its value is measured, in the state before the feature. An application draws a mark
+//! there and lets the user drag it to change the value. The feature decides where, because only it knows from which
+//! objects it builds; the application only evaluates the line or the circle at the value it shows.
 
+use pm_expression::{Number, NumberKind};
 use pm_geometry::Frame;
 use pm_numerics::{Vec3, cos, sin};
 
-/// Which number of a feature's parameters a [`ParameterLocation`] is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Which of two: the first or the second side or end of an extrusion, direction of a linear pattern or arm of a
+/// circular one. A feature of one side has only the first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OfTwo {
+    /// The first, or the only one.
+    First,
+    /// The second.
+    Second,
+}
+
+/// A coordinate axis of the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Coordinate {
+    /// x.
+    X,
+    /// y.
+    Y,
+    /// z.
+    Z,
+}
+
+/// A number of a feature: one the feature takes by value, as the user types it into a field. Every number of every
+/// feature is one of these; [`crate::Feature::parameters`] lists those a feature has as it is, with their kinds. A
+/// number addressed by an index (a set of a fillet or a chamfer, an instance of Instances to Vary) is addressed by its
+/// index in the feature, a control of a set of a fillet by the index of its set and its index in the set. The order of
+/// the variants is the order of the drivers of a feature.
+///
+/// Not numbers of a feature are the places a user picks in the view (the connection places of a loft, the origin of a
+/// Surface Sketch) and the dimensions of a sketch, which are constraints of its sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FeatureParameter {
     /// The one number of the extent: the length of a one-sided blind extrusion or the total length of a symmetric one;
     /// the angle of a one-sided revolution or the total angle of a symmetric one.
@@ -17,17 +48,35 @@ pub enum FeatureParameter {
     First,
     /// The number of the second of two sides.
     Second,
+    /// The offset of the end of a side of an extrusion up to an object, in mm: of the one side or the first of two
+    /// ([`OfTwo::First`]), or of the second.
+    EndOffset(OfTwo),
+    /// The distance of the start plane of an extrusion from its sketch, in mm.
+    StartOffset,
+    /// The angle of the draft of the one side of an extrusion, of its first, or of both halves of a symmetric one.
+    Draft,
+    /// The angle of the draft of the second of two sides of an extrusion.
+    SecondDraft,
     /// The radius of the set of a fillet with this index.
     Radius(usize),
+    /// The size of the control of a set of a fillet: the set, the control.
+    ControlSize(usize, usize),
+    /// The rho of the control of a set of a conic fillet: the set, the control.
+    ControlRho(usize, usize),
+    /// The fraction of a control place inside an edge of a set of a fillet: the set, the control.
+    ControlFraction(usize, usize),
+    /// The place of the shoulder of the conic cross section of a fillet, a share.
+    ConicShape,
     /// The width or the first offset of the set of a chamfer with this index.
     ChamferFirst(usize),
     /// The second offset of the set of a chamfer with this index.
     ChamferSecond(usize),
     /// The angle of the set of a chamfer with this index.
     ChamferAngle(usize),
-    /// The distance of a construction plane from the plane it is offset from.
+    /// A distance: of a construction plane from the plane it is offset from, of the moved boundary of an extended
+    /// sheet, of an offset sheet, of the translation of a transform along a direction.
     Distance,
-    /// The angle of a construction plane about its line.
+    /// An angle: of a construction plane about its line, of the rotation of a transform.
     Angle,
     /// The whole angle of the twist of a sweep.
     Twist,
@@ -39,6 +88,100 @@ pub enum FeatureParameter {
     HeadDiameter,
     /// The depth of the counterbore of a hole.
     HeadDepth,
+    /// The full angle of the countersink of a hole.
+    HeadAngle,
+    /// The full angle of the drill point of a hole.
+    TipAngle,
+    /// The major diameter of the thread of a hole.
+    ThreadDiameter,
+    /// The pitch of the thread of a hole.
+    ThreadPitch,
+    /// The depth of the thread of a hole that does not run its full length.
+    ThreadDepth,
+    /// The share of the depth of the thread of a hole a screw engages.
+    Engagement,
+    /// The rise of a helix per revolution.
+    Pitch,
+    /// The rise of a helix from its start to its end.
+    Height,
+    /// The number of revolutions of a helix, not necessarily whole.
+    Revolutions,
+    /// The half angle of the cone of a helix.
+    Taper,
+    /// The angle a helix starts at.
+    StartAngle,
+    /// The spacing of a direction of a linear pattern (a length) or of an arm of a circular one (an angle: between
+    /// neighbours, or the total angle of equal spacing).
+    Spacing(OfTwo),
+    /// The number of instances of a direction or an arm of a pattern, the seed included.
+    Count(OfTwo),
+    /// The increment of the spacing of a direction or an arm of a pattern from one pair of neighbours to the next.
+    Increment(OfTwo),
+    /// The offset of the last instance of a direction of a linear pattern from the reference it reaches up to.
+    UpToOffset(OfTwo),
+    /// The own place of the modified instance of Instances to Vary with this index along a direction or an arm.
+    ModifiedPlace(usize, OfTwo),
+    /// The thickness of a thickened sheet or the walls of a hollowed solid.
+    Thickness,
+    /// The strength of the fairing of a meowNURBS sheet, a share.
+    Strength,
+    /// A coordinate of the vector of the translation of a transform.
+    Vector(Coordinate),
+    /// The factor of the scaling of a transform.
+    Factor,
+    /// The share of the length of a curve at which a construction point lies.
+    Share,
+}
+
+/// A number of a feature to read or to write, with its kind: where a feature keeps it.
+pub(crate) enum NumberSlot<'f> {
+    /// A real number of the kind (not [`NumberKind::Count`]).
+    Real(NumberKind, &'f mut f64),
+    /// A count.
+    Count(&'f mut u32),
+}
+
+impl NumberSlot<'_> {
+    /// A length.
+    pub(crate) fn length(value: &mut f64) -> NumberSlot<'_> {
+        NumberSlot::Real(NumberKind::Length, value)
+    }
+
+    /// An angle.
+    pub(crate) fn angle(value: &mut f64) -> NumberSlot<'_> {
+        NumberSlot::Real(NumberKind::Angle, value)
+    }
+
+    /// The kind of the number.
+    pub(crate) fn kind(&self) -> NumberKind {
+        match self {
+            NumberSlot::Real(kind, _) => *kind,
+            NumberSlot::Count(_) => NumberKind::Count,
+        }
+    }
+
+    /// The number.
+    pub(crate) fn get(&self) -> Number {
+        match self {
+            NumberSlot::Real(_, value) => Number::Real(**value),
+            NumberSlot::Count(count) => Number::Count(**count),
+        }
+    }
+
+    /// Writes `number`.
+    ///
+    /// # Preconditions
+    /// A real number for a real slot, a count for a count.
+    pub(crate) fn set(self, number: Number) {
+        match (self, number) {
+            (NumberSlot::Real(_, slot), Number::Real(value)) => *slot = value,
+            (NumberSlot::Count(slot), Number::Count(count)) => *slot = count,
+            (NumberSlot::Real(kind, _), Number::Count(count)) => {
+                panic!("a number of the kind {kind:?} is real, not the count {count}")
+            }
+            (NumberSlot::Count(_), Number::Real(value)) => panic!("a count is whole, not {value}"),
+        }
+    }
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that whoever

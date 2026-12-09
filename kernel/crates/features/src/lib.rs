@@ -36,6 +36,7 @@ mod copies;
 mod delete_body;
 mod delete_face;
 mod derive;
+mod drivers;
 mod edge_piece;
 mod error;
 mod extend_surface;
@@ -86,6 +87,7 @@ pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
 pub use delete_body::DeleteBodyFeature;
 pub use delete_face::{DeleteFaceFeature, DeleteFaceOption};
+pub use drivers::{DriverRefusal, VariableRefusal};
 pub use edge_piece::EdgePiece;
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
@@ -94,7 +96,10 @@ pub use error::{
 pub use extend_surface::ExtendSurfaceFeature;
 pub use extrude::{Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart};
 pub use feature::{Feature, FeatureHeader};
-pub use fillet::{FilletCrossSection, FilletFeature, FilletSet, Overflow};
+pub use fillet::{
+    ControlMarker, ControlPlace, DEFAULT_CONTROL_FRACTION, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
+    Overflow, Transition,
+};
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use hollow::{HollowFeature, HollowSide};
@@ -108,7 +113,7 @@ pub use mirror::MirrorFeature;
 pub use move_face::MoveFaceFeature;
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
-pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
 pub use pattern::{
     AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, ModifiedInstance,
@@ -230,3 +235,5 @@ mod tool_tests;
 mod transform_tests;
 #[cfg(test)]
 mod trim_tests;
+#[cfg(test)]
+mod variables_tests;

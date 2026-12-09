@@ -771,6 +771,7 @@ pub(super) fn unblend(world: &mut World, faces: &[FaceId]) -> Option<Unblended> 
 
 #[cfg(test)]
 mod tests {
+    use crate::SectionCourses;
     use pm_analysis::prelude::*;
     use pm_geometry::Law;
     use pm_topology::BodyId;
@@ -809,6 +810,7 @@ mod tests {
                 edges: vec![e],
                 section: Arc::new(BlendSection::Circular(Law::Constant(r))),
                 skip_unblendable: false,
+                courses: SectionCourses::default(),
             })
             .collect();
         let name = |w: &World, cell: BlendCell| match cell {
@@ -909,6 +911,7 @@ mod tests {
                 edges: vec![vertical],
                 section: Arc::new(BlendSection::Circular(Law::Constant(r))),
                 skip_unblendable: false,
+                courses: SectionCourses::default(),
             }]
         };
         let chains =

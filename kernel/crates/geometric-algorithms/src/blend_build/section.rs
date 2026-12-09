@@ -7,17 +7,17 @@ use pm_geometry::{
     BlendGuide, BlendStart, ContactPoint, CrossSection, DomainLimit, MIN_CHORD_WIDTH, SectionPoint, SectionSolution,
 };
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, SolveError, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, largest_exact, sin_cos, sqrt,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, SolveError, Vec2, Vec3, atan2,
+    classify, compare_exact, largest_exact, sin_cos, sqrt,
 };
 
 use super::Build;
 
-/// The characteristic circle of the balls at a solution of the system, with the places of its contact points on it
-/// ([`Build::circle_of`]).
+/// The circle of the cross section at a solution of the system, the great circle of its ball through both contact
+/// points, with the places of its contact points on it ([`Build::circle_of`]).
 ///
-/// Invariant: `e` and `across` are perpendicular unit vectors, both perpendicular to the motion of the ball; `rho` > 0.
-/// Established by [`Build::circle_of`].
+/// Invariant: `e` and `across` are perpendicular unit vectors, both in the plane of the centre and the contact points;
+/// `rho` > 0. Established by [`Build::circle_of`].
 struct SectionCircleOf {
     /// The centre of the circle.
     centre: Vec3,
@@ -34,10 +34,8 @@ struct SectionCircleOf {
 impl Build<'_> {
     /// The derivative by u of the point of the fit of a solution ([`Self::fit_point`]): of the centre M, the radius
     /// vectors X and Y and the parameters of the contact points, in closed form from the solution and its second
-    /// order ([`Self::accelerations`]). With a = B′ / |B′|, σ = |B′|: a′ = (B″ − a (a·B″)) / σ; the offset c = −r·r′ /
-    /// σ has c′ = −(r′² + r·r″) / σ + r·r′·(a·B″) / σ²; M = B + a·c, ρ = √(r² − c²) with ρ′ = (r·r′ − c·c′) / ρ; the
-    /// shoulder direction e = w / |w| with w = (E − M) − a (a·(E − M)) has e′ = (w′ − e (e·w′)) / |w|; X = ρ·e,
-    /// Y = ρ·(e × a). The parameters move by the rates of the solution, dx/du.
+    /// order ([`Self::accelerations`]): of the great circle of the ball through both contact points
+    /// ([`Self::circle_rate`]), of a chord ([`Self::chord_rate`]).
     ///
     /// # Preconditions
     /// The solution has a cross section ([`Self::cross_section`]).
@@ -107,41 +105,98 @@ impl Build<'_> {
     }
 
     /// The derivative by u of the point of the fit of the solution `s` on a circle ([`Self::section_rate`]), with
-    /// `ball_accel` the second derivative of its ball.
+    /// `ball_accel` the second derivative of its ball. The circle is the great circle of the ball through both contact
+    /// points ([`Self::circle_of`]): its centre M is the centre of the ball, M′ = B′, its radius r with r′, and its
+    /// plane lies across a = N / |N|, N = B′ − r′·w ([`Self::lean`]), with N′ = B″ − r″·w − r′·w′ and
+    /// a′ = (N′ − a (a·N′)) / |N|. The shoulder direction e = q / |q| with q = (E − M) − a (a·(E − M)) has
+    /// e′ = (q′ − e (e·q′)) / |q|; X = r·e, Y = r·(e × a). The parameters move by the rates of the solution, dx/du.
     ///
     /// # Preconditions
     /// As for [`Self::section_rate`].
     fn circle_rate(&self, s: &SectionSolution, ball_accel: Vec3) -> SectionPoint {
         let (r, r1, r2) = (s.radius, s.radius_rate, s.radius_accel);
-        let speed = s.ball_rate.length();
-        let a = s.ball_rate * (1.0 / speed);
-        let speed_rate = a.dot(ball_accel);
-        let a_rate = (ball_accel - a * speed_rate) * (1.0 / speed);
-        let c = -r * r1 / speed;
-        let c_rate = -(r1 * r1 + r * r2) / speed + r * r1 * speed_rate / (speed * speed);
-        let centre = s.ball + a * c;
-        let centre_rate = s.ball_rate + a_rate * c + a * c_rate;
-        let rho = sqrt(r * r - c * c);
-        let rho_rate = (r * r1 - c * c_rate) / rho;
+        let (n, n_rate) = match self
+            .lean(s)
+            .expect("a solution with a cross section has the plane of its circle")
+        {
+            Some((w, w_rate)) => (s.ball_rate - w * r1, ball_accel - w * r2 - w_rate * r1),
+            None => (s.ball_rate, ball_accel),
+        };
+        let length = n.length();
+        let a = n * (1.0 / length);
+        let a_rate = (n_rate - a * a.dot(n_rate)) * (1.0 / length);
+        let (centre, centre_rate) = (s.ball, s.ball_rate);
         let ed = self.edge_course().derivatives(s.u, 1);
         let (to_edge, to_edge_rate) = (ed.at(0) - centre, ed.at(1) - centre_rate);
         let along = a.dot(to_edge);
-        let w = to_edge - a * along;
-        let w_rate = to_edge_rate - a_rate * along - a * (a_rate.dot(to_edge) + a.dot(to_edge_rate));
-        let length = w.length();
-        let e = w * (1.0 / length);
-        let e_rate = (w_rate - e * e.dot(w_rate)) * (1.0 / length);
+        let q = to_edge - a * along;
+        let q_rate = to_edge_rate - a_rate * along - a * (a_rate.dot(to_edge) + a.dot(to_edge_rate));
+        let length = q.length();
+        let e = q * (1.0 / length);
+        let e_rate = (q_rate - e * e.dot(q_rate)) * (1.0 / length);
         let across = e.cross(a);
         let across_rate = e_rate.cross(a) + e.cross(a_rate);
         SectionPoint {
             centre: centre_rate,
-            x: e * rho_rate + e_rate * rho,
-            y: across * rho_rate + across_rate * rho,
+            x: e * r1 + e_rate * r,
+            y: across * r1 + across_rate * r,
             left: Vec2::new(s.rate[0], s.rate[1]),
             right: Vec2::new(s.rate[2], s.rate[3]),
         }
     }
 
+    /// How the plane of the cross section of the solution `s`, the plane of the centre of its ball and both contact
+    /// points, leans against the motion of the ball: the vector w and its derivative w′ by u with which N = B′ − r′·w
+    /// lies across that plane. None where the radius does not change there (r′ = r″ = 0, the course of a constant): the
+    /// plane is then that across the motion of the ball, N = B′, exactly.
+    ///
+    /// With m_A and m_B the unit vectors from the contact points to the centre of the ball, the motion of the centre has
+    /// the part B′·m_A = B′·m_B = r′ along both, since the contact points move on their supports, across them. So
+    /// w = (m_A + m_B) / (1 + m_A·m_B), the vector of the plane with w·m_A = w·m_B = 1, takes that part away; with
+    /// d = B − A, m′ = (d′ − m (m·d′)) / |d| for each contact point A.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] where the radius changes while the contact points lie opposite each other on the
+    /// ball, within the angular resolution: no plane through both and the centre is the one of the cross section.
+    ///
+    /// # Cost
+    /// O(1).
+    #[allow(
+        clippy::type_complexity,
+        reason = "a vector and its derivative, where they exist and are needed"
+    )]
+    fn lean(&self, s: &SectionSolution) -> Result<Option<(Vec3, Vec3)>, SolveError> {
+        let still = |rate: f64| {
+            compare_exact(
+                rate,
+                0.0,
+                "a rate of a course, exactly zero where the radius does not change, as a constant course gives it",
+            ) == Ordering::Equal
+        };
+        if still(s.radius_rate) && still(s.radius_accel) {
+            return Ok(None);
+        }
+        let to_centre = |side: usize| {
+            let d = s.ball - s.contacts[side];
+            let d_rate = s.ball_rate - s.contact_rates[side];
+            let length = d.length();
+            let m = d * (1.0 / length);
+            (m, (d_rate - m * m.dot(d_rate)) * (1.0 / length))
+        };
+        let ((ma, ma_rate), (mb, mb_rate)) = (to_centre(0), to_centre(1));
+        let sum = ma + mb;
+        // |m_A + m_B| is the angle by which the contact points lie short of opposite each other, to the first order.
+        match classify(sum.length(), ANGULAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
+        }
+        let denominator = 1.0 + ma.dot(mb);
+        let g_rate = ma_rate.dot(mb) + ma.dot(mb_rate);
+        Ok(Some((
+            sum * (1.0 / denominator),
+            (ma_rate + mb_rate) * (1.0 / denominator) - sum * (g_rate / (denominator * denominator)),
+        )))
+    }
     /// The derivative by u of the point of the fit of a chord, in closed form from the first order of the solution:
     /// with d = R − L and x = d / |d|, M′ = (L′ + R′) / 2, X′ = d′ / 2, x′ = (d′ − x (x·d′)) / |d|; for the normal
     /// y = w / |w| with w = (M − B) − x (x·(M − B)), w′ = (M − B)′ − x′ (x·(M − B)) − x (x′·(M − B) + x·(M − B)′) and
@@ -222,11 +277,11 @@ impl Build<'_> {
         Range::new(self.definition.t0(), self.definition.t1()).holds(u) != Placement::Within
     }
 
-    /// The cross section of a solution: the characteristic circle of the balls ([`Self::circle_of`]) with both contact
-    /// points on their sides of its shoulder; where a spine guides the cross sections ([`BlendGuide::Spine`]), with the
-    /// contact points in their order around the circle, the left one first: the edge lies on its supports only within
-    /// its tolerance, and beside the run-out at which the spine ends the band is narrower than that, so the point of
-    /// the edge tells no side there.
+    /// The cross section of a solution: the great circle of its ball through both contact points ([`Self::circle_of`])
+    /// with both contact points on their sides of its shoulder; where a spine guides the cross sections
+    /// ([`BlendGuide::Spine`]), with the contact points in their order around the circle, the left one first: the edge
+    /// lies on its supports only within its tolerance, and beside the run-out at which the spine ends the band is
+    /// narrower than that, so the point of the edge tells no side there.
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] where there is no circle ([`Self::circle_of`]), or the contact points lie on the
@@ -297,7 +352,7 @@ impl Build<'_> {
     /// The signed lengths along the circle of the solution `s` from its shoulder point to its contact points, left and
     /// right ([`Self::circle_of`]): negative for a contact point on the left of the shoulder, positive on the right,
     /// where the cross section has each ([`Self::cross_section`]). Where the band is narrow, the shoulder point lies at
-    /// the point of the edge moved along the motion of the ball into the plane of the circle, so these tell where the
+    /// the point of the edge moved across the plane of the circle into it, so these tell where the
     /// contact curves pass that point of the edge ([`GeometricAlgorithmsBlendSurface::contact_offsets`]).
     ///
     /// [`GeometricAlgorithmsBlendSurface::contact_offsets`]: crate::GeometricAlgorithmsBlendSurface::contact_offsets
@@ -312,46 +367,51 @@ impl Build<'_> {
         Ok(circle.places.map(|v| v * circle.rho))
     }
 
-    /// The characteristic circle of the balls at the solution `s`, before its contact points are checked against the
-    /// shoulder ([`Self::cross_section`]): with a the direction of the motion of the ball, it lies in the plane
-    /// perpendicular to a at the offset c = −r·r′ / |M′| from the ball, with radius ρ = √(r² − c²); for a constant
-    /// radius c = 0. The shoulder direction e is the part of edge(u) − centre perpendicular to a, also where a spine
-    /// guides the cross sections ([`BlendGuide::Spine`]), so that the cross sections of a blend that runs over its
-    /// spine have the places v of those of the blend along the edge, at a joint as anywhere; the place of a contact
-    /// point is its angle about the centre from e, growing towards e × a. The ball moves forward along the curve that
-    /// guides the cross sections.
+    /// The circle of the cross section at the solution `s`, before its contact points are checked against the shoulder
+    /// ([`Self::cross_section`]): the great circle of the ball through both contact points, about the centre of the
+    /// ball with its radius r, in the plane of the centre and the contact points, the cross section of the constant
+    /// blend with the radius at that place. That plane lies across N = B′ − r′·w ([`Self::lean`]), the motion of the
+    /// ball without its part along the contact normals, and across the motion itself where the radius does not change.
+    /// The shoulder direction e is the part of edge(u) − centre across N, also where a spine guides the cross sections
+    /// ([`BlendGuide::Spine`]), so that the cross sections of a blend that runs over its spine have the places v of those
+    /// of the blend along the edge, at a joint as anywhere; the place of a contact point is its angle about the centre
+    /// from e, growing towards e × N. The ball moves forward along the curve that guides the cross sections.
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] where there is no circle: the ball does not move forward along the edge (the edge
-    /// is more tightly curved than the radius), the radius changes faster than the ball moves, or the edge passes
-    /// through the axis of the circle.
+    /// [`SolveError::NotConverged`] where there is no circle: the radius lies within the linear resolution of zero or
+    /// below, the plane of the cross section does not move forward along the edge (the edge is more tightly curved
+    /// than the radius, or the radius changes while the contact points lie opposite each other on the ball), or the
+    /// edge passes through its axis.
     ///
     /// # Cost
     /// O(1).
     fn circle_of(&self, s: &SectionSolution) -> Result<SectionCircleOf, SolveError> {
-        let speed = s.ball_rate.length();
-        // Only a speed of exactly zero leaves the ball no direction of motion.
+        // A ball whose radius lies within the linear resolution of zero or below has no great circle: the course of
+        // the radius ends there.
+        match classify(s.radius, LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
+        }
+        let n = match self.lean(s)? {
+            Some((w, _)) => s.ball_rate - w * s.radius_rate,
+            None => s.ball_rate,
+        };
+        let speed = n.length();
+        // Only a length of exactly zero leaves the plane no direction.
         if compare_exact(speed, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal {
             return Err(SolveError::NotConverged);
         }
-        let a = s.ball_rate * (1.0 / speed);
+        let a = n * (1.0 / speed);
         let Some(tangent) = self.course().derivative(s.u).normalized() else {
             return Err(SolveError::NotConverged);
         };
-        // The ball moves forward along the edge by more than the linear resolution over the radius, the extent of
-        // the cross section the direction of its motion tilts; within it the cross section is not decided.
+        // The plane moves forward along the edge by more than the linear resolution over the radius, the extent of
+        // the cross section its direction tilts; within it the cross section is not decided.
         match a.side_within(tangent, s.radius, LINEAR_RESOLUTION) {
             Comparison::Greater => {}
             Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
         }
-        let c = -s.radius * s.radius_rate / speed;
-        // An offset of the circle within the linear resolution of the radius leaves a circle of no radius.
-        match compare_with_tolerance(c.abs(), s.radius, LINEAR_RESOLUTION) {
-            Comparison::Less => {}
-            Comparison::Within | Comparison::Greater => return Err(SolveError::NotConverged),
-        }
-        let rho = sqrt(s.radius * s.radius - c * c);
-        let centre = s.ball + a * c;
+        let centre = s.ball;
         let to_edge = self.edge_course().eval(s.u) - centre;
         let e = (to_edge - a * a.dot(to_edge))
             .normalized()
@@ -365,11 +425,10 @@ impl Build<'_> {
             centre,
             e,
             across,
-            rho,
+            rho: s.radius,
             places: [place(s.contacts[0]), place(s.contacts[1])],
         })
     }
-
     /// The point of the fit of a solution.
     pub(crate) fn fit_point(&self, s: &SectionSolution) -> Result<SectionPoint, SolveError> {
         let c = self.cross_section(s)?;

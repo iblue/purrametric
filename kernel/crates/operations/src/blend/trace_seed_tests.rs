@@ -1,5 +1,6 @@
 //! Tests of the seed of a blend from its neighbour at a joint, asked of the steps of phase B directly.
 
+use crate::SectionCourses;
 use std::sync::Arc;
 
 use pm_geometry::{BlendSection, Law};
@@ -68,6 +69,7 @@ fn a_blend_seeded_by_its_neighbour_stands_on_the_face_its_contact_point_lies_on(
         edges: vec![first, second],
         section: Arc::new(BlendSection::Circular(Law::Constant(r))),
         skip_unblendable: false,
+        courses: SectionCourses::default(),
     }];
     let found = chains(&mut world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("both halves");
     assert_eq!(found.len(), 1, "one chain of both halves");
@@ -122,6 +124,7 @@ fn a_blend_without_a_neighbour_that_has_a_blend_is_not_seeded() {
         edges: vec![first, second],
         section: Arc::new(BlendSection::Circular(Law::Constant(r))),
         skip_unblendable: false,
+        courses: SectionCourses::default(),
     }];
     let found = chains(&mut world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("both halves");
     let seeded = seeded_blend_of_edge(

@@ -159,7 +159,7 @@ fn blend_over(left: &Surface, right: &Surface, law: Law, edge: &Curve, (t0, t1):
 pub(crate) fn growing_blend() -> Surface {
     let (top, front) = (plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z), plane(Vec3::ZERO, -Vec3::Y));
     let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
-    let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
+    let law = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
     blend(&front, &top, law, &edge, (0.0, 10.0))
 }
 

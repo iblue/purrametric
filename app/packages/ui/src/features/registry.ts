@@ -2,7 +2,7 @@
 // `withFeature`, which pairs the parameters with the module of their kind, or through the lists and questions here,
 // which collect what the modules declare: their commands, where they are placed, how an existing one opens.
 import type { BasePlane, FeatureView, NameId, Revived } from '@purrametric/protocol';
-import type { App, AppState, Spec, SpecNames } from '@purrametric/store';
+import type { App, AppState, Spec, SpecNames, SpecNumbers } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { Command } from '../commands/command';
@@ -185,6 +185,9 @@ export const SPEC_NAMES: SpecNames = {
       module.fields(typed).reduce((renamed, field) => field.renamed(renamed, rename), typed),
     ),
 };
+
+/** The numbers the parameters of features have, by the module of their kind (see `FeatureModule.numbers`). */
+export const SPEC_NUMBERS: SpecNumbers = (spec) => withFeature(spec, (module, typed) => module.numbers(typed));
 
 /** A module of any kind. */
 type AnyFeatureModule = { readonly [K in FeatureKind]: FeatureModule<K> }[FeatureKind];

@@ -48,7 +48,9 @@ The values a user gives (r, w, rho, offsets) are the **values of the section**. 
 
 **The run.** A run is a path of Edges of the Body in which each goes on into the next at their common Vertex by the rule of the propagation (`continues_within` of phase A, with the kink of the propagation; `continues` between the Edges given where propagation is off): the Edges of the set and the Edges propagation reaches from them. A closed run has no ends. The run is formed with the largest size of the set (the set's value and all its control values, `BlendSection::max_size`) as the lever that turns an angle into a distance, as today's chain is, so it exists before any value at a place is known.
 
-The run is not the chain. A chain of the blend (the blend joint design) is a stretch of a run over which the band has common cross sections: a run-out (the run-out design), a mitre between two Edges whose balls do not meet (Proposal G) and an Edge that cannot be blended cut the band, not the course. So the values on both sides of such a place are those of one course.
+The run is not the chain. A chain of the blend (the blend joint design) is a stretch of a run over which the band has common cross sections: a run-out inside an Edge (the run-out design) and a mitre between two Edges whose balls do not meet (Proposal G) cut the band, not the course. So the values on both sides of such a place are those of one course.
+
+The run is made of the Edges phase A keeps for the blend and links, and of the pieces phase A splits one of them into. An Edge on which no blend can be built (smooth, laminar) is not kept, so it is on no run: it ends the runs beside it, and each of them has a course of its own from the control places on it.
 
 **The place.** A place is a point of an Edge of the run. The **ball at a place** is the ball of the constant fillet with the values at that place: its centre lies in the plane across the Edge at that point (the plane of today's system of the cross section, `Build::section_plane`), and it touches both supports.
 
@@ -186,7 +188,7 @@ The cases follow from four questions: where the control places lie, how the cour
 | 24 | the course varies along a cliff edge | the ball rolls along the cliff with the radius of its place | the overflow table |
 | 25 | a conic with a rho course and a radius course | each value its own course over the same places | the conic of [conic-fillet.md](conic-fillet.md) at each place; `Unsupported.Surface` until the procedural surface knows the conic |
 | 26 | a straight Edge between two planes, straight radius course (the old domain) | every section lies in the plane across the Edge | procedural; the Surface is a cone over a circle oblique to its axis |
-| 27 | an Edge of the run on which no blend can be built (smooth, laminar), or a run-out inside the run | the course runs on by arc length | the band is cut there; the values beyond are those of the course |
+| 27 | an Edge on which no blend can be built (smooth, laminar) between Edges of the set, or a run-out inside an Edge of the run | the Edge without a blend is on no run and ends the runs beside it; across a run-out inside an Edge the course runs on by arc length | the band is cut there; beyond a run-out the values are those of the course; beyond an Edge without a blend those of the course of the other run, the set's value where no control place lies on it |
 | 28 | the band of a varying piece folds | `band_folds` | `TooBig(edge, t)` |
 
 ## Feature definition
@@ -233,7 +235,7 @@ A control gives a value per parameter of the cross section. A parameter the cros
 - A Vertex control keeps its value as long as the Vertex resolves.
 - Edges that propagation adds lie beyond the outermost control places unless the user put a control place on them.
 
-**Parameters.** `FeatureParameter::ControlSize(set, control)` and `ControlRho(set, control)` are the values of a control, and `ControlFraction(set, control)` its fraction. The drag handle of the size at a control place has the geometry of today's `Radius(set)` handle (`Size(set)` after the renaming) at that place. By [variables.md](variables.md) each of them can follow an expression.
+**Parameters.** `FeatureParameter::ControlSize(set, control)` and `ControlRho(set, control)` are the values of a control, and `ControlFraction(set, control)` its fraction. The drag handle of the size at a control place has the geometry of today's `Radius(set)` handle (`Size(set)` after the renaming) at that place. By [variables.md](variables.md) each of them can follow an expression: `Feature::parameters` lists the radius of a control as a length and its rho (on a conic only) and its fraction as percent, each where the control has it, and a driven value goes the way a typed one goes: the kind decides whether it is a value, and the checks of step 1 at regeneration whether the fillet can take it. Built so.
 
 ## Algorithm
 
@@ -249,7 +251,7 @@ A control gives a value per parameter of the cross section. A parameter the cros
    - A Vertex control resolves to a `VertexId`.
    - An `Along` control resolves to the path of Edges its reference became, ordered from `from`, and to the `VertexId` of `from`.
    - The feature hands each Edge to the operation as today's `BlendChainSpec`, with the section of the set's values and the courses of the set (`SectionCourses`, below).
-3. **Phase A: runs.** The Edges are checked, grown along propagation and linked as today, with the largest size of the spec as the lever of every decision (`Chosen::radius`, as today) and without the test of the minimum size, which needs the value of a place. The paths of Edges that go on into each other are the runs.
+3. **Phase A: runs.** The Edges are checked, grown along propagation and linked as today, with the largest size of the spec as the lever of every decision (`Chosen::radius`, as today) and without the test of the minimum size, which needs the value of a place. The paths of linked Edges, through the pieces of an Edge that phase A split, are the runs; the specs of one section and one set of courses (the Edges of one set) share them.
 4. **Phase A: courses.** Per run and value:
    - The arc length of every Edge of the run (`Curve::length`; an Edge without one fails with `CourseWithoutLength`).
    - The control places of the spec that lie on the run are mapped to their arc length along it (`Run::place_of`; an inner place by `Curve::at_length_share`).
@@ -265,14 +267,14 @@ A control gives a value per parameter of the cross section. A parameter the cros
 8. **Phase B: the blend of an Edge.** `blend_of_edge` and every other reader of the section of an Edge take the section of that Edge (step 6) instead of the section of the whole chain. This fixes "Found in the kernel" 1.
 9. **Phase B: ends, mitres, corners.**
    - Where today a construction takes `constant_size()` or `constant_offsets()` of the chain, it takes the section of the piece at its place: the cap points (`cap_points`), the standing corner, the ways of the rounds between.
-   - P, X and Y are solved with the place as an unknown where the piece varies there (Principle 5), and by today's functions where it is constant.
+   - P, X and Y are solved with the place as an unknown where the piece varies there (Principle 5), and by today's functions where it is constant. Stage 1 builds the cap and the mitre of a varying piece on its Surface continued beyond the end with the course continued (`Chain::section_over`), whose cross section at each place is the ball of that place; the solves with the place as an unknown are not built.
    - The sphere corner asks each piece at the Vertex for its constant size.
 10. **Phase B: the surface.** A piece with a constant course folds as today. A varying one builds the procedural `BlendSurface`, whose cross section is the frozen arc (Principle 3).
 11. **Phase C** is unchanged, except that the smooth flag of the Edge of a cross section between two pieces is measured (Principle 6).
 
 ### Stages
 
-1. **Positive courses:** steps 1 to 11 for control values above the minimum size. This opens the old files.
+1. **Positive courses:** steps 1 to 11 for control values above the minimum size. This opens the old files. Built, with a course of the radius on a circular or conic section and of the rho on a conic (the conic fails with `Unsupported.Surface` where it varies, as the table says); the second round of the blend does not propagate from an Edge whose own section varies.
 2. **The apex:** the value 0, which needs an end of the blend surface where the circle has the radius 0 (`RunOutEnd::Apex`, a pole of the Surface). Until it is built, a control value of 0 fails with `Unsupported.RunOut`.
 3. **A course at a tangent run-out** (case 17).
 
@@ -360,25 +362,26 @@ The variable fillet of an old file (one straight Edge between planes) is therefo
 
 `app/packages/ui/src/features/fillet-feature.tsx`:
 
-- **Fillet type** (`fillet.kind`): "Constant", "Variable", "Full round". "Variable" shows the controls of each set and the transition. It does not change the definition, since a set without controls is constant. "Full round" switches to the Faces of [fillet-full-round.md](fillet-full-round.md).
+- **Fillet type** (`fillet.kind`): "Constant", "Variable", "Full round". "Variable" shows the controls of each set and the transition. It does not change the definition, since a set without controls is constant. "Full round" switches to the Faces of [fillet-full-round.md](fillet-full-round.md). Not offered until the full round is built.
 - **Per set, in "Variable":**
   - the targets box and the size field as today, the field labelled as the value where no control gives one;
   - a list of control places with a row per place: its label, a size field (radius or chord width), and for a conic a rho field. An empty field means the course has no control there, and its placeholder shows the value the course takes there.
   - The kernel lists the Vertices of the set's runs (with propagated Edges) and the user's inner places.
-  - "Add point" picks an Edge of the set and adds a place at `DEFAULT_CONTROL_FRACTION` from its first Vertex. Its row has a percent field and a "from" switch between the two Vertices of the Edge.
-  - "Remove" deletes a control.
+  - "Add point" picks an Edge of the set and adds a place at `DEFAULT_CONTROL_FRACTION` from its first Vertex. Its row has a percent field and a "from" switch between the two Vertices of the Edge. Built as a selection box of the set's control places: a picked Vertex adds a control there, a picked Edge one inside it; the UI sends no `from`, and the session fills in the start Vertex of the Edge. The "from" switch is not built.
+  - "Remove" deletes a control. Built: the expressions of its numbers go with it, and those of the later controls of the set move down with their numbers.
+  - Built: the radius, rho and percent fields of a control take expressions (`FeatureModule.numbers` lists them where the control has them). An empty field is an absent number: an expression typed there is kept once its value made the number present.
 - **Transition**: a choice "Straight" or "Smooth".
 - **Preview.**
-  - Markers at every control place, with the value at the place, like the instance markers of a pattern. A click selects the row; a marker of an inner place can be dragged along its Edge, and the kernel answers with the new fraction.
-  - Size drag handles at the control places that have a value.
-  - The kernel reports the places in `Previewed`: a new field `fillet: Option<FilletPreviewView>` with `controls: Vec<ControlMarkerView { set, control: Option<usize>, position, value }>`. `control` is none for a Vertex without a value.
+  - Markers at every control place, with the value at the place, like the instance markers of a pattern. A click selects the row; a marker of an inner place can be dragged along its Edge, and the kernel answers with the new fraction. Built: a knob at each control and a ring at each Vertex without one, a click on which adds a control there with the value the course takes; dragging is not built.
+  - Size drag handles at the control places that have a value: the parameter marks of `ControlSize`.
+  - The kernel reports the places in `Previewed`: a new field `fillet: Option<FilletPreviewView>` with `controls: Vec<ControlMarkerView { set, control: Option<usize>, position, vertex: Option<NameId>, value }>`. `control` is none for a Vertex without a value; `vertex` is the Vertex at the place, none inside an Edge, so that the page can add a control there.
 - **Hint**: under the list, `fillet.variableHint`.
 
 The UI computes no position and no value: the places, their positions and the values at places without control all come from the kernel.
 
 **i18n keys**, each in `en.ts` and `de.ts`:
 
-- **Labels:** `fillet.kind`, `fillet.kind.constant`, `fillet.kind.variable`, `fillet.kind.fullRound`, `fillet.controls`, `fillet.control.vertex` (with `{n}`), `fillet.control.along` (with `{n}`), `fillet.control.fraction`, `fillet.control.from`, `fillet.control.rho`, `fillet.addControl`, `fillet.removeControl`, `fillet.transition`, `fillet.transition.straight`, `fillet.transition.smooth`, `fillet.variableHint`. The size field of a row takes the label of the set's size field, `fillet.radius` or `fillet.chordWidth` ([fillet-profiles.md](fillet-profiles.md)).
+- **Labels:** `fillet.kind`, `fillet.kind.constant`, `fillet.kind.variable`, `fillet.kind.fullRound`, `fillet.controls`, `fillet.control.vertex` (with `{n}`), `fillet.control.along` (with `{n}`), `fillet.control.fraction`, `fillet.control.from`, `fillet.control.rho`, `fillet.addControl`, `fillet.removeControl`, `fillet.transition`, `fillet.transition.straight`, `fillet.transition.smooth`, `fillet.variableHint`. The size field of a row takes the label of the set's size field, `fillet.radius` or `fillet.chordWidth` ([fillet-profiles.md](fillet-profiles.md)). `fillet.kind.fullRound` and `fillet.addControl` come with the full round and the "from" switch; the numbers of a control in the varied numbers of a pattern take `parameter.controlSize`, `parameter.controlRho` and `parameter.controlFraction`.
 - **Errors:** `error.Parameter.ControlWithoutValue`, `error.Parameter.ControlFractionOutOfRange`, `error.Parameter.ControlsCoincide`, `error.Parameter.LengthNegative`, `error.Operation.Blend.ControlOffRun`, `error.Operation.Blend.ControlsCoincide`, `error.Operation.Blend.CourseWithoutLength`.
 
 ## Translation of old files
@@ -406,7 +409,8 @@ With equal radii the controls carry equal values: a constant course (case 2), as
 
 - `OldEdge::at` gives the located middle of the Edge where `located` is present, so for the start Vertex the translator reads the pick point `edges[0].at` itself.
 - The locator of the earlier code base must also write the two end points of the old law, as `located.law: { start: [x, y, z], end: [x, y, z] }`: the points `a` and `b` of `fw_ops::blend::Varying`.
-- The translator maps each to the Vertex of the new Edge within `AT_REACH`. A point that hits neither Vertex is a `TranslationError::Query`.
+- The translator maps each to the Vertex of the new Edge within `AT_REACH` times the diagonal of the part (`locate::reach`), the reach every other located point of the translator has. A point that hits neither Vertex is a `TranslationError::Query`.
+- The locator of the earlier code base does not write `located.law` yet, and the corpus files have no `located` block: the translator takes the start Vertex from the pick, and the tests write small old parts with and without `located.law`.
 
 **Expected difference.** Where the cap of an end lies beyond the end of the Edge, the old held the end value there and broke its surface at the end section; here the last piece is continued (case 16). The bodies differ there by less than the band is wide times the square of the rate.
 
@@ -457,7 +461,18 @@ Each part test also runs its constant counterpart as the special case where one 
 
 ## Found in the kernel
 
-Verified against the code of this branch. None is fixed here; 1 to 3 are harmless only while every course is constant.
+Verified against the code before stage 1; 1 to 3 were harmless only while every course was constant. What stage 1 made of each:
+
+- **1** fixed: every Edge of a chain carries its own section (`Chain::sections`, from `Run::section_of`), and `blend_of_edge` and every other reader take it, restricted to the part of the Edge they blend (`Chain::section_over`).
+- **2** fixed: `Chain::section_of` is removed; a length that does not converge fails with `CourseWithoutLength`.
+- **3** fixed: `Law::Linear` holds exactly two samples, and its documentation says so.
+- **4** fixed: `is_constant`, `min` and `max` of a part answer over the part.
+- **5** fixed: `Build::radius` takes r″ from `Law::second_derivative`.
+- **6** fixed: the minimum size is asked of the value at each place, not of the smallest size of the whole section.
+- **7** in part: the sphere corner and the standing ball ask the section of each piece at the Vertex, so they hold where the pieces there are constant; where a course varies at a corner of three blends, `Unsupported.Vertex` (case 20). A construction of one ball for the whole chain (`Chain::constant_section`, e.g. a ball that stands still on earlier rounds) is not offered to a varying chain.
+- **8** fixed: the translator honours `propagate: false` for every fillet.
+
+The findings as they were:
 
 1. **`blend_of_edge` passes the section of the whole chain.** It passes `chain.section_along(edge)` to `edge_blend` (`kernel/crates/operations/src/blend/trace.rs`, line 326), and `Build::radius` reads a law over the fraction of the arc length of that one Edge (`kernel/crates/geometric-algorithms/src/blend_build/system.rs`, line 128). So each Edge of a chain would run the whole course over its own length. `Chain::section_of`, which restricts the course to the Edge's share (`kernel/crates/operations/src/blend/definition.rs`, line 119), is used only for the blend kind stored on the Face (`trace.rs`, lines 10111 and 12094), and it does not turn the course round for an Edge that runs against the chain. The other readers of `section_along` (`trace.rs` lines 3823, 4948, 5170, 5588, 5908; `cap.rs` lines 3044, 3086, 3146) take the whole chain's course too.
 2. **`Chain::section_of` falls back silently.** It measures an Edge whose length fails by its parameter range (`unwrap_or(x.t1() - x.t0())`, `definition.rs`, line 128), and the fractions are then wrong for a Curve not parametrised by arc length.

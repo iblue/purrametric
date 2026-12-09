@@ -1,0 +1,14 @@
+# Counts checked: the D has 6 faces, and the chain of line, half circle and line one face per edge: 9 faces.
+# Volume, area and centroid are those of this kernel.
+description = "A D-shaped block whose top chain is a line, a half circle and a line, tangent at both joints; the chain rounded from 1 at one end to 2 at the other, straight: one face per edge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 19
+vertices = 12
+genus = 0
+volume = 1168.9672079831305
+area = 769.6415930855409
+centroid = [11.960186725392987, 4.966305360207171, 2.449918697062499]

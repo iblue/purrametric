@@ -1,11 +1,13 @@
 // The dialogs about the part as the user's document: the library of the parts stored in the browser, to open one from
 // (or a file instead) and to remove parts from, the naming of an unnamed part before it is stored, downloaded or
-// exported, and the choices of an export as STL (`StlDialog`). All are modal: they take the keys while they are open
-// (the shortcuts of the commands wait), and Escape closes them wherever the focus is.
+// exported, the variables of the part (see `EquationsDialog`), and the choices of an export as STL (`StlDialog`). All
+// are modal: they take the keys while they are open (the shortcuts of the commands wait), and Escape closes them
+// wherever the focus is.
 import { partName, type StoredPart } from '@purrametric/store';
 import { useEffect, useState } from 'react';
 
 import { dialogAfterNaming, nameAnd, openFromFile } from '../commands/part-document';
+import { EquationsDialog } from './EquationsDialog';
 import { useUi, useUiContext } from '../context';
 import { formatTime, type MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
@@ -39,6 +41,8 @@ export function PartDialogs() {
   switch (dialog.kind) {
     case 'library':
       return <LibraryDialog />;
+    case 'equations':
+      return <EquationsDialog />;
     case 'naming':
       return <NamingDialog dialog={dialog} />;
     case 'exportStl':

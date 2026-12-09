@@ -43,7 +43,14 @@ fn regenerated(name: &str) -> Part {
         "subd".to_string(),
     ));
     let opened = pm_api::file::read_part(&subd_part_file(&cage, faces), &pm_font::NoFonts).expect("the part reads");
-    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    let mut part = Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     part.regenerate(0).expect("the part builds");
     part
 }
@@ -341,7 +348,14 @@ fn no_triangle_of_a_flat_band_whose_parameter_lines_curve_is_turned_over_against
         std::env::temp_dir().join("pm-subd-test"),
         "subd".to_string(),
     ));
-    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    let mut part = Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply");
     part.regenerate(0).expect("the part builds");
     let world = state(&part).world();
     for (chord, angle) in VIEW_QUALITIES {

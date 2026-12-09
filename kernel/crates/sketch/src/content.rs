@@ -8,10 +8,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use pm_expression::Expression;
 use pm_geometry::Frame;
 use pm_naming::{Name, NameCounters, Reference};
 use pm_numerics::{Motion2, Vec3};
 
+use crate::analysis::analyze_stored;
 use crate::constraint::Constraint;
 use crate::derivation::{Derivation, DerivationKind};
 use crate::entity::{EntityGeometry, TurnCopy};
@@ -80,6 +82,8 @@ pub struct ContentConstraint {
     pub constraint: Constraint<Name, Name>,
     /// Where its label is (see [`crate::SketchConstraint::label`]).
     pub label: Option<Vec3>,
+    /// The expression the dimension follows (see [`crate::SketchConstraint::expression`]).
+    pub expression: Option<Expression>,
 }
 
 /// Everything a sketch consists of besides its name and frame, by name.
@@ -165,14 +169,19 @@ impl Sketch {
                     name: c.name.clone(),
                     constraint: self.named_constraint(id),
                     label: c.label,
+                    expression: c.expression.clone(),
                 })
                 .collect(),
         }
     }
 
-    /// The sketch named `name` in `frame` with this content, solved and analysed (a batch of no edits). Fills a gap:
-    /// a part is opened from a file. The content of a solved sketch is a solution, so the solve keeps every position
-    /// and the result equals the sketch the content was taken from.
+    /// The sketch named `name` in `frame` with this content, as stored: built, its relations without contact released
+    /// and its copies settled as every edit does, and analysed at the stored positions (the degrees of freedom and the
+    /// determined objects from the Jacobian there), without a solve. Fills a gap: a part is opened from a file. The
+    /// stored positions need not meet the dimensions (a driven dimension may have changed since the sketch was
+    /// solved); whether the sketch solves is found where it is solved, when its feature regenerates. The content of a
+    /// solved sketch is a solution, which a solve would keep, so the result equals the sketch the content was taken
+    /// from.
     ///
     /// The points and entities of a derivation keep the place they had when the content was taken; the sketch
     /// feature brings them up to date with the model at its next regeneration.
@@ -195,11 +204,12 @@ impl Sketch {
     /// that of its original on the turn); [`SketchError::NoOtherTurn`] for a copy in a sketch whose Faces do not go
     /// around;
     /// [`SketchError::OutOfRange`] for a value outside the range of its dimension;
+    /// [`SketchError::WrongEntityKind`] with the name of a constraint that has an expression and no value;
     /// [`SketchError::Degenerate`] for an entity on coinciding points or a circle without a radius above the linear
-    /// resolution; the errors of the solve (see [`Sketch::edit`]).
+    /// resolution, or a copy that cannot be brought up to date.
     ///
     /// # Cost
-    /// O(objects) for building, then one solve and one analysis.
+    /// O(objects) for building, then one evaluation of the system and one analysis.
     pub fn from_content(name: Name, frame: Frame, content: SketchContent) -> Result<Sketch, SketchError> {
         let mut sketch = Sketch::in_space(name, frame, content.space);
         sketch.restore_counters(content.counters, content.next_piece);
@@ -305,8 +315,12 @@ impl Sketch {
             let condition = constraint
                 .constraint
                 .try_map(|p| sketch.point_id(p), |e| sketch.entity_id(e))?;
+            if constraint.expression.is_some() && condition.value().is_none() {
+                return Err(SketchError::WrongEntityKind(constraint.name));
+            }
             let id = sketch.insert_named_constraint(constraint.name, condition);
             sketch.set_label(id, constraint.label);
+            sketch.set_expression(id, constraint.expression);
             constraints.push(id);
         }
         // Checked against the whole sketch: a relation at a point of two curves needs the constraint that holds the
@@ -314,7 +328,11 @@ impl Sketch {
         for id in constraints {
             sketch.check_constraint(&sketch.constraint(id).constraint)?;
         }
-        sketch.edit(&[]).map(|(solved, _)| solved)
+        sketch.release_relations();
+        sketch.settle_copies()?;
+        let analysis = analyze_stored(&sketch);
+        sketch.set_analysis(analysis);
+        Ok(sketch)
     }
 }
 
@@ -409,6 +427,56 @@ mod tests {
     }
 
     #[test]
+    fn a_sketch_whose_positions_do_not_meet_a_dimension_comes_back_as_stored() {
+        let original = edited();
+        let mut content = original.content();
+        let distance = content
+            .constraints
+            .iter_mut()
+            .find(|c| c.constraint.value().is_some())
+            .expect("the distance");
+        distance.constraint = distance.constraint.with_value(30.0).expect("a dimension");
+        distance.expression = Some(Expression::parse("=d").expect("an expression"));
+        let restored = Sketch::from_content(sketch_name(), ground(), content.clone()).expect("restores");
+        // As stored: the value and the expression are new, the points have not moved.
+        assert_eq!(restored.content(), content);
+        assert_eq!(restored.analysis(), original.analysis());
+        // A solve meets the new value.
+        let solved = restored.solve().expect("solves");
+        let (a, b) = match solved.content().constraints.iter().find_map(|c| match &c.constraint {
+            Constraint::Value(ValueConstraint::PointPointDistance { a, b, .. }) => Some((a.clone(), b.clone())),
+            _ => None,
+        }) {
+            Some(ends) => ends,
+            None => panic!("the distance"),
+        };
+        let position = |name: &Name| {
+            solved
+                .points()
+                .find(|(_, p)| &p.name == name)
+                .map(|(_, p)| p.position)
+                .expect("a point")
+        };
+        assert!((position(&a).dist(position(&b)) - 30.0).abs() <= pm_numerics::LINEAR_RESOLUTION);
+    }
+
+    #[test]
+    fn an_expression_on_a_constraint_without_a_value_is_refused() {
+        let mut content = edited().content();
+        let fix = content
+            .constraints
+            .iter_mut()
+            .find(|c| c.constraint.value().is_none())
+            .expect("the fix");
+        fix.expression = Some(Expression::parse("=d").expect("an expression"));
+        let name = fix.name.clone();
+        assert_eq!(
+            Sketch::from_content(sketch_name(), ground(), content).map(|_| ()),
+            Err(SketchError::WrongEntityKind(name))
+        );
+    }
+
+    #[test]
     fn numbers_are_not_reused_after_restoring() {
         let original = edited();
         let restored = Sketch::from_content(sketch_name(), ground(), original.content()).expect("restores");
@@ -442,6 +510,7 @@ mod tests {
             name: Name::numbered(Some(sketch_name()), Token::Constraint, 99),
             constraint: Constraint::Geometric(GeometricConstraint::HorizontalLine { line: circle.clone() }),
             label: None,
+            expression: None,
         });
         assert_eq!(
             Sketch::from_content(sketch_name(), ground(), content).map(|_| ()),

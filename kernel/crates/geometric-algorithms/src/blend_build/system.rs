@@ -122,9 +122,15 @@ impl Offsets {
 
 impl Build<'_> {
     /// The radius at u and its first two derivatives by u: the course at the fraction f = s(u) / L of the arc length
-    /// of the edge from t0, r′ = law′(f) · |E′| / L and r″ = law′(f) · (T · E″) / L, the change of the speed of the
-    /// edge, all three from [`Curve::arc_length_from`]; every course is piecewise linear in f ([`Law`]), so law″ = 0
-    /// within a piece.
+    /// of the edge from t0, r′ = law′(f) · |E′| / L and r″ = law″(f) · (|E′| / L)² + law′(f) · (T · E″) / L, with the
+    /// speed of the edge and its change, all from [`Curve::arc_length_from`] ([`Law::derivative`],
+    /// [`Law::second_derivative`]). A constant course gives r′ = r″ = 0 exactly.
+    ///
+    /// # Errors
+    /// Those of the arc length of the edge.
+    ///
+    /// # Cost
+    /// O(1) for a constant course; one arc length from t0 otherwise.
     pub(super) fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
         let law = match self.definition.section().as_ref() {
             BlendSection::Circular(law) | BlendSection::Conic { radius: law, .. } => law,
@@ -151,12 +157,14 @@ impl Build<'_> {
             return Ok([law.at(0.0), 0.0, 0.0]);
         }
         let [s, speed, speed_rate, _] = self.edge_course().arc_length_from(self.definition.t0(), u, 2)?;
-        let f = s / self.data.length();
-        let slope = law.derivative(f);
+        let length = self.data.length();
+        let f = s / length;
+        let (slope, bend) = (law.derivative(f), law.second_derivative(f));
+        let rate = speed / length;
         Ok([
             law.at(f),
-            slope * speed / self.data.length(),
-            slope * speed_rate / self.data.length(),
+            slope * rate,
+            bend * (rate * rate) + slope * speed_rate / length,
         ])
     }
 

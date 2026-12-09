@@ -1,17 +1,17 @@
-// What the user types as the value of a dimension: a number or an expression with units, e.g. `25,4`, `1in`,
-// `2*(10+5)`, `sqrt(2)*10mm` or `90-30deg`. It knows + − * / ^ (power), parentheses, a leading minus, `pi`, `sqrt`,
-// `sin`, `cos` and `tan` (of degrees), a decimal comma or point, and the units mm, cm, m and in for lengths, deg and °
-// for angles; a length comes out in millimetres, an angle in degrees. A density is a plain number of grams per cubic
-// centimetre and takes no unit; its wire value is in grams per cubic millimetre. Curvatures (1/mm), Gaussian
-// curvatures (1/mm²), percentages, factors and numbers of revolutions are plain numbers too; a percentage is sent as a
-// share.
+// The numbers the user types into a field: the quantity of a field and the unit it is entered and shown in, the
+// conversions between that unit and the value on the wire, and the ranges a field accepts. What the user types is a
+// plain number in the unit of the field, or an expression of the kernel's language (with units, functions and the
+// variables of the part), which the kernel evaluates: the UI has no evaluator of its own. A length is entered in
+// millimetres, an angle in degrees; a density is a plain number of grams per cubic centimetre and takes no unit, its
+// wire value is in grams per cubic millimetre. Curvatures (1/mm), Gaussian curvatures (1/mm²), percentages, factors
+// and numbers of revolutions are plain numbers too; a percentage is sent as a share.
+import type { ErrorView, NumberKindView, Revived } from '@purrametric/protocol';
 
 /**
- * Whether an expression is a length, an angle, a density, a curvature, a Gaussian curvature, a percentage, a factor or
- * a number of revolutions: the units it may use and the unit its result is in. A density has none to use; it is entered
- * and shown in g/cm³, sent in g/mm³. Curvatures are entered as they are sent, in 1/mm and 1/mm², without units; a
- * percentage is entered in percent and sent as a share; a factor and a number of revolutions (of a helix, not
- * necessarily whole) are entered as they are sent.
+ * Whether a number is a length, an angle, a density, a curvature, a Gaussian curvature, a percentage, a factor or a
+ * number of revolutions: the unit it is entered and shown in. A density is entered and shown in g/cm³, sent in g/mm³.
+ * Curvatures are entered as they are sent, in 1/mm and 1/mm²; a percentage is entered in percent and sent as a share; a
+ * factor and a number of revolutions (of a helix, not necessarily whole) are entered as they are sent.
  */
 export type ExpressionUnit =
   'length' | 'angle' | 'density' | 'curvature' | 'gaussianCurvature' | 'percent' | 'factor' | 'revolutions';
@@ -25,187 +25,8 @@ const MM_PER_CM = 10;
 /** Cubic millimetres per cubic centimetre, for densities entered in g/cm³ and sent in g/mm³. */
 const MM3_PER_CM3 = MM_PER_CM ** 3;
 
-/** Millimetres per metre. */
-const MM_PER_M = 1000;
-
-/** Millimetres per inch, by its definition. */
-const MM_PER_INCH = 25.4;
-
-/** The units an expression may follow a number with: the kind of value and the factor to the result's unit. */
-const UNITS: Readonly<Record<string, { readonly unit: ExpressionUnit; readonly factor: number }>> = {
-  mm: { unit: 'length', factor: 1 },
-  cm: { unit: 'length', factor: MM_PER_CM },
-  m: { unit: 'length', factor: MM_PER_M },
-  in: { unit: 'length', factor: MM_PER_INCH },
-  deg: { unit: 'angle', factor: 1 },
-  '°': { unit: 'angle', factor: 1 },
-};
-
 /** Radians per degree. */
 export const RADIANS_PER_DEGREE = Math.PI / 180;
-
-/** The functions of an expression, of one argument; the trigonometric ones of degrees. */
-const FUNCTIONS: Readonly<Record<string, (x: number) => number>> = {
-  sqrt: Math.sqrt,
-  sin: (x) => Math.sin(x * RADIANS_PER_DEGREE),
-  cos: (x) => Math.cos(x * RADIANS_PER_DEGREE),
-  tan: (x) => Math.tan(x * RADIANS_PER_DEGREE),
-};
-
-/** A token of an expression: a number, a name (a unit, a function, `pi`), or a sign. */
-type Token =
-  | { readonly kind: 'number'; readonly value: number }
-  | { readonly kind: 'name'; readonly name: string }
-  | { readonly kind: 'sign'; readonly sign: string };
-
-/** The tokens of a text, or none if it holds a character an expression has no use for. */
-function tokenize(text: string): Token[] | null {
-  const found: Token[] = [];
-  const pattern = /\s*(?:(\d+(?:[.,]\d*)?|[.,]\d+)|([A-Za-z]+|°)|([-+*/^()]))/y;
-  let rest = text.trim();
-  while (rest.length > 0) {
-    pattern.lastIndex = 0;
-    const match = pattern.exec(rest);
-    if (match === null) {
-      return null;
-    }
-    const [whole, number, name, sign] = match;
-    if (number !== undefined) {
-      found.push({ kind: 'number', value: Number(number.replace(',', '.')) });
-    } else if (name !== undefined) {
-      found.push({ kind: 'name', name: name.toLowerCase() });
-    } else if (sign !== undefined) {
-      found.push({ kind: 'sign', sign });
-    }
-    rest = rest.slice(whole.length).trimStart();
-  }
-  return found;
-}
-
-/** Reads an expression from its tokens by recursive descent. */
-class Reader {
-  private at = 0;
-
-  constructor(
-    private readonly tokens: readonly Token[],
-    private readonly unit: ExpressionUnit,
-  ) {}
-
-  /** The whole expression, or none if it is not one. */
-  read(): number | null {
-    const value = this.sum();
-    return value !== null && this.at === this.tokens.length ? value : null;
-  }
-
-  private peekSign(): string | null {
-    const next = this.tokens[this.at];
-    return next?.kind === 'sign' ? next.sign : null;
-  }
-
-  private sum(): number | null {
-    let value = this.product();
-    while (value !== null && (this.peekSign() === '+' || this.peekSign() === '-')) {
-      const sign = this.peekSign();
-      this.at += 1;
-      const next = this.product();
-      value = next === null ? null : sign === '+' ? value + next : value - next;
-    }
-    return value;
-  }
-
-  private product(): number | null {
-    let value = this.power();
-    while (value !== null && (this.peekSign() === '*' || this.peekSign() === '/')) {
-      const sign = this.peekSign();
-      this.at += 1;
-      const next = this.power();
-      value = next === null ? null : sign === '*' ? value * next : value / next;
-    }
-    return value;
-  }
-
-  private power(): number | null {
-    const base = this.unary();
-    if (base === null || this.peekSign() !== '^') {
-      return base;
-    }
-    this.at += 1;
-    const exponent = this.power();
-    return exponent === null ? null : base ** exponent;
-  }
-
-  private unary(): number | null {
-    if (this.peekSign() === '-') {
-      this.at += 1;
-      const value = this.unary();
-      return value === null ? null : -value;
-    }
-    return this.primary();
-  }
-
-  private primary(): number | null {
-    const next = this.tokens[this.at];
-    if (next === undefined) {
-      return null;
-    }
-    this.at += 1;
-    switch (next.kind) {
-      case 'number':
-        return this.withUnit(next.value);
-      case 'sign':
-        return next.sign === '(' ? this.parenthesized() : null;
-      case 'name': {
-        if (next.name === 'pi') {
-          return Math.PI;
-        }
-        const f = FUNCTIONS[next.name];
-        if (f === undefined || this.peekSign() !== '(') {
-          return null;
-        }
-        this.at += 1;
-        const argument = this.parenthesized();
-        return argument === null ? null : f(argument);
-      }
-    }
-  }
-
-  /** The rest of a parenthesized expression, its opening parenthesis read. */
-  private parenthesized(): number | null {
-    const value = this.sum();
-    if (value === null || this.peekSign() !== ')') {
-      return null;
-    }
-    this.at += 1;
-    return value;
-  }
-
-  /** A number with the unit that may follow it, in the result's unit; none for a unit of the other kind. */
-  private withUnit(value: number): number | null {
-    const next = this.tokens[this.at];
-    const unit = next?.kind === 'name' ? UNITS[next.name] : undefined;
-    if (unit === undefined) {
-      return value;
-    }
-    this.at += 1;
-    return unit.unit === this.unit ? value * unit.factor : null;
-  }
-}
-
-/**
- * The value of what the user typed: a length in millimetres or an angle in degrees, or none if the text is no
- * expression, uses a unit of the other kind, or has no finite value.
- *
- * # Preconditions
- * None.
- */
-export function evaluateExpression(text: string, unit: ExpressionUnit): number | null {
-  const found = tokenize(text);
-  if (found === null || found.length === 0) {
-    return null;
-  }
-  const value = new Reader(found, unit).read();
-  return value !== null && Number.isFinite(value) ? value : null;
-}
 
 /**
  * A wire value in its input unit: degrees for angles, millimetres for lengths, g/cm³ for densities (g/mm³ on the wire).
@@ -277,55 +98,156 @@ export const HALF_TURN = Math.PI;
 export const FULL_TURN = 2 * Math.PI;
 
 /**
- * The value on the wire of what the user typed, or none if the text is no expression (see `evaluateExpression`) or its
- * value lies outside `range`. This is what an input passes on.
+ * The kind of number the kernel evaluates an entry of a field of `unit` as: a length or an angle, which take the
+ * units of their quantity and store millimetres and radians; a percentage, stored as a share; every other quantity a
+ * plain number the UI converts itself (see `evaluatedWireValue`).
  *
  * # Preconditions
  * None.
  */
-export function enteredWireValue(text: string, unit: ExpressionUnit, range: ValueRange): number | null {
-  const entered = evaluateExpression(text, unit);
-  if (entered === null) {
-    return null;
-  }
-  switch (range) {
-    case 'positive':
-      return entered > 0 ? wireValue(unit, entered) : null;
-    case 'nonNegative':
-      return entered >= 0 ? wireValue(unit, entered) : null;
-    case 'any':
-      return wireValue(unit, entered);
-    case 'acute': {
-      const value = wireValue(unit, entered);
-      return value > 0 && value < RIGHT_ANGLE ? value : null;
-    }
-    case 'belowHalfTurn': {
-      const value = wireValue(unit, entered);
-      return value > 0 && value < HALF_TURN ? value : null;
-    }
-    case 'belowFullTurn': {
-      const value = wireValue(unit, entered);
-      return value > 0 && value < FULL_TURN ? value : null;
-    }
-    case 'share': {
-      const value = wireValue(unit, entered);
-      return value >= 0 && value <= 1 ? value : null;
-    }
-    case 'fraction': {
-      const value = wireValue(unit, entered);
-      return value > 0 && value < 1 ? value : null;
-    }
+export function numberKind(unit: ExpressionUnit): NumberKindView {
+  switch (unit) {
+    case 'length':
+      return 'length';
+    case 'angle':
+      return 'angle';
+    case 'percent':
+      return 'percent';
+    case 'density':
+    case 'curvature':
+    case 'gaussianCurvature':
+    case 'factor':
+    case 'revolutions':
+      return 'plain';
   }
 }
 
 /**
- * The value on the wire of what the user typed, or none if the text is no expression of a positive value: the
- * `positive` range of `enteredWireValue`. Whether a length may be zero or negative is the kernel's decision; this is
- * what an input passes on.
+ * The unit of a field of a number of the kernel's kind `kind`, e.g. of a number of a seed feature of a pattern; a
+ * count is shown as a plain number.
  *
  * # Preconditions
  * None.
  */
-export function positiveWireValue(text: string, unit: ExpressionUnit): number | null {
-  return enteredWireValue(text, unit, 'positive');
+export function unitOfKind(kind: NumberKindView): ExpressionUnit {
+  switch (kind) {
+    case 'length':
+      return 'length';
+    case 'angle':
+      return 'angle';
+    case 'percent':
+      return 'percent';
+    case 'plain':
+    case 'count':
+      return 'factor';
+  }
+}
+
+/**
+ * The value on the wire of the kernel's evaluation `value` of an entry of a field of `unit` (see `numberKind`): as the
+ * number stores it for a length, an angle and a percentage; converted from the unit of the field for a plain number.
+ *
+ * # Preconditions
+ * `value` is the kernel's answer for an entry evaluated as `numberKind(unit)`.
+ */
+export function evaluatedWireValue(unit: ExpressionUnit, value: number): number {
+  return numberKind(unit) === 'plain' ? wireValue(unit, value) : value;
+}
+
+/** A plain number as the user types it: digits with a decimal point or comma, an optional leading minus. */
+const PLAIN_NUMBER = /^\s*-?(?:\d+(?:[.,]\d*)?|[.,]\d+)\s*$/;
+
+/**
+ * The number `text` is if it is a plain number in the unit of its field (digits with a decimal point or comma, an
+ * optional leading minus); none if it is more, an expression the kernel evaluates, or nothing.
+ *
+ * # Preconditions
+ * None.
+ */
+export function plainNumber(text: string): number | null {
+  return PLAIN_NUMBER.test(text) ? Number(text.trim().replace(',', '.')) : null;
+}
+
+/**
+ * Whether a value on the wire lies in `range` (see `ValueRange`).
+ *
+ * # Preconditions
+ * None.
+ */
+export function withinRange(range: ValueRange, value: number): boolean {
+  switch (range) {
+    case 'positive':
+      return value > 0;
+    case 'nonNegative':
+      return value >= 0;
+    case 'any':
+      return Number.isFinite(value);
+    case 'acute':
+      return value > 0 && value < RIGHT_ANGLE;
+    case 'belowHalfTurn':
+      return value > 0 && value < HALF_TURN;
+    case 'belowFullTurn':
+      return value > 0 && value < FULL_TURN;
+    case 'share':
+      return value >= 0 && value <= 1;
+    case 'fraction':
+      return value > 0 && value < 1;
+  }
+}
+
+/**
+ * The value on the wire of a plain number `text` typed into a field of `unit`, if it lies in `range`; none for a
+ * text that is no plain number (see `plainNumber`) or a value outside the range.
+ *
+ * # Preconditions
+ * None.
+ */
+export function plainWireValue(text: string, unit: ExpressionUnit, range: ValueRange): number | null {
+  const entered = plainNumber(text);
+  if (entered === null) {
+    return null;
+  }
+  const value = wireValue(unit, entered);
+  return withinRange(range, value) ? value : null;
+}
+
+/** The families of the kernel's codes of an error of an expression whose first number is where it lies in the text. */
+const PLACED_ERRORS = ['Expression.Syntax', 'Expression.Quantities', 'Expression.NoValue'];
+
+/**
+ * Where in `text` the kernel's error of the expression `text` lies, as the units of the string from the first to before
+ * the last, for a selection: a name that is no variable over its length, a syntax error, an operation on quantities
+ * that do not combine or without a value at its character; none for an error of the whole expression (e.g. a quantity
+ * the number does not take, a count that is not whole). The kernel counts characters as typed, which this converts.
+ *
+ * # Preconditions
+ * `error` is the kernel's answer for `text`.
+ */
+export function errorPlace(error: Revived<ErrorView>, text: string): readonly [number, number] | null {
+  const [at, length] = error.numbers;
+  if (at === undefined) {
+    return null;
+  }
+  const placed =
+    error.code === 'Expression.UnknownName' && length !== undefined
+      ? length
+      : PLACED_ERRORS.some((family) => error.code === family || error.code.startsWith(`${family}.`))
+        ? 1
+        : null;
+  if (placed === null) {
+    return null;
+  }
+  const characters = Array.from(text);
+  const units = (count: number) => characters.slice(0, count).join('').length;
+  return [units(at), units(at + placed)];
+}
+
+/**
+ * The text a field shows for editing an expression a number follows: `=` and the expression, as the user types it.
+ *
+ * # Preconditions
+ * None.
+ */
+export function drivenText(expression: string): string {
+  return expression.trimStart().startsWith('=') ? expression : `=${expression}`;
 }

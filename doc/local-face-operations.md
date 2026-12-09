@@ -92,6 +92,39 @@ The rows a draft and a move produce, by the same rule:
 
 **Rule: a Vertex whose images under the maps of all its Faces agree is its image; otherwise it is the point the corners of its Faces end at, each a point at the given distances from the base Surfaces of its Faces.** The rows for steps, for Vertices that split and for Faces that vanish are those of the skin, unchanged ([hollow.md](hollow.md#vertices-that-split), [hollow.md](hollow.md#faces-that-vanish)).
 
+### Rounds and chamfers
+
+**Rule: a round or a chamfer is no Face with a shape of its own. It is the blend of the sharp Edge between its two supports with its cross section, and the Body records it as that (`BlendKind`, set by the operation that builds it). A local operation acts on the solid without the blends that touch what it changes: they are taken out, the sharp Edges under them come back, the operation maps the Faces of that solid, and each blend is built again on its Edge in the result, with its cross section and its name.**
+
+Without the rule the blend would be a Face like any other, with the identity as its image: the changed Face would be cut with the old blend Surface, which was tangent to the place the Face has left, and the result is a crease where it meets it at all and no valid Body where it does not.
+
+**The blends taken out** are the smallest set T of blend Faces of the solid (`BlendKind::Section`, `Corner` and `End`) with:
+
+1. every blend one of whose supports gets an image other than the identity;
+2. every blend that itself gets an image other than the identity (a blend the user chose): its own image is not applied, since it has no shape to move, and it is built again like the others;
+3. every blend that shares an Edge with a blend of T: a corner Face and the three blends that meet in it, two blends that meet in a mitre, a blend that stands on another, the end Face of a blend. What one blend makes of the end of another is rebuilt with both.
+
+A local operation whose images other than the identity all lie on blends changes nothing and is refused by its feature (`Parameter.OnlyBlends`): the size of a round is changed in its feature.
+
+**The order.** The blends are taken out together, and built again in one operation of the blend, in the order its rounds have: a blend whose support is another blend of T after that one, and of blends that do not depend on each other the larger first (a ball rolls on over a larger round where it cannot over a smaller one). This is the order the blend rebuilds older rounds in (the blend continuation design, the re-blend), by the same function.
+
+**The Edge of a blend in the result** is the set of Edges between the Faces that carry the names of its two supports, which every Face keeps under a local operation. Its cross section is the one it had: the radius, the chamfer's measures, and a course by its values at the same shares of the length of the Edge.
+
+| Situation | Result |
+|---|---|
+| no blend touches what the operation changes | the operation as it is; nothing is taken out |
+| a chosen Face beside a round or a chamfer on one of its Edges | the blend is taken out, the Face moves on the sharp solid, the blend is built again: it follows the Face, tangent to it as before |
+| a chosen Face and the round beside it both chosen, or a tangent chain of Faces and rounds chosen | as above: the rounds are in T by rule 1, and their own images are not applied |
+| only rounds or chamfers chosen | `Parameter.OnlyBlends` with the Faces |
+| rounds that meet in a corner Face, one of them on a changed support | all of them and the corner are taken out and built again (rule 3) |
+| a round whose supports stay, mitred with one that is taken out | taken out and built again with it (rule 3) |
+| a uniform offset of every Face (Hollow, Thicken of a closed sheet) | the operation as it is: every Face is offset, a round with its supports, and the offset of a round of radius r between supports offset by d is the round of radius r ∓ d between them. This is the special case in which the image of the blend Face is already the blend of the images; it is tested against the general case, with the radius r ∓ d as the section built again |
+| the supports of a blend share no Edge in the result (the moved Face has left its neighbour) | `Operation.Offset.BlendLost` with the name of the blend |
+| the blend does not fit its Edge in the result (the ball no longer fits, the chain runs out) | the error of the blend, with the name of the blend (`Operation.Offset.Blend`) |
+| a blend of T that cannot be taken out (see the stages) | `Operation.Offset.BlendInTheWay` with the blend: the operation is refused rather than built against the old blend Surface |
+
+**Stages.** Taking a blend out is `unblend` of `pm-operations` (`blend/reblend.rs`), which the blend uses to rebuild an older round in the way of a new one. It takes out a band of a constant circular section between two supports that ends at Vertices. Stage 1 makes it the general function for bands and moves the rule above into the local operation: a round and a chamfer; a band that is a ring (the round around the foot of a boss) and one that ends at Vertices; a constant cross section. Stage 2 adds what the closure of rule 3 brings in: corner Faces (the sharp Vertex of three supports), mitres, end Faces, and cross sections with a course. Until stage 2 is built, a set T with any of these is `BlendInTheWay`.
+
 ### Regularization
 
 As in [hollow.md](hollow.md) (Computation: the winding number is additive), only valid solids are built:

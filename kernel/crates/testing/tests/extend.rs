@@ -112,7 +112,14 @@ fn opened(content: &str) -> Part {
         std::env::temp_dir().join("pm-extend-test"),
         "test".to_string(),
     ));
-    Part::restore(sink, opened.features, opened.rollback, opened.counters)
+    Part::restore(
+        sink,
+        opened.features,
+        opened.rollback,
+        opened.counters,
+        opened.variables,
+    )
+    .expect("the variables of the part apply")
 }
 
 /// The failure of extending the boundary edge `edge` of the built `part` by `distance`, as a feature after its last

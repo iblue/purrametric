@@ -959,6 +959,7 @@ const LINE_CANDIDATES: readonly Candidate[] = (
     },
     anchor: [2, 1.5, 0],
     label: null,
+    expression: null,
   },
 }));
 
@@ -976,6 +977,7 @@ const ANGLE_CANDIDATES: readonly Candidate[] = [false, true].map((supplementary)
     },
     anchor: [0, 0, 0],
     label: null,
+    expression: null,
   },
 }));
 
@@ -1021,6 +1023,7 @@ describe('chooseCandidate', () => {
         },
         anchor: [2, 1.5, 3],
         label: null,
+        expression: null,
       },
     }));
     expect(kindOf(chooseCandidate(spatial, [9, 9, 2]))).toBe('depthDistance');

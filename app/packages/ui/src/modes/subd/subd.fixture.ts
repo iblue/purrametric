@@ -18,7 +18,7 @@ import {
 import { cageView, encodedReply, subdView, triangleMesh } from '@purrametric/protocol/testing';
 import { type App, createApp, memoryFonts, memoryLibrary } from '@purrametric/store';
 
-import { SPEC_NAMES } from '../../features/registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from '../../features/registry';
 import { createUiStore } from '../../ui-store';
 import { EnvironmentDouble, ViewerDouble } from '../../components/shell.fixture';
 import type { ControllerDependencies } from '../controller';
@@ -85,6 +85,7 @@ export class CageKernel {
       rollback: this.features.length,
       canUndo: true,
       canRedo: false,
+      variables: [],
       appearance: { part: null, features: [], faces: [] },
     };
   }
@@ -142,6 +143,7 @@ export class CageKernel {
           suppressed: false,
           hidden: false,
           consumedBy: null,
+          drivers: [],
           status: { type: 'ok' },
           warnings: [],
         },
@@ -230,6 +232,7 @@ export async function openCage(): Promise<OpenCage> {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   });
   await app.actions.start();
   if (!(await app.actions.createSubd())) {

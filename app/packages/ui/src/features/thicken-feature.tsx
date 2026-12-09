@@ -1,7 +1,7 @@
 // The thicken feature: surface bodies made solids of a thickness, in front of their faces, behind them or on both
 // sides. The bodies are picked by one of their faces. Where the offsets of the faces meet and how the sides close
 // the kernel decides.
-import type { NameId } from '@purrametric/protocol';
+import type { FeatureParameter, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, bodyOfFace, inputView } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -72,6 +72,7 @@ function ThickenPage({ spec, failure, change }: FeaturePageProps<'thicken'>) {
       <SelectionBox field={BODIES} spec={spec} change={change} />
       <MeasureField
         label="thicken.thickness"
+        number={{ type: 'thickness' }}
         unit="length"
         value={spec.thickness}
         change={(thickness) => change({ ...spec, thickness })}
@@ -87,11 +88,15 @@ function ThickenPage({ spec, failure, change }: FeaturePageProps<'thicken'>) {
   );
 }
 
+/** The numbers of a thickened sheet: its thickness. */
+const THICKNESS_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'thickness' }];
+
 /** The thicken feature in the registry. */
 export const THICKEN_FEATURE: FeatureModule<'thicken'> = {
   kind: 'thicken',
   icon: 'thicken',
   label: 'token.Thicken',
+  numbers: () => THICKNESS_NUMBERS,
   fields: () => [BODIES],
   previewable: complete,
   previewModes: true,

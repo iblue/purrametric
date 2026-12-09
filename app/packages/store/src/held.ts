@@ -3,7 +3,7 @@
 // So what the application holds (the selection, the open sketch, the draft of an open page) is kept together with the
 // nodes of its names, and the new session gives their numbers in it (`resync`); the kernel decides which name is which.
 // The names in the draft of a feature come from the feature's fields in the UI (`SpecNames`).
-import type { NameId, NameNode, Revived } from '@purrametric/protocol';
+import type { DriverView, NameId, NameNode, Revived } from '@purrametric/protocol';
 
 import type { PreviewMode, Spec } from './mode';
 import type { NameTable } from './names';
@@ -23,6 +23,11 @@ export type HeldMode =
       readonly preview: boolean;
       /** The mode of the open edit; absent in previously saved UI state, which opens with Ghost. */
       readonly previewMode?: PreviewMode;
+      /**
+       * The expressions of the numbers of the draft (see `FeatureDraft.expressions`); absent in previously saved UI
+       * state, which opens with the drivers of the edited feature.
+       */
+      readonly expressions?: readonly Revived<DriverView>[];
     };
 
 /**

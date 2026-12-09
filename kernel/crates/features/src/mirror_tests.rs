@@ -360,6 +360,7 @@ fn an_image_takes_features_like_any_body() {
     let sets = vec![FilletSet {
         targets: vec![edge],
         radius: 2.0,
+        controls: Vec::new(),
     }];
     let fillet = block.part.insert(Feature::Fillet(FilletFeature::new(name, sets, true)));
     block.part.regenerate(fillet).expect("the edge of the image is rounded");
@@ -497,6 +498,7 @@ fn the_united_body_takes_a_round_across_the_mirror_plane() {
     let sets = vec![FilletSet {
         targets: vec![reference],
         radius: 2.0,
+        controls: Vec::new(),
     }];
     let fillet = block.part.insert(Feature::Fillet(FilletFeature::new(name, sets, true)));
     block.part.regenerate(fillet).expect("the merged edge is rounded");

@@ -50,10 +50,12 @@ function fillet(name: number, error: Revived<ErrorView> | null): Revived<Feature
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     },
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: error === null ? { type: 'ok' } : { type: 'failed', error },
     warnings: [],
   };
@@ -66,6 +68,7 @@ function partOf(features: readonly Revived<FeatureView>[]): Revived<PartView> {
     rollback: features.length,
     canUndo: false,
     canRedo: false,
+    variables: [],
     appearance: { part: null, features: [], faces: [] },
   };
 }
@@ -83,9 +86,11 @@ function editing(preview: PreviewState): Mode {
         propagatesOver: 'bodyAsRounded',
         overflow: 'byConvexity',
         crossSection: { type: 'circular' },
+        transition: 'straight',
       },
       awaiting: [],
       previewable: true,
+      expressions: [],
       accepted: null,
       previewMode: 'ghost',
       reference: 'Base',
@@ -125,6 +130,7 @@ describe('markedErrors', () => {
       connectors: null,
       instances: [],
       seedParameters: [],
+      fillet: null,
     };
     expect(markedErrors({ mode: editing(shown), part, hover: 2, selection: [2] })).toEqual([errorAt(31)]);
     // The answer stays in view while the next preview is pending, and its error with it.
@@ -149,6 +155,7 @@ describe('markedErrors', () => {
       connectors: null,
       instances: [],
       seedParameters: [],
+      fillet: null,
     };
     const unsupported: PreviewState = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
     for (const preview of [built, unsupported, { status: 'none' } as const]) {
@@ -169,6 +176,7 @@ function row(name: number, spec: Revived<FeatureView>['spec']): Revived<FeatureV
     suppressed: false,
     hidden: false,
     consumedBy: null,
+    drivers: [],
     status: { type: 'ok' },
     warnings: [],
   };
@@ -203,6 +211,7 @@ describe('the Surface Sketches of the part', () => {
     rollback: 2,
     canUndo: false,
     canRedo: false,
+    variables: [],
     appearance: { part: null, features: [], faces: [] },
   };
   const views = {

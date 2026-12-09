@@ -397,6 +397,7 @@ pub(crate) fn rounded_block(radius: f64) -> (Part, usize, [Reference; 3]) {
     let set = crate::FilletSet {
         targets: vec![edge],
         radius,
+        controls: Vec::new(),
     };
     let at = block
         .part
@@ -2172,6 +2173,7 @@ fn a_lid_with_the_round_of_its_rim_is_refused_naming_each_join_of_the_round_with
     let set = crate::FilletSet {
         targets: vec![edge],
         radius: 1.0,
+        controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(crate::FilletFeature::new(name, vec![set], true)));
     part.regenerate(at).expect("the rim rounds");
@@ -2286,6 +2288,7 @@ fn the_faces_around_two_corners_whose_blends_are_left_out_go_around_twice_and_ha
     let set = crate::FilletSet {
         targets: edges,
         radius: 1.0,
+        controls: Vec::new(),
     };
     let at = block
         .part

@@ -1662,7 +1662,7 @@ fn a_radius_too_large_for_a_circle_has_no_section() {
 /// The blend of the box edge with the radius growing linearly from 1 to 3 over the edge of length 10.
 pub(super) fn growing() -> BlendSurface {
     let (front, top, edge) = box_parts();
-    let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
+    let law = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
     BlendSurface::new(
         BlendSupport::Surface(front.clone(), NormalSide::Negative),
         BlendSupport::Surface(top.clone(), NormalSide::Negative),
@@ -1874,41 +1874,124 @@ fn evaluating_a_blend_surface_within_the_resolution_of_its_window_is_at_its_end(
     assert_eq!(b.eval(beside, 0.3), b.eval(10.0, 0.3));
 }
 
-/// Whether the plane of the cross section at u is tilted against the plane perpendicular to the edge.
-fn tilted(b: &BlendSurface, u: f64) -> bool {
-    let c = b.section_at(u).expect("a cross section");
-    c.x.cross(c.y).normalized().expect("a circle").cross(Vec3::X).length() > 1e-3
-}
-
 #[test]
-fn a_growing_radius_tilts_the_cross_section_and_keeps_the_contact() {
-    // Between two perpendicular planes the ball of radius r(u) = 1 + u / 5 has its centre at (u, r, 10 − r);
-    // the cross section is the circle in which neighbouring balls meet, tilted against the edge, and the contact
-    // points lie on it, on the planes, at distance r from the centre.
+fn a_growing_radius_keeps_the_great_circle_of_the_ball_through_its_contacts() {
+    // Between two perpendicular planes the ball of radius r(u) = 1 + u / 5 has its centre at (u, r, 10 − r). The
+    // cross section is the great circle of the ball through both contact points: about the centre of the ball, with
+    // the radius r, both contact points on it at distance r from the centre, and its plane across the edge, since the
+    // contact points lie straight beside the centre on the planes.
     let b = growing().extended(0.0, 12.0);
     for u in [0.0, 2.5, 7.0, 10.0, 12.0] {
         let r = 1.0 + u / 5.0;
         let c = b.section_at(u).expect("a cross section");
         assert!(c.ball.dist(Vec3::new(u, r, 10.0 - r)) < 1e-9, "the centre at {u}");
+        assert!(
+            c.centre.dist(c.ball) < 1e-9,
+            "the circle about the centre of the ball at {u}"
+        );
         for p in c.contacts {
             assert!(
                 (p.position.dist(c.ball) - r).abs() < 1e-9,
                 "the contact at distance r at {u}"
             );
-            let on_circle = p.position - c.centre;
             assert!(
-                (on_circle.length() - c.x.length()).abs() < 1e-9,
+                (p.position.dist(c.centre) - c.x.length()).abs() < 1e-9,
                 "the contact on the circle at {u}"
             );
         }
-        assert!(c.x.dot(c.y).abs() < 1e-9 && (c.x.length() - c.y.length()).abs() < 1e-12);
+        assert!(c.x.dot(c.y).abs() < 1e-9 && (c.x.length() - r).abs() < 1e-9 && (c.y.length() - r).abs() < 1e-9);
         assert!(
-            c.x.length() < r,
-            "the circle of a growing radius is smaller than the ball at {u}"
+            c.x.dot(Vec3::X).abs() < 1e-9 && c.y.dot(Vec3::X).abs() < 1e-9,
+            "the plane across the edge at {u}"
         );
     }
-    assert!(tilted(&b, 5.0));
     check_tangent_to_supports(&b, &[1.0, 5.0, 9.0]);
+}
+
+#[test]
+fn a_linear_radius_between_two_planes_lies_on_the_cone_over_its_first_cross_section() {
+    // r(u) = 1 + u / 5 vanishes at u = −5, at the point A = (−5, 0, 10) of the edge. Every cross section is the one
+    // at u = 0 scaled about A by r(u) / r(0): the centres (u, r, 10 − r) lie on the line from A through the first,
+    // the radii grow in proportion, and the planes of all cross sections are parallel. So the point at (u, v) is
+    // A + (r(u) / r(0)) · (S(0, v) − A), within the accuracy of the fit.
+    let b = growing();
+    let apex = Vec3::new(-5.0, 0.0, 10.0);
+    for u in [0.0, 1.5, 4.0, 7.25, 10.0] {
+        let scale = 1.0 + u / 5.0;
+        for k in 0..=8 {
+            let v = -PI + TAU * k as f64 / 8.0;
+            let on_cone = apex + (b.eval(0.0, v) - apex) * scale;
+            assert!(
+                b.eval(u, v).dist(on_cone) <= FIT_MATCH,
+                "the point at ({u}, {v}) lies off the cone by {}",
+                b.eval(u, v).dist(on_cone)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_linear_radius_along_a_rim_is_tangent_to_both_supports() {
+    // The rim of radius 5 of a cylinder rounded with a radius from 1 to 1.5 over the first two radians: the
+    // contact points of the frozen cross sections move across them, so the band is tangent to the mantle and the
+    // top along its contact curves, and its cross sections are the great circles of their balls.
+    let (mantle, top, rim) = rim_parts();
+    let law = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 1.5 });
+    let b = BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(law.clone()),
+        rim.clone(),
+        0.0,
+        2.0,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+    )
+    .expect("a cross section everywhere");
+    for u in [0.2, 1.0, 1.8] {
+        let c = b.section_at(u).expect("a cross section");
+        let r = law.at(u / 2.0);
+        assert!(
+            c.centre.dist(c.ball) < 1e-9 && (c.x.length() - r).abs() < 1e-9,
+            "the great circle at {u}"
+        );
+    }
+    check_tangent_to_supports(&b, &[0.2, 1.0, 1.8]);
+}
+
+#[test]
+fn a_course_that_keeps_its_value_builds_the_surface_of_the_constant() {
+    // The special case against the general one: a linear course from 2 to 2 has the value 2 and the rates 0 exactly
+    // everywhere, so its surface is the one of the constant radius 2, to the last bit.
+    let (front, top, edge) = box_parts();
+    let (mantle, rim_top, rim) = rim_parts();
+    let level = Law::linear(Sample { at: 0.0, value: 2.0 }, Sample { at: 1.0, value: 2.0 });
+    let build = |left: &Surface, right: &Surface, edge: &Curve, law: Law, t1: f64| {
+        BlendSurface::new(
+            BlendSupport::Surface(left.clone(), NormalSide::Negative),
+            BlendSupport::Surface(right.clone(), NormalSide::Negative),
+            circular(law),
+            edge.clone(),
+            0.0,
+            t1,
+            BlendStart::Edge(seeds(left, right, edge, 0.0)),
+        )
+        .expect("a cross section everywhere")
+    };
+    for (left, right, edge, t1) in [(&front, &top, &edge, 10.0), (&mantle, &rim_top, &rim, 2.0)] {
+        let constant = build(left, right, edge, Law::Constant(2.0), t1);
+        let course = build(left, right, edge, level.clone(), t1);
+        for k in 0..=10 {
+            let u = t1 * k as f64 / 10.0;
+            for v in [-2.0, -0.5, 0.0, 0.7, 2.5] {
+                assert_eq!(constant.eval(u, v), course.eval(u, v), "at ({u}, {v})");
+                assert_eq!(
+                    constant.derivatives(u, v, 2),
+                    course.derivatives(u, v, 2),
+                    "at ({u}, {v})"
+                );
+            }
+        }
+    }
 }
 
 #[test]

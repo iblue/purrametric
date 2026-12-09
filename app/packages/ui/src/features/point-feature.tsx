@@ -1,5 +1,6 @@
 // The point feature: a construction point on an edge or a curve of a sketch, at a share of its length from its start.
 // Its commands (a new point, hide or show it) and how it is placed on a curve from the context menu.
+import type { FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
@@ -79,6 +80,7 @@ function PointPage({ spec, change }: FeaturePageProps<'point'>) {
       <SelectionBox field={CURVE} spec={spec} change={change} />
       <MeasureField
         label="point.share"
+        number={{ type: 'share' }}
         unit="percent"
         range="share"
         value={definition.share}
@@ -88,11 +90,15 @@ function PointPage({ spec, change }: FeaturePageProps<'point'>) {
   );
 }
 
+/** The numbers of a construction point: the share of the length of its curve. */
+const POINT_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'share' }];
+
 /** The point feature in the registry. */
 export const POINT_FEATURE: FeatureModule<'point'> = {
   kind: 'point',
   icon: 'point',
   label: 'token.ConstructionPoint',
+  numbers: () => POINT_NUMBERS,
   fields: () => [CURVE],
   previewable: pointComplete,
   // A point has a point to show once its curve is picked.

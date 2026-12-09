@@ -132,23 +132,23 @@ export async function exportStlFiles(
       ? bodies.map((body) => ({ fileName: stlBodyFileName(part, body.name, t), bodies: [body] }))
       : [{ fileName: stlFileName(part), bodies }];
   const accuracy = stlAccuracy(settings);
-  // The kernel answers the requests in the order they were sent: each file is offered as soon as it is written, and
-  // its bytes are not held until the others are.
-  const done = await Promise.all(
-    files.map(async (file) => {
-      const written = await app.actions.exportStl({ bodies: [...file.bodies], accuracy, format: settings.format });
-      if (written === null) {
-        return false;
-      }
-      environment.saveFile(written.bytes, file.fileName);
-      app.actions.notify('info', {
-        kind: 'stlWritten',
-        file: file.fileName,
-        triangles: written.triangles,
-        deviation: written.deviation,
-      });
-      return true;
-    }),
-  );
-  return done.every(Boolean);
+  let all = true;
+  for (const file of files) {
+    // One after the other: each file is offered and told before the next is asked for, so that the messages come in
+    // the order of the files and the bytes of one file at a time are held.
+    // oxlint-disable-next-line eslint/no-await-in-loop
+    const written = await app.actions.exportStl({ bodies: [...file.bodies], accuracy, format: settings.format });
+    if (written === null) {
+      all = false;
+      continue;
+    }
+    environment.saveFile(written.bytes, file.fileName);
+    app.actions.notify('info', {
+      kind: 'stlWritten',
+      file: file.fileName,
+      triangles: written.triangles,
+      deviation: written.deviation,
+    });
+  }
+  return all;
 }

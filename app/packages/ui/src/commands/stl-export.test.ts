@@ -4,7 +4,7 @@ import { createApp, memoryFonts, memoryLibrary } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { answer, EnvironmentDouble, MemoryPreferences } from '../components/shell.fixture';
-import { SPEC_NAMES } from '../features/registry';
+import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { createUiStore, initialStlSettings, keepStlSettings } from '../ui-store';
 import { currentCommandContext } from './current-context';
 import {
@@ -46,6 +46,7 @@ async function started(kernel: (request: Request) => ScriptedAnswer = answer) {
     fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
+    specNumbers: SPEC_NUMBERS,
   });
   await app.actions.start();
   const environment = new EnvironmentDouble();

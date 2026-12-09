@@ -1,6 +1,7 @@
 // The hollow feature (a shell): solids made walls of a thickness, inside or outside their faces. The faces picked are
 // opened; every solid one of them lies on is hollowed. A solid picked without such a face is hollowed closed, around a
 // cavity. Where the walls meet and where they end at an opening the kernel decides.
+import type { FeatureParameter, Revived } from '@purrametric/protocol';
 import { type AppState, inputView } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -74,6 +75,7 @@ function HollowPage({ spec, failure, change }: FeaturePageProps<'hollow'>) {
       <SelectionBox field={BODIES} spec={spec} change={change} />
       <MeasureField
         label="hollow.thickness"
+        number={{ type: 'thickness' }}
         unit="length"
         value={spec.thickness}
         change={(thickness) => change({ ...spec, thickness })}
@@ -84,11 +86,15 @@ function HollowPage({ spec, failure, change }: FeaturePageProps<'hollow'>) {
   );
 }
 
+/** The numbers of a hollowed solid: the thickness of its walls. */
+const THICKNESS_NUMBERS: readonly Revived<FeatureParameter>[] = [{ type: 'thickness' }];
+
 /** The hollow feature in the registry. */
 export const HOLLOW_FEATURE: FeatureModule<'hollow'> = {
   kind: 'hollow',
   icon: 'hollow',
   label: 'token.Hollow',
+  numbers: () => THICKNESS_NUMBERS,
   fields: () => [FACES, BODIES],
   previewable: complete,
   previewModes: true,
