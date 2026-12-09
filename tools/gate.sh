@@ -4,20 +4,20 @@
 # (`cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown`) and the end-to-end tests of the app
 # (`npm run e2e`).
 #
-# A build holds cargo's lock of the kernel's build directory, so the builds run first, one after the other: the tests
-# and the libraries of the kernel in the profile of the tests (`cargo nextest run --workspace --no-run`, the build of
-# `tools/kernel_tests.sh`), then the debug server the end-to-end tests talk to (`cargo build -p pm-server`, the build of
-# their servers). The two are two calls of cargo, as they build in two profiles (the tests in `test`, the server in
-# `dev`), which share no artifacts. The lints build with a toolchain of their own into a build directory of their own,
-# so they start at once, beside the builds. Then the tests, the doc tests and the end-to-end tests run side by side and
-# build nothing: each step finds its build done.
+# A build holds cargo's lock of the kernel's build directory, so the builds run first, one after the other, as the step
+# `build`: the tests and the libraries of the kernel in the profile of the tests
+# (`cargo nextest run --workspace --no-run`, the build of `tools/kernel_tests.sh`), then the debug server the
+# end-to-end tests talk to (`cargo build -p pm-server`, the build of their servers). The two are two calls of cargo, as they build in two profiles (the tests in
+# `test`, the server in `dev`), which share no artifacts. The lints build with a toolchain of their own into a build
+# directory of their own, so they start at once, beside the builds. Then the tests, the doc tests and the end-to-end
+# tests run side by side and build nothing: each step finds its build done.
 #
 # Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=6G`, `MEMORY_LIMIT`) and
-# writes into a log of its own. The builds show their output as they run; then a line tells when each step ended, with
-# its status and its wall time. At the end the log of every step that failed follows in full, and of every step that
-# passed the lines in which it sums up what it ran (nextest's summary and one line per crate of the doc tests,
-# Playwright's counts, the end of the lints' check and their warnings). Exits with a status other than 0 if a build or a
-# step failed, after every step that started has ended.
+# writes into a log of its own. A line tells when each step started and when it ended, with its status and its wall
+# time. At the end the log of every step that failed follows in full, and of every step that passed the lines in which
+# it sums up what it ran (nextest's summary and one line per crate of the doc tests, Playwright's counts, the ends of
+# the builds and of the lints' check, and the lints' warnings). Exits with a status other than 0 if a build or a step
+# failed, after every step that started has ended.
 #
 #     tools/gate.sh       # from anywhere in the repository
 #
@@ -64,39 +64,36 @@ start() {
   echo "gate: $name started"
 }
 
-# Waits for the next step to end and records how it ended.
+# Waits for the next step to end and records how it ended; `ended` names it, `ended_status` is its exit status.
+ended=
+ended_status=0
 await_one() {
-  local pid status=0
-  wait -n -p pid || status=$?
-  local name=${step_of[$pid]}
+  local pid
+  ended_status=0
+  wait -n -p pid || ended_status=$?
+  ended=${step_of[$pid]}
   unset "step_of[$pid]"
-  local took=$((SECONDS - started[$name]))
-  if ((status == 0)); then
-    passed+=("$name")
-    echo "gate: $name passed after $took s"
+  local took=$((SECONDS - started[$ended]))
+  if ((ended_status == 0)); then
+    passed+=("$ended")
+    echo "gate: $ended passed after $took s"
   else
-    failed+=("$name")
-    echo "gate: $name failed (status $status) after $took s"
+    failed+=("$ended")
+    echo "gate: $ended failed (status $ended_status) after $took s"
   fi
 }
 
 begin=$SECONDS
 start dylint-wasm "$kernel" '^(warning|error)|Finished' cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown
-
-echo "gate: building the kernel's tests and the debug server"
-built=0
-(cd "$kernel" && limited cargo nextest run --workspace --no-run && limited cargo build -p pm-server) || built=$?
-if ((built == 0)); then
-  echo "gate: built after $((SECONDS - begin)) s"
-  start kernel-tests "$root" '^ +Summary |^test result:' tools/kernel_tests.sh
-  start e2e "$app" '^ +[0-9]+ (passed|failed|flaky|skipped|did not run)' npm run e2e
-else
-  failed+=(build)
-  echo "gate: the build failed"
-fi
+start build "$kernel" 'Finished' sh -c 'cargo nextest run --workspace --no-run && cargo build -p pm-server'
 
 while ((${#step_of[@]} > 0)); do
   await_one
+  # The tests and the end-to-end tests run once their builds are done, and not after a failed build.
+  if [[ $ended == build ]] && ((ended_status == 0)); then
+    start kernel-tests "$root" '^ +Summary |^test result:' tools/kernel_tests.sh
+    start e2e "$app" '^ +[0-9]+ (passed|failed|flaky|skipped|did not run)' npm run e2e
+  fi
 done
 
 for name in "${passed[@]}"; do
@@ -105,11 +102,9 @@ for name in "${passed[@]}"; do
   grep -E "${summary[$name]}" "$logs/$name.log"
 done
 for name in "${failed[@]}"; do
-  if [[ -f $logs/$name.log ]]; then
-    echo
-    echo "gate: the log of $name:"
-    cat "$logs/$name.log"
-  fi
+  echo
+  echo "gate: the log of $name:"
+  cat "$logs/$name.log"
 done
 
 echo
