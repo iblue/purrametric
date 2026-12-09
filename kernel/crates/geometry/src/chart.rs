@@ -432,8 +432,11 @@ mod tests {
         Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1))
     }
 
+    /// The lengths of a unit step in u and in v at a point.
+    type Lengths = (f64, f64);
+
     /// The lengths of a grid for [`Chart::conformal`] from those of a point, `lengths(u, v)`.
-    fn pointwise(lengths: impl Fn(f64, f64) -> (f64, f64)) -> impl Fn(&[f64], &[f64], &mut [(f64, f64)]) {
+    fn pointwise(lengths: impl Fn(f64, f64) -> Lengths) -> impl Fn(&[f64], &[f64], &mut [Lengths]) {
         move |us, vs, out| {
             for (i, &u) in us.iter().enumerate() {
                 for (j, &v) in vs.iter().enumerate() {
