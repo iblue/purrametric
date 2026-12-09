@@ -556,42 +556,49 @@ impl UncertainRegion {
     /// input.
     ///
     /// # Cost
-    /// O(n² · m) for n regions and m rounds of merging, in practice one or two; an allocation per list.
+    /// O(n² · m) for n regions and m rounds of merging, in practice one or two; an allocation per list. A region
+    /// merged into another is marked, not moved out.
     pub fn merged(regions: &[UncertainRegion]) -> (Vec<UncertainRegion>, Vec<usize>) {
-        // The merged regions with, per region given, the index of the merged one that holds it.
-        let mut merged: Vec<UncertainRegion> = Vec::with_capacity(regions.len());
-        let mut owner: Vec<usize> = Vec::with_capacity(regions.len());
-        for r in regions {
-            owner.push(merged.len());
-            merged.push(*r);
-        }
+        // Every region keeps its slot. A slot that took another holds the hull of both; the one it took points to it
+        // (`into`) and is passed over from then on.
+        let mut slots: Vec<UncertainRegion> = regions.to_vec();
+        let mut into: Vec<Option<usize>> = vec![None; regions.len()];
         loop {
             let mut changed = false;
-            let mut i = 0;
-            while i < merged.len() {
-                let mut j = i + 1;
-                while j < merged.len() {
-                    if merged[i].meets(&merged[j]) {
-                        merged[i] = merged[i].joined(&merged[j]);
-                        merged.remove(j);
-                        for o in &mut owner {
-                            if *o == j {
-                                *o = i;
-                            } else if *o > j {
-                                *o -= 1;
-                            }
-                        }
+            for i in 0..slots.len() {
+                if into[i].is_some() {
+                    continue;
+                }
+                for j in i + 1..slots.len() {
+                    if into[j].is_none() && slots[i].meets(&slots[j]) {
+                        slots[i] = slots[i].joined(&slots[j]);
+                        into[j] = Some(i);
                         changed = true;
-                    } else {
-                        j += 1;
                     }
                 }
-                i += 1;
             }
             if !changed {
                 break;
             }
         }
+        // The slots left in their order, and per region given the index of the one its chain of takings ends in.
+        let mut index = vec![0; slots.len()];
+        let mut merged: Vec<UncertainRegion> = Vec::new();
+        for (k, slot) in slots.iter().enumerate() {
+            if into[k].is_none() {
+                index[k] = merged.len();
+                merged.push(*slot);
+            }
+        }
+        let owner: Vec<usize> = (0..slots.len())
+            .map(|k| {
+                let mut at = k;
+                while let Some(next) = into[at] {
+                    at = next;
+                }
+                index[at]
+            })
+            .collect();
         let key = |r: &UncertainRegion| [r.uv_a.min.x, r.uv_a.min.y, r.uv_b.min.x, r.uv_b.min.y];
         let mut order: Vec<usize> = (0..merged.len()).collect();
         order.sort_by(|&x, &y| {
@@ -888,6 +895,49 @@ mod tests {
         assert_eq!(merged[0].uv_a, rect(0.0, 0.0, 3.0, 1.0));
         assert_eq!(merged[0].uv_b, rect(0.0, 0.0, 2.0, 1.0));
         assert_eq!(owner, vec![0, 0, 0]);
+    }
+
+    #[test]
+    fn many_regions_merge_into_the_hulls_of_their_groups_whatever_their_order() {
+        // Small rectangles strewn over a field, many of which meet, some through the hull of others: the result is the
+        // unique one where no two merged regions meet, each the hull of the regions it holds, with their first reason.
+        let mut random = pm_numerics::SplitMix64::new(7);
+        let mut unit = || (random.next_u64() >> 11) as f64 / (1_u64 << 53) as f64;
+        let reasons = [
+            UncertainReason::Tracing,
+            UncertainReason::PairLimit,
+            UncertainReason::MinimumSize,
+        ];
+        // 300 regions in 30 clusters apart on a, each of two groups apart on b: about 60 groups of regions strewn
+        // about one spot, which meet in chains and through the hulls of others.
+        let regions: Vec<UncertainRegion> = (0..300)
+            .map(|k| {
+                let cluster = (k % 30) as f64;
+                let group = ((k / 30) % 2) as f64;
+                let (x, y) = (cluster * 10.0 + unit() * 0.9, unit() * 0.9);
+                let (s, t) = (group * 10.0 + unit() * 0.9, unit() * 0.9);
+                undecided(
+                    rect(x, y, x + 0.6, y + 0.6),
+                    rect(s, t, s + 0.6, t + 0.6),
+                    reasons[k % reasons.len()],
+                )
+            })
+            .collect();
+        let (merged, owner) = UncertainRegion::merged(&regions);
+        for (i, a) in merged.iter().enumerate() {
+            assert!(merged[i + 1..].iter().all(|b| !a.meets(b)), "merged regions are apart");
+            let held: Vec<&UncertainRegion> = regions
+                .iter()
+                .zip(&owner)
+                .filter(|(_, o)| **o == i)
+                .map(|(r, _)| r)
+                .collect();
+            let hull = held.iter().skip(1).fold(*held[0], |h, r| h.joined(r));
+            assert_eq!(*a, hull, "a merged region is the hull of those it holds");
+        }
+        let reversed: Vec<UncertainRegion> = regions.iter().rev().copied().collect();
+        assert_eq!(UncertainRegion::merged(&reversed).0, merged);
+        assert!((60..=120).contains(&merged.len()), "{} merged regions", merged.len());
     }
 
     #[test]
