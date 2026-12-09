@@ -160,13 +160,13 @@ export function markersController({ app, ui, viewer }: HandlesDependencies): Han
   let hovered: Marker | null = null;
   const setHovered = (marker: Marker | null) => {
     if (marker?.key !== hovered?.key) {
-      viewer.requestRender();
+      viewer.requestPaint();
     }
     hovered = marker;
   };
   const unsubscribe = app.store.subscribe((state, previous) => {
     if (state.mode !== previous.mode || state.hover !== previous.hover) {
-      viewer.requestRender();
+      viewer.requestPaint();
     }
   });
   return {

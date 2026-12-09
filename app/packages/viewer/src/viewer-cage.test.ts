@@ -191,13 +191,13 @@ describe('a cage of 2 · 10⁴ edges', () => {
     });
     // The first frames compile the programs, then the frame is steady.
     for (let i = 0; i < 4; i++) {
-      viewer.requestRender();
+      viewer.setCamera({ ...FROM_ABOVE, target: [50, 50, 0], height: 120 + i });
       frames();
     }
     fake.calls.length = 0;
     fake.uploads.length = 0;
     for (let i = 0; i < 3; i++) {
-      viewer.requestRender();
+      viewer.setCamera({ ...FROM_ABOVE, target: [50, 50, 0], height: 130 + i });
       frames();
     }
     expect(fake.calls.filter((call) => ALLOCATES.has(call))).toEqual([]);

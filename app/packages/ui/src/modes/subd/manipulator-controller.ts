@@ -238,7 +238,7 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
   const selectionFrame = followSelectionFrame(
     app,
     () => standsInSelectionFrame(space),
-    () => viewer.requestRender(),
+    () => viewer.requestPaint(),
   );
 
   /** The frame of the space the manipulator shows now: at the pivot, in the axes of the space. */
@@ -402,7 +402,7 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
       const over = frame === null ? null : handleAt(shownFor(frame, pixel), input.screen);
       if (!sameHandle(over, hovered)) {
         hovered = over;
-        viewer.requestRender();
+        viewer.requestPaint();
       }
       return over !== null;
     },

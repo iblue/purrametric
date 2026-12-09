@@ -1225,7 +1225,7 @@ describe('Viewport', () => {
       throw new Error('no overlay canvas');
     }
     // The painter records the screen index when the view paints, as after every change.
-    viewer.requestRender();
+    viewer.requestPaint();
     fireEvent.pointerDown(overlay, { button: 0, clientX: 0, clientY: 0 });
     fireEvent.pointerDown(overlay, { button: 0, clientX: 40, clientY: 30 });
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));

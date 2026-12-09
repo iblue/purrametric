@@ -361,7 +361,7 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
     };
     const unsubscribeApp = app.store.subscribe(updatePickable);
     const unsubscribeUi = ui.subscribe(updatePickable);
-    viewer.requestRender();
+    viewer.requestPaint();
     return () => {
       unsubscribeApp();
       unsubscribeUi();

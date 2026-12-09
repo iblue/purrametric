@@ -74,7 +74,7 @@ describe('the frames of the viewer', () => {
           1,
         ),
       ]);
-      viewer.requestRender();
+      viewer.requestPaint();
     }
     expect(frameAsked()).toBe(true);
     expect(drawnFrames(fake)).toBe(before);
@@ -134,10 +134,10 @@ describe('the frames of the viewer', () => {
     expect(viewer.drawn()).toBe(true);
     fake.holdFences = true;
     for (let i = 0; i < FRAMES_IN_FLIGHT; i++) {
-      viewer.requestRender();
+      viewer.setCamera({ ...FROM_ABOVE, height: 40 + i });
       runFrame();
     }
-    viewer.requestRender();
+    viewer.setCamera({ ...FROM_ABOVE, height: 80 });
     runFrame();
     expect(viewer.drawn()).toBe(false);
     fake.holdFences = false;
@@ -188,6 +188,31 @@ describe('the frames of the viewer', () => {
     expect(told.at(-1)).toBeCloseTo(80 / 1000, 6);
   });
 
+  it('paints the overlay without drawing the model when only what a painter shows changed', () => {
+    const { viewer, fake } = viewerOnFakes();
+    viewer.setCage(cubeCage());
+    runUntilRest();
+    let painted = 0;
+    viewer.addOverlay(() => {
+      painted += 1;
+    });
+    runUntilRest();
+    const drawn = drawnFrames(fake);
+    const before = painted;
+    viewer.requestPaint();
+    viewer.requestPaint();
+    expect(runFrame()).toBe(true);
+    expect(painted).toBe(before + 1);
+    expect(drawnFrames(fake)).toBe(drawn);
+    expect(frameAsked()).toBe(false);
+    // A change of the model draws it and paints the overlay over it, in one frame.
+    viewer.setCamera({ ...FROM_ABOVE, height: 80 });
+    viewer.requestPaint();
+    runUntilRest();
+    expect(painted).toBe(before + 2);
+    expect(drawnFrames(fake)).toBe(drawn + 1);
+  });
+
   it('paints the overlay in a frame whose draw the GPU holds back, once per change, and with the draw that follows', () => {
     const { viewer, fake } = viewerOnFakes();
     viewer.setCage(cubeCage());
@@ -197,7 +222,7 @@ describe('the frames of the viewer', () => {
     runUntilRest();
     fake.holdFences = true;
     for (let i = 0; i < FRAMES_IN_FLIGHT; i++) {
-      viewer.requestRender();
+      viewer.setCamera({ ...FROM_ABOVE, height: 40 + i });
       runFrame();
     }
     const drawn = drawnFrames(fake);
@@ -221,12 +246,12 @@ describe('the frames of the viewer', () => {
 
   it('draws at once when the drawing buffer is resized, also while the GPU has not finished', () => {
     const { viewer, fake, model } = viewerOnFakes();
-    viewer.requestRender();
+    viewer.setCamera(FROM_ABOVE);
     runUntilRest();
     const before = drawnFrames(fake);
     fake.holdFences = true;
     for (let i = 0; i < FRAMES_IN_FLIGHT; i++) {
-      viewer.requestRender();
+      viewer.setCamera({ ...FROM_ABOVE, height: 40 + i });
       runFrame();
     }
     expect(drawnFrames(fake)).toBe(before + FRAMES_IN_FLIGHT);
@@ -237,11 +262,11 @@ describe('the frames of the viewer', () => {
 
   it('draws at once when the drawing buffer is resized, with the changes before it, and asks for no frame after it', () => {
     const { viewer, fake, model } = viewerOnFakes();
-    viewer.requestRender();
+    viewer.setCamera(FROM_ABOVE);
     runUntilRest();
     const before = drawnFrames(fake);
     viewer.setCamera({ ...FROM_ABOVE, height: 50 });
-    viewer.requestRender();
+    viewer.requestPaint();
     expect(drawnFrames(fake)).toBe(before);
     viewer.resize();
     expect(drawnFrames(fake)).toBe(before);

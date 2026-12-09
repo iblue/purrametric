@@ -89,7 +89,7 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
       fitted = true;
       viewer.fit();
     }
-    viewer.requestRender();
+    viewer.requestPaint();
   };
   sync();
   const unsubscribe = app.store.subscribe(sync);
@@ -147,7 +147,7 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
       if (press !== null) {
         if (press.rectangle !== null || !staysClick(press.at, input.screen)) {
           press.rectangle = input.screen;
-          viewer.requestRender();
+          viewer.requestPaint();
         }
         return;
       }
@@ -181,7 +181,7 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
         } else {
           app.actions.setSubdSelection(found);
         }
-        viewer.requestRender();
+        viewer.requestPaint();
         return;
       }
       const element = elementAt(pressed.at);
@@ -227,7 +227,7 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
       if (app.store.getState().hover !== null) {
         app.actions.setHover(null);
       }
-      viewer.requestRender();
+      viewer.requestPaint();
     },
 
     wheel: () => false,
@@ -279,7 +279,7 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
       app.actions.setHover(null);
       viewer.setAltPressTaken(null);
       feed.sync(null);
-      viewer.requestRender();
+      viewer.requestPaint();
     },
   };
 }

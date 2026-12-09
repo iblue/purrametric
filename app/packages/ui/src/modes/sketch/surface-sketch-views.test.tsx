@@ -115,7 +115,7 @@ async function turnUnder(
   }
   const [x, turn] = frame;
   viewer.face = { name: CURVED, point: [x, 0, 0.1], triangle: 0 };
-  viewer.requestRender();
+  viewer.requestPaint();
   await waitFor(() => expect(shownCoordinates(container)).toBe(coordinates(x + turn * SURFACE_AROUND, 0.1)));
   await turnUnder(viewer, container, rest);
 }

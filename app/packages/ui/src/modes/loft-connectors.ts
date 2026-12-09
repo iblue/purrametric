@@ -278,7 +278,7 @@ export function connectorsController({ app, ui, viewer }: HandlesDependencies): 
   const setHovered = (knob: ConnectorKnob | null) => {
     if (!sameKnob(knob, hovered)) {
       hovered = knob;
-      viewer.requestRender();
+      viewer.requestPaint();
     }
   };
   /** Slides the knob of the drag `dragged` to `slid`: the draft's connections change, unless the knob stays. */
@@ -289,7 +289,7 @@ export function connectorsController({ app, ui, viewer }: HandlesDependencies): 
     }
     const last = dragged.slid?.point;
     drag = { ...dragged, slid };
-    viewer.requestRender();
+    viewer.requestPaint();
     if (last !== undefined && last.entity === slid.point.entity && last.at === slid.point.at) {
       return;
     }
@@ -309,17 +309,17 @@ export function connectorsController({ app, ui, viewer }: HandlesDependencies): 
     if (drag !== null) {
       drag = null;
       app.actions.setDragging(false);
-      viewer.requestRender();
+      viewer.requestPaint();
     }
   };
   const unsubscribeApp = app.store.subscribe((state, previous) => {
     if (state.mode !== previous.mode) {
-      viewer.requestRender();
+      viewer.requestPaint();
     }
   });
   const unsubscribeUi = ui.subscribe((state, previous) => {
     if (state.allConnectors !== previous.allConnectors) {
-      viewer.requestRender();
+      viewer.requestPaint();
     }
   });
   return {

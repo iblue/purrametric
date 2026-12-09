@@ -129,15 +129,15 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       memory = EMPTY_MEMORY;
       syncPreview();
       syncSnapPoints();
-      viewer.requestRender();
+      viewer.requestPaint();
     }
     if (state.gridShown !== previous.gridShown) {
-      viewer.requestRender();
+      viewer.requestPaint();
     }
     if (state.unwrapped !== previous.unwrapped) {
       // What the pointer snapped to lies elsewhere on the screen now.
       cursor = null;
-      viewer.requestRender();
+      viewer.requestPaint();
     }
   });
   const unsubscribeSketch = app.store.subscribe((state, previous) => {
@@ -145,7 +145,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       syncSnapPoints();
     }
     if (state.sketch !== previous.sketch || state.selection !== previous.selection || state.hover !== previous.hover) {
-      viewer.requestRender();
+      viewer.requestPaint();
     }
   });
 
@@ -495,7 +495,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           break;
       }
     }
-    viewer.requestRender();
+    viewer.requestPaint();
   };
 
   const select = (names: readonly NameId[], toggle: boolean) => {
@@ -563,7 +563,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     void app.actions.snapPoints(anchor).then((points) => {
       if (points && question === askedSnapPoints) {
         snapPoints = points;
-        viewer.requestRender();
+        viewer.requestPaint();
       }
     });
   };
@@ -682,7 +682,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       ui.setState({ cursor: null });
       app.actions.setHover(null);
       syncPreview();
-      viewer.requestRender();
+      viewer.requestPaint();
     },
     wheel: () => false,
     keyDown(key: KeyInput) {
@@ -698,7 +698,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       if (key.key === 'Tab' && open?.space === 'spatial') {
         // The plane after the one positions go on now, which may stand in for one seen edge-on.
         ui.setState({ workPlane: nextWorkPlane(workPlaneOf(open)) });
-        viewer.requestRender();
+        viewer.requestPaint();
         return true;
       }
       return false;

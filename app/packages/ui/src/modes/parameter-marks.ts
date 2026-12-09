@@ -338,7 +338,7 @@ export function marksController({ app, ui, viewer }: HandlesDependencies): Handl
     const changed = parameter === null || hovered === null ? parameter !== hovered : !sameParameter(parameter, hovered);
     hovered = parameter;
     if (changed) {
-      viewer.requestRender();
+      viewer.requestPaint();
     }
   };
   const change = (parameter: Revived<FeatureParameter>, value: number) => {
@@ -356,7 +356,7 @@ export function marksController({ app, ui, viewer }: HandlesDependencies): Handl
   };
   const unsubscribe = app.store.subscribe((state, previous) => {
     if (state.mode !== previous.mode) {
-      viewer.requestRender();
+      viewer.requestPaint();
     }
   });
   return {

@@ -1000,8 +1000,11 @@ export interface Viewer {
    * called after layout and before paint, e.g. from a `ResizeObserver`.
    */
   resize(): void;
-  /** Requests a new frame, e.g. after an overlay painter's data changed. */
-  requestRender(): void;
+  /**
+   * Paints the overlay again in the next animation frame, after what an overlay painter shows changed. The model is
+   * drawn again only when what it shows changes, which the methods that change it note themselves.
+   */
+  requestPaint(): void;
   /** Releases the GPU resources and event listeners. */
   dispose(): void;
 }

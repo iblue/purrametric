@@ -1018,7 +1018,7 @@ export class ViewerDouble implements Viewer {
     this.calls.push('enableNavigation');
   }
   resize(): void {}
-  requestRender(): void {
+  requestPaint(): void {
     for (const painter of this.#painters) {
       painter(this.#overlay);
     }
