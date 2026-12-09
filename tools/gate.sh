@@ -7,9 +7,9 @@
 # A build holds cargo's lock of the kernel's build directory, so the builds run first, one after the other, as the step
 # `build`: the tests and the libraries of the kernel in the profile of the tests
 # (`cargo nextest run --workspace --no-run`, the build of `tools/kernel_tests.sh`), then the debug server the
-# end-to-end tests talk to (`cargo build -p pm-server`, the build of their servers). The two are two calls of cargo, as they build in two profiles (the tests in
-# `test`, the server in `dev`), which share no artifacts. The lints build with a toolchain of their own into a build
-# directory of their own, so they start at once, beside the builds. Then the tests, the doc tests and the end-to-end
+# end-to-end tests talk to (`cargo build -p pm-server`, the build of their servers). The two are two calls of cargo,
+# as they build in two profiles (the tests in `test`, the server in `dev`), which share no artifacts. The lints build
+# with a toolchain of their own into a build directory of their own, so they start at once, beside the builds. Then the tests, the doc tests and the end-to-end
 # tests run side by side and build nothing: each step finds its build done.
 #
 # Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=6G`, `MEMORY_LIMIT`) and
