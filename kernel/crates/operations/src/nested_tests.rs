@@ -195,7 +195,8 @@ fn bent_sweep(world: &mut World, twist: f64) -> BodyId {
         CurveChain::new(vec![ChainPiece::new(spine, 0.0, 1.0, false)], false),
         Vec3::Y,
         twist,
-    );
+    )
+    .expect("a path of curves with their spines");
     let corners = [(-3.0, -3.0), (3.0, -3.0), (3.0, 3.0), (-3.0, 3.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
     let profile = sheet(world, &[polygon(&corners)]);
     let solid = world

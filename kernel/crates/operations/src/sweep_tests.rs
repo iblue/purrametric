@@ -8,6 +8,7 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Hints;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, Line, PCurveEval, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Transform, Vec3, sin, tan};
@@ -392,7 +393,8 @@ fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
         ),
         Vec3::Y,
         0.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     let (volume, faces) = swept(&path);
     assert_volume(volume, 2.0 + 3.0 * FRAC_PI_2 + 2.0);
     assert_eq!(faces, 4 * 3 + 2);
@@ -410,7 +412,8 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
         ),
         Vec3::Y,
         0.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     let (start, up) = (Vec3::ZERO, Vec3::Z);
     // At the start nothing moves, half way up the line only a translation.
     assert_eq!(path.place_at(0, 0.0).expect("a line").apply_point(start), start);
@@ -431,7 +434,8 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
         reversed: true,
         ..segment.clone()
     };
-    let back = SweepPath::planar(CurveChain::new(vec![against], false), Vec3::Y, 0.0);
+    let back = SweepPath::planar(CurveChain::new(vec![against], false), Vec3::Y, 0.0)
+        .expect("a path of curves with their spines");
     let from = segment.curve.eval(FRAC_PI_2);
     let halfway = back.place_at(0, FRAC_PI_2 / 2.0).expect("a circle");
     assert!(halfway.apply_point(from).dist(point) < 1e-12);
@@ -450,7 +454,8 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
         ),
         Vec3::Y,
         0.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     let (whole, _) = swept(&path);
     let pieces = path.pieces().expect("lines and arcs");
     assert_eq!(pieces.len(), 4);
@@ -475,7 +480,8 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
         ),
         Vec3::Y,
         0.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     let around = ring.pieces().expect("arcs");
     assert_eq!(
         around.iter().map(|p| p.segments.clone()).collect::<Vec<_>>(),
@@ -489,7 +495,8 @@ fn a_closed_path_has_no_caps() {
         CurveChain::new(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true),
         Vec3::Y,
         0.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     let (volume, faces) = swept(&ring);
     assert_volume(volume, TAU * 3.0);
     assert_eq!(faces, 4);
@@ -506,7 +513,8 @@ fn a_closed_path_has_no_caps() {
         ),
         Vec3::Y,
         0.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     let (volume, faces) = swept(&stadium);
     assert_volume(volume, 4.0 + TAU);
     assert_eq!(faces, 16);
@@ -668,7 +676,8 @@ fn failures_of_the_sweep_along_a_path() {
         ),
         Vec3::Y,
         0.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     let result = world.sweep(profile, &tight, name(Token::Body, 2), by_cell);
     assert_eq!(result, Err(SweepError::CrossesAxis(1)));
     assert_eq!(world.bodies().live(), 1, "a failure leaves nothing behind");
@@ -684,7 +693,7 @@ pub(crate) fn with_twist(path: &SweepPath, rate: f64) -> SweepPath {
 
 /// The path of `segments` in the plane y = 0.
 pub(crate) fn in_xz(segments: Vec<ChainPiece>, closed: bool) -> SweepPath {
-    SweepPath::planar(CurveChain::new(segments, closed), Vec3::Y, 0.0)
+    SweepPath::planar(CurveChain::new(segments, closed), Vec3::Y, 0.0).expect("a path of curves with their spines")
 }
 
 /// The length of the path.
@@ -872,6 +881,101 @@ fn a_nurbs_path_carries_the_profile() {
         let (volume, ..) = sweep_checked(&[square()], &with_twist(&path, rate)).expect("along a NURBS curve");
         assert_volume(volume, length);
     }
+}
+
+/// The quarter of the conic about `centre` in the plane y = 0 from the origin, which it leaves along +z, to the far
+/// corner of its box (`width` along x, `height` along z): as a rational quadratic NURBS curve, the affine image of the
+/// quarter circle, and as the conic itself, a circle where both are equal, else an ellipse.
+fn quarter_conic(width: f64, height: f64) -> (ChainPiece, ChainPiece) {
+    let knots = pm_geometry::KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid");
+    let points = vec![Vec3::ZERO, Vec3::new(0.0, 0.0, height), Vec3::new(width, 0.0, height)];
+    let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
+    let rational = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points, weights).expect("regular");
+    let frame = Frame::new(Vec3::new(width, 0.0, 0.0), Vec3::Y, -Vec3::X).expect("not parallel");
+    let conic = if width == height {
+        Curve::Circle(Circle::new(frame, width))
+    } else {
+        Curve::Ellipse(pm_geometry::Ellipse::new(frame, width, height))
+    };
+    (
+        ChainPiece::new(Curve::Nurbs(std::sync::Arc::new(rational)), 0.0, 1.0, false),
+        ChainPiece::new(conic, 0.0, FRAC_PI_2, false),
+    )
+}
+
+#[test]
+fn a_conic_arc_held_as_a_rational_nurbs_curve_carries_the_profile_as_the_conic_does() {
+    // The quarter of an ellipse and of a circle as rational quadratics, whose higher derivatives the quotient rule
+    // gives, against the same quarters as an ellipse and a circle: the same volume, the area 1 of the square times the
+    // length of the path, its centroid on the path, with or without twist.
+    for (width, height) in [(3.0, 2.0), (2.0, 2.0)] {
+        let (rational, conic) = quarter_conic(width, height);
+        let along_rational = in_xz(vec![rational], false);
+        let along_conic = in_xz(vec![conic], false);
+        let length = path_length(&along_conic);
+        assert!((path_length(&along_rational) - length).abs() < 1e-9 * length);
+        for rate in [0.0, 0.5] {
+            let (volume, faces, ..) =
+                sweep_checked(&[square()], &with_twist(&along_rational, rate)).expect("along a rational curve");
+            let (exact, exact_faces, ..) =
+                sweep_checked(&[square()], &with_twist(&along_conic, rate)).expect("along a conic");
+            assert_volume(volume, length);
+            assert_volume(exact, length);
+            assert_eq!(faces, exact_faces, "{width} × {height} at the rate {rate}");
+        }
+    }
+}
+
+/// A helix about x of the radius `radius` over [0, 1.2] of the angle, rising 0.4 along x per radian, as a curve on
+/// `surface`, which is parametrized by the angle from +y and the height along x.
+fn helix_on(surface: Surface) -> ChainPiece {
+    let line = pm_geometry::PCurve::Line2(pm_geometry::Line2::new(
+        pm_numerics::Vec2::ZERO,
+        pm_numerics::Vec2::new(1.0, 0.4),
+    ));
+    let curve = Curve::Surface(std::sync::Arc::new(pm_geometry::SurfaceCurve::new(surface, line)));
+    ChainPiece::new(curve, 0.0, 1.2, false)
+}
+
+#[test]
+fn a_curve_on_a_surface_is_swept_along_its_fit_and_within_it_of_the_exact_tube_where_it_is_a_helix() {
+    // The helix on the offset by 0.5 of the extruded circle of radius 2 about x, a procedural surface: the sweep takes
+    // it by its fit with held ends, the same as along that fit given as the path, and within the deviation of the fit
+    // of the sweep along the same helix on a cylinder, which is the screw about x: the area of the wire times its
+    // distance from the axis times the angle, as by Pappus.
+    let frame = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+    let base = Surface::Extrusion(std::sync::Arc::new(pm_geometry::ExtrusionSurface::new(
+        Curve::Circle(Circle::new(frame, 2.0)),
+        Vec3::X,
+    )));
+    let offset = Surface::Offset(std::sync::Arc::new(
+        pm_geometry::OffsetSurface::on(base, 0.5).expect("an extruded circle carries an offset"),
+    ));
+    let on_offset = helix_on(offset);
+    let radius = on_offset.start().y;
+    assert!((radius - 2.5).abs() < 1e-12 || (radius - 1.5).abs() < 1e-12, "{radius}");
+    let exact = helix_on(Surface::Cylinder(pm_geometry::Cylinder::new(frame, radius)));
+    let (spine, deviation) = on_offset.curve.spine(0.0, 1.2, false).expect("a smooth curve");
+    assert!(deviation <= pm_numerics::FIT_ACCURACY && matches!(spine, Curve::Nurbs(_)));
+    let path = |piece: ChainPiece| {
+        SweepPath::new(CurveChain::new(vec![piece], false), vec![Some(Vec3::X)], 0.0).expect("a spine")
+    };
+    let along_curve = path(on_offset);
+    assert_eq!(
+        along_curve.chain.pieces()[0].curve,
+        spine,
+        "the path holds the spine of the curve"
+    );
+    let wire = 0.3;
+    let profile = [circle(Vec3::new(0.0, radius, 0.0), wire, Direction::Along)];
+    let (volume, faces) = spring(&profile, &along_curve).expect("along the fit of the helix");
+    let (fitted, fitted_faces) =
+        spring(&profile, &path(ChainPiece::new(spine, 0.0, 1.2, false))).expect("along the fit given");
+    let (tube, tube_faces) = spring(&profile, &path(exact)).expect("along the helix");
+    assert_eq!((volume, faces), (fitted, fitted_faces));
+    assert_volume(tube, PI * wire * wire * radius * 1.2);
+    assert_eq!(faces, tube_faces);
+    assert!((volume - tube).abs() < 1e-5 * tube, "{volume} against the tube {tube}");
 }
 
 #[test]

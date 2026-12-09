@@ -1,0 +1,33 @@
+description = "A line from (-10, 0) to (10, 0), an arc of radius 15 about (-5, 0) on to (0, 14.142) and one about (5, 0) back, on Top, extruded by 10 with a draft of 10° outward: a circle of radius 0.5 on Top about (0, 14.142) swept along the side Edge where the cones of the two arcs meet, a hyperbola in x = 0 and a rational quadratic NURBS curve, converted into a 3D sketch."
+
+# Checked by hand: at the height h every boundary has moved out by d = h · tan 10°, the arcs to radius 15 + d about (∓5,
+# 0): the side Edge where their cones meet lies in x = 0, where (15 + d)² = y² + 25, from (0, 14.142, 0) to (0, 16.000,
+# 10), 10.1712 long. The drafted extrusion is the integral over h of the section y ≥ -d inside both circles, 2601.314.
+# The circle on Top lies across the start of the Edge, tilted against its normal plane by the slope y′(0) = 15 · tan 10°
+# / 14.142 = 0.18702 of the Edge there, and keeps that tilt along it: 0.25π · cos(10.593°) · 10.1712 = 7.8523; the side
+# is the perimeter of the ellipse of semi-axes 0.5 and 0.5 · cos(10.593°) in the normal plane along the Edge, 33.2527
+# with the two caps. The centroid is the one of the Edge weighted by its length, z 4.99966, y 15.07302, and 1.4e-5 more
+# in y: the section of radius 0.5 moves it out of the bend of radius about 4000 (r² · κ / 4). Refused as a path, the
+# rational NURBS curve leaves the sweep without a body.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 2601.313855573538
+area = 1165.5152686792894
+centroid = [0.00000000019068976259140058, 5.559787702019154, 5.356940547392475]
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 7.852265649259984
+area = 33.25273686999829
+centroid = [-0.00000000000000024262232334064076, 15.073030887379375, 4.999658720274161]

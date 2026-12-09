@@ -930,7 +930,7 @@ pub trait OperationsWorld {
     /// let up = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 2.0, false);
     /// let bend_frame = Frame::new(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, -Vec3::X).expect("not parallel");
     /// let bend = ChainPiece::new(Curve::Circle(Circle::new(bend_frame, 3.0)), 0.0, FRAC_PI_2, false);
-    /// let path = SweepPath::planar(CurveChain::new(vec![up, bend], false), Vec3::Y, 0.0);
+    /// let path = SweepPath::planar(CurveChain::new(vec![up, bend], false), Vec3::Y, 0.0).expect("a line and an arc");
     ///
     /// let mut world = World::new();
     /// let profile = world.curve_profile(plane, &[line]).expect("the corners match");

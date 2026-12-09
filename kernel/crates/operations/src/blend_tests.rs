@@ -4247,7 +4247,8 @@ fn twisted_ring(world: &mut World, turns: f64) -> BodyId {
         ),
         Vec3::Y,
         turns * 2.0 * PI / (2.0 * PI * 150.0),
-    );
+    )
+    .expect("a path of curves with their spines");
     let profile = sheet(world, std::slice::from_ref(&profile));
     let name = crate::tests::name(Token::Body, 2);
     world

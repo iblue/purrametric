@@ -3,10 +3,13 @@
 use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
-use pm_geometry::{ChainPiece, Curve, CurveChain, Frame, KnotVector, NurbsCurve, SurfaceCurve};
+use pm_geometry::{ChainPiece, Curve, CurveChain, Frame, SurfaceCurve};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
-use crate::curve_test_support::{arc, built, circle, corner, distance_to, limits, line, line_piece};
+use crate::curve_test_support::{
+    arc, assert_same_cage_within, built, circle, corner, distance_to, limits, line, line_piece,
+    quarter_rational_and_circle,
+};
 use crate::error::{CageError, Parameter};
 use crate::ops_test_support::{fails, snapshot};
 use crate::sharpness::Sharpness;
@@ -267,15 +270,15 @@ fn what_cannot_be_built_is_refused_with_its_parameter() {
         fails(&base, pipe(tiny, 1.0, [8, 3], OPEN, 1)),
         CageError::CurveTooShort(Parameter::Path)
     );
-    let w = std::f64::consts::FRAC_1_SQRT_2;
-    let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots");
-    let points = vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)];
-    let rational = Curve::Nurbs(Arc::new(
-        NurbsCurve::new(Arc::new(knots), points, vec![1.0, w, 1.0]).expect("a curve"),
-    ));
-    let bent = CurveChain::new(vec![ChainPiece::new(rational, 0.0, 1.0, false)], false);
-    assert_eq!(
-        fails(&base, pipe(bent, 1.0, [8, 3], OPEN, 1)),
-        CageError::PathUnsupported(Parameter::Path)
-    );
+}
+
+#[test]
+fn a_rational_path_carries_the_ring_as_the_circle_it_is() {
+    // The quarter circle as a rational quadratic, which has its higher derivatives in closed form, against the same
+    // quarter as a circle: the same cage, its rings at the same shares of the length, on the rational curve found by a
+    // search within the linear resolution.
+    let (rational, circle) = quarter_rational_and_circle();
+    let along_rational = built(&Cage::new(), pipe(rational, 0.5, [8, 3], OPEN, 1));
+    let along_circle = built(&Cage::new(), pipe(circle, 0.5, [8, 3], OPEN, 1));
+    assert_same_cage_within(&along_rational.cage, &along_circle.cage, LINEAR_RESOLUTION);
 }
