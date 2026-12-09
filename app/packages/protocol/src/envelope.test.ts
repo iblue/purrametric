@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { BUFFER_ALIGNMENT, decodeEnvelope, encodeEnvelope, EnvelopeError } from './envelope';
-import type { F32Buffer, U32Buffer } from './generated';
+import type { F32Buffer, U8Buffer, U32Buffer } from './generated';
 
 describe('decodeEnvelope', () => {
   it('turns buffer references into typed array views', () => {
@@ -23,6 +23,25 @@ describe('decodeEnvelope', () => {
     expect(Array.from(decoded.mesh.positions)).toEqual([1.5, 2.5]);
     expect(Array.from(decoded.mesh.triangles)).toEqual([7, 9]);
     expect(decoded.label).toBe('x');
+  });
+
+  it('turns a buffer of bytes into a byte view, and the buffer after it starts aligned', () => {
+    // Five bytes, padded to the alignment, then a u32: as the kernel lays out a file followed by another buffer.
+    const buffers = new Uint8Array(BUFFER_ALIGNMENT + 4);
+    buffers.set([1, 2, 3, 4, 5]);
+    new Uint32Array(buffers.buffer, BUFFER_ALIGNMENT, 1).set([9]);
+    const header = {
+      file: { $buffer: 'u8', offset: 0, len: 5 } satisfies U8Buffer,
+      after: { $buffer: 'u32', offset: BUFFER_ALIGNMENT, len: 1 } satisfies U32Buffer,
+    };
+
+    const decoded = decodeEnvelope<{ file: U8Buffer; after: U32Buffer }>(encodeEnvelope(header, buffers));
+
+    expect(decoded.file).toBeInstanceOf(Uint8Array);
+    expect(Array.from(decoded.file)).toEqual([1, 2, 3, 4, 5]);
+    expect(Array.from(decoded.after)).toEqual([9]);
+    const outside = { file: { $buffer: 'u8', offset: 0, len: 6 } };
+    expect(() => decodeEnvelope(encodeEnvelope(outside, new Uint8Array(5)))).toThrow(EnvelopeError);
   });
 
   it('rejects a buffer outside the envelope', () => {

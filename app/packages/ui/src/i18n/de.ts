@@ -81,6 +81,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.savePart': 'Speichern',
   'command.downloadPart': 'Herunterladen',
   'command.exportStep': 'STEP exportieren',
+  'command.exportStl': 'STL exportieren',
   'command.undo': 'Rückgängig',
   'command.debugContinue': 'Fortsetzen',
   'command.debugPause': 'Anhalten',
@@ -150,6 +151,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Export.Gap':
     'Die Edge {o0} läge in der STEP-Datei weiter von ihren Faces entfernt, als eine Toleranz sein darf.',
   'error.Export.Seam': '{o0} läuft zweimal durch eine ihrer Edges; das kann der STEP-Export noch nicht schreiben.',
+  'error.ExportStl.NoSolid': 'Es ist kein Volumenkörper zum Exportieren gewählt.',
+  'error.ExportStl.NotSolid': '{o0} ist kein Volumenkörper: Als STL werden nur Volumenkörper exportiert.',
+  'error.ExportStl.TooFine':
+    'Die Abweichung ist feiner, als die Toleranzen des Bauteils erlauben: mehr als {n0} mm oder eine gröbere Genauigkeit wählen.',
+  'error.ExportStl.Incomplete':
+    'Die Face {o0} braucht bei dieser Genauigkeit mehr Dreiecke, als ein Netz haben darf: eine gröbere Genauigkeit wählen.',
+  'error.ExportStl.TooLarge':
+    'Die Datei hätte mehr Dreiecke, als sie haben darf ({n0}): eine gröbere Genauigkeit oder eine Datei je Körper wählen.',
+  'error.ExportStl.Rounding':
+    'Die Face {o0} hat feinere Details, als die Zahlen einer STL-Datei in ihrem Abstand vom Ursprung fassen können.',
   'command.xray': 'Röntgenblick',
   'command.finishSketch': 'Skizze beenden',
   'command.cancelSketch': 'Änderungen der Skizze verwerfen',
@@ -194,6 +205,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.downloadPart': 'Das Bauteil als Datei mit seinem Namen herunterladen.',
   'tip.exportStep':
     'Die Volumenkörper des Bauteils als STEP-Datei mit seinem Namen exportieren, für andere CAD-Systeme.',
+  'tip.exportStl':
+    'Volumenkörper des Bauteils als geschlossenes Netz aus Dreiecken (STL) exportieren, etwa für den 3D-Druck.',
   'tip.undo': 'Die letzte Änderung rückgängig machen.',
   'tip.debugContinue': 'Den angehaltenen Kernel bis zum nächsten Breakpoint weiterlaufen lassen.',
   'tip.debugPause': 'Den laufenden Kernel anhalten, wo er gerade ist.',
@@ -461,6 +474,23 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'naming.titleStore': 'Bauteil speichern',
   'naming.titleDownload': 'Bauteil herunterladen',
   'naming.titleExportStep': 'Bauteil als STEP exportieren',
+  'naming.titleExportStl': 'Bauteil als STL exportieren',
+  'stl.title': 'STL exportieren',
+  'stl.bodies': 'Körper',
+  'stl.files': 'Dateien',
+  'stl.filesOne': 'Eine Datei',
+  'stl.filesPerBody': 'Eine Datei je Körper',
+  'stl.accuracy': 'Genauigkeit',
+  'stl.coarse': 'Grob',
+  'stl.standard': 'Standard',
+  'stl.fine': 'Fein',
+  'stl.custom': 'Benutzerdefiniert',
+  'stl.deviation': 'Abweichung',
+  'stl.angle': 'Winkel',
+  'stl.format': 'Format',
+  'stl.binary': 'Binär',
+  'stl.ascii': 'ASCII',
+  'stl.bodyFileName': '{part} - {body}',
   'naming.name': 'Name',
 
   'sketch.placementSection': 'Lage',
@@ -1217,6 +1247,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.newPart': 'Neues Bauteil',
   'log.request.savePart': 'Bauteil speichern',
   'log.request.exportStep': 'STEP exportieren',
+  'log.request.exportStl': 'STL exportieren',
   'log.request.inspect': 'Inspizieren',
   'log.request.tangentChain': 'Tangentenzug suchen',
   'log.request.smoothNeighbours': 'Tangentiale Flächen suchen',
@@ -1272,6 +1303,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'notice.unavailable': 'Der Kernel hat nicht verwertbar geantwortet.',
   'notice.opened': 'Bauteil geöffnet.',
   'notice.stored': '„{name}“ ist im Browser gespeichert.',
+  'notice.stlWritten': '„{file}“ geschrieben: {triangles} Dreiecke, höchstens {deviation} vom Modell entfernt.',
   'notice.libraryFailed.read': 'Die im Browser gespeicherten Bauteile ließen sich nicht lesen.',
   'notice.libraryFailed.write':
     'Der Browser hat die Änderung nicht gespeichert; sein Speicher ist eventuell voll oder deaktiviert.',

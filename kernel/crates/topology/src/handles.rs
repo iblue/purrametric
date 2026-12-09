@@ -117,6 +117,16 @@ impl<'w> BodyRef<'w> {
         let ids: BTreeSet<VertexId> = self.edges().flat_map(|e| e.vertices().map(|v| v.id())).collect();
         ids.into_iter().map(move |v| world.vertex(v))
     }
+
+    /// The largest tolerance of an edge or a vertex of the body, at least the linear resolution: how far a point of
+    /// its edges and vertices may lie from its exact place, e.g. what a file of the body states as its uncertainty or
+    /// adds to the deviation of a mesh of it. [`EdgeRef::largest_tolerance`] over its edges, which holds their vertices.
+    ///
+    /// # Cost
+    /// As [`BodyRef::edges`].
+    pub fn largest_tolerance(self) -> f64 {
+        largest_tolerance(self.edges().map(|e| e.largest_tolerance()))
+    }
 }
 
 /// Reading handle of a shell.

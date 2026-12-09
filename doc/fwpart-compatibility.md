@@ -44,7 +44,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 15 | Curve features, with Project Curve | [curve-features.md](curve-features.md), [project-curve.md](project-curve.md) | 1 | not built |
 | 16 | Edit Curve | [edit-curve.md](edit-curve.md) | 15 | not built |
 | 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points) | 16 | not built |
-| 18 | STL export | [stl-export.md](stl-export.md) | | not built |
+| 18 | STL export | [stl-export.md](stl-export.md) | | built |
 | 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | not built |
 | 20 | Assemblies | [assemblies.md](assemblies.md) | | not built |
 | 21 | Mates | [mates.md](mates.md) | 20 | not built |

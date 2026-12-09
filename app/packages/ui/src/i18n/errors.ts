@@ -15,6 +15,7 @@ import {
 import type { NoticeMessage } from '@purrametric/store';
 
 import {
+  formatNumber,
   isMessageKey,
   type MessageKey,
   listMessage,
@@ -23,6 +24,7 @@ import {
   type MessagePart,
   type MessageValues,
   messageText,
+  translate,
   translateMessage,
 } from './i18n';
 
@@ -265,6 +267,12 @@ export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: Na
       return translateMessage(locale, 'notice.opened');
     case 'stored':
       return translateMessage(locale, 'notice.stored', { name: message.name });
+    case 'stlWritten':
+      return translateMessage(locale, 'notice.stlWritten', {
+        file: message.file,
+        triangles: message.triangles,
+        deviation: `${formatNumber(locale, message.deviation)} ${translate(locale, 'unit.mm')}`,
+      });
     case 'libraryFailed':
       return translateMessage(locale, `notice.libraryFailed.${message.operation}`);
     case 'fileUnreadable':

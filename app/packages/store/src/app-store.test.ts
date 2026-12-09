@@ -169,6 +169,19 @@ class FakeKernel {
             content: `${body.fileName} ${body.timeStamp} ${body.product}: ${body.bodies.length}`,
           },
         };
+      case 'exportStl': {
+        if (body.bodies.length === 0) {
+          const error = { code: 'ExportStl.NoSolid', objects: [], numbers: [], position: null };
+          return { kind: 'failed', error: { type: 'refused', error } };
+        }
+        const deviation =
+          body.accuracy.deviation.type === 'absolute' ? body.accuracy.deviation.mm : body.accuracy.deviation.fraction;
+        return {
+          kind: 'ok',
+          body: { type: 'stlFile', content: { $buffer: 'u8', offset: 0, len: 3 }, triangles: 12, deviation },
+          buffers: new Uint8Array([1, 2, 3]),
+        };
+      }
       case 'addFont':
         return { kind: 'ok', body: { type: 'fontAdded' } };
       case 'resync':
@@ -793,6 +806,26 @@ describe('createApp', () => {
     await settle();
     expect(transport.requestsOf('featureInput')).toHaveLength(1);
     expect(transport.requestsOf('preview')).toHaveLength(1);
+  });
+
+  it('exports solids as an STL file with its bytes and tells the user why the kernel refused one', async () => {
+    const { app, transport } = await started();
+    const request = {
+      bodies: [{ body: 4, name: 'Body of Extrude 1' }],
+      accuracy: { deviation: { type: 'absolute' as const, mm: 0.05 }, angle: 0.3 },
+      format: 'binary' as const,
+    };
+    const written = await app.actions.exportStl(request);
+    expect(written).toEqual({ bytes: new Uint8Array([1, 2, 3]), triangles: 12, deviation: 0.05 });
+    expect(transport.requestsOf('exportStl')).toEqual([{ type: 'exportStl', ...request }]);
+    expect(app.store.getState().notices).toEqual([]);
+    await expect(app.actions.exportStl({ ...request, bodies: [] })).resolves.toBeNull();
+    expect(app.store.getState().notices.map((n) => n.message)).toEqual([
+      {
+        kind: 'requestFailed',
+        error: { type: 'refused', error: { code: 'ExportStl.NoSolid', objects: [], numbers: [], position: null } },
+      },
+    ]);
   });
 
   it('exports solids as a STEP file and tells the user why the kernel refused one', async () => {

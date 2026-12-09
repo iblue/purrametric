@@ -461,6 +461,32 @@ fn a_side_of_a_patch_that_is_one_point_is_a_pole_of_the_surface() {
         None,
         "the other end is a line"
     );
+    assert_eq!(
+        s.pole_at(Vec2::new(0.1, 0.0), LINEAR_RESOLUTION),
+        Some((0, ParameterAxis::U)),
+        "the pole is the only one the patch names"
+    );
+}
+
+#[test]
+fn the_poles_of_a_sphere_are_told_apart_and_each_is_one_at_every_longitude() {
+    let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let s = Surface::Sphere(crate::Sphere::new(frame, 2.0));
+    let south = s.pole_at(Vec2::new(0.3, -FRAC_PI_2), LINEAR_RESOLUTION);
+    let north = s.pole_at(Vec2::new(0.3, FRAC_PI_2), LINEAR_RESOLUTION);
+    assert_eq!(
+        (south, north),
+        (Some((0, ParameterAxis::U)), Some((1, ParameterAxis::U)))
+    );
+    // Another longitude, a period on, is the same pole.
+    assert_eq!(s.pole_at(Vec2::new(0.3 + 7.0, FRAC_PI_2), LINEAR_RESOLUTION), north);
+    assert_eq!(s.pole_at(Vec2::new(0.3, 1.0), LINEAR_RESOLUTION), None);
+    for uv in [Vec2::new(0.3, FRAC_PI_2), Vec2::new(2.0, 0.5)] {
+        assert_eq!(
+            s.pole_axis(uv, LINEAR_RESOLUTION),
+            s.pole_at(uv, LINEAR_RESOLUTION).map(|(_, axis)| axis)
+        );
+    }
 }
 
 #[test]

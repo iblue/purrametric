@@ -401,6 +401,21 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'partFile', content: 'saved' } };
     case 'exportStep':
       return { kind: 'ok', body: { type: 'stepFile', content: `ISO-10303-21; ${body.product}` } };
+    case 'exportStl':
+      // Three bytes per solid as the file, twelve triangles each, the deviation asked for or its fraction of 100 mm.
+      return {
+        kind: 'ok',
+        body: {
+          type: 'stlFile',
+          content: { $buffer: 'u8', offset: 0, len: 3 * body.bodies.length },
+          triangles: 12 * body.bodies.length,
+          deviation:
+            body.accuracy.deviation.type === 'absolute'
+              ? body.accuracy.deviation.mm
+              : body.accuracy.deviation.fraction * 100,
+        },
+        buffers: new Uint8Array(3 * body.bodies.length).fill(7),
+      };
     case 'addFont':
       return { kind: 'ok', body: { type: 'fontAdded' } };
     case 'openSubd':
@@ -1038,7 +1053,7 @@ export class ViewerDouble implements Viewer {
 
 /** An environment that confirms as told (everything by default) and records saved files and the questions asked. */
 export class EnvironmentDouble implements UiEnvironment {
-  readonly saved: { content: string; fileName: string }[] = [];
+  readonly saved: { content: string | Uint8Array<ArrayBuffer>; fileName: string }[] = [];
   /** The pages opened, in order. */
   readonly pages: string[] = [];
   /** The questions asked, in order. */
@@ -1055,7 +1070,7 @@ export class EnvironmentDouble implements UiEnvironment {
   openFile(): Promise<OpenedFile> {
     return Promise.resolve(this.opened);
   }
-  saveFile(content: string, fileName: string): void {
+  saveFile(content: string | Uint8Array<ArrayBuffer>, fileName: string): void {
     this.saved.push({ content, fileName });
   }
   openPage(url: string): void {

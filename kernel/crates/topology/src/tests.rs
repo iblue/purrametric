@@ -10,7 +10,9 @@ use pm_geometry::{
     NurbsCurve, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, parameter_resolution_at, same_parameter};
+use pm_numerics::{
+    Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, largest_tolerance, parameter_resolution_at, same_parameter,
+};
 use pm_trace::TopologyKind;
 
 use crate::*;
@@ -741,6 +743,32 @@ fn the_largest_tolerance_of_an_edge_covers_the_edge_and_its_vertices() {
     world.vertex_mut(end).set_tol(3.0 * LINEAR_RESOLUTION);
     assert_eq!(world.edge(edge).largest_tolerance(), 3.0 * LINEAR_RESOLUTION);
     assert_eq!(world.edge(edge).largest_vertex_tolerance(), 3.0 * LINEAR_RESOLUTION);
+}
+
+#[test]
+fn the_largest_tolerance_of_a_body_is_that_of_its_most_tolerant_edge_or_vertex() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let other = cube_at(&mut world, 2, Vec3::new(3.0, 0.0, 0.0));
+    assert_eq!(world.body(body).largest_tolerance(), LINEAR_RESOLUTION);
+    // The edges and vertices of the body taken one by one, as a writer of files took them before.
+    let one_by_one = |world: &World, body: BodyId| {
+        let body = world.body(body);
+        largest_tolerance(
+            body.edges()
+                .map(|e| e.tolerance())
+                .chain(body.vertices().map(|v| v.tolerance())),
+        )
+    };
+    let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+    world.edge_mut(edges[3]).set_tol(2.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.body(body).largest_tolerance(), 2.0 * LINEAR_RESOLUTION);
+    let vertex = world.body(body).vertices().nth(5).expect("a vertex").id();
+    world.vertex_mut(vertex).set_tol(4.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.body(body).largest_tolerance(), 4.0 * LINEAR_RESOLUTION);
+    assert_eq!(world.body(body).largest_tolerance(), one_by_one(&world, body));
+    assert_eq!(world.body(other).largest_tolerance(), LINEAR_RESOLUTION, "another body");
+    assert_eq!(world.body(other).largest_tolerance(), one_by_one(&world, other));
 }
 
 #[test]

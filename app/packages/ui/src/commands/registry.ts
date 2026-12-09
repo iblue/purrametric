@@ -209,6 +209,20 @@ const FILE_COMMANDS: readonly Command[] = [
     },
   }),
   command({
+    id: 'exportStl',
+    icon: 'exportStl',
+    label: 'command.exportStl',
+    tip: 'tip.exportStl',
+    enabled: (context) => inModel(context) && hasSolid(context.state),
+    run(context) {
+      if (context.state.document.name === null) {
+        void askName(context, 'exportStl');
+      } else {
+        context.ui.setState({ partDialog: { kind: 'exportStl' } });
+      }
+    },
+  }),
+  command({
     id: 'undo',
     icon: 'undo',
     label: 'command.undo',
@@ -1216,6 +1230,7 @@ export const TITLE_COMMANDS: readonly string[] = [
   'savePart',
   'downloadPart',
   'exportStep',
+  'exportStl',
   SEPARATOR,
   'undo',
   'redo',

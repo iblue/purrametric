@@ -115,6 +115,21 @@ describe('browserEnvironment', () => {
     expect(urls.revoked).toBe('blob:part');
   });
 
+  it('offers bytes as a download as they are', async () => {
+    const blobs: Blob[] = [];
+    Object.assign(URL, {
+      createObjectURL: (blob: Blob) => {
+        blobs.push(blob);
+        return 'blob:file';
+      },
+      revokeObjectURL: () => undefined,
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    browserEnvironment('.purr').saveFile(new Uint8Array([0, 1, 254, 255]), 'Part.stl');
+    const contents = await Promise.all(blobs.map(async (blob) => Array.from(new Uint8Array(await blob.arrayBuffer()))));
+    expect(contents).toEqual([[0, 1, 254, 255]]);
+  });
+
   it('asks the browser to confirm', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     expect(browserEnvironment('.purr').confirm('Sure?')).toBe(true);
