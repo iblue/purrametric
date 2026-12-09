@@ -145,6 +145,18 @@ impl SurfaceEval for Surface {
         each!(self, s => s.derivatives(u, v, order))
     }
 
+    /// Counted as the evaluations it gives, one per pair.
+    fn derivatives_on_grid(
+        &self,
+        us: &[f64],
+        vs: &[f64],
+        order: usize,
+        visit: impl FnMut(usize, usize, SurfaceDerivatives),
+    ) {
+        Trace::count(Counter::SurfaceEvaluations, (us.len() * vs.len()) as u64);
+        each!(self, s => s.derivatives_on_grid(us, vs, order, visit))
+    }
+
     fn normal(&self, u: f64, v: f64) -> Vec3 {
         each!(self, s => s.normal(u, v))
     }

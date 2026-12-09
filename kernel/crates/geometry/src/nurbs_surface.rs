@@ -83,7 +83,7 @@ use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
 use crate::curve::Curve;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
-use crate::eval::SurfaceEval;
+use crate::eval::{SurfaceEval, derivatives_point_by_point};
 use crate::knots::{Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, check_weights};
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
@@ -2044,6 +2044,25 @@ impl SurfaceEval for NurbsSurface {
 
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         derivatives_of(&self.table(u, v, order), order)
+    }
+
+    /// Where every parameter lies in the range of the knots, on a grid ([`NurbsSurface::grid`]): the bases once per
+    /// parameter, the rows of control points weighed once per run of parameters in u in one knot interval. Where one
+    /// lies in the extension, one evaluation per pair.
+    fn derivatives_on_grid(
+        &self,
+        us: &[f64],
+        vs: &[f64],
+        order: usize,
+        visit: impl FnMut(usize, usize, SurfaceDerivatives),
+    ) {
+        let [au, av] = self.axes();
+        let inside = |axis: &Axis, ts: &[f64]| ts.iter().all(|&t| matches!(axis.place(t), Place::Inside(_)));
+        if inside(&au, us) && inside(&av, vs) {
+            self.grid(us, vs, order).for_each(visit);
+        } else {
+            derivatives_point_by_point(self, us, vs, order, visit);
+        }
     }
 
     /// S_u × S_v normalized; on a side with a pole, where it vanishes (up to the rounding of the sum of the basis

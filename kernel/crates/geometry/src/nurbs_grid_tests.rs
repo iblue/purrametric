@@ -1,8 +1,12 @@
 //! Tests of the evaluation of a NURBS surface on a grid: every point of a grid is the point the single evaluation gives,
 //! to the bit.
 
+use std::sync::Arc;
+
+use pm_numerics::{Box2, Vec2};
+
 use crate::nurbs_surface_tests::{cap, quarter_cylinder, tube, wave};
-use crate::{MAX_DERIVATIVE_ORDER, NurbsSurface, SurfaceEval};
+use crate::{Chart, MAX_DERIVATIVE_ORDER, NurbsSurface, Surface, SurfaceDerivatives, SurfaceEval};
 
 /// `count` + 1 parameters from `lo` to `hi`, the ends exact.
 fn parameters(lo: f64, hi: f64, count: usize) -> Vec<f64> {
@@ -72,6 +76,80 @@ fn a_grid_of_a_periodic_direction_equals_its_points_to_the_bit_across_the_period
     let surface = tube();
     let us = [-2.5, -0.5, 0.0, 1.5, 4.9, 5.0, 7.25, 12.5];
     assert_grid_is_pointwise(&surface, &us, &parameters(0.0, 1.0, 4));
+}
+
+/// Asserts that the derivatives on the grid of `us` × `vs` ([`SurfaceEval::derivatives_on_grid`]), of the surface and
+/// of the surface as a [`Surface`], are the single evaluations at the same pairs, each visited once by each.
+fn assert_on_grid_is_pointwise(surface: &NurbsSurface, us: &[f64], vs: &[f64]) {
+    let wrapped = Surface::Nurbs(Arc::new(surface.clone()));
+    for order in 0..=MAX_DERIVATIVE_ORDER {
+        let mut visits = vec![0; us.len() * vs.len()];
+        let mut check = |i: usize, j: usize, at: SurfaceDerivatives| {
+            visits[i * vs.len() + j] += 1;
+            assert_eq!(
+                at,
+                surface.derivatives(us[i], vs[j], order),
+                "order {order} at ({}, {})",
+                us[i],
+                vs[j]
+            );
+        };
+        surface.derivatives_on_grid(us, vs, order, &mut check);
+        wrapped.derivatives_on_grid(us, vs, order, &mut check);
+        assert!(
+            visits.iter().all(|&count| count == 2),
+            "every point once by each: {visits:?}"
+        );
+    }
+}
+
+#[test]
+fn the_derivatives_on_a_grid_in_the_range_are_those_of_its_points_to_the_bit() {
+    let surface = wave();
+    let (u, v) = (surface.knot_range().min, surface.knot_range().max);
+    assert_on_grid_is_pointwise(&surface, &parameters(u.x, v.x, 8), &parameters(u.y, v.y, 5));
+    assert_on_grid_is_pointwise(&quarter_cylinder(), &parameters(0.0, 1.0, 6), &parameters(0.0, 1.0, 3));
+    assert_on_grid_is_pointwise(&tube(), &[-2.5, 0.0, 4.9, 7.25], &parameters(0.0, 1.0, 4));
+}
+
+#[test]
+fn the_derivatives_on_a_grid_into_the_extension_are_those_of_its_points_to_the_bit() {
+    // Beyond the range of the knots the surface is its extension, which a grid does not evaluate: point by point.
+    let surface = wave();
+    let (u, v) = (surface.knot_range().min, surface.knot_range().max);
+    assert_on_grid_is_pointwise(&surface, &parameters(u.x - 0.1, v.x + 0.1, 8), &parameters(u.y, v.y, 5));
+    assert_on_grid_is_pointwise(&surface, &parameters(u.x, v.x, 8), &parameters(u.y - 0.1, v.y, 5));
+}
+
+#[test]
+fn the_conformal_chart_of_a_nurbs_surface_is_the_one_from_its_points_to_the_bit() {
+    // The chart from the lengths on grids against the chart from the lengths of single evaluations.
+    let point_by_point = |surface: &NurbsSurface, region: Box2, shortest: f64| {
+        Chart::conformal(region, shortest, |us, vs, out| {
+            for (i, &u) in us.iter().enumerate() {
+                for (j, &v) in vs.iter().enumerate() {
+                    let d = surface.derivatives(u, v, 1);
+                    out[i * vs.len() + j] = (d.at(1, 0).length(), d.at(0, 1).length());
+                }
+            }
+        })
+    };
+    let wave = wave();
+    let range = wave.knot_range();
+    let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    let cases = [
+        (wave.clone(), range, 0.01),
+        (wave, Box2::new(range.min - Vec2::new(0.1, 0.0), range.max), 0.01),
+        (quarter_cylinder(), unit, 0.05),
+        (cap(), unit, 0.05),
+    ];
+    for (surface, region, shortest) in &cases {
+        assert_eq!(
+            surface.conformal_chart(*region, *shortest),
+            point_by_point(surface, *region, *shortest),
+            "over {region:?}"
+        );
+    }
 }
 
 #[test]

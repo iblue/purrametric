@@ -164,6 +164,27 @@ pub(crate) fn derivative_box_from(cone: NormalCone, bound: Option<f64>) -> Box3 
     box3(cone.coordinate_ranges().map(|unit| unit.times(speeds)))
 }
 
+/// [`SurfaceEval::derivatives_on_grid`] by one call of [`SurfaceEval::derivatives`] per pair, u outer and v inner.
+///
+/// # Preconditions
+/// As for [`SurfaceEval::derivatives_on_grid`].
+///
+/// # Cost
+/// `us.len()` · `vs.len()` evaluations of the derivatives; no allocation.
+pub(crate) fn derivatives_point_by_point<S: SurfaceEval + ?Sized>(
+    surface: &S,
+    us: &[f64],
+    vs: &[f64],
+    order: usize,
+    mut visit: impl FnMut(usize, usize, SurfaceDerivatives),
+) {
+    for (i, &u) in us.iter().enumerate() {
+        for (j, &v) in vs.iter().enumerate() {
+            visit(i, j, surface.derivatives(u, v, order));
+        }
+    }
+}
+
 /// A surface (u, v) → (x, y, z).
 ///
 /// Methods with a region have the precondition that the region lies in `domain` (the caller cuts it beforehand) and
@@ -177,6 +198,56 @@ pub trait SurfaceEval {
     /// # Preconditions
     /// `order` ≤ [`crate::MAX_DERIVATIVE_ORDER`].
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives;
+
+    /// The point and its derivatives up to `order` at every pair of the parameters `us` and `vs`: `visit(i, j, d)` with
+    /// `d` what [`SurfaceEval::derivatives`] gives at (`us[i]`, `vs[j]`), to the bit, each pair once, in no order a
+    /// caller may rely on. By default one call of [`SurfaceEval::derivatives`] per pair; a type whose points share
+    /// work along the lines of a grid shares it ([`NurbsSurface::grid`](crate::NurbsSurface::grid)).
+    ///
+    /// # Parameters
+    /// - `us`: the parameters in u of the grid.
+    /// - `vs`: the parameters in v of the grid.
+    /// - `order`: the highest order of the derivatives asked.
+    /// - `visit`: called with the index in `us`, the index in `vs` and the derivatives at that pair.
+    ///
+    /// # Preconditions
+    /// Every pair lies in `domain`; `order` ≤ [`crate::MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Cost
+    /// At most `us.len()` · `vs.len()` evaluations of the derivatives; no allocation by default.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NurbsSurface, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The bilinear patch (u, v, u · v) over [0, 1]²: at (0.5, 0.25) S_u = (1, 0, v) = (1, 0, 0.25).
+    /// let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+    /// let corner = |u: f64, v: f64| Vec3::new(u, v, u * v);
+    /// let points = vec![corner(0.0, 0.0), corner(0.0, 1.0), corner(1.0, 0.0), corner(1.0, 1.0)];
+    /// let patch = NurbsSurface::new(Arc::clone(&knots), knots, points, Vec::new()).expect("a patch");
+    /// let (us, vs) = ([0.0, 0.5, 1.0], [0.25, 0.75]);
+    /// let mut visited = 0;
+    /// patch.derivatives_on_grid(&us, &vs, 1, |i, j, at| {
+    ///     // Every point is the single evaluation at its pair, to the bit.
+    ///     assert_eq!(at, patch.derivatives(us[i], vs[j], 1));
+    ///     visited += 1;
+    /// });
+    /// assert_eq!(visited, 6);
+    /// let at = patch.derivatives(0.5, 0.25, 1);
+    /// assert!(at.at(1, 0).dist(Vec3::new(1.0, 0.0, 0.25)) < 1e-15);
+    /// ```
+    fn derivatives_on_grid(
+        &self,
+        us: &[f64],
+        vs: &[f64],
+        order: usize,
+        visit: impl FnMut(usize, usize, SurfaceDerivatives),
+    ) {
+        derivatives_point_by_point(self, us, vs, order, visit);
+    }
 
     /// The unit normal in the direction S_u × S_v; at a pole the limit.
     fn normal(&self, u: f64, v: f64) -> Vec3;
@@ -690,48 +761,46 @@ pub trait SurfaceEval {
         let (us, vs) = (scale_grid(&us), scale_grid(&vs));
         let mut lengths = Vec2::ZERO;
         let mut curvatures = Vec2::ZERO;
-        for &u in &us {
-            for &v in &vs {
-                let d = self.derivatives(u, v, 2);
-                let (su, sv) = (d.at(1, 0).length(), d.at(0, 1).length());
-                lengths = Vec2::new(
-                    larger_exact(
-                        lengths.x,
-                        su,
-                        "lengths over one grid, the largest of which measures it; a tie changes nothing",
-                    ),
-                    larger_exact(
-                        lengths.y,
-                        sv,
-                        "lengths over one grid, the largest of which measures it; a tie changes nothing",
-                    ),
-                );
-                // A pole: a parameter line through the point contracts to it within the linear resolution over the
-                // region. E or G is zero there only up to rounding, and L / E of a pole whose surface meets the axis
-                // at an angle (an apple, a cone) is rounding over rounding, unbounded. A length is not negative, so
-                // `Less` does not occur.
-                let width = region.max - region.min;
-                let contracts = |length: f64| match classify(length, LINEAR_RESOLUTION) {
-                    Comparison::Less | Comparison::Within => true,
-                    Comparison::Greater => false,
-                };
-                if contracts(su * width.x) || contracts(sv * width.y) {
-                    continue;
-                }
-                if let Some(forms) = d.fundamental_forms() {
-                    curvatures.x = larger_exact(
-                        curvatures.x,
-                        forms.l.abs() / forms.e,
-                        "curvatures over one grid, the largest of which measures it; a tie changes nothing",
-                    );
-                    curvatures.y = larger_exact(
-                        curvatures.y,
-                        forms.n.abs() / forms.g,
-                        "curvatures over one grid, the largest of which measures it; a tie changes nothing",
-                    );
-                }
+        let width = region.max - region.min;
+        // The largest values over the grid, the same in whichever order its points come.
+        self.derivatives_on_grid(&us, &vs, 2, |_, _, d| {
+            let (su, sv) = (d.at(1, 0).length(), d.at(0, 1).length());
+            lengths = Vec2::new(
+                larger_exact(
+                    lengths.x,
+                    su,
+                    "lengths over one grid, the largest of which measures it; a tie changes nothing",
+                ),
+                larger_exact(
+                    lengths.y,
+                    sv,
+                    "lengths over one grid, the largest of which measures it; a tie changes nothing",
+                ),
+            );
+            // A pole: a parameter line through the point contracts to it within the linear resolution over the
+            // region. E or G is zero there only up to rounding, and L / E of a pole whose surface meets the axis at an
+            // angle (an apple, a cone) is rounding over rounding, unbounded. A length is not negative, so `Less` does
+            // not occur.
+            let contracts = |length: f64| match classify(length, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+            if contracts(su * width.x) || contracts(sv * width.y) {
+                return;
             }
-        }
+            if let Some(forms) = d.fundamental_forms() {
+                curvatures.x = larger_exact(
+                    curvatures.x,
+                    forms.l.abs() / forms.e,
+                    "curvatures over one grid, the largest of which measures it; a tie changes nothing",
+                );
+                curvatures.y = larger_exact(
+                    curvatures.y,
+                    forms.n.abs() / forms.g,
+                    "curvatures over one grid, the largest of which measures it; a tie changes nothing",
+                );
+            }
+        });
         assert!(
             compare_exact(lengths.x, 0.0, "lengths as computed, checked as the precondition") == Ordering::Greater
                 && compare_exact(lengths.y, 0.0, "lengths as computed, checked as the precondition")
@@ -750,21 +819,20 @@ pub trait SurfaceEval {
     /// As for [`Chart::conformal`]; `region` lies in the domain.
     ///
     /// # Cost
-    /// ([`CHART_PIECES`](crate::CHART_PIECES) + 1)² evaluations of the first derivatives; [`CHART_PIECES`] + 1 where
-    /// the lengths depend on one coordinate only.
+    /// ([`CHART_PIECES`](crate::CHART_PIECES) + 1)² evaluations of the first derivatives on grids
+    /// ([`SurfaceEval::derivatives_on_grid`]); [`CHART_PIECES`] + 1 where the lengths depend on one coordinate only.
     fn conformal_chart(&self, region: Box2, shortest: f64) -> Chart {
-        let lengths = |u: f64, v: f64| {
-            let d = self.derivatives(u, v, 1);
-            (d.at(1, 0).length(), d.at(0, 1).length())
-        };
+        let lengths = |d: &SurfaceDerivatives| (d.at(1, 0).length(), d.at(0, 1).length());
         match self.lengths_depend_on() {
-            Some(ParameterAxis::U) => {
-                Chart::conformal_along(region, shortest, ParameterAxis::U, |u| lengths(u, region.min.y))
-            }
-            Some(ParameterAxis::V) => {
-                Chart::conformal_along(region, shortest, ParameterAxis::V, |v| lengths(region.min.x, v))
-            }
-            None => Chart::conformal(region, shortest, lengths),
+            Some(ParameterAxis::U) => Chart::conformal_along(region, shortest, ParameterAxis::U, |u| {
+                lengths(&self.derivatives(u, region.min.y, 1))
+            }),
+            Some(ParameterAxis::V) => Chart::conformal_along(region, shortest, ParameterAxis::V, |v| {
+                lengths(&self.derivatives(region.min.x, v, 1))
+            }),
+            None => Chart::conformal(region, shortest, |us, vs, out| {
+                self.derivatives_on_grid(us, vs, 1, |i, j, d| out[i * vs.len() + j] = lengths(&d));
+            }),
         }
     }
 
@@ -2248,9 +2316,13 @@ mod tests {
         ];
         for (surface, region) in &cases {
             assert!(surface.lengths_depend_on().is_some(), "{surface}");
-            let general = Chart::conformal(*region, 0.05, |u, v| {
-                let d = surface.derivatives(u, v, 1);
-                (d.at(1, 0).length(), d.at(0, 1).length())
+            let general = Chart::conformal(*region, 0.05, |us, vs, out| {
+                for (i, &u) in us.iter().enumerate() {
+                    for (j, &v) in vs.iter().enumerate() {
+                        let d = surface.derivatives(u, v, 1);
+                        out[i * vs.len() + j] = (d.at(1, 0).length(), d.at(0, 1).length());
+                    }
+                }
             });
             let special = surface.conformal_chart(*region, 0.05);
             let size = (general.to_plane(region.max) - general.to_plane(region.min)).length();

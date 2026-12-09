@@ -172,29 +172,33 @@ impl Chart {
     }
 
     /// The conformal chart over `region` of a surface whose lengths of a unit step in u and in v at (u, v) are
-    /// `lengths(u, v)` (|S_u|, |S_v|), each taken at least as `shortest` divided by the width of the region in its
-    /// direction (see the module): from a grid of [`CHART_PIECES`] pieces per direction, with ln X′(u) − ln Y′(v)
-    /// the sum of the mean over v and the mean over u of ln(|S_u| / |S_v|) less their total mean, exactly that
-    /// logarithm where it separates; and X′ at the geometric mean of |S_u|, so that a unit of the chart is about a
-    /// unit of length on the surface. Each axis then gets nodes between two whose slopes differ by more than
-    /// [`CHART_SLOPE_RATIO`], up to [`CHART_MAX_HALVINGS`] times, its mean taken over the nodes of the grid.
+    /// (|S_u|, |S_v|), each taken at least as `shortest` divided by the width of the region in its direction (see the
+    /// module): from a grid of [`CHART_PIECES`] pieces per direction, with ln X′(u) − ln Y′(v) the sum of the mean over
+    /// v and the mean over u of ln(|S_u| / |S_v|) less their total mean, exactly that logarithm where it separates; and
+    /// X′ at the geometric mean of |S_u|, so that a unit of the chart is about a unit of length on the surface. Each
+    /// axis then gets nodes between two whose slopes differ by more than [`CHART_SLOPE_RATIO`], up to
+    /// [`CHART_MAX_HALVINGS`] times, its mean taken over the nodes of the grid.
+    ///
+    /// `lengths(us, vs, out)` writes the lengths at every pair of the parameters `us` and `vs`, at (`us[i]`, `vs[j]`)
+    /// into `out[i · vs.len() + j]`, which has room for all of them: the lengths of a whole grid, or of one line of it,
+    /// in one call, so that a surface shares the work of the points of a line.
     ///
     /// # Preconditions
     /// `region` is bounded with an extent in both directions; `shortest` is positive; the lengths are finite and not
     /// negative.
     ///
     /// # Cost
-    /// ([`CHART_PIECES`] + 1)² calls of `lengths` and as many logarithms, and [`CHART_PIECES`] + 1 more per node
-    /// added (on a sphere about a dozen towards each pole); a few allocations.
-    pub fn conformal(region: Box2, shortest: f64, lengths: impl Fn(f64, f64) -> (f64, f64)) -> Chart {
+    /// One call of `lengths` for the ([`CHART_PIECES`] + 1)² points of the grid and as many logarithms, and one for
+    /// the [`CHART_PIECES`] + 1 points of a line per node added (on a sphere about a dozen towards each pole); a few
+    /// allocations.
+    pub fn conformal(region: Box2, shortest: f64, lengths: impl Fn(&[f64], &[f64], &mut [(f64, f64)])) -> Chart {
         let width = checked_width(region, shortest);
         let n = CHART_PIECES;
         let count = (n + 1) as f64;
         let (grid_u, grid_v) = (grid(region.min.x, width.x), grid(region.min.y, width.y));
         let (least_u, least_v) = (shortest / width.x, shortest / width.y);
-        // The logarithms of |S_u| and of |S_u| / |S_v| at (u, v).
-        let logs = |u: f64, v: f64| {
-            let (su, sv) = lengths(u, v);
+        // The logarithms of |S_u| and of |S_u| / |S_v| of the lengths of a point.
+        let logs = |(su, sv): (f64, f64)| {
             let lu = ln(larger_exact(
                 su,
                 least_u,
@@ -207,13 +211,15 @@ impl Chart {
             ));
             (lu, lu - lv)
         };
+        let mut at = vec![(0.0, 0.0); (n + 1) * (n + 1)];
+        lengths(&grid_u, &grid_v, &mut at);
         let mut sum_log_u = 0.0;
         let mut ratio = vec![vec![0.0; n + 1]; n + 1];
-        for (i, &u) in grid_u.iter().enumerate() {
-            for (j, &v) in grid_v.iter().enumerate() {
-                let (lu, r) = logs(u, v);
+        for (i, row) in ratio.iter_mut().enumerate() {
+            for (j, r) in row.iter_mut().enumerate() {
+                let (lu, of_point) = logs(at[i * (n + 1) + j]);
                 sum_log_u += lu;
-                ratio[i][j] = r;
+                *r = of_point;
             }
         }
         let rows: Vec<f64> = ratio.iter().map(|row| row.iter().sum::<f64>() / count).collect();
@@ -222,8 +228,18 @@ impl Chart {
             .collect();
         let mean = rows.iter().sum::<f64>() / count;
         let mean_log_u = sum_log_u / (count * count);
-        let row_at = |u: f64| grid_v.iter().map(|&v| logs(u, v).1).sum::<f64>() / count;
-        let column_at = |v: f64| grid_u.iter().map(|&u| logs(u, v).1).sum::<f64>() / count;
+        // The mean of the logarithms of the ratio over a line of the grid, its points' lengths in `line`.
+        let mean_over = |line: &[(f64, f64)]| line.iter().map(|&l| logs(l).1).sum::<f64>() / count;
+        let row_at = |u: f64| {
+            let mut line = [(0.0, 0.0); CHART_PIECES + 1];
+            lengths(&[u], &grid_v, &mut line);
+            mean_over(&line)
+        };
+        let column_at = |v: f64| {
+            let mut line = [(0.0, 0.0); CHART_PIECES + 1];
+            lengths(&grid_u, &[v], &mut line);
+            mean_over(&line)
+        };
         let (us, rows) = refined(grid_u.clone(), rows, row_at);
         let (vs, columns) = refined(grid_v.clone(), columns, column_at);
         // ln X′ = row − mean + ln |S_u|‾ and ln Y′ = ln |S_u|‾ − column: their difference is row + column − mean.
@@ -416,6 +432,17 @@ mod tests {
         Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1))
     }
 
+    /// The lengths of a grid for [`Chart::conformal`] from those of a point, `lengths(u, v)`.
+    fn pointwise(lengths: impl Fn(f64, f64) -> (f64, f64)) -> impl Fn(&[f64], &[f64], &mut [(f64, f64)]) {
+        move |us, vs, out| {
+            for (i, &u) in us.iter().enumerate() {
+                for (j, &v) in vs.iter().enumerate() {
+                    out[i * vs.len() + j] = lengths(u, v);
+                }
+            }
+        }
+    }
+
     #[test]
     fn an_axis_maps_and_inverts_inside_and_beyond_its_nodes() {
         let axis = ChartAxis::integrated(vec![0.0, 1.0, 3.0], &[1.0, 3.0, 1.0]);
@@ -437,7 +464,7 @@ mod tests {
     fn the_chart_of_a_cylinder_is_affine_with_its_lengths() {
         // |S_u| = r, |S_v| = 1: the conformal chart is the unrolled mantle, the special case of the affine one.
         let r = 50.0;
-        let chart = Chart::conformal(region((0.0, 6.0), (-10.0, 10.0)), 1.0, |_, _| (r, 1.0));
+        let chart = Chart::conformal(region((0.0, 6.0), (-10.0, 10.0)), 1.0, pointwise(|_, _| (r, 1.0)));
         let affine = Chart::affine(Vec2::new(r, 1.0));
         for uv in [Vec2::new(0.5, -3.0), Vec2::new(4.0, 9.0), Vec2::new(7.0, 12.0)] {
             let (a, b) = (
@@ -453,7 +480,7 @@ mod tests {
         // A torus: |S_u| = R + r·cos v, |S_v| = r. The ratio of the slopes is the ratio of the lengths at every node.
         let (major, minor) = (75.0, 45.0);
         let lengths = |_: f64, v: f64| (major + minor * pm_numerics::cos(v), minor);
-        let chart = Chart::conformal(region((0.0, 2.0), (-1.0, 4.0)), 1.0, lengths);
+        let chart = Chart::conformal(region((0.0, 2.0), (-1.0, 4.0)), 1.0, pointwise(lengths));
         let n = CHART_PIECES as f64;
         for j in [0.0, 7.0, 16.0, 31.0] {
             let v = -1.0 + 5.0 * j / n;
@@ -481,7 +508,11 @@ mod tests {
         let rho = 10.0;
         let lengths = |_: f64, v: f64| (rho * pm_numerics::cos(v), rho);
         let half = std::f64::consts::FRAC_PI_2;
-        let chart = Chart::conformal(region((0.0, std::f64::consts::TAU), (-half, half)), 0.5, lengths);
+        let chart = Chart::conformal(
+            region((0.0, std::f64::consts::TAU), (-half, half)),
+            0.5,
+            pointwise(lengths),
+        );
         let (bottom, top) = (chart.v.map(-half), chart.v.map(half));
         assert!(bottom.is_finite() && top.is_finite() && top > bottom);
         // Symmetric about the equator.
@@ -548,7 +579,11 @@ mod tests {
         ];
         for (axis, lengths) in cases {
             let along = Chart::conformal_along(r, 0.3, axis, lengths);
-            let general = Chart::conformal(r, 0.3, |u, v| lengths(if axis == ParameterAxis::U { u } else { v }));
+            let general = Chart::conformal(
+                r,
+                0.3,
+                pointwise(|u, v| lengths(if axis == ParameterAxis::U { u } else { v })),
+            );
             assert!(chart_distance(&general, &along, r) < 1e-12, "{axis:?}");
         }
     }
