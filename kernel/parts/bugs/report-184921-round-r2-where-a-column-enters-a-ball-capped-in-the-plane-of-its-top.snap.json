@@ -1,0 +1,104 @@
+{
+  "test": "bugs/report-184921-round-r2-where-a-column-enters-a-ball-capped-in-the-plane-of-its-top",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 7,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 163159.51102570098,
+      "area": 17732.028876896544,
+      "centroid": [
+        -17.1158528427573,
+        -11.578116653127747,
+        -2.283885292396829e-10
+      ],
+      "min": [
+        -58.38965338629645,
+        -60.0,
+        -29.194826693148226
+      ],
+      "max": [
+        21.634955411839695,
+        29.194826693148226,
+        29.194826693148226
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Circle 1)))",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 55,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 11,
+        "CurveEvaluations": 1254,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 2,
+        "IsolationParts": 505,
+        "LeafCopies": 3,
+        "MarchingSteps": 64,
+        "NewtonSolves": 116,
+        "NewtonSteps": 154,
+        "Projections": 150,
+        "RootSteps": 46,
+        "SubdivisionPairs": 59,
+        "SurfaceEvaluations": 1726,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 40,
+        "BlendSections": 259,
+        "Classifications": 17,
+        "CurveEvaluations": 6471,
+        "CurveSurfaceIntersections": 10,
+        "Fits": 3,
+        "IsolationParts": 184,
+        "LeafCopies": 17,
+        "MarchingSteps": 144,
+        "NewtonSolves": 1127,
+        "NewtonSteps": 699,
+        "NotConverged": 4,
+        "Projections": 532,
+        "RootSteps": 275,
+        "SurfaceEvaluations": 9711,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

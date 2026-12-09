@@ -3025,7 +3025,9 @@ fn changed_faces(world: &World, plan: &Plan) -> BTreeSet<FaceId> {
 
 /// Builds the body of `plan`, of the kind `kind`: a new body with the topology of the faces the plan was made for, on
 /// its geometry. A face that vanishes in the plan ([`gap`]) has no image, nor have its edges; the vertices it draws
-/// together have the points of their node.
+/// together have the points of their node. A face whose image is the identity keeps what it records of being a blend
+/// ([`pm_topology::BlendKind`]): it lies on its surface with its cross section, whatever its neighbours do; the image
+/// of any other face is no blend the solid records.
 ///
 /// # Preconditions
 /// The world is the one the plan was made in, unchanged in those faces since; a solid is built of all faces of a
@@ -3131,6 +3133,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         for (id, face) in &plan.faces {
             let old = world.face(*id);
             let (facing, source) = (face.facing, old.name().clone());
+            let blend = if face.identity { old.blend().cloned() } else { None };
             let loops: Vec<LoopSpec> = old
                 .loops()
                 .map(|lane_loop| {
@@ -3164,7 +3167,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                 face.surface.clone(),
                 facing,
                 name(SkinCell::Face(&source)),
-                None,
+                blend,
                 loops,
             );
             made.push((*id, new));

@@ -1,0 +1,24 @@
+description = "Bug report 2026-12-09-185232: the ball and cylinder of report 185126 with the variable round between them, the ball moved out by 2. The report said moving the ball out crashed the kernel in the tessellation. A round with a course is not taken out yet: the move is refused with the round."
+
+# Checked by hand: the move is refused with Operation.Offset.BlendInTheWay and the round, which has a course and is not
+# taken out until a later step of the rule of rounds. The body is the part before the move: the ball of radius 29.194827
+# about (−29.194827, 0, 0) united with the cylinder of radius 18.530048 about the line x = 3.104907, z = 0 from y = −60
+# to 0, 163074.4 sharp by the numeric integral of the union, with the concave round of 1 to 6 along the edge between
+# ball and cylinder, 6 faces (ball, side and both ends of the cylinder, the round in two faces of its name), 163214.930.
+# What the round adds, 140.5, is checked only in its order: the rounds of 8 of report 185439 add 1360, and a round adds
+# about the square of its radius.
+
+[fails]
+feature = "MoveFace 3"
+error = "Operation.Offset.BlendInTheWay"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 6
+edges = 10
+vertices = 6
+genus = 0
+volume = 163214.92968176762
+area = 17721.25107449692
+centroid = [-17.11281870120788, -11.578516578148779, -0.007119703249400144]

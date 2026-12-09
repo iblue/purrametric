@@ -123,6 +123,7 @@ use crate::EdgePieces;
 pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, SectionCourses, Transition};
 use definition::Chain;
 use pm_trace::{Module, Span, Trace};
+pub(crate) use reblend::{Spine, unblend};
 use stitch::Sewn;
 #[cfg(test)]
 pub(super) use stitch::unverified;
@@ -997,7 +998,7 @@ fn re_blend(
     met_opposite_round: &Cell<bool>,
 ) -> Option<BlendResult> {
     assert!(!rounds.is_empty(), "a rebuild takes out at least one older round");
-    let unblended = reblend::unblend(world, rounds)?;
+    let unblended = reblend::unblend(world, rounds).ok()?;
     // An edge asked for by name that went with its older round ends the rebuild; an edge only propagation or a query
     // brought along may go.
     let gone = |e: &EdgeId| world.edges().try_get(*e).is_none();
@@ -1025,31 +1026,19 @@ fn re_blend(
     let alive = as_pieces(&alive, &splits);
     let mut order = definition::rounds(world, new, options.order);
     let own = order.len();
-    let mut sections: Vec<Arc<BlendSection>> = Vec::new();
-    for spine in &unblended.spines {
-        if !sections.contains(&spine.section) {
-            sections.push(spine.section.clone());
-        }
-    }
-    for section in sections {
-        let spec: Vec<BlendChainSpec> = unblended
-            .spines
-            .iter()
-            .filter(|s| s.section == section)
-            .map(|s| BlendChainSpec {
-                edges: vec![s.edge],
-                section: section.clone(),
-                skip_unblendable: true,
-                courses: SectionCourses::default(),
-            })
-            .collect();
-        let alone = (|_| false, options.propagation.kink());
-        order.push(definition::chains(world, body, &spec, alone, &mut splits).ok()?);
-    }
+    let spine_of = spine_rounds(
+        world,
+        body,
+        &unblended.spines,
+        options.propagation.kink(),
+        &mut splits,
+        &mut order,
+    )
+    .ok()?;
     let bare = world.clone();
     let mut named = |at: &World, cell: BlendCell| match cell {
-        BlendCell::Blend(e) => match unblended.spines.iter().find(|s| s.edge == e) {
-            Some(spine) => spine.name.clone(),
+        BlendCell::Blend(e) => match spine_of.get(&e) {
+            Some(&k) => unblended.spines[k].name.clone(),
             None => name(at, cell),
         },
         BlendCell::Corner(v) => match unblended.vertices.get(&v) {
@@ -1073,16 +1062,149 @@ fn re_blend(
         met_opposite_round,
     )
     .ok()?;
-    // The rounds in turn leave points on edges where a sheet of an earlier one passed and a later one took it away
-    // again: such a vertex between two pieces of one edge is no object of the shape, and a later chain that runs along
-    // the edge would stop at it.
+    merge_passed_vertices(world, body, input);
+    Some(result)
+}
+
+/// The rounds that build the blends of `spines` again, appended to `order` after the rounds already there: one round
+/// per cross section, in the order in which `spines` first name it (the larger first, as [`reblend::unblend`] sorts
+/// them), every spine a chain of its own along its edges and no farther (`kink` only for the joints of those edges).
+/// The order of the rounds of a body is not recorded in it, and a ball rolls on over a larger round where it cannot
+/// over a smaller one. Phase A splits an edge where a blend runs out inside it; the splits are appended to `splits`.
+///
+/// # Returns
+/// Per edge of the chains (the edges of the spines, or their pieces after the splits) the index of its spine in
+/// `spines`: what names a face of the blend of that edge.
+///
+/// # Errors
+/// Those of phase A ([`definition::chains`]), e.g. [`BlendError::SmoothEdge`] for an edge of a spine along which its
+/// supports meet smoothly.
+///
+/// # Cost
+/// Phase A for the edges of the spines, one call per cross section.
+fn spine_rounds(
+    world: &mut World,
+    body: BodyId,
+    spines: &[reblend::Spine],
+    kink: f64,
+    splits: &mut Vec<EdgePieces>,
+    order: &mut Vec<Vec<Chain>>,
+) -> Result<BTreeMap<EdgeId, usize>, BlendError> {
+    let mut sections: Vec<Arc<BlendSection>> = Vec::new();
+    for spine in spines {
+        if !sections.contains(&spine.section) {
+            sections.push(spine.section.clone());
+        }
+    }
+    let mut spine_of: BTreeMap<EdgeId, usize> = BTreeMap::new();
+    for (k, spine) in spines.iter().enumerate() {
+        for &e in &spine.edges {
+            spine_of.insert(e, k);
+        }
+    }
+    for section in sections {
+        let spec: Vec<BlendChainSpec> = spines
+            .iter()
+            .filter(|s| s.section == section)
+            .map(|s| BlendChainSpec {
+                edges: s.edges.clone(),
+                section: section.clone(),
+                skip_unblendable: false,
+                courses: SectionCourses::default(),
+            })
+            .collect();
+        let alone = (|_| false, kink);
+        let before = splits.len();
+        order.push(definition::chains(world, body, &spec, alone, splits)?);
+        for split in &splits[before..] {
+            if let Some(&k) = spine_of.get(&split.edge) {
+                for &piece in &split.pieces {
+                    spine_of.insert(piece, k);
+                }
+            }
+        }
+    }
+    Ok(spine_of)
+}
+
+/// Merges the edges at every vertex of `body` that `input` does not have and that lies between two pieces of one
+/// edge: rounds built one after the other leave such points where a sheet of an earlier one passed and a later one took
+/// it away again. Such a vertex is no object of the shape, and a later chain that runs along the edge would stop at it.
+///
+/// # Cost
+/// O(vertices of the body), and a merge per vertex of that kind.
+fn merge_passed_vertices(world: &mut World, body: BodyId, input: &World) {
     let vertices: Vec<VertexId> = world.body(body).vertices().map(|v| v.id()).collect();
     for v in vertices {
         if input.vertices().try_get(v).is_none() && world.vertices().try_get(v).is_some() {
             crate::merge::merge_edges_at(world, v);
         }
     }
-    Some(result)
+}
+
+/// Builds the blends `spines` again on `body`, which no longer has them: the blends a local operation took out
+/// ([`reblend::unblend`]) on the sharp edges between their supports in its result. One round per cross section, in the
+/// order of `spines` ([`spine_rounds`]), each blend along its own edges only; where blends meet at a vertex whose
+/// edges they all are, they cut each other in a mitre, as blends taken out without a corner face met. Every face of
+/// the blend of a spine carries the name of the spine: the face along its edges and an end face where nothing caps it;
+/// the namer at the end of the feature tells apart faces of one name.
+///
+/// # Parameters
+/// - `world`: the world of `body`, changed in place.
+/// - `body`: the solid.
+/// - `spines`: the blends to build, each on its edges of `body`, the larger first.
+///
+/// # Returns
+/// The new faces of the blend ([`BlendResult`]).
+///
+/// # Preconditions
+/// The edges of every spine are edges of `body`; no edge is in two spines; every spine has a name.
+///
+/// # Errors
+/// Those of [`crate::OperationsWorld::blend`]. The world is a working copy then, in no meaningful state.
+///
+/// # Cost
+/// That of a blend of the edges of the spines, in one round per cross section.
+pub(crate) fn blend_again(
+    world: &mut World,
+    body: BodyId,
+    spines: &[reblend::Spine],
+) -> Result<BlendResult, BlendError> {
+    let options = BlendOptions {
+        propagation: Propagation::None,
+        corner: Some(CornerStyle::Mitre),
+        ..BlendOptions::default()
+    };
+    Trace::span(Span::Blend, Module::Operations, || {
+        flag_smooth_edges(world, body);
+        let input = world.clone();
+        let mut splits = Vec::new();
+        let mut order = Vec::new();
+        let spine_of = spine_rounds(world, body, spines, options.propagation.kink(), &mut splits, &mut order)?;
+        let bare = world.clone();
+        // A corner lies among blended edges only, each of a spine or a piece of one.
+        let mut named = |at: &World, cell: BlendCell| match cell {
+            BlendCell::Blend(e) | BlendCell::End(e, _) => spines[*spine_of.get(&e)?].name.clone(),
+            BlendCell::Corner(v) => {
+                at.vertices().try_get(v)?;
+                let k = at.vertex(v).edges().find_map(|e| spine_of.get(&e.id()).copied())?;
+                spines[k].name.clone()
+            }
+        };
+        let result = run_rounds(
+            world,
+            body,
+            &[],
+            &options,
+            Rounds { rounds: order, own: 0 },
+            &bare,
+            &mut named,
+            &mut None,
+            &Cell::new(false),
+        )?;
+        merge_passed_vertices(world, body, &input);
+        Ok(result)
+    })
 }
 
 /// The end cell at the edge `e` and the vertex `v` of a later world as a cell of `input`, if `vertices` takes `v` back

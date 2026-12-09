@@ -1,15 +1,22 @@
-description = "The block of 40 by 40 by 20 with a chamfer of 1 on a top edge, its top moved 2 into the material: the chamfer vanishes and the top meets the side in a sharp edge."
+description = "The block of 40 by 40 by 20 with a chamfer of 1 on a top edge, its top moved 2 into the material: the chamfer stands on the top and is taken out and built again by the rule, 40 · 40 · 18 less the chamfer of 1, 28780; until chamfers are taken out the operation is refused with the chamfer, and the chamfered block stays."
 
-# Checked by hand: the top moved 2 down passes the chamfer of 1, which vanishes: 40 · 40 · 18 = 28800, area
-# 2 · 1600 + 4 · 40 · 18 = 6080, six faces, the centroid at 9.
+# Checked by hand: the chamfered block before the move, 32000 less the prism of the chamfer, 1/2 · 1 · 1 · 40 = 20,
+# is 31980. Area: 2 · 1600 + 4 · 800 = 6400, less the strips of 1 on the top and the side, 80, and the two
+# triangles of the ends, 1, plus the chamfer, 40 · √2 = 56.569: 6375.569. Centroid: the prism removed at the edge
+# y = 40, z = 20 has its centroid 1/3 inside it, so y = (32000 · 20 − 20 · 39.667) / 31980 = 19.988 and
+# z = (32000 · 10 − 20 · 19.667) / 31980 = 9.994. Seven faces, the chamfer among them.
+
+[fails]
+feature = "MoveFace 1"
+error = "Operation.Offset.BlendInTheWay"
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 6
-edges = 12
-vertices = 8
+faces = 7
+edges = 15
+vertices = 10
 genus = 0
-volume = 28799.999999999996
-area = 6080.0
-centroid = [20.0, 20.0, 9.0]
+volume = 31980.0
+area = 6375.568542494923
+centroid = [20.0, 19.987700646237233, 9.993954554930164]

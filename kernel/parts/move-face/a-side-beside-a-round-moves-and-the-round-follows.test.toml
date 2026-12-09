@@ -1,0 +1,19 @@
+description = "The block of 40 by 40 by 20 with a vertical edge rounded by 5, the side y = 40 beside the round moved 1 out of the material: the round is taken out, the side moves on the sharp block, and the round of 5 is built again on the edge at (40, 41)."
+
+# Checked by hand: the block 40 · 41 · 20 = 32800 less the round, (1 − π/4) · 25 · 20 = 107.301, is 32692.699.
+# Area: 2 · 40 · 41 + 2 · 40 · 20 + 2 · 41 · 20 = 6520, less the strips of 5 the round takes from both sides,
+# 2 · 5 · 20 = 200, and the corners it takes from top and bottom, 2 · (1 − π/4) · 25 = 10.730, plus the round,
+# π/2 · 5 · 20 = 157.080: 6466.350. Centroid: the removed corner lies 5 · (10 − 3π) / (3 · (4 − π)) = 1.117 inside
+# the corner (40, 41), so x = (32800 · 20 − 107.301 · 38.883) / 32692.699 = 19.938 and y = 20.436. Seven faces, no
+# step face: the six of the block and the round under its name.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 32692.69908169872
+area = 6466.349540849361
+centroid = [19.938023457894307, 20.43638240467271, 10.0]

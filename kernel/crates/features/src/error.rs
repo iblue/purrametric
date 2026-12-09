@@ -19,7 +19,7 @@ use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
     BlendError, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError, ProfileError,
-    SkinError, SweepError, ThickenError,
+    RebuildError, SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -354,6 +354,13 @@ pub enum ParameterError {
     NothingLeft {
         /// The solid.
         body: Name,
+    },
+    /// Move Face, Draft: every face chosen on a solid is a round, a chamfer or a corner of blends, which has no shape of
+    /// its own to move or to draft (the local operation takes it out and builds it again with its cross section), so
+    /// nothing would change. The faces of that solid, in the order chosen.
+    OnlyBlends {
+        /// The faces.
+        faces: Vec<Name>,
     },
     /// Draft: the rulings of the face do not meet the neutral plane (a plane parallel to it, a cone whose apex lies in
     /// it), so there is nothing to tilt the face about.
@@ -803,6 +810,8 @@ pub enum OperationError {
     Knit(Box<KnitError>),
     /// The skin of faces, or the offset of a solid.
     Skin(SkinError),
+    /// A blend that a local operation takes out is not built again.
+    Rebuild(RebuildError),
     /// Thickening a sheet.
     Thicken(ThickenError),
     /// The image of a body under a similarity: an object whose geometry has no image of its type, or whose tolerance

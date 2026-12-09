@@ -1,10 +1,10 @@
 {
-  "test": "draft/a-round-drafted-without-its-sides-loses-their-edges",
+  "test": "draft/a-fillet-drafted-without-its-sides-is-refused-since-it-follows-them",
   "outcome": {
     "type": "featureFailed",
     "feature": 3,
     "name": "Draft 1",
-    "error": "Operation.Offset.EdgeLost"
+    "error": "Parameter.OnlyBlends"
   },
   "bodies": [
     {
@@ -73,17 +73,7 @@
     },
     {
       "feature": "Draft 1",
-      "counters": {
-        "CurveEvaluations": 95,
-        "IsolationParts": 184,
-        "NewtonSolves": 20,
-        "NewtonSteps": 19,
-        "NotConverged": 6,
-        "Projections": 4,
-        "RootSteps": 4,
-        "SurfaceEvaluations": 686,
-        "SurfaceIntersections": 1
-      }
+      "counters": {}
     }
   ]
 }

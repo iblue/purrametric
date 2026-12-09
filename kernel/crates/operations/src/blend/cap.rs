@@ -2,7 +2,9 @@
 //! close the wedge of the blend there. Per side the cap point is the first place along the boundary of the support,
 //! from that vertex, at which the ball that touches the support there also touches the other support
 //! ([`LiftedCurve::first_reaching`] on an edge lifted by the offset of its support): on the edge of the support at the
-//! vertex, or, where the ball still approaches the other support at its far end, on the edges after it along the loop.
+//! vertex; where the support goes on behind the vertex, on the continuation of that edge behind it, the foot of the
+//! face beyond the edge inside the support; or, where the ball still approaches the other support at the far end of
+//! the edge, on the edges after it along the loop.
 //! The way of the cap runs from the cap point on the left over the faces beyond the edges walked and around the
 //! vertex to the cap point on the right: the wall that ends the band (`super::wall`). The cap runs along the cuts of
 //! the blend surface with faces of the way, traced from one point to the next, and turns from one cut to another
@@ -236,13 +238,16 @@ pub(super) struct SideWay {
 /// Per side the walk along the loop of the support from the vertex, away from the blended edge: on each edge x lifted
 /// by the offset of the support of its side (to the side of the centre of the ball), from the vertex it is entered at
 /// to its far end, the first place at the offset of the other support from it ([`LiftedCurve::first_reaching`]) is the
-/// centre of the ball there, and the point of x the cap point. Where x has none and the lifted curve comes nearer to
-/// the offset of the other support at its far end than where it was entered, by more than the tolerance of x, the
-/// walk goes on to the next edge of the loop, and the way passes the vertex between the two around it, over every face
-/// there on the side away from the support ([`around_between`]); where it keeps its distance along x (a support
-/// narrower than the ball)
-/// the cap point lies on the continuation of the edge walked before x beyond its far vertex, outside the support, and
-/// the way leaves its last face there ([`SideWay::exit`]); otherwise there is no cap point on this way. A place
+/// centre of the ball there, and the point of x the cap point. Where the first x, the edge at the vertex where the
+/// chain ends, has none, and the support goes on behind that vertex (the inner corner of an L), the continuation of x
+/// behind it runs inside the support: it is the foot of the face beyond x, continued through the support, and the first
+/// place on it at which the ball reaches the other support is the cap point, the way ending at the face beyond x
+/// ([`behind_the_vertex`]). Where x has none otherwise and the lifted curve comes nearer to the offset of the other
+/// support at its far end than where it was entered, by more than the tolerance of x, the walk goes on to the next edge
+/// of the loop, and the way passes the vertex between the two around it, over every face there on the side away from
+/// the support ([`around_between`]); where it keeps its distance along x (a support narrower than the ball) the cap
+/// point lies on the continuation of the edge walked before x beyond its far vertex, outside the support, and the way
+/// leaves its last face there ([`SideWay::exit`]); otherwise there is no cap point on this way. A place
 /// within the tolerances of a vertex of x is a cap point at that vertex, the vertex itself, and the way ends at the
 /// face beyond the edge walked up to that vertex; none where that vertex is the one where the chain ends (the contact
 /// curve meets the edge there: the blend runs out). Around the vertex the way goes from the face beyond the edge of
@@ -256,7 +261,8 @@ pub(super) struct SideWay {
 ///
 /// # Cost
 /// Per side a walk along the edges of the loop up to the cap point ([`LiftedCurve::first_reaching`] and two misses per
-/// edge), and the walk around the vertex, O(edges at the vertex · their loops).
+/// edge), where the first edge has none the continuation behind the vertex ([`behind_the_vertex`]), and the walk
+/// around the vertex, O(edges at the vertex · their loops).
 pub(super) fn cap_points(
     world: &World,
     edge: EdgeId,
@@ -356,7 +362,8 @@ fn one_face_of_the_way(world: &World, v: VertexId, (faces, joints): (&[FaceId], 
 /// side and has an end at that vertex.
 ///
 /// # Cost
-/// A walk along the edges of the loop up to the cap point ([`LiftedCurve::first_reaching`] and two misses per edge).
+/// A walk along the edges of the loop up to the cap point ([`LiftedCurve::first_reaching`] and two misses per edge),
+/// where the first edge has none the continuation behind the vertex ([`behind_the_vertex`]).
 pub(super) fn side_way<'a>(
     world: &'a World,
     edge: EdgeId,
@@ -461,6 +468,20 @@ pub(super) fn side_way<'a>(
                 exit: None,
             });
         }
+        // Where the support goes on behind the vertex where the chain ends (the inner corner of an L), the continuation
+        // of its edge behind the vertex is the foot of the face beyond inside the support: the first place on it at
+        // which the ball reaches the other support is the cap point, whatever the ball does along the edge itself.
+        if at == v {
+            let ball = (lifted.lift, side_at);
+            if let Some(point) = behind_the_vertex((x, support), ball, along, (v, origin, outwards)) {
+                return Some(SideWay {
+                    point,
+                    faces,
+                    joints,
+                    exit: None,
+                });
+            }
+        }
         // The ball comes nearer to the other support along the edge without reaching it: the cap point lies
         // farther along the loop.
         let (entered, left) = (lifted.miss(side_at, from).ok()?, lifted.miss(side_at, to).ok()?);
@@ -471,17 +492,6 @@ pub(super) fn side_way<'a>(
         let nearer = compare_with_tolerance(left.abs(), entered.abs(), tol);
         match (same_side, nearer) {
             (true, Comparison::Less) => {}
-            // From the vertex the ball moves away from the other support along the edge: the cap point lies
-            // behind the vertex, on the continuation of the edge inside the support.
-            (true, Comparison::Greater) if at == v => {
-                let ball = (lifted.lift, side_at);
-                return behind_the_vertex((x, support), ball, along, (v, origin, outwards)).map(|point| SideWay {
-                    point,
-                    faces,
-                    joints,
-                    exit: None,
-                });
-            }
             // The ball keeps its distance from the other support along the edge: the support ends at it while the
             // contact curve lies beyond it, and the face beyond the edge cuts the band. The way ends at the face of
             // the edge walked before, which the cap leaves where the edge between that face and the one beyond pierces
@@ -618,14 +628,16 @@ fn box_reach(support: FaceRef<'_>, origin: Vec3) -> f64 {
 
 /// The cap point of the edge of `lane` (of `support`, entered at the vertex where the chain ends) on its continuation
 /// behind that vertex: the first place of the continuation (`beyond_vertex`, as far as the box of the support reaches
-/// from the vertex) lifted by `lift` at the distance of `side_at`, before the continuation crosses the boundary of the
-/// support again ([`LiftedCurve::first_reaching`]). `(v, origin, outwards)` is the vertex, its point and the direction
-/// of the chain out of it, from which the place of the ball is measured. None where the edge has no continuation
-/// there, the continuation leaves the support at the vertex, or the ball does not reach the other support inside it.
+/// from the vertex) lifted by `lift` at the distance of `side_at` ([`LiftedCurve::first_reaching`]), where the
+/// continuation runs inside the support from the vertex up to it, crossing the boundary of the support nowhere in
+/// between. `(v, origin, outwards)` is the vertex, its point and the direction of the chain out of it, from which the
+/// place of the ball is measured. None where the edge has no continuation there, the continuation leaves the support
+/// at the vertex, or the ball does not reach the other support inside it.
 ///
 /// # Cost
-/// The continuation of the edge, its curve on the support, its crossings with the boundary of the support, and a walk
-/// along it ([`LiftedCurve::first_reaching`]).
+/// The continuation of the edge, its curve on the support, a walk along it ([`LiftedCurve::first_reaching`]), and where
+/// the walk finds a place, two classifications and the crossings of the continuation up to it with the boundary of the
+/// support.
 fn behind_the_vertex(
     (lane, support): (LaneRef<'_>, FaceRef<'_>),
     ball: (f64, AtDistance<'_>),
@@ -642,21 +654,7 @@ fn behind_the_vertex(
         tol,
         ..
     } = continuation;
-    // The walk ends where the continuation leaves the support again, off the vertex.
-    let lo_hi = if at_start { (far, from) } else { (from, far) };
-    let crossings = support.crossings(curve, pcurve, lo_hi.0, lo_hi.1, tol).ok()?;
-    let to = crossings
-        .iter()
-        .flat_map(|c| [c.t0, c.t1])
-        .filter(|&t| !curve.eval(t).coincides(origin, tol + tol))
-        .fold(far, |to, t| {
-            if at_start {
-                larger_exact(to, t, "the nearest crossing behind the vertex")
-            } else {
-                smaller_exact(to, t, "the nearest crossing behind the vertex")
-            }
-        });
-    let found = continuation.first_reaching(support, ball, to)?;
+    let found = continuation.first_reaching(support, ball, far)?;
     // The continuation runs inside the support from the vertex to the point, which lies inside it as well: a point on
     // its boundary is where the way of the cap goes on over the face beyond.
     let inside = [(from + found.t) / 2.0, found.t]
@@ -666,6 +664,17 @@ fn behind_the_vertex(
             Containment::Outside | Containment::Boundary(..) => false,
         });
     if !inside {
+        return None;
+    }
+    // The walk ends where the continuation leaves the support again, off the vertex: the point is the first place only
+    // where the continuation crosses the boundary of the support nowhere between the vertex and it.
+    let (lo, hi) = if at_start { (found.t, from) } else { (from, found.t) };
+    let crossings = support.crossings(curve, pcurve, lo, hi, tol).ok()?;
+    if crossings
+        .iter()
+        .flat_map(|c| [c.t0, c.t1])
+        .any(|t| !curve.eval(t).coincides(origin, tol + tol))
+    {
         return None;
     }
     Some(CapPoint {
@@ -3412,6 +3421,50 @@ mod tests {
                 (x.x - 10.0).abs() < NEAR && x.y > -NEAR,
                 "beside the wall, in its plane: {x:?}"
             );
+        }
+    }
+
+    #[test]
+    fn where_the_ball_keeps_its_distance_along_the_edge_at_the_vertex_the_cap_point_still_lies_behind_it() {
+        // The foot of the arc of a half disc of radius 5 standing on a floor: the inner corner of an L above, where the
+        // ball goes away from the other support along the edge of the support at the vertex, here with the ball as far
+        // from it at both ends of that edge. The edge of the floor at each corner is the foot of the flat side x = 0,
+        // from one corner to the other, whose ends both lie on the arc; behind the corner the floor goes on, and the
+        // continuation of the foot, x = 0 beyond |y| = 5, runs inside it. The ball of radius 2 touches the floor there
+        // at |y| = 7, in the plane of the flat side, which is that of the cross section; on the wall it touches the
+        // vertical edge at z = 2. The cap is the cross section, beside the flat side in its plane.
+        let mut world = World::new();
+        let (body, foot) = crate::blend_tests::half_disc_boss(&mut world);
+        let traced = traced(&world, body, foot);
+        let piece = &traced.pieces[0];
+        assert!(matches!(traced.ends[0], [PieceEnd::Cap, PieceEnd::Cap]));
+        for (k, cap) in piece.caps.iter().enumerate() {
+            let cap = cap.as_ref().expect("both ends are capped");
+            let e = world.edge(foot);
+            let corner = if k == 0 { e.start() } else { e.end() }.expect("an open edge").point();
+            let outwards = corner.y.signum();
+            let on_floor = cap
+                .points
+                .iter()
+                .find(|p| p.position.dist(Vec3::new(0.0, outwards * (5.0 + RADIUS), 0.0)) < NEAR)
+                .expect("the cap point on the floor lies behind the corner");
+            assert!(
+                matches!(on_floor.on, super::CapPointOn::Continued(..)),
+                "on the continuation of the foot of the flat side"
+            );
+            let on_wall = cap
+                .points
+                .iter()
+                .find(|p| p.position.dist(corner + Vec3::Z * RADIUS) < NEAR)
+                .expect("the cap point on the wall lies on its vertical edge");
+            assert!(matches!(on_wall.on, super::CapPointOn::Edge(..)));
+            let centre = Vec3::new(0.0, outwards * (5.0 + RADIUS), RADIUS);
+            for (_, x) in cap.samples() {
+                assert!(
+                    (x.dist(centre) - RADIUS).abs() < NEAR && x.x.abs() < NEAR && (x.y.abs() - 5.0) > -NEAR,
+                    "the cap is the cross section, beside the flat side: {x:?}"
+                );
+            }
         }
     }
 

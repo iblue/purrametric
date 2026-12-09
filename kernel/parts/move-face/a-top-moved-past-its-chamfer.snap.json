@@ -1,23 +1,26 @@
 {
   "test": "move-face/a-top-moved-past-its-chamfer",
   "outcome": {
-    "type": "built"
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "MoveFace 1",
+    "error": "Operation.Offset.BlendInTheWay"
   },
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 6,
-      "edges": 12,
-      "vertices": 8,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
       "genus": 0,
-      "volume": 28799.999999999996,
-      "area": 6080.0,
+      "volume": 31980.0,
+      "area": 6375.568542494923,
       "centroid": [
         20.0,
-        20.0,
-        9.0
+        19.987700646237233,
+        9.993954554930164
       ],
       "min": [
         0.0,
@@ -26,10 +29,11 @@
       ],
       "max": [
         40.0,
-        40.0,
-        18.0
+        40.00000000000001,
+        20.000000000000004
       ],
       "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
         "Extrude 1 · Side(Sketch 1 / Line 1)",
         "Extrude 1 · Side(Sketch 1 / Line 2)",
@@ -67,15 +71,7 @@
     },
     {
       "feature": "MoveFace 1",
-      "counters": {
-        "CurveEvaluations": 451,
-        "LeafCopies": 19,
-        "NewtonSolves": 68,
-        "NewtonSteps": 60,
-        "Projections": 46,
-        "SurfaceEvaluations": 945,
-        "SurfaceIntersections": 8
-      }
+      "counters": {}
     }
   ]
 }

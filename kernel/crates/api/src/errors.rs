@@ -32,7 +32,7 @@ use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
     BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError,
-    ProfileError, SkinError, SweepEnd, SweepError, ThickenError,
+    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, ThickenError,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -434,6 +434,9 @@ impl Coded for ParameterError {
             ParameterError::NothingLeft { body } => {
                 data.segment("NothingLeft").objects([body]);
             }
+            ParameterError::OnlyBlends { faces } => {
+                data.segment("OnlyBlends").objects(faces);
+            }
             ParameterError::NoNeutralCurve { face } => {
                 data.segment("NoNeutralCurve").objects([face]);
             }
@@ -652,6 +655,13 @@ impl Coded for OperationFailure {
                     SkinError::Crosses(..) => "Crosses",
                     SkinError::LoopsPass(_) => "LoopsPass",
                     SkinError::Unclosed(_) => "Unclosed",
+                });
+            }
+            OperationError::Rebuild(error) => {
+                data.segment("Offset").segment(match error {
+                    RebuildError::InTheWay(_) => "BlendInTheWay",
+                    RebuildError::Lost(_) => "BlendLost",
+                    RebuildError::Fails(..) => "Blend",
                 });
             }
             OperationError::Image(error) => {

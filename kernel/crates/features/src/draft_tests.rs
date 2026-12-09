@@ -1,6 +1,6 @@
 //! Tests of the draft feature over the part: the sides of the block 20 × 10 × 5 drafted about a base plane and about a
-//! face of the block, with the pull reversed, a side with its tangent round by propagation, and the failures a user
-//! can cause.
+//! face of the block, with the pull reversed, a side with its tangent round by propagation (the round taken out and
+//! built again), and the failures a user can cause.
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -213,8 +213,13 @@ fn rounded() -> (Part, Name, [Name; 2]) {
 #[test]
 fn propagation_drafts_the_round_and_the_side_beyond_it_as_choosing_them_does() {
     // One side beside the round with propagation drafts its smooth closure, the round and the other side; that is the
-    // same as choosing the three, and every section is the profile with those three moved in by z · tan 5°: the volume
-    // is the integral of the area of the section, a quadratic in z, by Simpson's rule, which is exact for it.
+    // same as choosing the three. The round is a fillet: it is taken out, the two sides are drafted, and it is built
+    // again with its radius 2 along the slanted edge between them. Every section is the rectangle with the two sides
+    // moved in by d = z · tan 5°, less the corner the round cuts off: across the edge the drafted sides meet at the
+    // angle π − θ, θ the angle between their normals (1, 0, t) and (0, 1, t) with cos θ = t² / (1 + t²), so the round
+    // cuts off r² (tan(θ / 2) − θ / 2) across the edge, and √(1 + 2t²) times that in a horizontal section, since the
+    // edge runs along (−t, −t, 1). The volume is the integral of the area of the section, a quadratic in z, by
+    // Simpson's rule, which is exact for it.
     let (part, round, [side, other]) = rounded();
     let (mut propagated, mut chosen) = (part.clone(), part);
     let before = last(&propagated).clone();
@@ -233,9 +238,11 @@ fn propagation_drafts_the_round_and_the_side_beyond_it_as_choosing_them_does() {
     assert!((volume(&by_propagation, 0) - volume(by_choice, 0)).abs() < 1e-9);
     assert_eq!(face_names(&by_propagation, 0), face_names(&before, 0));
     let rate = pm_numerics::tan(five_degrees());
+    let between = pm_numerics::acos(rate * rate / (1.0 + rate * rate));
+    let corner = 4.0 * (pm_numerics::tan(between / 2.0) - between / 2.0) * pm_numerics::sqrt(1.0 + 2.0 * rate * rate);
     let area = |z: f64| {
         let d = z * rate;
-        (20.0 - d) * (10.0 - d) - (1.0 - PI / 4.0) * (2.0 - d) * (2.0 - d)
+        (20.0 - d) * (10.0 - d) - corner
     };
     let expected = 5.0 / 6.0 * (area(0.0) + 4.0 * area(2.5) + area(5.0));
     assert!(
@@ -246,7 +253,7 @@ fn propagation_drafts_the_round_and_the_side_beyond_it_as_choosing_them_does() {
 }
 
 #[test]
-fn a_face_across_the_pull_and_a_round_across_it_are_refused_with_the_face() {
+fn a_face_across_the_pull_is_refused_with_the_face() {
     // The top lies in a plane parallel to the neutral plane: its rulings never meet it.
     let mut part = block().part;
     let top = face_facing(last(&part), 0, Vec3::Z);
@@ -261,7 +268,12 @@ fn a_face_across_the_pull_and_a_round_across_it_are_refused_with_the_face() {
         matches!(&failed, Err(FeatureError::Parameter(ParameterError::NoNeutralCurve { face })) if *face == top),
         "{failed:?}"
     );
-    // A round along a top edge is a cylinder across the pull.
+}
+
+#[test]
+fn a_fillet_chosen_alone_is_refused_since_it_follows_its_faces() {
+    // A round along a top edge, made by a fillet: a cylinder across the pull, which would have no drafted surface. As a
+    // blend it gets none; it follows the faces it stands on, and with none of them chosen nothing changes.
     let mut part = block().part;
     let state = last(&part).clone();
     let world = state.world();
@@ -297,7 +309,7 @@ fn a_face_across_the_pull_and_a_round_across_it_are_refused_with_the_face() {
         (false, false),
     );
     assert!(
-        matches!(&failed, Err(FeatureError::Parameter(ParameterError::NotDraftable { face })) if *face == round),
+        matches!(&failed, Err(FeatureError::Parameter(ParameterError::OnlyBlends { faces })) if *faces == [round]),
         "{failed:?}"
     );
 }

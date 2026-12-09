@@ -1,7 +1,9 @@
 //! The draft of faces of a solid about a neutral plane ([`crate::OperationsWorld::draft_faces`]): every face chosen is
 //! replaced by its drafted surface ([`GeometricAlgorithmsSurface::drafted`]), each point of it carried along its ruling
-//! onto that surface, and every other face stays: the local operation ([`crate::OperationsWorld::offset_solid`]) with
-//! those images decides every edge and vertex and the faces that grow, shrink or vanish around them.
+//! onto that surface, and every other face stays: the local operation ([`crate::OperationsWorld::local_operation`])
+//! with those images decides every edge and vertex and the faces that grow, shrink or vanish around them, and builds
+//! the blends beside the drafted faces again. A face chosen that is a blend gets no drafted surface: the local
+//! operation takes it out and builds it again.
 
 use std::collections::BTreeMap;
 
@@ -14,8 +16,8 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, FaceId, Facing, World};
 
 use crate::OperationsWorld;
+use crate::local::LocalOperationError;
 use crate::skin::{FaceImage, SkinCell};
-use crate::solid_offset::SolidOffsetError;
 
 /// Why faces of a solid have no draft.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +27,7 @@ pub enum DraftError {
     /// The surface of the face is outside the table of the draft ([`DraftRefusal::NotDraftable`]).
     NotDraftable(FaceId),
     /// The local operation with the drafted faces fails.
-    Offset(SolidOffsetError),
+    Offset(LocalOperationError),
 }
 
 /// See [`crate::OperationsWorld::draft_faces`].
@@ -40,6 +42,9 @@ pub(crate) fn draft_faces(
     for &id in faces {
         let face = world.face(id);
         assert!(face.body().id() == body, "the faces of a draft lie on its solid");
+        if face.blend().is_some() {
+            continue;
+        }
         let outside = match face.facing() {
             Facing::Outward => NormalSide::Positive,
             Facing::Inward => NormalSide::Negative,
@@ -53,6 +58,8 @@ pub(crate) fn draft_faces(
             })?;
         images.insert(id, FaceImage::onto(surface, map));
     }
-    let image = |face: FaceId| images.get(&face).cloned().unwrap_or_else(FaceImage::identity);
-    world.offset_solid(body, image, name).map_err(DraftError::Offset)
+    let image = |face: FaceId| images[&face].clone();
+    world
+        .local_operation(body, faces, image, name)
+        .map_err(DraftError::Offset)
 }
