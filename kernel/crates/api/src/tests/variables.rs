@@ -174,6 +174,57 @@ fn a_part_file_keeps_the_table_the_drivers_and_the_expressions_of_dimensions() {
 }
 
 #[test]
+fn the_distance_of_a_moved_face_follows_the_table_and_survives_the_file() {
+    // The lid of the driven block, 20 × 15 × 10, moved out of the material by `h/5`: the block is 12 high. With
+    // h = 20 it is extruded by 20 and its lid moved by 4: 24 high.
+    let mut ui = Ui::new();
+    let (_, views, _, _) = driven_block(&mut ui);
+    let lid = face_named(&ui, &views[0], "· End(");
+    let (moved, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::MoveFace {
+                faces: vec![lid],
+                distance: 1.0,
+                flip: false,
+            },
+            expressions: typed(FeatureParameter::Distance, "=h/5"),
+        },
+        quality: None,
+    }));
+    assert_eq!(moved.features[2].status, FeatureStatus::Ok);
+    assert_eq!(moved.features[2].drivers, typed(FeatureParameter::Distance, "h/5"));
+    assert_eq!(
+        moved.features[2].spec,
+        FeatureSpec::MoveFace {
+            faces: vec![lid],
+            distance: 2.0,
+            flip: false
+        }
+    );
+    assert_size(&views, [20.0, 15.0, 12.0]);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let json: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert_eq!(
+        json["features"][2]["drivers"],
+        serde_json::json!([{"number": "distance", "expression": "h/5"}])
+    );
+    let mut opened = Ui::new();
+    opened.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (read, views) = part(opened.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(read.features[2].drivers, moved.features[2].drivers);
+    assert_size(&views, [20.0, 15.0, 12.0]);
+
+    let (changed, views) = part(opened.send(set_variables(vec![row("w", "20"), row("h", "20"), row("d", "25")])));
+    assert!(changed.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert_size(&views, [20.0, 15.0, 24.0]);
+}
+
+#[test]
 fn a_file_with_a_bad_expression_or_a_table_with_an_error_is_refused() {
     let mut ui = Ui::new();
     driven_block(&mut ui);

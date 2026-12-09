@@ -232,6 +232,7 @@ export const en = {
     'Join surface bodies along the boundary edges they share into one surface body, or into a solid where they close.',
   'tip.thicken': 'Make a solid of a surface body by giving it a thickness in front, behind or on both sides.',
   'tip.hollow': 'Turn a solid into walls of a thickness, open at the faces picked or closed around a cavity.',
+  'tip.moveFace': 'Move faces of a solid along their normals by a distance; the faces around them follow.',
   'tip.planarSurface':
     'Make planar surfaces from curves that close in one plane: regions and curves of sketches and edges of bodies.',
   'tip.meowNurbs':
@@ -838,6 +839,12 @@ export const en = {
   'hollow.side': 'Walls',
   'hollow.side.inside': 'Inside',
   'hollow.side.outside': 'Outside',
+  'moveFace.section': 'Move face',
+  'moveFace.faces': 'Faces to move',
+  'moveFace.facesHint': 'Pick faces of solids.',
+  'moveFace.distance': 'Distance',
+  'moveFace.reverse': 'Into the material',
+  'moveFace.reverseHint': 'Off: the faces move outward and add material. On: they move inward and remove it.',
   'planarSurface.section': 'Planar surface',
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
@@ -1463,7 +1470,8 @@ export const en = {
   'error.Parameter.NoRoomForWalls':
     'The walls fill {o0} entirely: there is no room for this thickness inside it, nothing is hollowed.',
   'error.Parameter.EveryFaceOpen': 'Every face of {o0} is open: no face is left to become a wall.',
-  'error.Parameter.NotSolid': '{o0} is a sheet; only solids can be combined.',
+  'error.Parameter.NothingLeft': 'Nothing of {o0} is left.',
+  'error.Parameter.NotSolid': '{o0} is a sheet; only solids are taken here.',
   'error.Parameter.NoContact': 'The body of {objects} does not touch any body to add to.',
   'error.Parameter.NothingRemoved': 'Nothing was removed: no tool meets a body. For a cut, reverse the direction?',
   'error.Parameter.NoOverlap': '{objects} have no volume in common.',
@@ -1731,16 +1739,16 @@ export const en = {
   'error.Operation.Meow.OffEdges':
     'The fill cannot follow its boundary closely enough (it would lie farther from its edges than the model allows). A lower continuity at the edges where the boundary bends sharply can help.',
   'error.Operation.Offset.SurfaceEnds':
-    'The surface of {o0} has no offset at this distance: the distance reaches its centre of curvature, or the surface ends.',
-  'error.Operation.Offset.Collapses': '{o0} would keep no length: the distance is too large for the faces beside it.',
+    'The surface of {o0} cannot be moved this far: it would reach its centre of curvature, or the surface ends.',
+  'error.Operation.Offset.Collapses': '{o0} would keep no length: the faces beside it are moved too far.',
   'error.Operation.Offset.VertexSplits':
-    'The offset faces no longer meet in one point at {o0}: a new edge would have to appear there.',
-  'error.Operation.Offset.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
+    'The moved faces no longer meet in one point at {o0}: a new edge would have to appear there.',
+  'error.Operation.Offset.EdgeLost': 'The moved faces at {o0} no longer meet along an edge.',
   'error.Operation.Offset.Steps':
-    'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
-  'error.Operation.Offset.Crosses': 'The offsets of {o0} and {o1} cut each other: the offset would run through itself.',
-  'error.Operation.Offset.LoopsPass':
-    'The edges of {o0} would pass each other: the distance is too large for the face.',
+    'The faces at {o0} meet smoothly but are moved differently: moved, they no longer meet.',
+  'error.Operation.Offset.Crosses':
+    'The moved faces at {o0} and {o1} cut each other: the result would run through itself.',
+  'error.Operation.Offset.LoopsPass': 'The edges of {o0} would pass each other: the face is moved too far.',
   'error.Operation.Offset.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
   'error.Operation.Extend.NotBoundary': '{o0} is no boundary edge of a surface body.',
   'error.Operation.Extend.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',

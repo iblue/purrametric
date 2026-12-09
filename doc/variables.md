@@ -67,7 +67,7 @@ Rejected alternatives:
 | 15 | A driven dimension of a sketch changes | The value is set into the dimension of the sketch feature. The sketch solves when it regenerates, from its stored state, as it does when the model before it changed. |
 | 16 | A driven dimension leaves its range | The change is refused with `Sketch.OutOfRange`, naming the sketch and the dimension. |
 | 17 | The sketch does not solve with the new values | The change is accepted, and the sketch feature fails at regeneration with `Sketch.NotConverged` or `Sketch.Overconstrained`. The user undoes the change, or opens the sketch and repairs it. |
-| 18 | A driven value lets the feature fail, e.g. a length of 0 or a Boolean that fails | The change is accepted, and the feature fails at regeneration with its own error. |
+| 18 | A driven value lets the feature fail, e.g. a length of 0 or a Boolean that fails | The change is accepted, and the feature fails at regeneration with its own error. A length that has to be above 0 (the thickness of Hollow and Thicken, the distance of Offset Surface, Extend Surface and Move Face) fails with `LengthNotPositive` from `ParameterError::check_length`, as a typed one does. |
 | 19 | A variable that an expression uses is deleted | Refused with `Variable.InUse`, naming the first such variable by its row in the table before and the features that use it. |
 | 20 | A variable is renamed | Every expression that names it is rewritten, no value changes and nothing regenerates. Renames apply together, so two variables can swap names. |
 | 21 | A feature is deleted | Its drivers go with it. |
@@ -193,7 +193,7 @@ A part holds only valid tables. The value of every variable is part of the table
 | Hole | **HoleDiameter**, **HoleDepth**, **HeadDiameter**, **HeadDepth**, HeadAngle, TipAngle, ThreadDiameter, ThreadPitch, ThreadDepth, Engagement |
 | Helix | Pitch, Height, Revolutions (plain), Taper, StartAngle |
 | Linear and Circular Pattern | Spacing(direction): a length in a linear pattern, an angle in a circular one (between neighbours, or the total angle of equal spacing); Count(direction); Increment(direction), the increment of the spacing; UpToOffset(direction) of a linear pattern; per entry of Instances to Vary ModifiedPlace(entry, direction), a length or an angle by the layout. A second arm of a circular pattern has numbers of its own only if it is not symmetric. |
-| Extend Surface, Offset Surface | Distance |
+| Extend Surface, Offset Surface, Move Face | Distance |
 | Thicken, Hollow | Thickness |
 | meowNURBS | Strength (percent) |
 | Transform | **Distance**, **Angle**, Vector(axis), Factor (plain) |
@@ -342,7 +342,7 @@ On the wire, every error is an `ErrorView`:
 
 ## Protocol
 
-The changes to the protocol raise `PROTOCOL_VERSION` from 74 to 75.
+The changes to the protocol raise `PROTOCOL_VERSION` by one (to 76, after the 75 of Move Face).
 
 - `FeatureEdit::Insert` and `FeatureEdit::Replace` get `expressions: Vec<DriverView { number: FeatureParameter, expression: String }>`, the texts entered for numbers of the spec. `FeatureView` reports `drivers: Vec<DriverView>`, those of them the feature kept: the ones that name a variable.
 - `FeatureEdit::SetVariables { variables: Vec<VariableView { name, expression }>, renames: Vec<[String; 2]> }`. The variables are the new table in its new names; a rename is (name in the part's table, name in the new table).
@@ -407,6 +407,7 @@ The translator `kernel/crates/testing/src/fwpart.rs` works as follows.
   | Old field | Number |
   |---|---|
   | `plane.offset` | Distance |
+  | `moveFace.distance` | Distance |
   | `extrude.depth`, `surfaceExtrude.depth` of a blind end | Extent for one side or symmetric; First or Second for two sides |
   | `hole.depth` | HoleDepth, once the translator translates holes; until then a part with a hole is `Unsupported` |
   | `cpattern.count`, `lpattern.count` | Count(First) |
@@ -502,3 +503,4 @@ The text above is the design as built. Against the signed-off text it differs in
 - `from_content` keeps releasing relations without contact and settling copies; only its solve is replaced by the analysis at the stored state.
 - The client keeps expressions only for the numbers its spec has and renumbers them with a removed set or entry; the distance of an offset in a sketch is a number of a sketch tool (row 29).
 - The translator leaves out a feature whose expression has no value instead of suppressing it, translates `lpattern.count` as `cpattern.count`, reads the depth of an extrude only for a blind end, and cannot carry `hole.depth` while it does not translate holes.
+- Move Face, built beside this row, has its distance as its number (`Distance`, a length) and carries the old `moveFace.distance`. A driven length that is not above 0 goes the way of a typed one: accepted, and the feature fails at regeneration with `ParameterError::check_length` (row 18).

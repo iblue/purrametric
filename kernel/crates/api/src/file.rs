@@ -36,12 +36,13 @@ use pm_features::{
     ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature,
     FilletSet, HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature,
     HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis,
-    MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, OfTwo, OffsetSurfaceFeature, Overflow,
-    Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
-    PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed,
-    SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature,
-    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
-    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, MoveFaceFeature, OfTwo,
+    OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice,
+    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint,
+    ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature,
+    SubdMatch, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -739,6 +740,19 @@ enum FeatureFile {
         bodies: Vec<ReferenceFile>,
         thickness: f64,
         side: HollowSideFile,
+    },
+    MoveFace {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow. Absent in files written before parts had variables, and not written
+        /// where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        faces: Vec<ReferenceFile>,
+        distance: f64,
+        /// Into the material; not written where the faces move out of it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
     },
     SplitLine {
         name: NameIndex,
@@ -3382,6 +3396,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 HollowSide::Outside => HollowSideFile::Outside,
             },
         },
+        Feature::MoveFace(f) => FeatureFile::MoveFace {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            faces: f.faces().iter().map(|r| reference(r, table)).collect(),
+            distance: f.distance(),
+            flip: f.flip(),
+        },
         Feature::SplitLine(f) => FeatureFile::SplitLine {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -5341,6 +5363,19 @@ impl NameReader<'_> {
                 };
                 Feature::Hollow(HollowFeature::new(self.at(*name)?, faces, bodies, *thickness, side))
             }
+            FeatureFile::MoveFace {
+                name,
+                faces,
+                distance,
+                flip,
+                ..
+            } => {
+                if faces.is_empty() {
+                    return Err(Refusal::BadRequest("a move face feature without a face".to_string()));
+                }
+                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                Feature::MoveFace(MoveFaceFeature::new(self.at(*name)?, faces, *distance, *flip))
+            }
             FeatureFile::SplitLine { name, sketch, .. } => {
                 Feature::SplitLine(SplitLineFeature::new(self.at(*name)?, self.reference(sketch)?))
             }
@@ -5499,6 +5534,9 @@ impl NameReader<'_> {
             suppressed, drivers, ..
         }
         | FeatureFile::Hollow {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::MoveFace {
             suppressed, drivers, ..
         }
         | FeatureFile::SplitLine {

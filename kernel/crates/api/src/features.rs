@@ -17,11 +17,11 @@ use pm_features::{
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
     KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
     LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
-    Motion as KernelMotion, OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow,
-    ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature,
-    PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
-    PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint,
-    ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
+    Motion as KernelMotion, MoveFaceFeature, OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint,
+    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
+    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
+    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
+    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
     Seed as KernelSeed, SketchFeature, SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement,
     SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
@@ -487,6 +487,11 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelHollowSide::Outside => HollowSide::Outside,
             },
         },
+        Feature::MoveFace(f) => FeatureSpec::MoveFace {
+            faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
+            distance: f.distance(),
+            flip: f.flip(),
+        },
         Feature::Hole(f) => FeatureSpec::Hole {
             locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
             shape: wire_hole_shape(f.shape()),
@@ -945,6 +950,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Thicken { .. } => Token::Thicken,
         FeatureSpec::Transform { .. } => Token::Transform,
         FeatureSpec::Hollow { .. } => Token::Hollow,
+        FeatureSpec::MoveFace { .. } => Token::MoveFace,
         FeatureSpec::SplitLine { .. } => Token::SplitLine,
         FeatureSpec::Subd { .. } => Token::Subd,
     }
@@ -1492,6 +1498,10 @@ pub fn build_feature(
                 name, faces, bodies, *thickness, side,
             )))
         }
+        FeatureSpec::MoveFace { faces, distance, flip } => {
+            let faces = references(faces, "a move face feature moves at least one face", input, names)?;
+            Ok(Feature::MoveFace(MoveFaceFeature::new(name, faces, *distance, *flip)))
+        }
         FeatureSpec::Hole {
             locations,
             shape,
@@ -1976,7 +1986,9 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(targets);
         }
         Some(FeatureSpec::ExtendSurface { edges, .. }) => found.extend(edges),
-        Some(FeatureSpec::OffsetSurface { faces, .. }) => found.extend(faces),
+        Some(FeatureSpec::OffsetSurface { faces, .. }) | Some(FeatureSpec::MoveFace { faces, .. }) => {
+            found.extend(faces)
+        }
         Some(FeatureSpec::PlanarSurface { boundary }) => found.extend(boundary),
         Some(FeatureSpec::MeowNurbs { boundary, guides, .. }) => {
             found.extend(boundary.iter().map(|p| p.piece));

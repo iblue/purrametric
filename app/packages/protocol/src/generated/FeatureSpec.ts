@@ -461,7 +461,19 @@ thickness: number,
 /**
  * On which side of the faces of the solids the walls lie.
  */
-side: HollowSide, } | { "type": "splitLine", 
+side: HollowSide, } | { "type": "moveFace", 
+/**
+ * The faces to move, of solids; at least one.
+ */
+faces: Array<NameId>, 
+/**
+ * How far, in mm; above 0.
+ */
+distance: number, 
+/**
+ * Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
+ */
+flip: boolean, } | { "type": "splitLine", 
 /**
  * The Surface Sketch. None while a draft awaits it.
  */

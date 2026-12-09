@@ -2,12 +2,9 @@
 //! connected piece of them ([`OperationsWorld::offset_faces`]). The faces chosen stay as they are; the sheets have their
 //! topology on the offsets of their surfaces.
 
-use std::cmp::Ordering;
-
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::compare_exact;
 use pm_operations::prelude::*;
-use pm_operations::{SkinCell, SkinError};
+use pm_operations::{SkinCell, SkinError, SkinFace};
 use pm_topology::{FaceId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -133,13 +130,7 @@ impl OffsetSurfaceFeature {
     /// # Cost
     /// The resolutions, and the operation: per face an offset of its surface, per sharp edge an intersection.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let positive =
-            compare_exact(self.distance, 0.0, "a distance as given, checked against zero") == Ordering::Greater;
-        if !positive || !self.distance.is_finite() {
-            return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
-                length: self.distance,
-            }));
-        }
+        ParameterError::check_length(self.distance).map_err(FeatureError::Parameter)?;
         let mut faces: Vec<FaceId> = Vec::new();
         for index in 0..self.faces.len() {
             for hit in ctx.resolve(index, EntityKind::Face, Need::Many)?.hits {
@@ -174,8 +165,8 @@ impl OffsetSurfaceFeature {
 }
 
 /// The names of the objects a failed skin names ([`SkinError`]): the face whose surface has no offset, the edge that
-/// collapses, is lost or steps, the vertex that splits, the two faces whose offsets cut each other; those without a
-/// name yet are left out.
+/// collapses, is lost or steps, the vertex that splits, the two faces whose images cut each other (a step face by its
+/// step edge); those without a name yet are left out.
 pub(crate) fn skin_objects(world: &World, error: SkinError) -> Vec<Name> {
     let named = match error {
         SkinError::SurfaceEnds(face) | SkinError::LoopsPass(face) | SkinError::Unclosed(face) => {
@@ -185,7 +176,10 @@ pub(crate) fn skin_objects(world: &World, error: SkinError) -> Vec<Name> {
             vec![world.edge_name(edge)]
         }
         SkinError::VertexSplits(vertex) => vec![world.vertex_name(vertex)],
-        SkinError::Crosses(a, b) => vec![world.face_name(a), world.face_name(b)],
+        SkinError::Crosses(a, b) => Vec::from([a, b].map(|face| match face {
+            SkinFace::Image(face) => world.face_name(face),
+            SkinFace::Step(edge) => world.edge_name(edge),
+        })),
     };
     named.into_iter().flatten().collect()
 }

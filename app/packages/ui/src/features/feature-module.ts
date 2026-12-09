@@ -362,6 +362,18 @@ export function pickedBody(hit: PickedObject, state: AppState): NameId | null {
 }
 
 /**
+ * The solid a picked face belongs to, or none for a face of a surface body and for any other object.
+ *
+ * # Preconditions
+ * None.
+ */
+export function pickedSolid(hit: PickedObject, state: AppState): NameId | null {
+  const body = pickedBody(hit, state);
+  const solid = inputView(state).bodies.find((candidate) => candidate.name === body)?.solid;
+  return solid === true ? body : null;
+}
+
+/**
  * The bodies a new feature that copies bodies starts with (a mirror, a pattern): those of the selected faces, each
  * once, or the one body of the part if no face of a body is selected.
  *

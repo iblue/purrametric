@@ -415,6 +415,9 @@ impl Coded for ParameterError {
             ParameterError::NoRoomForWalls { body } => {
                 data.segment("NoRoomForWalls").objects([body]);
             }
+            ParameterError::NothingLeft { body } => {
+                data.segment("NothingLeft").objects([body]);
+            }
             ParameterError::NotSheet { body } => {
                 data.segment("NotSheet").objects([body]);
             }

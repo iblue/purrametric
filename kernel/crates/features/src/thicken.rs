@@ -2,10 +2,7 @@
 //! the skin in front of a sheet and the one behind it, closed by a side face per boundary edge. The solid takes the
 //! place of its sheet and has its name.
 
-use std::cmp::Ordering;
-
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::compare_exact;
 use pm_operations::prelude::*;
 use pm_operations::{ThickenCell, ThickenError};
 use pm_topology::{BodyId, BodyKind};
@@ -145,13 +142,7 @@ impl ThickenFeature {
     /// # Cost
     /// The resolutions, and per sheet the operation: two skins and a side face per boundary edge.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let positive =
-            compare_exact(self.thickness, 0.0, "a thickness as given, checked against zero") == Ordering::Greater;
-        if !positive || !self.thickness.is_finite() {
-            return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
-                length: self.thickness,
-            }));
-        }
+        ParameterError::check_length(self.thickness).map_err(FeatureError::Parameter)?;
         let mut sheets: Vec<(Name, BodyId)> = Vec::new();
         for hit in ctx.resolve_bodies(0..self.sheets.len())? {
             if !sheets.iter().any(|(_, body)| *body == hit.1) {

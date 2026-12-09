@@ -7075,6 +7075,76 @@ fn a_block_is_hollowed_by_a_feature_that_survives_the_file() {
 }
 
 #[test]
+fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
+    // The block 20 × 10 × 10 with its lid moved 2 out of the material, then into it: the solid keeps its name and its
+    // six faces with theirs. The side is written only where the faces move into the material.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, faces) = (views[0].bodies[0].name, views[0].bodies[0].faces.clone());
+    let lid = face_named(&ui, &views[0], "· End(");
+    let moved = |faces: Vec<NameId>, distance: f64, flip: bool| FeatureSpec::MoveFace { faces, distance, flip };
+
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: moved(vec![lid], 0.0, false),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("{:?}", failed.features[2].status);
+    };
+    assert_eq!(error.code, "Parameter.LengthNotPositive");
+
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: moved(Vec::new(), 2.0, false),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let mut feature: Option<NameId> = None;
+    for flip in [false, true] {
+        let spec = moved(vec![lid], 2.0, flip);
+        let edit = match feature {
+            None => FeatureEdit::Insert {
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+            Some(feature) => FeatureEdit::Replace {
+                feature,
+                spec: spec.clone(),
+                expressions: Vec::new(),
+            },
+        };
+        let (built, views) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+        assert_eq!(built.features[2].status, FeatureStatus::Ok);
+        assert_eq!(built.features[2].spec, spec);
+        assert_eq!(ui.text(built.features[2].name), "MoveFace 1");
+        feature = Some(built.features[2].name);
+        assert_eq!(views[0].bodies.len(), 1);
+        assert_eq!(views[0].bodies[0].name, body);
+        let mut kept = views[0].bodies[0].faces.clone();
+        kept.sort();
+        let mut before = faces.clone();
+        before.sort();
+        assert_eq!(kept, before, "every face keeps its name");
+
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(r#""type":"moveFace""#));
+        assert_eq!(content.contains(r#""flip":true"#), flip, "{content}");
+        let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(reopened.features.len(), 3);
+        assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+        assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    }
+}
+
+#[test]
 fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_from_its_image() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);

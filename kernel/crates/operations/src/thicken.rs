@@ -42,7 +42,7 @@ use pm_topology::{
 };
 
 use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, ruled_side};
-use crate::skin::{self, Plan, Skin, SkinCell, SkinError};
+use crate::skin::{self, FaceImage, Plan, Skin, SkinCell, SkinError};
 
 /// Why a sheet has no solid of a thickness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -388,7 +388,7 @@ pub(crate) fn thicken(
         if zero(distance) {
             return Ok(None);
         }
-        skin::planned(world, &faces, &vec![distance; faces.len()])
+        skin::planned(world, &faces, &vec![FaceImage::offset(distance); faces.len()])
             .map(Some)
             .map_err(ThickenError::Skin)
     };

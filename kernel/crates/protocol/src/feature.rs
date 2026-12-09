@@ -336,6 +336,17 @@ pub enum FeatureSpec {
         /// On which side of the faces of the solids the walls lie.
         side: HollowSide,
     },
+    /// Faces of solids moved along their normals by a distance; the faces around them grow or are cut back to meet
+    /// them, and a step face joins a moved face to a tangent neighbour that stays. Every face keeps its name, every
+    /// solid its name.
+    MoveFace {
+        /// The faces to move, of solids; at least one.
+        faces: Vec<NameId>,
+        /// How far, in mm; above 0.
+        distance: f64,
+        /// Whether the faces move into the material (the solid shrinks) instead of out of it (it grows).
+        flip: bool,
+    },
     /// The Faces of a Surface Sketch split along its curves, as the regions of the sketch split them; the new Edges are
     /// named after the entities lying on them.
     SplitLine {

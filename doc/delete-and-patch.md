@@ -83,7 +83,7 @@ All are failures of the model, not bugs; each names the face or edge where it wa
 
 ## Changes to the skin
 
-The patch is the skin at distance 0. Three places of the skin did not hold at distance 0; each was changed by the rule it already stated, and every offset, hollow and thicken test builds the same shapes as before:
+The patch is the skin at distance 0, every face with the identity as its image; the edges and vertices are decided by the images of their points ([local-face-operations.md](local-face-operations.md#edges-from-the-images-of-their-points)). Three places of the skin did not hold at distance 0; each was changed by the rule it already stated, and every offset, hollow and thicken test builds the same shapes as before:
 
 - **An image at distance 0 is the edge itself.** A face that moves by exactly 0 keeps its surface, and every edge on it keeps its curve and its tolerance; before, an intersection curve on a curved face became a curve on the surface, measured anew.
 - **Both edges of a corner across a gap keep an image:** each runs on along its curve until it reaches the face beyond the other edge, and the corner ends where the two meet. Before, such a corner had no point; at distance 0 every edge at a gap is an image.

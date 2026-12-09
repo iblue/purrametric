@@ -244,6 +244,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.thicken': 'Aus einem Flächenkörper einen Volumenkörper machen: eine Dicke vorn, hinten oder auf beiden Seiten.',
   'tip.hollow':
     'Aus einem Volumenkörper Wände einer Dicke machen, offen an den gewählten Flächen oder geschlossen um einen Hohlraum.',
+  'tip.moveFace':
+    'Flächen eines Volumenkörpers entlang ihrer Normalen um einen Abstand verschieben; die Flächen um sie folgen.',
   'tip.planarSurface':
     'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen und Kanten von Körpern.',
   'tip.meowNurbs':
@@ -857,6 +859,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hollow.side': 'Wände',
   'hollow.side.inside': 'Innen',
   'hollow.side.outside': 'Außen',
+  'moveFace.section': 'Fläche verschieben',
+  'moveFace.faces': 'Zu verschiebende Flächen',
+  'moveFace.facesHint': 'Flächen von Volumenkörpern wählen.',
+  'moveFace.distance': 'Abstand',
+  'moveFace.reverse': 'Ins Material',
+  'moveFace.reverseHint':
+    'Aus: Die Flächen wandern nach außen und fügen Material hinzu. An: Sie wandern nach innen und nehmen es weg.',
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
@@ -1526,7 +1535,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NoRoomForWalls':
     'Die Wände füllen {o0} ganz aus: Für diese Dicke ist darin kein Platz, nichts wird ausgehöhlt.',
   'error.Parameter.EveryFaceOpen': 'Jede Fläche von {o0} ist geöffnet: Es bleibt keine Fläche, die zur Wand wird.',
-  'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; verknüpfen lassen sich nur Volumenkörper.',
+  'error.Parameter.NothingLeft': 'Von {o0} bleibt nichts übrig.',
+  'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; hier werden nur Volumenkörper genommen.',
   'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
   'error.Parameter.NothingTrimmed': 'Nichts wurde getrimmt: Das Werkzeug schneidet {o0} nicht.',
   'error.Parameter.NoContact': 'Der Körper von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
@@ -1815,17 +1825,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Meow.OffEdges':
     'Die Füllung kann ihrem Rand nicht genau genug folgen (sie läge weiter von ihren Kanten entfernt, als das Modell zulässt). Eine geringere Stetigkeit an den Kanten, wo der Rand scharf abknickt, kann helfen.',
   'error.Operation.Offset.SurfaceEnds':
-    'Die Fläche von {o0} hat in diesem Abstand keinen Offset: Der Abstand erreicht ihren Krümmungsmittelpunkt, oder die Fläche endet.',
-  'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Der Abstand ist zu groß für die Flächen daneben.',
+    'Die Fläche von {o0} lässt sich nicht so weit verschieben: Sie erreichte ihren Krümmungsmittelpunkt, oder die Fläche endet.',
+  'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Die Flächen daneben werden zu weit verschoben.',
   'error.Operation.Offset.VertexSplits':
-    'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
-  'error.Operation.Offset.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
+    'Die verschobenen Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
+  'error.Operation.Offset.EdgeLost': 'Die verschobenen Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Offset.Steps':
-    'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
+    'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden verschoben: Verschoben treffen sie sich nicht mehr.',
   'error.Operation.Offset.Crosses':
-    'Die Offsets von {o0} und {o1} schneiden sich: Der Versatz würde sich selbst durchdringen.',
+    'Die verschobenen Flächen bei {o0} und {o1} schneiden sich: Das Ergebnis würde sich selbst durchdringen.',
   'error.Operation.Offset.LoopsPass':
-    'Die Kanten von {o0} würden aneinander vorbeilaufen: Der Abstand ist zu groß für die Fläche.',
+    'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Fläche wird zu weit verschoben.',
   'error.Operation.Offset.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
   'error.Operation.Extend.NotBoundary': '{o0} ist keine Randkante eines Flächenkörpers.',
   'error.Operation.Extend.EdgeEnds':
