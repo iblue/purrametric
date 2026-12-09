@@ -30,7 +30,8 @@ use crate::sketch::Sketch;
 ///
 /// Invariant: a closed contour (`ends` empty) has as many corners as segments, or one segment on a closed curve without
 /// corners; an open contour (`ends` given) has one corner more than segments, the last the point at the end of its last
-/// segment; consecutive segments meet at the corner between them. Established by [`Sketch::contours`].
+/// segment; consecutive segments meet at the corner between them; `sources` is sorted and not empty. Established by
+/// [`Sketch::contours`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchContour {
     /// The segments in the direction of travel, in the coordinates of the sketch (z = 0).
@@ -40,6 +41,9 @@ pub struct SketchContour {
     pub corners: Vec<Vec3>,
     /// For an open contour the names of the points of the sketch at its start and at its end; empty for a closed one.
     pub ends: Option<[Name; 2]>,
+    /// What was chosen that the contour comes from, sorted by name: the regions of its profile, or the entities of its
+    /// chain.
+    pub sources: Vec<Name>,
 }
 
 impl SketchContour {
@@ -87,6 +91,7 @@ impl Sketch {
                     segments: l.segments,
                     corners: l.corners,
                     ends: None,
+                    sources: profile.sources.clone(),
                 }));
             }
         }
@@ -105,6 +110,8 @@ impl Sketch {
     /// The contour of the chain `path` of entities of this sketch: its pieces as segments, a closed chain of a planar
     /// sketch turned counterclockwise, an open one with the names of the points at its ends.
     fn chain_contour(&self, path: &SketchPath) -> SketchContour {
+        let mut sources = path.entities.clone();
+        sources.sort();
         // A spatial sketch has no side from which a chain could run counterclockwise.
         if path.chain.is_closed() && self.space() == SketchSpace::Planar {
             let around = segments_of(path);
@@ -127,6 +134,7 @@ impl Sketch {
                 segments: segments_of(&path),
                 corners: path.corners,
                 ends: None,
+                sources,
             };
         }
         if path.chain.is_closed() {
@@ -134,6 +142,7 @@ impl Sketch {
                 segments: segments_of(path),
                 corners: path.corners.clone(),
                 ends: None,
+                sources,
             };
         }
         let last = path.entities.len() - 1;
@@ -141,6 +150,7 @@ impl Sketch {
             segments: segments_of(path),
             corners: path.corners.clone(),
             ends: Some([self.end_of(path, 0, false), self.end_of(path, last, true)]),
+            sources,
         }
     }
 
@@ -207,9 +217,14 @@ mod tests {
 
     /// The signed area a closed contour encloses.
     fn area(c: &SketchContour) -> f64 {
+        signed_area(&c.segments, &c.corners)
+    }
+
+    /// The signed area the closed loop of `segments` with `corners` encloses.
+    fn signed_area(segments: &[SketchSegment], corners: &[Vec3]) -> f64 {
         SketchLoop {
-            segments: c.segments.clone(),
-            corners: c.corners.clone(),
+            segments: segments.to_vec(),
+            corners: corners.to_vec(),
         }
         .signed_area()
     }
@@ -220,14 +235,8 @@ mod tests {
         let mut s = empty();
         let p = [(0.0, 0.0), (0.0, 1.0), (2.0, 1.0), (2.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
         let lines: Vec<EntityId> = (0..4).map(|i| line(&mut s, p[i], p[(i + 1) % 4])).collect();
-        assert!(
-            area(&SketchContour {
-                segments: segments_of(&s.path(&lines).expect("a closed chain")),
-                corners: s.path(&lines).expect("a closed chain").corners,
-                ends: None,
-            }) < 0.0,
-            "drawn clockwise"
-        );
+        let path = s.path(&lines).expect("a closed chain");
+        assert!(signed_area(&segments_of(&path), &path.corners) < 0.0, "drawn clockwise");
         let chains = s.contours(&[], &lines).expect("one contour");
         assert_eq!(chains.len(), 1);
         check(&chains[0]);

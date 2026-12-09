@@ -1,5 +1,5 @@
 //! The spines of sweeps: the curve along which a sweep carries a profile in place of a curve it is given, one rule for
-//! every sweep ([`crate::GeometricAlgorithmsCurve::spine`], [`GeometricAlgorithmsChain::spines`]).
+//! every sweep ([`crate::GeometricAlgorithmsCurve::spine`], [`crate::GeometricAlgorithmsChain::spines`]).
 //!
 //! The frame that carries a profile along a curve turns with its tangent, and the third and fourth derivatives of the
 //! surface it sweeps need the fourth and fifth derivative of the curve in closed form
@@ -28,53 +28,19 @@ pub(crate) fn spine(curve: &Curve, t0: f64, t1: f64, closed: bool) -> Result<(Cu
     Ok((Curve::Nurbs(Arc::new(fit)), deviation))
 }
 
-/// The extension of the geometric algorithms on [`CurveChain`]: the chain as a sweep carries something along it.
-pub trait GeometricAlgorithmsChain {
-    /// The chain with every piece the spine of a sweep over its range ([`GeometricAlgorithmsCurve::spine`]), in the
-    /// same order and direction of travel and with the same ranges: what a sweep along the chain carries its profile
-    /// along, for every sweep (of a profile, of a control cage). A piece whose curve is its own spine stays as it is; a
-    /// curve on a surface without its higher derivatives in closed form becomes its fit with its ends held, or a
-    /// periodic fit where it is the lone piece of a closed chain. The joints of the chain, decided by the points and the
-    /// tangents of the pieces there, are those of the chain given.
-    ///
-    /// # Returns
-    /// The chain of spines.
-    ///
-    /// # Errors
-    /// The position in the chain of the first piece whose fit does not reach its accuracy.
-    ///
-    /// # Cost
-    /// A clone of every curve (a pointer for a NURBS curve and a curve on a surface); per piece that is fitted, the fit
-    /// of [`GeometricAlgorithmsCurve::spine`].
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_geometric_algorithms::prelude::*;
-    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
-    /// use pm_numerics::Vec3;
-    ///
-    /// // A line is its own spine: the chain stays as it is.
-    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-    /// let chain = CurveChain::new(vec![ChainPiece::new(line, 0.0, 2.0, false)], false);
-    /// assert_eq!(chain.spines().expect("a line"), chain);
-    /// ```
-    fn spines(&self) -> Result<CurveChain, usize>;
-}
-
-impl GeometricAlgorithmsChain for CurveChain {
-    fn spines(&self) -> Result<CurveChain, usize> {
-        let pieces = self.pieces();
-        let lone = self.is_closed() && pieces.len() == 1;
-        let spines = pieces
-            .iter()
-            .enumerate()
-            .map(|(k, p)| {
-                let (curve, _) = p.curve.spine(p.t0, p.t1, lone).map_err(|_| k)?;
-                Ok(ChainPiece::new(curve, p.t0, p.t1, p.reversed))
-            })
-            .collect::<Result<Vec<ChainPiece>, usize>>()?;
-        Ok(CurveChain::new(spines, self.is_closed()))
-    }
+/// See [`crate::GeometricAlgorithmsChain::spines`].
+pub(crate) fn spines(chain: &CurveChain) -> Result<CurveChain, usize> {
+    let pieces = chain.pieces();
+    let lone = chain.is_closed() && pieces.len() == 1;
+    let spines = pieces
+        .iter()
+        .enumerate()
+        .map(|(k, p)| {
+            let (curve, _) = p.curve.spine(p.t0, p.t1, lone).map_err(|_| k)?;
+            Ok(ChainPiece::new(curve, p.t0, p.t1, p.reversed))
+        })
+        .collect::<Result<Vec<ChainPiece>, usize>>()?;
+    Ok(CurveChain::new(spines, chain.is_closed()))
 }
 
 #[cfg(test)]
@@ -89,6 +55,7 @@ mod tests {
     use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3};
 
     use super::*;
+    use crate::GeometricAlgorithmsChain;
 
     /// The frame at the origin with z up.
     fn ground() -> Frame {

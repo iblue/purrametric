@@ -9,30 +9,30 @@
 //! that runs counterclockwise), and an open chain to the left of its direction (that of its first entity); a negative
 //! distance the other way. A circle grows by a positive distance.
 //!
-//! **Pieces.** A line moves along its normal; an arc keeps its centre and changes its radius. An arc whose radius would
-//! not stay above the linear resolution cannot be offset, nor can an ellipse or a spline: their offsets are neither
-//! ellipses nor splines through points.
-//!
-//! **Corners.** Where two neighbours of a chain meet at an angle, their offsets part (on the outside of the corner) or
-//! cross (on its inside). Parted pieces are joined by an arc around the corner with the distance as radius, named
-//! `Corner` after the two entities, as offsets do in common sketchers; crossing pieces are cut back to their
-//! intersection nearest the corner, which takes the place of the corner. Neighbours that meet tangentially need
-//! neither.
+//! **Pieces and corners.** A chain is moved as a chain of curves in the plane of the sketch
+//! ([`GeometricAlgorithmsChain::offset_in`] with round joins): a line moves along its normal, an arc keeps its centre
+//! and changes its radius. Where two neighbours meet at an angle, their offsets part on the outside of the corner and
+//! are joined by an arc around the corner with the distance as radius, named `Corner` after the two entities, as
+//! offsets do in common sketchers; on its inside they are cut back to their crossing nearest the corner, which takes
+//! the place of the corner. Neighbours that meet tangentially need neither. An arc whose radius would not stay above
+//! the linear resolution, a piece cut back to nothing, neighbours whose offsets cross nowhere and a chain that runs
+//! back at a corner cannot be offset; nor can an ellipse or a spline, whose offsets are neither ellipses nor splines
+//! through points.
 //!
 //! **Keys.** An offset entity keeps the key of its entity; a corner point that stays one point keeps the key of the
 //! corner; where an arc joins two pieces, the ends of the pieces are keyed `End` and `Start` by their entities, the
 //! centre and the middle of the arc `Center` and `Mid` by the corner.
 
 use std::cmp::Ordering;
-use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Frame, representative_up_to};
+use pm_geometric_algorithms::{ChainOffsetError, Join, MovedFrom};
+use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame, Plane};
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact};
+use pm_numerics::{Box2, Comparison, Vec2, Vec3, compare_exact};
 
 use crate::area_sense;
-use crate::curve::{arc_sense, beyond_resolution, placed_curve};
+use crate::curve::{beyond_resolution, placed_curve};
 use crate::derivation::{Derived, DerivedKey};
 use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
@@ -51,96 +51,6 @@ struct Piece {
 struct Chain {
     pieces: Vec<Piece>,
     closed: bool,
-}
-
-/// A line or an arc moved sideways, in the direction of its chain.
-#[derive(Clone, Copy, Debug)]
-enum Moved {
-    Line {
-        start: Vec3,
-        end: Vec3,
-    },
-    Arc {
-        center: Vec3,
-        start: Vec3,
-        end: Vec3,
-        counterclockwise: bool,
-    },
-}
-
-impl Moved {
-    fn start(&self) -> Vec3 {
-        match *self {
-            Moved::Line { start, .. } | Moved::Arc { start, .. } => start,
-        }
-    }
-
-    fn end(&self) -> Vec3 {
-        match *self {
-            Moved::Line { end, .. } | Moved::Arc { end, .. } => end,
-        }
-    }
-
-    fn set_start(&mut self, at: Vec3) {
-        match self {
-            Moved::Line { start, .. } | Moved::Arc { start, .. } => *start = at,
-        }
-    }
-
-    fn set_end(&mut self, at: Vec3) {
-        match self {
-            Moved::Line { end, .. } | Moved::Arc { end, .. } => *end = at,
-        }
-    }
-
-    /// The unit tangent in the direction of travel at `at`, a point of the piece.
-    fn tangent(&self, at: Vec3) -> Vec2 {
-        match *self {
-            Moved::Line { start, end } => unit(end.xy() - start.xy()),
-            Moved::Arc {
-                center,
-                counterclockwise,
-                ..
-            } => {
-                let radial = unit(at.xy() - center.xy()).perpendicular();
-                if counterclockwise { radial } else { radial * -1.0 }
-            }
-        }
-    }
-
-    /// The geometry of the piece at its positions, for finding where it crosses its neighbour.
-    fn geometry(&self) -> EntityGeometry<Vec3> {
-        match *self {
-            Moved::Line { start, end } => EntityGeometry::Line(LineEntity { start, end }),
-            Moved::Arc {
-                center,
-                start,
-                end,
-                counterclockwise,
-            } => EntityGeometry::Arc(ArcEntity {
-                center,
-                start,
-                mid: arc_middle(center, start, end, counterclockwise),
-                end,
-            }),
-        }
-    }
-}
-
-/// The unit vector of `v`.
-///
-/// # Preconditions
-/// `v` is not zero: the pieces of a yield are not degenerate.
-fn unit(v: Vec2) -> Vec2 {
-    v.normalized().expect("the pieces of a yield are not degenerate")
-}
-
-/// The point in the middle of the arc around `center` from `start` to `end` in the given sense.
-fn arc_middle(center: Vec3, start: Vec3, end: Vec3, counterclockwise: bool) -> Vec3 {
-    let z = if counterclockwise { Vec3::Z } else { -Vec3::Z };
-    let frame = Frame::new(center, z, start - center).expect("the start of an arc lies off its centre");
-    let opening = representative_up_to(frame.local(end).azimuth(), TAU, TAU);
-    center + frame.radial(opening / 2.0) * start.dist(center)
 }
 
 impl Derived {
@@ -329,55 +239,8 @@ impl Derived {
         area_sense(Vec2::signed_area(corners), size)
     }
 
-    /// A piece moved by `side` times the distance along its left normal (`side` positive: to the left).
-    fn moved(&self, piece: Piece, side: f64) -> Result<Moved, SketchError> {
-        let (start, end) = self.travel(piece);
-        let (a, b) = (self.at(start), self.at(end));
-        let entity = &self.entities[piece.entity];
-        match &entity.geometry {
-            EntityGeometry::Line(_) => {
-                let normal = unit(b.xy() - a.xy()).perpendicular().with_z(0.0);
-                Ok(Moved::Line {
-                    start: a + normal * side,
-                    end: b + normal * side,
-                })
-            }
-            EntityGeometry::Arc(arc) => {
-                let center = self.at(arc.center);
-                let counterclockwise = match arc_sense(a.xy(), self.at(arc.mid).xy(), b.xy()) {
-                    Comparison::Greater => true,
-                    Comparison::Less => false,
-                    Comparison::Within => return Err(SketchError::NotOffsettable(source_of(&entity.key))),
-                };
-                let radius = a.dist(center);
-                // Travelling counterclockwise, the centre lies to the left.
-                let moved = if counterclockwise { radius - side } else { radius + side };
-                if !beyond_resolution(moved) {
-                    return Err(SketchError::NotOffsettable(source_of(&entity.key)));
-                }
-                let scale = |p: Vec3| center + (p - center) * (moved / radius);
-                Ok(Moved::Arc {
-                    center,
-                    start: scale(a),
-                    end: scale(b),
-                    counterclockwise,
-                })
-            }
-            EntityGeometry::Point(_)
-            | EntityGeometry::Circle(_)
-            | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::ControlPointSpline(_)
-            | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_)
-            | EntityGeometry::FixedPlane(_) => {
-                panic!("a chain holds lines and arcs")
-            }
-        }
-    }
-
-    /// Offsets one chain into `out`.
+    /// Offsets one chain into `out`: its lines and arcs as curves moved by `distance` with round joins
+    /// ([`GeometricAlgorithmsChain::offset_in`]), to the side the module names, keyed as it describes.
     fn offset_chain(&self, chain: &Chain, distance: f64, out: &mut Derived) -> Result<(), SketchError> {
         let outward = if chain.closed {
             match self.orientation(chain) {
@@ -391,85 +254,66 @@ impl Derived {
         } else {
             1.0
         };
-        let side = distance * if chain.closed { outward } else { 1.0 };
-        let mut moved = chain
-            .pieces
-            .iter()
-            .map(|&p| self.moved(p, side))
-            .collect::<Result<Vec<_>, _>>()?;
+        let side = distance * outward;
         let n = chain.pieces.len();
-        let corners = if chain.closed { n } else { n - 1 };
-        // Per piece the keys of its start and end in the offset, and the corner arcs to add.
-        let mut start_keys: Vec<DerivedKey> = chain
+        let key_of = |i: usize| &self.entities[chain.pieces[i].entity].key;
+        let refused = |i: usize| SketchError::NotOffsettable(source_of(key_of(i)));
+        let pieces = chain
             .pieces
             .iter()
-            .map(|&p| self.points[self.travel(p).0].key.clone())
-            .collect();
-        let mut end_keys: Vec<DerivedKey> = chain
-            .pieces
-            .iter()
-            .map(|&p| self.points[self.travel(p).1].key.clone())
-            .collect();
-        let mut arcs: Vec<(DerivedKey, Vec3, usize, bool)> = Vec::new();
-        // The side the pieces move to, not 0 by the precondition on the distance.
-        let left =
-            compare_exact(side, 0.0, "the side of an offset as given, not 0 by its precondition") == Ordering::Greater;
-        for i in 0..corners {
-            let j = (i + 1) % n;
-            let corner = self.travel(chain.pieces[i]).1;
-            let (end, start) = (moved[i].end(), moved[j].start());
-            if end.coincides(start, LINEAR_RESOLUTION) {
-                moved[j].set_start(end);
-                continue;
-            }
-            let (key_i, key_j) = (
-                &self.entities[chain.pieces[i].entity].key,
-                &self.entities[chain.pieces[j].entity].key,
-            );
-            // The turn of the chain at the corner, the sign of the cross product of the tangents, with the distance
-            // as the lever. Within it the tangents are parallel although the ends part: the chain reverses at the
-            // corner, and neither an arc nor a cut joins its offsets.
-            let turns_left = match moved[j].tangent(start).side_within(
-                moved[i].tangent(end).perpendicular(),
-                side.abs(),
-                LINEAR_RESOLUTION,
-            ) {
-                Comparison::Greater => true,
-                Comparison::Less => false,
-                Comparison::Within => return Err(SketchError::NotOffsettable(source_of(key_j))),
-            };
-            if turns_left == left {
-                let at = self
-                    .crossing(&moved[i], &moved[j], self.at(corner))
-                    .ok_or_else(|| SketchError::NotOffsettable(source_of(key_j)))?;
-                moved[i].set_end(at);
-                moved[j].set_start(at);
-            } else {
-                end_keys[i] = role(Token::End, key_i);
-                start_keys[j] = role(Token::Start, key_j);
-                let mut sources = key_i.sources.clone();
-                sources.extend(key_j.sources.iter().cloned());
-                arcs.push((DerivedKey::new(Token::Corner, sources), self.at(corner), i, turns_left));
+            .enumerate()
+            .map(|(i, &p)| {
+                let geometry = self.entities[p.entity].geometry.map(|&k| self.at(k));
+                let placed = placed_curve(&geometry).ok().flatten().ok_or_else(|| refused(i))?;
+                Ok(ChainPiece::new(placed.curve, placed.t0, placed.t1, p.reversed))
+            })
+            .collect::<Result<Vec<ChainPiece>, SketchError>>()?;
+        // The plane of the sketch, in whose coordinates a yield lies.
+        let plane = Plane::new(Frame::WORLD);
+        let moved = CurveChain::new(pieces, chain.closed)
+            .offset_in(&plane, side, Join::Round)
+            .map_err(|e| match e {
+                ChainOffsetError::NotRegular { piece } | ChainOffsetError::Vanishes { piece } => refused(piece),
+                ChainOffsetError::NoCrossing { corner } | ChainOffsetError::Reverses { corner } => {
+                    refused((corner + 1) % n)
+                }
+            })?;
+        // Per corner, by the piece it ends, whether an arc joins it.
+        let mut rounded = vec![false; n];
+        for m in &moved {
+            if let MovedFrom::Corner(k) = m.from {
+                rounded[k] = true;
             }
         }
-        for (i, piece) in moved.iter().enumerate() {
-            let key = self.entities[chain.pieces[i].entity].key.clone();
-            let start = out.point(start_keys[i].clone(), piece.start());
-            let end = out.point(end_keys[i].clone(), piece.end());
-            if piece.start().coincides(piece.end(), LINEAR_RESOLUTION) {
-                return Err(SketchError::NotOffsettable(source_of(&key)));
-            }
-            let geometry = match *piece {
-                Moved::Line { .. } => EntityGeometry::Line(LineEntity { start, end }),
-                Moved::Arc {
-                    center: at,
-                    start: a,
-                    end: b,
-                    counterclockwise,
-                } => {
+        // The pieces first, then the arcs at the corners.
+        for m in &moved {
+            let MovedFrom::Piece(i) = m.from else {
+                continue;
+            };
+            let (start, end) = self.travel(chain.pieces[i]);
+            let before = if i == 0 {
+                chain.closed.then(|| n - 1)
+            } else {
+                Some(i - 1)
+            };
+            let start_key = if before.is_some_and(|k| rounded[k]) {
+                role(Token::Start, key_of(i))
+            } else {
+                self.points[start].key.clone()
+            };
+            let end_key = if rounded[i] {
+                role(Token::End, key_of(i))
+            } else {
+                self.points[end].key.clone()
+            };
+            let start = out.point(start_key, m.piece.start());
+            let end = out.point(end_key, m.piece.end());
+            let geometry = match &m.piece.curve {
+                Curve::Line(_) => EntityGeometry::Line(LineEntity { start, end }),
+                Curve::Circle(c) => {
                     let (center_key, mid_key) = self.arc_points(chain.pieces[i].entity);
-                    let center = out.point(center_key, at);
-                    let mid = out.point(mid_key, arc_middle(at, a, b, counterclockwise));
+                    let center = out.point(center_key, c.frame().origin());
+                    let mid = out.point(mid_key, middle(&m.piece));
                     EntityGeometry::Arc(ArcEntity {
                         center,
                         start,
@@ -477,23 +321,29 @@ impl Derived {
                         end,
                     })
                 }
+                Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {
+                    panic!("a line moved in its plane is a line, an arc moved there an arc about its centre")
+                }
             };
-            out.entity(key, geometry);
+            out.entity(key_of(i).clone(), geometry);
         }
-        // The arc around a corner turns as the chain does there.
-        for (key, corner, i, counterclockwise) in arcs {
-            let j = (i + 1) % n;
-            let (from, to) = (moved[i].end(), moved[j].start());
-            let corner_key = &self.points[self.travel(chain.pieces[i]).1].key;
-            let center = out.point(role(Token::Center, corner_key), corner);
-            let mid = out.point(
-                role(Token::Mid, corner_key),
-                arc_middle(corner, from, to, counterclockwise),
-            );
-            let start = out.point(end_keys[i].clone(), from);
-            let end = out.point(start_keys[j].clone(), to);
+        for m in &moved {
+            let MovedFrom::Corner(k) = m.from else {
+                continue;
+            };
+            let j = (k + 1) % n;
+            let Curve::Circle(c) = &m.piece.curve else {
+                panic!("a round join is an arc about its corner")
+            };
+            let corner_key = &self.points[self.travel(chain.pieces[k]).1].key;
+            let center = out.point(role(Token::Center, corner_key), c.frame().origin());
+            let mid = out.point(role(Token::Mid, corner_key), middle(&m.piece));
+            let start = out.point(role(Token::End, key_of(k)), m.piece.start());
+            let end = out.point(role(Token::Start, key_of(j)), m.piece.end());
+            let mut sources = key_of(k).sources.clone();
+            sources.extend(key_of(j).sources.iter().cloned());
             out.entity(
-                key,
+                DerivedKey::new(Token::Corner, sources),
                 EntityGeometry::Arc(ArcEntity {
                     center,
                     start,
@@ -523,22 +373,11 @@ impl Derived {
             }
         }
     }
+}
 
-    /// The point where two moved neighbours cross nearest to the corner they offset, if they cross.
-    fn crossing(&self, a: &Moved, b: &Moved, corner: Vec3) -> Option<Vec3> {
-        let (ca, cb) = (placed_curve(&a.geometry()).ok()??, placed_curve(&b.geometry()).ok()??);
-        let crossing = ca
-            .curve
-            .intersect_curve_in_plane(&cb.curve, (ca.t0, ca.t1), (cb.t0, cb.t1), LINEAR_RESOLUTION, Vec3::Z)
-            .ok()?;
-        crossing.points.iter().map(|p| p.position).min_by(|p, q| {
-            compare_exact(
-                p.dist(corner),
-                q.dist(corner),
-                "the nearest of the crossings to the corner: crossings lie apart, a tie keeps the first",
-            )
-        })
-    }
+/// The point in the middle of the range of `piece`: for an arc the point that fixes its sense.
+fn middle(piece: &ChainPiece) -> Vec3 {
+    piece.curve.eval((piece.t0 + piece.t1) / 2.0)
 }
 
 /// The key of a point in role `role` taken from the sources of `key`.

@@ -105,9 +105,14 @@ impl SweepFeature {
         &mut self.header
     }
 
-    /// The numbers the sweep has, to read or write: the angle of its twist.
+    /// The numbers the sweep has, to read or write: the angle of its twist, and the thicknesses of a wall
+    /// ([`crate::ThinWall`]).
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
-        vec![(FeatureParameter::Twist, NumberSlot::angle(&mut self.twist))]
+        let mut numbers = vec![(FeatureParameter::Twist, NumberSlot::angle(&mut self.twist))];
+        if let ProfileResult::Thin { wall, .. } = &mut self.result {
+            numbers.extend(wall.numbers());
+        }
+        numbers
     }
 
     /// Takes the sweep into a mirror image: a reflection reverses the sense of the twist.
@@ -260,14 +265,14 @@ impl SweepFeature {
         let chosen = self.resolve_profile(ctx)?;
         let targets = self.result.resolve_scope(ctx, self.first_scope())?;
         let operation = match &self.result {
-            ProfileResult::Solid(operation) => operation,
+            ProfileResult::Solid(operation) | ProfileResult::Thin { operation, .. } => operation,
             ProfileResult::Surface => return self.sweep_sheets(ctx, chosen),
         };
         let Chosen::Sketch(profile) = chosen else {
-            panic!("the profile of a solid holds regions of a sketch only");
+            panic!("the profile of a solid or a wall holds regions and curves of a sketch only");
         };
         let entry = ctx.input().sketch_at(profile.sketch);
-        let profiles = entry.sketch.profiles(&profile.regions).map_err(FeatureError::Sketch)?;
+        let profiles = self.result.profiles(&entry.sketch, &profile)?;
         let frame = *entry.sketch.frame();
         let bounds = loops_box(&profiles);
         let PlacedPath {
@@ -851,7 +856,7 @@ fn through_itself(
         return Ok(tool);
     }
     ctx.warn(FeatureWarning::SweepSelfIntersecting {
-        regions: profile.regions.clone(),
+        regions: profile.sources.clone(),
     });
     ctx.state_mut().world_mut().remove_body(tool.body);
     united_pieces(ctx, profile, place, plane, path, names)
@@ -896,8 +901,8 @@ fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]
     let body = united.bodies[0];
     Ok(Tool {
         body,
-        marker: marker(ctx, body, &profile.regions),
-        regions: profile.regions.clone(),
+        marker: marker(ctx, body, &profile.sources),
+        regions: profile.sources.clone(),
     })
 }
 

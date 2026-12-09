@@ -34,6 +34,8 @@ Without an opened face O lies wholly in B (inside) or B wholly in O (outside), a
 | turned inside out: a face whose boundaries have run past each other or whose surface is offset beyond a center of curvature | −1 or 0 | drops out, the neighbors meet directly |
 | penetrated: two parts of R run into each other (hole near the wall) | 2 in the common part | united, the penetration becomes an edge |
 
+The same rule in the plane builds the walls of thin features: the offsets of a contour joined with mitres, and the wall the set the loops of all contours wind around at least once ([thin-features.md](thin-features.md), sections 3 and 4).
+
 **The raw offset, object by object** (module `skin` in `pm-operations`, the same rules as for Offset Surface and Thicken, with one distance per face). It is built in the order of dimension, see the bottom-up construction: first points of the new edges and vertices, each a point at given distances from the surfaces of the old faces, found from a known point; then the offset of each surface over the box of its face and these points; then the edges as branches through their points; finally the vertices on the edges. How far a face is offset beyond its boundary thus follows from the points and is not estimated. The tables of Edges and Vertices of the skin are the case S′ = S of the rule of the local face operations, every Face on its own Surface with the identity map ([local-face-operations.md](local-face-operations.md#edges-from-the-images-of-their-points)).
 
 | Edge of B | in R |
@@ -215,6 +217,8 @@ Part of this is the rebuild that report 222920 demands ("should use the same alg
 ## Faces that vanish
 
 Signed off and built on 2026-11-26 (module `skin/gap` in the kernel). The occasion are the bug reports 2026-11-26-213351 (hollow 12 mm, `Collapses`), -213448 (hollow 4 mm, `SurfaceEnds`) and -221452 (hollow 2.1 mm on a twisted sweep, `SurfaceEnds`): all three hollows should build, and in all of them a face has no room inside. For faces with one loop the section replaces open point 1.
+
+In the plane, a piece of a contour whose offset keeps no length fails the wall of a thin feature (`WallTooThick`) instead of vanishing; this rule, built once in the offset of a chain of curves, would replace that failure there ([thin-features.md](thin-features.md), "Open points").
 
 **Principle.** *A face that keeps no region on its offset vanishes, and its neighbors close the gap. The gap is contracted to a vertex, and the rule of vertices applies to it: the faces around it meet in one point, or it splits.* This is the row "turned inside out" of the winding number (w ≤ 0 drops out, the neighbors meet directly), as a computation: the new edges in the gap form a tree between the faces of the cycle, dual to a decomposition of the cycle into triangles, and which decomposition applies is decided by the rule of [Vertices that split](#vertices-that-split) (no face turned inside out).
 

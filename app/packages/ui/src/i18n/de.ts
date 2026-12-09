@@ -580,6 +580,18 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'toolBody.result.surface': 'Fläche',
   'toolBody.result.solidTip': 'Baut Volumenkörper aus den Flächen der Bereiche.',
   'toolBody.result.surfaceTip': 'Baut Flächen aus den Umrissen der Bereiche und aus Kurven, ohne Deckel.',
+  'toolBody.result.thin': 'Dünnwandig',
+  'toolBody.result.thinTip':
+    'Baut Volumenkörper aus einer Wand entlang der Umrisse der Bereiche und entlang von Kurven, in der eingestellten ' +
+    'Dicke.',
+  'thin.section': 'Dünnwandig',
+  'thin.thickness': 'Dicke',
+  'thin.secondThickness': 'Dicke hinten',
+  'thin.side': 'Seite',
+  'thin.side.front': 'Vorn',
+  'thin.side.back': 'Hinten',
+  'thin.side.symmetric': 'Beide Seiten',
+  'thin.side.twoSides': 'Zwei Dicken',
   'extent.label': 'Endbedingung',
   'extent.blind': 'Blind',
   'extent.twoSides': 'Zwei Richtungen',
@@ -1087,6 +1099,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'parameter.upToOffset': 'Abstand zur Referenz',
   'parameter.modifiedPlace': 'Lage einer geänderten Instanz',
   'parameter.thickness': 'Dicke',
+  'parameter.secondThickness': 'Zweite Dicke',
   'parameter.strength': 'Stärke',
   'parameter.vector': 'Vektor',
   'parameter.factor': 'Faktor',
@@ -1559,6 +1572,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.SectionsOpenAndClosed':
     'Einige Querschnitte sind offene Ketten von Kurven, andere sind geschlossen. Eine Ausformung läuft durch ' +
     'geschlossene Querschnitte oder durch offene, nicht durch beides.',
+  'error.Parameter.ThinLoft': 'Eine Ausformung kann keine dünne Wand bauen. Volumenkörper oder Fläche wählen.',
   'error.Parameter.StartNotOnSection':
     'Der Start ist kein Punkt eines Querschnitts an einer Ecke seines äußeren Rands. Eine solche Ecke wählen oder keine.',
   'error.Parameter.ConnectionNotOnSection':
@@ -1992,6 +2006,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.NotOffsettable':
     'Der Versatz von {o0} entartet: Ein Bogen würde verschwinden, oder Nachbarn treffen sich nicht mehr. Einen ' +
     'kleineren Abstand oder die andere Seite wählen.',
+  'error.Sketch.WallTooThick':
+    'Die Wand ist für {o0} zu dick: Ihr Versatz würde verschwinden oder sich umstülpen. Eine kleinere Dicke oder die ' +
+    'andere Seite wählen.',
+  'error.Sketch.WallCornerOpen':
+    'Die Versätze von {o0} und {o1} treffen sich an ihrer Ecke nicht, die Wand lässt sich dort nicht schließen. Eine ' +
+    'andere Dicke oder Seite wählen oder die Ecke verrunden.',
+  'error.Sketch.WallReverses':
+    '{o0} und {o1} kehren an ihrer Ecke aufeinander um, die Wand hat dort keine Außenseite. Die Ecke ändern.',
   'error.Sketch.KnotMultiplicity':
     'Ein Punkt dort würde {o0} weniger glatt machen, als sein Grad erlaubt. Zuerst den Grad erhöhen oder eine andere ' +
     'Stelle wählen.',

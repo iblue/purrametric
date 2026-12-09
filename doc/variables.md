@@ -67,7 +67,7 @@ Rejected alternatives:
 | 15 | A driven dimension of a sketch changes | The value is set into the dimension of the sketch feature. The sketch solves when it regenerates, from its stored state, as it does when the model before it changed. |
 | 16 | A driven dimension leaves its range | The change is refused with `Sketch.OutOfRange`, naming the sketch and the dimension. |
 | 17 | The sketch does not solve with the new values | The change is accepted, and the sketch feature fails at regeneration with `Sketch.NotConverged` or `Sketch.Overconstrained`. The user undoes the change, or opens the sketch and repairs it. |
-| 18 | A driven value lets the feature fail, e.g. a length of 0 or a Boolean that fails | The change is accepted, and the feature fails at regeneration with its own error. A length that has to be above 0 (the thickness of Hollow and Thicken, the distance of Offset Surface, Extend Surface and Move Face) fails with `LengthNotPositive` from `ParameterError::check_length`, as a typed one does; a draft angle outside (0°, 90°) (of a Draft or of the draft of an extrusion) with `DraftAngleOutOfRange` from `ParameterError::check_draft_angle`. |
+| 18 | A driven value lets the feature fail, e.g. a length of 0 or a Boolean that fails | The change is accepted, and the feature fails at regeneration with its own error. A length that has to be above 0 (the thickness of Hollow and Thicken and of the wall of a thin Extrude, Revolve or Sweep, the distance of Offset Surface, Extend Surface and Move Face) fails with `LengthNotPositive` from `ParameterError::check_length`, as a typed one does; a draft angle outside (0°, 90°) (of a Draft or of the draft of an extrusion) with `DraftAngleOutOfRange` from `ParameterError::check_draft_angle`. |
 | 19 | A variable that an expression uses is deleted | Refused with `Variable.InUse`, naming the first such variable by its row in the table before and the features that use it. |
 | 20 | A variable is renamed | Every expression that names it is rewritten, no value changes and nothing regenerates. Renames apply together, so two variables can swap names. |
 | 21 | A feature is deleted | Its drivers go with it. |
@@ -184,9 +184,9 @@ A part holds only valid tables. The value of every variable is part of the table
 
 | Feature | Numbers (existing in bold) |
 |---|---|
-| Extrude | **Extent**, **First**, **Second**, EndOffset (per end), StartOffset, Draft, SecondDraft |
-| Revolve | **Extent**, **First**, **Second** (angles) |
-| Sweep | **Twist** |
+| Extrude | **Extent**, **First**, **Second**, EndOffset (per end), StartOffset, Draft, SecondDraft; of a wall Thickness, and SecondThickness for two sides ([thin-features.md](thin-features.md)) |
+| Revolve | **Extent**, **First**, **Second** (angles); of a wall Thickness, and SecondThickness for two sides (lengths) |
+| Sweep | **Twist**; of a wall Thickness, and SecondThickness for two sides |
 | Fillet | **Size(set)** (its radius or its chord width, [fillet-profiles.md](fillet-profiles.md)), ConicShape (percent), CurvatureShape (percent, the shape of the curvature-continuous section); per control of a set ([fillet-variable.md](fillet-variable.md)) its size ControlSize(set, control) and on a conic its rho ControlRho(set, control) (percent), where the control has them, and the place of one inside an Edge ControlFraction(set, control) (percent) |
 | Chamfer | **ChamferFirst(set)**, **ChamferSecond(set)**, **ChamferAngle(set)** |
 | Plane | **Distance**, **Angle** |

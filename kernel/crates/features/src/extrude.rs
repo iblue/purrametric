@@ -21,7 +21,7 @@ use pm_numerics::{
 use pm_operations::prelude::*;
 use pm_operations::{BoolOp, BooleanError, ThickenCell, ThickenError};
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::{SketchError, SketchProfile};
+use pm_sketch::{SketchContour, SketchError, SketchProfile, SketchSegment};
 use pm_topology::{BodyId, BodyKind, FaceId, Facing, World};
 
 use crate::axis_choice::AxisChoice;
@@ -390,7 +390,7 @@ impl ExtrudeFeature {
     /// The numbers the extrusion has as it is, to read or write, in this order: the length of a blind end
     /// ([`FeatureParameter::Extent`] of one side or a symmetric extent, [`FeatureParameter::First`] and
     /// [`FeatureParameter::Second`] of two sides) or the offset of an end up to an object, per side; the offset of the
-    /// start; the angles of the drafts.
+    /// start; the angles of the drafts; the thicknesses of a wall ([`crate::ThinWall`]).
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         fn end<'f>(
             numbers: &mut Vec<(FeatureParameter, NumberSlot<'f>)>,
@@ -411,6 +411,7 @@ impl ExtrudeFeature {
             start,
             draft,
             second_draft,
+            result,
             ..
         } = self;
         let mut numbers = Vec::new();
@@ -430,6 +431,9 @@ impl ExtrudeFeature {
         }
         if let Some(Draft { angle, .. }) = second_draft {
             numbers.push((FeatureParameter::SecondDraft, NumberSlot::angle(angle)));
+        }
+        if let ProfileResult::Thin { wall, .. } = result {
+            numbers.extend(wall.numbers());
         }
         numbers
     }
@@ -666,13 +670,19 @@ impl ExtrudeFeature {
         let shift = self.shift(course.direction);
         let frame = sketch.transformed(&shift);
         match &self.result {
-            ProfileResult::Solid(operation) => {
+            ProfileResult::Solid(operation) | ProfileResult::Thin { operation, .. } => {
                 let tapers = self.tapers()?;
                 if !tapers.straight() && !course.along_normal {
                     return Err(FeatureError::Parameter(ParameterError::DraftOblique));
                 }
-                let profiles = entry.sketch.profiles(&profile.regions).map_err(FeatureError::Sketch)?;
-                let sides = self.sides(ctx, &frame, &shift, course, &profile.regions, &targets)?;
+                let profiles = self.result.profiles(&entry.sketch, &profile)?;
+                let names = self.result.swept_names(&profile);
+                let swept = Swept {
+                    sketch: profile.sketch,
+                    outline: Outline::Areas(&profiles),
+                    names: &names,
+                };
+                let sides = self.sides(ctx, &frame, &shift, course, swept, &targets)?;
                 let mut tools = Vec::with_capacity(profiles.len());
                 let direction = course.direction;
                 for profile in &profiles {
@@ -693,7 +703,13 @@ impl ExtrudeFeature {
                     .sketch
                     .contours(&profile.regions, &profile.entities)
                     .map_err(FeatureError::Sketch)?;
-                let sides = self.sides(ctx, &frame, &shift, course, &profile.all(), &targets)?;
+                let names = profile.all();
+                let swept = Swept {
+                    sketch: profile.sketch,
+                    outline: Outline::Contours(&contours),
+                    names: &names,
+                };
+                let sides = self.sides(ctx, &frame, &shift, course, swept, &targets)?;
                 let (a, b) = sides
                     .lengths()
                     .ok_or(FeatureError::Parameter(ParameterError::EndTrimsSurface))?;
@@ -825,7 +841,7 @@ impl ExtrudeFeature {
     fn resolve_profile(&self, ctx: &mut Regeneration<'_>) -> Result<ProfileNames, FeatureError> {
         let on_faces = match self.result {
             ProfileResult::Solid(_) => OnFaces::Regions,
-            ProfileResult::Surface => OnFaces::Refused,
+            ProfileResult::Thin { .. } | ProfileResult::Surface => OnFaces::Refused,
         };
         resolve_profile(ctx, 0..self.profile.len(), &self.result, on_faces)
     }
@@ -979,8 +995,8 @@ impl ExtrudeFeature {
     }
 
     /// The ends of both sides along `course` (step 5 of [`ExtrudeFeature::regenerate`]) from the start plane in
-    /// `frame`, into which `shift` moves the profile. `profile` are the resolved regions and curves of the feature,
-    /// `targets` the bodies of the scope.
+    /// `frame`, into which `shift` moves the profile. `swept` is what the feature sweeps, `targets` the bodies of the
+    /// scope.
     ///
     /// # Errors
     /// Those of [`side_end`]; [`ParameterError::BodiesBehindSketch`] where the only side, or both, find nothing to go
@@ -991,27 +1007,24 @@ impl ExtrudeFeature {
         frame: &Frame,
         shift: &Transform,
         course: Course,
-        profile: &[Name],
+        swept: Swept<'_>,
         targets: &[BodyId],
     ) -> Result<Sides, FeatureError> {
         let first_reference = self.profile.len();
-        let through = match &self.result {
-            ProfileResult::Solid(ToolOperation::NewBody) | ProfileResult::Surface => ctx.input().bodies(),
-            ProfileResult::Solid(ToolOperation::Add(_) | ToolOperation::Remove(_) | ToolOperation::Intersect(_)) => {
-                targets
-            }
+        let through = match self.result.operation() {
+            None | Some(ToolOperation::NewBody) => ctx.input().bodies(),
+            Some(ToolOperation::Add(_) | ToolOperation::Remove(_) | ToolOperation::Intersect(_)) => targets,
         };
         let behind = |distance| FeatureError::Parameter(ParameterError::BodiesBehindSketch { distance });
         let ahead = Ahead {
             through,
-            profile,
+            swept,
             frame,
             shift,
             inside: matches!(
-                self.result,
-                ProfileResult::Solid(ToolOperation::Remove(_) | ToolOperation::Intersect(_))
+                self.result.operation(),
+                Some(ToolOperation::Remove(_) | ToolOperation::Intersect(_))
             ),
-            sheet: matches!(self.result, ProfileResult::Surface),
         };
         match &self.extent {
             ExtrudeExtent::OneSide(end) => match side_end(ctx, end, first_reference, &ahead, course)? {
@@ -1141,14 +1154,53 @@ impl Sides {
     }
 }
 
+/// What an extrusion sweeps, in the coordinates of its sketch.
+#[derive(Clone, Copy)]
+enum Outline<'a> {
+    /// The profiles of a solid: the areas of regions, or the walls of contours.
+    Areas(&'a [SketchProfile]),
+    /// The contours of a surface.
+    Contours(&'a [SketchContour]),
+}
+
+impl<'a> Outline<'a> {
+    /// The segments of the outline: of every loop of the profiles, or of every contour.
+    fn segments(self) -> impl Iterator<Item = &'a SketchSegment> {
+        let (areas, contours) = match self {
+            Outline::Areas(profiles) => (Some(profiles), None),
+            Outline::Contours(contours) => (None, Some(contours)),
+        };
+        let of_areas = areas
+            .into_iter()
+            .flatten()
+            .flat_map(|p| &p.loops)
+            .flat_map(|l| &l.segments);
+        of_areas.chain(contours.into_iter().flatten().flat_map(|c| &c.segments))
+    }
+}
+
+/// What an extrusion sweeps, with the names its errors give.
+///
+/// Invariant: `names` are the regions and curves of the sketch at `sketch` whose areas, walls or contours `outline`
+/// holds. Established by [`ExtrudeFeature::regenerate`].
+#[derive(Clone, Copy)]
+struct Swept<'a> {
+    /// The index of the sketch in the state.
+    sketch: u32,
+    /// What is swept, in the coordinates of the sketch.
+    outline: Outline<'a>,
+    /// The resolved regions, and for a wall or a surface the curves, named in the sketch.
+    names: &'a [Name],
+}
+
 /// What the end of a side is derived from, besides the end condition.
 #[derive(Clone, Copy)]
 struct Ahead<'a> {
     /// The bodies an end through all goes through: those of the scope, for a new body every body of the state before
     /// the feature.
     through: &'a [BodyId],
-    /// The resolved regions of the feature, and for a surface its curves, named in the sketch.
-    profile: &'a [Name],
+    /// What the feature sweeps.
+    swept: Swept<'a>,
     /// The frame of the start plane: that of the sketch, moved by `shift`.
     frame: &'a Frame,
     /// The translation that moves the profile from the sketch into the start plane.
@@ -1156,18 +1208,29 @@ struct Ahead<'a> {
     /// True if the operation changes material only inside the bodies of its scope (`Remove`, `Intersect`), so that a
     /// piece of a tool outside every solid changes nothing.
     inside: bool,
-    /// True if the feature builds sheets: their profile has curves besides regions, and no cap lies on a face.
-    sheet: bool,
 }
 
 impl Ahead<'_> {
-    /// The box of the profile moved into the start plane, in the coordinates `into` (a transform from the world into
-    /// them), as [`profile_box`] takes it.
+    /// True if the feature builds sheets: what it sweeps are contours, and no cap lies on a face.
+    fn sheet(&self) -> bool {
+        matches!(self.swept.outline, Outline::Contours(_))
+    }
+
+    /// The box of what the feature sweeps moved into the start plane, in the coordinates `into` (a transform from the
+    /// world into them): the union of the boxes of its segments carried from the sketch into the world
+    /// ([`crate::state::SketchPlace::box_of_curves`]), so that along each axis of those coordinates it bounds the
+    /// profile as closely as the boxes of the curves do (exactly for lines and arcs).
     ///
     /// # Cost
-    /// As [`profile_box`].
+    /// A box per segment of the outline.
     fn profile_box(&self, state: &State, into: &Transform) -> Box3 {
-        profile_box(state, self.profile, &self.shift.then(into))
+        let entry = state.sketch_at(self.swept.sketch);
+        let segments = self.swept.outline.segments();
+        let curves = segments.map(|g| (&g.curve, entry.sketch.curve_on_faces(&g.entity), g.t0, g.t1));
+        entry
+            .place()
+            .box_of_curves(curves, &self.shift.then(into))
+            .expect("the outline of a profile of a planar sketch, or of contours on Faces, lies where it is drawn")
     }
 
     /// The least value of p · `direction` over the points p of the profile moved into the start plane: where the
@@ -1467,7 +1530,7 @@ fn face_end(
     if let Some(Located::Face(f)) = resolution.as_ref().map(|r| r.hits[0])
         && !matches!(input.world().face(f).surface(), Surface::Plane(_))
     {
-        if ahead.sheet {
+        if ahead.sheet() {
             return Err(FeatureError::Parameter(ParameterError::EndTrimsSurface));
         }
         return surface_end(ctx, f, ahead, side, motion);
@@ -1568,40 +1631,42 @@ fn surface_end(
     let search = surface.principal_region(Box2::new(of_face.min - far, of_face.max + far));
     let chord = END_SAMPLE_CHORD * profile.diagonal();
     let mut crossings: Vec<(Vec2, Vec3)> = Vec::new();
-    for name in ahead.profile {
-        let Some(Located::Region(s, r)) = state.locate(name) else {
-            panic!("a resolved region is a region of a sketch");
-        };
-        let entry = state.sketch_at(s);
-        let place = entry.sketch.frame().to_world().then(ahead.shift);
-        for l in &entry.regions[r as usize].loops {
-            let first = crossings.len();
-            for point in l.polygon(chord, END_SAMPLE_ANGLE).points {
-                let start = place.apply_point(Vec3::new(point.x, point.y, 0.0));
-                let line = Curve::Line(Line::new(start, side));
-                let hits = line
-                    .intersect_surface(&surface, 0.0, length, search, LINEAR_RESOLUTION)
-                    .map_err(|_| unsupported())?;
-                // The first crossing not behind the sketch: a line from where the surface meets the plane of the
-                // sketch (where a cylinder touches a plane tangent to it, the rim of a cone flush with it) ends there.
-                let first = hits.points.iter().find(|p| match classify(p.t, LINEAR_RESOLUTION) {
-                    Comparison::Greater | Comparison::Within => true,
-                    Comparison::Less => false,
-                });
-                let Some(first) = first else {
-                    return Err(FeatureError::Parameter(ParameterError::EndNotReached(
-                        ahead.profile.to_vec(),
-                    )));
-                };
-                let uv = match crossings.last() {
-                    Some(&(previous, _)) => surface.unrolled(first.uv, previous),
-                    None => first.uv,
-                };
-                crossings.push((uv, first.position));
-            }
-            if winds(&surface, &crossings[first..]) {
-                return Err(unsupported());
-            }
+    let Outline::Areas(profiles) = ahead.swept.outline else {
+        panic!("a sheet has no end on a curved face");
+    };
+    let place = state
+        .sketch_at(ahead.swept.sketch)
+        .sketch
+        .frame()
+        .to_world()
+        .then(ahead.shift);
+    for l in profiles.iter().flat_map(|p| &p.loops) {
+        let first = crossings.len();
+        for point in l.polygon(chord, END_SAMPLE_ANGLE).points {
+            let start = place.apply_point(Vec3::new(point.x, point.y, 0.0));
+            let line = Curve::Line(Line::new(start, side));
+            let hits = line
+                .intersect_surface(&surface, 0.0, length, search, LINEAR_RESOLUTION)
+                .map_err(|_| unsupported())?;
+            // The first crossing not behind the sketch: a line from where the surface meets the plane of the
+            // sketch (where a cylinder touches a plane tangent to it, the rim of a cone flush with it) ends there.
+            let first = hits.points.iter().find(|p| match classify(p.t, LINEAR_RESOLUTION) {
+                Comparison::Greater | Comparison::Within => true,
+                Comparison::Less => false,
+            });
+            let Some(first) = first else {
+                return Err(FeatureError::Parameter(ParameterError::EndNotReached(
+                    ahead.swept.names.to_vec(),
+                )));
+            };
+            let uv = match crossings.last() {
+                Some(&(previous, _)) => surface.unrolled(first.uv, previous),
+                None => first.uv,
+            };
+            crossings.push((uv, first.position));
+        }
+        if winds(&surface, &crossings[first..]) {
+            return Err(unsupported());
         }
     }
     let hit = Box2::from_points(crossings.iter().map(|&(uv, _)| uv));
@@ -1688,7 +1753,7 @@ fn bodies_end(
     side: Course,
     motion: Option<Transform>,
 ) -> Result<SideEnd, FeatureError> {
-    let not_reached = || FeatureError::Parameter(ParameterError::EndNotReached(ahead.profile.to_vec()));
+    let not_reached = || FeatureError::Parameter(ParameterError::EndNotReached(ahead.swept.names.to_vec()));
     if bodies.is_empty() {
         return Err(not_reached());
     }
@@ -1888,8 +1953,8 @@ fn bounded_tools(
         .into_iter()
         .map(|body| Tool {
             body,
-            marker: marker(ctx, body, &profile.regions),
-            regions: profile.regions.clone(),
+            marker: marker(ctx, body, &profile.sources),
+            regions: profile.sources.clone(),
         })
         .collect())
 }
@@ -1934,8 +1999,8 @@ fn side_pieces(
             start: frame.origin() - own.direction * behind,
             far: frame.origin() + own.direction * reach,
             normal: own.normal,
-            name: ctx.created(side.end_role(), profile.regions.clone()),
-            regions: &profile.regions,
+            name: ctx.created(side.end_role(), profile.sources.clone()),
+            regions: &profile.sources,
         };
         Ok::<_, FeatureError>((tool, at))
     };

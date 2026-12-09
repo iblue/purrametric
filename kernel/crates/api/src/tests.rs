@@ -15,8 +15,8 @@ use pm_protocol::feature::{
     LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
     PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView,
-    SurfaceOrigin, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
-    VariedNumber, Vary,
+    SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven,
+    Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -5616,6 +5616,106 @@ fn drafts_of_two_sides_survive_the_file_and_a_second_draft_without_two_sides_is_
         quality: None,
     });
     assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+}
+
+#[test]
+fn a_thin_extrusion_survives_the_file_and_a_solid_writes_no_wall() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let with = |result: ProfileResult| FeatureSpec::Extrude {
+        profile: vec![region],
+        extent: ExtrudeExtent::OneSide {
+            end: EndCondition::Blind { length: 3.0 },
+        },
+        flip: false,
+        start: ExtrudeStart::Sketch,
+        draft: None,
+        second_draft: None,
+        direction: None,
+        result,
+    };
+    let wall = ThinWallSpec::TwoSides { front: 1.0, back: 0.5 };
+    let thin = with(ProfileResult::Thin {
+        operation: ToolOperation::NewBody,
+        wall,
+    });
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: thin.clone(),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(built.features[1].status, FeatureStatus::Ok);
+    assert_eq!(built.features[1].spec, thin);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert_eq!(
+        file["features"][1]["thin"],
+        serde_json::json!({ "twoSides": { "front": 1.0, "back": 0.5 } })
+    );
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert_eq!(opened.features[1].status, FeatureStatus::Ok);
+    assert!(matches!(
+        opened.features[1].spec,
+        FeatureSpec::Extrude {
+            result: ProfileResult::Thin {
+                operation: ToolOperation::NewBody,
+                wall: w,
+            },
+            ..
+        } if w == wall
+    ));
+
+    // A wall with a surface as its operation is no feature.
+    let mut malformed = file.clone();
+    malformed["features"][1]["operation"] = serde_json::json!("surface");
+    let refused = Ui::new().refused(RequestBody::OpenPart {
+        content: malformed.to_string(),
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    // A wall thicker than half the rectangle on its inside fails and names the curve.
+    let (failed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: built.features[1].name,
+            spec: with(ProfileResult::Thin {
+                operation: ToolOperation::NewBody,
+                wall: ThinWallSpec::Back { thickness: 6.0 },
+            }),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[1].status else {
+        panic!("the wall is too thick")
+    };
+    assert_eq!(error.code, "Sketch.WallTooThick");
+    assert_eq!(error.objects.len(), 1);
+
+    // A solid writes no wall, as files written before features could build walls.
+    let (replaced, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: built.features[1].name,
+            spec: with(ProfileResult::Solid {
+                operation: ToolOperation::NewBody,
+            }),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(replaced.features[1].status, FeatureStatus::Ok);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert!(file["features"][1].get("thin").is_none(), "{content}");
 }
 
 #[test]

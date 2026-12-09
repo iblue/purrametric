@@ -1155,3 +1155,116 @@ fn the_expressions_of_an_old_feature_are_those_the_old_regeneration_evaluated() 
     let f = document::OldFeature::new(&sketch).expect("a feature");
     assert_eq!(f.expressions(), ["w/2"]);
 }
+
+/// The old sketch `F1` on the old front plane: the U of the lines `e1` from (0, 10) down to (0, 0), `e2` along the
+/// bottom to (20, 0) and `e3` up to (20, 10), and apart from it the line `e4` from (30, 0) up to (30, 10).
+fn u_and_line() -> Value {
+    json!({
+        "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": [
+            {"id": "p1", "x": 0, "y": 10}, {"id": "p2", "x": 0, "y": 0}, {"id": "p3", "x": 20, "y": 0},
+            {"id": "p4", "x": 20, "y": 10}, {"id": "p5", "x": 30, "y": 0}, {"id": "p6", "x": 30, "y": 10}
+        ],
+        "entities": [
+            {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}, {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"},
+            {"id": "e3", "type": "line", "p1": "p3", "p2": "p4"}, {"id": "e4", "type": "line", "p1": "p5", "p2": "p6"}
+        ],
+        "constraints": []
+    })
+}
+
+/// The old extrude `F2` of [`u_and_line`] by 5 with the walls `thin` and the block `located`.
+fn thin_extrude(thin: Value, located: Value) -> Value {
+    json!({"id": "F2", "type": "extrude", "op": "add", "end": "blind", "depth": 5, "sketch": "F1", "thin": thin,
+        "located": located})
+}
+
+/// The located chains of [`u_and_line`]: the U at the middle of `e1`, its old front outside (−x), and the line at the
+/// middle of `e4` with its old front towards `line_front`.
+fn chains(line_front: [f64; 3]) -> Value {
+    json!({"chains": [{"at": [0, 5, 0], "front": [-1, 0, 0]}, {"at": [30, 5, 0], "front": line_front}]})
+}
+
+#[test]
+fn an_old_thin_extrude_of_both_sides_is_one_symmetric_wall_of_every_curve() {
+    let both = translate(vec![
+        u_and_line(),
+        thin_extrude(json!({"thickness": 2, "side": "both"}), Value::Null),
+    ])
+    .expect("translated");
+    assert!(both.result.is_ok());
+    // The U 2 · 40 with its mitres, the line 2 · 10, each 5 high.
+    assert_volumes(&both, &[100.0, 400.0]);
+    assert_eq!(kinds(&both), ["Sketch", "Extrude"]);
+    let b = bounds(&both);
+    assert!((b.min.x + 1.0).abs() < 1e-9 && (b.max.x - 31.0).abs() < 1e-9, "{b:?}");
+}
+
+#[test]
+fn an_old_thin_extrude_of_one_side_keeps_every_wall_on_its_old_front_by_the_located_chains() {
+    // The line with its old front at +x and at −x: the U agrees with its new direction in both or in neither, the
+    // line in one of them, which becomes a second feature with the opposite side.
+    let mut counts = Vec::new();
+    for (line_front, far) in [([1.0, 0.0, 0.0], 32.0), ([-1.0, 0.0, 0.0], 30.0)] {
+        let thin = json!({"thickness": 2, "side": "front"});
+        let walls = translate(vec![u_and_line(), thin_extrude(thin, chains(line_front))]).expect("translated");
+        assert!(walls.result.is_ok());
+        // The U outside, 24 · 12 less 20 · 10, and the line, each 5 high.
+        assert_volumes(&walls, &[100.0, 440.0]);
+        let b = bounds(&walls);
+        assert!((b.min.x + 2.0).abs() < 1e-9 && (b.max.x - far).abs() < 1e-9, "{b:?}");
+        counts.push(kinds(&walls).len());
+    }
+    counts.sort();
+    assert_eq!(
+        counts,
+        [2, 3],
+        "one extrude where the chains agree, two where they do not"
+    );
+
+    // The old back is the other side of every chain.
+    let thin = json!({"thickness": 2, "side": "back"});
+    let back = translate(vec![u_and_line(), thin_extrude(thin, chains([1.0, 0.0, 0.0]))]).expect("translated");
+    assert_volumes(&back, &[100.0, 360.0]);
+    let b = bounds(&back);
+    assert!(b.min.x.abs() < 1e-9 && (b.max.x - 30.0).abs() < 1e-9, "{b:?}");
+}
+
+#[test]
+fn an_old_thin_extrude_of_one_side_without_located_chains_is_not_translated() {
+    let thin = json!({"thickness": 2, "side": "front"});
+    let unlocated = translate(vec![u_and_line(), thin_extrude(thin.clone(), Value::Null)]);
+    assert!(matches!(unlocated, Err(TranslationError::Query(_))));
+    // A chain the block does not locate, and a point far from every chain.
+    let one = json!({"chains": [{"at": [0, 5, 0], "front": [-1, 0, 0]}]});
+    let partly = translate(vec![u_and_line(), thin_extrude(thin.clone(), one)]);
+    assert!(matches!(partly, Err(TranslationError::Query(_))));
+    let far = json!({"chains": [{"at": [0, 5, 0], "front": [-1, 0, 0]}, {"at": [60, 5, 0], "front": [1, 0, 0]}]});
+    let beside = translate(vec![u_and_line(), thin_extrude(thin, far)]);
+    assert!(matches!(beside, Err(TranslationError::Query(_))));
+}
+
+#[test]
+fn an_old_thin_revolve_turns_the_walls_of_its_curves_but_the_axis() {
+    // The bottom from the axis to (10, 0) and the side up to (10, 20), the axis the line e3 along y.
+    let sketch = json!({
+        "id": "F1", "type": "sketch", "plane": {"kind": "std", "id": "front"},
+        "points": [
+            {"id": "p1", "x": 0, "y": 0}, {"id": "p2", "x": 10, "y": 0}, {"id": "p3", "x": 10, "y": 20},
+            {"id": "p4", "x": 0, "y": 30}
+        ],
+        "entities": [
+            {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}, {"id": "e2", "type": "line", "p1": "p2", "p2": "p3"},
+            {"id": "e3", "type": "line", "p1": "p1", "p2": "p4"}
+        ],
+        "constraints": []
+    });
+    let revolve = json!({"id": "F2", "type": "revolve", "op": "add", "sketch": "F1", "axis": "e3", "angle": 360,
+        "thin": {"thickness": 1.5, "side": "both"}});
+    let cup = translate(vec![sketch, revolve]).expect("translated");
+    assert!(cup.result.is_ok());
+    // Symmetric about the two lines: a disc of radius 10.75 from −0.75 to 0.75 and a tube between the radii 9.25 and
+    // 10.75 from 0.75 to 20.
+    let expected = std::f64::consts::PI * (10.75 * 10.75 * 1.5 + (10.75 * 10.75 - 9.25 * 9.25) * 19.25);
+    assert_volumes(&cup, &[expected]);
+}

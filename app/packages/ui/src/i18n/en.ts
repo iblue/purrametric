@@ -558,6 +558,17 @@ export const en = {
   'toolBody.result.surface': 'Surface',
   'toolBody.result.solidTip': 'Builds solid bodies from the areas of the regions.',
   'toolBody.result.surfaceTip': 'Builds surfaces from the outlines of the regions and from curves, without caps.',
+  'toolBody.result.thin': 'Thin',
+  'toolBody.result.thinTip':
+    'Builds solid bodies from a wall along the outlines of the regions and along curves, of the thickness you set.',
+  'thin.section': 'Thin',
+  'thin.thickness': 'Thickness',
+  'thin.secondThickness': 'Thickness behind',
+  'thin.side': 'Side',
+  'thin.side.front': 'In front',
+  'thin.side.back': 'Behind',
+  'thin.side.symmetric': 'Both sides',
+  'thin.side.twoSides': 'Two thicknesses',
   'extent.label': 'End condition',
   'extent.blind': 'Blind',
   'extent.twoSides': 'Two directions',
@@ -1055,6 +1066,7 @@ export const en = {
   'parameter.upToOffset': 'Offset from the reference',
   'parameter.modifiedPlace': 'Place of a modified instance',
   'parameter.thickness': 'Thickness',
+  'parameter.secondThickness': 'Second thickness',
   'parameter.strength': 'Strength',
   'parameter.vector': 'Vector',
   'parameter.factor': 'Factor',
@@ -1502,6 +1514,7 @@ export const en = {
   'error.Parameter.SectionsOpenAndClosed':
     'Some sections are open chains of curves and others are closed. A loft runs through closed sections or through ' +
     'open ones, not both.',
+  'error.Parameter.ThinLoft': 'A loft cannot build a thin wall. Choose solid or surface.',
   'error.Parameter.StartNotOnSection':
     'The start is no point of a section at a corner of its outer boundary. Pick such a corner, or none.',
   'error.Parameter.ConnectionNotOnSection':
@@ -1894,6 +1907,14 @@ export const en = {
   'error.Sketch.NotOffsettable':
     'The offset of {o0} degenerates: an arc would vanish, or neighbours no longer meet. Choose a smaller distance or ' +
     'the other side.',
+  'error.Sketch.WallTooThick':
+    'The wall is too thick for {o0}: its offset would vanish or turn inside out. Choose a smaller thickness or the ' +
+    'other side.',
+  'error.Sketch.WallCornerOpen':
+    'The offsets of {o0} and {o1} do not meet at their corner, so the wall cannot be closed there. Choose another ' +
+    'thickness or side, or round the corner.',
+  'error.Sketch.WallReverses':
+    '{o0} and {o1} turn back on each other at their corner, so the wall has no outside there. Change the corner.',
   'error.Sketch.KnotMultiplicity':
     'A point there would make {o0} less smooth than its degree allows. Raise its degree first, or choose another place.',
   'error.Sketch.DegreeLimit': '{o0} already has the highest degree.',

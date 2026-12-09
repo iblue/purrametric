@@ -485,6 +485,7 @@ describe('Shell', () => {
     const kinds = screen.getAllByRole('option').filter((option) => option.closest('.pm-select') !== null);
     expect(kinds.map((option) => option.textContent)).toEqual([
       t('toolBody.result.solid'),
+      t('toolBody.result.thin'),
       t('toolBody.result.surface'),
     ]);
     expect(kinds.every((option) => option.querySelector('svg') !== null)).toBe(true);
@@ -494,6 +495,29 @@ describe('Shell', () => {
     await waitFor(() => expect(screen.queryByRole('radiogroup', { name: t('toolBody.operation') })).toBeNull());
     expect(screen.getByRole('listbox', { name: t('toolBody.contours') })).not.toBeNull();
     expect(builds.textContent).toBe(t('toolBody.result.surface'));
+  });
+
+  it('builds a wall by the list of the profile, with the operation of solids, a thickness and its side', async () => {
+    const { app } = renderShell();
+    const spec = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' ? mode.draft.spec : null;
+    };
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    fireEvent.click(await screen.findByRole('combobox', { name: t('toolBody.result') }));
+    fireEvent.pointerDown(screen.getByRole('option', { name: t('toolBody.result.thin') }));
+    expect(spec()).toMatchObject({ result: { type: 'thin', wall: { type: 'front' } } });
+    expect(screen.getByRole('radiogroup', { name: t('toolBody.operation') })).not.toBeNull();
+    expect(screen.getByRole('listbox', { name: t('toolBody.contours') })).not.toBeNull();
+    const thickness = screen.getByRole('textbox', { name: (name) => name.startsWith(t('thin.thickness')) });
+    fireEvent.change(thickness, { target: { value: '3' } });
+    expect(spec()).toMatchObject({ result: { wall: { type: 'front', thickness: 3 } } });
+    expect(screen.queryByRole('textbox', { name: (name) => name.startsWith(t('thin.secondThickness')) })).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: t('thin.side') }), { target: { value: 'twoSides' } });
+    expect(spec()).toMatchObject({ result: { wall: { type: 'twoSides', front: 3, back: 3 } } });
+    const second = screen.getByRole('textbox', { name: (name) => name.startsWith(t('thin.secondThickness')) });
+    fireEvent.change(second, { target: { value: '1' } });
+    expect(spec()).toMatchObject({ result: { wall: { type: 'twoSides', front: 3, back: 1 } } });
   });
 
   it('shows a draft of sheets in full and one of solids as a ghost, until the user chooses a mode for what it builds', async () => {
