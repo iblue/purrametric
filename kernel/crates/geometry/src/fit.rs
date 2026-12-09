@@ -24,13 +24,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_numerics::{
-    FIT_ACCURACY, InnerProductSpace, SolveError, SymmetricEnvelope, Vec2, Vec3, Vector, compare_exact, larger_exact,
-    largest_exact,
+    Cholesky, FIT_ACCURACY, InnerProductSpace, SolveError, SymmetricEnvelope, Vec2, Vec3, Vector, compare_exact,
+    larger_exact, largest_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
-use crate::eval::SurfaceEval;
-use crate::knots::{KnotVector, NurbsError};
+use crate::knots::{Basis, KnotVector, NurbsError};
 use crate::nurbs::Nurbs;
 use crate::nurbs_surface::NurbsSurface;
 
@@ -217,6 +216,32 @@ impl Place {
         out.push(spans[spans.len() - 1]);
         out
     }
+
+    /// The interval and the bits of the fraction: the same place has the same key, and as the fraction is not
+    /// negative, the keys order the places as their parameters.
+    fn key(self) -> (usize, u64) {
+        (self.interval, self.fraction.to_bits())
+    }
+
+    /// The index in `old` of every place of `new` that `old` holds too, the same interval and the same fraction to
+    /// the bit; empty for the others.
+    ///
+    /// # Preconditions
+    /// `new` and `old` ascend, as the places of a round do; otherwise a place both hold may be missed.
+    ///
+    /// # Cost
+    /// O(len(new) + len(old)), one allocation.
+    fn matched(new: &[Place], old: &[Place]) -> Vec<Option<usize>> {
+        let mut at = 0;
+        new.iter()
+            .map(|p| {
+                while at < old.len() && old[at].key() < p.key() {
+                    at += 1;
+                }
+                (at < old.len() && old[at].key() == p.key()).then_some(at)
+            })
+            .collect()
+    }
 }
 
 /// The places and parameters of a fit with its exact points, computed once per place.
@@ -234,7 +259,7 @@ impl<P: FitPoint, F: Fn(f64) -> Result<P, SolveError>> Places<'_, F, P> {
 
     /// The exact point at a place.
     fn exact(&mut self, p: Place) -> Result<P, SolveError> {
-        let key = (p.interval, p.fraction.to_bits());
+        let key = p.key();
         if let Some(&x) = self.known.get(&key) {
             return Ok(x);
         }
@@ -255,8 +280,11 @@ fn within(from: Place, to: Place, k: usize, half: bool) -> Place {
     }
 }
 
-/// The control points of the free part by least squares on the exact points `samples` (parameter and point), with the
-/// normal equations, see the module. The control point of index i is `points[i + offset]`.
+/// The least squares of a round of a fit along one direction at the parameters of its samples, with the normal
+/// equations, see the module: the rows of the collocation matrix and the decomposition of the normal equations, which
+/// every set of exact points at the same parameters shares. [`Design::solve`] fits one set; a fit of a surface solves
+/// every row of its samples along u with one design and every column of control points along v with another. The
+/// control point of index i is `points[i + offset]`.
 ///
 /// The normal equations are built within their envelope ([`SymmetricEnvelope`]): a row of the collocation matrix
 /// couples only the free points of the degree + 1 control points of its span, so row i of AᵀA reaches left only to
@@ -267,90 +295,173 @@ fn within(from: Place, to: Place, k: usize, half: bool) -> Place {
 /// halves spans, their points count twice per length in the next, and the refinement carries the fit where it is
 /// hard. A halved span takes weight from its neighbour, whose error rises a little.
 ///
-/// # Errors
-/// [`SolveError::Singular`] if the normal equations are singular.
-///
-/// # Cost
-/// O(samples · (degree + 1)²) for the rows and the sums, the decomposition within the envelope, O(n · (degree + 1)²)
-/// for n free points of an open fit; a solve of O(n · (degree + 1)) per coordinate; allocations of the rows, the
-/// envelope and the right-hand sides, none per sample.
-fn least_squares<P: FitPoint>(
-    knots: &KnotVector,
-    points: &[Affine<P>],
+/// Invariant: `bases` and `ends` hold one entry per sample; the entries of the row of sample s are
+/// `entries[ends[s − 1]..ends[s]]` (from 0 for the first), the free points it weighs with their coefficients; `cholesky`
+/// decomposes the normal equations of those rows, and is empty only where no point is free. Established by
+/// [`Design::new`].
+struct Design<'l, P> {
+    /// The control points as affine combinations of the free ones.
+    points: &'l [Affine<P>],
+    /// The offset of the index of the first control point in `points`.
     offset: isize,
+    /// The number of free control points.
     free: usize,
-    samples: &[(f64, P)],
-) -> Result<Vec<P>, SolveError> {
-    if free == 0 {
-        return Ok(Vec::new());
-    }
-    let mut entries: Vec<(usize, f64)> = Vec::with_capacity(samples.len() * (knots.degree() + 1));
-    let mut ends: Vec<usize> = Vec::with_capacity(samples.len());
-    let mut targets: Vec<P> = Vec::with_capacity(samples.len());
-    let mut first: Vec<usize> = (0..free).collect();
-    for &(t, exact) in samples {
-        let basis = knots.basis(t, 0);
-        let mut target = exact;
-        let begin = entries.len();
-        for r in 0..=knots.degree() {
-            let n = basis.at(0, r);
-            let point = &points[(basis.first() + r as isize + offset) as usize];
-            target = target - point.constant * n;
-            for &(i, c) in &point.terms {
-                match entries[begin..].iter_mut().find(|(j, _)| *j == i) {
-                    Some(e) => e.1 += n * c,
-                    None => entries.push((i, n * c)),
-                }
-            }
-        }
-        let row = &entries[begin..];
-        let lowest = row.iter().fold(free, |m, &(i, _)| m.min(i));
-        for &(i, _) in row {
-            first[i] = first[i].min(lowest);
-        }
-        ends.push(entries.len());
-        targets.push(target);
-    }
-    let mut normal = SymmetricEnvelope::zeros(first);
-    let mut rhs = vec![Vector::zeros(free); P::COORDINATES];
-    let mut begin = 0;
-    for (&end, target) in ends.iter().zip(&targets) {
-        let row = &entries[begin..end];
-        for &(i, ci) in row {
-            for &(j, cj) in row {
-                if j <= i {
-                    normal.add(i, j, ci * cj);
-                }
-            }
-            for (k, side) in rhs.iter_mut().enumerate() {
-                side[i] += ci * target.coordinate(k);
-            }
-        }
-        begin = end;
-    }
-    let cholesky = normal.cholesky()?;
-    let solved: Vec<Vector> = rhs.iter().map(|b| cholesky.solve(b)).collect();
-    Ok((0..free)
-        .map(|i| {
-            let c: Vec<f64> = solved.iter().map(|x| x[i]).collect();
-            P::from_coordinates(&c)
-        })
-        .collect())
+    /// Per sample the index of its first basis function and the values of the degree + 1 that do not vanish.
+    bases: Vec<(isize, [f64; FIT_DEGREE + 1])>,
+    /// The rows of the collocation matrix in the free points, one after the other.
+    entries: Vec<(usize, f64)>,
+    /// Per sample the end of its row in `entries`.
+    ends: Vec<usize>,
+    /// The decomposition of the normal equations; none without a free point.
+    cholesky: Option<Cholesky>,
 }
 
-/// The point at `t` of the spline of a round of a fit with the free control points `solved`, laid as [`least_squares`]
-/// lays them: without building a [`Nurbs`], which would check its regularity, for a fit that only measures it.
+impl<'l, P: FitPoint> Design<'l, P> {
+    /// The least squares of the free points of `points` over `knots` at the parameters `ts` of the samples.
+    ///
+    /// # Preconditions
+    /// `knots` have the degree [`FIT_DEGREE`] and hold every parameter of `ts` in their range; `points` hold the
+    /// control points of `knots` from index −`offset` on as a fit lays them.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] if the normal equations are singular.
+    ///
+    /// # Cost
+    /// O(samples · (degree + 1)²) for the rows and the sums, the decomposition within the envelope, O(n · (degree +
+    /// 1)²) for n free points of an open fit; allocations of the rows and the envelope, none per sample.
+    fn new(
+        knots: &KnotVector,
+        points: &'l [Affine<P>],
+        offset: isize,
+        free: usize,
+        ts: &[f64],
+    ) -> Result<Design<'l, P>, SolveError> {
+        assert_eq!(
+            knots.degree(),
+            FIT_DEGREE,
+            "a fit lays its points on knots of its degree"
+        );
+        let mut design = Design {
+            points,
+            offset,
+            free,
+            bases: Vec::with_capacity(ts.len()),
+            entries: Vec::with_capacity(ts.len() * (FIT_DEGREE + 1)),
+            ends: Vec::with_capacity(ts.len()),
+            cholesky: None,
+        };
+        if free == 0 {
+            return Ok(design);
+        }
+        let mut first: Vec<usize> = (0..free).collect();
+        for &t in ts {
+            let basis = knots.basis(t, 0);
+            let values: [f64; FIT_DEGREE + 1] = std::array::from_fn(|r| basis.at(0, r));
+            let begin = design.entries.len();
+            for (r, &n) in values.iter().enumerate() {
+                for &(i, c) in &design.point(basis.first(), r).terms {
+                    match design.entries[begin..].iter_mut().find(|(j, _)| *j == i) {
+                        Some(e) => e.1 += n * c,
+                        None => design.entries.push((i, n * c)),
+                    }
+                }
+            }
+            let row = &design.entries[begin..];
+            let lowest = row.iter().fold(free, |m, &(i, _)| m.min(i));
+            for &(i, _) in row {
+                first[i] = first[i].min(lowest);
+            }
+            design.ends.push(design.entries.len());
+            design.bases.push((basis.first(), values));
+        }
+        let mut normal = SymmetricEnvelope::zeros(first);
+        let mut begin = 0;
+        for &end in &design.ends {
+            let row = &design.entries[begin..end];
+            for &(i, ci) in row {
+                for &(j, cj) in row {
+                    if j <= i {
+                        normal.add(i, j, ci * cj);
+                    }
+                }
+            }
+            begin = end;
+        }
+        design.cholesky = Some(normal.cholesky()?);
+        Ok(design)
+    }
+
+    /// The control point r of the span whose first basis function is `first`.
+    fn point(&self, first: isize, r: usize) -> &'l Affine<P> {
+        let points: &'l [Affine<P>] = self.points;
+        &points[(first + r as isize + self.offset) as usize]
+    }
+
+    /// The free control points of the least squares on the exact points `exact`, one per sample in the order of the
+    /// parameters of the design.
+    ///
+    /// # Preconditions
+    /// `exact` has one point per sample of the design.
+    ///
+    /// # Cost
+    /// O(samples · (degree + 1)) for the right-hand sides, a solve of O(n · (degree + 1)) per coordinate for n free
+    /// points of an open fit; allocations of the right-hand sides and the result.
+    fn solve(&self, exact: &[P]) -> Vec<P> {
+        let Some(cholesky) = &self.cholesky else {
+            return Vec::new();
+        };
+        assert_eq!(
+            exact.len(),
+            self.bases.len(),
+            "one exact point per sample of the least squares"
+        );
+        let mut rhs = vec![Vector::zeros(self.free); P::COORDINATES];
+        let mut begin = 0;
+        for ((&end, &(first, values)), &point) in self.ends.iter().zip(&self.bases).zip(exact) {
+            let target = values
+                .iter()
+                .enumerate()
+                .fold(point, |target, (r, &n)| target - self.point(first, r).constant * n);
+            for &(i, ci) in &self.entries[begin..end] {
+                for (k, side) in rhs.iter_mut().enumerate() {
+                    side[i] += ci * target.coordinate(k);
+                }
+            }
+            begin = end;
+        }
+        let solved: Vec<Vector> = rhs.iter().map(|b| cholesky.solve(b)).collect();
+        (0..self.free)
+            .map(|i| {
+                let c: Vec<f64> = solved.iter().map(|x| x[i]).collect();
+                P::from_coordinates(&c)
+            })
+            .collect()
+    }
+}
+
+/// The control points laid as `points` from the free points `solved` of a round of a fit, in their order.
 ///
 /// # Preconditions
-/// `solved` holds the free points of `points`; `t` lies in the range of `knots`.
+/// `solved` holds the free points of `points`.
 ///
 /// # Cost
-/// One evaluation of the basis, no allocation.
-fn spline_at<P: FitPoint>(knots: &KnotVector, points: &[Affine<P>], offset: isize, solved: &[P], t: f64) -> P {
-    let basis = knots.basis(t, 0);
-    (0..=knots.degree()).fold(P::ZERO, |sum, r| {
-        let point = &points[(basis.first() + r as isize + offset) as usize];
-        sum + point.value(solved) * basis.at(0, r)
+/// One affine combination per control point, one allocation.
+fn laid_values<P: FitPoint>(points: &[Affine<P>], solved: &[P]) -> Vec<P> {
+    points.iter().map(|p| p.value(solved)).collect()
+}
+
+/// The point of the spline of a round of a fit at the parameter whose basis is `basis`, with its control points
+/// `values` laid by [`laid_values`] from index −`offset` on: without building a [`Nurbs`], which would check its
+/// regularity, for a fit that only measures it. One basis serves every spline over the same knots at its parameter.
+///
+/// # Preconditions
+/// `basis` is that of the knots of the round at a parameter in their range.
+///
+/// # Cost
+/// degree + 1 weighed points, no allocation.
+fn spline_at<P: FitPoint>(basis: &Basis, values: &[P], offset: isize) -> P {
+    (0..=FIT_DEGREE).fold(P::ZERO, |sum, r| {
+        sum + values[(basis.first() + r as isize + offset) as usize] * basis.at(0, r)
     })
 }
 
@@ -415,16 +526,14 @@ fn refine<P: FitPoint>(
                 spans = Place::halved(&spans, |_| true);
                 continue;
             };
-            let mut samples = Vec::with_capacity(n * FIT_SAMPLES_PER_SPAN + 1);
-            for w in spans.windows(2) {
-                for k in 0..FIT_SAMPLES_PER_SPAN {
-                    let p = within(w[0], w[1], k, false);
-                    samples.push((places.t(p), places.exact(p)?));
-                }
+            let (mut sample_ts, mut samples) = (Vec::with_capacity(n * FIT_SAMPLES_PER_SPAN + 1), Vec::new());
+            for p in sample_places(&spans) {
+                sample_ts.push(places.t(p));
+                samples.push(places.exact(p)?);
             }
-            samples.push((ts[n], places.exact(spans[n])?));
             // Held before anything is measured, so that the deviation of the spline that is returned holds the move.
-            let solved: Vec<P> = least_squares(&knots, &points, offset, free, &samples)?
+            let solved: Vec<P> = Design::new(&knots, &points, offset, free, &sample_ts)?
+                .solve(&samples)
                 .into_iter()
                 .map(&hold)
                 .collect();
@@ -713,13 +822,14 @@ impl Progress {
 
 /// The most patches (pairs of a span in u and a span in v) of a fit of a surface. Guards against endless refinement
 /// where a fit does not converge, and bounds its memory: the exact points of a round, about 4 ·
-/// [`FIT_SAMPLES_PER_SPAN`]² per patch at 56 bytes with their key, stay below 256 MB. Sized by the largest smooth case:
+/// [`FIT_SAMPLES_PER_SPAN`]² per patch at 24 bytes, with those of the round before while they are taken over, stay
+/// below 256 MB. Sized by the largest smooth case:
 /// a face of a blend about a circular edge at the edge of the model space needs about half of [`FIT_MAX_SPANS`] spans
 /// along the edge (see there) and a few dozen across, the arc of its section; the limit leaves twice that as reserve.
 pub const FIT_MAX_PATCHES: usize = 1 << 16;
 
-/// The places of the samples along one direction of a round of a fit of a surface: [`FIT_SAMPLES_PER_SPAN`] per span
-/// from its start ([`within`]), and the end of the last span.
+/// The places of the samples of a round of a fit along one direction: [`FIT_SAMPLES_PER_SPAN`] per span from its start
+/// ([`within`]), and the end of the last span.
 ///
 /// # Preconditions
 /// `spans` holds at least two places.
@@ -730,6 +840,88 @@ fn sample_places(spans: &[Place]) -> Vec<Place> {
     }
     places.push(spans[spans.len() - 1]);
     places
+}
+
+/// The places of a round of a fit of a surface along one direction, in ascending order: the sample of index m
+/// ([`sample_places`]) at 2m, and the place between it and the next sample ([`within`] by half a step) at 2m + 1.
+///
+/// # Preconditions
+/// `spans` holds at least two places.
+///
+/// # Cost
+/// One allocation of 2 · [`FIT_SAMPLES_PER_SPAN`] places per span.
+fn round_places(spans: &[Place]) -> Vec<Place> {
+    let mut places = Vec::with_capacity(2 * (spans.len() - 1) * FIT_SAMPLES_PER_SPAN + 1);
+    for w in spans.windows(2) {
+        for k in 0..FIT_SAMPLES_PER_SPAN {
+            places.extend([within(w[0], w[1], k, false), within(w[0], w[1], k, true)]);
+        }
+    }
+    places.push(spans[spans.len() - 1]);
+    places
+}
+
+/// The exact points of a round of a fit of a surface at every pair of its places ([`round_places`] in u and in v):
+/// the samples, the places between them and the places between them in both directions, which the least squares and
+/// the measurement of the round read.
+///
+/// Invariant: `points` holds `exact` at (`u[i]`, `v[j]`) at i · `v.len()` + j. Established by [`ExactGrid::of`].
+struct ExactGrid {
+    /// The places in u.
+    u: Vec<Place>,
+    /// The places in v.
+    v: Vec<Place>,
+    /// The exact points, row by row in u.
+    points: Vec<Vec3>,
+}
+
+impl ExactGrid {
+    /// The grid of no place, before the first round.
+    const EMPTY: ExactGrid = ExactGrid {
+        u: Vec::new(),
+        v: Vec::new(),
+        points: Vec::new(),
+    };
+
+    /// The exact points at every pair of the places `u` and `v`: taken from the grid of the round before, `previous`,
+    /// where it holds both places, else `exact` at their parameters between the breaks (u by `breaks.0`, v by
+    /// `breaks.1`), row by row in u. A place of a halved span is a sample of the next round, and a span not halved keeps
+    /// its places, so every exact point is computed once over all rounds.
+    ///
+    /// # Preconditions
+    /// `u` and `v` ascend, as the places of a round do.
+    ///
+    /// # Errors
+    /// The error of `exact` at the first pair, row by row, where it fails.
+    ///
+    /// # Cost
+    /// `exact` per new pair; one allocation of the points.
+    fn of(
+        u: Vec<Place>,
+        v: Vec<Place>,
+        breaks: (&[f64], &[f64]),
+        previous: &ExactGrid,
+        exact: &impl Fn(f64, f64) -> Result<Vec3, SolveError>,
+    ) -> Result<ExactGrid, SolveError> {
+        let (old_u, old_v) = (Place::matched(&u, &previous.u), Place::matched(&v, &previous.v));
+        let tv: Vec<f64> = v.iter().map(|p| p.t(breaks.1)).collect();
+        let mut points = Vec::with_capacity(u.len() * v.len());
+        for (place, &old_i) in u.iter().zip(&old_u) {
+            let tu = place.t(breaks.0);
+            for (&t, &old_j) in tv.iter().zip(&old_v) {
+                points.push(match (old_i, old_j) {
+                    (Some(i), Some(j)) => previous.at(i, j),
+                    _ => exact(tu, t)?,
+                });
+            }
+        }
+        Ok(ExactGrid { u, v, points })
+    }
+
+    /// The exact point at (`u[i]`, `v[j]`).
+    fn at(&self, i: usize, j: usize) -> Vec3 {
+        self.points[i * self.v.len() + j]
+    }
 }
 
 /// The knots and control points of one direction of a round of a fit of a surface, open or periodic without a winding
@@ -783,9 +975,10 @@ impl NurbsSurface {
     /// [`SolveError::Singular`] if the least squares have no unique solution.
     ///
     /// # Cost
-    /// Per round `exact` at about 4 · [`FIT_SAMPLES_PER_SPAN`]² places per patch (each once over all rounds), one solve
-    /// of the normal equations along u per row of samples and one along v per column of control points, and the
-    /// surface at 3 · [`FIT_SAMPLES_PER_SPAN`]² places per patch.
+    /// Per round `exact` at about 4 · [`FIT_SAMPLES_PER_SPAN`]² places per patch (each once over all rounds), the
+    /// normal equations decomposed once along u and once along v, one solve along u per row of samples and one along
+    /// v per column of control points, and the surface at 3 · [`FIT_SAMPLES_PER_SPAN`]² places per patch on grids of
+    /// its parameters ([`NurbsSurface::grid`]), a basis per parameter.
     ///
     /// # Examples
     /// ```
@@ -817,20 +1010,14 @@ impl NurbsSurface {
                 );
             }
             Trace::count(pm_trace::Counter::Fits, 1);
-            // The exact points by their places in both directions, computed once over all rounds.
-            let mut known: BTreeMap<[(usize, u64); 2], Vec3> = BTreeMap::new();
-            let mut point = |u: Place, v: Place| -> Result<Vec3, SolveError> {
-                let key = [(u.interval, u.fraction.to_bits()), (v.interval, v.fraction.to_bits())];
-                if let Some(&x) = known.get(&key) {
-                    return Ok(x);
-                }
-                let x = exact(u.t(&u_breaks), v.t(&v_breaks))?;
-                known.insert(key, x);
-                Ok(x)
-            };
+            // The exact points of the last round, which the next takes over at the places it shares with it.
+            let mut known = ExactGrid::EMPTY;
             let start = |breaks: &[f64]| -> Vec<Place> { (0..breaks.len()).map(Place::start).collect() };
             let (mut us, mut vs) = (start(&u_breaks), start(&v_breaks));
             let mut irregular = 0;
+            // Place m of the samples of a direction is place 2m of the round, the place after it between the samples
+            // 2m + 1 ([`round_places`]).
+            let (sample, between) = (|m: usize| 2 * m, |m: usize| 2 * m + 1);
             loop {
                 let (nu, nv) = (us.len() - 1, vs.len() - 1);
                 if nu > FIT_MAX_SPANS || nv > FIT_MAX_SPANS || nu * nv > FIT_MAX_PATCHES {
@@ -847,54 +1034,76 @@ impl NurbsSurface {
                 };
                 let (u_knots, u_points, u_offset, u_free) = along_u;
                 let (v_knots, v_points, v_offset, v_free) = along_v;
-                let (u_samples, v_samples) = (sample_places(&us), sample_places(&vs));
-                let v_between: Vec<Place> = vs
-                    .windows(2)
-                    .flat_map(|w| (0..FIT_SAMPLES_PER_SPAN).map(move |l| within(w[0], w[1], l, true)))
-                    .collect();
-                // Every row fitted along u: at the samples in v, for the columns, and between them, for the deviation
-                // of the columns.
-                let mut row_at = |v: Place| -> Result<Vec<Vec3>, SolveError> {
-                    let samples = u_samples
-                        .iter()
-                        .map(|&u| Ok((u.t(&u_breaks), point(u, v)?)))
-                        .collect::<Result<Vec<_>, SolveError>>()?;
-                    least_squares(&u_knots, &u_points, u_offset, u_free, &samples)
+                let grid = ExactGrid::of(
+                    round_places(&us),
+                    round_places(&vs),
+                    (&u_breaks, &v_breaks),
+                    &known,
+                    &exact,
+                )?;
+                // The parameters of the places of the round in each direction: of the samples, with the end of the last
+                // span, and between them.
+                let parameters = |places: &[Place], breaks: &[f64], of: fn(usize) -> usize, count: usize| -> Vec<f64> {
+                    (0..count).map(|m| places[of(m)].t(breaks)).collect()
                 };
-                let rows = v_samples.iter().map(|&v| row_at(v)).collect::<Result<Vec<_>, _>>()?;
-                let rows_between = v_between.iter().map(|&v| row_at(v)).collect::<Result<Vec<_>, _>>()?;
-                // Every column of the control points of the rows fitted along v.
-                let ts: Vec<f64> = v_samples.iter().map(|v| v.t(&v_breaks)).collect();
-                let mut columns = Vec::with_capacity(u_free);
-                for i in 0..u_free {
-                    let samples: Vec<(f64, Vec3)> = ts.iter().zip(&rows).map(|(&t, row)| (t, row[i])).collect();
-                    columns.push(least_squares(&v_knots, &v_points, v_offset, v_free, &samples)?);
-                }
+                let (u_samples, v_samples) = (nu * FIT_SAMPLES_PER_SPAN + 1, nv * FIT_SAMPLES_PER_SPAN + 1);
+                let (u_between, v_between) = (u_samples - 1, v_samples - 1);
+                let tu_samples = parameters(&grid.u, &u_breaks, sample, u_samples);
+                let tu_between = parameters(&grid.u, &u_breaks, between, u_between);
+                let tv_samples = parameters(&grid.v, &v_breaks, sample, v_samples);
+                let tv_between = parameters(&grid.v, &v_breaks, between, v_between);
+                // Every row fitted along u, all with one least squares: at the samples in v, for the columns, and
+                // between them, for the deviation of the columns.
+                let rows_along_u = Design::new(&u_knots, &u_points, u_offset, u_free, &tu_samples)?;
+                let row_at = |j: usize| -> Vec<Vec3> {
+                    let exact: Vec<Vec3> = (0..u_samples).map(|m| grid.at(sample(m), j)).collect();
+                    rows_along_u.solve(&exact)
+                };
+                let rows: Vec<Vec<Vec3>> = (0..v_samples).map(|m| row_at(sample(m))).collect();
+                let rows_between: Vec<Vec<Vec3>> = (0..v_between).map(|m| row_at(between(m))).collect();
+                // Every column of the control points of the rows fitted along v, all with one least squares.
+                let columns_along_v = Design::new(&v_knots, &v_points, v_offset, v_free, &tv_samples)?;
+                let columns: Vec<Vec<Vec3>> = (0..u_free)
+                    .map(|i| {
+                        let points: Vec<Vec3> = rows.iter().map(|row| row[i]).collect();
+                        columns_along_v.solve(&points)
+                    })
+                    .collect();
                 // How far each direction alone misses: per span in u the rows between their places, per span in v the
                 // columns against the rows fitted between their places. The fit deviates from `exact` by at most the
                 // sum of both, as the basis functions in u sum to 1 and are not negative.
+                let laid_rows: Vec<(usize, Vec<Vec3>)> = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(m, row)| (sample(m), laid_values(&u_points, row)))
+                    .chain(
+                        rows_between
+                            .iter()
+                            .enumerate()
+                            .map(|(m, row)| (between(m), laid_values(&u_points, row))),
+                    )
+                    .collect();
                 let mut along_u = vec![0.0; nu];
-                for (i, w) in us.windows(2).enumerate() {
-                    for k in 0..FIT_SAMPLES_PER_SPAN {
-                        let u = within(w[0], w[1], k, true);
-                        let t = u.t(&u_breaks);
-                        for (&v, row) in v_samples.iter().zip(&rows).chain(v_between.iter().zip(&rows_between)) {
-                            along_u[i] = larger_exact(
-                                along_u[i],
-                                spline_at(&u_knots, &u_points, u_offset, row, t).dist(point(u, v)?),
-                                "deviations of the rows in one span, the largest of which is its error; a tie changes \
-                                 nothing",
-                            );
-                        }
+                for (m, &t) in tu_between.iter().enumerate() {
+                    let (i, basis) = (m / FIT_SAMPLES_PER_SPAN, u_knots.basis(t, 0));
+                    for (j, row) in &laid_rows {
+                        along_u[i] = larger_exact(
+                            along_u[i],
+                            spline_at(&basis, row, u_offset).dist(grid.at(between(m), *j)),
+                            "deviations of the rows in one span, the largest of which is its error; a tie changes \
+                             nothing",
+                        );
                     }
                 }
+                let laid_columns: Vec<Vec<Vec3>> =
+                    columns.iter().map(|column| laid_values(&v_points, column)).collect();
                 let mut along_v = vec![0.0; nv];
-                for (index, (&v, row)) in v_between.iter().zip(&rows_between).enumerate() {
-                    let (j, t) = (index / FIT_SAMPLES_PER_SPAN, v.t(&v_breaks));
-                    for (column, &exact) in columns.iter().zip(row) {
+                for (m, (&t, row)) in tv_between.iter().zip(&rows_between).enumerate() {
+                    let (j, basis) = (m / FIT_SAMPLES_PER_SPAN, v_knots.basis(t, 0));
+                    for (column, &exact) in laid_columns.iter().zip(row) {
                         along_v[j] = larger_exact(
                             along_v[j],
-                            spline_at(&v_knots, &v_points, v_offset, column, t).dist(exact),
+                            spline_at(&basis, column, v_offset).dist(exact),
                             "deviations of the columns in one span, the largest of which is its error; a tie changes \
                              nothing",
                         );
@@ -909,6 +1118,7 @@ impl NurbsSurface {
                         irregular += 1;
                         us = Place::halved(&us, |_| true);
                         vs = Place::halved(&vs, |_| true);
+                        known = grid;
                         continue;
                     }
                     Err(other) => return Err(refinement_failed(other)),
@@ -923,31 +1133,35 @@ impl NurbsSurface {
                          it",
                     ) != Ordering::Greater
                 };
-                let (mut split_u, mut split_v) = (vec![false; nu], vec![false; nv]);
-                let mut error: f64 = 0.0;
-                for (i, uw) in us.windows(2).enumerate() {
-                    for (j, vw) in vs.windows(2).enumerate() {
-                        let mut deviation = |between_u: bool, between_v: bool| -> Result<f64, SolveError> {
-                            let mut worst: f64 = 0.0;
-                            for k in 0..FIT_SAMPLES_PER_SPAN {
-                                let u = within(uw[0], uw[1], k, between_u);
-                                for l in 0..FIT_SAMPLES_PER_SPAN {
-                                    let v = within(vw[0], vw[1], l, between_v);
-                                    worst = larger_exact(
-                                        worst,
-                                        surface.eval(u.t(&u_breaks), v.t(&v_breaks)).dist(point(u, v)?),
-                                        "deviations of one patch, the largest of which is its error; a tie changes \
-                                         nothing",
-                                    );
-                                }
-                            }
-                            Ok(worst)
-                        };
-                        let patch = largest_exact(
-                            [deviation(true, false)?, deviation(false, true)?, deviation(true, true)?],
-                            0.0,
+                // The deviation of every patch from `exact` at its places between the samples along u (at the samples
+                // in v), along v, and between them in both directions: the surface on three grids of its parameters.
+                // The sample at the end of the last span starts no patch.
+                let mut patches = vec![0.0; nu * nv];
+                let (u_starts, v_starts) = (&tu_samples[..u_between], &tv_samples[..v_between]);
+                for (us_of, u_place, vs_of, v_place) in [
+                    (
+                        &tu_between[..],
+                        between as fn(usize) -> usize,
+                        v_starts,
+                        sample as fn(usize) -> usize,
+                    ),
+                    (u_starts, sample, &tv_between[..], between),
+                    (&tu_between[..], between, &tv_between[..], between),
+                ] {
+                    surface.grid(us_of, vs_of, 0).for_each(|a, b, at| {
+                        let patch = &mut patches[a / FIT_SAMPLES_PER_SPAN * nv + b / FIT_SAMPLES_PER_SPAN];
+                        *patch = larger_exact(
+                            *patch,
+                            at.at(0, 0).dist(grid.at(u_place(a), v_place(b))),
                             "deviations of one patch, the largest of which is its error; a tie changes nothing",
                         );
+                    });
+                }
+                let (mut split_u, mut split_v) = (vec![false; nu], vec![false; nv]);
+                let mut error: f64 = 0.0;
+                for i in 0..nu {
+                    for j in 0..nv {
+                        let patch = patches[i * nv + j];
                         error = larger_exact(
                             error,
                             patch,
@@ -974,6 +1188,7 @@ impl NurbsSurface {
                 if meets(error) {
                     return Ok((surface, error));
                 }
+                known = grid;
                 let (mut i, mut j) = (0, 0);
                 us = Place::halved(&us, |_| {
                     i += 1;
@@ -995,6 +1210,7 @@ mod tests {
     use pm_numerics::{LINEAR_RESOLUTION, atan2, cos, sin};
 
     use super::*;
+    use crate::eval::SurfaceEval;
 
     /// A helix of radius 5 and pitch 3.
     fn helix(t: f64) -> Vec3 {
@@ -1274,6 +1490,39 @@ mod tests {
                 assert!(deviation <= FIT_TRUE_ACCURACY, "{deviation} at ({u}, {v})");
             }
         }
+    }
+
+    #[test]
+    fn every_exact_point_of_a_fit_of_a_surface_is_computed_once_over_all_its_rounds() {
+        // A tube whose radius waves fast along u: several rounds, which halve spans in both directions.
+        let asked = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        let (_, measured) = NurbsSurface::fit(breaks(2, 2.0), vec![-1.0, 2.0], [false; 2], |u, v| {
+            assert!(
+                asked.borrow_mut().insert((u.to_bits(), v.to_bits())),
+                "({u}, {v}) asked twice"
+            );
+            let r = 4.0 + 0.5 * sin(3.0 * v) + 0.3 * cos(9.0 * u);
+            Ok(Vec3::new(r * cos(u), r * sin(u), v))
+        })
+        .expect("a smooth surface");
+        assert!(measured <= FIT_ACCURACY, "{measured}");
+        assert!(asked.borrow().len() > 1000, "more than one round");
+    }
+
+    #[test]
+    fn places_are_matched_where_both_rounds_hold_them() {
+        let place = |interval: usize, fraction: f64| Place { interval, fraction };
+        let old = [place(0, 0.0), place(0, 0.5), place(1, 0.0), place(1, 0.25)];
+        let new = [
+            place(0, 0.0),
+            place(0, 0.25),
+            place(0, 0.5),
+            place(1, 0.25),
+            place(2, 0.0),
+        ];
+        assert_eq!(Place::matched(&new, &old), vec![Some(0), None, Some(1), Some(3), None]);
+        assert_eq!(Place::matched(&new, &[]), vec![None; 5]);
+        assert!(Place::matched(&[], &old).is_empty());
     }
 
     #[test]
