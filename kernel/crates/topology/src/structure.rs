@@ -3,7 +3,10 @@
 
 use pm_numerics::DisjointSets;
 
+use pm_geometry::BlendSection;
+
 use crate::ids::{BodyId, FaceId, ShellId};
+use crate::objects::{BlendKind, BlendSide};
 use crate::world::{World, local_invariant};
 
 impl World {
@@ -142,6 +145,10 @@ impl World {
     /// the other way. Surfaces, curves and parameters stay. `facing` is never changed for a single face, because
     /// the lanes of a single reversed face would run in the same direction as those of its neighbours.
     ///
+    /// The sides of a blend are those seen from outside the material, which the reversal turns round: the offsets of a
+    /// chamfer change places ([`BlendSection::swapped`]), and every lane along a contact curve records the other side
+    /// ([`BlendSide::other`]). So each support keeps its offset, and a course keeps the direction it reads in.
+    ///
     /// # Cost
     /// O(faces of the world) to find the faces, O(lanes of the shell) to reverse them.
     pub fn reverse_shell(&mut self, shell: ShellId) {
@@ -161,6 +168,9 @@ impl World {
         for &face in faces {
             let f = self.faces.get_mut(face);
             f.facing = f.facing.reversed();
+            if let Some(BlendKind::Section(section)) = &f.blend {
+                f.blend = Some(BlendKind::Section(BlendSection::swapped(section)));
+            }
             let loops = f.loops.clone();
             for r#loop in loops.iter() {
                 let l = self.loops.get_mut(r#loop);
@@ -169,6 +179,7 @@ impl World {
                 for lane in lanes.iter() {
                     let lane = self.lanes.get_mut(lane);
                     lane.direction = lane.direction.reversed();
+                    lane.blend_side = lane.blend_side.map(BlendSide::other);
                 }
             }
         }

@@ -1,10 +1,7 @@
 {
   "test": "move-face/a-top-moved-past-its-chamfer",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 3,
-    "name": "MoveFace 1",
-    "error": "Operation.Offset.BlendInTheWay"
+    "type": "built"
   },
   "bodies": [
     {
@@ -15,12 +12,12 @@
       "edges": 15,
       "vertices": 10,
       "genus": 0,
-      "volume": 31980.0,
-      "area": 6375.568542494923,
+      "volume": 28780.000000000004,
+      "area": 6055.568542494922,
       "centroid": [
         20.0,
-        19.987700646237233,
-        9.993954554930164
+        19.986333101690988,
+        8.993977299050266
       ],
       "min": [
         0.0,
@@ -30,7 +27,7 @@
       "max": [
         40.0,
         40.00000000000001,
-        20.000000000000004
+        18.000000000000004
       ],
       "faceNames": [
         "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
@@ -71,7 +68,17 @@
     },
     {
       "feature": "MoveFace 1",
-      "counters": {}
+      "counters": {
+        "Classifications": 16,
+        "CurveEvaluations": 1037,
+        "CurveSurfaceIntersections": 18,
+        "LeafCopies": 50,
+        "NewtonSolves": 36,
+        "NewtonSteps": 32,
+        "Projections": 126,
+        "SurfaceEvaluations": 1119,
+        "SurfaceIntersections": 7
+      }
     }
   ]
 }

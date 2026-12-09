@@ -1627,6 +1627,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
     }
+    record_contact_sides(world, traced, (&curve_edges, &split_pieces), &faces, &origin);
     // The continuations of edges merged back into the pieces of their edges.
     for (i, c) in sheet.curves.iter().enumerate() {
         let SheetCurveKind::Extension(x) = c.kind else {
@@ -1666,6 +1667,43 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         splits: split_pieces,
         supports: support_pieces,
     })
+}
+
+/// Records on every lane of a blend face along one of its contact curves the side of the blend on which the support of
+/// that curve lies ([`SheetPiece::contacts`], [`pm_topology::BlendSide`]), where the face across the lane comes from
+/// that support (`origin`, the support of every piece of a support): along the curve where it lies on the support, and
+/// along its piece off the support where the support grew over it at a mitre. Where another face lies across (another
+/// blend whose contact curve coincides with it, the face between them gone, or a face beyond an edge the curve runs
+/// on), the lane borders no support and records nothing. `faces` are the faces of the sheet with their pieces,
+/// `curve_edges` the edges of the curves of the sheet, `split_pieces` every split of an edge so far.
+///
+/// # Cost
+/// Per contact curve of a kept face the pieces of its edge, O(log faces) each.
+fn record_contact_sides(
+    world: &mut World,
+    traced: &Traced,
+    (curve_edges, split_pieces): (&[EdgeId], &[EdgePieces]),
+    faces: &[(usize, FaceId)],
+    origin: &BTreeMap<FaceId, FaceId>,
+) {
+    let sheet = &traced.sheet;
+    for &(p, face) in faces {
+        for &(c, side) in &sheet.pieces[p].contacts {
+            let (SheetCurveKind::Contact(support, _) | SheetCurveKind::Off(support, _)) = sheet.curves[c].kind else {
+                continue;
+            };
+            for e in pieces_of(split_pieces, curve_edges[c]) {
+                let Some(lane) = world.edges().try_get(e).and_then(|_| world.edge(e).lane_in(face)) else {
+                    continue;
+                };
+                let across = lane.partner().map(|l| l.face().id());
+                if across.is_some_and(|f| origin.get(&f).copied().unwrap_or(f) == support) {
+                    let lane = lane.id();
+                    world.lane_mut(lane).set_blend_side(Some(side));
+                }
+            }
+        }
+    }
 }
 
 /// What C4 makes of the supports: their pieces after the imprint and the strips among them.
@@ -7530,6 +7568,7 @@ mod tests {
                 direction: Direction::Along,
                 pcurve: PCurve::Line2(Line2::new(Vec2::new(2.0, 0.0), Vec2::new(0.0, 1.0))),
             }]],
+            contacts: Vec::new(),
         };
         Sheet {
             pieces: vec![piece(edges[0], 0.0), piece(edges[1], lift)],

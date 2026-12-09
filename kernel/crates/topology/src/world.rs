@@ -694,6 +694,7 @@ impl World {
             edge,
             direction: spec.direction,
             pcurve: spec.pcurve,
+            blend_side: None,
         });
         let e = self.edges.get_mut(edge);
         match e.lanes {

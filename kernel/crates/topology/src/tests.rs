@@ -4271,3 +4271,141 @@ fn the_mantle_of_a_cylinder_is_a_band_and_a_torus_without_loops_a_handle() {
     );
     assert_eq!(world.genus_of_faces(&[torus], |_| true, no_loop_to_decide), Ok((1, 0)));
 }
+
+/// The cube with its face 0 a chamfer of offsets 1 and 2, the lane of that face on its first edge recording `Left`:
+/// the body, the chamfer, that lane and the lane across it.
+fn cube_with_a_recorded_side(world: &mut World) -> (BodyId, FaceId, LaneId, LaneId) {
+    use pm_geometry::{BlendSection, Law};
+    let body = cube(world, 1);
+    let face = world.body(body).faces().next().expect("faces").id();
+    let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
+    world.face_mut(face).set_blend(Some(BlendKind::Section(chamfer)));
+    let lane = world.face(face).lanes().next().expect("lanes").id();
+    let across = world.lane(lane).partner().expect("a closed cube").id();
+    world.lane_mut(lane).set_blend_side(Some(BlendSide::Left));
+    (body, face, lane, across)
+}
+
+/// The edge of `lane` split in the middle of its range: the piece after the middle and the vertex there.
+fn split_in_the_middle(world: &mut World, lane: LaneId) -> (EdgeId, VertexId) {
+    let edge = world.lane(lane).edge().id();
+    let (t0, t1) = (world.edge(edge).t0(), world.edge(edge).t1());
+    let middle = world.add_vertex(world.edge(edge).curve().eval((t0 + t1) / 2.0), None, None);
+    let piece = world
+        .split_edge(edge, (t0 + t1) / 2.0, middle)
+        .expect("an edge with vertices");
+    (piece, middle)
+}
+
+#[test]
+fn a_split_edge_a_copy_and_a_face_replaced_by_its_pieces_keep_the_side_a_lane_records() {
+    let mut world = World::new();
+    let (body, face, lane, across) = cube_with_a_recorded_side(&mut world);
+    assert_eq!(world.lane(across).blend_side(), None, "the lane across records nothing");
+    let (piece, _) = split_in_the_middle(&mut world, lane);
+    let on_piece = world.edge(piece).lane_in(face).expect("the piece in the face");
+    assert_eq!(on_piece.blend_side(), Some(BlendSide::Left));
+    assert_eq!(world.lane(lane).blend_side(), Some(BlendSide::Left));
+    let sides = |world: &World, f: FaceId| world.face(f).lanes().map(|l| l.blend_side()).collect::<Vec<_>>();
+    let before = sides(&world, face);
+    let copy = world.copy_body_mapped(body);
+    let (_, copied) = copy
+        .faces
+        .iter()
+        .find(|(f, _)| *f == face)
+        .copied()
+        .expect("the face, copied");
+    assert_eq!(sides(&world, copied), before, "a copy keeps every side in its place");
+    // The face across stripped and added again on the same edges is the same support: the side stays.
+    let other = world.lane(across).face().id();
+    let (shell, surface, facing, name, loops) = {
+        let f = world.face(other);
+        let loops: Vec<LoopSpec> = f
+            .loops()
+            .map(|l| LoopSpec {
+                lanes: l.lanes().map(|x| x.spec()).collect(),
+            })
+            .collect();
+        (f.shell().id(), f.surface().clone(), f.facing(), f.name().clone(), loops)
+    };
+    world.strip_face(other);
+    world.add_face(shell, surface, facing, name, None, loops);
+    assert_eq!(world.lane(lane).blend_side(), Some(BlendSide::Left));
+    assert_valid(&world, body, 0);
+}
+
+#[test]
+fn a_removed_face_a_detached_lane_and_merged_edges_clear_the_side_across() {
+    let mut world = World::new();
+    let (_, _, lane, across) = cube_with_a_recorded_side(&mut world);
+    let other = world.lane(across).face().id();
+    world.remove_face(other);
+    assert_eq!(world.lane(lane).blend_side(), None, "the support across is gone");
+
+    let mut world = World::new();
+    let (_, _, lane, across) = cube_with_a_recorded_side(&mut world);
+    let edge = world.lane(lane).edge().id();
+    let detached = world.detach_lane(across);
+    assert_eq!(world.lane(lane).blend_side(), None, "nothing across any more");
+    world.lane_mut(lane).set_blend_side(Some(BlendSide::Left));
+    world.merge_edges(edge, detached, false, Vec::new(), LINEAR_RESOLUTION);
+    assert_eq!(world.lane(lane).blend_side(), None, "merged edges join faces anew");
+}
+
+#[test]
+fn a_reversal_exchanges_the_side_of_every_lane_with_the_offsets_of_a_chamfer() {
+    let mut world = World::new();
+    let (body, face, lane, _) = cube_with_a_recorded_side(&mut world);
+    let offsets = |world: &World| match world.face(face).blend() {
+        Some(BlendKind::Section(section)) => section.constant_offsets(),
+        _ => None,
+    };
+    let shell = world.body(body).shells().next().expect("a shell").id();
+    world.reverse_shell(shell);
+    assert_eq!(offsets(&world), Some([2.0, 1.0]));
+    assert_eq!(world.lane(lane).blend_side(), Some(BlendSide::Right));
+    // A reflection reverses the shell: the offsets and the sides change places once.
+    world
+        .transform_body(body, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::X))
+        .expect("a rigid motion has an image of every body");
+    assert_eq!(offsets(&world), Some([1.0, 2.0]));
+    assert_eq!(world.lane(lane).blend_side(), Some(BlendSide::Left));
+    // A rotation keeps both.
+    world
+        .transform_body(body, &pm_numerics::Transform::from_rotation(Vec3::X, 1.0))
+        .expect("a rigid motion has an image of every body");
+    assert_eq!(offsets(&world), Some([1.0, 2.0]));
+    assert_eq!(world.lane(lane).blend_side(), Some(BlendSide::Left));
+}
+
+#[test]
+fn two_pieces_of_an_edge_merged_at_a_vertex_keep_a_side_only_where_both_record_it() {
+    for (second, merged) in [(Some(BlendSide::Left), Some(BlendSide::Left)), (None, None)] {
+        let mut world = World::new();
+        let (_, face, lane, _) = cube_with_a_recorded_side(&mut world);
+        let edge = world.lane(lane).edge().id();
+        let t1 = world.edge(edge).t1();
+        let (piece, middle) = split_in_the_middle(&mut world, lane);
+        let on_piece = world.edge(piece).lane_in(face).expect("the piece in the face").id();
+        world.lane_mut(on_piece).set_blend_side(second);
+        world.merge_edges_at(middle, edge, t1, Vec::new(), LINEAR_RESOLUTION);
+        assert_eq!(world.lane(lane).blend_side(), merged);
+    }
+}
+
+#[test]
+fn the_sides_of_a_face_are_recorded_in_the_order_of_its_lanes_and_one_per_lane() {
+    let mut world = World::new();
+    let (_, face, lane, _) = cube_with_a_recorded_side(&mut world);
+    let count = world.face(face).lanes().count();
+    let mut sides = vec![None; count];
+    sides[count - 1] = Some(BlendSide::Right);
+    world.face_mut(face).set_blend_sides(&sides);
+    let read: Vec<Option<BlendSide>> = world.face(face).lanes().map(|l| l.blend_side()).collect();
+    assert_eq!(read, sides);
+    assert_eq!(world.lane(lane).blend_side(), None);
+    let short = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        world.face_mut(face).set_blend_sides(&sides[1..]);
+    }));
+    assert!(short.is_err(), "one side per lane");
+}

@@ -33,7 +33,7 @@ use pm_face_algorithms::{Containment, Containment3, Convexity, EnclosedFace};
 use pm_geometric_algorithms::{BranchEnds, Contact, Hints, IntersectionBranch};
 use pm_geometry::SurfaceEval;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, FaceId, FaceRef, LoopSpec, World};
+use pm_topology::{BlendSide, BodyId, FaceId, FaceRef, LoopSpec, World};
 
 /// The shared faces of `outer` and `inner` (see the module): per face of `outer` that of `inner` on it, one at most per
 /// face of either.
@@ -61,10 +61,15 @@ pub(crate) fn subtract_nested(world: &mut World, outer: BodyId, inner: BodyId) -
                 .collect()
         };
         let mut loops = spec(face);
+        // The face keeps the sides of a blend its own lanes record; the loops of the face of `inner` it takes over are
+        // none of its contact curves.
+        let mut sides: Vec<Option<BlendSide>> = face.lanes().map(|lane| lane.blend_side()).collect();
+        sides.extend(world.face(on_it).lanes().map(|_| None));
         loops.extend(spec(world.face(on_it)).iter().map(LoopSpec::reversed));
         world.strip_face(on_it);
         world.strip_face(around);
-        world.add_face(shell, surface, facing, name, blend, loops);
+        let new = world.add_face(shell, surface, facing, name, blend, loops);
+        world.face_mut(new).set_blend_sides(&sides);
     }
     let inside: Vec<_> = world.body(inner).shells().map(|s| s.id()).collect();
     for turned in inside {

@@ -1,0 +1,23 @@
+description = "Bug report 2026-12-09-185618: a ball united with a cylinder whose end is rounded all around by 4, and that end moved out by 23. The report said the round should move with the end, as the rounds are taken out, the faces moved and the rounds applied again. The ring round stands on the end and the mantle, as its face records them: it is taken out, the closed rim comes back, the end moves, and the ring is built again around the rim at y = −83."
+
+# Checked by hand: the part before the move is the ball of radius 29.194827 about (−29.194827, 0, 0) united with the
+# cylinder of radius 18.530048 about the line x = 3.104907, z = 0 from y = −60 to 0, less the convex round of 4 on the
+# rim of the end at y = −60: 162693.97 (163074.4 sharp by the numeric integral of the union, less the corner
+# (1 − π / 4) · 16 = 3.4336 turned about the axis at 18.530048 − 0.2234 · 4 = 17.6364, 380.5). The end moved out by
+# 23 lengthens the cylinder by the slab π · 18.530048² · 23 = 24810.23 and leaves the ring as it was, one end further:
+# 187504.20. Area: 17607.76 and the mantle of the slab, 2π · 18.530048 · 23 = 2677.84: 20285.60. Centroid: the end
+# below y = −50 (π · 18.530048² · 10 less the ring, 10406.6) moves by −23 and the slab fills y = −73 to −50, so
+# y = (−11.462455 · 162693.97 − 23 · 10406.6 − 61.5 · 24810.23) / 187504.20 = −19.35985; x moves towards the axis of
+# the slab, (−17.165738 · 162693.97 + 3.104907 · 24810.23) / 187504.20 = −14.48356. Five faces, five edges, two
+# vertices, as before the move.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 5
+vertices = 2
+genus = 0
+volume = 187504.19869525265
+area = 20285.597720023332
+centroid = [-14.48356096929054, -19.359845988618805, -0.00000000001901849583]

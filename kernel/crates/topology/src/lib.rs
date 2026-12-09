@@ -59,7 +59,9 @@ pub use handles::{
     VertexRef,
 };
 pub use ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
-pub use objects::{BlendKind, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
+pub use objects::{
+    BlendKind, BlendSide, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex,
+};
 pub use spec::{LanePos, LaneSpec, LoopSpec};
 pub use transform::ImageError;
 pub use world::World;

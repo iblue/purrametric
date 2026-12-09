@@ -53,9 +53,14 @@ pub(super) struct Chain {
     pub closed: bool,
     /// The cross section of the spec of the chain, its values where no course varies them.
     pub section: Arc<BlendSection>,
-    /// Per edge of the chain, its own cross section: that of the chain with every course over the edge
-    /// ([`Run::section_of`]), the same as `section` where the courses are constant.
+    /// Per edge of the chain, its own cross section as the blend builds it: that of the chain with every course over
+    /// the edge ([`Run::section_of`]), the same as `section` where the courses are constant, and a constant width solved
+    /// to the ball of its places ([`own_section`]).
     pub sections: BTreeMap<EdgeId, Arc<BlendSection>>,
+    /// Per edge of the chain, its own cross section as given: `sections` before a width is solved. What the face of the
+    /// blend of the edge records ([`pm_topology::BlendKind::Section`]), so that it is built again with its size as
+    /// given, and what a later round takes for the pieces of the edge ([`Chain::section_of_piece`]).
+    pub recorded: BTreeMap<EdgeId, Arc<BlendSection>>,
     /// Per edge of the chain, the range of its curve when the chain was defined, over which its own section runs.
     pub ranges: BTreeMap<EdgeId, (f64, f64)>,
     /// The largest radius of the cross section along the chain, its radius where it is constant: the lever of the rule
@@ -161,8 +166,8 @@ impl Chain {
     }
 
     /// The own section of `piece`, a piece of the edge `edge` of the chain split off after the chain was defined, on
-    /// the curve of the edge: the own section of the edge restricted to the part of its range the piece covers
-    /// ([`part_of`]).
+    /// the curve of the edge: the own section of the edge as given ([`Chain::recorded`]) restricted to the part of its
+    /// range the piece covers ([`part_of`]). A width is solved again on the piece.
     ///
     /// # Preconditions
     /// `edge` belongs to the chain; `piece` lies on its curve within its range when the chain was defined.
@@ -181,7 +186,7 @@ impl Chain {
         let x = world.edge(piece);
         part_of(
             x.curve(),
-            &self.sections[&edge],
+            &self.recorded[&edge],
             edge,
             self.ranges[&edge],
             (x.t0(), x.t1()),
@@ -2409,7 +2414,7 @@ fn chain(
     // The section is read in the direction of the reference, whose own it is; edges against it may name it swapped.
     let section = reference.map_or_else(|| first.section.clone(), |(_, e)| edges[&e].section.clone());
     let convex = first.opening.convex;
-    let sections: BTreeMap<EdgeId, Arc<BlendSection>> = list
+    let recorded: BTreeMap<EdgeId, Arc<BlendSection>> = list
         .iter()
         .map(|e| {
             let chosen = &edges[e];
@@ -2420,8 +2425,12 @@ fn chain(
             } else {
                 BlendSection::swapped(&chosen.own)
             };
-            (*e, own_section(world, *e, own, convex))
+            (*e, own)
         })
+        .collect();
+    let sections: BTreeMap<EdgeId, Arc<BlendSection>> = recorded
+        .iter()
+        .map(|(&e, own)| (e, own_section(world, e, own.clone(), convex)))
         .collect();
     let radius = largest_exact(
         sections.values().map(|own| own.max_size()),
@@ -2432,6 +2441,7 @@ fn chain(
         runs_along: along.into_iter().map(|(e, a)| (e, a != turned)).collect(),
         section,
         sections,
+        recorded,
         ranges: list
             .iter()
             .map(|&e| {
