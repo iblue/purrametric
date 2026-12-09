@@ -81,7 +81,12 @@ export default defineConfig<TestOptions>({
         '--disable-gpu-compositing',
       ],
     },
-    trace: 'retain-on-failure',
+    // A failed test keeps the trace of its actions: each with its call, its stack, its duration and its error, beside
+    // the page's console and its requests. Every test records it, passing or not, so it records no picture: no copy of
+    // the DOM before and after every action and no screencast of every frame, which the browser would make for every
+    // test. Where a failure needs them, `--trace on` records them for a run of that test. The failure's report holds
+    // the page's accessibility tree as it was when the test failed.
+    trace: { mode: 'retain-on-failure', snapshots: false, screenshots: false },
   },
   projects: [
     { name: 'wasm', use: { kernel: 'wasm' } },
