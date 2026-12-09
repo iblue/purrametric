@@ -645,7 +645,7 @@ function menuTarget(state: AppState, viewer: Viewer | null, at: ScreenPoint): Pi
       : null;
   }
   const hit = viewer?.pick(at) ?? null;
-  return hit === null || hit.kind === 'debug' || hit.kind === 'origin' ? null : hit;
+  return hit === null || hit.kind === 'debug' || hit.kind === 'origin' || hit.kind === 'placement' ? null : hit;
 }
 
 function useContextMenu(viewer: Viewer | null) {

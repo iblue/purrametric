@@ -11,6 +11,8 @@ import {
   MICROFACET,
   OUTPUT,
   PIXEL_NOISE,
+  PLACED_STATE,
+  PLACEMENT,
   SECTION,
   SECTION_CAP,
   SLOT_STATE,
@@ -42,6 +44,8 @@ export function faceVertex(values: boolean): string {
   return `${HEADER}
 ${ATTRIBUTES}
 ${SLOT_STATE}
+${PLACEMENT}
+${PLACED_STATE}
 ${values ? `layout(location = ${ATTRIBUTE_VALUES}) in vec3 aValues;\nout vec3 vValues;` : ''}
 invariant gl_Position;
 uniform mat4 uViewProjection;
@@ -60,19 +64,19 @@ void main() {
   // The records are three per triangle, in the order of its corners.
   int corner = gl_VertexID % 3;
   vBarycentric = vec3(corner == 0, corner == 1, corner == 2);
-  vWorld = aPosition;
-  vNormal = aNormal;
-  vSide0 = aSide0.xyz;
-  vSide1 = aSide1.xyz;
-  vSide2 = aSide2.xyz;
+  vWorld = placed(aPosition);
+  vNormal = turned(aNormal);
+  vSide0 = turned(aSide0.xyz);
+  vSide1 = turned(aSide1.xyz);
+  vSide2 = turned(aSide2.xyz);
   vSag = vec3(aSide0.w, aSide1.w, aSide2.w);
-  uvec4 state = slotState(aSlot);
+  uvec4 state = placedState(aSlot);
   vEmphasis = state.x;
   vLook = state.y;
   vThread = slotThread(state);
   vFlags = state.w;
   ${values ? 'vValues = aValues;' : ''}
-  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+  gl_Position = uViewProjection * vec4(vWorld, 1.0);
 }
 `;
 }
@@ -727,11 +731,12 @@ void main() {
 /** The vertex shader of the depth-only passes (the shadow map): positions only. */
 export const DEPTH_VERTEX = `${HEADER}
 ${ATTRIBUTES}
+${PLACEMENT}
 uniform mat4 uViewProjection;
 out vec3 vWorld;
 void main() {
-  vWorld = aPosition;
-  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+  vWorld = placed(aPosition);
+  gl_Position = uViewProjection * vec4(vWorld, 1.0);
 }
 `;
 
@@ -747,6 +752,7 @@ void main() {
 /** The vertex shader of plainly lit translucent triangles (those of debug values): normal data in view space. */
 export const TRANSLUCENT_VERTEX = `${HEADER}
 ${ATTRIBUTES}
+${PLACEMENT}
 uniform mat4 uViewProjection;
 uniform mat4 uView;
 out vec3 vWorld;
@@ -758,13 +764,13 @@ flat out vec3 vSide2;
 void main() {
   int corner = gl_VertexID % 3;
   vBarycentric = vec3(corner == 0, corner == 1, corner == 2);
-  vWorld = aPosition;
+  vWorld = placed(aPosition);
   mat3 rotation = mat3(uView);
-  vNormal = rotation * aNormal;
-  vSide0 = rotation * aSide0.xyz;
-  vSide1 = rotation * aSide1.xyz;
-  vSide2 = rotation * aSide2.xyz;
-  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+  vNormal = rotation * turned(aNormal);
+  vSide0 = rotation * turned(aSide0.xyz);
+  vSide1 = rotation * turned(aSide1.xyz);
+  vSide2 = rotation * turned(aSide2.xyz);
+  gl_Position = uViewProjection * vec4(vWorld, 1.0);
 }
 `;
 
@@ -815,6 +821,8 @@ void main() {
 export const GHOST_VERTEX = `${HEADER}
 ${ATTRIBUTES}
 ${SLOT_STATE}
+${PLACEMENT}
+${PLACED_STATE}
 uniform mat4 uViewProjection;
 out vec3 vWorld;
 out vec3 vNormal;
@@ -826,13 +834,13 @@ flat out uint vThread;
 void main() {
   int corner = gl_VertexID % 3;
   vBarycentric = vec3(corner == 0, corner == 1, corner == 2);
-  vWorld = aPosition;
-  vNormal = aNormal;
-  vSide0 = aSide0.xyz;
-  vSide1 = aSide1.xyz;
-  vSide2 = aSide2.xyz;
-  vThread = slotThread(slotState(aSlot));
-  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+  vWorld = placed(aPosition);
+  vNormal = turned(aNormal);
+  vSide0 = turned(aSide0.xyz);
+  vSide1 = turned(aSide1.xyz);
+  vSide2 = turned(aSide2.xyz);
+  vThread = slotThread(placedState(aSlot));
+  gl_Position = uViewProjection * vec4(vWorld, 1.0);
 }
 `;
 
@@ -886,14 +894,15 @@ void main() {
 /** The vertex shader of the view-space normals for the ambient occlusion. */
 export const NORMAL_VERTEX = `${HEADER}
 ${ATTRIBUTES}
+${PLACEMENT}
 uniform mat4 uViewProjection;
 uniform mat4 uView;
 out vec3 vWorld;
 out vec3 vNormal;
 void main() {
-  vWorld = aPosition;
-  vNormal = mat3(uView) * aNormal;
-  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+  vWorld = placed(aPosition);
+  vNormal = mat3(uView) * turned(aNormal);
+  gl_Position = uViewProjection * vec4(vWorld, 1.0);
 }
 `;
 

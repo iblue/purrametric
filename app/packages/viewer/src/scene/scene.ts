@@ -1,6 +1,6 @@
-// What the viewer shows, independent of the GPU: the model views, which of them are visible and how, the emphasis of
-// objects, the looks of faces, the base planes and the construction planes, the debug values, and the extents derived
-// from them for the camera.
+// What the viewer shows, independent of the GPU: the model views, which of them are visible and how, the assembly
+// around or instead of them, the emphasis of objects, the looks of faces, the base planes and the construction planes,
+// the debug values, and the extents derived from them for the camera.
 import {
   type BasePlaneView,
   type ModelViews,
@@ -10,11 +10,21 @@ import {
   type ViewKind,
 } from '@purrametric/protocol';
 
-import type { AnalysisMarks, Emphasis, EmphasisSet, Look, ShownDebugValue, Vec3 } from '../api';
+import type {
+  AnalysisMarks,
+  AssemblyRole,
+  Emphasis,
+  EmphasisSet,
+  Look,
+  ShownAssembly,
+  ShownDebugValue,
+  Vec3,
+} from '../api';
 import type { ResolvedEmphasis } from '../emphasis';
 import { codeOf, resolveEmphasis } from '../emphasis';
 import type { Bounds } from '../math/bounds';
 import { boundsCenter, boundsCorners, BoundsBuilder } from '../math/bounds';
+import { type AssemblyUnit, AssemblyScene } from './assembly-scene';
 import { CageScene } from './cage-scene';
 import type { PlaneOwner, PlaneShape } from './plane-shapes';
 import { basePlaneShape, constructionPlaneShape, planeCorners, planeHalfSize } from './plane-shapes';
@@ -95,6 +105,8 @@ export class Scene {
   private lookTableCache: LookTable | null = null;
   /** The control cage of a SubD and its surface. */
   readonly cage = new CageScene();
+  /** The assembly shown, around the model views or instead of them. */
+  readonly assembly = new AssemblyScene();
 
   /**
    * Shows the composed model views; see `ViewState.set`. Returns whether what a frame draws changed: a view it draws
@@ -240,7 +252,31 @@ export class Scene {
   }
 
   /**
-   * Shows or hides the model: hidden, the active view is empty, so that nothing of the model
+   * Shows an assembly, or none; see `AssemblyScene.set`. Returns whether it changed; the looks change with it where
+   * the assembly's looks did.
+   *
+   * # Errors
+   * Throws `ViewerBug` as `AssemblyScene.set` does.
+   */
+  setAssembly(assembly: ShownAssembly | null): boolean {
+    const looks = this.assembly.looks();
+    if (!this.assembly.set(assembly)) {
+      return false;
+    }
+    if (!sameValue(looks, this.assembly.looks())) {
+      this.lookTableCache = null;
+      this.lookRevisionNumber++;
+    }
+    return true;
+  }
+
+  /** What the assembly shown is to the model views, or none without one or while the model is hidden. */
+  get assemblyRole(): AssemblyRole | null {
+    return this.modelShown ? this.assembly.role : null;
+  }
+
+  /**
+   * Shows or hides the model: hidden, the active view and the assembly are empty, so that nothing of the model
    * is drawn, picked or fitted; base planes and debug values stay. Returns whether that changed.
    */
   setModelShown(shown: boolean): boolean {
@@ -345,18 +381,38 @@ export class Scene {
   }
 
   /**
-   * The table of the looks shown: the defaults and every look of the views or previewed; only the defaults while the
-   * materials are not shown, which the base variant of the shading draws.
+   * The table of the looks shown: the defaults and every look of the views, previewed or of the assembly; only the
+   * defaults while the materials are not shown, which the base variant of the shading draws.
    *
    * # Cost
    * O(1) until the looks change, else O(l) for l looks named (see `LookTable`).
    */
   lookTable(): LookTable {
     this.lookTableCache ??= new LookTable(
-      this.materialsShown ? [...this.looks.values(), ...(this.lookPreview?.values() ?? [])] : [],
+      this.materialsShown
+        ? [...this.looks.values(), ...(this.lookPreview?.values() ?? []), ...this.assembly.looks()]
+        : [],
     );
     return this.lookTableCache;
   }
+
+  /**
+   * The rows in [`Scene.lookTable`] of the looks of a unit's slots: of each face the look its definition gives it, else
+   * (and while the materials are not shown) the default of its body.
+   *
+   * # Cost
+   * O(s) for the unit's s slots (see `SlotTable.lookRows`).
+   */
+  unitLookRows(unit: AssemblyUnit): Uint16Array {
+    return unit.geometry.slots.lookRows((name, sheet) => {
+      const look = this.materialsShown ? unit.looks.get(name) : undefined;
+      return look === undefined ? defaultLookRow(name, sheet) : this.lookTable().rowOf(look);
+    });
+  }
+
+  /** The row in [`Scene.lookTable`] of the look of a placement, none while the materials are not shown. */
+  readonly placementLookRow = (look: Look): number | null =>
+    this.materialsShown ? this.lookTable().rowOf(look) : null;
 
   /** The row in [`Scene.lookTable`] of the look of a face. */
   readonly lookRowOf: LookRowOf = (name, sheet) => {
@@ -496,10 +552,13 @@ export class Scene {
     ];
   }
 
-  /** The box around what the active view, the debug values and the cage show, or none if all are empty. */
+  /**
+   * The box around what the active view, the assembly, the debug values and the cage show, or none if all are empty.
+   */
   private modelBounds(): Bounds | null {
     const builder = new BoundsBuilder();
     builder.addBounds(this.activeGeometry().bounds);
+    builder.addBounds(this.assemblyRole === null ? null : this.assembly.bounds());
     builder.addBounds(this.ghostGeometry()?.bounds ?? null);
     builder.addBounds(this.debugGeometry?.bounds ?? null);
     builder.addBounds(this.cage.bounds);

@@ -12,6 +12,7 @@ import { nearestOnScreen, segmentParameter } from '../math/screen';
 import { dot, lerp, pointAt, scale, sub } from '../math/vec3';
 import type { PlaneShape } from '../scene/plane-shapes';
 import { keeps } from '../scene/section';
+import type { PlacedUnit } from '../scene/assembly-scene';
 import type { DebugGeometry } from '../scene/debug-geometry';
 import type { MeshShape, PickFace, PickPoint, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
 
@@ -72,6 +73,51 @@ export interface MeshHit<M extends MeshShape> {
   readonly t: number;
   readonly triangle: number;
   readonly back: boolean;
+}
+
+/** The nearest face of a placed unit a ray hits, with the placement of the instance hit. */
+export interface PlacedHit {
+  /** The hit in the coordinates of the unit's definition; its parameter is that along the ray in the world. */
+  readonly hit: MeshHit<PickFace>;
+  readonly placement: number;
+}
+
+/**
+ * The nearest face of the placed units (see `AssemblyScene.placed`) the ray hits, of a hit `accept` takes by its
+ * parameter: each instance is hit by the ray taken into its definition's coordinates, whose parameters are those of
+ * the ray, as a pose is rigid. Instances whose unit's box the ray misses are passed over.
+ *
+ * # Cost
+ * O(i) for i instances, and O(t) for the t triangles of the faces of the units whose boxes the ray passes, per
+ * instance; no allocation per triangle.
+ */
+export function nearestPlacedHit(
+  ray: Ray,
+  placed: readonly PlacedUnit[],
+  accept: (t: number) => boolean = acceptEveryHit,
+): PlacedHit | null {
+  let best: PlacedHit | null = null;
+  for (const { unit, instances } of placed) {
+    const box = unit.geometry.faceBounds;
+    if (box === null) {
+      continue;
+    }
+    for (const { placement, pose } of instances) {
+      const d = ray.direction;
+      const local: Ray = {
+        origin: worldToFrame(pose, ray.origin),
+        direction: [dot(d, pose.x), dot(d, pose.y), dot(d, pose.z)],
+      };
+      if (!rayHitsBox(local, box, BOX_MARGIN)) {
+        continue;
+      }
+      const hit = nearestMeshHit(local, unit.geometry.faces, accept);
+      if (hit !== null && (best === null || hit.t < best.hit.t)) {
+        best = { hit, placement };
+      }
+    }
+  }
+  return best;
 }
 
 /** Takes every hit along a ray. */
@@ -355,6 +401,7 @@ export function pick(
   at: ScreenPoint,
   facesHide: boolean,
   section: Section | null = null,
+  placed: readonly PlacedUnit[] = [],
 ): PickHit | null {
   const ray = screenRay(camera.pose, camera.viewport, camera.reach, at);
   const pixel = pixelSize(camera.pose, camera.viewport);
@@ -371,6 +418,8 @@ export function pick(
   const keptAlongRay = (t: number): boolean => kept(pointOnRay(ray, t));
   const faceHit = geometry !== null && kinds.size > 0 ? nearestMeshHit(ray, geometry.faces, keptAlongRay) : null;
   const faceT = faceHit === null ? null : seenAt(faceHit, ray, section);
+  const placedHit = kinds.has('placement') ? nearestPlacedHit(ray, placed, keptAlongRay) : null;
+  const placedT = placedHit === null ? null : seenAt(placedHit.hit, ray, section);
   const visible = (point: Vec3): boolean =>
     kept(point) && (!facesHide || faceT === null || faceT >= dot(sub(point, ray.origin), ray.direction) - tolerance);
 
@@ -447,6 +496,11 @@ export function pick(
   let surface: { readonly hit: PickHit; readonly t: number } | null = null;
   if (face !== null && faceT !== null) {
     surface = { hit: { kind: 'face', name: face.mesh.name, point: pointOnRay(ray, faceT) }, t: faceT };
+  }
+  if (placedHit !== null && placedT !== null && (surface === null || placedT < surface.t)) {
+    const { placement, hit } = placedHit;
+    const point = pointOnRay(ray, placedT);
+    surface = { hit: { kind: 'placement', placement, face: hit.mesh.name, point }, t: placedT };
   }
   if (region !== null && (surface === null || region.t <= surface.t + tolerance)) {
     surface = { hit: { kind: 'region', name: region.mesh.name, point: pointOnRay(ray, region.t) }, t: region.t };

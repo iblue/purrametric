@@ -304,8 +304,9 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     (open: Revived<SketchView>): ModelPick =>
     (at: ScreenPoint) => {
       const hit = viewer.pick(at);
-      // On the Debug tab the viewer picks debug shapes as well.
-      if (hit === null || hit.kind === 'origin' || hit.kind === 'debug') {
+      // On the Debug tab the viewer picks debug shapes as well; a placement of the assembly around is no object of the
+      // part.
+      if (hit === null || hit.kind === 'origin' || hit.kind === 'debug' || hit.kind === 'placement') {
         return null;
       }
       if (hit.kind === 'basePlane') {

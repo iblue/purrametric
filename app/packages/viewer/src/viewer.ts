@@ -55,6 +55,7 @@ import type {
   ScreenPoint,
   ScreenRectangle,
   Section,
+  ShownAssembly,
   ShownDebugValue,
   StandardView,
   SubdSurfaceMesh,
@@ -95,6 +96,7 @@ import { keepingValues, normalizedAnalysis } from './render/face-analysis';
 import { expandCornerValues } from './scene/corner-values';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { clampedLighting, DEFAULT_LIGHTING } from './render/lighting';
+import { AssemblyBuffers } from './render/assembly-buffers';
 import { CageBuffers } from './render/cage-buffers';
 import { DebugBuffers } from './render/debug-buffers';
 import { MarkBuffers } from './render/mark-buffers';
@@ -102,6 +104,7 @@ import type { MarkGeometry } from './scene/marks';
 import { touchesNothing } from './scene/cage-model';
 import { drawsTriangleSides, Renderer } from './render/renderer';
 import { PlaneBuffers, ViewBuffers } from './render/view-buffers';
+import { layOutAssembly } from './scene/assembly-scene';
 import { type ReferenceOverlay, Scene } from './scene/scene';
 import type { DebugGeometry } from './scene/debug-geometry';
 import type { TriangleSides, ViewGeometry } from './scene/view-geometry';
@@ -123,6 +126,7 @@ const ALL_PICK_KINDS: readonly PickKind[] = [
   'origin',
   'basePlane',
   'debug',
+  'placement',
 ];
 
 /** What a view's GPU copy was last made from. */
@@ -207,6 +211,10 @@ class ViewerImpl implements Viewer {
   private markBuffers: MarkBuffers | null = null;
   /** The GPU copy of the cage and its surface, made when the first of them is shown. */
   private cageBuffers: CageBuffers | null = null;
+  /** The GPU copy of the assembly, made when one is first shown. */
+  private assemblyBuffers: AssemblyBuffers | null = null;
+  /** The revisions of the assembly and of the looks its GPU copy was last made from; none before the first. */
+  private assemblyUploaded: { readonly assembly: number; readonly looks: number } | null = null;
   /** The emphasis of the cage's elements as last given, for the GPU copy made later. */
   private cageEmphasis: CageEmphasis | null = null;
   /** The marks last uploaded. */
@@ -272,6 +280,12 @@ class ViewerImpl implements Viewer {
 
   setModelViews(views: ModelViews): void {
     if (this.scene.setModelViews(views)) {
+      this.requestDraw();
+    }
+  }
+
+  setAssembly(assembly: ShownAssembly | null): void {
+    if (this.scene.setAssembly(assembly)) {
       this.requestDraw();
     }
   }
@@ -543,6 +557,7 @@ class ViewerImpl implements Viewer {
       at,
       this.displayStyle !== 'wireframe',
       this.section,
+      this.scene.assemblyRole === null ? [] : this.scene.assembly.placed(),
     );
   }
 
@@ -792,6 +807,9 @@ class ViewerImpl implements Viewer {
     this.markBuffers = null;
     this.cageBuffers?.dispose();
     this.cageBuffers = null;
+    this.assemblyBuffers?.dispose();
+    this.assemblyBuffers = null;
+    this.assemblyUploaded = null;
     this.renderer.dispose();
     this.painters.clear();
     this.pixelListeners.clear();
@@ -908,6 +926,26 @@ class ViewerImpl implements Viewer {
     uploaded.geometry = geometry;
     uploaded.emphasis = emphasis;
     return buffers;
+  }
+
+  /**
+   * The GPU copy of the assembly, brought up to date: laid out anew when the assembly or the looks changed (the slot
+   * states written anew only for the looks or new units), with the sides of the triangles if `sides`.
+   */
+  private prepareAssembly(sides: boolean): AssemblyBuffers {
+    const assembly = this.scene.assembly;
+    this.assemblyBuffers ??= new AssemblyBuffers(this.gl);
+    const looks = this.scene.lookRevision;
+    const uploaded = this.assemblyUploaded;
+    if (uploaded?.assembly !== assembly.revision || uploaded.looks !== looks) {
+      const layout = layOutAssembly(assembly.placed(), assembly.placements, this.scene.placementLookRow);
+      this.assemblyBuffers.upload(layout, (unit) => this.scene.unitLookRows(unit), uploaded?.looks !== looks);
+      this.assemblyUploaded = { assembly: assembly.revision, looks };
+    }
+    if (sides) {
+      this.assemblyBuffers.uploadTriangleSides();
+    }
+    return this.assemblyBuffers;
   }
 
   /**
@@ -1037,6 +1075,9 @@ class ViewerImpl implements Viewer {
     const activeGeometry = this.scene.activeGeometry();
     const ghost = this.scene.ghostGeometry();
     const references = this.scene.referenceOverlays();
+    const sides = drawsTriangleSides(this.displayStyle);
+    const role = this.scene.assemblyRole;
+    const assembly = role === null ? null : this.prepareAssembly(sides);
     this.renderer.draw({
       pose,
       viewport: this.viewport,
@@ -1044,14 +1085,18 @@ class ViewerImpl implements Viewer {
       height: this.canvases.model.height,
       reach,
       style: this.displayStyle,
-      active: {
-        buffers: this.prepare(
-          activeGeometry,
-          this.scene.activeView,
-          drawsTriangleSides(this.displayStyle) ? this.scene.activeTriangleSides() : null,
-        ),
-        faceBounds: activeGeometry.faceBounds,
-      },
+      active:
+        role === 'model' && assembly !== null
+          ? { buffers: assembly, faceBounds: this.scene.assembly.bounds() }
+          : {
+              buffers: this.prepare(
+                activeGeometry,
+                this.scene.activeView,
+                sides ? this.scene.activeTriangleSides() : null,
+              ),
+              faceBounds: activeGeometry.faceBounds,
+            },
+      context: role === 'context' ? assembly : null,
       ghost: ghost === null ? null : this.prepare(ghost, 'ghost', null),
       references: references.map((layer) => this.prepare(layer.geometry, layer.key, null)),
       planes: this.preparePlanes(),

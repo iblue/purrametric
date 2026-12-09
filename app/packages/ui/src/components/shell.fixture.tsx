@@ -59,6 +59,7 @@ import type {
   ScreenPoint,
   ScreenRectangle,
   Section,
+  ShownAssembly,
   StandardView,
   SubdSurfaceMesh,
   Viewer,
@@ -741,6 +742,8 @@ export class ViewerDouble implements Viewer {
   readonly calls: string[] = [];
   /** The model views set, in order. */
   readonly views: ModelViews[] = [];
+  /** The assemblies set, in order. */
+  readonly assemblies: (ShownAssembly | null)[] = [];
   hit: PickHit | null = null;
   /** The face under the pointer wherever it is, with the triangle of its mesh (see `Viewer.faceAt`). */
   face: FaceHit | null = null;
@@ -760,6 +763,9 @@ export class ViewerDouble implements Viewer {
 
   setModelViews(views: ModelViews): void {
     this.views.push(views);
+  }
+  setAssembly(assembly: ShownAssembly | null): void {
+    this.assemblies.push(assembly);
   }
   setAxisLabels(): void {
     this.calls.push('setAxisLabels');

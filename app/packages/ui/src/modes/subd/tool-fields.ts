@@ -146,7 +146,7 @@ export function pickableByTool(app: App, ui: StoreApi<UiState>): readonly PickKi
 export function pickIntoTool(app: App, ui: StoreApi<UiState>, hit: PickHit): boolean {
   const field = activeField(app, ui);
   const open = app.store.getState().subd;
-  if (field === null || open?.tool == null || hit.kind === 'debug') {
+  if (field === null || open?.tool == null || hit.kind === 'debug' || hit.kind === 'placement') {
     return false;
   }
   const picked: PickedObject = hit;
