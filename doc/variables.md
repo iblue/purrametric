@@ -1,4 +1,4 @@
-Status: signed off, not built.
+Status: signed off, built.
 
 # Variables and expressions
 
