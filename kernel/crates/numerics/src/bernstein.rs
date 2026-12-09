@@ -84,6 +84,11 @@ impl InnerProductSpace for Vec3 {
 /// longer forms asserts against it.
 pub const BERNSTEIN_CAPACITY: usize = 64;
 
+/// The most pairs of coefficients of two rows of a product of polynomials in two variables
+/// ([`bernstein_product_over`]): two rows of fv and gv coefficients make a row of fv + gv − 1, at most
+/// [`BERNSTEIN_CAPACITY`], so fv · gv is at most ⌊(capacity + 1) / 2⌋ · ⌈(capacity + 1) / 2⌉.
+const PRODUCT_TERMS: usize = BERNSTEIN_CAPACITY.div_ceil(2) * (BERNSTEIN_CAPACITY / 2 + 1);
+
 /// The size of the table of binomial coefficients: n up to 51, as far as the product of [`binomial_product`] is exact
 /// (every intermediate binom(n, i) · (n − i) below 2⁵³). Covers every degree the kernel builds (up to 33, see
 /// [`BERNSTEIN_CAPACITY`]).
@@ -481,10 +486,23 @@ fn product_into<F: Copy, G: Copy, O: Copy>(
     for slot in out.iter_mut().take(m + n + 1) {
         *slot = zero;
     }
-    for (i, &fi) in f.iter().enumerate() {
-        for (j, &gj) in g.iter().enumerate() {
-            let (numerator, denominator) = (binomial(m, i) * binomial(n, j), binomial(m + n, i + j));
-            out[i + j] = term(out[i + j], fi, gj, numerator, denominator);
+    product_weights(m, n, |i, j, numerator, denominator| {
+        out[i + j] = term(out[i + j], f[i], g[j], numerator, denominator);
+    });
+}
+
+/// Calls `visit(i, j, numerator, denominator)` for every pair of a coefficient i ≤ m of a polynomial in Bernstein form
+/// of the degree m and a coefficient j ≤ n of one of the degree n, i first, then j, each ascending: the weight of the
+/// product of the two in the coefficient i + j of the product of the polynomials, as the numerator binom(m, i) ·
+/// binom(n, j) and the denominator binom(m + n, i + j), both exact numbers. The one place of the weights of a product.
+///
+/// # Cost
+/// (m + 1)(n + 1) calls, two products and three lookups of binomials each; no allocation.
+#[inline]
+fn product_weights(m: usize, n: usize, mut visit: impl FnMut(usize, usize, f64, f64)) {
+    for i in 0..=m {
+        for j in 0..=n {
+            visit(i, j, binomial(m, i) * binomial(n, j), binomial(m + n, i + j));
         }
     }
 }
@@ -544,7 +562,9 @@ pub fn bernstein_product_of<S: JetScalar>(f: &[S], g: &[S], out: &mut [S]) {
 /// (rows of f + rows of g − 1) · (fv + gv − 1) places, and a row of it at most [`BERNSTEIN_CAPACITY`].
 ///
 /// # Cost
-/// O(len(f) · len(g)) operations of the arithmetic, no allocation.
+/// Two operations of the arithmetic per pair of coefficients of f and g, and per row of f two per pair of a coefficient
+/// of the row with one of a row of g, for their weights, which serve every row of g; no allocation, a table of
+/// ⌊(capacity + 1) / 2⌋ · ⌈(capacity + 1) / 2⌉ numbers of the arithmetic on the stack.
 ///
 /// # Examples
 /// ```
@@ -580,10 +600,25 @@ pub fn bernstein_product_over<S: JetScalar>(f: &[S], fv: usize, g: &[S], gv: usi
         *slot = zero;
     }
     let (m, n) = (fu - 1, gu - 1);
+    let (mv, nv) = (fv - 1, gv - 1);
     let mut row = [zero; BERNSTEIN_CAPACITY];
+    let mut weighed = [zero; PRODUCT_TERMS];
     for (i, of_f) in f.chunks_exact(fv).enumerate() {
+        // The coefficients of the row i of f times the weights of their terms in a product of rows, as
+        // [`bernstein_product_of`] weighs them: the same for the product with every row of g.
+        product_weights(mv, nv, |j, l, numerator, denominator| {
+            weighed[j * gv + l] = of_f[j].times(S::constant(numerator).over(S::constant(denominator)));
+        });
         for (k, of_g) in g.chunks_exact(gv).enumerate() {
-            bernstein_product_of(of_f, of_g, &mut row[..width]);
+            // The product of the rows i of f and k of g, the terms summed as [`bernstein_product_of`] sums them.
+            for slot in &mut row[..width] {
+                *slot = zero;
+            }
+            for (j, weighed) in weighed.chunks_exact(gv).take(fv).enumerate() {
+                for (l, (&g_l, &f_j)) in of_g.iter().zip(weighed).enumerate() {
+                    row[j + l] = row[j + l].plus(g_l.times(f_j));
+                }
+            }
             let weight = S::constant(binomial(m, i) * binomial(n, k)).over(S::constant(binomial(m + n, i + k)));
             let at = (i + k) * width;
             for (slot, &term) in out[at..at + width].iter_mut().zip(&row[..width]) {
@@ -1177,6 +1212,30 @@ mod tests {
                 "coefficient {k}"
             );
         }
+    }
+
+    #[test]
+    fn a_product_in_two_variables_sums_the_products_of_its_rows_to_the_bit() {
+        // The general case of the definition: every pair of rows multiplied by the product in one variable and weighed
+        // into its row of the result, over ranges, whose ends round outward at every operation.
+        use crate::range::Range;
+        let f = [1.0, 1.0 / 3.0, -2.0, 0.5, 0.7, -1.0 / 7.0].map(Range::point);
+        let g = [0.1, -1.0 / 7.0, 2.0, 1.0, 3.0, 0.3].map(Range::point);
+        let (fv, gv) = (2, 3);
+        let mut product = [Range::point(0.0); 16];
+        bernstein_product_over(&f, fv, &g, gv, &mut product);
+        let mut expected = [Range::point(0.0); 16];
+        for (i, of_f) in f.chunks_exact(fv).enumerate() {
+            for (k, of_g) in g.chunks_exact(gv).enumerate() {
+                let mut row = [Range::point(0.0); 4];
+                bernstein_product_of(of_f, of_g, &mut row);
+                let weight = Range::point(binomial(2, i) * binomial(1, k)).over(Range::point(binomial(3, i + k)));
+                for (slot, term) in expected[(i + k) * 4..(i + k + 1) * 4].iter_mut().zip(row) {
+                    *slot = slot.plus(term.times(weight));
+                }
+            }
+        }
+        assert_eq!(product, expected);
     }
 
     #[test]

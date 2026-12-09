@@ -1927,11 +1927,21 @@ impl Implicit<'_> {
             product(1, x, x, &mut out[..squared]);
             out
         };
-        let quadric = |frame: &Frame, coordinates: usize, r2: S| {
+        // The squares of the first `coordinates` local coordinates in `frame`, each a product once; the others 0.
+        let squares = |frame: &Frame, coordinates: usize| {
             let l = local(frame);
-            let mut sum = square(&w[..=n]).map(|x| number(0.0).minus(r2).times(x));
-            for c in l.iter().take(coordinates) {
-                for (s, x) in sum.iter_mut().zip(square(&c[..=n])) {
+            let mut out = [[zero; Q]; 3];
+            for (slot, c) in out.iter_mut().zip(&l).take(coordinates) {
+                *slot = square(&c[..=n]);
+            }
+            out
+        };
+        // −r2 · w² from the square of the weights `w2`, plus the first `coordinates` of the squares of the local
+        // coordinates `coordinate_squares`.
+        let quadric = |w2: &[S; Q], coordinate_squares: &[[S; Q]; 3], coordinates: usize, r2: S| {
+            let mut sum = w2.map(|x| number(0.0).minus(r2).times(x));
+            for c2 in coordinate_squares.iter().take(coordinates) {
+                for (s, &x) in sum.iter_mut().zip(c2) {
                     *s = s.plus(x);
                 }
             }
@@ -1971,18 +1981,28 @@ impl Implicit<'_> {
             Implicit::Sphere(sphere) => {
                 let f = sphere.frame();
                 let (r, near) = offset_radius(f, sphere.radius());
+                let w2 = square(&w[..=n]);
                 if gone(near) {
-                    return Some(write(out, f.sigma(), &square(&w[..=n])[..degree_two]));
+                    return Some(write(out, f.sigma(), &w2[..degree_two]));
                 }
-                Some(write(out, f.sigma(), &quadric(f, 3, r.times(r))[..degree_two]))
+                Some(write(
+                    out,
+                    f.sigma(),
+                    &quadric(&w2, &squares(f, 3), 3, r.times(r))[..degree_two],
+                ))
             }
             Implicit::Cylinder(cylinder) => {
                 let f = cylinder.frame();
                 let (r, near) = offset_radius(f, cylinder.radius());
+                let w2 = square(&w[..=n]);
                 if gone(near) {
-                    return Some(write(out, f.sigma(), &square(&w[..=n])[..degree_two]));
+                    return Some(write(out, f.sigma(), &w2[..degree_two]));
                 }
-                Some(write(out, f.sigma(), &quadric(f, 2, r.times(r))[..degree_two]))
+                Some(write(
+                    out,
+                    f.sigma(),
+                    &quadric(&w2, &squares(f, 2), 2, r.times(r))[..degree_two],
+                ))
             }
             Implicit::Torus(torus) => {
                 let f = torus.frame();
@@ -2002,9 +2022,10 @@ impl Implicit<'_> {
                 }
                 // |L|² + (R² − r²) · w²: the quadric of the sphere of radius √(r² − R²), a negative r² for R > r.
                 let big = number(major).times(number(major));
-                let s = quadric(f, 3, minor.times(minor).minus(big));
-                let across = quadric(f, 2, zero);
-                let w2 = square(&w[..=n]);
+                // The squares of the coordinates and of the weights, each once for both quadrics and the product.
+                let (coordinate_squares, w2) = (squares(f, 3), square(&w[..=n]));
+                let s = quadric(&w2, &coordinate_squares, 3, minor.times(minor).minus(big));
+                let across = quadric(&w2, &coordinate_squares, 2, zero);
                 let (mut ss, mut aw) = ([zero; R], [zero; R]);
                 let degree_four = quartic;
                 product(2, &s[..degree_two], &s[..degree_two], &mut ss[..degree_four]);
@@ -2035,7 +2056,8 @@ impl Implicit<'_> {
                         return None;
                     }
                 }
-                let (radial, squared) = (quadric(f, 2, zero), square(&along[..=n]));
+                let radial = quadric(&square(&w[..=n]), &squares(f, 2), 2, zero);
+                let squared = square(&along[..=n]);
                 for k in 0..degree_two {
                     out[k] = radial[k]
                         .times(cosine.times(cosine))
