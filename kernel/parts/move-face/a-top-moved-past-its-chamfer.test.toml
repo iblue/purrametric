@@ -1,0 +1,15 @@
+description = "The block of 40 by 40 by 20 with a chamfer of 1 on a top edge, its top moved 2 into the material: the chamfer vanishes and the top meets the side in a sharp edge."
+
+# Checked by hand: the top moved 2 down passes the chamfer of 1, which vanishes: 40 · 40 · 18 = 28800, area
+# 2 · 1600 + 4 · 40 · 18 = 6080, six faces, the centroid at 9.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 28799.999999999996
+area = 6080.0
+centroid = [20.0, 20.0, 9.0]

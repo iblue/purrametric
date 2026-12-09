@@ -1,0 +1,99 @@
+{
+  "test": "move-face/a-side-moved-into-a-hole-beside-it",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 28110.954227601746,
+      "area": 6270.713731719476,
+      "centroid": [
+        22.255263002738204,
+        20.0,
+        10.0
+      ],
+      "min": [
+        2.999999999999999,
+        0.0,
+        0.0
+      ],
+      "max": [
+        40.0,
+        40.0,
+        20.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4) ‹MoveFace 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1))›",
+        "Extrude 1 · Side(Sketch 1 / Line 4) ‹MoveFace 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 3))›",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 336,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 4,
+        "Classifications": 24,
+        "CurveEvaluations": 406,
+        "CurveSurfaceIntersections": 1,
+        "FaceIntersections": 2,
+        "IsolationParts": 44,
+        "LeafCopies": 4,
+        "Projections": 58,
+        "SurfaceEvaluations": 225,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 98,
+        "CurveEvaluations": 1768,
+        "CurveSurfaceIntersections": 12,
+        "FaceIntersections": 5,
+        "IsolationParts": 368,
+        "LeafCopies": 18,
+        "NewtonSolves": 72,
+        "NewtonSteps": 64,
+        "Projections": 503,
+        "QuadratureIntervals": 4,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 1431,
+        "SurfaceIntersections": 13
+      }
+    }
+  ]
+}

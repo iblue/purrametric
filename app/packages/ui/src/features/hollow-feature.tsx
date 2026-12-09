@@ -1,7 +1,6 @@
 // The hollow feature (a shell): solids made walls of a thickness, inside or outside their faces. The faces picked are
 // opened; every solid one of them lies on is hollowed. A solid picked without such a face is hollowed closed, around a
 // cavity. Where the walls meet and where they end at an opening the kernel decides.
-import type { NameId } from '@purrametric/protocol';
 import { type AppState, inputView } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
@@ -13,8 +12,7 @@ import {
   nameListField,
   ON_FEATURES_TAB,
   openPage,
-  type PickedObject,
-  pickedBody,
+  pickedSolid,
   type SpecOf,
 } from './feature-module';
 
@@ -31,18 +29,6 @@ export const DEFAULT_HOLLOW_SIDE: Side = 'inside';
 
 /** The code of the error of a thickness that is not above zero. */
 const THICKNESS_FAILURE = 'Parameter.LengthNotPositive';
-
-/**
- * The solid a picked face belongs to, or none for a face of a surface body and for any other object.
- *
- * # Preconditions
- * None.
- */
-export function pickedSolid(hit: PickedObject, state: AppState): NameId | null {
-  const body = pickedBody(hit, state);
-  const solid = inputView(state).bodies.find((candidate) => candidate.name === body)?.solid;
-  return solid === true ? body : null;
-}
 
 /** The field of the faces to open; a pick toggles one. */
 const FACES = nameListField<HollowSpec>(

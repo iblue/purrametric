@@ -12,6 +12,7 @@
 //! | `plane` | Plane: offset from a plane, or through three points of the edges and points it is made of |
 //! | `surfacePlanar`, `surfaceOffset`, `extend`, `trimSurface`, `knit`, `thicken` | Planar Surface, Offset Surface, Extend Surface, Trim Surface, Knit, Thicken |
 //! | `shell` | Hollow |
+//! | `moveFace` | Move Face: the distance as a magnitude, `flip` where the old sign and flip point into the material |
 //! | `moveBody`, `mirror`, `cpattern`, `lpattern` | Transform, Mirror, Circular and Linear Pattern |
 //! | `deleteFace` | Delete Face, with "Delete and Patch" for the mode `patch`; the mode `fill` below |
 //! | `deleteBody` | Delete Body |
@@ -194,6 +195,7 @@ impl Builder {
             "chamfer" => self.chamfer(f),
             "plane" => self.plane(f),
             "shell" => self.shell(f),
+            "moveFace" => self.move_face(f),
             "sweep" => self.sweep(f),
             "loft" => self.loft(f),
             "moveBody" => self.move_body(f),

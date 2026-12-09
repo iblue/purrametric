@@ -1238,6 +1238,33 @@ fn edges_of_two_boxes_cross_inside_and_not_at_their_ends() {
 }
 
 #[test]
+fn the_crossing_faces_of_some_faces_are_the_first_crossing_pair_that_holds_one_of_them() {
+    // Two boxes in one body: the box (0, 2)³ and the bar (1, 3) × (0.5, 1.5)², whose four long faces cut the side
+    // x = 2 of the box. Its ends x = 1 and x = 3 cut nothing.
+    let mut world = World::new();
+    let body = cuboid(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
+    let bar = cuboid(&mut world, 2, Vec3::new(1.0, 0.5, 0.5), Vec3::new(3.0, 1.5, 1.5));
+    let side = box_face(&world, body, 5);
+    let [low, high, near_end, far_end] = [0, 1, 4, 5].map(|k| box_face(&world, bar, k));
+    let shell = world.body(bar).shells().next().expect("a box has a shell").id();
+    world.move_shell(shell, body);
+    world.remove_body(bar);
+    let all: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let first = world.body(body).crossing_faces().expect("the bar cuts the side");
+    assert!(first.0 == side || first.1 == side, "{first:?}");
+    // The general case: asked of every face, or of a face every crossing pair holds, it is the first pair of all.
+    assert_eq!(world.body(body).crossing_faces_of(&all), Some(first));
+    assert_eq!(world.body(body).crossing_faces_of(&[side]), Some(first));
+    // Asked of faces that cut nothing, or of none, there is none.
+    assert_eq!(world.body(body).crossing_faces_of(&[near_end, far_end]), None);
+    assert_eq!(world.body(body).crossing_faces_of(&[]), None);
+    // Asked of one long face of the bar, the pair is that face and the side, in the order of the faces of the body.
+    for long in [low, high] {
+        assert_eq!(world.body(body).crossing_faces_of(&[long]), Some((side, long)));
+    }
+}
+
+#[test]
 fn an_edge_pierces_lies_in_or_runs_along_a_face() {
     let mut world = World::new();
     let body = unit(&mut world);

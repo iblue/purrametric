@@ -27,11 +27,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
+use pm_geometry::{CurveEval, PCurveEval};
 use pm_numerics::{Comparison, Vec3, classify, compare_parameters, larger_tolerance};
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, LaneRef, VertexId, VertexRef, World};
 
-use super::{EdgePlan, FacePlan, Image, SkinError, VertexPlan, facing_sign, lanes_in};
+use super::{EdgePlan, FacePlan, Image, SkinError, VertexPlan, lanes_in};
 
 /// The most edges of a face that is judged by its corners ([`keeps_no_region`]): five. A region none of whose
 /// corners is a corner of the old loop is bounded by at least three edges of which no two were neighbours, which a
@@ -236,7 +236,6 @@ pub(super) fn keeps_no_region(
     if !(JUDGED_EDGES_MIN..=JUDGED_EDGES_MAX).contains(&lanes.len()) {
         return false;
     }
-    let facing = facing_sign(face);
     // Per lane its new edge, its curve on the offset, and whether the lane runs along the new curve.
     let mut sides = Vec::with_capacity(lanes.len());
     // Per lane the point it ends at, with its tolerance.
@@ -282,7 +281,7 @@ pub(super) fn keeps_no_region(
             });
             let t = plan.curve.project(point, lo, hi).0;
             let uv = pcurve.eval(t);
-            let normal = offset.surface.normal(uv.x, uv.y) * facing;
+            let normal = offset.normal(uv);
             let ahead = plan.curve.derivatives(t, 1).at(1) * if along { 1.0 } else { -1.0 };
             let Some(left) = normal.cross(ahead).normalized() else {
                 return false;

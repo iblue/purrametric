@@ -40,6 +40,7 @@ import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feat
 import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
+import { DEFAULT_MOVE_DISTANCE, newMoveFace } from './move-face-feature';
 import {
   commonContinuity,
   continuityTags,
@@ -1240,7 +1241,7 @@ describe('the registry of features', () => {
       [['sketch', 'spatialSketch', 'surfaceSketch']],
       [['plane', 'constructionPoint', 'helix']],
       [['extrude', 'revolve', 'sweep', 'loft', 'hole']],
-      [['fillet', 'chamfer', 'hollow']],
+      [['fillet', 'chamfer', 'hollow', 'moveFace']],
       [['mirror', 'linearPattern', 'circularPattern', 'transform']],
       [['boolean', 'deleteFace', 'deleteBody', 'splitLine']],
     ]);
@@ -2187,6 +2188,44 @@ describe('the hollow feature', () => {
     const both = { ...hollow, bodies: [9] };
     expect(SPEC_NAMES.names(both)).toEqual([1, 9]);
     expect(SPEC_NAMES.renamed(both, (name) => name + 100)).toEqual({ ...both, faces: [101], bodies: [109] });
+  });
+});
+
+describe('the move face feature', () => {
+  // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11.
+  const moved = { type: 'moveFace' as const, faces: [1], distance: 3, flip: true };
+
+  it('moves the selected faces of solids by the default distance out of the material', () => {
+    expect(DEFAULT_MOVE_DISTANCE).toBe(1);
+    expect(newMoveFace(stateWithFaces([1, 3, 7], true))).toEqual({
+      type: 'moveFace',
+      faces: [1],
+      distance: DEFAULT_MOVE_DISTANCE,
+      flip: false,
+    });
+  });
+
+  it('is complete with a face, stands on the Features tab and shows a ghost over the input', () => {
+    expect(FEATURES.moveFace.complete(moved)).toBe(true);
+    expect(FEATURES.moveFace.previewable(moved)).toBe(true);
+    expect(FEATURES.moveFace.complete({ ...moved, faces: [] })).toBe(false);
+    expect(FEATURES.moveFace.defaultPreview(moved)).toBe('ghost');
+    expect(FEATURES.moveFace.tabs).toEqual(['features']);
+    expect(FEATURES.moveFace.group).toBe('modify');
+  });
+
+  it('takes faces of solids only, a pick toggling one', () => {
+    const state = stateWithFaces([], true);
+    const [faces] = FEATURES.moveFace.fields(moved);
+    expect(faces?.pick(moved, { kind: 'face', name: 2 }, state)).toEqual({ ...moved, faces: [1, 2] });
+    expect(faces?.pick(moved, { kind: 'face', name: 1 }, state)).toEqual({ ...moved, faces: [] });
+    expect(faces?.pick(moved, { kind: 'face', name: 3 }, state)).toBeNull();
+    expect(faces?.pick(moved, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('holds its names in its field', () => {
+    expect(SPEC_NAMES.names({ ...moved, faces: [1, 2] })).toEqual([1, 2]);
+    expect(SPEC_NAMES.renamed(moved, (name) => name + 100)).toEqual({ ...moved, faces: [101] });
   });
 });
 

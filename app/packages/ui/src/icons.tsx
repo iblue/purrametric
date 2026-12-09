@@ -891,6 +891,17 @@ const BODIES = {
     `<path d="M5.94 7L12 3.5L18.06 7L18.06 9L12 5.5L5.94 9Z" fill="${GREY_MID}" stroke="none"/>` +
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  // A grey block whose top moved up along its normal: the part the sides grew by in the accent, the arrow of the move.
+  moveFace:
+    `<path d="M12 6.4L18.93 10.4L12 14.4L5.07 10.4Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M5.07 18.4L12 22.4L12 17.4L5.07 13.4Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M5.07 13.4L12 17.4L12 14.4L5.07 10.4Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M18.93 18.4L12 22.4L12 17.4L18.93 13.4Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M18.93 13.4L12 17.4L12 14.4L18.93 10.4Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 6.4L18.93 10.4L18.93 18.4L12 22.4L5.07 18.4L5.07 10.4Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.07 10.4L12 14.4L18.93 10.4M12 14.4L12 22.4" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 9.8L12 4" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M12 1.6L10.3 4.4L13.7 4.4Z" fill="${A}" stroke="none"/>`,
   thicken:
     `<path d="M3.5 14L12 9L20.5 14L20.5 18L12 23L3.5 18Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.5 14L12 9L20.5 14L12 19Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +

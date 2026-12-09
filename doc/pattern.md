@@ -127,7 +127,7 @@ A seed feature in which nothing moves according to rules 1 and 2 would do the sa
 | Hole | points, axis (normal of the sketch) | start at the part (where the axis enters), Through all; scope |
 | Planar Surface | boundary from sketch | boundary from edges of the model |
 | Fillet, Chamfer | – | edges and faces of the sets |
-| Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Knit | – | faces, edges, sheets and tool |
+| Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Knit, Move Face | – | faces, edges, sheets and tool |
 | Boolean, Delete Body, Mirror, Linear Pattern, Circular Pattern | – | bodies, plane or direction and axis |
 
 The last three rows can be patterned only together with the feature that creates their objects (otherwise `NotPatternable`): a fillet with its extrude, a Boolean with the features that create its bodies. A pattern as a seed gives a pattern of patterns.
@@ -196,7 +196,7 @@ Mirror is a pattern with exactly one instance whose motion is the reflection in 
 | Sweep | sign of `twist` |
 | Hole | `flip` (side of the normal on which drilling happens) |
 | Loft, Planar Surface | nothing |
-| Fillet, Chamfer, Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Knit, Boolean | nothing: their specifications refer to faces and edges or are magnitudes |
+| Fillet, Chamfer, Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Knit, Move Face, Boolean | nothing: their specifications refer to faces and edges or are magnitudes (the distance of Move Face along the normal of each face) |
 
 That is one method per feature (`reflected`) that implements the table; the regeneration calls it for an instance with reversal of orientation, not for a rigid motion.
 

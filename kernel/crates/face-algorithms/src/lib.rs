@@ -46,6 +46,7 @@ pub use face_face::{pair_tolerance, settle_uncertain};
 pub use lanes::LaneIndex;
 
 use std::cell::OnceCell;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::{
@@ -1106,6 +1107,16 @@ pub trait FaceAlgorithmsBodyRef {
     /// That of [`FaceAlgorithmsBodyRef::crosses_itself`].
     fn crossing_faces(self) -> Option<(FaceId, FaceId)>;
 
+    /// The first pair of faces of the body that cut each other as [`FaceAlgorithmsBodyRef::crosses_itself`] decides
+    /// and of which at least one is in `faces`, in the order of the faces of the body; none where no such pair cuts.
+    /// The answer of [`FaceAlgorithmsBodyRef::crossing_faces`] where every pair that cuts has a face in `faces`: what
+    /// an operation asks that changed those faces of a body that did not run through itself.
+    ///
+    /// # Cost
+    /// O(faces · `faces`) box tests after O(lanes) for the boxes and O(`faces` · log `faces`) for the set; an
+    /// intersection per pair whose boxes meet, up to the first that cuts.
+    fn crossing_faces_of(self, faces: &[FaceId]) -> Option<(FaceId, FaceId)>;
+
     /// Whether `p` lies in the material of the solid. The nearest hit decides, not the parity: a segment from `p` to
     /// the inner point of a face meets the boundary of the body first at a place h; pointing along the normal there it
     /// comes from inside. Faces are tried by the distance of their box from `p`; a hit on a boundary, a grazing hit or
@@ -1405,11 +1416,16 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
 impl FaceAlgorithmsBodyRef for BodyRef<'_> {
     fn crosses_itself(self) -> bool {
-        body::crossing_faces(self).is_some()
+        body::crossing_faces(self, |_| true).is_some()
     }
 
     fn crossing_faces(self) -> Option<(FaceId, FaceId)> {
-        body::crossing_faces(self)
+        body::crossing_faces(self, |_| true)
+    }
+
+    fn crossing_faces_of(self, faces: &[FaceId]) -> Option<(FaceId, FaceId)> {
+        let asked: BTreeSet<FaceId> = faces.iter().copied().collect();
+        body::crossing_faces(self, |face| asked.contains(&face))
     }
 
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {

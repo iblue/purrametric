@@ -1,0 +1,15 @@
+description = "The block of 40 by 40 by 20 with a vertical edge rounded by 5, the round and both sides beside it moved 1 out of the material: no step, the round grows to 6."
+
+# Checked by hand: the block 41 · 41 · 20 = 33620 less the round of radius 6, (1 − π/4) · 36 · 20, is
+# (1681 − 36 + 9π) · 20 = 33465.487. No step face: the round and both its sides move alike.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 33465.48667764616
+area = 6575.044226980003
+centroid = [20.41153742353587, 20.41153742353587, 10.0]

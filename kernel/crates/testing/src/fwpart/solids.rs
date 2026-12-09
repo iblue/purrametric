@@ -1,5 +1,6 @@
 //! The translation of the old features of the solid and of construction: extrudes and revolves (solid and surface),
-//! sweeps, lofts, fillets, chamfers, planes, shells, and the features that move, mirror, pattern and delete bodies.
+//! sweeps, lofts, fillets, chamfers, planes, shells, moved faces, and the features that move, mirror, pattern and
+//! delete bodies.
 //!
 //! Directions are carried through space: an old extrude goes along the normal of its old sketch frame (a cut against
 //! it, both reversed with `flip`), the kernel's along the normal of its frame, reversed with `flip` where the two
@@ -12,8 +13,8 @@ use pm_features::{
     AngularSpacing, AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
     DeleteBodyFeature, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
     FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LinearDirection, LoftFeature, LoftPoints,
-    MirrorFeature, Motion, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
-    ProfileResult, RevolveExtent, RevolveFeature, Seed, SweepFeature, ToolOperation, TransformFeature,
+    MirrorFeature, Motion, MoveFaceFeature, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PointChoice, ProfileResult, RevolveExtent, RevolveFeature, Seed, SweepFeature, ToolOperation, TransformFeature,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
@@ -676,6 +677,23 @@ impl Builder {
         Ok(self.add(Feature::Hollow(HollowFeature::new(
             name, faces, bodies, thickness, side,
         ))))
+    }
+
+    /// An old `moveFace`: the faces named moved along their normals, as a Move Face. The old distance is signed and
+    /// `flip` negates it; the kernel's is its magnitude, and `flip` (into the material) where the two together point
+    /// into it. An old distance of 0 is translated as it is and fails as it failed there.
+    pub(super) fn move_face(&mut self, f: &OldFeature<'_>) -> Step {
+        let mut faces = Vec::new();
+        for name in f.strings("faces") {
+            faces.extend(self.faces(f, name)?);
+        }
+        if faces.is_empty() {
+            return Err(TranslationError::Query("a move face without faces".into()));
+        }
+        let along = f.number("distance", 0.0)?;
+        let (distance, flip) = side(if f.flag("flip") { -along } else { along });
+        let name = self.part.new_feature_name(Token::MoveFace);
+        Ok(self.add(Feature::MoveFace(MoveFaceFeature::new(name, faces, distance, flip))))
     }
 
     /// The references to the old bodies `{"face", "at"}` (the body of the face at the point) or `{"surface"}` (the

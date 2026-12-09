@@ -1,0 +1,16 @@
+description = "The block of 40 by 40 by 20 with a vertical edge rounded by 5, the side y = 40 beside the round moved 1 out of the material: a step face between the round and the moved side."
+
+# Checked by hand: the block 32000 less the round, (1 − π/4) · 25 · 20, is 31892.699; the side beside the round,
+# 35 long and 20 high, moves 1 out: + 700, 32592.699. Eight faces: the six of the block, the round and the step
+# face between the round and the moved side, named after the edge between them.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 32592.699081698727
+area = 6456.349540849362
+centroid = [19.884140296827823, 20.378115955598606, 10.0]

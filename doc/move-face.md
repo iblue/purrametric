@@ -1,6 +1,6 @@
 # Move Face
 
-Status: signed off, not built.
+Status: signed off, built.
 
 This document specifies the feature Move Face (in German "Fläche verschieben", in the earlier application `moveFace`): Faces of a solid moved along their normals by a distance, the Faces around them following. It is a local face operation; the rule, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md).
 
@@ -72,7 +72,7 @@ A new feature on the page: the Faces of solids in the selection, `distance` = `D
 
 **New functions.** None in the operations: Move Face is a caller of `offset_solid`. In `pm-features`: `MoveFaceFeature` and the mapping of `SolidOffsetError` (as Hollow's); `ParameterError::NothingLeft { body }`.
 
-**Tolerances.** The distance is a parameter as given: above 0 by `compare_exact` with the reason "a length as given against 0", as every length of a feature (`LengthNotPositive`). Everything else is the shared rule ([local-face-operations.md](local-face-operations.md#tolerances)) and the skin.
+**Tolerances.** The distance is a parameter as given: finite and above 0 by `ParameterError::check_length`, the one check of a length as given that Hollow, Thicken, Offset Surface and Extend Surface share (`LengthNotPositive`). Everything else is the shared rule ([local-face-operations.md](local-face-operations.md#tolerances)) and the skin.
 
 ## Contracts
 
@@ -92,7 +92,7 @@ Those of the local operation ([local-face-operations.md](local-face-operations.m
 ## UI
 
 - **Module** `app/packages/ui/src/features/move-face-feature.tsx`, `MOVE_FACE_FEATURE`, registered in `features/registry.ts`; group `modify`, on the features tab.
-- **Page** (section `moveFace.section`): the Faces to move (`SelectionBox`, kind `face`, only Faces of solids, hint `moveFace.facesHint`); the distance (`MeasureField`, unit length, `moveFace.distance`, marked invalid on `Parameter.LengthNotPositive`); the reversal (`DirectionToggle`, `moveFace.reverse`) with the hint `moveFace.reverseHint`.
+- **Page** (section `moveFace.section`): the Faces to move (`SelectionBox`, kind `face`, only Faces of solids, hint `moveFace.facesHint`); the distance (`MeasureField`, unit length, `moveFace.distance`, marked invalid on `Parameter.LengthNotPositive`); the reversal (`DirectionToggle`, `moveFace.reverse`, in front of the distance) with the hint `moveFace.reverseHint` as its tooltip.
 - **Preview:** the ghost preview with its modes (`ghostPreview`), as Hollow.
 - **Complete** when at least one Face is chosen.
 
@@ -122,7 +122,7 @@ The translator of old part files (today `pm-testing`, module `fwpart`) gets `"mo
 | `distance` | mm, signed, default 0; positive adds material | `distance` = \|distance\|; an expression is refused, as the translator refuses every expression until [variables.md](variables.md) is built (the sign of an expression is then that of its value at translation) |
 | `flip` | negates the distance | `flip` = old `flip` XOR (old distance below 0) |
 
-An old distance of 0 failed there (`InvalidValue`); the translator writes no feature for it, and the failed feature is suppressed as every failed one.
+An old distance of 0 failed there (`InvalidValue`); the translator writes the feature with the distance 0, which fails with `Parameter.LengthNotPositive` as it failed there, and a failed feature that others follow is suppressed as every failed one.
 
 **Old errors.** A feature the old regeneration failed is suppressed by the translator when features follow it. For comparison:
 
@@ -154,7 +154,7 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes no fea
 | two Faces of one Body, one of another Body | both Bodies changed, each replaced under its name |
 | a Face of a sheet | `NotSolid` |
 
-**Part tests** (`kernel/parts/move-face`): the cases above as parts, and the translated fixtures of the earlier application (`earlier-<fixture>`), each with the earlier volume in its description: `pipe-moved-end` (75653.288), `pipe-filleted-end` (75402.271), `pipe-tee` (81971.854), `move-face-of-a-sphere-wedge-off-its-poles-105105` (53466.36), `fillet-boss-round-end-and-side-185122` (179261.232), `fillet-boss-side-past-round-end-185345` (178130.832), `fillet-concave-taller-than-its-boss-122333` (180359.665), `fillet-corner-rounds-down-into-a-big-round-190639` (146522.451), `fillet-large-round-through-boss-185536` (147123.99), `fillet-mitre-at-a-sharp-third-edge-011322` (59856.01), `hole-and-cut-through-a-blend-beside-its-torus-piece-011322` (54986.448), and the tutorial part `tut-moveHole`.
+**Part tests** (`kernel/parts/move-face`): the cases above as parts, and the translated fixtures of the earlier application (`earlier-<fixture>`), each with the earlier volume in its description: `pipe-moved-end` (75653.288), `pipe-filleted-end` (75402.271), `pipe-tee` (81971.854), `move-face-of-a-sphere-wedge-off-its-poles-105105` (53466.36), `fillet-boss-round-end-and-side-185122` (179261.232), `fillet-boss-side-past-round-end-185345` (178130.832), `fillet-concave-taller-than-its-boss-122333` (180359.665), `fillet-corner-rounds-down-into-a-big-round-190639` (146522.451), `fillet-large-round-through-boss-185536` (147123.99), `fillet-mitre-at-a-sharp-third-edge-011322` (59856.01), `hole-and-cut-through-a-blend-beside-its-torus-piece-011322` (54986.448), and the tutorial part `tut-moveHole`. The cases are built; the translated fixtures are not, because the files of the corpus carry no block `located` yet, without which the translator finds no Face.
 
 **Comparison checks** (for the user to run; none run here):
 
@@ -177,7 +177,6 @@ None. Decided at the sign-off:
 4. **One distance per feature,**; the operation takes one per Face, and the feature gets several when a part needs it.
 5. **Faces of sheets** are a later stage ([local-face-operations.md](local-face-operations.md#open-points), item 3).
 
-## Links to add
+## Links
 
-- [hollow.md](hollow.md), Decisions ("suitable for a later Offset Face"): a link here.
-- [pattern.md](pattern.md) and `README.md`: by [local-face-operations.md](local-face-operations.md#links-to-add).
+Linked from [hollow.md](hollow.md) (Decisions), [pattern.md](pattern.md) (sections 8 and 17), [fwpart-compatibility.md](fwpart-compatibility.md) (row 4) and `README.md`.

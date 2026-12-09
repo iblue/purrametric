@@ -50,6 +50,7 @@ mod knit;
 mod loft_feature;
 mod meownurbs;
 mod mirror;
+mod move_face;
 mod namer;
 mod offset_surface;
 mod parameter;
@@ -104,6 +105,7 @@ pub use loft_feature::{
 };
 pub use meownurbs::{MeowBoundary, MeowNurbsFeature};
 pub use mirror::MirrorFeature;
+pub use move_face::MoveFaceFeature;
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
@@ -184,6 +186,8 @@ mod loft_tests;
 mod meownurbs_tests;
 #[cfg(test)]
 mod mirror_tests;
+#[cfg(test)]
+mod move_face_tests;
 #[cfg(test)]
 mod offset_surface_tests;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # Local face operations
 
-Status: signed off, not built.
+Status: signed off, built as far as Move Face needs it: changes 1 to 6 and 8 of the section "New or changed". Change 7, the smooth closure in `pm-oriented-geometry`, is built with Draft, its first caller.
 
 This document specifies the principle that the features Draft ([draft.md](draft.md)), Move Face ([move-face.md](move-face.md)) and Dome ([dome.md](dome.md)) share with the second step of Lip/Groove ([lip.md](lip.md)), and what it changes in the skin of `pm-operations`, which Hollow, Offset Surface, Thicken and Delete and Patch already build on ([hollow.md](hollow.md), [delete-and-patch.md](delete-and-patch.md), the bottom-up construction). How the code is documented is in [writing-docs.md](writing-docs.md).
 
@@ -179,11 +179,11 @@ A realistic part of the library (2000 Faces, a draft of 40 walls with 4 sharp Ed
 
 ## Found in the kernel
 
-Found while this document was checked against the code; none is fixed here.
+Found while this document was checked against the code, and how each stands now.
 
-1. **A step Face that cuts another Face is a panic, not a failure.** `skin::solid_skin` (`kernel/crates/operations/src/skin.rs`, lines 2541 to 2550) asks `crossing_faces` of the new solid and maps both Faces of the pair back to their sources with an `expect`. A step Face is the image of no Face (`Skin::faces` lists only images), so a pair with a step Face ends in that `expect`. `SkinError::Crosses(FaceId, FaceId)` has no way to name a step either. A Move Face with a step and every Lip can meet it; the failure has to name the step by its Edge.
-2. **A piece without a moved Face violates the precondition of the skin.** `solid_offset::regularized` (`kernel/crates/operations/src/solid_offset.rs`, lines 447 and 504) gives every piece of a decomposed solid to `skin::solid_skin`, whose plan asserts that not all distances are 0 (`skin.rs`, line 1929). A Hollow whose opened Faces are a hole and both Faces it runs through, on a solid that is decomposed because a wall grows into that hole, reaches it. Read from the code, not run. Item 5 of the changes removes it.
-3. **A stale comment.** `revolve` in `kernel/crates/geometric-algorithms/src/create.rs` (line 1341) says that a curve with no analytic Surface of revolution has no Surface at all; `pm-operations` (module `sweep`) carries such a curve on the sweep Surface about a circle.
+1. **A step Face that cuts another Face is a panic, not a failure.** `skin::solid_skin` (`kernel/crates/operations/src/skin.rs`, lines 2541 to 2550) asks `crossing_faces` of the new solid and maps both Faces of the pair back to their sources with an `expect`. A step Face is the image of no Face (`Skin::faces` lists only images), so a pair with a step Face ends in that `expect`. `SkinError::Crosses(FaceId, FaceId)` has no way to name a step either. A Move Face with a step and every Lip can meet it; the failure has to name the step by its Edge. Built: `SkinError::Crosses` names two `SkinFace`s, an image by its Face and a step by its Edge, and `Skin::source` maps a Face of the new solid back to it.
+2. **A piece without a moved Face violates the precondition of the skin.** `solid_offset::regularized` (`kernel/crates/operations/src/solid_offset.rs`, lines 447 and 504) gives every piece of a decomposed solid to `skin::solid_skin`, whose plan asserts that not all distances are 0 (`skin.rs`, line 1929). A Hollow whose opened Faces are a hole and both Faces it runs through, on a solid that is decomposed because a wall grows into that hole, reaches it. Read from the code, not run. Built by change 5: such a piece is returned as a copy under the names of the result, and the operation test of a side moved into a hole beside it reaches it.
+3. **A stale comment.** `revolve` in `kernel/crates/geometric-algorithms/src/create.rs` (line 1341) says that a curve with no analytic Surface of revolution has no Surface at all; `pm-operations` (module `sweep`) carries such a curve on the sweep Surface about a circle. The comment was corrected before this was built.
 
 ## Open points
 
@@ -194,11 +194,10 @@ None. Decided at the sign-off:
 3. **Sheets are a stage after the solids,** when a part needs it; until then `Parameter.NotSolid`. The plan of the skin takes any set of Faces; Draft and Move Face on Faces of sheets follow with `FaceImage` unchanged.
 4. **Move Face Translate and Rotate are a later stage of Move Face** ([move-face.md](move-face.md)). They are the rigid motion row of the table of images; the step between a moved Face and an unmoved Face tangent to it is then the ruled Surface between the two images, which is no longer along a normal.
 
-## Links to add
+## Links
 
-- [hollow.md](hollow.md), "The raw offset, object by object": a sentence that the Edge and Vertex tables are the case S′ = S of the rule in this document.
-- The bottom-up construction: the decision of an Edge by the images of its points.
-- [delete-and-patch.md](delete-and-patch.md), "Changes to the skin": a link here for the generalized decision.
-- [offset-surface.md](offset-surface.md): the offset of a drafted Surface is the offset of a sweep Surface, with the same contract.
-- [pattern.md](pattern.md), sections 8 and 17: rows for Draft, Move Face and Dome ([draft.md](draft.md)).
-- `README.md`: the four documents in the list of documents.
+Linked from [hollow.md](hollow.md) ("The raw offset, object by object"), the bottom-up construction, [delete-and-patch.md](delete-and-patch.md) ("Changes to the skin") and `README.md` (Move Face). Still to add with the features that need them:
+
+- [offset-surface.md](offset-surface.md), with Draft: the offset of a drafted Surface is the offset of a sweep Surface, with the same contract.
+- [pattern.md](pattern.md), sections 8 and 17: the rows for Draft and Dome, each with its feature; the row of Move Face is there.
+- `README.md`: Draft, Dome and Lip in the list of features, each with its feature.

@@ -243,16 +243,18 @@ export interface DirectionToggleProps {
   readonly change: (pressed: boolean) => void;
   /** What it reverses, as its tooltip; by default the direction of the feature. */
   readonly label?: MessageKey;
+  /** What each state means, as its tooltip instead of the label, where the label alone does not say it. */
+  readonly hint?: MessageKey;
 }
 
 /** A small button with the flip icon that is either pressed or not: it reverses a direction or a side of a feature. */
-export function DirectionToggle({ pressed, change, label = 'pm.reverse' }: DirectionToggleProps) {
+export function DirectionToggle({ pressed, change, label = 'pm.reverse', hint }: DirectionToggleProps) {
   const t = useTranslate();
   return (
     <button
       type="button"
       className={`pm-toggle${pressed ? ' active' : ''}`}
-      title={t(label)}
+      title={t(hint ?? label)}
       aria-label={t(label)}
       aria-pressed={pressed}
       onClick={() => change(!pressed)}

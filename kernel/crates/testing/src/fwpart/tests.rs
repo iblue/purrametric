@@ -184,6 +184,58 @@ fn a_fill_merged_with_the_sheet_of_its_edges_closes_it_to_a_solid() {
 }
 
 #[test]
+fn a_moved_face_takes_the_magnitude_of_the_old_distance_and_the_side_of_its_sign_and_flip() {
+    // The top of the box 20 × 10 × 5 moved by 2: out of the material for a positive distance without flip and for a
+    // negative one with flip (1400), into it otherwise (600).
+    for (distance, flip, into, volume) in [
+        (2.0, false, false, 1400.0),
+        (-2.0, false, true, 600.0),
+        (2.0, true, true, 600.0),
+        (-2.0, true, false, 1400.0),
+    ] {
+        let mut features = block();
+        features.push(json!({
+            "id": "F3", "type": "moveFace", "faces": ["F2.C1"], "distance": distance, "flip": flip,
+            "located": top_located()
+        }));
+        let translation = translate(features).expect("translated");
+        assert!(
+            translation.result.is_ok(),
+            "{distance} {flip}: {:?}",
+            translation.result
+        );
+        let Feature::MoveFace(moved) = &translation.part.features()[2] else {
+            panic!("a move face");
+        };
+        assert_eq!((moved.distance(), moved.flip()), (2.0, into), "{distance} {flip}");
+        assert_volumes(&translation, &[volume]);
+    }
+}
+
+#[test]
+fn a_moved_face_of_no_distance_fails_as_it_failed_there_and_one_without_faces_is_not_translated() {
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "moveFace", "faces": ["F2.C1"], "distance": 0, "located": top_located()
+    }));
+    let translation = translate(features).expect("translated");
+    assert!(
+        matches!(
+            &translation.result,
+            Err(failure) if matches!(
+                failure.error,
+                pm_features::FeatureError::Parameter(pm_features::ParameterError::LengthNotPositive { .. })
+            )
+        ),
+        "{:?}",
+        translation.result
+    );
+    let mut features = block();
+    features.push(json!({"id": "F3", "type": "moveFace", "faces": [], "distance": 2}));
+    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+}
+
+#[test]
 fn a_face_without_a_located_point_fails_the_translation() {
     let mut features = block();
     features.push(json!({"id": "F3", "type": "deleteFace", "faces": ["F2.C1"], "mode": "delete"}));

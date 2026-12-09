@@ -20,6 +20,7 @@ use crate::knit::KnitFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::meownurbs::MeowNurbsFeature;
 use crate::mirror::MirrorFeature;
+use crate::move_face::MoveFaceFeature;
 use crate::offset_surface::OffsetSurfaceFeature;
 use crate::parameter::{FeatureParameter, ParameterLocation};
 use crate::pattern::{InstanceMarker, PatternFeature};
@@ -131,6 +132,8 @@ pub enum Feature {
     Transform(TransformFeature),
     /// Solids hollowed into walls of a thickness, open at the faces chosen.
     Hollow(HollowFeature),
+    /// Faces of solids moved along their normals by a distance, the faces around them following.
+    MoveFace(MoveFaceFeature),
     /// The Faces of a Surface Sketch split along its curves.
     SplitLine(SplitLineFeature),
     /// The bodies of the surface of a control cage.
@@ -166,6 +169,7 @@ impl Feature {
             Feature::Thicken(f) => f.header(),
             Feature::Transform(f) => f.header(),
             Feature::Hollow(f) => f.header(),
+            Feature::MoveFace(f) => f.header(),
             Feature::SplitLine(f) => f.header(),
             Feature::Subd(f) => f.header(),
         }
@@ -208,6 +212,7 @@ impl Feature {
             Feature::Thicken(_) => Token::Thicken,
             Feature::Transform(_) => Token::Transform,
             Feature::Hollow(_) => Token::Hollow,
+            Feature::MoveFace(_) => Token::MoveFace,
             Feature::SplitLine(_) => Token::SplitLine,
             Feature::Subd(_) => Token::Subd,
         }
@@ -246,6 +251,7 @@ impl Feature {
             Feature::Thicken(f) => f.header_mut(),
             Feature::Transform(f) => f.header_mut(),
             Feature::Hollow(f) => f.header_mut(),
+            Feature::MoveFace(f) => f.header_mut(),
             Feature::SplitLine(f) => f.header_mut(),
             Feature::Subd(f) => f.header_mut(),
         };
@@ -289,6 +295,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::MoveFace(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
             | Feature::Knit(_) => false,
@@ -353,6 +360,7 @@ impl Feature {
             Feature::Thicken(f) => f.references(),
             Feature::Transform(f) => f.references(),
             Feature::Hollow(f) => f.references(),
+            Feature::MoveFace(f) => f.references(),
             Feature::SplitLine(f) => f.references(),
             Feature::Subd(f) => f.references(),
         }
@@ -390,6 +398,7 @@ impl Feature {
             Feature::Thicken(f) => f.set_reference(index, reference),
             Feature::Transform(f) => f.set_reference(index, reference),
             Feature::Hollow(f) => f.set_reference(index, reference),
+            Feature::MoveFace(f) => f.set_reference(index, reference),
             Feature::SplitLine(f) => f.set_reference(index, reference),
             Feature::Subd(f) => f.set_reference(index, reference),
         }
@@ -481,6 +490,7 @@ impl Feature {
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Hollow(_)
+            | Feature::MoveFace(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_) => None,
         }
@@ -518,6 +528,7 @@ impl Feature {
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Hollow(_)
+            | Feature::MoveFace(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_) => {}
         }
@@ -554,6 +565,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::MoveFace(_)
             | Feature::SplitLine(_) => {}
         }
     }
@@ -588,6 +600,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::MoveFace(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_) => Vec::new(),
         }
@@ -690,6 +703,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::MoveFace(_)
             | Feature::Knit(_) => Vec::new(),
         };
         let mut sketches: Vec<Name> = objects
@@ -743,6 +757,7 @@ impl Feature {
             Feature::Thicken(f) => f.regenerate(ctx),
             Feature::Transform(f) => f.regenerate(ctx),
             Feature::Hollow(f) => f.regenerate(ctx),
+            Feature::MoveFace(f) => f.regenerate(ctx),
             Feature::SplitLine(f) => f.regenerate(ctx),
             Feature::Subd(f) => f.regenerate(ctx),
         }
@@ -791,6 +806,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::MoveFace(_)
             | Feature::SplitLine(_)
             | Feature::Subd(_)
             | Feature::Knit(_) => Ok(Vec::new()),

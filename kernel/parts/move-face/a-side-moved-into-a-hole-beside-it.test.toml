@@ -1,0 +1,16 @@
+description = "The block of 40 by 40 by 20 with a through hole of diameter 10 whose axis lies 7 from the side x = 0, that side moved 3 into the material: it runs into the hole, which is subtracted from the moved block."
+
+# Checked by hand: the block from x = 3, 37 · 40 · 20 = 29600, less the part of the hole beyond x = 3: the disc
+# 25π less the segment at 4 from its centre, 25 · acos(0.8) − 4 · 3, times 20; 29600 − 20 · (25π − 25 · acos(0.8)
+# + 12) = 28110.954. Eight faces: the moved side in two pieces either side of the hole, the hole wall, five more.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 28110.954227601746
+area = 6270.713731719476
+centroid = [22.255263002738204, 20.0, 10.0]
