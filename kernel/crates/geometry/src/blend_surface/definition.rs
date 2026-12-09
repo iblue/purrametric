@@ -303,7 +303,7 @@ mod tests {
         let d = box_definition(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0))).expect("a chord");
         assert!(d.is_chord());
         assert_eq!(d.offset_scale(), [0.5, 1.0]);
-        let varying = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]);
+        let varying = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
         assert!(matches!(
             box_definition(BlendSection::Chamfer(varying, Law::Constant(2.0))),
             Err(BlendSurfaceError::Unsupported)

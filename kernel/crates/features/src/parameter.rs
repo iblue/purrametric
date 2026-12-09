@@ -19,6 +19,12 @@ pub enum FeatureParameter {
     Second,
     /// The radius of the set of a fillet with this index.
     Radius(usize),
+    /// The size of the control of a set of a fillet: the set, the control.
+    ControlSize(usize, usize),
+    /// The rho of the control of a set of a conic fillet: the set, the control.
+    ControlRho(usize, usize),
+    /// The fraction of a control place inside an edge of a set of a fillet: the set, the control.
+    ControlFraction(usize, usize),
     /// The width or the first offset of the set of a chamfer with this index.
     ChamferFirst(usize),
     /// The second offset of the set of a chamfer with this index.

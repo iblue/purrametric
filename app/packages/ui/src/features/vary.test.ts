@@ -20,6 +20,11 @@ const RADIUS = {
 /** The dimension 31 of the sketch 3. */
 const WIDTH = { feature: 3, number: { type: 'dimension' as const, dimension: 31 }, value: 4, angle: false };
 
+/** The key of the radius at the control `index` of the second set of the fillet 7. */
+function controlKey(index: number): string {
+  return parameterKey(7, { type: 'parameter', parameter: { type: 'controlSize', set: 1, control: index } });
+}
+
 describe('the instances to vary', () => {
   it('tell numbers apart by feature, kind and set', () => {
     expect(parameterKey(4, LENGTH.number)).toBe('4:extent');
@@ -27,6 +32,8 @@ describe('the instances to vary', () => {
       parameterKey(7, { type: 'parameter', parameter: { type: 'radius', set: 0 } }),
     );
     expect(parameterKey(3, WIDTH.number)).toBe('3:dimension:31');
+    // Two controls of one set are two numbers.
+    expect(controlKey(0)).not.toBe(controlKey(1));
   });
 
   it('vary a number once, by no increment yet', () => {
@@ -77,6 +84,7 @@ describe('the instances to vary', () => {
           connectors: null,
           instances: [],
           seedParameters,
+          fillet: null,
           changedObjects: [],
         },
       },

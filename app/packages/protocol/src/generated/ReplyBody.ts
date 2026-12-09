@@ -9,6 +9,7 @@ import type { CurvatureMapView } from "./CurvatureMapView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
+import type { FilletPreviewView } from "./FilletPreviewView";
 import type { FrameView } from "./FrameView";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
@@ -124,7 +125,13 @@ instances: Array<InstanceMarkerView>,
  * of their numbers, for the user to pick those to vary; empty for other changes, other features and other
  * seeds.
  */
-seedParameters: Array<SeedParameterView>, } | { "type": "sketch", 
+seedParameters: Array<SeedParameterView>, 
+/**
+ * The control places of a changed or inserted fillet with courses in the state before it; none for other
+ * changes, other features, a fillet without controls, and where the state before the fillet is not computed
+ * or its controls cannot be placed.
+ */
+fillet: FilletPreviewView | null, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */

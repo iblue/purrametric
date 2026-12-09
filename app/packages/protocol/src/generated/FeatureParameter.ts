@@ -19,4 +19,28 @@ set: number, } | { "type": "chamferAngle",
 /**
  * The index of the set.
  */
-set: number, } | { "type": "distance" } | { "type": "angle" } | { "type": "twist" } | { "type": "holeDiameter" } | { "type": "holeDepth" } | { "type": "headDiameter" } | { "type": "headDepth" };
+set: number, } | { "type": "controlSize", 
+/**
+ * The index of the set.
+ */
+set: number, 
+/**
+ * The index of the control in the set.
+ */
+control: number, } | { "type": "controlRho", 
+/**
+ * The index of the set.
+ */
+set: number, 
+/**
+ * The index of the control in the set.
+ */
+control: number, } | { "type": "controlFraction", 
+/**
+ * The index of the set.
+ */
+set: number, 
+/**
+ * The index of the control in the set.
+ */
+control: number, } | { "type": "distance" } | { "type": "angle" } | { "type": "twist" } | { "type": "holeDiameter" } | { "type": "holeDepth" } | { "type": "headDiameter" } | { "type": "headDepth" };

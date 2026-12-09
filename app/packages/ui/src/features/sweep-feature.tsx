@@ -71,6 +71,9 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
       case 'first':
       case 'second':
       case 'radius':
+      case 'controlSize':
+      case 'controlRho':
+      case 'controlFraction':
       case 'chamferFirst':
       case 'chamferSecond':
       case 'chamferAngle':

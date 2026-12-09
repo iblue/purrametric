@@ -37,6 +37,7 @@ Where the operation asks for a region of the surface, it converts it into the pa
 
 - The procedural surface for conic cross sections (edges without symmetry, free-form surfaces as supports, change of support): 00263318, 00542344, 00703026.
 - The corner patch for three conic fillets at a corner: 00291226, 00980192.
+- Rho as a course along the run ([fillet-variable.md](fillet-variable.md)): the feature takes control values of the rho, and a constant piece folds as here; a piece whose rho or radius varies needs the procedural surface for the conic and fails with `Unsupported.Surface` until it exists.
 - The STEP reader now reads the conic surfaces of the reference as rings of strips ([spline-kinks.md](spline-kinks.md)): 00119756, 00264719, 00388616, 00576130 are correct; 00545102 and 00829924 are built, their volume deviates by 3.5% and 5%.
 
 ## History

@@ -492,6 +492,31 @@ pub enum ParameterError {
     },
     /// Fillet, chamfer: no edge was blended, because all came from faces and are smooth or open.
     NothingToBlend,
+    /// Fillet: a control of a set with neither a size nor a rho.
+    ControlWithoutValue {
+        /// The index of the set.
+        set: usize,
+        /// The index of the control in the set.
+        control: usize,
+    },
+    /// Fillet: the fraction of a control place inside an edge outside (0, 1), both ends excluded: at the ends the place
+    /// is a vertex.
+    ControlFractionOutOfRange {
+        /// The fraction.
+        fraction: f64,
+    },
+    /// Fillet: two controls of a set name the same place.
+    ControlsCoincide {
+        /// The index of the set.
+        set: usize,
+        /// The indices of the two controls in the set.
+        controls: Vec<usize>,
+    },
+    /// Fillet: a size of a control below 0.
+    LengthNegative {
+        /// The length.
+        length: f64,
+    },
     /// Chamfer: an angle outside (0, π/2), both ends excluded.
     ChamferAngleOutOfRange {
         /// The angle, in rad.

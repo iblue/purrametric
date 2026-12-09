@@ -53,8 +53,8 @@ mod thicken;
 pub use arrangement::CandidatePair;
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult,
-    BlendUnsupported, CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy,
-    Propagation, SewPartner,
+    BlendUnsupported, CONVEXITY_SAMPLES, Control, ControlPlace, ControlRef, CornerStyle, CourseKind, CourseMarker,
+    ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, Propagation, SectionCourses, SewPartner, Transition,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use chains::{BoundaryChain, ChainBranch};
@@ -2214,7 +2214,9 @@ pub trait OperationsWorld {
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::Vec3;
     /// use pm_operations::prelude::*;
-    /// use pm_operations::{BlendCell, BlendChainSpec, BlendOptions, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+    /// use pm_operations::{
+    ///     BlendCell, BlendChainSpec, BlendOptions, ProfileLoop, ProfileSegment, SectionCourses, SweepCell, SweepEnd,
+    /// };
     /// use pm_topology::{Direction, World};
     ///
     /// # fn named(token: Token, n: u32) -> Name {
@@ -2268,6 +2270,7 @@ pub trait OperationsWorld {
     ///     edges: vec![edge],
     ///     section: Arc::new(BlendSection::Circular(Law::Constant(2.0))),
     ///     skip_unblendable: false,
+    ///     courses: SectionCourses::default(),
     /// };
     ///
     /// let feature = Name::numbered(None, Token::Fillet, 1);
@@ -2291,6 +2294,27 @@ pub trait OperationsWorld {
         options: BlendOptions,
         name: impl FnMut(&World, BlendCell) -> Option<Name>,
     ) -> Result<BlendResult, BlendFailure>;
+
+    /// The places of the courses of `chains` on the edges of `body` that [`OperationsWorld::blend`] with `options`
+    /// would round, for an application to show and to let the user pick: every vertex of an edge with courses, of the
+    /// runs and made at control places inside edges, once, with the size there and the controls placed there. The world
+    /// does not change.
+    ///
+    /// # Preconditions
+    /// Those of [`OperationsWorld::blend`].
+    ///
+    /// # Errors
+    /// The errors of [`OperationsWorld::blend`] that phase A gives, but [`BlendError::ChainConflict`] between chains
+    /// that are not one group of courses.
+    ///
+    /// # Cost
+    /// Phase A of the blend on a copy of the world, O(1) until written; nothing for chains without courses beyond it.
+    fn course_markers(
+        &self,
+        body: BodyId,
+        chains: &[BlendChainSpec],
+        options: &BlendOptions,
+    ) -> Result<Vec<CourseMarker>, BlendError>;
 }
 
 impl OperationsWorld for World {
@@ -2549,6 +2573,15 @@ impl OperationsWorld for World {
         name: impl FnMut(&World, BlendCell) -> Option<Name>,
     ) -> Result<BlendResult, BlendFailure> {
         blend::blend(self, body, chains, options, name)
+    }
+
+    fn course_markers(
+        &self,
+        body: BodyId,
+        chains: &[BlendChainSpec],
+        options: &BlendOptions,
+    ) -> Result<Vec<CourseMarker>, BlendError> {
+        blend::course_markers(self, body, chains, options)
     }
 }
 

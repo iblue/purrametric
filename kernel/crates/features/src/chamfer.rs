@@ -15,7 +15,7 @@ use pm_numerics::{
     larger_exact, part_bounds, sin,
 };
 use pm_operations::prelude::*;
-use pm_operations::{BlendCell, BlendChainSpec, BlendOptions, CONVEXITY_SAMPLES, Propagation};
+use pm_operations::{BlendCell, BlendChainSpec, BlendOptions, CONVEXITY_SAMPLES, Propagation, SectionCourses};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, LaneRef, World};
 
@@ -607,6 +607,7 @@ fn chains(ctx: &Regeneration<'_>, edges: &[TargetEdge<ChamferMeasure>]) -> Resul
                 edges: vec![edge],
                 section: Arc::new(BlendSection::Chamfer(Law::Constant(left), Law::Constant(right))),
                 skip_unblendable: !chosen.explicit,
+                courses: SectionCourses::default(),
             })
         })
         .collect()

@@ -28,17 +28,17 @@ use std::sync::Arc;
 use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
-    BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
-    DeleteFaceFeature, DeleteFaceOption, Draft, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent,
-    ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature, FilletSet,
-    HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide,
-    KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary,
-    MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
-    PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature,
-    SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, ControlPlace,
+    DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, EndCondition, EndObject, ExtendSurfaceFeature,
+    ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletControl, FilletCrossSection,
+    FilletFeature, FilletSet, HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart,
+    HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, LoftPoints, Look,
+    LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow,
+    Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
+    PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed,
+    SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature,
+    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition,
+    TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -476,6 +476,8 @@ enum FeatureFile {
         overflow: OverflowFile,
         #[serde(default, skip_serializing_if = "FilletCrossSectionFile::is_default")]
         cross_section: FilletCrossSectionFile,
+        #[serde(default, skip_serializing_if = "TransitionFile::is_default")]
+        transition: TransitionFile,
     },
     Chamfer {
         name: NameIndex,
@@ -766,12 +768,62 @@ fn thread_of(file: &ThreadFile) -> Thread {
     }
 }
 
-/// A set of a fillet: its edges or faces and its radius.
+/// A set of a fillet: its edges or faces, its radius and its control places. Without control places they are not
+/// written, so that files written before courses existed read as they were.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FilletSetFile {
     targets: Vec<ReferenceFile>,
     radius: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    controls: Vec<FilletControlFile>,
+}
+
+/// A control of the courses of a set of a fillet: its place and its values, a value that is none not written.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FilletControlFile {
+    place: ControlPlaceFile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rho: Option<f64>,
+}
+
+/// The place of a control: a vertex, or a fraction of an edge from one of its vertices.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ControlPlaceFile {
+    Vertex {
+        vertex: ReferenceFile,
+    },
+    Along {
+        edge: ReferenceFile,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<ReferenceFile>,
+        fraction: f64,
+    },
+}
+
+/// How the courses of a fillet go between control places. The default, straight, is not written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum TransitionFile {
+    #[default]
+    Straight,
+    Smooth,
+}
+
+impl TransitionFile {
+    /// Whether it is the default, which is not written.
+    fn is_default(&self) -> bool {
+        matches!(self, TransitionFile::Straight)
+    }
 }
 
 /// A set of a chamfer: its edges or faces and its measure.
@@ -1355,6 +1407,9 @@ enum ParameterFile {
     ChamferFirst(usize),
     ChamferSecond(usize),
     ChamferAngle(usize),
+    ControlSize(usize, usize),
+    ControlRho(usize, usize),
+    ControlFraction(usize, usize),
     Distance,
     Angle,
     Twist,
@@ -1383,6 +1438,9 @@ impl ParameterFile {
             FeatureParameter::ChamferFirst(set) => ParameterFile::ChamferFirst(set),
             FeatureParameter::ChamferSecond(set) => ParameterFile::ChamferSecond(set),
             FeatureParameter::ChamferAngle(set) => ParameterFile::ChamferAngle(set),
+            FeatureParameter::ControlSize(set, c) => ParameterFile::ControlSize(set, c),
+            FeatureParameter::ControlRho(set, c) => ParameterFile::ControlRho(set, c),
+            FeatureParameter::ControlFraction(set, c) => ParameterFile::ControlFraction(set, c),
             FeatureParameter::Distance => ParameterFile::Distance,
             FeatureParameter::Angle => ParameterFile::Angle,
             FeatureParameter::Twist => ParameterFile::Twist,
@@ -1403,6 +1461,9 @@ impl ParameterFile {
             ParameterFile::ChamferFirst(set) => FeatureParameter::ChamferFirst(set),
             ParameterFile::ChamferSecond(set) => FeatureParameter::ChamferSecond(set),
             ParameterFile::ChamferAngle(set) => FeatureParameter::ChamferAngle(set),
+            ParameterFile::ControlSize(set, c) => FeatureParameter::ControlSize(set, c),
+            ParameterFile::ControlRho(set, c) => FeatureParameter::ControlRho(set, c),
+            ParameterFile::ControlFraction(set, c) => FeatureParameter::ControlFraction(set, c),
             ParameterFile::Distance => FeatureParameter::Distance,
             ParameterFile::Angle => FeatureParameter::Angle,
             ParameterFile::Twist => FeatureParameter::Twist,
@@ -2800,6 +2861,24 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .map(|s| FilletSetFile {
                     targets: s.targets.iter().map(|r| reference(r, table)).collect(),
                     radius: s.radius,
+                    controls: s
+                        .controls
+                        .iter()
+                        .map(|c| FilletControlFile {
+                            place: match &c.place {
+                                ControlPlace::Vertex(v) => ControlPlaceFile::Vertex {
+                                    vertex: reference(v, table),
+                                },
+                                ControlPlace::Along { edge, from, fraction } => ControlPlaceFile::Along {
+                                    edge: reference(edge, table),
+                                    from: from.as_ref().map(|r| reference(r, table)),
+                                    fraction: *fraction,
+                                },
+                            },
+                            size: c.size,
+                            rho: c.rho,
+                        })
+                        .collect(),
                 })
                 .collect(),
             propagate: f.propagate(),
@@ -2814,6 +2893,10 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             cross_section: match f.cross_section() {
                 FilletCrossSection::Circular => FilletCrossSectionFile::Circular,
                 FilletCrossSection::Conic { rho } => FilletCrossSectionFile::Conic { rho },
+            },
+            transition: match f.transition() {
+                Transition::Straight => TransitionFile::Straight,
+                Transition::Smooth => TransitionFile::Smooth,
             },
         },
         Feature::Chamfer(f) => FeatureFile::Chamfer {
@@ -4537,6 +4620,7 @@ impl NameReader<'_> {
                 keeps_edges,
                 overflow,
                 cross_section,
+                transition,
                 ..
             } => {
                 if sets.is_empty() {
@@ -4546,9 +4630,30 @@ impl NameReader<'_> {
                     .iter()
                     .map(|s| {
                         let targets = s.targets.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                        let controls = s
+                            .controls
+                            .iter()
+                            .map(|c| {
+                                Ok(FilletControl {
+                                    place: match &c.place {
+                                        ControlPlaceFile::Vertex { vertex } => {
+                                            ControlPlace::Vertex(self.reference(vertex)?)
+                                        }
+                                        ControlPlaceFile::Along { edge, from, fraction } => ControlPlace::Along {
+                                            edge: self.reference(edge)?,
+                                            from: from.as_ref().map(|r| self.reference(r)).transpose()?,
+                                            fraction: *fraction,
+                                        },
+                                    },
+                                    size: c.size,
+                                    rho: c.rho,
+                                })
+                            })
+                            .collect::<Result<_, Refusal>>()?;
                         Ok(FilletSet {
                             targets,
                             radius: s.radius,
+                            controls,
                         })
                     })
                     .collect::<Result<_, Refusal>>()?;
@@ -4565,6 +4670,10 @@ impl NameReader<'_> {
                         .with_cross_section(match *cross_section {
                             FilletCrossSectionFile::Circular => FilletCrossSection::Circular,
                             FilletCrossSectionFile::Conic { rho } => FilletCrossSection::Conic { rho },
+                        })
+                        .with_transition(match transition {
+                            TransitionFile::Straight => Transition::Straight,
+                            TransitionFile::Smooth => Transition::Smooth,
                         }),
                 )
             }

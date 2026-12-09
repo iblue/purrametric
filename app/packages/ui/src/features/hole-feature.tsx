@@ -245,6 +245,9 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'first':
       case 'second':
       case 'radius':
+      case 'controlSize':
+      case 'controlRho':
+      case 'controlFraction':
       case 'chamferFirst':
       case 'chamferSecond':
       case 'chamferAngle':
@@ -270,6 +273,9 @@ export const HOLE_MEASURES: FeatureMeasures<HoleSpec> = {
       case 'first':
       case 'second':
       case 'radius':
+      case 'controlSize':
+      case 'controlRho':
+      case 'controlFraction':
       case 'chamferFirst':
       case 'chamferSecond':
       case 'chamferAngle':

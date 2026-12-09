@@ -404,11 +404,12 @@ describe('the feature modules', () => {
   it('mark the overflow of a fillet only where keeping the edge is why it failed', () => {
     const fillet = {
       type: 'fillet' as const,
-      sets: [{ targets: [1], radius: 1 }],
+      sets: [{ targets: [1], radius: 1, controls: [] }],
       propagate: true,
       propagatesOver: 'bodyAsRounded' as const,
       overflow: 'keepEdge' as const,
       crossSection: { type: 'circular' as const },
+      transition: 'straight' as const,
     };
     expect(overflowAtFault(fillet, 'Operation.Blend.Overflow')).toBe(true);
     expect(overflowAtFault(fillet, 'Operation.Blend.TooBig')).toBe(false);
@@ -420,15 +421,23 @@ describe('the feature modules', () => {
     const fillet = {
       type: 'fillet' as const,
       sets: [
-        { targets: [], radius: 1 },
-        { targets: [2], radius: 2 },
+        { targets: [], radius: 1, controls: [] },
+        { targets: [2], radius: 2, controls: [] },
       ],
       propagate: true,
       propagatesOver: 'bodyAsRounded' as const,
       overflow: 'byConvexity' as const,
       crossSection: { type: 'circular' as const },
+      transition: 'straight' as const,
     };
-    expect(FEATURES.fillet.fields(fillet).map((field) => field.id)).toEqual(['set:0', 'set:1']);
+    expect(FEATURES.fillet.fields(fillet).map((field) => field.id)).toEqual([
+      'set:0',
+      'controls:0',
+      'from:0',
+      'set:1',
+      'controls:1',
+      'from:1',
+    ]);
     expect(FEATURES.fillet.complete(fillet)).toBe(false);
   });
 });
@@ -1221,11 +1230,12 @@ describe('newFillet', () => {
   it('rounds the selected faces and edges with the default radius, nothing else of the selection', () => {
     expect(newFillet(stateWithFaces([5, 1, 6, 9]))).toEqual({
       type: 'fillet',
-      sets: [{ targets: [5, 1], radius: DEFAULT_FILLET_RADIUS }],
+      sets: [{ targets: [5, 1], radius: DEFAULT_FILLET_RADIUS, controls: [] }],
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     });
   });
 
@@ -1545,20 +1555,21 @@ describe('SPEC_NAMES', () => {
     const spec = {
       type: 'fillet',
       sets: [
-        { targets: [1, 2], radius: 1 },
-        { targets: [2, 3], radius: 2 },
+        { targets: [1, 2], radius: 1, controls: [] },
+        { targets: [2, 3], radius: 2, controls: [] },
       ],
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     } as const;
     expect(SPEC_NAMES.names(spec)).toEqual([1, 2, 3]);
     expect(SPEC_NAMES.renamed(spec, plus)).toEqual({
       ...spec,
       sets: [
-        { targets: [101, 102], radius: 1 },
-        { targets: [102, 103], radius: 2 },
+        { targets: [101, 102], radius: 1, controls: [] },
+        { targets: [102, 103], radius: 2, controls: [] },
       ],
     });
   });

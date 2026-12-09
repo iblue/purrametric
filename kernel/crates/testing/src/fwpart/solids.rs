@@ -10,15 +10,16 @@ use std::cmp::Ordering;
 
 use pm_features::{
     AngularSpacing, AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
-    DeleteBodyFeature, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
-    FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LinearDirection, LoftFeature, LoftPoints,
-    MirrorFeature, Motion, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
-    ProfileResult, RevolveExtent, RevolveFeature, Seed, SweepFeature, ToolOperation, TransformFeature,
+    ControlPlace, DeleteBodyFeature, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
+    Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LinearDirection,
+    LoftFeature, LoftPoints, MirrorFeature, Motion, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition,
+    PlaneFeature, PointChoice, ProfileResult, RevolveExtent, RevolveFeature, Seed, SweepFeature, ToolOperation,
+    TransformFeature,
 };
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance};
 use pm_sketch::{EntityGeometry, SketchSpace};
-use pm_topology::BodyKind;
+use pm_topology::{BodyKind, EdgeId};
 use serde_json::Value;
 
 use super::document::{OldFeature, number, vec3};
@@ -243,6 +244,16 @@ impl Builder {
         f: &OldFeature<'_>,
         edge: &super::document::OldEdge,
     ) -> Result<Reference, TranslationError> {
+        let found = self.edge_id(f, edge)?;
+        let state = self.state();
+        reference(state, state.name_of(Located::Edge(found)))
+    }
+
+    /// The edge of the old edge `edge` in the current state, as [`Builder::edge`] refers to it.
+    ///
+    /// # Errors
+    /// Those of [`locate::edge_at`].
+    fn edge_id(&self, f: &OldFeature<'_>, edge: &super::document::OldEdge) -> Result<EdgeId, TranslationError> {
         let state = self.state();
         let mut named = Vec::new();
         for face in &edge.faces {
@@ -254,8 +265,7 @@ impl Builder {
                 }
             }
         }
-        let found = locate::edge_at(state, edge.at, edge.faces.len(), &named)?;
-        reference(state, state.name_of(Located::Edge(found)))
+        locate::edge_at(state, edge.at, edge.faces.len(), &named)
     }
 
     /// The references to the faces of this kernel at the points of the old face `name` of `f`.
@@ -492,14 +502,6 @@ impl Builder {
 
     /// An old `fillet` of edges with one radius, circular or conic, as a Fillet; tangent edges are taken along.
     pub(super) fn fillet(&mut self, f: &OldFeature<'_>) -> Step {
-        if f.text("filletType").is_some_and(|t| t != "constant") {
-            return Err(unsupported(format!("a fillet of the type {:?}", f.text("filletType"))));
-        }
-        let targets = f
-            .edges("edges")?
-            .iter()
-            .map(|e| self.edge(f, e))
-            .collect::<Result<Vec<_>, _>>()?;
         let cross_section = match f.text("profile") {
             None | Some("circular") => FilletCrossSection::Circular,
             Some("conic") => FilletCrossSection::Conic {
@@ -507,14 +509,123 @@ impl Builder {
             },
             Some(other) => return Err(unsupported(format!("a fillet profile {other}"))),
         };
-        let name = self.part.new_feature_name(Token::Fillet);
-        let set = FilletSet {
-            targets,
-            radius: f.number("radius", 0.0)?,
+        let set = match f.text("filletType").unwrap_or("constant") {
+            "constant" => FilletSet {
+                targets: f
+                    .edges("edges")?
+                    .iter()
+                    .map(|e| self.edge(f, e))
+                    .collect::<Result<Vec<_>, _>>()?,
+                radius: f.number("radius", 0.0)?,
+                controls: Vec::new(),
+            },
+            "variable" => self.variable_set(f, matches!(cross_section, FilletCrossSection::Conic { .. }))?,
+            other => return Err(unsupported(format!("a fillet of the type {other}"))),
         };
+        // The old fillet propagated unless the file says it does not.
+        let propagate = f.get("propagate").and_then(Value::as_bool) != Some(false);
+        let name = self.part.new_feature_name(Token::Fillet);
         Ok(self.add(Feature::Fillet(
-            FilletFeature::new(name, vec![set], true).with_cross_section(cross_section),
+            FilletFeature::new(name, vec![set], propagate).with_cross_section(cross_section),
         )))
+    }
+
+    /// The set of an old variable fillet: its one edge, with a control at each of its vertices, the first value of
+    /// `radii` (and of `rhos` for a conic, `conic`) at the start of the old law and the second at its end; the radius
+    /// of the set the first value, which the controls cover. The start of the old law is the end of the old edge
+    /// nearer the point the user picked it at; the two ends of the old law in the block `located` (`law.start`,
+    /// `law.end`) name the vertices where the file has them.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for other than one edge; [`TranslationError::Syntax`] for `radii` or `rhos`
+    /// that are not two numbers, or an edge reference without the point it was picked at; [`TranslationError::Query`]
+    /// for an edge without two vertices, an end of the old law at neither vertex, and a pick that is not nearer to one
+    /// vertex than to the other by more than the reach of the state; those of [`Builder::edge`].
+    fn variable_set(&self, f: &OldFeature<'_>, conic: bool) -> Result<FilletSet, TranslationError> {
+        let pair = |key: &str| -> Result<Option<[f64; 2]>, TranslationError> {
+            let Some(values) = f.get(key) else {
+                return Ok(None);
+            };
+            let syntax = || TranslationError::Syntax(format!("{key} of a variable fillet: two numbers"));
+            let numbers: Vec<f64> = values
+                .as_array()
+                .ok_or_else(syntax)?
+                .iter()
+                .filter_map(Value::as_f64)
+                .collect();
+            match numbers[..] {
+                [a, b] if values.as_array().is_some_and(|l| l.len() == 2) => Ok(Some([a, b])),
+                _ => Err(syntax()),
+            }
+        };
+        let radii = pair("radii")?.ok_or_else(|| TranslationError::Syntax("the radii of a variable fillet".into()))?;
+        let rhos = if conic { pair("rhos")? } else { None };
+        let edges = f.edges("edges")?;
+        let [old] = &edges[..] else {
+            return Err(unsupported(format!("a variable fillet of {} edges", edges.len())));
+        };
+        let state = self.state();
+        let edge = self.edge_id(f, old)?;
+        let x = state.world().edge(edge);
+        let (Some(first), Some(second)) = (x.start(), x.end()) else {
+            return Err(TranslationError::Query(
+                "a variable fillet of an edge without two vertices".into(),
+            ));
+        };
+        let reach = locate::reach(state);
+        let ends = [first, second];
+        let law = f.located().and_then(|l| l.get("law"));
+        let start = match law {
+            Some(law) => {
+                let at = |key: &str| -> Result<usize, TranslationError> {
+                    let point = law
+                        .get(key)
+                        .and_then(vec3)
+                        .ok_or_else(|| TranslationError::Syntax(format!("the {key} of the old law")))?;
+                    ends.iter()
+                        .position(|v| v.point().coincides(point, reach))
+                        .ok_or_else(|| {
+                            TranslationError::Query(format!("no vertex of the edge at the {key} of the old law"))
+                        })
+                };
+                let (start, end) = (at("start")?, at("end")?);
+                if start == end {
+                    return Err(TranslationError::Query("both ends of the old law at one vertex".into()));
+                }
+                start
+            }
+            None => {
+                let pick = old.pick.ok_or_else(|| {
+                    TranslationError::Syntax("the point a variable fillet's edge was picked at".into())
+                })?;
+                match compare_with_tolerance(first.point().dist(pick), second.point().dist(pick), reach) {
+                    Comparison::Less => 0,
+                    Comparison::Greater => 1,
+                    Comparison::Within => {
+                        return Err(TranslationError::Query(
+                            "the pick of a variable fillet is as near to both vertices of its edge".into(),
+                        ));
+                    }
+                }
+            }
+        };
+        let vertex = |v: pm_topology::VertexRef<'_>| reference(state, state.name_of(Located::Vertex(v.id())));
+        let controls = [ends[start], ends[1 - start]]
+            .into_iter()
+            .enumerate()
+            .map(|(k, v)| {
+                Ok(FilletControl {
+                    place: ControlPlace::Vertex(vertex(v)?),
+                    size: Some(radii[k]),
+                    rho: rhos.map(|r| r[k]),
+                })
+            })
+            .collect::<Result<Vec<_>, TranslationError>>()?;
+        Ok(FilletSet {
+            targets: vec![reference(state, state.name_of(Located::Edge(edge)))?],
+            radius: radii[0],
+            controls,
+        })
     }
 
     /// An old `chamfer` of edges (equal, two distances or distance and angle) as a Chamfer.

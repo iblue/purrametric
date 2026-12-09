@@ -12,7 +12,7 @@ use crate::bytes::Bytes;
 use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
-    BasePlane, FeatureSpec, InstanceMarkerView, LoftConnectorsView, ParameterView, SeedParameterView,
+    BasePlane, FeatureSpec, FilletPreviewView, InstanceMarkerView, LoftConnectorsView, ParameterView, SeedParameterView,
 };
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
@@ -608,6 +608,10 @@ pub enum ReplyBody {
         /// of their numbers, for the user to pick those to vary; empty for other changes, other features and other
         /// seeds.
         seed_parameters: Vec<SeedParameterView>,
+        /// The control places of a changed or inserted fillet with courses in the state before it; none for other
+        /// changes, other features, a fillet without controls, and where the state before the fillet is not computed
+        /// or its controls cannot be placed.
+        fillet: Option<FilletPreviewView>,
     },
     /// The open sketch changed.
     Sketch {

@@ -78,6 +78,7 @@ function editing(type: 'linearPattern' | 'mirror'): Mode {
         connectors: null,
         instances: ROW,
         seedParameters: [],
+        fillet: null,
         changedObjects: [],
       },
     },

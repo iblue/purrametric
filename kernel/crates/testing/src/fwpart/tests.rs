@@ -145,6 +145,136 @@ fn a_fillet_rounds_the_edge_at_its_point() {
     assert_volumes(&translation, &[1000.0 - removed]);
 }
 
+/// The control values of the one set of the fillet of `translation`, the third feature, with the points of their
+/// vertices in the state before it.
+fn variable_controls(translation: &Translation) -> Vec<(Vec3, Option<f64>, Option<f64>)> {
+    let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+        panic!("a fillet");
+    };
+    let state = translation.part.state_before(2).expect("the state before the fillet");
+    let world = state.world();
+    fillet.sets()[0]
+        .controls
+        .iter()
+        .map(|c| {
+            let pm_features::ControlPlace::Vertex(v) = &c.place else {
+                panic!("a control at a vertex");
+            };
+            let vertex = world
+                .vertices()
+                .iter()
+                .find(|(_, x)| x.name() == Some(v.name()))
+                .map(|(id, _)| world.vertex(id).point());
+            (vertex.expect("the vertex of the control"), c.size, c.rho)
+        })
+        .collect()
+}
+
+#[test]
+fn a_variable_fillet_puts_its_first_radius_at_the_vertex_nearer_the_pick() {
+    // The edge between the top and the side of e1 runs from (0, 0, 5) to (20, 0, 5); picked near its end at x = 20.
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "fillet", "filletType": "variable", "radii": [1, 2], "radius": 7,
+        "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [18, 0, 5]}]
+    }));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let controls = variable_controls(&translation);
+    assert_eq!(controls.len(), 2);
+    assert!(controls[0].0.coincides(Vec3::new(20.0, 0.0, 5.0), 1e-9), "{controls:?}");
+    assert_eq!((controls[0].1, controls[1].1), (Some(1.0), Some(2.0)));
+    assert!(controls[1].0.coincides(Vec3::new(0.0, 0.0, 5.0), 1e-9), "{controls:?}");
+    // The sections across the straight edge between two planes: (1 − π/4)·r², integrated over the linear course.
+    let removed = (1.0 - std::f64::consts::FRAC_PI_4) * 20.0 * (1.0 + 2.0 + 4.0) / 3.0;
+    assert_volumes(&translation, &[1000.0 - removed]);
+    // The set's radius is the first value; the old constant radius is not read.
+    let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+        panic!("a fillet");
+    };
+    assert_eq!(fillet.sets()[0].radius, 1.0);
+    assert!(fillet.propagate());
+}
+
+#[test]
+fn a_variable_fillet_takes_the_ends_of_the_old_law_where_the_file_locates_them() {
+    // Picked near x = 20, but the located law starts at x = 0: the law decides.
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "fillet", "filletType": "variable", "radii": [1, 2], "profile": "conic", "rho": 0.4,
+        "rhos": [0.3, 0.6],
+        "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [18, 0, 5]}],
+        "located": {"law": {"start": [0, 0, 5], "end": [20, 0, 5]}}
+    }));
+    let translation = translate(features).expect("translated");
+    let controls = variable_controls(&translation);
+    assert!(controls[0].0.coincides(Vec3::new(0.0, 0.0, 5.0), 1e-9), "{controls:?}");
+    assert_eq!(
+        controls.iter().map(|c| (c.1, c.2)).collect::<Vec<_>>(),
+        [(Some(1.0), Some(0.3)), (Some(2.0), Some(0.6))]
+    );
+}
+
+#[test]
+fn a_variable_fillet_refuses_what_it_cannot_read() {
+    let fillet = |extra: Value| {
+        let mut f = json!({
+            "id": "F3", "type": "fillet", "filletType": "variable", "radii": [1, 2],
+            "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [18, 0, 5]}]
+        });
+        for (k, v) in extra.as_object().expect("an object") {
+            f[k] = v.clone();
+        }
+        let mut features = block();
+        features.push(f);
+        translate(features).map(|t| t.result.is_ok())
+    };
+    // The radii are two numbers.
+    assert!(matches!(
+        fillet(json!({"radii": [1]})),
+        Err(TranslationError::Syntax(_))
+    ));
+    assert!(matches!(
+        fillet(json!({"radii": [1, 2, 3]})),
+        Err(TranslationError::Syntax(_))
+    ));
+    // One edge.
+    let two = json!({"edges": [
+        {"faces": ["F2.C1", "F2.S.e1"], "at": [18, 0, 5]},
+        {"faces": ["F2.C1", "F2.S.e2"], "at": [20, 5, 5]}
+    ]});
+    assert!(matches!(fillet(two), Err(TranslationError::Unsupported(_))));
+    // A pick in the middle is as near to both ends.
+    let middle = json!({"edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]});
+    assert!(matches!(fillet(middle), Err(TranslationError::Query(_))));
+    // An end of the old law at no vertex of the edge.
+    let lost = json!({"located": {"law": {"start": [5, 0, 5], "end": [20, 0, 5]}}});
+    assert!(matches!(fillet(lost), Err(TranslationError::Query(_))));
+}
+
+#[test]
+fn a_fillet_propagates_unless_the_file_says_it_does_not() {
+    let fillet = |propagate: Value| {
+        let mut features = block();
+        let mut f = json!({
+            "id": "F3", "type": "fillet", "radius": 1,
+            "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]
+        });
+        if !propagate.is_null() {
+            f["propagate"] = propagate;
+        }
+        features.push(f);
+        let translation = translate(features).expect("translated");
+        let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+            panic!("a fillet");
+        };
+        fillet.propagate()
+    };
+    assert!(fillet(Value::Null));
+    assert!(fillet(json!(true)));
+    assert!(!fillet(json!(false)));
+}
+
 #[test]
 fn a_delete_face_with_fill_fills_the_hole_and_knits_the_solid_again() {
     let mut features = block();

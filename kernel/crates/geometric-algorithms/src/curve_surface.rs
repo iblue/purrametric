@@ -5458,17 +5458,18 @@ mod tests {
         assert!(matches!(circle, Curve::Circle(_)), "{circle}");
         let line = PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
         let on_surface = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(blend.clone(), line)));
-        // The cross section at u = 5 is a circle of radius below 2 about a point near (5, 2, 8), tilted against the
-        // edge by the growing radius: the plane z = 9 cuts it twice, and so does the tube of the torus about the axis x
-        // through (5, 3.5, 8) with the radii 1.5 and 0.5.
+        // The cross section at u = 5 is the great circle of radius 2 of the ball about (5, 2, 8) in the plane x = 5
+        // across the edge: the plane z = 9 cuts it twice. The circle of the tube of the torus about the axis x through
+        // (5, 3.5, 8) with the radii 1.5 and 0.5 lies in the same plane and crosses the cross section twice, so the
+        // cross section passes through the tube there, in and out: four points.
         let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 9.0), Vec3::Z)));
         let torus = Surface::Torus(Torus::new(frame(Vec3::new(5.0, 3.5, 8.0), Vec3::X), 1.5, 0.5));
         let tube = Box2::new(Vec2::new(0.0, -PI), Vec2::new(TAU, PI));
-        for (surface, uv) in [(&plane, region()), (&torus, tube)] {
+        for (surface, uv, count) in [(&plane, region(), 2), (&torus, tube, 4)] {
             let closed = intersect(&circle, surface, (-PI, PI), uv);
             let general = intersect(&on_surface, surface, (-PI, PI), uv);
-            assert_eq!(closed.points.len(), 2, "{closed:?}");
-            assert_eq!(general.points.len(), 2, "{general:?}");
+            assert_eq!(closed.points.len(), count, "{closed:?}");
+            assert_eq!(general.points.len(), count, "{general:?}");
             for (p, q) in closed.points.iter().zip(&general.points) {
                 assert!(p.position.dist(q.position) <= 2.0 * TOL, "{p:?} against {q:?}");
                 assert!((p.t - q.t).abs() <= 2.0 * TOL, "{p:?} against {q:?}");

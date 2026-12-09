@@ -27,6 +27,8 @@ pub(super) struct OldEdge {
     /// earlier code base adds when it locates the part), else the point of the reference (`at`), which the old
     /// regeneration only takes to choose among the edges of its faces and which may lie off the edge.
     pub at: Vec3,
+    /// The point of the reference (`at`) itself, if it has one: where the user picked the edge.
+    pub pick: Option<Vec3>,
     /// The continuity a fill asks for along the edge, if the reference gives one.
     pub continuity: Option<Continuity>,
 }
@@ -228,7 +230,13 @@ pub(super) fn old_edge(value: &Value) -> Result<OldEdge, TranslationError> {
         .and_then(Value::as_str)
         .map(continuity)
         .transpose()?;
-    Ok(OldEdge { faces, at, continuity })
+    let pick = value.get("at").and_then(vec3);
+    Ok(OldEdge {
+        faces,
+        at,
+        pick,
+        continuity,
+    })
 }
 
 #[cfg(test)]

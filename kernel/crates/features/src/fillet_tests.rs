@@ -10,8 +10,9 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 use crate::prelude::*;
 use crate::tests::{block, circle, extrude_with, face_reference, sketch_on};
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletCrossSection, FilletFeature,
-    FilletSet, OperationError, Overflow, ParameterError, ParameterGeometry, Part, PlaneChoice, ReferenceError,
+    BasePlane, ControlPlace, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletControl,
+    FilletCrossSection, FilletFeature, FilletSet, OperationError, Overflow, ParameterError, ParameterGeometry, Part,
+    PlaneChoice, ReferenceError, Transition,
 };
 use pm_operations::OverflowPolicy;
 
@@ -25,7 +26,11 @@ fn fillet(part: &mut Part, sets: Vec<(Vec<Reference>, f64)>) -> Result<usize, Fe
     let name = part.new_feature_name(Token::Fillet);
     let sets = sets
         .into_iter()
-        .map(|(targets, radius)| FilletSet { targets, radius })
+        .map(|(targets, radius)| FilletSet {
+            targets,
+            radius,
+            controls: Vec::new(),
+        })
         .collect();
     let at = part.insert(Feature::Fillet(FilletFeature::new(name, sets, true)));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
@@ -266,14 +271,17 @@ fn the_radius_of_a_set_lies_from_the_middle_of_its_first_edge_away_from_the_mate
         FilletSet {
             targets: vec![edge],
             radius: 1.0,
+            controls: Vec::new(),
         },
         FilletSet {
             targets: Vec::new(),
             radius: 2.0,
+            controls: Vec::new(),
         },
         FilletSet {
             targets: vec![lid],
             radius: 3.0,
+            controls: Vec::new(),
         },
     ];
     let feature = Feature::Fillet(FilletFeature::new(name, sets, true));
@@ -310,6 +318,7 @@ fn a_fillet_with_another_radius_keeps_everything_else() {
     let set = |radius: f64| FilletSet {
         targets: Vec::new(),
         radius,
+        controls: Vec::new(),
     };
     let fillet = FilletFeature::new(name.clone(), vec![set(1.0), set(2.0)], false).with_overflow(Overflow::KeepSurface);
     let changed = fillet.with_radius(3.0);
@@ -326,6 +335,7 @@ fn a_fillet_overflows_by_convexity_unless_asked_to_keep_the_edge_or_the_surface(
     let sets = vec![FilletSet {
         targets: Vec::new(),
         radius: 1.0,
+        controls: Vec::new(),
     }];
     let plain = FilletFeature::new(name, sets, true);
     assert_eq!(plain.overflow(), Overflow::ByConvexity);
@@ -363,6 +373,7 @@ fn the_lid_of_the_block_is_the_same_whatever_the_overflow() {
         let sets = vec![FilletSet {
             targets: vec![lid],
             radius: 2.0,
+            controls: Vec::new(),
         }];
         let fillet = FilletFeature::new(name, sets, true).with_overflow(overflow);
         let at = block.part.insert(Feature::Fillet(fillet));
@@ -388,6 +399,7 @@ fn a_conic_fillet_takes_its_shoulder_from_rho_and_refuses_one_outside_the_open_r
         let sets = vec![FilletSet {
             targets: vec![lid],
             radius: 2.0,
+            controls: Vec::new(),
         }];
         let fillet = FilletFeature::new(name, sets, true).with_cross_section(section);
         let at = block.part.insert(Feature::Fillet(fillet));
@@ -418,6 +430,7 @@ fn a_fillet_keeps_its_cross_section_with_another_radius() {
     let sets = vec![FilletSet {
         targets: Vec::new(),
         radius: 1.0,
+        controls: Vec::new(),
     }];
     let plain = FilletFeature::new(name, sets, true);
     assert_eq!(plain.cross_section(), FilletCrossSection::Circular);
@@ -427,4 +440,318 @@ fn a_fillet_keeps_its_cross_section_with_another_radius() {
         FilletCrossSection::Conic { rho: 0.4 }
     );
     assert_eq!(conic.with_cross_section(FilletCrossSection::Circular), plain);
+}
+
+/// The references to the edge of the block's top at y = 0 and to its vertices at x = 0 and x = 20, in the state after
+/// `at`.
+fn top_edge_and_its_vertices(part: &Part, at: usize) -> (Reference, [Reference; 2]) {
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let edge = world
+        .edges()
+        .iter()
+        .map(|(id, _)| world.edge(id))
+        .find(|e| {
+            let on = |v: Option<pm_topology::VertexRef<'_>>, p: Vec3| v.is_some_and(|v| v.point().dist(p) < 1e-9);
+            let (a, b) = (Vec3::new(0.0, 0.0, 5.0), Vec3::new(20.0, 0.0, 5.0));
+            (on(e.start(), a) && on(e.end(), b)) || (on(e.start(), b) && on(e.end(), a))
+        })
+        .expect("the top edge at y = 0");
+    let vertex = |p: Vec3| {
+        let v = [edge.start(), edge.end()]
+            .into_iter()
+            .flatten()
+            .find(|v| v.point().dist(p) < 1e-9)
+            .expect("an end of the edge");
+        Reference::new(state, v.name().expect("named").clone()).expect("the vertex exists")
+    };
+    (
+        Reference::new(state, edge.name().expect("named").clone()).expect("the edge exists"),
+        [vertex(Vec3::new(0.0, 0.0, 5.0)), vertex(Vec3::new(20.0, 0.0, 5.0))],
+    )
+}
+
+/// Inserts a fillet of the top edge at y = 0 with radius 1 and `controls`, by `transition`, and regenerates it.
+fn variable(
+    part: &mut Part,
+    controls: impl FnOnce(&Reference, &[Reference; 2]) -> Vec<FilletControl>,
+    transition: Transition,
+) -> (usize, Result<(), FeatureError>) {
+    let (edge, vertices) = top_edge_and_its_vertices(part, 1);
+    let set = FilletSet {
+        targets: vec![edge.clone()],
+        radius: 1.0,
+        controls: controls(&edge, &vertices),
+    };
+    let name = part.new_feature_name(Token::Fillet);
+    let feature = FilletFeature::new(name, vec![set], true).with_transition(transition);
+    let at = part.insert(Feature::Fillet(feature));
+    let result = part.regenerate(at).map_err(|f| f.error);
+    (at, result)
+}
+
+/// A control at `place` with the size `size`.
+fn control(place: ControlPlace, size: f64) -> FilletControl {
+    FilletControl {
+        place,
+        size: Some(size),
+        rho: None,
+    }
+}
+
+#[test]
+fn a_radius_from_one_vertex_to_the_other_removes_the_integral_of_its_spandrel() {
+    // The cross sections lie in the planes across the edge: the removed volume is the integral of (1 − π/4)·r² over
+    // the edge of 20, with r from 1 to 2: straight (1 − π/4)·20·(1 + 2 + 4)/3, smooth (1 − π/4)·20·(1 + 1 + 13/35).
+    for (transition, integral) in [
+        (Transition::Straight, 7.0 / 3.0),
+        (Transition::Smooth, 2.0 + 13.0 / 35.0),
+    ] {
+        let mut block = block();
+        let (at, result) = variable(
+            &mut block.part,
+            |_, [a, b]| {
+                vec![
+                    control(ControlPlace::Vertex(a.clone()), 1.0),
+                    control(ControlPlace::Vertex(b.clone()), 2.0),
+                ]
+            },
+            transition,
+        );
+        result.expect("the variable fillet regenerates");
+        let removed = 1000.0 - volume(&block.part, at);
+        assert!(
+            (removed - spandrel(1.0) * 20.0 * integral).abs() < 1e-6,
+            "{transition:?}: {removed}"
+        );
+    }
+}
+
+#[test]
+fn equal_values_at_both_vertices_are_the_constant_fillet() {
+    let mut block = block();
+    let (at, result) = variable(
+        &mut block.part,
+        |_, [a, b]| {
+            vec![
+                control(ControlPlace::Vertex(a.clone()), 1.5),
+                control(ControlPlace::Vertex(b.clone()), 1.5),
+            ]
+        },
+        Transition::Straight,
+    );
+    result.expect("the constant course regenerates");
+    let mut constant = self::block();
+    let (edge, _) = top_edge_and_its_vertices(&constant.part, 1);
+    let plain = fillet(&mut constant.part, vec![(vec![edge], 1.5)]).expect("the constant fillet regenerates");
+    assert!((volume(&block.part, at) - volume(&constant.part, plain)).abs() < 1e-9);
+}
+
+#[test]
+fn a_place_inside_the_edge_splits_its_band_at_the_fraction() {
+    let mut block = block();
+    let (at, result) = variable(
+        &mut block.part,
+        |edge, [a, b]| {
+            vec![
+                control(ControlPlace::Vertex(a.clone()), 1.0),
+                control(
+                    ControlPlace::Along {
+                        edge: edge.clone(),
+                        from: Some(a.clone()),
+                        fraction: 0.5,
+                    },
+                    2.0,
+                ),
+                control(ControlPlace::Vertex(b.clone()), 1.0),
+            ]
+        },
+        Transition::Straight,
+    );
+    result.expect("regenerates");
+    let state = block.part.state_after(at).expect("computed");
+    // The block's 6 faces and two faces of the band.
+    assert_eq!(state.world().faces().live(), 8);
+    // Two halves of the straight course from 1 to 2 over 10 remove what the course over 20 removes.
+    let removed = 1000.0 - volume(&block.part, at);
+    assert!((removed - spandrel(1.0) * 20.0 * 7.0 / 3.0).abs() < 1e-6, "{removed}");
+    // The markers: both vertices and the place inside, each with its control and the radius there.
+    let feature = &block.part.features()[at];
+    let input = block.part.state_before(at).expect("computed");
+    let mut markers = feature
+        .fillet_markers(input, &block.part.features()[..at])
+        .expect("placed")
+        .expect("a fillet");
+    markers.sort_by(|a, b| a.point.x.total_cmp(&b.point.x));
+    let seen: Vec<(f64, Option<usize>, f64)> = markers.iter().map(|m| (m.point.x, m.control, m.size)).collect();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    for ((x, control, size), (want_x, want_control, want_size)) in
+        seen.iter()
+            .zip([(0.0, Some(0), 1.0), (10.0, Some(1), 2.0), (20.0, Some(2), 1.0)])
+    {
+        assert!(
+            (x - want_x).abs() < 1e-9 && *control == want_control && (size - want_size).abs() < 1e-12,
+            "{seen:?}"
+        );
+    }
+}
+
+#[test]
+fn the_values_of_the_controls_are_checked_before_anything_is_resolved() {
+    let fails = |controls: Vec<FilletControl>, conic: bool| {
+        let mut block = block();
+        let (edge, _) = top_edge_and_its_vertices(&block.part, 1);
+        let set = FilletSet {
+            targets: vec![edge],
+            radius: 1.0,
+            controls,
+        };
+        let name = block.part.new_feature_name(Token::Fillet);
+        let mut feature = FilletFeature::new(name, vec![set], true);
+        if conic {
+            feature = feature.with_cross_section(FilletCrossSection::Conic { rho: 0.5 });
+        }
+        let at = block.part.insert(Feature::Fillet(feature));
+        block.part.regenerate(at).map_err(|f| f.error).expect_err("fails")
+    };
+    let (_, [a, _]) = top_edge_and_its_vertices(&block().part, 1);
+    let vertex = ControlPlace::Vertex(a.clone());
+    let empty = FilletControl {
+        place: vertex.clone(),
+        size: None,
+        rho: None,
+    };
+    assert!(matches!(
+        fails(vec![empty], false),
+        FeatureError::Parameter(ParameterError::ControlWithoutValue { set: 0, control: 0 })
+    ));
+    assert!(matches!(
+        fails(vec![control(vertex.clone(), -1.0)], false),
+        FeatureError::Parameter(ParameterError::LengthNegative { .. })
+    ));
+    let bad_rho = FilletControl {
+        place: vertex.clone(),
+        size: None,
+        rho: Some(1.0),
+    };
+    assert!(matches!(
+        fails(vec![bad_rho], true),
+        FeatureError::Parameter(ParameterError::ConicShapeOutOfRange { .. })
+    ));
+    let (edge, _) = top_edge_and_its_vertices(&block().part, 1);
+    for fraction in [0.0, 1.0, f64::NAN] {
+        let along = ControlPlace::Along {
+            edge: edge.clone(),
+            from: Some(a.clone()),
+            fraction,
+        };
+        assert!(matches!(
+            fails(vec![control(along, 1.0)], false),
+            FeatureError::Parameter(ParameterError::ControlFractionOutOfRange { .. })
+        ));
+    }
+    assert!(matches!(
+        fails(vec![control(vertex.clone(), 1.0), control(vertex, 2.0)], false),
+        FeatureError::Parameter(ParameterError::ControlsCoincide { set: 0, .. })
+    ));
+}
+
+#[test]
+fn a_control_off_the_run_is_named_by_its_vertex() {
+    let mut block = block();
+    let state = block.part.state_after(1).expect("computed");
+    // A vertex of the block that is no end of the top edge.
+    let far = state
+        .world()
+        .vertices()
+        .iter()
+        .find(|(_, v)| v.point().dist(Vec3::new(0.0, 10.0, 0.0)) < 1e-9)
+        .map(|(_, v)| Reference::new(state, v.name().expect("named").clone()).expect("exists"))
+        .expect("the vertex");
+    let (_, result) = variable(
+        &mut block.part,
+        |_, [a, _]| {
+            vec![
+                control(ControlPlace::Vertex(a.clone()), 1.0),
+                control(ControlPlace::Vertex(far.clone()), 2.0),
+            ]
+        },
+        Transition::Straight,
+    );
+    let Err(FeatureError::Operation(crate::OperationFailure { objects, .. })) = result else {
+        panic!("the blend fails: {result:?}");
+    };
+    assert_eq!(objects, vec![far.name().clone()]);
+}
+
+#[test]
+fn a_fillet_lists_and_sets_the_numbers_of_its_controls() {
+    let (edge, [a, _]) = top_edge_and_its_vertices(&block().part, 1);
+    let set = FilletSet {
+        targets: vec![edge.clone()],
+        radius: 1.0,
+        controls: vec![
+            control(ControlPlace::Vertex(a.clone()), 2.0),
+            FilletControl {
+                place: ControlPlace::Along {
+                    edge,
+                    from: Some(a),
+                    fraction: 0.25,
+                },
+                size: None,
+                rho: Some(0.3),
+            },
+        ],
+    };
+    let name = Name::numbered(None, Token::Fillet, 1);
+    let mut feature = Feature::Fillet(FilletFeature::new(name, vec![set], true));
+    let parameters: Vec<FeatureParameter> = feature.parameters().into_iter().map(|(p, _, _)| p).collect();
+    assert_eq!(
+        parameters,
+        [FeatureParameter::Radius(0), FeatureParameter::ControlSize(0, 0)]
+    );
+    *feature
+        .parameter_mut(FeatureParameter::ControlFraction(0, 1))
+        .expect("a fraction") = 0.75;
+    *feature
+        .parameter_mut(FeatureParameter::ControlRho(0, 1))
+        .expect("a rho") = 0.4;
+    assert!(feature.parameter_mut(FeatureParameter::ControlSize(0, 1)).is_none());
+    assert!(feature.parameter_mut(FeatureParameter::ControlFraction(0, 0)).is_none());
+    let Feature::Fillet(f) = &feature else {
+        panic!("a fillet");
+    };
+    assert!(matches!(
+        f.sets()[0].controls[1].place,
+        ControlPlace::Along { fraction: 0.75, .. }
+    ));
+    assert_eq!(f.sets()[0].controls[1].rho, Some(0.4));
+}
+
+#[test]
+fn a_place_inside_the_edge_splits_it_whatever_the_values_and_one_value_throughout_is_one_face() {
+    // Values on one line, 1, 1.5 and 2, still split the band at the place; the same value at all three places gives
+    // the one face of the constant fillet.
+    for (values, faces) in [([1.0, 1.5, 2.0], 8), ([1.5, 1.5, 1.5], 7)] {
+        let mut block = block();
+        let (at, result) = variable(
+            &mut block.part,
+            |edge, [a, b]| {
+                let inside = ControlPlace::Along {
+                    edge: edge.clone(),
+                    from: Some(a.clone()),
+                    fraction: 0.5,
+                };
+                vec![
+                    control(ControlPlace::Vertex(a.clone()), values[0]),
+                    control(inside, values[1]),
+                    control(ControlPlace::Vertex(b.clone()), values[2]),
+                ]
+            },
+            Transition::Straight,
+        );
+        result.expect("regenerates");
+        let state = block.part.state_after(at).expect("computed");
+        assert_eq!(state.world().faces().live(), faces, "{values:?}");
+    }
 }

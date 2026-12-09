@@ -343,6 +343,21 @@ impl Coded for ParameterError {
             ParameterError::NothingToBlend => {
                 data.segment("NothingToBlend");
             }
+            ParameterError::ControlWithoutValue { set, control } => {
+                data.segment("ControlWithoutValue").index(*set).index(*control);
+            }
+            ParameterError::ControlFractionOutOfRange { fraction } => {
+                data.segment("ControlFractionOutOfRange").number(*fraction);
+            }
+            ParameterError::ControlsCoincide { set, controls } => {
+                data.segment("ControlsCoincide").index(*set);
+                for &control in controls {
+                    data.index(control);
+                }
+            }
+            ParameterError::LengthNegative { length } => {
+                data.segment("LengthNegative").number(*length);
+            }
             ParameterError::ChamferAngleOutOfRange { angle } => {
                 data.segment("ChamferAngleOutOfRange").number(*angle);
             }
@@ -956,6 +971,15 @@ impl Coded for BlendError {
             }
             BlendError::SplitsBody(_) => {
                 data.segment("SplitsBody");
+            }
+            BlendError::ControlOffRun(_) => {
+                data.segment("ControlOffRun");
+            }
+            BlendError::ControlsCoincide(..) => {
+                data.segment("ControlsCoincide");
+            }
+            BlendError::CourseWithoutLength(_) => {
+                data.segment("CourseWithoutLength");
             }
             BlendError::NotManifold(_) => {
                 data.segment("NotManifold");

@@ -118,7 +118,7 @@ pub enum FeatureSpec {
     },
     /// Rounded edges.
     Fillet {
-        /// The sets of edges with their radius; at least one.
+        /// The sets of edges with their radius and control places; at least one.
         sets: Vec<FilletSet>,
         /// Take along edges that continue a chosen edge tangentially.
         propagate: bool,
@@ -128,6 +128,8 @@ pub enum FeatureSpec {
         overflow: Overflow,
         /// The cross section of all rounds.
         cross_section: FilletCrossSection,
+        /// How every course of the cross section goes between two control places.
+        transition: FilletTransition,
     },
     /// Edges cut along a straight chord.
     Chamfer {
@@ -1285,15 +1287,102 @@ pub struct MeowPieceSpec {
     pub continuity: ContinuityLevel,
 }
 
-/// Edges rounded with one radius.
+/// Edges rounded with one radius, or with courses of the cross section between control places.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FilletSet {
     /// Edges, or faces whose edges are rounded.
     pub targets: Vec<NameId>,
-    /// The radius in millimetres, greater than 0.
+    /// The radius in millimetres, greater than 0: the value of a run without a control place of the radius.
     pub radius: f64,
+    /// The control places of the courses, in the order the user added them; empty for a constant set.
+    pub controls: Vec<FilletControl>,
+}
+
+/// A control of the courses of a set of a fillet: its place and the values of the cross section there.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FilletControl {
+    /// Where on the edges of the set.
+    pub place: ControlPlace,
+    /// The radius there in millimetres, at least 0; none: the course of the radius has no control here.
+    pub size: Option<f64>,
+    /// The rho of a conic there, in (0, 1); none: the course of the rho has no control here. Kept and not read for a
+    /// circular cross section.
+    pub rho: Option<f64>,
+}
+
+/// A place on the edges of a set of a fillet that its courses take a value at.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ControlPlace {
+    /// A vertex of an edge of the set, or of an edge its run propagates to.
+    Vertex {
+        /// The vertex.
+        vertex: NameId,
+    },
+    /// A place inside an edge: the share `fraction` of its arc length from the vertex `from`.
+    Along {
+        /// The edge.
+        edge: NameId,
+        /// The vertex the share is measured from, an end of the edge; none only on a ring edge, measured from the start
+        /// of its curve.
+        from: Option<NameId>,
+        /// The share of the arc length, in (0, 1).
+        fraction: f64,
+    },
+}
+
+impl ControlPlace {
+    /// The names of the place: its vertex, or its edge and the vertex it is measured from.
+    pub fn names(&self) -> Vec<NameId> {
+        match *self {
+            ControlPlace::Vertex { vertex } => vec![vertex],
+            ControlPlace::Along { edge, from, .. } => std::iter::once(edge).chain(from).collect(),
+        }
+    }
+}
+
+/// How the courses of a fillet go between two control places.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum FilletTransition {
+    /// Linearly in the share of the arc length between them; the default.
+    #[default]
+    Straight,
+    /// By the cubic 3t² − 2t³ of that share, without a crease at a control place.
+    Smooth,
+}
+
+/// A control place of a fillet as the preview shows it: every vertex of an edge with courses that the fillet rounds,
+/// and every place inside an edge.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ControlMarkerView {
+    /// The index of the set.
+    pub set: u32,
+    /// The index of the control in the set placed there; none for a vertex without a control.
+    pub control: Option<u32>,
+    /// The point of the place.
+    pub position: [f64; 3],
+    /// The vertex there; none at a place inside an edge.
+    pub vertex: Option<NameId>,
+    /// The radius there in millimetres.
+    pub value: f64,
+}
+
+/// What the preview of a fillet shows beside its parameters.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FilletPreviewView {
+    /// The control places of its courses, set by set.
+    pub controls: Vec<ControlMarkerView>,
 }
 
 /// Edges cut with one measure.
@@ -1662,20 +1751,22 @@ mod tests {
                 sets: vec![FilletSet {
                     targets: vec![NameId(2)],
                     radius: 1.5,
+                    controls: Vec::new(),
                 }],
                 propagate: true,
                 propagates_over: PropagatesOver::BodyAsRounded,
                 overflow,
                 cross_section: FilletCrossSection::Circular,
+                transition: FilletTransition::Straight,
             };
             let json = serde_json::to_string(&spec).expect("serializes");
             assert_eq!(
                 json,
                 format!(
                     concat!(
-                        r#"{{"type":"fillet","sets":[{{"targets":[2],"radius":1.5}}],"propagate":true,"#,
-                        r#""propagatesOver":"bodyAsRounded","overflow":"{text}","#,
-                        r#""crossSection":{{"type":"circular"}}}}"#
+                        r#"{{"type":"fillet","sets":[{{"targets":[2],"radius":1.5,"controls":[]}}],"#,
+                        r#""propagate":true,"propagatesOver":"bodyAsRounded","overflow":"{text}","#,
+                        r#""crossSection":{{"type":"circular"}},"transition":"straight"}}"#
                     ),
                     text = text
                 )
@@ -1711,17 +1802,60 @@ mod tests {
             sets: vec![FilletSet {
                 targets: vec![NameId(2)],
                 radius: 1.5,
+                controls: Vec::new(),
             }],
             propagate: false,
             propagates_over: PropagatesOver::BodyAsRounded,
             overflow: Overflow::ByConvexity,
             cross_section: FilletCrossSection::Conic { rho: 0.5 },
+            transition: FilletTransition::Straight,
         };
         let json = serde_json::to_string(&spec).expect("serializes");
         assert!(
-            json.ends_with(r#""crossSection":{"type":"conic","rho":0.5}}"#),
+            json.ends_with(r#""crossSection":{"type":"conic","rho":0.5},"transition":"straight"}"#),
             "{json}"
         );
+        assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
+    }
+
+    #[test]
+    fn a_fillet_carries_its_control_places_and_transition_on_the_wire() {
+        let spec = FeatureSpec::Fillet {
+            sets: vec![FilletSet {
+                targets: vec![NameId(2)],
+                radius: 1.5,
+                controls: vec![
+                    FilletControl {
+                        place: ControlPlace::Vertex { vertex: NameId(3) },
+                        size: Some(1.0),
+                        rho: None,
+                    },
+                    FilletControl {
+                        place: ControlPlace::Along {
+                            edge: NameId(2),
+                            from: Some(NameId(4)),
+                            fraction: 0.25,
+                        },
+                        size: None,
+                        rho: Some(0.6),
+                    },
+                ],
+            }],
+            propagate: true,
+            propagates_over: PropagatesOver::BodyAsRounded,
+            overflow: Overflow::ByConvexity,
+            cross_section: FilletCrossSection::Conic { rho: 0.5 },
+            transition: FilletTransition::Smooth,
+        };
+        let json = serde_json::to_string(&spec).expect("serializes");
+        assert!(
+            json.contains(concat!(
+                r#""controls":[{"place":{"type":"vertex","vertex":3},"size":1.0,"rho":null},"#,
+                r#"{"place":{"type":"along","edge":2,"from":4,"fraction":0.25},"size":null,"rho":0.6}]"#
+            )),
+            "{json}"
+        );
+        assert!(json.ends_with(r#""transition":"smooth"}"#), "{json}");
         assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
     }
 
@@ -1907,6 +2041,27 @@ pub enum FeatureParameter {
     ChamferAngle {
         /// The index of the set.
         set: u32,
+    },
+    /// The radius at a control place of a set of a fillet.
+    ControlSize {
+        /// The index of the set.
+        set: u32,
+        /// The index of the control in the set.
+        control: u32,
+    },
+    /// The rho of a conic at a control place of a set of a fillet.
+    ControlRho {
+        /// The index of the set.
+        set: u32,
+        /// The index of the control in the set.
+        control: u32,
+    },
+    /// The fraction of a control place inside an edge of a set of a fillet.
+    ControlFraction {
+        /// The index of the set.
+        set: u32,
+        /// The index of the control in the set.
+        control: u32,
     },
     /// The distance of a construction plane from the plane it is offset from.
     Distance,

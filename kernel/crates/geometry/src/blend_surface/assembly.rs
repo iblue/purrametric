@@ -478,7 +478,7 @@ mod tests {
         assert!(constant.data().run_outs().iter().all(Option::is_none));
         assert!(!constant.data().continues());
         assert_eq!(constant.definition().t1(), 10.0);
-        let growing = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]);
+        let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
         let varying = BlendBuild::new(box_definition(growing, start), None).expect("a hull");
         assert!((varying.data().length() - 10.0).abs() < 1e-12);
     }

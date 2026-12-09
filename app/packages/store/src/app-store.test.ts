@@ -228,6 +228,7 @@ class FakeKernel {
             connectors: null,
             instances: [],
             seedParameters: [],
+            fillet: null,
           },
         };
       }
@@ -877,11 +878,12 @@ describe('createApp', () => {
     const { app, transport } = await started();
     const spec = {
       type: 'fillet' as const,
-      sets: [{ targets: [3], radius: 1 }],
+      sets: [{ targets: [3], radius: 1, controls: [] }],
       propagate: true,
       propagatesOver: 'bodyAsRounded' as const,
       overflow: 'byConvexity' as const,
       crossSection: { type: 'circular' as const },
+      transition: 'straight' as const,
     };
     app.actions.beginFeature(spec, null, true);
     await settle();
@@ -990,6 +992,7 @@ describe('createApp', () => {
         propagatesOver: 'bodyAsRounded',
         overflow: 'byConvexity',
         crossSection: { type: 'circular' },
+        transition: 'straight',
       },
       4,
       false,

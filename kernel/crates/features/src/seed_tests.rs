@@ -149,6 +149,7 @@ fn a_fillet_of_a_seed_feature_rounds_the_copy_of_its_edges_in_every_instance() {
     let set = FilletSet {
         targets: vec![top],
         radius: 0.5,
+        controls: Vec::new(),
     };
     let fillet = block
         .part
@@ -221,6 +222,7 @@ fn a_fillet_alone_has_nothing_that_moves() {
     let set = FilletSet {
         targets: vec![top],
         radius: 0.5,
+        controls: Vec::new(),
     };
     let fillet = block
         .part

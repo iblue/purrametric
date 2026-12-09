@@ -98,6 +98,9 @@ export const CHAMFER_MEASURES: FeatureMeasures<ChamferSpec> = {
       case 'first':
       case 'second':
       case 'radius':
+      case 'controlSize':
+      case 'controlRho':
+      case 'controlFraction':
       case 'distance':
       case 'angle':
       case 'twist':

@@ -1,0 +1,15 @@
+# Checked by hand: two halves of 10, each the straight course from 1 to 2, remove what the course from 1 to 2
+# over 20 removes: volume 989.9852476252. 8 faces, 18 edges, 12 vertices: the band split at the control place
+# into two faces, with a vertex more on each side face. Area and centroid are those of this kernel.
+description = "The top edge of the block with 1 at both vertices and 2 in its middle, straight: two faces, split at the control place, creased there."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 989.9852476252142
+area = 686.7159181203203
+centroid = [9.999999999999998, 5.046948804782936, 2.4783413507997114]

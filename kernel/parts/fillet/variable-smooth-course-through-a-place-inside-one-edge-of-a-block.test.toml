@@ -1,0 +1,14 @@
+# Checked by hand: two halves of 10, each the smooth course from 1 to 2: volume 989.8217414640, that of the
+# smooth course over 20. 8 faces, 18 edges, 12 vertices: two faces split at the control place. Area and centroid are those of this kernel.
+description = "As the straight course 1, 2, 1 along the top edge, smooth: two faces, smooth across the control place."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 989.8217414639932
+area = 686.7201586058871
+centroid = [10.0, 5.047616458404996, 2.478090843500076]

@@ -29,8 +29,8 @@ const FIRST_INDEX = 1;
 type Number = Revived<VariedNumber>;
 
 /**
- * A key that tells numbers of the seed apart: the feature or sketch, and the kind of the parameter with its set, or the
- * dimension.
+ * A key that tells numbers of the seed apart: the feature or sketch, and the kind of the parameter with its set and its
+ * control, or the dimension.
  *
  * # Preconditions
  * None.
@@ -40,10 +40,16 @@ export function parameterKey(feature: NameId, number: Number): string {
     return `${feature}:dimension:${number.dimension}`;
   }
   const { parameter } = number;
+  if ('control' in parameter) {
+    return `${feature}:${parameter.type}:${parameter.set}:${parameter.control}`;
+  }
   return 'set' in parameter ? `${feature}:${parameter.type}:${parameter.set}` : `${feature}:${parameter.type}`;
 }
 
-/** The text of a number of a feature's parameters, e.g. "Radius 2" for the radius of the second set of a fillet. */
+/**
+ * The text of a number of a feature's parameters, e.g. "Radius 2" for the radius of the second set of a fillet, and
+ * "Radius at control point 2.1" for the first control of that set.
+ */
 const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], MessageKey>> = {
   extent: 'parameter.extent',
   first: 'parameter.first',
@@ -52,6 +58,9 @@ const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], Messa
   chamferFirst: 'parameter.chamferFirst',
   chamferSecond: 'parameter.chamferSecond',
   chamferAngle: 'parameter.chamferAngle',
+  controlSize: 'parameter.controlSize',
+  controlRho: 'parameter.controlRho',
+  controlFraction: 'parameter.controlFraction',
   distance: 'parameter.distance',
   angle: 'parameter.angle',
   twist: 'parameter.twist',
@@ -182,7 +191,8 @@ export function VaryRows({ vary, change, twoDirections, placeUnit }: VaryRowsPro
       return `${nameLabel(feature)}: ${nameLabel(number.dimension)}`;
     }
     const { parameter } = number;
-    const set = 'set' in parameter ? ` ${parameter.set + 1}` : '';
+    const control = 'control' in parameter ? `.${parameter.control + 1}` : '';
+    const set = 'set' in parameter ? ` ${parameter.set + 1}${control}` : '';
     return `${nameLabel(feature)}: ${t(PARAMETER_LABELS[parameter.type])}${set}`;
   };
   const options: readonly CodeOption<string>[] = [

@@ -374,11 +374,12 @@ describe('Shell', () => {
       app.actions.beginFeature(
         {
           type: 'fillet',
-          sets: [{ targets: [16], radius: 1 }],
+          sets: [{ targets: [16], radius: 1, controls: [] }],
           propagate: true,
           propagatesOver: 'bodyAsRounded',
           overflow: 'byConvexity',
           crossSection: { type: 'circular' },
+          transition: 'straight',
         },
         null,
         true,
@@ -410,11 +411,12 @@ describe('Shell', () => {
       app.actions.beginFeature(
         {
           type: 'fillet',
-          sets: [{ targets: [target], radius: 1 }],
+          sets: [{ targets: [target], radius: 1, controls: [] }],
           propagate: true,
           propagatesOver: 'bodyAsRounded',
           overflow: 'byConvexity',
           crossSection: { type: 'circular' },
+          transition: 'straight',
         },
         null,
         true,
@@ -1839,11 +1841,12 @@ describe('Viewport', () => {
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'fillet',
-      sets: [{ targets: [16], radius: DEFAULT_FILLET_RADIUS }],
+      sets: [{ targets: [16], radius: DEFAULT_FILLET_RADIUS, controls: [] }],
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     });
   });
 

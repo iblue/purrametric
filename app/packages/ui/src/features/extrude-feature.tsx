@@ -327,6 +327,9 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
     case 'second':
       return parameter.type;
     case 'radius':
+    case 'controlSize':
+    case 'controlRho':
+    case 'controlFraction':
     case 'chamferFirst':
     case 'chamferSecond':
     case 'chamferAngle':

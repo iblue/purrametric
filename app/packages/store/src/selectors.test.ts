@@ -50,6 +50,7 @@ function fillet(name: number, error: Revived<ErrorView> | null): Revived<Feature
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     },
     suppressed: false,
     hidden: false,
@@ -83,6 +84,7 @@ function editing(preview: PreviewState): Mode {
         propagatesOver: 'bodyAsRounded',
         overflow: 'byConvexity',
         crossSection: { type: 'circular' },
+        transition: 'straight',
       },
       awaiting: [],
       previewable: true,
@@ -125,6 +127,7 @@ describe('markedErrors', () => {
       connectors: null,
       instances: [],
       seedParameters: [],
+      fillet: null,
     };
     expect(markedErrors({ mode: editing(shown), part, hover: 2, selection: [2] })).toEqual([errorAt(31)]);
     // The answer stays in view while the next preview is pending, and its error with it.
@@ -149,6 +152,7 @@ describe('markedErrors', () => {
       connectors: null,
       instances: [],
       seedParameters: [],
+      fillet: null,
     };
     const unsupported: PreviewState = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
     for (const preview of [built, unsupported, { status: 'none' } as const]) {

@@ -9,13 +9,14 @@ use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
-    CircularDirection, CircularSecond, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
-    FeatureParameter, FeatureSpec, FilletCrossSection, FilletSet, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart,
-    HollowSide, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance,
-    Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
-    PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver,
-    RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    CircularDirection, CircularSecond, ControlPlace, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent,
+    ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl, FilletCrossSection, FilletSet, FilletTransition,
+    HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
+    LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView,
+    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
+    ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin,
+    ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -289,11 +290,13 @@ fn rounded_block(ui: &mut Ui) -> (NameId, Vec<ModelView>) {
                 sets: vec![FilletSet {
                     targets: vec![lid],
                     radius: 2.0,
+                    controls: Vec::new(),
                 }],
                 propagate: true,
                 propagates_over: PropagatesOver::BodyAsRounded,
                 overflow: Overflow::ByConvexity,
                 cross_section: FilletCrossSection::Circular,
+                transition: FilletTransition::Straight,
             },
         },
         quality: None,
@@ -1231,6 +1234,7 @@ fn unsupported_and_wrong_requests_are_refused() {
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
         cross_section: FilletCrossSection::Circular,
+        transition: FilletTransition::Straight,
     };
     assert!(matches!(
         ui.refused(RequestBody::Edit {
@@ -1282,11 +1286,13 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         sets: vec![FilletSet {
             targets: vec![lid],
             radius,
+            controls: Vec::new(),
         }],
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
         cross_section: FilletCrossSection::Circular,
+        transition: FilletTransition::Straight,
     };
     let (rounded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: fillet(2.0) },
@@ -1457,11 +1463,13 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
         sets: vec![FilletSet {
             targets: vec![lid],
             radius: 2.0,
+            controls: Vec::new(),
         }],
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow,
         cross_section: FilletCrossSection::Circular,
+        transition: FilletTransition::Straight,
     };
     let (by_convexity, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -1517,11 +1525,13 @@ fn the_body_whose_tangents_a_blend_follows_survives_an_edit_and_the_file_which_w
         sets: vec![FilletSet {
             targets: vec![lid],
             radius: 2.0,
+            controls: Vec::new(),
         }],
         propagate: true,
         propagates_over,
         overflow: Overflow::ByConvexity,
         cross_section: FilletCrossSection::Circular,
+        transition: FilletTransition::Straight,
     };
     let chamfer = |lid: NameId, propagates_over: PropagatesOver| FeatureSpec::Chamfer {
         sets: vec![ChamferSet {
@@ -1598,11 +1608,13 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
         sets: vec![FilletSet {
             targets: vec![lid],
             radius: 2.0,
+            controls: Vec::new(),
         }],
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
         cross_section,
+        transition: FilletTransition::Straight,
     };
     let (circle, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -1649,6 +1661,123 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
 }
 
 #[test]
+fn a_variable_fillet_fills_in_where_its_place_is_measured_from_reports_its_places_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = views[0]
+        .faces
+        .iter()
+        .find(|f| ui.text(f.face).contains("· End("))
+        .expect("the lid");
+    let edge = lid.edges[0].edge;
+    // The ends of the edge: the vertices of the lid around both faces of the edge.
+    let body = |id: NameId| &ui.nodes.iter().find(|n| n.id == id).expect("sent").body;
+    let NameBody::Edge { faces } = body(edge) else {
+        panic!("an edge of two faces")
+    };
+    let ends: Vec<NameId> = lid
+        .vertices
+        .iter()
+        .map(|v| v.vertex)
+        .filter(|&v| matches!(body(v), NameBody::Vertex { around } if faces.iter().all(|f| around.contains(f))))
+        .collect();
+    assert_eq!(ends.len(), 2, "{ends:?}");
+    let at_vertex = |vertex: NameId, size: f64| FilletControl {
+        place: ControlPlace::Vertex { vertex },
+        size: Some(size),
+        rho: None,
+    };
+    let inside = |from: Option<NameId>| FilletControl {
+        place: ControlPlace::Along {
+            edge,
+            from,
+            fraction: 0.5,
+        },
+        size: Some(2.0),
+        rho: None,
+    };
+    let fillet = |from: Option<NameId>| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![edge],
+            radius: 1.0,
+            controls: vec![at_vertex(ends[0], 1.0), inside(from), at_vertex(ends[1], 1.0)],
+        }],
+        propagate: true,
+        propagates_over: PropagatesOver::BodyAsRounded,
+        overflow: Overflow::ByConvexity,
+        cross_section: FilletCrossSection::Circular,
+        transition: FilletTransition::Smooth,
+    };
+    let (rounded, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: fillet(None) },
+        quality: None,
+    }));
+    assert_eq!(rounded.features[2].status, FeatureStatus::Ok);
+    // The place inside the edge is measured from one of its ends, which the kernel chose.
+    let FeatureSpec::Fillet { sets, .. } = &rounded.features[2].spec else {
+        panic!("a fillet")
+    };
+    let ControlPlace::Along { from: Some(from), .. } = sets[0].controls[1].place else {
+        panic!(
+            "a place inside the edge measured from a vertex: {:?}",
+            sets[0].controls[1]
+        )
+    };
+    assert!(ends.contains(&from));
+    let spec = fillet(Some(from));
+    assert_eq!(rounded.features[2].spec, spec);
+    // The preview reports the three places with the radius at each.
+    let ReplyBody::Previewed {
+        fillet: Some(preview), ..
+    } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: rounded.features[2].name,
+            spec: spec.clone(),
+        },
+        quality: None,
+    })
+    else {
+        panic!("a preview with the places of a fillet")
+    };
+    let mut places: Vec<(Option<u32>, Option<NameId>, f64)> = preview
+        .controls
+        .iter()
+        .map(|m| (m.control, m.vertex, m.value))
+        .collect();
+    places.sort_by_key(|p| p.0);
+    assert_eq!(places.len(), 3, "{places:?}");
+    for ((control, vertex, value), want) in places.iter().zip([
+        (Some(0), Some(ends[0]), 1.0),
+        (Some(1), None, 2.0),
+        (Some(2), Some(ends[1]), 1.0),
+    ]) {
+        assert_eq!((*control, *vertex), (want.0, want.1));
+        assert!((value - want.2).abs() < 1e-12, "{places:?}");
+    }
+    ui.send(RequestBody::EndPreview);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""transition":"smooth""#), "{content}");
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    let FeatureSpec::Fillet { sets, transition, .. } = &opened.features[2].spec else {
+        panic!("a fillet")
+    };
+    assert_eq!(*transition, FilletTransition::Smooth);
+    assert_eq!(sets[0].controls.len(), 3);
+    assert_eq!(sets[0].controls[1].size, Some(2.0));
+    assert!(matches!(
+        sets[0].controls[1].place,
+        ControlPlace::Along {
+            from: Some(_),
+            fraction: 0.5,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is_written_without_the_flag() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);
@@ -1662,11 +1791,13 @@ fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is
         sets: vec![FilletSet {
             targets: vec![lid],
             radius: 2.0,
+            controls: Vec::new(),
         }],
         propagate: true,
         propagates_over: PropagatesOver::BodyAsRounded,
         overflow,
         cross_section: FilletCrossSection::Circular,
+        transition: FilletTransition::Straight,
     };
     part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {

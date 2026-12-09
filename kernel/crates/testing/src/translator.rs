@@ -2534,10 +2534,18 @@ impl Builder<'_> {
             },
             _ => FilletCrossSection::Circular,
         };
-        let feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate)
-            .with_propagation(program_propagation(propagate))
-            .with_overflow(overflow)
-            .with_cross_section(cross_section);
+        let feature = FilletFeature::new(
+            name,
+            vec![FilletSet {
+                targets,
+                radius,
+                controls: Vec::new(),
+            }],
+            propagate,
+        )
+        .with_propagation(program_propagation(propagate))
+        .with_overflow(overflow)
+        .with_cross_section(cross_section);
         let at = self.part.insert(Feature::Fillet(feature));
         Ok(self.part.regenerate(at))
     }

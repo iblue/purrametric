@@ -315,6 +315,7 @@ describe('activeView', () => {
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
+      transition: 'straight',
     },
     awaiting: [],
     previewable: true,
@@ -331,6 +332,7 @@ describe('activeView', () => {
     connectors: null,
     instances: [],
     seedParameters: [],
+    fillet: null,
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
@@ -369,6 +371,7 @@ describe('shownAnswer', () => {
     connectors: null,
     instances: [],
     seedParameters: [],
+    fillet: null,
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
@@ -454,6 +457,7 @@ function page(reference: 'Base' | 'Main'): Mode {
         propagatesOver: 'bodyAsRounded',
         overflow: 'byConvexity',
         crossSection: { type: 'circular' },
+        transition: 'straight',
       },
       awaiting: [],
       previewable: true,

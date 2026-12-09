@@ -12,7 +12,7 @@ use crate::delete_face::DeleteFaceFeature;
 use crate::error::FeatureError;
 use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
-use crate::fillet::FilletFeature;
+use crate::fillet::{ControlMarker, FilletFeature};
 use crate::helix_feature::HelixFeature;
 use crate::hole::HoleFeature;
 use crate::hollow::HollowFeature;
@@ -416,7 +416,15 @@ impl Feature {
             FeatureParameter::HeadDepth,
         ];
         let sets: Vec<FeatureParameter> = match self {
-            Feature::Fillet(f) => (0..f.sets().len()).map(FeatureParameter::Radius).collect(),
+            Feature::Fillet(f) => f
+                .sets()
+                .iter()
+                .enumerate()
+                .flat_map(|(set, s)| {
+                    std::iter::once(FeatureParameter::Radius(set))
+                        .chain((0..s.controls.len()).map(move |c| FeatureParameter::ControlSize(set, c)))
+                })
+                .collect(),
             Feature::Chamfer(f) => (0..f.sets().len())
                 .flat_map(|set| {
                     [
@@ -838,6 +846,29 @@ impl Feature {
         earlier: &[Feature],
     ) -> Result<Option<Vec<InstanceMarker>>, FeatureError> {
         let Feature::Pattern(f) = self else {
+            return Ok(None);
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, earlier, &operation);
+        f.markers(&mut ctx).map(Some)
+    }
+
+    /// The control places of the courses of a fillet in `input`, the state before the feature, after the features
+    /// `earlier`, so that an application can show them with their sizes ([`FilletFeature::markers`]); none for the other
+    /// kinds. The references resolve as in [`Feature::regenerate`], through a context of the feature on `input` whose
+    /// state is dropped afterwards.
+    ///
+    /// # Errors
+    /// Those of [`FilletFeature::markers`].
+    ///
+    /// # Cost
+    /// That of [`FilletFeature::markers`]; the context clones `input` in O(1).
+    pub fn fillet_markers(
+        &self,
+        input: &State,
+        earlier: &[Feature],
+    ) -> Result<Option<Vec<ControlMarker>>, FeatureError> {
+        let Feature::Fillet(f) = self else {
             return Ok(None);
         };
         let operation = Cell::new(None);

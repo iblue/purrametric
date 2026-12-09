@@ -1873,7 +1873,7 @@ fn a_chamfer_that_does_not_fold_is_procedural_and_with_a_varying_course_refused_
     assert!(matches!(&not_on.surface, Surface::Blend(b) if b.is_chord()));
     assert_eq!(not_on.radius(), None);
     // A course that varies.
-    let growing = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]);
+    let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
     let varying = Surface::blend(
         &support(&left, NormalSide::Negative),
         &support(&right, NormalSide::Negative),
@@ -1890,7 +1890,7 @@ fn a_chamfer_that_does_not_fold_is_procedural_and_with_a_varying_course_refused_
         support(&left, NormalSide::Negative),
         support(&right, NormalSide::Negative),
         Arc::new(BlendSection::Chamfer(
-            Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]),
+            Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }),
             Law::Constant(1.0),
         )),
         line,
@@ -1971,10 +1971,10 @@ fn moving_blends() -> Vec<(&'static str, Blended, Vec<f64>)> {
     let (mantle, rim_top, rim) = rim_parts();
     let (round, hole, hole_rim) = round_and_hole();
     let negative = NormalSide::Negative;
-    let growing = circular(Law::linear(vec![
+    let growing = circular(Law::linear(
         Sample { at: 0.0, value: 1.0 },
         Sample { at: 1.0, value: 3.0 },
-    ]));
+    ));
     let on_box = |section| procedural((&front, negative), (&top, negative), section, &edge, (0.0, 10.0));
     let on_hole = |section| {
         procedural(
@@ -2051,12 +2051,14 @@ fn the_cross_section_through_a_point_of_a_blend_surface_is_the_u_it_lies_at() {
 }
 
 #[test]
-fn the_ball_through_its_centre_is_the_cross_section_through_it_for_a_constant_radius_only() {
-    // The centre of the ball at u lies in the plane of the edge at u, which the ball is found by; for a constant
-    // radius it is also the centre of the circle of the cross section, whose plane holds it, within the accuracy of
-    // the fit. The circle of a growing radius lies off the centre of its ball along the motion of the ball, by
-    // r · r′ / |B′|, and the cross section through the centre lies at another u.
+fn the_ball_through_its_centre_is_the_cross_section_through_it() {
+    // The centre of the ball at u lies in the plane of the edge at u, which the ball is found by; it is also the
+    // centre of the circle of the cross section at u, the great circle of the ball through its contact points, for a
+    // growing radius as for a constant one, within the accuracy of the fit. Its plane holds the centre, so the cross
+    // section through the centre lies at u: between the planes of a box the ball of a growing radius moves along the
+    // edge, and its cross sections lie across it.
     for (name, b, us) in moving_blends() {
+        let surface = b.procedural().expect("a blend surface");
         for u in us {
             let centre = b.centre_at(u);
             let ball = b
@@ -2069,25 +2071,16 @@ fn the_ball_through_its_centre_is_the_cross_section_through_it_for_a_constant_ra
             let section = b
                 .section_through(centre, u + 0.3)
                 .expect("a cross section through the centre");
-            let along = b.procedural().expect("a blend surface").circle(u);
-            if name == "box, r from 1 to 3" {
-                // B(u) = (u, r, 10 − r) with r = 1 + u / 5: B′ = (1, r′, −r′), r′ = 1 / 5, along the unit a. The
-                // circle lies r · r′ / |B′| behind the centre, towards the smaller balls, in the plane across a. The
-                // plane at w holds B(u) where (B(u) − B(w)) · a = −r(w) · r′ / |B′|, so w − u = r · r′ / (|B′|² − r′²).
-                let (r, rate) = (1.0 + u / 5.0, 0.2);
-                let speed_squared = 1.0 + 2.0 * rate * rate;
+            assert!(
+                (section - u).abs() < 1e-5,
+                "{name}: the cross section through the centre at {u} lies at {section}"
+            );
+            if !surface.section().is_chord() {
+                let along = surface.circle(u);
                 assert!(
-                    (centre.dist(along.centre) - r * rate / sqrt(speed_squared)).abs() < 1e-6,
-                    "{name}: the circle lies off the centre at {u}"
-                );
-                assert!(
-                    (section - u - r * rate / (speed_squared - rate * rate)).abs() < 1e-6,
-                    "{name}: the cross section through the centre at {u} lies at {section}"
-                );
-            } else {
-                assert!(
-                    (section - u).abs() < 1e-5,
-                    "{name}: the cross section through the centre at {u} lies at {section}"
+                    centre.dist(along.centre) <= 2.0 * FIT_ACCURACY,
+                    "{name}: the circle lies off the centre at {u} by {}",
+                    centre.dist(along.centre)
                 );
             }
         }

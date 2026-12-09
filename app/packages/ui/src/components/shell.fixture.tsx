@@ -471,6 +471,7 @@ export function answer(request: Request): ScriptedAnswer {
             (spec?.type === 'linearPattern' || spec?.type === 'circularPattern') && spec.seed.type === 'features'
               ? [...PREVIEWED_SEED_NUMBERS]
               : [],
+          fillet: null,
         },
       };
     }

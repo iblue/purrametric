@@ -299,6 +299,7 @@ function previewing(shown: boolean): AppState {
               connectors: null,
               instances: [],
               seedParameters: [],
+              fillet: null,
             }
           : { status: 'pending', previous: null },
       },

@@ -673,6 +673,20 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'fillet.crossSection.circular': 'Kreis',
   'fillet.crossSection.conic': 'Kegelschnitt',
   'fillet.rho': 'Rho',
+  'fillet.kind': 'Verrundungsart',
+  'fillet.kind.constant': 'Konstant',
+  'fillet.kind.variable': 'Variabel',
+  'fillet.controls': 'Steuerpunkte',
+  'fillet.control.vertex': 'Eckpunkt {n}',
+  'fillet.control.along': 'Punkt {n} auf einer Kante',
+  'fillet.control.fraction': 'Lage',
+  'fillet.control.from': 'Gemessen ab',
+  'fillet.control.rho': 'Rho',
+  'fillet.removeControl': 'Steuerpunkt entfernen',
+  'fillet.transition': 'Übergang',
+  'fillet.transition.straight': 'Gerade',
+  'fillet.transition.smooth': 'Glatt',
+  'fillet.variableHint': 'Eckpunkte wählen, oder Kanten für einen Punkt darin, an denen der Radius einen Wert annimmt.',
   'chamfer.set': 'Kanten',
   'chamfer.targets': 'Kanten und Flächen',
   'chamfer.targetsHint': 'Kanten wählen, oder Flächen, deren Kanten gefast werden.',
@@ -979,6 +993,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'parameter.chamferFirst': 'Abstand',
   'parameter.chamferSecond': 'Zweiter Abstand',
   'parameter.chamferAngle': 'Winkel',
+  'parameter.controlSize': 'Radius am Steuerpunkt',
+  'parameter.controlRho': 'Rho am Steuerpunkt',
+  'parameter.controlFraction': 'Lage des Steuerpunkts',
   'parameter.distance': 'Abstand',
   'parameter.angle': 'Winkel',
   'parameter.twist': 'Verdrehung',
@@ -1507,6 +1524,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.EdgeInTwoSets': '{o0} gehört zu zwei Sätzen mit verschiedenen Maßen.',
   'error.Parameter.NothingToBlend':
     'Keine Kante zum Verrunden oder Fasen: Die gewählten Flächen haben nur glatte oder offene Kanten.',
+  'error.Parameter.ControlWithoutValue': 'Ein Steuerpunkt der Verrundung hat weder einen Radius noch ein Rho.',
+  'error.Parameter.ControlFractionOutOfRange':
+    'Ein Punkt auf einer Kante muss echt in ihr liegen, zwischen 0 % und 100 %.',
+  'error.Parameter.ControlsCoincide': 'Zwei Steuerpunkte eines Satzes der Verrundung liegen an derselben Stelle.',
+  'error.Parameter.LengthNegative': 'Der Radius an einem Steuerpunkt darf nicht unter 0 liegen (er ist {n0} mm).',
   'error.Reference.Ambiguous': 'Das gewählte Objekt lässt sich nicht verlässlich wiederfinden. Ein anderes wählen.',
   'error.Parameter.ChamferOpeningVaries':
     'Der Winkel zwischen den Flächen ändert sich entlang {o0}, ein Winkel ergibt dort keine gleichmäßige Fase. Zwei Abstände oder gleiche Abstände wählen.',
@@ -1656,6 +1678,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.LaminarEdge': '{o0} ist eine offene Kante und lässt sich nicht verrunden oder fasen.',
   'error.Operation.Blend.SlitEdge': '{o0} liegt zweimal in derselben Fläche und lässt sich nicht verrunden oder fasen.',
   'error.Operation.Blend.SmoothEdge': '{o0} ist glatt; es gibt nichts zu verrunden oder zu fasen.',
+  'error.Operation.Blend.ControlOffRun':
+    'Der Steuerpunkt an {objects} liegt auf keiner Kante, die die Verrundung verrundet. Wählen Sie einen Eckpunkt oder eine Kante des Satzes.',
+  'error.Operation.Blend.ControlsCoincide':
+    'Die Steuerpunkte an {objects} liegen an einer Stelle mit verschiedenen Werten. Verschieben Sie einen oder geben Sie beiden denselben Wert.',
+  'error.Operation.Blend.CourseWithoutLength':
+    'Die Länge von {o0} lässt sich nicht messen, daher kann sich der Radius an ihr entlang nicht ändern.',
   'error.Operation.Blend.CannotRunOut':
     'Die Fase kann entlang {o0} nicht auslaufen: Die Flächen werden dort tangential, und sie hätte keine Tiefe.',
   'error.Operation.Blend.TooSmall': 'Die Verrundung oder Fase entlang {o0} wird kleiner als die Mindestgröße.',

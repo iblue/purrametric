@@ -67,6 +67,7 @@ fn run(content: &str, radius_of: impl Fn(f64) -> f64) -> Option<(f64, String)> {
                         FilletSet {
                             targets: vec![t.clone()],
                             radius: radius_of(s.radius) * MIXED_FACTORS[k % MIXED_FACTORS.len()],
+                            controls: Vec::new(),
                         }
                     })
                     .collect::<Vec<_>>()

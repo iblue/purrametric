@@ -180,6 +180,7 @@ fn a_fillet_of_a_crease_edge_of_the_cage_still_rounds_it_after_edits_of_the_cage
         vec![FilletSet {
             targets: vec![reference],
             radius: CREASE_RADIUS,
+            controls: Vec::new(),
         }],
         true,
     )));

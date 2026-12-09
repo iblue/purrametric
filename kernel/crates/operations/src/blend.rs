@@ -94,6 +94,7 @@
 
 mod cap;
 mod chamfer_corner;
+mod course;
 mod definition;
 mod reblend;
 mod sheet;
@@ -119,6 +120,7 @@ use pm_oriented_geometry::OrientedFaceRef;
 use pm_topology::{BodyId, CheckScope, EdgeId, EdgeRef, FaceId, LaneRef, VertexId, World};
 
 use crate::EdgePieces;
+pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, SectionCourses, Transition};
 use definition::Chain;
 use pm_trace::{Module, Span, Trace};
 use stitch::Sewn;
@@ -157,6 +159,9 @@ pub struct BlendChainSpec {
     /// Edges that phase A rejects as laminar, slit or smooth are passed over silently instead of failing, e.g. the
     /// edges of a chosen face that are not chosen themselves.
     pub skip_unblendable: bool,
+    /// The courses of the values of `section` along the runs of the chain: empty for the constant section. An edge
+    /// given in two specs has the same courses in both.
+    pub courses: SectionCourses,
 }
 
 /// Along which tangentially adjoining edges the chains of a blend go on. A round is built on the body as it is when
@@ -532,6 +537,14 @@ pub enum BlendError {
     NotManifold(Vec<Vec3>),
     /// An intersection of a piece of the sheet failed.
     IntersectionFailed(BlendCell, SewPartner, IntersectionError),
+    /// A control of a course lies on no run of its spec: on an edge the spec neither names nor propagates to, or on
+    /// one phase A did not keep.
+    ControlOffRun(ControlRef),
+    /// Two controls of a course lie within the minimum size of each other along their run, or of the same vertex, with
+    /// different values.
+    ControlsCoincide(ControlRef, ControlRef),
+    /// The arc length of the edge of a run with a course does not converge: the course has no place along it.
+    CourseWithoutLength(EdgeId),
     /// What the blend does not resolve yet.
     Unsupported(BlendUnsupported),
 }
@@ -593,7 +606,9 @@ fn step_failed(world: &World, e: &BlendError) {
             | BlendError::TooSmall(x)
             | BlendError::Consumed(x)
             | BlendError::ConsumesBody(x)
-            | BlendError::SplitsBody(x) => edges.push(*x),
+            | BlendError::SplitsBody(x)
+            | BlendError::CourseWithoutLength(x) => edges.push(*x),
+            BlendError::ControlOffRun(_) | BlendError::ControlsCoincide(..) => {}
             BlendError::TooBig(x, _) | BlendError::CannotRunOut(x, _) => {
                 edges.push(*x);
                 points.extend(e.place_on_edge(world));
@@ -649,6 +664,19 @@ fn step_failed(world: &World, e: &BlendError) {
         }
         (format!("{e:?}"), values)
     });
+}
+
+/// See [`crate::OperationsWorld::course_markers`].
+pub(crate) fn course_markers(
+    world: &World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    options: &BlendOptions,
+) -> Result<Vec<CourseMarker>, BlendError> {
+    let mut world = world.clone();
+    flag_smooth_edges(&mut world, body);
+    let follows = |_| options.propagation.follows_tangents();
+    definition::course_markers(&world, body, specs, (follows, options.propagation.kink()))
 }
 
 /// See [`crate::OperationsWorld::blend`].
@@ -1012,6 +1040,7 @@ fn re_blend(
                 edges: vec![s.edge],
                 section: section.clone(),
                 skip_unblendable: true,
+                courses: SectionCourses::default(),
             })
             .collect();
         let alone = (|_| false, options.propagation.kink());
@@ -1454,12 +1483,15 @@ pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: Lane
 /// D, with `later` the pieces of the edges of the rounds after it ([`phase_b`]). Its errors name the objects of the
 /// call where the lineage knows them.
 ///
-/// The cross section of a chain is spread over its new chain: where it is not constant, over the arc length of the
-/// pieces and of the edges the propagation adds.
+/// A piece of an edge of a chain whose courses vary keeps the part of the own section of the edge over it
+/// ([`Chain::section_of_piece`]); the propagation does not go on from a piece whose section varies, and an edge it adds
+/// beyond a piece of a constant one takes that ([`definition::chains_with`]).
 ///
 /// # Errors
 /// [`BlendError::Consumed`] for an edge given in a chain without `skip_unblendable` none of whose pieces survived the
-/// first round; an edge that was propagated or may be passed over goes without a word. The errors of the phases.
+/// first round; an edge that was propagated or may be passed over goes without a word;
+/// [`BlendError::CourseWithoutLength`] where the part of a course over a piece has no arc length. The errors of the
+/// phases.
 #[allow(
     clippy::too_many_arguments,
     reason = "the inputs of the blend, and what its passes met"
@@ -1481,14 +1513,22 @@ fn second_round(
         .collect();
     explicit.sort_unstable();
     let mut pieces = Vec::with_capacity(2 * chains.len());
+    // The own sections of the pieces of the edges of chains whose courses vary: each keeps the part of its course.
+    let mut known: BTreeMap<EdgeId, Arc<BlendSection>> = BTreeMap::new();
     for chain in chains {
         let mut named = Vec::new();
         let mut others = Vec::new();
+        let courses = chain.sections.values().any(|s| !Arc::ptr_eq(s, &chain.section));
         for &e in &chain.edges {
             let alive = lineage.pieces(world, e);
             let given = explicit.binary_search(&e).is_ok();
             if alive.is_empty() && given {
                 return Err(BlendError::Consumed(e));
+            }
+            if courses {
+                for &piece in &alive {
+                    known.insert(piece, chain.section_of_piece(world, e, piece)?);
+                }
             }
             if given { &mut named } else { &mut others }.extend(alive);
         }
@@ -1497,16 +1537,18 @@ fn second_round(
                 edges,
                 section: chain.section.clone(),
                 skip_unblendable,
+                courses: SectionCourses::default(),
             });
         }
     }
     let mut defined = Vec::new();
     let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
         let follows = |e| along_the_result || lineage.is_new(e);
-        definition::chains(
+        definition::chains_with(
             world,
             body,
             &pieces,
+            &known,
             (follows, options.propagation.kink()),
             &mut defined,
         )
@@ -1731,7 +1773,10 @@ impl Lineage {
                 BlendUnsupported::Crease(x) => BlendUnsupported::Crease(v(x)),
                 BlendUnsupported::Strip(f) => BlendUnsupported::Strip(f),
             }),
+            BlendError::CourseWithoutLength(x) => BlendError::CourseWithoutLength(e(x)),
             BlendError::CannotExtend(ExtendTarget::Face(_), _)
+            | BlendError::ControlOffRun(_)
+            | BlendError::ControlsCoincide(..)
             | BlendError::ToleranceExceeded(..)
             | BlendError::Unclosed(_)
             | BlendError::Breakthrough(_)
@@ -1795,6 +1840,7 @@ mod tests {
                 edges: vec![e],
                 section: Arc::new(BlendSection::Circular(pm_geometry::Law::Constant(r))),
                 skip_unblendable: false,
+                courses: SectionCourses::default(),
             })
             .collect();
         let along_all = (|_| true, Propagation::default().kink());

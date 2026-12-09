@@ -10,6 +10,7 @@ import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { ExtrudeStart } from "./ExtrudeStart";
 import type { FilletCrossSection } from "./FilletCrossSection";
 import type { FilletSet } from "./FilletSet";
+import type { FilletTransition } from "./FilletTransition";
 import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
@@ -179,7 +180,7 @@ result: ProfileResult, } | { "type": "boolean",
  */
 operation: BooleanOperation, } | { "type": "fillet", 
 /**
- * The sets of edges with their radius; at least one.
+ * The sets of edges with their radius and control places; at least one.
  */
 sets: Array<FilletSet>, 
 /**
@@ -197,7 +198,11 @@ overflow: Overflow,
 /**
  * The cross section of all rounds.
  */
-crossSection: FilletCrossSection, } | { "type": "chamfer", 
+crossSection: FilletCrossSection, 
+/**
+ * How every course of the cross section goes between two control places.
+ */
+transition: FilletTransition, } | { "type": "chamfer", 
 /**
  * The sets of edges with their measure; at least one.
  */

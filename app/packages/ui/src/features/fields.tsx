@@ -52,10 +52,17 @@ export interface MeasureFieldProps {
   readonly label: MessageKey;
   /** The quantity and its input unit: mm, degrees or g/cm³; angles and densities are converted for the wire. */
   readonly unit: ExpressionUnit;
-  /** The value on the wire: millimetres, radians or g/mm³. */
-  readonly value: number;
+  /** The value on the wire: millimetres, radians or g/mm³; none for a field that may stay empty (see `clear`). */
+  readonly value: number | null;
   /** Called with every valid value the user types: one of `range`, on the wire. */
   readonly change: (value: number) => void;
+  /**
+   * Called when the user empties the field, for a value that may be absent; without it an empty field is an invalid
+   * entry. The field is empty while the value is none.
+   */
+  readonly clear?: () => void;
+  /** What an empty field shows in place of a value, on the wire: e.g. the value the kernel takes where none is given. */
+  readonly placeholder?: number | undefined;
   /** The values the field accepts; by default `positive`, the range of lengths and of the angles of a turn. */
   readonly range?: ValueRange;
   /** A control in front of the input that belongs to the value, e.g. the button that reverses its direction. */
@@ -84,11 +91,14 @@ function useWheelSteps(
   input: HTMLInputElement | null,
   unit: ExpressionUnit,
   range: ValueRange,
-  value: number,
+  value: number | null,
   change: (v: number) => void,
 ) {
   const turned = useEffectEvent((event: WheelEvent, wheel: WheelSteps) => {
     event.preventDefault();
+    if (value === null) {
+      return;
+    }
     const steps = wheel.steps(event);
     const next = steps === 0 ? value : stepped(unit, value, steps, range);
     if (next !== value) {
@@ -117,24 +127,29 @@ export function MeasureField({
   unit,
   value,
   change,
+  clear,
+  placeholder,
   range = 'positive',
   leading,
   invalid = false,
 }: MeasureFieldProps) {
   const t = useTranslate();
   const [input, setInput] = useState<HTMLInputElement | null>(null);
-  useWheelSteps(input, unit, range, value, change);
+  // The wheel steps from the value, or from what an empty field shows in its place.
+  useWheelSteps(input, unit, range, value ?? placeholder ?? null, change);
   const locale = useUi((state) => state.locale);
-  const [text, setText] = useState(() => formatNumber(locale, displayValue(unit, value)));
+  const textOf = (v: number | null) => (v === null ? '' : formatNumber(locale, displayValue(unit, v)));
+  const [text, setText] = useState(() => textOf(value));
   const [shown, setShown] = useState(value);
   if (shown !== value) {
     // A value changed from outside (e.g. switching the extent) replaces what is shown, unless it is what was typed.
     setShown(value);
-    if (enteredWireValue(text, unit, range) !== value) {
-      setText(formatNumber(locale, displayValue(unit, value)));
+    if (value === null ? text.trim() !== '' : enteredWireValue(text, unit, range) !== value) {
+      setText(textOf(value));
     }
   }
-  const valid = enteredWireValue(text, unit, range) !== null;
+  const empty = text.trim() === '';
+  const valid = (empty && clear !== undefined) || enteredWireValue(text, unit, range) !== null;
   // Not a wrapping label: a click on the label would also press a button in front of the input.
   const id = useId();
   return (
@@ -152,8 +167,13 @@ export function MeasureField({
             aria-invalid={!valid || invalid}
             inputMode="decimal"
             value={text}
+            placeholder={placeholder === undefined ? undefined : formatNumber(locale, displayValue(unit, placeholder))}
             onChange={(event) => {
               setText(event.target.value);
+              if (event.target.value.trim() === '' && clear !== undefined) {
+                clear();
+                return;
+              }
               const next = enteredWireValue(event.target.value, unit, range);
               if (next !== null) {
                 change(next);

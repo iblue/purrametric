@@ -70,7 +70,7 @@ fn fixture_surfaces() -> Vec<(&'static str, BlendSurface)> {
     let (front, top, edge) = box_parts();
     let (mantle, rim_top, rim) = rim_parts();
     let (round, hole, hole_edge) = round_and_hole();
-    let growing = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
+    let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 });
     let folding_floor = plane(Vec3::ZERO, Vec3::Z);
     let negative = |s: &Surface| (s.clone(), NormalSide::Negative);
     vec![

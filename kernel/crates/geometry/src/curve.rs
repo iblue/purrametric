@@ -976,6 +976,61 @@ impl Curve {
         }
     }
 
+    /// The share of the length over [t0, t1] at the parameter `t`: the arc length from `t0` over the length, the inverse
+    /// of [`Curve::at_length_share`]. Exactly 0 at `t0` and 1 at `t1`, so that two pieces of a curve that meet at a
+    /// parameter both take the end there; below 0 before `t0` and above 1 beyond `t1` ([`Curve::arc_length_from`]). On a
+    /// line and a circle, whose parameter is proportional to the arc length, the same in closed form,
+    /// (t − t0) / (t1 − t0).
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain; `t` finite and in the domain.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// O(1) on a line and a circle; otherwise two lengths.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A third of the angle of a quarter circle is a third of its length.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let quarter = std::f64::consts::FRAC_PI_2;
+    /// let share = circle.length_share(0.0, quarter, quarter / 3.0).expect("closed form");
+    /// assert!((share - 1.0 / 3.0).abs() < 1e-15);
+    /// assert_eq!(circle.length_share(0.0, quarter, quarter).expect("closed form"), 1.0);
+    /// ```
+    pub fn length_share(&self, t0: f64, t1: f64, t: f64) -> Result<f64, SolveError> {
+        assert!(
+            compare_exact(t0, t1, "the ends of a range as the caller gives them") == Ordering::Less,
+            "a share of a length is taken of a range t0 < t1, not [{t0}, {t1}]"
+        );
+        let at =
+            |end: f64| compare_exact(t, end, "a parameter against an end of its range, as given") == Ordering::Equal;
+        if at(t0) {
+            return Ok(0.0);
+        }
+        if at(t1) {
+            return Ok(1.0);
+        }
+        match self {
+            Curve::Line(_) | Curve::Circle(_) => Ok((t - t0) / (t1 - t0)),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self.length_share_measured(t0, t1, t),
+        }
+    }
+
+    /// [`Curve::length_share`] by the arc lengths, on every type: the general case its closed forms are tested against.
+    ///
+    /// # Errors
+    /// As for [`Curve::length_share`].
+    fn length_share_measured(&self, t0: f64, t1: f64, t: f64) -> Result<f64, SolveError> {
+        Ok(self.arc_length_from(t0, t, 0)?[0] / self.length(t0, t1)?)
+    }
+
     /// [`Curve::at_length_share`] by the search for the root, on every type: the general case its closed forms are
     /// tested against.
     ///
@@ -1928,6 +1983,39 @@ mod tests {
                     "{share}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_share_at_a_parameter_is_the_inverse_of_the_parameter_at_a_share() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        let line = Curve::Line(Line::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.6, 0.0, 0.8)));
+        let closed = [(Curve::Circle(Circle::new(frame, 7.0)), -1.0, 4.5), (line, -3.0, 11.0)];
+        for (curve, t0, t1) in closed
+            .into_iter()
+            .chain([(tilted_ellipse(), 0.2, 2.9), (quintic(), 0.1, 0.8)])
+        {
+            // The ends exactly, so that pieces that meet there agree.
+            assert_eq!(curve.length_share(t0, t1, t0).expect("converges"), 0.0);
+            assert_eq!(curve.length_share(t0, t1, t1).expect("converges"), 1.0);
+            for share in [0.3, 0.5, 0.85] {
+                let t = curve.at_length_share(t0, t1, share).expect("converges");
+                let back = curve.length_share(t0, t1, t).expect("converges");
+                let length = curve.length(t0, t1).expect("converges");
+                assert!(
+                    (back - share).abs() * length < LINEAR_RESOLUTION,
+                    "{curve} at {share}: {back}"
+                );
+                // The special case of a line and a circle against the general one.
+                let measured = curve.length_share_measured(t0, t1, t).expect("converges");
+                assert!(
+                    (measured - back).abs() * length < LINEAR_RESOLUTION,
+                    "{curve} at {share}"
+                );
+            }
+            // Before the range the share is negative.
+            let before = t0 - (t1 - t0) / 10.0;
+            assert!(curve.length_share(t0, t1, before).expect("converges") < 0.0, "{curve}");
         }
     }
 
