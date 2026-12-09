@@ -23,31 +23,55 @@ fn b(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
     Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
 }
 
-/// The general way: the distance on a dense grid over the region, without the closed form in v, refined by Newton
-/// in (u, v) from the nearest point of the grid.
-fn general(s: &BlendSurface, p: Vec3, region: Box2) -> (Vec2, f64) {
-    let (nu, nv) = (600, 120);
-    let mut best = (region.min, f64::INFINITY);
-    for i in 0..=nu {
-        for j in 0..=nv {
-            let at = Vec2::new(
-                region.min.x + (region.max.x - region.min.x) * i as f64 / nu as f64,
-                region.min.y + (region.max.y - region.min.y) * j as f64 / nv as f64,
-            );
-            let d = p.dist(s.eval(at.x, at.y));
+/// The general way over one region: the points of the surface on a dense grid over it, without the closed form in v,
+/// computed once for every point asked about, and the surface for the Newton of the feet.
+struct General<'s> {
+    s: &'s BlendSurface,
+    surface: Surface,
+    region: Box2,
+    grid: Vec<(Vec2, Vec3)>,
+}
+
+impl<'s> General<'s> {
+    /// The grid of 600 by 120 intervals over `region`, row by row in u.
+    fn over(s: &'s BlendSurface, region: Box2) -> General<'s> {
+        let (nu, nv) = (600, 120);
+        let mut grid = Vec::with_capacity((nu + 1) * (nv + 1));
+        for i in 0..=nu {
+            for j in 0..=nv {
+                let at = Vec2::new(
+                    region.min.x + (region.max.x - region.min.x) * i as f64 / nu as f64,
+                    region.min.y + (region.max.y - region.min.y) * j as f64 / nv as f64,
+                );
+                grid.push((at, s.eval(at.x, at.y)));
+            }
+        }
+        General {
+            s,
+            surface: Surface::Blend(Arc::new(s.clone())),
+            region,
+            grid,
+        }
+    }
+
+    /// The nearest point of the grid to `p`, the first of equal distance, refined by Newton in (u, v) from there.
+    fn nearest(&self, p: Vec3) -> (Vec2, f64) {
+        let mut best = (self.region.min, f64::INFINITY);
+        for &(at, on) in &self.grid {
+            let d = p.dist(on);
             if d < best.1 {
                 best = (at, d);
             }
         }
-    }
-    // The Newton of the feet of every surface, through the surface: a blend surface has no closed form there.
-    if let Ok(uv) = Surface::Blend(Arc::new(s.clone())).foot(p, best.0, region, ACCURACY) {
-        let d = p.dist(s.eval(uv.x, uv.y));
-        if d < best.1 {
-            best = (uv, d);
+        // The Newton of the feet of every surface, through the surface: a blend surface has no closed form there.
+        if let Ok(uv) = self.surface.foot(p, best.0, self.region, ACCURACY) {
+            let d = p.dist(self.s.eval(uv.x, uv.y));
+            if d < best.1 {
+                best = (uv, d);
+            }
         }
+        best
     }
-    best
 }
 
 /// Points about the surface at the places `us`: on it, off it along the normal to both sides, at the centre of
@@ -71,11 +95,12 @@ fn points_about(s: &BlendSurface, us: &[f64]) -> Vec<Vec3> {
 /// farther than the general way finds.
 fn check(s: &BlendSurface, regions: &[Box2], us: &[f64]) {
     for &region in regions {
+        let general = General::over(s, region);
         for p in points_about(s, us) {
             let (uv, d) = s.nearest(p, region, ACCURACY);
             assert!(region.contains(uv), "{uv:?} lies outside {region:?}");
             assert_eq!(d, p.dist(s.eval(uv.x, uv.y)), "the distance at the foot");
-            let (uvg, dg) = general(s, p, region);
+            let (uvg, dg) = general.nearest(p);
             assert!(
                 d <= dg + MATCH,
                 "{p:?} over {region:?}: {d} at {uv:?} against {dg} at {uvg:?}"
