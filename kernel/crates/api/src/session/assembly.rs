@@ -20,8 +20,8 @@ use pm_protocol::assembly::{
     AssemblyRequest, AssemblyView, BomRowView, BomStructureView, ComponentMirrorSpec, ComponentMirrorView,
     ComponentMotion, ComponentPatternLayout, ComponentPatternSpec, ComponentPatternView, ComponentSource,
     DefinitionFailureView, DefinitionKind, DefinitionMeshes, DefinitionView, ExplodeMotionView, ExplodeStepView,
-    ExplodedViewView, InContextView, LibrarySource, MirrorPlaneSpec, MovedView, OccurrenceReferenceView,
-    OccurrenceView, OriginView, PoseView, ShownBodyView,
+    ExplodedViewView, InContextAround, InContextView, LibrarySource, MirrorPlaneSpec, MovedView,
+    OccurrenceReferenceView, OccurrenceView, OriginView, PoseView, ShownBodyView,
 };
 use pm_protocol::feature::{AxisChoice, InstanceIndex};
 use pm_protocol::model::ViewKind;
@@ -710,15 +710,29 @@ impl SessionState {
 
     /// The reply in an edit in context: the assembly, its meshes, the part and its main view, at `quality`.
     fn in_context_body(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
-        let meshes = self.definition_meshes(quality, writer);
-        let assembly = Box::new(self.assembly_view());
         let views = vec![self.main_view(quality, writer)];
-        ReplyBody::InContext {
-            assembly,
-            meshes,
+        ReplyBody::Part {
             part: self.part_view(),
             views,
+            around: self.around(quality, writer),
         }
+    }
+
+    /// The assembly around the part edited in context, with the meshes of the definitions whose build or quality
+    /// changed since they were sent; none outside an edit in context, where a part reply is that of a part document.
+    ///
+    /// # Cost
+    /// That of [`Self::definition_meshes`] and the assembly view: O(definitions + occurrences) besides the meshes.
+    pub(super) fn around(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> Option<Box<InContextAround>> {
+        match &self.document {
+            Document::Assembly(assembly) if assembly.editing.is_some() => {}
+            _ => return None,
+        }
+        let meshes = self.definition_meshes(quality, writer);
+        Some(Box::new(InContextAround {
+            assembly: self.assembly_view(),
+            meshes,
+        }))
     }
 
     /// The changes of the meshes of every definition whose build or quality differs from what the UI holds; what the
@@ -838,7 +852,7 @@ impl SessionState {
             None => None,
         };
         let mut shown = exploded.iter().flatten();
-        let occurrence_views = occurrences
+        let placed: Vec<(&Occurrence, Option<&Shown>)> = occurrences
             .list
             .iter()
             .map(|occurrence| {
@@ -852,8 +866,22 @@ impl SessionState {
                         at
                     }),
                 };
-                occurrence_view(occurrence, at, names)
+                (occurrence, at)
             })
+            .collect();
+        // While a part is edited in context, every pose is in the frame of the occurrence it is edited from, the
+        // frame of the part's own view.
+        let frame = assembly.editing.as_ref().map(|editing| {
+            placed
+                .iter()
+                .find(|(occurrence, _)| occurrence.path == editing.path)
+                .map_or(Pose::IDENTITY, |(occurrence, at)| {
+                    at.map_or(&occurrence.pose, |s| &s.pose).inverse()
+                })
+        });
+        let occurrence_views = placed
+            .iter()
+            .map(|(occurrence, at)| occurrence_view(occurrence, *at, frame.as_ref(), names))
             .collect();
         for link in root.links() {
             if let Err(error) = document.resolve(&link.source, Need::One) {
@@ -933,12 +961,21 @@ impl SessionState {
 }
 
 /// The wire form of an occurrence, at its shown pose in an exploded view if one is shown.
-fn occurrence_view(occurrence: &Occurrence, shown: Option<&Shown>, names: &mut NameTable) -> OccurrenceView {
+fn occurrence_view(
+    occurrence: &Occurrence,
+    shown: Option<&Shown>,
+    frame: Option<&Pose>,
+    names: &mut NameTable,
+) -> OccurrenceView {
     let member = &occurrence.member;
+    let placed = |pose: &Pose| match frame {
+        Some(frame) => pose_view(&pose.then(frame)),
+        None => pose_view(pose),
+    };
     OccurrenceView {
         path: names.ids(occurrence.path.names()),
         definition: member.definition.0,
-        pose: pose_view(shown.map_or(&occurrence.pose, |s| &s.pose)),
+        pose: placed(shown.map_or(&occurrence.pose, |s| &s.pose)),
         origin: match &member.origin {
             Origin::Component { instance } => OriginView::Component { instance: *instance },
             Origin::PatternInstance { pattern, seed, index } => OriginView::PatternInstance {
@@ -963,7 +1000,7 @@ fn occurrence_view(occurrence: &Occurrence, shown: Option<&Shown>, names: &mut N
                 .iter()
                 .map(|(body, pose)| ShownBodyView {
                     body: names.id(body),
-                    pose: pose_view(pose),
+                    pose: placed(pose),
                 })
                 .collect()
         }),

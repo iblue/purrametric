@@ -83,7 +83,7 @@ function kernel(capture: boolean) {
           }
         : { kind: 'failed', error: { type: 'unsupported', code: 'CaptureBug' } };
     }
-    return { kind: 'ok', body: { type: 'part', part, views: [empty] } };
+    return { kind: 'ok', body: { type: 'part', part, views: [empty], around: null } };
   };
 }
 

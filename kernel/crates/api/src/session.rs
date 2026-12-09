@@ -816,6 +816,7 @@ impl SessionState {
                 Ok(ReplyBody::SketchClosed {
                     part: None,
                     views: Vec::new(),
+                    around: None,
                 })
             }
         }
@@ -897,7 +898,11 @@ impl SessionState {
     /// The reply after the applied part changed: the part and the change of the main view at `quality`.
     fn part_changed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
         let main = self.main_view(quality, writer);
-        self.part_body(vec![main])
+        ReplyBody::Part {
+            part: self.part_view(),
+            views: vec![main],
+            around: self.around(quality, writer),
+        }
     }
 
     /// The change of the main view to the state the applied part shows, at `quality`.
@@ -934,11 +939,13 @@ impl SessionState {
         ReplyBody::Views { views }
     }
 
-    /// The applied part with the changes of the views.
+    /// The applied part with the changes of the views, for a request that changed neither the part nor the assembly
+    /// around it.
     fn part_body(&mut self, views: Vec<ModelView>) -> ReplyBody {
         ReplyBody::Part {
             part: self.part_view(),
             views,
+            around: None,
         }
     }
 
@@ -1216,6 +1223,7 @@ impl SessionState {
         Ok(ReplyBody::SketchClosed {
             part: Some(self.part_view()),
             views: vec![main],
+            around: self.around(quality, writer),
         })
     }
 }

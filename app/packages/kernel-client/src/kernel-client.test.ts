@@ -20,7 +20,7 @@ const EMPTY_PART: PartView = {
   variables: [],
   appearance: { part: null, features: [], faces: [] },
 };
-const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [] };
+const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [], around: null };
 const HELLO: ScriptedAnswer = {
   kind: 'ok',
   body: { type: 'hello', version: PROTOCOL_VERSION, build: 'test', basePlanes: [] },
@@ -660,15 +660,21 @@ describe('KernelClient', () => {
   });
 
   it('names the part of a reply only when its request changed the part', () => {
-    const part = { type: 'part' as const, part: EMPTY_PART, views: [] };
+    const part = { type: 'part' as const, part: EMPTY_PART, views: [], around: null };
     expect(changedPart('edit', part)).toBe(EMPTY_PART);
     expect(changedPart('preview', part)).toBeNull();
-    expect(changedPart('finishSketch', { type: 'sketchClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
-    expect(changedPart('cancelSketch', { type: 'sketchClosed', part: null, views: [] })).toBeNull();
+    expect(changedPart('finishSketch', { type: 'sketchClosed', part: EMPTY_PART, views: [], around: null })).toBe(
+      EMPTY_PART,
+    );
+    expect(changedPart('cancelSketch', { type: 'sketchClosed', part: null, views: [], around: null })).toBeNull();
     expect(changedPart('savePart', { type: 'partFile', content: '' })).toBeNull();
-    expect(changedPart('finishSubd', { type: 'subdClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
-    expect(changedPart('cancelSubd', { type: 'subdClosed', part: EMPTY_PART, views: [] })).toBe(EMPTY_PART);
-    expect(changedPart('cancelSubd', { type: 'subdClosed', part: null, views: [] })).toBeNull();
+    expect(changedPart('finishSubd', { type: 'subdClosed', part: EMPTY_PART, views: [], around: null })).toBe(
+      EMPTY_PART,
+    );
+    expect(changedPart('cancelSubd', { type: 'subdClosed', part: EMPTY_PART, views: [], around: null })).toBe(
+      EMPTY_PART,
+    );
+    expect(changedPart('cancelSubd', { type: 'subdClosed', part: null, views: [], around: null })).toBeNull();
     expect(changedPart('editSubd', { type: 'subdSelection', elements: [] })).toBeNull();
   });
 });

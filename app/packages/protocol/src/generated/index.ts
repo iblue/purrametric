@@ -117,6 +117,7 @@ export * from './HoleHead';
 export * from './HoleShape';
 export * from './HoleStart';
 export * from './HollowSide';
+export * from './InContextAround';
 export * from './InContextView';
 export * from './InstanceIndex';
 export * from './InstanceMarkerView';

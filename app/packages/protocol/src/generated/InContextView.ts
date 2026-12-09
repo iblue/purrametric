@@ -6,7 +6,8 @@ import type { NameId } from "./NameId";
  */
 export type InContextView = { 
 /**
- * The occurrence it is edited from; its pose is the frame of the part.
+ * The occurrence it is edited from; its pose is the frame of the part, the frame every pose of the view is in.
+ * The part's own view shows this occurrence.
  */
 path: Array<NameId>, 
 /**

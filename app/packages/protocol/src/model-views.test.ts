@@ -140,6 +140,6 @@ describe('viewChanges', () => {
     expect(viewChanges({ type: 'subd', subd: subdView(), created: [], selection: [], deviation: null, views })).toBe(
       views,
     );
-    expect(viewChanges({ type: 'subdClosed', part: null, views })).toBe(views);
+    expect(viewChanges({ type: 'subdClosed', part: null, views, around: null })).toBe(views);
   });
 });

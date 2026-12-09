@@ -193,17 +193,25 @@ fn the_requests_of_a_part_are_refused_in_an_assembly_outside_an_edit_in_context(
 }
 
 #[test]
-fn a_part_edited_in_context_is_edited_in_every_occurrence_and_undo_crosses_the_edit() {
+fn a_part_edited_in_context_is_shown_edited_in_every_occurrence_and_undo_crosses_the_edit() {
     let (content, _) = block_file(10.0);
     let mut ui = new_assembly();
     insert(&mut ui, &content, "Block", [0.0; 3]);
     let (view, _) = insert(&mut ui, &content, "Block", [0.0, 40.0, 0.0]);
     let path = view.occurrences[1].path.clone();
     let (part_view, views) = match assembly_request(&mut ui, AssemblyRequest::EditInContext { path, quality: None }) {
-        ReplyBody::InContext {
-            assembly, part, views, ..
+        ReplyBody::Part {
+            part,
+            views,
+            around: Some(around),
         } => {
-            assert!(assembly.editing.is_some());
+            assert!(around.assembly.editing.is_some());
+            let origins: Vec<[f64; 3]> = around.assembly.occurrences.iter().map(|o| o.pose.origin).collect();
+            assert_eq!(
+                origins,
+                vec![[0.0, -40.0, 0.0], [0.0; 3]],
+                "the poses are in the frame of the occurrence edited"
+            );
             (part, views)
         }
         other => panic!("not in context: {other:?}"),
@@ -221,14 +229,26 @@ fn a_part_edited_in_context_is_edited_in_every_occurrence_and_undo_crosses_the_e
         }
     );
     let extrude = part_view.features[1].name;
-    let (edited, _) = part(ui.send(RequestBody::Edit {
+    let ReplyBody::Part {
+        part: edited,
+        around: Some(around),
+        ..
+    } = ui.send(RequestBody::Edit {
         edit: FeatureEdit::Suppress {
             feature: extrude,
             suppressed: true,
         },
         quality: None,
-    }));
+    })
+    else {
+        panic!("the part and the assembly around it");
+    };
     assert!(edited.can_undo, "a step made in the edit");
+    assert_eq!(around.meshes.len(), 1, "the definition of both components changed");
+    assert!(
+        around.meshes[0].view.bodies.is_empty(),
+        "the block is suppressed in both"
+    );
     let (undone, _) = part(ui.send(RequestBody::Undo { quality: None }));
     assert!(!undone.can_undo, "undo stays within the edit");
     let (redone, _) = part(ui.send(RequestBody::Redo { quality: None }));
@@ -238,8 +258,13 @@ fn a_part_edited_in_context_is_edited_in_every_occurrence_and_undo_crosses_the_e
         AssemblyRequest::ExitInContext { quality: None },
     ));
     assert!(exited.editing.is_none());
-    assert_eq!(meshes.len(), 1, "the definition of both components changed");
-    assert!(meshes[0].view.bodies.is_empty(), "the block is suppressed in both");
+    assert!(meshes.is_empty(), "the meshes of the redone step were sent in the edit");
+    let origins: Vec<[f64; 3]> = exited.occurrences.iter().map(|o| o.pose.origin).collect();
+    assert_eq!(
+        origins,
+        vec![[0.0; 3], [0.0, 40.0, 0.0]],
+        "the poses are in the root again"
+    );
     let (undone, meshes) = assembly(ui.send(RequestBody::Undo { quality: None }));
     assert_eq!(
         undone.occurrences.len(),
@@ -264,7 +289,7 @@ fn a_plane_taken_in_context_is_fixed_where_the_face_of_the_other_occurrence_lies
         .map(|n| n.id)
         .find(|&id| ui.text(id) == top)
         .expect("the top face was sent with the meshes");
-    let ReplyBody::InContext { part: edited, .. } = assembly_request(
+    let ReplyBody::Part { part: edited, .. } = assembly_request(
         &mut ui,
         AssemblyRequest::AddInContextPlane {
             source: OccurrenceReferenceView {

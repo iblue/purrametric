@@ -18,7 +18,8 @@ path: Array<NameId>,
  */
 definition: number, 
 /**
- * Its pose in the root, or in the exploded view shown.
+ * Its pose in the root, or in the exploded view shown; while a part is edited in context, in the frame of the
+ * occurrence it is edited from (that occurrence's pose inverted, after this one).
  */
 pose: PoseView, 
 /**

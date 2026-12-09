@@ -55,6 +55,7 @@ function answer(request: Request): ScriptedAnswer {
         appearance: { part: null, features: [], faces: [] },
       },
       views: [],
+      around: null,
     },
   };
 }

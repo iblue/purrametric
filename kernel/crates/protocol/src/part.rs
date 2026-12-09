@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::appearance::{AppearanceTarget, AppearanceView, LookView};
-use crate::assembly::{AssemblyRequest, AssemblyView, BomRowView, DefinitionMeshes};
+use crate::assembly::{AssemblyRequest, AssemblyView, BomRowView, DefinitionMeshes, InContextAround};
 use crate::bytes::Bytes;
 use crate::debug::{DebugField, DebugInspection};
 use crate::envelope::U8Buffer;
@@ -685,6 +685,8 @@ pub enum ReplyBody {
         part: PartView,
         /// The changes of the views.
         views: Vec<ModelView>,
+        /// While the part is edited in context and the request changed it or began the edit: the assembly around it.
+        around: Option<Box<InContextAround>>,
     },
     /// The answer to [`RequestBody::Preview`]: the part with the change, and where the lengths and angles of the
     /// changed or inserted feature lie.
@@ -771,6 +773,8 @@ pub enum ReplyBody {
         part: Option<PartView>,
         /// The changes of the views.
         views: Vec<ModelView>,
+        /// While the part is edited in context and it changed: the assembly around it.
+        around: Option<Box<InContextAround>>,
     },
     /// The answer to [`RequestBody::Refresh`]: the views again, at the quality asked for.
     Views {
@@ -865,6 +869,8 @@ pub enum ReplyBody {
         part: Option<PartView>,
         /// The changes of the views.
         views: Vec<ModelView>,
+        /// While the part is edited in context and it changed: the assembly around it.
+        around: Option<Box<InContextAround>>,
     },
     /// The assembly changed, or what is shown of it.
     Assembly {
@@ -872,17 +878,6 @@ pub enum ReplyBody {
         assembly: Box<AssemblyView>,
         /// The changes of the meshes of definitions whose geometry or quality changed.
         meshes: Vec<DefinitionMeshes>,
-    },
-    /// A part is edited in context, or its in-context values changed: the assembly around it and the part.
-    InContext {
-        /// The assembly.
-        assembly: Box<AssemblyView>,
-        /// The changes of the meshes of definitions.
-        meshes: Vec<DefinitionMeshes>,
-        /// The part edited, as the feature tree shows it.
-        part: PartView,
-        /// The changes of the part's views.
-        views: Vec<ModelView>,
     },
     /// The assembly in the kernel's file format. The UI stores it as it is; only the kernel reads it.
     AssemblyFile {

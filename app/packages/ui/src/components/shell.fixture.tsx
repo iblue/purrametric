@@ -395,6 +395,7 @@ export function answer(request: Request): ScriptedAnswer {
           type: 'part',
           part: PART,
           views: [MAIN_VIEW],
+          around: null,
         },
       };
     case 'savePart':
@@ -470,7 +471,7 @@ export function answer(request: Request): ScriptedAnswer {
     case 'endDrag':
     case 'finishSketch':
     case 'cancelSketch':
-      return { kind: 'ok', body: { type: 'sketchClosed', part: PART, views: [] } };
+      return { kind: 'ok', body: { type: 'sketchClosed', part: PART, views: [], around: null } };
     case 'featureInput':
       return { kind: 'ok', body: { type: 'views', views: [{ ...MAIN_VIEW, kind: 'Base' }] } };
     case 'edit':
@@ -497,7 +498,7 @@ export function answer(request: Request): ScriptedAnswer {
     case 'endPreview':
     case 'undo':
     case 'redo':
-      return { kind: 'ok', body: { type: 'part', part: PART, views: [] } };
+      return { kind: 'ok', body: { type: 'part', part: PART, views: [], around: null } };
     case 'refresh':
       return { kind: 'ok', body: { type: 'views', views: [] } };
     case 'previewSketch':

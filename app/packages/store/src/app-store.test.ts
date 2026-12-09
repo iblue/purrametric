@@ -149,12 +149,12 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'fake', basePlanes: [] } };
       case 'newPart':
         this.features = [];
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [this.view('Main')] } };
+        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [this.view('Main')], around: null } };
       case 'openPart':
         if (!this.opensParts) {
           return { kind: 'failed', error: { type: 'badRequest', detail: 'not a part file' } };
         }
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [emptyView('Main')] } };
+        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [emptyView('Main')], around: null } };
       case 'savePart':
         return { kind: 'ok', body: { type: 'partFile', content: `part with ${this.features.length}` } };
       case 'exportStep':
@@ -219,7 +219,7 @@ class FakeKernel {
             warnings: [],
           },
         ];
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] }, names };
+        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null }, names };
       }
       case 'preview': {
         if (body.edit.type !== 'insert') {
@@ -260,7 +260,7 @@ class FakeKernel {
       case 'featureInput':
         return { kind: 'ok', body: { type: 'views', views: [this.view('Base')] } };
       case 'endPreview':
-        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [] } };
+        return { kind: 'ok', body: { type: 'part', part: this.part(), views: [], around: null } };
       case 'refresh':
         return { kind: 'ok', body: { type: 'views', views: [this.view('Main')] } };
       case 'openSketch':
@@ -332,12 +332,12 @@ class FakeKernel {
         const sketches = feature === null ? [] : [this.closedSketch(feature)];
         return {
           kind: 'ok',
-          body: { type: 'sketchClosed', part: this.part(), views: [{ ...emptyView('Main'), sketches }] },
+          body: { type: 'sketchClosed', part: this.part(), views: [{ ...emptyView('Main'), sketches }], around: null },
         };
       }
       case 'cancelSketch':
         this.sketch = null;
-        return { kind: 'ok', body: { type: 'sketchClosed', part: this.part(), views: [] } };
+        return { kind: 'ok', body: { type: 'sketchClosed', part: this.part(), views: [], around: null } };
       case 'undo':
       case 'redo':
       case 'undoSketch':
