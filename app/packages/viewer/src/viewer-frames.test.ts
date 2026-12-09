@@ -99,9 +99,12 @@ const SETTERS: readonly (readonly [string, (viewer: Viewer, variant: number) => 
   ['setPickable', (viewer, n) => viewer.setPickable(n === 0 ? ['face', 'edge'] : ['face']), 'paint'],
 ];
 
-/** How many frames the viewer drew: every frame draws the background once. */
+/**
+ * How many frames the viewer drew: every frame ends with one fence, by which the renderer learns that the GPU finished
+ * it, whatever the rendering (no swatch, which is fenced too, is asked for here).
+ */
 function drawnFrames(fake: FakeGl): number {
-  return fake.drawn.filter((draw) => draw.fragment === BACKGROUND_FRAGMENT).length;
+  return fake.calls.filter((call) => call === 'fenceSync').length;
 }
 
 /** Runs animation frames until none is asked for, and returns how many ran. */

@@ -69,6 +69,8 @@ export interface FakeGl {
   readonly uploads: FakeUpload[];
   /** Every storage given to a renderbuffer (`renderbufferStorageMultisample`), in order. */
   readonly renderbuffers: FakeRenderbufferStorage[];
+  /** Every colour given to `clearColor`, in order. */
+  readonly clearColors: (readonly [number, number, number, number])[];
   /** The answers to the queries; may be replaced between frames. */
   options: FakeGlOptions;
   /** Whether the fences made from now on stay unsignaled, as of a GPU that has not finished, until `finishFences`. */
@@ -108,6 +110,7 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
     drawn: [],
     uploads: [],
     renderbuffers: [],
+    clearColors: [],
     options,
     holdFences: false,
     finishFences: () => {
@@ -191,6 +194,9 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
       height: number,
     ) => {
       fake.renderbuffers.push({ samples, width, height });
+    },
+    clearColor: (red: number, green: number, blue: number, alpha: number) => {
+      fake.clearColors.push([red, green, blue, alpha]);
     },
     getParameter: (name: number) => (name === constant('MAX_SAMPLES') ? FAKE_MAX_SAMPLES : null),
     // The GPU of the fake is done at once, unless `holdFences` is set: then a fence passes at `finishFences`.

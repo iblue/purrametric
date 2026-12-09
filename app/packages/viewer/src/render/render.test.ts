@@ -23,6 +23,7 @@ import {
 } from './lighting';
 import { linearColor, normalReflectance, rgb, srgbToLinear } from './materials';
 import {
+  BACKGROUND_PLAIN,
   cssColor,
   cssHexColor,
   DEBUG_COLORS,
@@ -535,6 +536,42 @@ describe('the rendering of the faces', () => {
     expect(bodies).toBeGreaterThanOrEqual(0);
     expect(basic.fake.used.indexOf(PLAIN_FRAGMENT)).toBeGreaterThan(bodies);
     expect(PLAIN_FRAGMENT).toContain(FACE_OVERLAP);
+  });
+
+  it('basic clears the frame to the plain background and never compiles the gradient, which full draws over it', () => {
+    const full = renderingRenderer('full');
+    const basic = renderingRenderer('basic');
+    for (let i = 0; i < FRAMES; i++) {
+      drawFrame(full.renderer, full.frame);
+      drawFrame(basic.renderer, basic.frame);
+    }
+    const plain = [...BACKGROUND_PLAIN, 1];
+    expect(basic.asked.has(BACKGROUND_FRAGMENT)).toBe(false);
+    expect(basic.fake.drawn.some(isDrawnBy(BACKGROUND_FRAGMENT))).toBe(false);
+    expect(basic.fake.clearColors).toEqual(Array.from({ length: FRAMES }, () => plain));
+    // Full clears to the same colour, then draws the gradient over it in every frame once it is compiled.
+    expect(full.fake.clearColors).toContainEqual(plain);
+    const gradients = full.fake.drawn.filter(isDrawnBy(BACKGROUND_FRAGMENT));
+    expect(gradients.length).toBeGreaterThan(0);
+    expect(gradients.every((draw) => draw.viewport?.[0] === full.frame.width)).toBe(true);
+  });
+
+  it('releases the gradient when it becomes basic, and draws it again when it is full again', () => {
+    const { fake, renderer, frame } = renderingRenderer('full');
+    for (let i = 0; i < FRAMES; i++) {
+      drawFrame(renderer, frame);
+    }
+    fake.calls.length = 0;
+    fake.drawn.length = 0;
+    renderer.setRendering('basic');
+    expect(count(fake.calls, 'deleteProgram')).toBeGreaterThan(0);
+    drawFrame(renderer, frame);
+    expect(fake.drawn.some(isDrawnBy(BACKGROUND_FRAGMENT))).toBe(false);
+    renderer.setRendering('full');
+    for (let i = 0; i < FRAMES; i++) {
+      drawFrame(renderer, frame);
+    }
+    expect(fake.drawn.some(isDrawnBy(BACKGROUND_FRAGMENT))).toBe(true);
   });
 });
 

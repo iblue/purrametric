@@ -1,14 +1,15 @@
-// One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
-// view's faces, its faces shaded in their looks in the lighting chosen (glass layer by layer over what lies behind it)
-// or coloured by an analysis (faces of different bodies that lie on each other in stripes of both, see `FaceOverlap`),
-// the depth of the caps of a section moved to its plane, the base planes, its regions, the ghost of an unapplied
-// change, the sides of its triangles, its edges, the marks of analyses, the debug values, and the sketch curves on top;
-// the control cage of a SubD (its faces shaded as those of the model, or its surface in their place; its edges and
-// dots as lines of their own style, faint where faces lie in front). A section cuts what belongs to the model in every pass. The faces of
-// cosmetic threads, shaded and in the ghost, show the relief of the thread (see the thread relief of the shaders). The
-// display style decides about faces and edges: shaded with edges draws both, shaded with edges and triangles also the
-// sides of the triangles under the edges, shaded only the emphasized edges, a wireframe no faces (nor their shadow and
-// occlusion) and every edge over everything, emphasized ones on top.
+// One frame of the view, pass by pass: the background (in one colour under the basic rendering, a gradient under the
+// full one), the key light's shadow and the ambient occlusion of the active view's faces, its faces shaded in their
+// looks in the lighting chosen (glass layer by layer over what lies behind it) or coloured by an analysis (faces of
+// different bodies that lie on each other in stripes of both, see `FaceOverlap`), the depth of the caps of a section
+// moved to its plane, the base planes, its regions, the ghost of an unapplied change, the sides of its triangles, its
+// edges, the marks of analyses, the debug values, and the sketch curves on top; the control cage of a SubD (its faces
+// shaded as those of the model, or its surface in their place; its edges and dots as lines of their own style, faint
+// where faces lie in front). A section cuts what belongs to the model in every pass. The faces of cosmetic threads,
+// shaded and in the ghost, show the relief of the thread (see the thread relief of the shaders). The display style
+// decides about faces and edges: shaded with edges draws both, shaded with edges and triangles also the sides of the
+// triangles under the edges, shaded only the emphasized edges, a wireframe no faces (nor their shadow and occlusion)
+// and every edge over everything, emphasized ones on top.
 //
 // Every line goes through one line program (see the line shader); the passes differ only in their depth: edges and
 // borders of base planes are hidden by faces in front of them, the lines of debug values placed freely and the sketch
@@ -18,10 +19,11 @@
 //
 // The viewer draws its own background, so that it needs no stylesheet of the UI and its canvas can be opaque. The
 // programs are compiled in the background (see `ProgramCache`); a frame draws what is ready and falls back to plainer
-// passes for the rest: the background first, then the faces in a plain shading until the physically based one and the
-// studio light are ready, then the shadow and the occlusion as their programs come. What waits for the browser (programs
-// being compiled, the swatches of looks asked for, offscreen) advances in `Renderer.advance`, once per animation frame,
-// whether the frame is drawn or not: a frame is drawn only when something it shows has changed.
+// passes for the rest: the background in one colour until its gradient is ready, the faces in a plain shading until the
+// physically based one and the studio light are ready, then the shadow and the occlusion as their programs come. What
+// waits for the browser (programs being compiled, the swatches of looks asked for, offscreen) advances in
+// `Renderer.advance`, once per animation frame, whether the frame is drawn or not: a frame is drawn only when something
+// it shows has changed.
 import type { DisplayStyle, FaceAnalysis, Lighting, Look, MarkStyle, Rendering, Section, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
@@ -49,6 +51,7 @@ import { encodeSwatch, Swatches } from './swatches';
 import type { Rgba } from './palette';
 import {
   BACKGROUND_BOTTOM,
+  BACKGROUND_PLAIN,
   BACKGROUND_TOP,
   BASE_PLANE_BORDER,
   BASE_PLANE_BORDER_WIDTHS,
@@ -258,6 +261,17 @@ type TranslucentUniforms = 'uViewProjection' | 'uView' | 'uColor' | 'uOpacity' |
 
 type FlatUniforms = 'uViewProjection' | 'uSlotStates' | 'uColors' | 'uSection';
 
+type BackgroundUniforms = 'uTop' | 'uBottom' | 'uHeight';
+
+/** Requests the program of the background's gradient. */
+function requestBackground(programs: ProgramCache): ProgramRequest<BackgroundUniforms> {
+  return programs.request({
+    vertex: FULLSCREEN_VERTEX,
+    fragment: BACKGROUND_FRAGMENT,
+    uniforms: ['uTop', 'uBottom', 'uHeight'],
+  });
+}
+
 /**
  * How many drawn frames the GPU may not have finished before the renderer takes no further draw: two, the one the GPU
  * executes and the one queued behind it, so that the GPU does not idle between frames while the processor records the
@@ -280,7 +294,8 @@ export class Renderer {
   private readonly target: FrameTarget;
   private readonly analysis: FaceAnalysisShading;
   private readonly swatches: Swatches;
-  private readonly background: ProgramRequest<'uTop' | 'uBottom' | 'uHeight'>;
+  /** The program of the gradient behind the model: requested while the rendering is full, none under the basic one. */
+  private background: ProgramRequest<BackgroundUniforms> | null;
   private readonly translucent: ProgramRequest<TranslucentUniforms>;
   private readonly ghost: ProgramRequest<GhostUniforms>;
   private readonly flat: ProgramRequest<FlatUniforms>;
@@ -328,13 +343,10 @@ export class Renderer {
     const programs = new ProgramCache(gl);
     this.programs = programs;
     this.target = new FrameTarget(gl, rendering === 'full');
-    // In the order the browser compiles them: the short programs first (the background, the lines, the flat fills,
-    // the ghost, the plain shading of the faces), then the long ones (the physically based shading and the studio).
-    this.background = programs.request({
-      vertex: FULLSCREEN_VERTEX,
-      fragment: BACKGROUND_FRAGMENT,
-      uniforms: ['uTop', 'uBottom', 'uHeight'],
-    });
+    // In the order the browser compiles them: the short programs first (the gradient of the background under the full
+    // rendering, the lines, the flat fills, the ghost, the plain shading of the faces), then the long ones (the
+    // physically based shading and the studio).
+    this.background = rendering === 'full' ? requestBackground(programs) : null;
     this.line = programs.request({ vertex: LINE_VERTEX, fragment: LINE_FRAGMENT, uniforms: LINE_UNIFORMS });
     this.styledLine = programs.request({
       vertex: STYLED_LINE_VERTEX,
@@ -371,13 +383,14 @@ export class Renderer {
   }
 
   /**
-   * Shades the faces as `rendering` says from the next frame on (see `FaceShading.setRendering`), and draws the frames
-   * multisampled under the full rendering, with a single sample per pixel under the basic one (see `FrameTarget`).
-   * Returns whether the rendering changed; the one drawn already changes nothing.
+   * Shades the faces as `rendering` says from the next frame on (see `FaceShading.setRendering`), draws the frames
+   * multisampled under the full rendering, with a single sample per pixel under the basic one (see `FrameTarget`), and
+   * the background as a gradient under the full rendering, in one colour under the basic one. Returns whether the
+   * rendering changed; the one drawn already changes nothing.
    *
    * # Cost
-   * Changing to full requests the programs of the physically based shading and of the studio light, and the next frame
-   * makes the multisampled target; changing to basic releases it.
+   * Changing to full requests the programs of the physically based shading, of the studio light and of the gradient,
+   * and the next frame makes the multisampled target; changing to basic releases them.
    */
   setRendering(rendering: Rendering): boolean {
     if (rendering === this.rendering) {
@@ -386,6 +399,17 @@ export class Renderer {
     this.rendering = rendering;
     this.faces.setRendering(rendering);
     this.target.setMultisampled(rendering === 'full');
+    switch (rendering) {
+      case 'full':
+        this.background ??= requestBackground(this.programs);
+        break;
+      case 'basic':
+        if (this.background !== null) {
+          this.programs.release(this.background);
+          this.background = null;
+        }
+        break;
+    }
     return true;
   }
 
@@ -458,23 +482,26 @@ export class Renderer {
    * with the programs that are ready (see [`Renderer.advance`]).
    *
    * # Cost
-   * Three draws of the active view's faces (shadow, occlusion, shading; none in a wireframe; more with glass, see
-   * `FaceShading.draw`, and with a section, see `FaceShading.capSection`), one of its edges, regions
-   * and sketch curves, those of the debug values (see `drawDebug`), a few fullscreen passes, and where the style draws
-   * them one of the sides of the triangles. A line costs one instance of four vertices per segment; the plain edges of
-   * a shaded view cost theirs as well, drawn without width.
+   * The draws of the active view's faces (under the basic rendering one, under the full one three: shadow, occlusion,
+   * shading; none in a wireframe; more with glass, see `FaceShading.draw`, and with a section, see
+   * `FaceShading.capSection`), one of its edges, regions and sketch curves, those of the debug values (see
+   * `drawDebug`), and where the style draws them one of the sides of the triangles. The frame is cleared once: under
+   * the basic rendering the clear is the background, under the full one the gradient is a fullscreen pass over it, and
+   * the shading's fullscreen passes and the resolve of its target follow. A section adds a fullscreen pass (see
+   * `FaceShading.capSection`). A line costs one instance of four vertices per segment; the plain edges of a shaded view
+   * cost theirs as well, drawn without width.
    */
   draw(frame: FrameInput): void {
     const gl = this.gl;
     this.target.begin(frame.width, frame.height);
     gl.viewport(0, 0, frame.width, frame.height);
     gl.depthMask(true);
-    // Until the background is compiled, the frame is cleared to the colour at its bottom.
-    gl.clearColor(...BACKGROUND_BOTTOM, 1);
+    // The plain background: all of it under the basic rendering, and under the full one until the gradient is ready.
+    gl.clearColor(...BACKGROUND_PLAIN, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
-    const background = this.background.program;
+    const background = this.background?.program ?? null;
     if (background !== null) {
       gl.useProgram(background.handle);
       gl.uniform3fv(background.uniforms.uTop, BACKGROUND_TOP);

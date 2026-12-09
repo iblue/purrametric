@@ -216,11 +216,12 @@ export type DisplayStyle = 'shadedWithEdges' | 'shadedWithEdgesAndTriangles' | '
 export type Motion = 'full' | 'reduced';
 
 /**
- * How the faces are rendered and the frame is sampled. `full`: physically based in the studio light, with the key
- * light's shadow and ambient occlusion, in every feature of their looks, the frame antialiased by multisampling.
- * `basic`, the very simple rendering: in a plain light fixed to the view, in the base colours of their looks, the frame
- * with one sample per pixel, for a GPU that is weak or emulated in software; edges, the overlay, picking, a section,
- * emphasis and the analyses are the same in both.
+ * How the faces are rendered, what lies behind them and how the frame is sampled. `full`: physically based in the
+ * studio light, with the key light's shadow and ambient occlusion, in every feature of their looks, over a gradient,
+ * the frame antialiased by multisampling. `basic`, the very simple rendering: in a plain light fixed to the view, in
+ * the base colours of their looks, over a background in one colour, the frame with one sample per pixel, for a GPU
+ * that is weak or emulated in software; edges, the overlay, picking, a section, emphasis and the analyses are the same
+ * in both.
  */
 export type Rendering = 'full' | 'basic';
 

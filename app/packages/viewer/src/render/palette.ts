@@ -5,6 +5,7 @@ import type { ArrowHeadShape, DisplayStyle, Emphasis, Rgba, Vec3 } from '../api'
 import { check } from '../bug';
 import { CAGE_VERTEX_CORNER, CAGE_VERTEX_FROZEN, CAGE_VERTEX_ON_PLANE } from '../cage-flags';
 import type { EmphasisTable } from '../emphasis';
+import { lerp } from '../math/vec3';
 import { PACKED_COLOR_MAX, rgb } from './materials';
 
 export type { Rgba } from '../api';
@@ -53,6 +54,19 @@ const EMPHASIZED_WIDTH = 2.2;
 export const BACKGROUND_TOP: Vec3 = rgb(0xcfd8e4);
 /** The background at the bottom of the view: nearly white, like a lit studio floor. */
 export const BACKGROUND_BOTTOM: Vec3 = rgb(0xfbfcfd);
+
+/**
+ * Where the plain background lies on the gradient from the bottom to the top: half way, the colour the gradient shows
+ * on average over the height of the view.
+ */
+const BACKGROUND_PLAIN_SHARE = 0.5;
+
+/**
+ * The background in one colour, which every frame is cleared to: what the basic rendering shows, and what the full
+ * rendering shows until the program of the gradient is ready. Mixed from the ends of the gradient as the gradient
+ * mixes them, in sRGB.
+ */
+export const BACKGROUND_PLAIN: Vec3 = lerp(BACKGROUND_BOTTOM, BACKGROUND_TOP, BACKGROUND_PLAIN_SHARE);
 
 /** The tints mixed into a face's shaded colour, by emphasis (none: no tint; faded: the background, so it recedes). */
 export const FACE_TINT: EmphasisTable<Vec3> = [[0, 0, 0], BACKGROUND_TOP, OFFERED, HOVER, SELECTED, ERROR];
