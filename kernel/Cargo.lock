@@ -527,6 +527,7 @@ dependencies = [
  "mimalloc",
  "pm-analysis",
  "pm-api",
+ "pm-assembly",
  "pm-errors",
  "pm-exchange",
  "pm-expression",
