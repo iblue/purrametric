@@ -1,0 +1,22 @@
+description = "The block of 40 by 40 by 20 whose vertical edge at (40, 40) a fillet rounds by 5, the side at y = 40 drafted 3° along tangent about its bottom: the closure reaches the fillet and the other side; the fillet is taken out, both sides are drafted, and it is built again with its radius 5 along the slanted edge between them."
+
+# Checked by hand: the sides x = 40 − z t and y = 40 − z t, t = tan 3°, meet in the edge along (−t, −t, 1), at the
+# angle π − θ across it, θ the angle between their normals (1, 0, t) and (0, 1, t), cos θ = t² / (1 + t²). The round
+# of 5 cuts off A = 25 (tan(θ / 2) − θ / 2) = 5.330901 across the edge, A √(1 + 2t²) = 5.345523 in every horizontal
+# section. Volume: the sharp frustum ((40³ − (40 − 20t)³) / 3t = 31168.800) less 20 · 5.345523, 31061.889. Area: the
+# bottom 1600 and the top (40 − 20t)² less 5.345523 each, the upright sides 2 (800 − 200t), the drafted flats
+# 2 √(1 + t²) (800 − 200t − 20 Δx), Δx = 5 cot((π − θ) / 2) √((1 + 2t²) / (1 + t²)) = 4.993148 the width the round
+# takes from each at one height, and the round 5 θ · 20 √(1 + 2t²): 6224.032. Centroid at x = y = 19.676190,
+# z = 9.911195 by the moments of the sections, the cut-off corner centred 1.114861 inside the edge along the diagonal
+# of each section. The box is that of the faces' parameter ranges, wider than the solid at the slanted round.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 31061.88927239986
+area = 6224.031714831755
+centroid = [19.676190171487704, 19.676190171487708, 9.911194694785626]

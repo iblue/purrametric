@@ -35,6 +35,7 @@ mod extend;
 mod import;
 mod imprint;
 mod knit;
+mod local;
 mod loft;
 mod meownurbs;
 mod merge;
@@ -64,6 +65,7 @@ pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use knit::{KnitError, Knitted};
+pub use local::{LocalOperationError, RebuildError};
 pub use loft::{
     LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection, SheetGuide,
 };
@@ -1837,14 +1839,161 @@ pub trait OperationsWorld {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, SolidOffsetError>;
 
+    /// The local operation on the solid `body` with its rounds and chamfers kept: the faces `chosen` taken to their
+    /// images (`image`, [`FaceImage`]), every other face where it is, the result that of
+    /// [`OperationsWorld::offset_solid`], and every blend that touches what changes built again on the result. A blend
+    /// is no face with a shape of its own but the blend of the sharp edge between its two supports, as the solid
+    /// records it ([`pm_topology::BlendKind`]): taken out are the blends one of whose supports is chosen, the blends
+    /// chosen themselves (which get no image), and every blend that shares an edge with one of those; the sharp edges
+    /// under them come back, the faces of that solid are taken to their images, and each blend is built again on the
+    /// edges between the faces with the names of its supports, with its cross section and its name, the larger first.
+    /// Where no blend is touched, this is [`OperationsWorld::offset_solid`]. The operation of Move Face, Draft, Dome and
+    /// the band of a Lip; the offset of a solid by distances from all of its boundary (Hollow, Thicken) is
+    /// [`OperationsWorld::offset_solid`], in which a round is offset like every face. The solid given stays as it is.
+    ///
+    /// Taken out at this stage are bands of a constant circular cross section between two supports that end at
+    /// vertices; any other blend that has to be taken out fails the operation ([`RebuildError::InTheWay`]).
+    ///
+    /// # Parameters
+    /// - `body`: the solid.
+    /// - `chosen`: the faces of `body` the operation changes.
+    /// - `image`: the image of a face chosen, asked once for each that is no blend.
+    /// - `name`: the name of the new solids and of each new face ([`SkinCell`]); a blend built again is named as the
+    ///   image of its face ([`SkinCell::Face`] with the name of the blend). Edges and vertices get none.
+    ///
+    /// # Returns
+    /// The solids of the result, as [`OperationsWorld::offset_solid`] gives them, with the blends built again.
+    ///
+    /// # Preconditions
+    /// `body` is a solid; `chosen` is not empty and holds faces of `body`; the image of a face chosen that is no blend
+    /// is not the identity.
+    ///
+    /// # Errors
+    /// [`LocalOperationError::OnlyBlends`] where every face chosen is a blend: nothing would change.
+    /// [`LocalOperationError::Offset`] with the errors of [`OperationsWorld::offset_solid`] on the solid without the
+    /// blends taken out. [`LocalOperationError::Rebuild`] where a blend cannot be taken out at this stage or its
+    /// supports share another edge, where the supports of a blend share no edge in the result, or where the blend
+    /// fails on its edges there. The world is unchanged then.
+    ///
+    /// # Cost
+    /// That of [`OperationsWorld::offset_solid`], and where blends are touched: per blend taken out its lanes and three
+    /// intersections ([`OperationsWorld::blend`] takes one round out by the same means), the search of the edges of
+    /// each result for the names of the supports (O(edges)), the blend of those edges, and a copy of each result from
+    /// the working copy of the world.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::PI;
+    /// use std::sync::Arc;
+    ///
+    /// use pm_analysis::prelude::*;
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{BlendSection, Curve, Frame, Law, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{
+    ///     BlendCell, BlendChainSpec, BlendOptions, FaceImage, LocalOperationError, ProfileLoop, ProfileSegment,
+    ///     SectionCourses, SkinCell, SweepCell, SweepEnd,
+    /// };
+    /// use pm_oriented_geometry::prelude::*;
+    /// use pm_topology::{BlendKind, Direction, World};
+    ///
+    /// # fn named(token: Token, n: u32) -> Name {
+    /// #     Name::numbered(None, token, n)
+    /// # }
+    /// # let corners = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0), Vec3::new(0.0, 10.0, 0.0)];
+    /// # let segments = (0..4).map(|i| {
+    /// #     let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    /// #     ProfileSegment {
+    /// #         curve: Curve::Line(Line::new(a, (b - a) * 0.1)),
+    /// #         t0: 0.0,
+    /// #         t1: 10.0,
+    /// #         direction: Direction::Along,
+    /// #         name: named(Token::Line, i as u32 + 1),
+    /// #     }
+    /// # }).collect();
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// # let square = [ProfileLoop { segments, corners: corners.to_vec() }];
+    /// let mut world = World::new();
+    /// // A cube of edge 10 from a square and an extrusion, its setup hidden here.
+    /// # let sheet = world
+    /// #     .planar_sheet(Plane::new(frame), &square, named(Token::Region, 1), named(Token::Body, 1))
+    /// #     .expect("a valid profile");
+    /// # let extrude = named(Token::Extrude, 1);
+    /// # let body = world
+    /// #     .extrude(sheet, Vec3::Z * 10.0, named(Token::Body, 1), |w, cell| {
+    /// #         let created = |role, sources| Some(Name::created(extrude.clone(), role, sources));
+    /// #         match cell {
+    /// #             SweepCell::Side(e, _) => created(Token::Side, vec![w.edge(e).name().cloned().expect("named")]),
+    /// #             SweepCell::Cap(_, SweepEnd::Start) => created(Token::Start, vec![]),
+    /// #             SweepCell::Cap(_, SweepEnd::End) => created(Token::End, vec![]),
+    /// #             SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
+    /// #         }
+    /// #     })
+    /// #     .expect("a solid");
+    /// # world.remove_body(sheet);
+    /// # let edges: Vec<_> = world.edges().iter().map(|(e, _)| e).collect();
+    /// # for e in edges {
+    /// #     let faces: Vec<Name> = world.edge(e).lanes().map(|l| l.face().name().clone()).collect();
+    /// #     world.edge_mut(e).set_name(Name::edge(faces));
+    /// # }
+    /// // One edge of its top, rounded with radius 2.
+    /// let top = world.body(body).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
+    /// let edge = world.face(top).edges().next().expect("the top has edges").id();
+    /// let chain = BlendChainSpec {
+    ///     edges: vec![edge],
+    ///     section: Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     skip_unblendable: false,
+    ///     courses: SectionCourses::default(),
+    /// };
+    /// let fillet = named(Token::Fillet, 1);
+    /// let round = world
+    ///     .blend(body, &[chain], BlendOptions::default(), |w, cell| match cell {
+    ///         BlendCell::Blend(e) => Some(Name::created(fillet.clone(), Token::Blend, vec![w.edge_name(e)?])),
+    ///         BlendCell::Corner(_) | BlendCell::End(..) => None,
+    ///     })
+    ///     .expect("a radius of 2 fits a cube of 10")
+    ///     .faces[0];
+    ///
+    /// // The top moved up by 3: the round follows it with its radius, the cube is 13 high less the round. The blend gave
+    /// // the top a new face.
+    /// let top = world.body(body).faces().find(|f| f.blend().is_none() && f.normal(f.inner_point()).z > 0.5);
+    /// let top = top.expect("the top").id();
+    /// let up = |_| FaceImage::offset(3.0);
+    /// let keep = |cell: SkinCell<'_>| match cell {
+    ///     SkinCell::Body => named(Token::Body, 1),
+    ///     SkinCell::Face(source) => source.clone(),
+    ///     SkinCell::Step(_) => named(Token::Side, 1),
+    /// };
+    /// let moved = world.local_operation(body, &[top], up, keep).expect("the round is built again");
+    /// let result = world.body(moved[0]);
+    /// let volume = result.mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - (1300.0 - (4.0 - PI) * 10.0)).abs() < 1e-6);
+    /// let again = result.faces().find(|f| f.name() == world.face(round).name()).expect("the round, by its name");
+    /// assert!(matches!(again.blend(), Some(BlendKind::Section(_))));
+    ///
+    /// // The round alone has no shape of its own to move.
+    /// assert_eq!(world.local_operation(body, &[round], up, keep), Err(LocalOperationError::OnlyBlends));
+    /// ```
+    fn local_operation(
+        &mut self,
+        body: BodyId,
+        chosen: &[FaceId],
+        image: impl Fn(FaceId) -> FaceImage,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Vec<BodyId>, LocalOperationError>;
+
     /// Drafts the faces `faces` of the solid `body` about the neutral plane of `draft`: each is replaced by its drafted
     /// surface, the ruled surface through the curve in which its rulings meet the plane whose rulings make the draft
     /// angle with the pull and lean into the material along it, each point carried along its ruling onto it
     /// ([`GeometricAlgorithmsSurface::drafted`](pm_geometric_algorithms::GeometricAlgorithmsSurface::drafted), the side
     /// out of the material from the facing of the face, the decisions with the linear resolution). Every other face
-    /// stays where it is. The local operation ([`OperationsWorld::offset_solid`]) with those images decides every edge
-    /// and vertex: an edge on the neutral plane stays, the faces around the drafted ones grow or shrink to meet them,
-    /// and a face that the drafted ones close over vanishes.
+    /// stays where it is. The local operation ([`OperationsWorld::local_operation`]) with those images decides every
+    /// edge and vertex: an edge on the neutral plane stays, the faces around the drafted ones grow or shrink to meet
+    /// them, a face that the drafted ones close over vanishes, and a round or a chamfer on a drafted face is taken out
+    /// and built again. A face of `faces` that is a blend has no drafted surface of its own: it is taken out and built
+    /// again as well.
     ///
     /// # Parameters
     /// - `body`: the solid.
@@ -1860,8 +2009,8 @@ pub trait OperationsWorld {
     ///
     /// # Errors
     /// [`DraftError::NoNeutralCurve`] and [`DraftError::NotDraftable`] with the first face whose surface has no drafted
-    /// surface, before anything changes; [`DraftError::Offset`] with the error of the local operation. The world is
-    /// unchanged then.
+    /// surface, before anything changes; [`DraftError::Offset`] with the error of the local operation (among them
+    /// [`LocalOperationError::OnlyBlends`] where every face of `faces` is a blend). The world is unchanged then.
     ///
     /// # Cost
     /// Per face its drafted surface, then that of [`OperationsWorld::offset_solid`], in which the plan proves each
@@ -2580,6 +2729,16 @@ impl OperationsWorld for World {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, SolidOffsetError> {
         solid_offset::offset_solid(self, body, image, name)
+    }
+
+    fn local_operation(
+        &mut self,
+        body: BodyId,
+        chosen: &[FaceId],
+        image: impl Fn(FaceId) -> FaceImage,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Vec<BodyId>, LocalOperationError> {
+        local::local_operation(self, body, chosen, image, name)
     }
 
     fn draft_faces(

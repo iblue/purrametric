@@ -7,16 +7,19 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Draft;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, CurveEval, Frame, KnotVector, NurbsCurve, Surface};
+use pm_geometry::{BlendSection, Circle, Curve, CurveEval, Frame, KnotVector, NurbsCurve, Surface};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, tan};
+use pm_numerics::{Vec3, acos, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, Direction, FaceId, World};
+use pm_topology::{BlendKind, BodyId, BodyKind, Direction, FaceId, World};
 
 use crate::boolean_tests::{ball, block, column, extruded, name_all};
+use crate::local::tests::rounded_block;
 use crate::prelude::*;
 use crate::tests::{entity, segment};
-use crate::{BoolOp, DraftError, ProfileLoop, ProfileSegment, SkinCell, SkinError, SolidOffsetError};
+use crate::{
+    BoolOp, DraftError, LocalOperationError, ProfileLoop, ProfileSegment, SkinCell, SkinError, SolidOffsetError,
+};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -164,8 +167,8 @@ fn a_hole_drafted_widens_along_the_pull_and_a_boss_narrows() {
     assert!((volume - 5647.619).abs() < 1e-3, "{volume}");
 }
 
-/// The block 40 × 40 × 20 whose vertical edge at (40, 40) is rounded with radius 5: its sides x = 40 and y = 40, and
-/// the round between them.
+/// The block 40 × 40 × 20 whose vertical edge at (40, 40) is rounded with radius 5 by an arc of its profile, a face
+/// like any other and no blend: its sides x = 40 and y = 40, and the round between them.
 fn rounded(world: &mut World) -> (BodyId, [FaceId; 3]) {
     let corners = [
         Vec3::new(0.0, 0.0, 0.0),
@@ -255,6 +258,43 @@ fn a_side_and_its_round_drafted_together_stay_tangent() {
 }
 
 #[test]
+fn a_blend_on_drafted_sides_is_built_again_with_its_radius_and_alone_changes_nothing() {
+    // The block 40 × 40 × 20 whose vertical edge at (40, 40) a blend rounds by 5, both sides beside it and the round
+    // drafted 3° about the bottom, the pull up: the round is taken out, the sides are drafted, and it is built again
+    // with its radius along the slanted edge between them, which runs along (−t, −t, 1), t = tan 3°. The drafted sides
+    // meet across that edge at the angle π − θ, θ the angle between their normals (1, 0, t) and (0, 1, t), cos θ =
+    // t² / (1 + t²); the round cuts off r² (tan(θ / 2) − θ / 2) across the edge and √(1 + 2t²) times that in a
+    // horizontal section. So the section at the height z is (40 − z t)² less that constant, 31061.889 over the height
+    // (the sharp frustum 31168.800 less 106.910).
+    let mut world = World::new();
+    let (body, round, side) = rounded_block(&mut world);
+    let other = facing(&world, body, Vec3::X);
+    let round_name = world.face(round).name().clone();
+    let result = drafted(&mut world, body, &[side, round, other], (Vec3::ZERO, Vec3::Z), 3.0).expect("drafted");
+    let t = tan(radians(3.0));
+    let between = acos(t * t / (1.0 + t * t));
+    let corner = 25.0 * (tan(between / 2.0) - between / 2.0) * sqrt(1.0 + 2.0 * t * t);
+    let sharp = (40.0 * 40.0 * 40.0 - (40.0 - 20.0 * t) * (40.0 - 20.0 * t) * (40.0 - 20.0 * t)) / (3.0 * t);
+    let volume = volume_of_one(&world, &result);
+    assert!(near(volume, sharp - 20.0 * corner), "{volume}");
+    assert!(near(volume, 31061.889272), "{volume}");
+    let rebuilt = world
+        .body(result[0])
+        .faces()
+        .find(|f| *f.name() == round_name)
+        .expect("the round under its name");
+    let Some(BlendKind::Section(section)) = rebuilt.blend() else {
+        panic!("the round is a blend: {:?}", rebuilt.blend());
+    };
+    assert!(matches!(section.as_ref(), BlendSection::Circular(_)) && section.constant_size() == Some(5.0));
+    // The round alone has no drafted surface of its own; it follows the faces it stands on, none of which is chosen.
+    let mut world = World::new();
+    let (body, round, _) = rounded_block(&mut world);
+    let alone = drafted(&mut world, body, &[round], (Vec3::ZERO, Vec3::Z), 3.0);
+    assert_eq!(alone, Err(DraftError::Offset(LocalOperationError::OnlyBlends)));
+}
+
+#[test]
 fn a_round_drafted_alone_moves_away_from_its_side_and_loses_their_edge() {
     // Only the round by 3°, the pull up: above the bottom the drafted round lies inside the plane of the side, so the
     // images of the two faces do not meet beside their edge.
@@ -269,7 +309,9 @@ fn a_round_drafted_alone_moves_away_from_its_side_and_loses_their_edge() {
     let failure = drafted(&mut world, body, &[round], (Vec3::ZERO, Vec3::Z), 3.0);
     assert_eq!(
         failure,
-        Err(DraftError::Offset(SolidOffsetError::Skin(SkinError::EdgeLost(edge))))
+        Err(DraftError::Offset(LocalOperationError::Offset(SolidOffsetError::Skin(
+            SkinError::EdgeLost(edge)
+        ))))
     );
 }
 
@@ -410,6 +452,8 @@ fn a_boss_drafted_past_its_apex_fails_where_the_drafted_surface_folds() {
     let failure = drafted(&mut world, boss, &[wall], (Vec3::ZERO, Vec3::Z), 3.0);
     assert_eq!(
         failure,
-        Err(DraftError::Offset(SolidOffsetError::Skin(SkinError::SurfaceEnds(wall))))
+        Err(DraftError::Offset(LocalOperationError::Offset(SolidOffsetError::Skin(
+            SkinError::SurfaceEnds(wall)
+        ))))
     );
 }

@@ -1529,6 +1529,8 @@ export const en = {
     'The walls fill {o0} entirely: there is no room for this thickness inside it, nothing is hollowed.',
   'error.Parameter.EveryFaceOpen': 'Every face of {o0} is open: no face is left to become a wall.',
   'error.Parameter.NothingLeft': 'Nothing of {o0} is left.',
+  'error.Parameter.OnlyBlends':
+    '{objects} are rounds or chamfers, which follow the faces they stand on and are not moved or drafted themselves. Choose the faces beside them, or change the size in the fillet or chamfer.',
   'error.Parameter.NotSolid': '{o0} is a sheet; only solids are taken here.',
   'error.Parameter.NoNeutralCurve': '{o0} does not reach the neutral plane: there is nothing to tilt it about.',
   'error.Parameter.NotDraftable':
@@ -1821,6 +1823,10 @@ export const en = {
     'The moved faces at {o0} and {o1} cut each other: the result would run through itself.',
   'error.Operation.Offset.LoopsPass': 'The edges of {o0} would pass each other: the face is moved too far.',
   'error.Operation.Offset.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
+  'error.Operation.Offset.BlendInTheWay':
+    '{o0} cannot yet be taken out and built again on the changed faces, so they are not changed.',
+  'error.Operation.Offset.BlendLost': 'The faces {o0} stands on no longer meet once they are changed.',
+  'error.Operation.Offset.Blend': '{objects} cannot be built again on the changed faces: they no longer fit there.',
   'error.Operation.Extend.NotBoundary': '{o0} is no boundary edge of a surface body.',
   'error.Operation.Extend.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',
   'error.Operation.Extend.NotConverged': 'The new edge of {o0} could not be computed to its accuracy.',

@@ -13,7 +13,7 @@ use pm_topology::{BodyId, FaceId};
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::local_face::{offset_failure, solids_of};
+use crate::local_face::{local_failure, solids_of};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::plane_choice::PlaneChoice;
 use crate::reference::{Located, Need};
@@ -224,7 +224,7 @@ impl DraftFeature {
                         DraftError::NotDraftable(face) => FeatureError::Parameter(ParameterError::NotDraftable {
                             face: world.face(face).name().clone(),
                         }),
-                        DraftError::Offset(error) => offset_failure(world, error),
+                        DraftError::Offset(error) => local_failure(world, error, &faces),
                     }
                 })?;
             if result.is_empty() {

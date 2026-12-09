@@ -1596,6 +1596,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Wände füllen {o0} ganz aus: Für diese Dicke ist darin kein Platz, nichts wird ausgehöhlt.',
   'error.Parameter.EveryFaceOpen': 'Jede Fläche von {o0} ist geöffnet: Es bleibt keine Fläche, die zur Wand wird.',
   'error.Parameter.NothingLeft': 'Von {o0} bleibt nichts übrig.',
+  'error.Parameter.OnlyBlends':
+    '{objects} sind Verrundungen oder Fasen, die den Flächen folgen, auf denen sie stehen, und selbst weder verschoben noch geneigt werden. Die Flächen daneben wählen oder die Größe in der Verrundung oder Fase ändern.',
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; hier werden nur Volumenkörper genommen.',
   'error.Parameter.NoNeutralCurve':
     '{o0} erreicht die neutrale Ebene nicht: Es gibt nichts, um das sie sich neigen ließe.',
@@ -1912,6 +1914,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.LoopsPass':
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Fläche wird zu weit verschoben.',
   'error.Operation.Offset.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
+  'error.Operation.Offset.BlendInTheWay':
+    '{o0} lässt sich noch nicht herausnehmen und auf den geänderten Flächen neu aufbauen, deshalb werden sie nicht geändert.',
+  'error.Operation.Offset.BlendLost': 'Die Flächen, auf denen {o0} steht, treffen sich nach der Änderung nicht mehr.',
+  'error.Operation.Offset.Blend':
+    '{objects} lassen sich auf den geänderten Flächen nicht neu aufbauen: Sie passen dort nicht mehr.',
   'error.Operation.Extend.NotBoundary': '{o0} ist keine Randkante eines Flächenkörpers.',
   'error.Operation.Extend.EdgeEnds':
     '{o0} müsste über das Ende ihrer Kurve hinaus wachsen, die dort nicht definiert ist.',
