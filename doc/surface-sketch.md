@@ -44,7 +44,7 @@ Consequences:
 
 - **The parameters (u, v) as the unknowns.** A line in (u, v) is no line in the flat, its lengths would depend on the parameterization (radians around a cylinder, the knots of a NURBS Surface), and several Faces have no common (u, v). The parameters are the sketch's memory instead (section 6).
 - **A 3D sketch with points on the Surface.** A line or an arc between two points of a curved Face leaves the Face.
-- **A projection of a planar sketch along a direction.** It folds where the Faces turn away from the direction. It is the Projected Curve, a feature of its own (later).
+- **A projection of a planar sketch along a direction.** It folds where the Faces turn away from the direction. It is the Projected Curve, a feature of its own ([project-curve.md](project-curve.md)).
 - **The chart of the triangulation (`Chart`).** It is piecewise linear and would kink Curves at its nodes.
 
 ### 2. The flattening unrolls what can be unrolled and strains the rest as little as possible
@@ -488,7 +488,7 @@ Mirror and pattern are later (below).
 
 - **Mirror and pattern** (undecided, 2026-12-04): a feature regenerated in a mirror image or at an instance of a pattern puts its Surface Sketch on the images of its Faces ([pattern.md](pattern.md), section 17). The user's direction so far: a pattern probably along the u and v directions, a mirror probably about x, y and z. Still to be checked: whether the rule of section 2 (the sketch looks from the side the Faces face) already gives the mirrored flat.
 - **Keys for the turn:** a key while drawing that moves the pointer one turn on or back, in addition to running around.
-- **Projected Curve:** a planar sketch projected along its normal onto Faces, as a feature of its own. It is also how a source that does not lie on the Faces gets into a Surface Sketch.
+- **Projected Curve:** a planar sketch projected along its normal onto Faces, as a feature of its own. It is also how a source that does not lie on the Faces gets into a Surface Sketch. Specified and built in [project-curve.md](project-curve.md).
 - **Ends of the Extrude of a Surface Sketch** other than a depth (up to a Face, up to an offset of a Body).
 
 ## History

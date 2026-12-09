@@ -1,6 +1,6 @@
 # Move Face
 
-Status: signed off, built. Rounds and chamfers beside a moved Face follow it by the rule of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), built up to step 1 of its stages: a chamfer, a ring round, a round with a course, a corner or an end Face in the way is refused (`Operation.Offset.BlendInTheWay`) until the later steps. The drag handle of the distance is built.
+Status: signed off, built. Rounds and chamfers beside a moved Face follow it by the rule of [local-face-operations.md](local-face-operations.md#rounds-and-chamfers), built up to step 3 of its stages: rounds of a constant circle or conic and chamfers, also rings around a closed Edge, and rounds with a course along an open run are taken out and built again; a course on a closed run, a corner or an end Face in the way is refused (`Operation.Offset.BlendInTheWay`) until the later steps. The drag handle of the distance is built.
 
 This document specifies the feature Move Face (in German "Fläche verschieben", in the earlier application `moveFace`): Faces of a solid moved along their normals by a distance, the Faces around them following. It is a local face operation; the rule, the decision of Edges and Vertices and the regularization are in [local-face-operations.md](local-face-operations.md).
 
@@ -25,7 +25,9 @@ Without its blends this is exactly the offset O of Hollow with other distances (
 | a round chosen with its supports | the supports move, the round is built again with its radius: its own offset is not applied | rule 2 |
 | only rounds or chamfers chosen (on a solid) | `Parameter.OnlyBlends` with the Faces: their size is changed in their feature | rule 2 |
 | rounds that meet a round taken out in a mitre | taken out and built again with it | rule 3 |
-| a chamfer, a ring round, a round with a course, a corner or an end Face among the blends to take out, or a round whose supports share another Edge | `Operation.Offset.BlendInTheWay` with the blend, until the stage that takes it out | the stages there |
+| a chamfer beside a moved Face | the same as a round: taken out and built again on the Edge between its supports, each offset at the support it was at; a Face that only caps it is no support, and the chamfer stays and grows up to it | rule 1, what the Body records |
+| a ring round (around the rim or the foot of a boss) beside a moved Face | taken out as a closed sharp Edge and built again around the new one | rule 1 |
+| a round with a course on a closed run, a corner or an end Face among the blends to take out, or a round whose supports share another Edge | `Operation.Offset.BlendInTheWay` with the blend, until the stage that takes it out | the stages there |
 | the supports of a round no longer meet once moved | `Operation.Offset.BlendLost` with the round | |
 | the round does not fit its new Edge | `Operation.Offset.Blend` with the round | |
 | a hole wall moved out of the material by less than its radius | the hole narrows (the material lies outside the Cylinder); the floor of a blind hole is cut back to the new wall | the offset of the Cylinder, sharp Edges |
@@ -164,7 +166,7 @@ An old distance of 0 failed there (`InvalidValue`); the translator writes the fe
 | the same with the round and the other side chosen too | no step; the round keeps R5 on the Edge at (41, 41): 33620 − 107.301 = 33512.699 |
 | the round alone | `Parameter.OnlyBlends` with the round |
 | block 20 × 10 × 5 with a slot profile (two half circles joined by lines), the side y = 0 moved 1 | the half Cylinders are no blends: two step Faces `Side(Edge)`; 5 · (200 + 25π) + 100 |
-| block 40 × 40 × 20 with a chamfer 1 × 1 on a top Edge, its top moved 2 with `flip` | by the rule the chamfer is built again on the new Edge, 40 × 40 × 18 less the chamfer, 28780; until step 2 `Operation.Offset.BlendInTheWay` with the chamfer |
+| block 40 × 40 × 20 with a chamfer 1 × 1 on a top Edge, its top moved 2 with `flip` | the chamfer is built again on the new Edge, 40 × 40 × 18 less the chamfer, 28780 |
 | the drag handle of the top of a block moved 2 | one location of the distance on the line from a point inside the top along +z (−z with `flip`), the point at the distance 2 above it |
 | plate 40 × 40 × 2, its top moved 3 with `flip` | `Operation.Offset.Collapses` (by the rule nothing is left) |
 | block 40 × 40 × 20 with a hole Ø10 whose axis lies 7 from a side, that side moved 3 with `flip` | the wall runs into the hole: decomposed, the hole subtracted from the moved block; volume by hand |

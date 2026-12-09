@@ -108,7 +108,7 @@ const VIEW = composeView(EMPTY_VIEW, {
   ],
   planes: [{ name: PLANE, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
   points: [],
-  curves: [{ name: HELIX, polyline: new Float32Array(0), middle: [0, 0, 0] }],
+  curves: [{ name: HELIX, polyline: new Float32Array(0), middle: [0, 0, 0], points: [] }],
   edgePieces: [],
 });
 

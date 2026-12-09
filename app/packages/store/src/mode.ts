@@ -4,6 +4,7 @@ import type {
   DriverView,
   FeatureSpec,
   FeatureView,
+  CurvePreviewView,
   FilletPreviewView,
   InstanceMarkerView,
   SeedParameterView,
@@ -29,7 +30,8 @@ export type PreviewAnswer =
    * `connectors` those of a loft with the outlines of its sections, for the handles the user drags along them, and
    * `instances` the markers of the instances of a pattern, for the user to pick the instances to skip, and
    * `seedParameters` the numbers of the seed features of a pattern of features, for the user to pick those to vary, and
-   * `fillet` the control places of a fillet with courses, with the radius at each.
+   * `fillet` the control places of a fillet with courses, with the radius at each, and `curve` what a curve feature
+   * reports for its page, with the direction of a projection.
    */
   | {
       readonly status: 'shown';
@@ -41,6 +43,7 @@ export type PreviewAnswer =
       readonly instances: readonly Revived<InstanceMarkerView>[];
       readonly seedParameters: readonly Revived<SeedParameterView>[];
       readonly fillet: Revived<FilletPreviewView> | null;
+      readonly curve: Revived<CurvePreviewView> | null;
     }
   /** The kernel refused the preview as a whole, e.g. as unsupported. */
   | { readonly status: 'refused'; readonly error: Revived<RequestError> };

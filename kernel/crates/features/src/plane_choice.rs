@@ -301,20 +301,27 @@ impl ChosenPlane {
     }
 }
 
-/// A point something passes through: the origin of the world, or a vertex, a point of a sketch or a construction point.
+/// A point something passes through: the origin of the world, or a vertex, a point of a sketch, a construction point or
+/// a point of a construction curve.
 ///
 /// The origin is a value, not an object, as a base plane is: it never changes and needs neither a reference nor a name.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PointChoice {
     /// The origin of the world.
     Origin,
-    /// A vertex, a point of a sketch or a construction point, resolved with [`crate::Need::One`].
+    /// A vertex, a point of a sketch, a construction point or a point of a construction curve, resolved with
+    /// [`crate::Need::One`].
     On(Reference),
 }
 
 impl PointChoice {
     /// The kinds of objects [`PointChoice::On`] takes.
-    pub const KINDS: [EntityKind; 3] = [EntityKind::Vertex, EntityKind::SketchPoint, EntityKind::Point];
+    pub const KINDS: [EntityKind; 4] = [
+        EntityKind::Vertex,
+        EntityKind::SketchPoint,
+        EntityKind::Point,
+        EntityKind::CurvePoint,
+    ];
 
     /// The reference of [`PointChoice::On`]; none for the origin.
     pub fn reference(&self) -> Option<&Reference> {
@@ -333,7 +340,8 @@ impl PointChoice {
     }
 
     /// The point chosen in `input`: the origin of the world, without calling `resolve`; or the point of the vertex, the
-    /// point of a sketch or the construction point the resolution `resolve` returns for the reference, of the kinds
+    /// point of a sketch, the construction point or the point of a construction curve the resolution `resolve` returns
+    /// for the reference, of the kinds
     /// [`PointChoice::KINDS`] with [`crate::Need::One`].
     ///
     /// `resolve` lets the caller resolve the reference as it must: inside a regeneration through
@@ -358,9 +366,9 @@ impl PointChoice {
             PointChoice::On(reference) => reference,
         };
         let hit = resolve(reference)?.hits[0];
-        Ok(input.point_of(hit)?.expect(
-            "a reference of the kinds of a point choice resolves to a vertex or a point of a sketch or a point",
-        ))
+        Ok(input
+            .point_of(hit)?
+            .expect("a reference of the kinds of a point choice resolves to an object with a point"))
     }
 }
 

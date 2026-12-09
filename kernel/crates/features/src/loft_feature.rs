@@ -13,7 +13,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Plane, representative_from};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::Transform;
-use pm_numerics::{LINEAR_RESOLUTION, Placement, Range, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Placement, Range, Vec3, largest_tolerance};
 use pm_operations::prelude::*;
 use pm_operations::{
     LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection, SheetGuide,
@@ -152,9 +152,10 @@ pub struct LoftConnectors {
 /// The start only says where the matching of the sections begins; without it the matching begins at the
 /// lexicographically smallest corner. Connections ([`LoftConnection`]) join chosen points of the sections; without
 /// them the rules of the matching decide, and with them the start has no effect. A guide is a chain of the chosen
-/// curves, entities of a sketch or edges, joined where they share a point of their sketch or a vertex; the side of the
-/// loft runs along it, and it connects the points where it meets the sections as a connection does. Entities of
-/// different sketches, or entities and edges, are not joined into one guide where they only coincide in space.
+/// curves, entities of a sketch or edges, joined where they share a point of their sketch or a vertex, or a
+/// construction curve; the side of the loft runs along it, and it connects the points where it meets the sections as a
+/// connection does. Entities of different sketches, entities and edges, or a construction curve and anything else, are
+/// not joined into one guide where they only coincide in space.
 ///
 /// Invariant: at least one reference of the profile. Established by [`LoftFeature::new`]. That they lie in two
 /// sketches at least, or one beside a point, is checked when the feature regenerates
@@ -172,6 +173,9 @@ pub struct LoftFeature {
 }
 
 impl LoftFeature {
+    /// The kinds a reference of a guide resolves to: an entity of a sketch, an edge, a construction curve.
+    pub const GUIDE_KINDS: [EntityKind; 3] = [EntityKind::SketchEntity, EntityKind::Edge, EntityKind::Curve];
+
     /// A loft named `name` (e.g. Loft 1), not suppressed, through the profile `profile`, grouped by sketch into
     /// sections in the order the sketches are first hit, its matching begun at `start` or run through `connections`.
     ///
@@ -184,8 +188,9 @@ impl LoftFeature {
     ///   the loft.
     /// - `connections`: the points of the sections the loft connects by side edges ([`LoftConnection`]); empty for
     ///   none.
-    /// - `guides`: the references to the curves of the guides, each an entity of a sketch or an edge, those that share a
-    ///   point of their sketch or a vertex one guide; empty for none.
+    /// - `guides`: the references to the curves of the guides, each an entity of a sketch, an edge or a construction
+    ///   curve ([`LoftFeature::GUIDE_KINDS`]), those that share a point of their sketch or a vertex one guide; empty
+    ///   for none.
     /// - `points`: the points the loft begins or ends in ([`LoftPoints`]); [`LoftPoints::NONE`] for none.
     /// - `result`: what the loft builds: a solid and what happens to it, or sheets.
     ///
@@ -329,12 +334,13 @@ impl LoftFeature {
     ///    a piece of that entity or edge in the contour, within the parameter resolution; a connection with another
     ///    number of points than sections, or a point elsewhere: [`ParameterError::ConnectionNotOnSection`]. The point
     ///    becomes the parameter on the edge of the section in the world of that piece, which carries its curve.
-    /// 6. **Guides:** every reference of a guide resolved with [`Need::One`] to an entity of a sketch or to an edge of
-    ///    the state; a point of a sketch as a guide: [`ParameterError::GuideNotCurve`]. The entities of each sketch
-    ///    joined into chains at the points they share ([`pm_sketch::Sketch::paths`]) and carried into space by the
-    ///    frame of their sketch, of the tolerance of the linear resolution, the accuracy to which sketches are solved;
-    ///    the edges joined into chains at their vertices ([`World::edge_chains`]), of the tolerance of their edges; three
-    ///    or more at one point: [`ParameterError::GuidesBranch`]. Each chain is one guide ([`SheetGuide`]), the guides
+    /// 6. **Guides:** every reference of a guide resolved with [`Need::One`] to an entity of a sketch, to an edge of
+    ///    the state or to a construction curve; a point of a sketch as a guide: [`ParameterError::GuideNotCurve`]. The
+    ///    entities of each sketch joined into chains at the points they share ([`pm_sketch::Sketch::paths`]) and
+    ///    carried into space by the frame of their sketch, of the tolerance of the linear resolution, the accuracy to
+    ///    which sketches are solved; the edges joined into chains at their vertices ([`World::edge_chains`]), of the
+    ///    tolerance of their edges; three or more at one point: [`ParameterError::GuidesBranch`]; a construction curve
+    ///    its own chain, of the largest tolerance of its points. Each chain is one guide ([`SheetGuide`]), the guides
     ///    in the order of their first reference. **Points:** every point the loft begins or ends in at its place
     ///    ([`PointChoice`], the reference resolved with [`Need::One`]), with the tolerance of a vertex or the linear
     ///    resolution of a point of a sketch or the origin ([`LoftEnds`]). Points beside guides:
@@ -568,10 +574,15 @@ impl LoftFeature {
         let first = self.first_guide();
         let mut entities: BTreeMap<u32, Vec<(EntityId, usize)>> = BTreeMap::new();
         let mut edges: Vec<(EdgeId, usize)> = Vec::new();
+        let mut curves: Vec<(u32, usize)> = Vec::new();
         for g in 0..self.guides.len() {
-            let kinds = [EntityKind::SketchEntity, EntityKind::Edge];
-            let resolution = ctx.resolve_among(first + g, &kinds, Need::One)?;
+            let resolution = ctx.resolve_among(first + g, &Self::GUIDE_KINDS, Need::One)?;
             match resolution.hits[..] {
+                [Located::Curve(c)] => {
+                    if !curves.iter().any(|&(other, _)| other == c) {
+                        curves.push((c, g));
+                    }
+                }
                 [Located::SketchEntity(sketch, entity)] => {
                     let entry = &ctx.input().sketch_at(sketch).sketch;
                     if entry.entity_curve(entity).map_err(FeatureError::Sketch)?.is_none() {
@@ -586,7 +597,7 @@ impl LoftFeature {
                         edges.push((edge, g));
                     }
                 }
-                _ => panic!("a reference to an entity or an edge resolves with Need::One to one of them"),
+                _ => panic!("a reference of a guide resolves with Need::One to one object of its kinds"),
             }
         }
         let names =
@@ -643,6 +654,15 @@ impl LoftFeature {
                 };
                 guides.push(first_of(&references, sheet, names(&references)));
             }
+        }
+        for &(c, g) in &curves {
+            let entry = ctx.input().curve_at(c);
+            let tol = largest_tolerance((0..entry.point_names().len()).map(|k| entry.tolerance(k)));
+            let sheet = SheetGuide {
+                chain: entry.chain().clone(),
+                tol,
+            };
+            guides.push(first_of(&[g], sheet, names(&[g])));
         }
         guides.sort_by_key(|&(first, _)| first);
         Ok(guides.into_iter().map(|(_, guide)| guide).collect())

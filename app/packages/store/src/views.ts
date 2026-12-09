@@ -117,8 +117,8 @@ export function sketchProfile(view: ComposedView, sketch: NameId): readonly Name
 /**
  * What an object of a view is: a face with whether its surface is a plane, a vertex, a point of a sketch, an edge or a
  * curve of a sketch with the kind of its curve, a piece of a curve of a sketch with its entity, a piece of an edge with
- * its edge, a construction plane, or a construction curve (e.g. a helix). A face, an edge or a vertex names the bodies
- * it belongs to: one, or for an edge or a vertex where bodies touch, each of them.
+ * its edge, a construction plane, a construction curve (e.g. a helix) or a named point of one with its curve. A face, an
+ * edge or a vertex names the bodies it belongs to: one, or for an edge or a vertex where bodies touch, each of them.
  */
 export type ViewObject =
   | { readonly kind: 'face'; readonly planar: boolean; readonly bodies: ReadonlySet<NameId> }
@@ -129,7 +129,8 @@ export type ViewObject =
   | { readonly kind: 'edgePiece'; readonly edge: NameId }
   | { readonly kind: 'sketchPoint' }
   | { readonly kind: 'plane' }
-  | { readonly kind: 'curve' };
+  | { readonly kind: 'curve' }
+  | { readonly kind: 'curvePoint'; readonly curve: NameId };
 
 /**
  * Where an edge or a piece of one, a curve of a sketch or a piece of one, a vertex or a point of a sketch lies:
@@ -190,6 +191,9 @@ function viewShapes(view: ComposedView): ReadonlyMap<NameId, ViewShape> {
   }
   for (const curve of view.curves) {
     found.set(curve.name, { polylines: [Array.from(curve.polyline)], middle: curve.middle });
+    for (const { name, position } of curve.points) {
+      found.set(name, { polylines: [position], middle: position });
+    }
   }
   for (const piece of view.edgePieces) {
     found.set(piece.name, { polylines: [Array.from(piece.polyline)], middle: piece.middle });
@@ -274,8 +278,11 @@ export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject>
   for (const { name } of view.planes) {
     objects.set(name, { kind: 'plane' });
   }
-  for (const { name } of view.curves) {
+  for (const { name, points } of view.curves) {
     objects.set(name, { kind: 'curve' });
+    for (const point of points) {
+      objects.set(point.name, { kind: 'curvePoint', curve: name });
+    }
   }
   for (const { name, edge } of view.edgePieces) {
     objects.set(name, { kind: 'edgePiece', edge });

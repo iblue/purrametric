@@ -62,7 +62,9 @@ describe('composeView', () => {
     const bodies = [{ name: 9, solid: true, faces: [1] }];
     const frame = { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
     const planes = [{ name: 7, frame }];
-    const curves = [{ name: 8, polyline: Float32Array.from([0, 0, 0, 1, 0, 1]), middle: [0.5, 0, 0.5] }] as const;
+    const curves = [
+      { name: 8, polyline: Float32Array.from([0, 0, 0, 1, 0, 1]), middle: [0.5, 0, 0.5], points: [] },
+    ] as const;
     const view = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)], planes, curves }));
     expect(view.bodies).toBe(bodies);
     expect(view.planes).toBe(planes);

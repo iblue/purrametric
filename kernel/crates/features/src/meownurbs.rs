@@ -57,12 +57,13 @@ pub struct MeowNurbsFeature {
 
 impl MeowNurbsFeature {
     /// The kinds a reference of the boundary or of a guide resolves to: curves of sketches, pieces of them, edges of
-    /// bodies and pieces of them.
-    pub const KINDS: [EntityKind; 4] = [
+    /// bodies, pieces of them and construction curves.
+    pub const KINDS: [EntityKind; 5] = [
         EntityKind::SketchEntity,
         EntityKind::SketchPiece,
         EntityKind::Edge,
         EntityKind::EdgePiece,
+        EntityKind::Curve,
     ];
 
     /// The feature named `name` (e.g. MeowNurbs 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -213,6 +214,14 @@ impl MeowNurbsFeature {
         let mut pieces: Vec<MeowPiece> = Vec::with_capacity(hits.len());
         for &(hit, continuity) in &hits {
             let source = state.name_of(hit);
+            if let Located::Curve(_) = hit {
+                let curves = state.curve_pieces(hit)?.expect("a construction curve has pieces");
+                pieces.extend(curves.into_iter().map(|curve| MeowPiece {
+                    source: MeowSource::Curve(curve),
+                    continuity,
+                }));
+                continue;
+            }
             let source = match hit {
                 Located::Edge(_) | Located::EdgePiece(..) => {
                     let (_, t0, t1) = state.curve_of(hit)?.expect("an edge and a piece of one have a curve");
@@ -233,18 +242,25 @@ impl MeowNurbsFeature {
                         source,
                     })
                 }
-                _ => panic!("a piece of the boundary resolves to a curve of a sketch, an edge or a piece of either"),
+                _ => panic!(
+                    "a piece of the boundary resolves to a curve of a sketch, an edge, a piece of either or a \
+                     construction curve"
+                ),
             };
             pieces.push(MeowPiece { source, continuity });
         }
         let mut guides: Vec<MeowGuide> = Vec::with_capacity(guide_hits.len());
         for &hit in &guide_hits {
-            let (curve, t0, t1) = state.curve_of(hit)?.ok_or_else(|| {
+            let curves = state.curve_pieces(hit)?.ok_or_else(|| {
                 FeatureError::Parameter(ParameterError::GuideNotCurve {
                     guide: state.name_of(hit),
                 })
             })?;
-            guides.push(MeowGuide { curve, t0, t1 });
+            guides.extend(curves.into_iter().map(|c| MeowGuide {
+                curve: c.curve,
+                t0: c.t0,
+                t1: c.t1,
+            }));
         }
         let creator = ctx.creator().clone();
         let name = |cell: MeowCell<'_>| match cell {

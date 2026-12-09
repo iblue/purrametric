@@ -1,10 +1,7 @@
 {
-  "test": "bugs/report-185618-end-of-a-cylinder-moved-beside-its-ring-round-is-refused",
+  "test": "bugs/report-185618-end-of-a-cylinder-moved-with-its-ring-round",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 5,
-    "name": "MoveFace 4",
-    "error": "Operation.Offset.BlendInTheWay"
+    "type": "built"
   },
   "bodies": [
     {
@@ -15,16 +12,16 @@
       "edges": 5,
       "vertices": 2,
       "genus": 0,
-      "volume": 162693.96781825833,
-      "area": 17607.76001148879,
+      "volume": 187504.19869525265,
+      "area": 20285.597720023332,
       "centroid": [
-        -17.16573759037647,
-        -11.46245483667932,
-        -2.191776036839829e-11
+        -14.48356096929054,
+        -19.359845988618805,
+        -1.9018495830946388e-11
       ],
       "min": [
         -58.38965338629645,
-        -60.0,
+        -83.0,
         -29.194826693148226
       ],
       "max": [
@@ -95,11 +92,16 @@
     {
       "feature": "MoveFace 4",
       "counters": {
-        "CurveEvaluations": 5,
-        "IsolationParts": 18,
-        "Projections": 1,
-        "SurfaceEvaluations": 8,
-        "SurfaceIntersections": 1
+        "Classifications": 6,
+        "CurveEvaluations": 1146,
+        "IsolationParts": 36,
+        "LeafCopies": 28,
+        "NewtonSolves": 10,
+        "NewtonSteps": 11,
+        "Projections": 31,
+        "QuadratureIntervals": 37,
+        "SurfaceEvaluations": 1104,
+        "SurfaceIntersections": 2
       }
     }
   ]

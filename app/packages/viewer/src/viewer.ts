@@ -1136,7 +1136,10 @@ class ViewerImpl implements Viewer {
           references.length === 0
             ? activeGeometry.vertices
             : [...activeGeometry.vertices, ...references.flatMap((layer) => layer.geometry.vertices)],
-        pickablePoints: this.pickable.has('sketchPoint') ? activeGeometry.sketchPoints : [],
+        pickablePoints: [
+          ...(this.pickable.has('sketchPoint') ? activeGeometry.sketchPoints : []),
+          ...(this.pickable.has('curvePoint') ? activeGeometry.curvePoints : []),
+        ],
         constructionPoints: activeGeometry.points,
         codeOf: (name) => this.scene.codeOfName(name),
         debug: this.scene.debug,

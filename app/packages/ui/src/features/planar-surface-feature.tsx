@@ -27,7 +27,7 @@ const BOUNDARY = nameListField<PlanarSpec>(
     id: 'boundary',
     label: 'planarSurface.boundary',
     hint: 'planarSurface.boundaryHint',
-    kinds: ['region', 'sketchCurve', 'edge'],
+    kinds: ['region', 'sketchCurve', 'edge', 'curve'],
   },
   (spec) => spec.boundary,
   (spec, boundary) => ({ ...spec, boundary }),

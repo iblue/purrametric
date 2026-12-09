@@ -8,7 +8,7 @@
 //!
 //! | The reference names | The tool gets |
 //! |---|---|
-//! | curves of sketches, edges, pieces of either ([`MeowNurbsFeature::KINDS`]) | the chains the curves join into ([`State::curve_chains`]) |
+//! | curves of sketches, edges, pieces of either ([`MeowNurbsFeature::KINDS`]) | the chains the curves join into ([`State::curve_chains`], its failures as [`SubdFailure::of_chain`]) |
 //! | a Face | its Surface, its facing and the chains of its four sides in the parameter plane ([`State::face_sources`]) |
 //! | an Edge, a piece of an Edge | the Face beside it ([`State::faces_beside`]) |
 //! | Faces and Bodies | the nearest point and the normal there ([`SurfaceTargets`]) |
@@ -29,8 +29,6 @@ use pm_face_algorithms::prelude::*;
 use pm_geometry::{JointKind, Line2, PCurve, SurfaceEval};
 use pm_naming::{EntityKind, Name};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
-use pm_operations::{BoundaryChain, BoundaryCurve};
-use pm_sketch::SketchError;
 use pm_subd::{FROM_FACES_SIDES, FaceSource, GeometrySource, SidePiece};
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, Facing, LaneRef};
 
@@ -43,7 +41,7 @@ use crate::subd::SubdFailure;
 use pm_naming::Reference;
 
 /// The kinds a reference to the curves of a tool of the cage resolves to.
-pub const SUBD_CURVE_KINDS: [EntityKind; 4] = MeowNurbsFeature::KINDS;
+pub const SUBD_CURVE_KINDS: [EntityKind; 5] = MeowNurbsFeature::KINDS;
 
 /// The hits of a list of references, each once, in the order they were found.
 ///
@@ -101,68 +99,6 @@ impl State {
             .enumerate()
             .map(|(index, name)| Reference::new(self, name.clone()).map_err(|e| FeatureError::Reference(index, e)))
             .collect()
-    }
-
-    /// The pieces of curves the objects `hits` are: each a curve over a range, with its tolerance and the name of the
-    /// object it is taken from.
-    ///
-    /// # Parameters
-    /// - `hits`: curves of sketches, edges and pieces of either, as [`SUBD_CURVE_KINDS`] resolve to.
-    ///
-    /// # Errors
-    /// [`FeatureError::Sketch`] with [`SketchError::WrongEntityKind`] for an object that has no curve (a point, an entity
-    /// of a Surface Sketch whose image runs across Edges); the errors of the image of an entity ([`State::curve_of`]).
-    ///
-    /// # Cost
-    /// A clone of a shared curve per hit.
-    pub fn boundary_curves(&self, hits: &[Located]) -> Result<Vec<BoundaryCurve>, FeatureError> {
-        hits.iter()
-            .map(|&hit| {
-                let source = self.name_of(hit);
-                let (curve, t0, t1) = self
-                    .curve_of(hit)?
-                    .ok_or_else(|| FeatureError::Sketch(SketchError::WrongEntityKind(source.clone())))?;
-                let tol = match hit {
-                    Located::Edge(edge) | Located::EdgePiece(edge, _) => self.world().edge(edge).largest_tolerance(),
-                    _ => LINEAR_RESOLUTION,
-                };
-                Ok(BoundaryCurve {
-                    curve,
-                    t0,
-                    t1,
-                    tol,
-                    source,
-                })
-            })
-            .collect()
-    }
-
-    /// The chains the curves of `hits` join into ([`BoundaryCurve::chains`]).
-    ///
-    /// # Errors
-    /// [`SubdFailure::NotAChain`] with the curves at a point where more than two meet; those of
-    /// [`State::boundary_curves`].
-    ///
-    /// # Cost
-    /// O(n²) comparisons of points for n curves.
-    pub fn curve_chains(&self, hits: &[Located]) -> Result<Vec<BoundaryChain>, FeatureError> {
-        BoundaryCurve::chains(&self.boundary_curves(hits)?)
-            .map_err(|branch| FeatureError::Subd(SubdFailure::NotAChain { curves: branch.0 }))
-    }
-
-    /// The one chain the curves of `hits` join into, for a tool that takes a path, a rail or a target.
-    ///
-    /// # Errors
-    /// [`SubdFailure::NotOneChain`] with the first curve of each chain if the curves make none or several; those of
-    /// [`State::curve_chains`].
-    pub fn curve_chain(&self, hits: &[Located]) -> Result<BoundaryChain, FeatureError> {
-        let mut chains = self.curve_chains(hits)?;
-        if chains.len() == 1 {
-            return Ok(chains.remove(0));
-        }
-        Err(FeatureError::Subd(SubdFailure::NotOneChain {
-            chains: chains.into_iter().map(|c| c.sources[0].clone()).collect(),
-        }))
     }
 
     /// The Faces `hits` as the sources of the tool From Faces: the Surface, the facing and the four sides of each.

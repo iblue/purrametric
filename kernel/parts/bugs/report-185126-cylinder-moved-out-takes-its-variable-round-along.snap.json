@@ -1,10 +1,7 @@
 {
-  "test": "bugs/report-185232-ball-moved-out-beside-its-variable-round-is-refused",
+  "test": "bugs/report-185126-cylinder-moved-out-takes-its-variable-round-along",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 5,
-    "name": "MoveFace 3",
-    "error": "Operation.Offset.BlendInTheWay"
+    "type": "built"
   },
   "bodies": [
     {
@@ -15,12 +12,12 @@
       "edges": 10,
       "vertices": 6,
       "genus": 0,
-      "volume": 163214.92968176762,
-      "area": 17721.25107449692,
+      "volume": 222944.90692289695,
+      "area": 21598.589433386078,
       "centroid": [
-        -17.11281870120788,
-        -11.578516578148779,
-        -0.007119703249400144
+        -10.972349693402796,
+        -17.19270296533874,
+        -0.005508531758064585
       ],
       "min": [
         -58.38965338629645,
@@ -28,7 +25,7 @@
         -29.194826693148226
       ],
       "max": [
-        21.634955411839695,
+        29.634955411839695,
         29.194826693148226,
         29.194826693148226
       ],
@@ -105,8 +102,26 @@
       }
     },
     {
-      "feature": "MoveFace 3",
-      "counters": {}
+      "feature": "MoveFace 2",
+      "counters": {
+        "BlendSections": 485,
+        "Classifications": 21,
+        "CurveEvaluations": 10130,
+        "CurveSurfaceIntersections": 42,
+        "Fits": 9,
+        "IsolationParts": 1001,
+        "LeafCopies": 63,
+        "MarchingSteps": 256,
+        "NewtonSolves": 1638,
+        "NewtonSteps": 1335,
+        "NotConverged": 2,
+        "Projections": 952,
+        "QuadratureIntervals": 8284,
+        "RootSteps": 231,
+        "SubdivisionPairs": 87,
+        "SurfaceEvaluations": 17176,
+        "SurfaceIntersections": 7
+      }
     }
   ]
 }

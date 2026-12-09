@@ -978,7 +978,8 @@ fn plain_blend(
 
 /// The blend where it fails on the older rounds `rounds` in the way of its ball: those rounds taken out of the body
 /// ([`reblend::unblend`]), the blend on the sharp edges under them, then each of those rounds built again on the result
-/// as one more round of this operation, with the name of its old face. See the module [`reblend`]. None if they cannot
+/// as one more round of this operation, with the name of its old face (a face of the band of a run that of the old face
+/// at its place, [`reblend::name_parts`]). See the module [`reblend`]. None if they cannot
 /// be taken out or a round fails: the older rounds do not explain the failure of the plain blend then, which the caller
 /// keeps.
 ///
@@ -1067,13 +1068,15 @@ fn re_blend(
         met_opposite_round,
     )
     .ok()?;
+    reblend::name_parts(world, input, &result.faces, &unblended.spines);
     merge_passed_vertices(world, body, input);
     Some(result)
 }
 
 /// The rounds that build the blends of `spines` again, appended to `order` after the rounds already there: one round
 /// per cross section, in the order in which `spines` first name it (the larger first, as [`reblend::unblend`] sorts
-/// them), every spine a chain of its own along its edges and no farther (`kink` only for the joints of those edges).
+/// them), every spine a chain of its own along its edges and no farther (`kink` only for the joints of those edges),
+/// with its section as that chain takes it ([`reblend::Spine::section_along_edges`]).
 /// The order of the rounds of a body is not recorded in it, and a ball rolls on over a larger round where it cannot
 /// over a smaller one. Phase A splits an edge where a blend runs out inside it; the splits are appended to `splits`.
 ///
@@ -1095,10 +1098,11 @@ fn spine_rounds(
     splits: &mut Vec<EdgePieces>,
     order: &mut Vec<Vec<Chain>>,
 ) -> Result<BTreeMap<EdgeId, usize>, BlendError> {
+    let along: Vec<Arc<BlendSection>> = spines.iter().map(|s| s.section_along_edges(world)).collect();
     let mut sections: Vec<Arc<BlendSection>> = Vec::new();
-    for spine in spines {
-        if !sections.contains(&spine.section) {
-            sections.push(spine.section.clone());
+    for section in &along {
+        if !sections.contains(section) {
+            sections.push(section.clone());
         }
     }
     let mut spine_of: BTreeMap<EdgeId, usize> = BTreeMap::new();
@@ -1110,12 +1114,13 @@ fn spine_rounds(
     for section in sections {
         let spec: Vec<BlendChainSpec> = spines
             .iter()
-            .filter(|s| s.section == section)
-            .map(|s| BlendChainSpec {
+            .zip(&along)
+            .filter(|(_, s)| **s == section)
+            .map(|(s, _)| BlendChainSpec {
                 edges: s.edges.clone(),
                 section: section.clone(),
                 skip_unblendable: false,
-                courses: SectionCourses::default(),
+                courses: s.section_courses(world),
             })
             .collect();
         let alone = (|_| false, kink);
@@ -1152,7 +1157,8 @@ fn merge_passed_vertices(world: &mut World, body: BodyId, input: &World) {
 /// order of `spines` ([`spine_rounds`]), each blend along its own edges only; where blends meet at a vertex whose
 /// edges they all are, they cut each other in a mitre, as blends taken out without a corner face met. Every face of
 /// the blend of a spine carries the name of the spine: the face along its edges and an end face where nothing caps it;
-/// the namer at the end of the feature tells apart faces of one name.
+/// a face of the run of a course the name of the face of the old run at its place ([`reblend::name_parts`]); the namer
+/// at the end of the feature tells apart faces of one name.
 ///
 /// # Parameters
 /// - `world`: the world of `body`, changed in place.
@@ -1207,6 +1213,7 @@ pub(crate) fn blend_again(
             &mut None,
             &Cell::new(false),
         )?;
+        reblend::name_parts(world, &input, &result.faces, spines);
         merge_passed_vertices(world, body, &input);
         Ok(result)
     })
@@ -1645,7 +1652,7 @@ fn second_round(
     for chain in chains {
         let mut named = Vec::new();
         let mut others = Vec::new();
-        let courses = chain.sections.values().any(|s| !Arc::ptr_eq(s, &chain.section));
+        let courses = chain.recorded.values().any(|s| !Arc::ptr_eq(s, &chain.section));
         for &e in &chain.edges {
             let alive = lineage.pieces(world, e);
             let given = explicit.binary_search(&e).is_ok();

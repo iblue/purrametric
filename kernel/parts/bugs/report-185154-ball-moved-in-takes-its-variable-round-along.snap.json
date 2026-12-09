@@ -1,10 +1,7 @@
 {
-  "test": "bugs/report-185126-cylinder-moved-out-beside-its-variable-round-is-refused",
+  "test": "bugs/report-185154-ball-moved-in-takes-its-variable-round-along",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 5,
-    "name": "MoveFace 2",
-    "error": "Operation.Offset.BlendInTheWay"
+    "type": "built"
   },
   "bodies": [
     {
@@ -15,22 +12,22 @@
       "edges": 10,
       "vertices": 6,
       "genus": 0,
-      "volume": 163214.92968176762,
-      "area": 17721.25107449692,
+      "volume": 128873.90705949278,
+      "area": 15664.306774874292,
       "centroid": [
-        -17.11281870120788,
-        -11.578516578148779,
-        -0.007119703249400144
+        -13.38855636561072,
+        -14.90923452345558,
+        -0.009157262465361315
       ],
       "min": [
-        -58.38965338629645,
+        -54.38965338629645,
         -60.0,
-        -29.194826693148226
+        -25.194826693148226
       ],
       "max": [
         21.634955411839695,
-        29.194826693148226,
-        29.194826693148226
+        25.194826693148226,
+        25.194826693148226
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
@@ -105,8 +102,26 @@
       }
     },
     {
-      "feature": "MoveFace 2",
-      "counters": {}
+      "feature": "MoveFace 3",
+      "counters": {
+        "BlendSections": 401,
+        "Classifications": 22,
+        "CurveEvaluations": 9372,
+        "CurveSurfaceIntersections": 51,
+        "Fits": 7,
+        "IsolationParts": 599,
+        "LeafCopies": 63,
+        "MarchingSteps": 288,
+        "NewtonSolves": 1597,
+        "NewtonSteps": 1355,
+        "NotConverged": 1,
+        "Projections": 1169,
+        "QuadratureIntervals": 6484,
+        "RootSteps": 405,
+        "SubdivisionPairs": 87,
+        "SurfaceEvaluations": 15647,
+        "SurfaceIntersections": 5
+      }
     }
   ]
 }

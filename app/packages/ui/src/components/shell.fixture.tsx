@@ -493,6 +493,7 @@ export function answer(request: Request): ScriptedAnswer {
               ? [...PREVIEWED_SEED_NUMBERS]
               : [],
           fillet: null,
+          curve: null,
         },
       };
     }

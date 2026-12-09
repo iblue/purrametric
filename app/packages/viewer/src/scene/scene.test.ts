@@ -289,6 +289,7 @@ describe('assembleViewGeometry', () => {
       name: 300,
       polyline: Float32Array.from([0, 0, 0, 20, 0, 15, 0, 0, 30]),
       middle: [20, 0, 15] as Vec3,
+      points: [],
     };
     const view = new ViewState();
     view.set(

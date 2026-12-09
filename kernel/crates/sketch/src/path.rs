@@ -15,7 +15,7 @@
 //!
 //! **Cost:** O(e log e) for e entities, one curve per entity.
 
-use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, JointKind, continued_chain, link_chains};
+use pm_geometry::{ChainPiece, Curve, CurveChain, JointKind, continued_chain, link_chains};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3};
 
@@ -28,13 +28,14 @@ use crate::sketch::{Sketch, SketchSpace};
 /// Chosen entities as a chain.
 ///
 /// Invariant: every piece of `chain` is a whole entity, in the coordinates of the sketch (z = 0), or moved from them
-/// by a rigid motion ([`SketchPath::transformed`]), or a whole construction curve in space ([`SketchPath::of_curve`]),
-/// the pieces of a path joined from several paths each by its own motion ([`SketchPath::joined`]); `entities` has the
-/// name of the entity or the curve of each piece; `directions` the unit direction the frame of a sweep along each piece
-/// takes its binormal from, none for a piece without one (see [`Sketch::paths`], [`SketchPath::of_curve`]);
-/// `corners[i]` is the point at the start of piece i in the direction of travel (the solved point of the sketch); an
-/// open path has one corner more than pieces, the last its end; a closed path of several pieces has as many corners as
-/// pieces; a closed path of one closed entity has none. Established by [`Sketch::paths`] and [`SketchPath::of_curve`].
+/// by a rigid motion ([`SketchPath::transformed`]), or a piece of a construction curve in space
+/// ([`SketchPath::of_chain`]), the pieces of a path joined from several paths each by its own motion
+/// ([`SketchPath::joined`]); `entities` has the name of the entity or the piece of a curve of each piece; `directions`
+/// the unit direction the frame of a sweep along each piece takes its binormal from, none for a piece without one (see
+/// [`Sketch::paths`], [`SketchPath::of_chain`]); `corners[i]` is the point at the start of piece i in the direction of
+/// travel (the solved point of the sketch); an open path has one corner more than pieces, the last its end; a closed
+/// path of several pieces has as many corners as pieces; a closed path of one piece has none. Established by
+/// [`Sketch::paths`] and [`SketchPath::of_chain`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPath {
     /// The pieces in the direction of travel.
@@ -49,8 +50,58 @@ pub struct SketchPath {
 }
 
 impl SketchPath {
-    /// The path of one curve from outside a sketch, already in space (a construction curve), from `t0` to `t1`, named
-    /// `name`, whose frame takes its binormal from `direction` (the axis of a helix; none for a curve without one).
+    /// The path of a chain from outside a sketch, already in space (a construction curve, the images of the entities
+    /// of a Surface Sketch), whose pieces are named `names` and whose frames take their binormals from `directions`
+    /// (the normal of the plane of a piece, the axis of a helix; none for a piece without one), one each per piece. Its
+    /// corners are the starts of its pieces, and of an open chain also the end of its last piece; a closed chain of one
+    /// piece has none.
+    ///
+    /// # Preconditions
+    /// One name and one direction per piece; every direction is a unit vector.
+    ///
+    /// # Cost
+    /// Two evaluations of a curve per piece.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::SketchPath;
+    ///
+    /// // Two lines with a corner at (1, 0, 0): two pieces, three corners.
+    /// let piece = |from: Vec3, to: Vec3| {
+    ///     ChainPiece::new(Curve::Line(Line::new(from, (to - from).normalized().expect("apart"))), 0.0, 1.0, false)
+    /// };
+    /// let chain = CurveChain::new(vec![piece(Vec3::ZERO, Vec3::X), piece(Vec3::X, Vec3::new(1.0, 1.0, 0.0))], false);
+    /// let names = vec![Name::numbered(None, Token::Line, 1), Name::numbered(None, Token::Line, 2)];
+    /// let path = SketchPath::of_chain(chain, names, vec![Some(Vec3::Z); 2]);
+    /// assert_eq!(path.corners, vec![Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0)]);
+    /// ```
+    pub fn of_chain(chain: CurveChain, names: Vec<Name>, directions: Vec<Option<Vec3>>) -> SketchPath {
+        let pieces = chain.pieces();
+        assert!(
+            names.len() == pieces.len() && directions.len() == pieces.len(),
+            "a path has a name and a direction per piece"
+        );
+        let closed = chain.is_closed();
+        let mut corners: Vec<Vec3> = match (closed, pieces) {
+            (true, [_]) => Vec::new(),
+            _ => pieces.iter().map(ChainPiece::start).collect(),
+        };
+        if !closed {
+            corners.push(pieces[pieces.len() - 1].end());
+        }
+        SketchPath {
+            chain,
+            entities: names,
+            directions,
+            corners,
+        }
+    }
+
+    /// The path of one curve from outside a sketch, already in space, from `t0` to `t1`, named `name`, whose frame
+    /// takes its binormal from `direction`: the path of the chain of that one piece ([`SketchPath::of_chain`]).
     ///
     /// # Preconditions
     /// t0 < t1, both finite and in the domain of the curve, which is open over the range; `direction` is a unit vector.
@@ -58,13 +109,7 @@ impl SketchPath {
     /// # Cost
     /// Two evaluations of the curve.
     pub fn of_curve(name: Name, curve: Curve, t0: f64, t1: f64, direction: Option<Vec3>) -> SketchPath {
-        let corners = vec![curve.eval(t0), curve.eval(t1)];
-        SketchPath {
-            chain: CurveChain::new(vec![ChainPiece::new(curve, t0, t1, false)], false),
-            entities: vec![name],
-            directions: vec![direction],
-            corners,
-        }
+        SketchPath::of_chain(CurveChain::single(curve, t0, t1), vec![name], vec![direction])
     }
 
     /// The same path run the other way.

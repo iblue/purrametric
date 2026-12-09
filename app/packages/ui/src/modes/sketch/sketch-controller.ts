@@ -70,6 +70,7 @@ import { Wrapping } from './wrap';
 export const SKETCH_TARGETS: ReadonlyMap<PickKind, ModelTarget['kind']> = new Map<PickKind, ModelTarget['kind']>([
   ['vertex', 'point'],
   ['sketchPoint', 'point'],
+  ['curvePoint', 'point'],
   ['edge', 'curve'],
   ['sketchCurve', 'curve'],
   ['face', 'face'],

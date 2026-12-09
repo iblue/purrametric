@@ -30,6 +30,7 @@ import type { PlaneDefinition } from "./PlaneDefinition";
 import type { PointChoice } from "./PointChoice";
 import type { PointDefinition } from "./PointDefinition";
 import type { ProfileResult } from "./ProfileResult";
+import type { ProjectionSense } from "./ProjectionSense";
 import type { PropagatesOver } from "./PropagatesOver";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Seed } from "./Seed";
@@ -287,7 +288,25 @@ startAngle: number,
 /**
  * It rises against the normal of the circle instead of along it.
  */
-reverse: boolean, } | { "type": "mirror", 
+reverse: boolean, } | { "type": "projectCurve", 
+/**
+ * The curves to project: entities of sketches and construction curves, which join into one chain. Empty
+ * while a draft awaits them.
+ */
+source: Array<NameId>, 
+/**
+ * The plane whose normal is the direction: a base plane, a planar face or a construction plane; none for the
+ * plane the source lies in.
+ */
+along: PlaneChoice | null, 
+/**
+ * The Faces projected onto; none for every Face of the part.
+ */
+faces: Array<NameId> | null, 
+/**
+ * Which heights over the plane count.
+ */
+sense: ProjectionSense, } | { "type": "mirror", 
 /**
  * The mirror plane: a base plane, a planar face or a construction plane.
  */

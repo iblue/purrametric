@@ -56,9 +56,11 @@ fn made(part: &mut Part, circle: &Reference, size: HelixSize, turning: Turning) 
     let Some(Located::Curve(c)) = state.locate(&name) else {
         panic!("the curve is in the state");
     };
-    let entry = state.curve_at(c);
-    assert_eq!((entry.t0, entry.t1), (0.0, 1.0));
-    Ok(entry.curve.clone())
+    let [piece] = state.curve_at(c).chain().pieces() else {
+        panic!("a helix is one piece");
+    };
+    assert_eq!((piece.t0, piece.t1, piece.reversed), (0.0, 1.0, false));
+    Ok(piece.curve.clone())
 }
 
 /// Asserts that the helix runs at the radius `radius(h)` about the vertical axis through `centre`, rising by `rise`
@@ -328,7 +330,7 @@ fn a_helix_is_found_by_its_name_hidden_and_refreshed() {
     let Some(found @ Located::Curve(c)) = state.locate(&name) else {
         panic!("the curve is in the state");
     };
-    assert_eq!(state.curve_at(c).name, name);
+    assert_eq!(state.curve_at(c).name(), &name);
     assert_eq!(state.candidates(&name, EntityKind::Curve), vec![found]);
     assert_eq!(state.curves().count(), 1);
     let Feature::Helix(feature) = &part.features()[at] else {

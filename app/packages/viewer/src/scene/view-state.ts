@@ -73,7 +73,10 @@ export class ViewState {
       }
       for (const plane of this.view.planes) names.add(plane.name);
       for (const point of this.view.points) names.add(point.name);
-      for (const curve of this.view.curves) names.add(curve.name);
+      for (const curve of this.view.curves) {
+        names.add(curve.name);
+        for (const point of curve.points) names.add(point.name);
+      }
       for (const piece of this.view.edgePieces) names.add(piece.name);
       this.objectNames = names;
     }

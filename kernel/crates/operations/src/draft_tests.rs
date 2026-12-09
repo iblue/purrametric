@@ -1,20 +1,22 @@
 //! Tests of the draft of faces of solids ([`crate::OperationsWorld::draft_faces`]), with the volumes by hand.
 
-use std::f64::consts::PI;
+use std::f64::consts::{PI, SQRT_2};
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Draft;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, CurveEval, Frame, KnotVector, NurbsCurve, Surface};
+use pm_geometry::{
+    BallCurve, BallSize, BlendSection, Circle, Curve, CurveEval, Frame, KnotVector, Law, NurbsCurve, Surface,
+};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, acos, sqrt, tan};
+use pm_numerics::{Vec3, acos, sin, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, BodyId, BodyKind, Direction, FaceId, World};
 
 use crate::boolean_tests::{ball, block, column, extruded, name_all};
-use crate::local::tests::rounded_block;
+use crate::local::tests::{blended, edge, rounded_block};
 use crate::prelude::*;
 use crate::tests::{entity, segment};
 use crate::{
@@ -292,6 +294,48 @@ fn a_blend_on_drafted_sides_is_built_again_with_its_radius_and_alone_changes_not
     let (body, round, _) = rounded_block(&mut world);
     let alone = drafted(&mut world, body, &[round], (Vec3::ZERO, Vec3::Z), 3.0);
     assert_eq!(alone, Err(DraftError::Offset(LocalOperationError::OnlyBlends)));
+}
+
+#[test]
+fn a_round_of_a_chord_width_on_drafted_sides_is_built_again_with_its_width() {
+    // The vertical edge at (40, 40) of the block 40 × 40 × 20 rounded with the chord width 5√2, the radius 5 at the
+    // right angle; both sides beside it and the round drafted 3° about the bottom, the pull up, as for the round of a
+    // radius above. Its face records the width, not the radius it solved to, so the round is built again with its
+    // contact points 5√2 apart: where the sides turn by θ, cos θ = t² / (1 + t²), its radius is 5√2 / (2 sin(θ / 2)),
+    // 5.00687, and it cuts off r² (tan(θ / 2) − θ / 2) across the edge, √(1 + 2t²) times that in a horizontal section.
+    // The round of the radius 5 leaves 31061.889272; this one 0.294 less.
+    let width = || BlendSection::Ball {
+        size: BallSize::Width(Law::Constant(5.0 * SQRT_2)),
+        curve: BallCurve::Arc,
+    };
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+    let vertical = edge(&world, body, Vec3::new(40.0, 40.0, 0.0), Vec3::new(40.0, 40.0, 20.0));
+    let round = blended(&mut world, body, &[vertical], width())[0];
+    let recorded = |world: &World, face: FaceId| match world.face(face).blend() {
+        Some(BlendKind::Section(section)) => section.as_ref().clone(),
+        other => panic!("a blend of a cross section, not {other:?}"),
+    };
+    assert_eq!(recorded(&world, round), width(), "the face records the width as given");
+    let round_name = world.face(round).name().clone();
+    let (side, other) = (facing(&world, body, Vec3::Y), facing(&world, body, Vec3::X));
+    let result = drafted(&mut world, body, &[side, round, other], (Vec3::ZERO, Vec3::Z), 3.0).expect("drafted");
+    let t = tan(radians(3.0));
+    let between = acos(t * t / (1.0 + t * t));
+    let r = 5.0 * SQRT_2 / (2.0 * sin(between / 2.0));
+    assert!((r - 5.00687).abs() < 1e-5, "{r}");
+    let corner = r * r * (tan(between / 2.0) - between / 2.0) * sqrt(1.0 + 2.0 * t * t);
+    let sharp = (40.0 * 40.0 * 40.0 - (40.0 - 20.0 * t) * (40.0 - 20.0 * t) * (40.0 - 20.0 * t)) / (3.0 * t);
+    let volume = volume_of_one(&world, &result);
+    assert!(near(volume, sharp - 20.0 * corner), "{volume}");
+    assert!((volume - (31061.889272 - 0.294)).abs() < 1e-3, "{volume}");
+    let rebuilt = world
+        .body(result[0])
+        .faces()
+        .find(|f| *f.name() == round_name)
+        .expect("the round under its name")
+        .id();
+    assert_eq!(recorded(&world, rebuilt), width(), "built again with the width");
 }
 
 #[test]

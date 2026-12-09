@@ -123,7 +123,7 @@ fn spanning<T>(points: &[(Vec3, T)], normal: Vec3) -> Option<[usize; 3]> {
 }
 
 /// Whether the kernel's direction `kernel` runs against the old `old`; both are unit normals of the same plane.
-fn against(kernel: Vec3, old: Vec3) -> bool {
+pub(super) fn against(kernel: Vec3, old: Vec3) -> bool {
     compare_exact(
         kernel.dot(old),
         0.0,
@@ -210,7 +210,7 @@ impl Builder {
     ///
     /// # Errors
     /// [`TranslationError::Query`] if the old part has no such sketch.
-    fn old_sketch(&self, id: Option<&str>) -> Result<&OldSketch, TranslationError> {
+    pub(super) fn old_sketch(&self, id: Option<&str>) -> Result<&OldSketch, TranslationError> {
         id.and_then(|id| self.sketches.get(id))
             .ok_or_else(|| TranslationError::Query(format!("no sketch {id:?}")))
     }
@@ -521,16 +521,19 @@ impl Builder {
         self.swept(f, Token::Revolve, surface, profile, &make)
     }
 
-    /// An old `sweep` of the profile of a sketch along the curves of another as a Sweep.
+    /// An old `sweep` of the profile of a sketch along the curves of another or along a curve feature as a Sweep.
     pub(super) fn sweep(&mut self, f: &OldFeature<'_>) -> Step {
         let path = f
             .get("path")
             .ok_or_else(|| TranslationError::Syntax("the path of a sweep".into()))?;
-        if path.get("kind").and_then(Value::as_str) != Some("sketch") {
-            return Err(unsupported("a sweep along anything but a sketch"));
-        }
-        let path = self.old_sketch(path.get("id").and_then(Value::as_str))?.clone();
-        let path = self.curves(&path, None)?;
+        let path = match path.get("kind").and_then(Value::as_str) {
+            Some("sketch") => {
+                let sketch = self.old_sketch(path.get("id").and_then(Value::as_str))?.clone();
+                self.curves(&sketch, None)?
+            }
+            Some("curve") => vec![self.curve(f, path)?],
+            _ => return Err(unsupported("a sweep along anything but a sketch or a curve feature")),
+        };
         let sketch = self.profile_sketch(f.text("sketch"))?;
         let twist = f.number("twist", 0.0)?.to_radians();
         let surface = f.flag("surface");
@@ -773,13 +776,15 @@ impl Builder {
         ))))
     }
 
-    /// An old `plane` offset from a plane (mode `offset`) as a Plane, its normal that of the old plane.
+    /// An old `plane` offset from a plane (mode `offset`) as a Plane, its normal that of the old plane; through
+    /// objects ([`Builder::plane_through`]) or normal to a curve feature ([`Builder::plane_normal_to_curve`]).
     pub(super) fn plane(&mut self, f: &OldFeature<'_>) -> Step {
         let mode = f.text("mode").unwrap_or("offset");
         match mode {
             "offset" => {}
             "curve" => return self.plane_through(f, true),
             "linePoint" => return self.plane_through(f, false),
+            "normal" => return self.plane_normal_to_curve(f),
             other => return Err(unsupported(format!("a plane of the mode {other}"))),
         }
         let base = f

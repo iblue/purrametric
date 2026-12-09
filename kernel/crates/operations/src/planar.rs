@@ -56,6 +56,61 @@ pub struct BoundaryCurve {
     pub source: Name,
 }
 
+impl BoundaryCurve {
+    /// The plane the curves lie in, by the rule of planar faces: the first of `planes` that holds every curve at its
+    /// samples within its tolerance, which keeps the normal it has, else the plane through the curves (e.g. the plane
+    /// of a curve in space the projection of a curve takes as the plane of its source).
+    ///
+    /// # Errors
+    /// [`PlanarError::NotPlanar`]: without a source where no plane of `planes` holds the curves and they span none
+    /// (straight pieces on one line); with the source of the first curve that does not lie in the plane through them.
+    ///
+    /// # Preconditions
+    /// At least one curve.
+    ///
+    /// # Cost
+    /// The samples of every curve per plane of `planes`, and once more for the plane through them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    /// use pm_operations::{BoundaryCurve, PlanarError};
+    ///
+    /// let line = |origin: Vec3, direction: Vec3, n| BoundaryCurve {
+    ///     curve: Curve::Line(Line::new(origin, direction)),
+    ///     t0: 0.0,
+    ///     t1: 1.0,
+    ///     tol: LINEAR_RESOLUTION,
+    ///     source: Name::numbered(None, Token::Line, n),
+    /// };
+    /// // Two lines at a corner span the plane z = 0; one line spans none.
+    /// let corner = [line(Vec3::ZERO, Vec3::X, 1), line(Vec3::X, Vec3::Y, 2)];
+    /// let plane = BoundaryCurve::plane_of(&corner, &[]).expect("a plane");
+    /// assert!(plane.frame().z().cross(Vec3::Z).length() < 1e-12);
+    /// assert_eq!(BoundaryCurve::plane_of(&corner[..1], &[]), Err(PlanarError::NotPlanar(None)));
+    /// ```
+    pub fn plane_of(curves: &[BoundaryCurve], planes: &[Plane]) -> Result<Plane, PlanarError> {
+        assert!(!curves.is_empty(), "the plane of curves is that of at least one");
+        let pieces: Vec<Piece> = curves
+            .iter()
+            .map(|curve| Piece {
+                curve: curve.curve.clone(),
+                t0: curve.t0,
+                t1: curve.t1,
+                tol: curve.tol,
+                source: curve.source.clone(),
+            })
+            .collect();
+        let side = PlanarSide {
+            planes: planes.to_vec(),
+            against: None,
+        };
+        plane_of(&pieces, &side).map(|(plane, _)| plane)
+    }
+}
+
 /// What tells the plane of planar faces exactly, and which of its two sides they face.
 ///
 /// The faces lie in the plane through their curves. Whoever knows that plane with a side tells the side: a known
