@@ -11,7 +11,9 @@
 //! the cube root by a table of 192 roots; the arctangent by Taylor expansions at nodes) and evaluate polynomials that
 //! Chebyshev economization derives from the Taylor series at compile time, or for the arcsine a rational function
 //! fitted to the series there ([`economize`]), each within [`POLYNOMIAL_ACCURACY`]. Every constant and table
-//! is derived at compile time from series ([`constants`]), none typed in. Measured against the math library of the
+//! is derived at compile time from series ([`constants`]), none typed in; the functions read them as literals
+//! ([`tables`]), which the compilation of this crate checks bit for bit against those derivations, so that a crate
+//! that inlines a function evaluates no derivation. Measured against the math library of the
 //! platform over millions of arguments (`tests` and the bench of the elementary functions): within one unit in the last
 //! place everywhere, the tangent within two; on average a few hundredths of a unit.
 //!
@@ -32,6 +34,7 @@ mod economize;
 mod exponential;
 mod inverse;
 mod root;
+mod tables;
 mod trigonometric;
 
 pub use exponential::{asinh, exp, exp2, ln, log2, log10, pow};

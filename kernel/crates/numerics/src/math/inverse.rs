@@ -1,16 +1,18 @@
 //! Arctangent, the angle of a point, arcsine and arccosine.
 //!
 //! The arctangent of t in [0, 1] is the Taylor expansion at the nearest of the nodes j/16 at u = t − c (exact), |u| ≤
-//! 1/32, derived at compile time ([`super::constants`]); the sum a₀ + a₁ u carries its rounding. A larger argument
-//! takes π/2 minus the arctangent of its reciprocal, the angle of a point that of the smaller coordinate over the
-//! larger, from the quotient rounded once. The arcsine of x in [−1/2, 1/2] is x + x z G(z), z = x², with G a rational
-//! function fitted at compile time ([`rational`]); beyond, arcsin x = π/2 − 2 arcsin √((1 − |x|)/2) from the same G.
-//! The arccosine is π/2 minus the arcsine, or twice the arcsine of that root (from π for a negative x).
+//! 1/32, derived at compile time ([`super::constants`]) and read as literals ([`super::tables`]); the sum a₀ + a₁ u
+//! carries its rounding. A larger argument takes π/2 minus the arctangent of its reciprocal, the angle of a point that
+//! of the smaller coordinate over the larger, from the quotient rounded once. The arcsine of x in [−1/2, 1/2] is x +
+//! x z G(z), z = x², with G a rational function fitted at compile time ([`rational`]); beyond, arcsin x = π/2 − 2
+//! arcsin √((1 − |x|)/2) from the same G. The arccosine is π/2 minus the arcsine, or twice the arcsine of that root
+//! (from π for a negative x).
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use super::constants::{ATAN_NODES, ATAN_TAYLOR, HALF_PI, Taylor};
+use super::constants::{ATAN_NODES, Taylor};
 use super::economize::rational;
+use super::tables::{ASIN_RATIONAL, ATAN_TAYLOR, HALF_PI};
 use super::{POLYNOMIAL_ACCURACY, add_double, mul_double, polynomial};
 use crate::exact::two_sum;
 
@@ -188,7 +190,7 @@ const ASIN_TAYLOR: [(f64, f64); ASIN_SERIES_TERMS] = {
 
 /// The numerator and the denominator of the rational function that approximates G over [0, [`ASIN_SERIES_RADIUS`]]
 /// ([`rational`]): degrees 5 and 4, within [`POLYNOMIAL_ACCURACY`] of arcsin(√z)/√z once multiplied by z.
-const ASIN_RATIONAL: ([f64; 6], [f64; 5]) = {
+pub(super) const ASIN_RATIONAL_DERIVED: ([f64; 6], [f64; 5]) = {
     let (p, q, worst) = rational::<ASIN_SERIES_TERMS, 6, 5>(&ASIN_TAYLOR, ASIN_SERIES_RADIUS);
     assert!(
         worst * ASIN_SERIES_RADIUS <= POLYNOMIAL_ACCURACY,

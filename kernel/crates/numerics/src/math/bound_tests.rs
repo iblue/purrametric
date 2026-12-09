@@ -8,7 +8,7 @@
 //! some fifty bits below a unit of the result, also near a multiple of π/2, where the pieces keep more than 100 bits of
 //! the remainder.
 
-use super::constants::{HALF_PI, HALF_PI_PIECES};
+use super::tables::{HALF_PI, HALF_PI_PIECES};
 use super::*;
 use crate::bound::UpperBound;
 use crate::exact::{two_product, two_sum};

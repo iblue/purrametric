@@ -1,6 +1,8 @@
-//! Square root and cube root.
+//! Square root and cube root, the latter from a table derived at compile time and read as literals
+//! ([`super::tables`]).
 
 use super::economize::economized;
+use super::tables::{CBRT_MIDDLES, CBRT_TABLE, CUBE_ROOT};
 use super::{
     EXPONENT_BIAS, EXPONENT_MASK, FRACTION_BITS, FRACTION_MASK, POLYNOMIAL_ACCURACY, mul_double, polynomial,
     power_of_two,
@@ -22,10 +24,10 @@ pub fn sqrt(x: f64) -> f64 {
 
 /// The bits of the intervals of the table of the cube root: 64 intervals of [1, 2), so that the remainder d = m / mᵢ − 1
 /// lies within 2⁻⁷ and (1 + d)^(1/3) needs a polynomial of few terms. Depends on nothing else.
-const CBRT_TABLE_BITS: u32 = 6;
+pub(super) const CBRT_TABLE_BITS: u32 = 6;
 
 /// The intervals of the table of the cube root. Depends on [`CBRT_TABLE_BITS`].
-const CBRT_TABLE_SIZE: usize = 1 << CBRT_TABLE_BITS;
+pub(super) const CBRT_TABLE_SIZE: usize = 1 << CBRT_TABLE_BITS;
 
 /// Newton steps of the cube root at compile time, from 1 for an argument in [1, 8): enough to reach the fixed point of
 /// the rounding.
@@ -46,7 +48,7 @@ const fn cube_root_double(v: f64) -> (f64, f64) {
 }
 
 /// Per interval i of [1, 2): its middle mᵢ = 1 + (2i + 1)/128 and the reciprocal 1/mᵢ rounded.
-const CBRT_MIDDLES: [(f64, f64); CBRT_TABLE_SIZE] = {
+pub(super) const CBRT_MIDDLES_DERIVED: [(f64, f64); CBRT_TABLE_SIZE] = {
     let mut out = [(0.0, 0.0); CBRT_TABLE_SIZE];
     let mut i = 0;
     while i < CBRT_TABLE_SIZE {
@@ -57,14 +59,14 @@ const CBRT_MIDDLES: [(f64, f64); CBRT_TABLE_SIZE] = {
     out
 };
 
-/// ∛(2^r · mᵢ) for r = 0, 1, 2 and the middles of [`CBRT_MIDDLES`], as double-doubles.
-const CBRT_TABLE: [[(f64, f64); CBRT_TABLE_SIZE]; 3] = {
+/// ∛(2^r · mᵢ) for r = 0, 1, 2 and the middles of [`CBRT_MIDDLES_DERIVED`], as double-doubles.
+pub(super) const CBRT_TABLE_DERIVED: [[(f64, f64); CBRT_TABLE_SIZE]; 3] = {
     let mut out = [[(0.0, 0.0); CBRT_TABLE_SIZE]; 3];
     let mut r = 0;
     while r < 3 {
         let mut i = 0;
         while i < CBRT_TABLE_SIZE {
-            out[r][i] = cube_root_double(CBRT_MIDDLES[i].0 * (1u64 << r) as f64);
+            out[r][i] = cube_root_double(CBRT_MIDDLES_DERIVED[i].0 * (1u64 << r) as f64);
             i += 1;
         }
         r += 1;
@@ -78,7 +80,7 @@ const CBRT_RADIUS: f64 = 1.01 / (2 * CBRT_TABLE_SIZE) as f64;
 
 /// ((1 + d)^(1/3) − 1) / d over [−[`CBRT_RADIUS`], [`CBRT_RADIUS`]]: the binomial series 1/3 − d/9 + 5d²/81 − …, ten
 /// terms, economized to six, within [`POLYNOMIAL_ACCURACY`] of the root once multiplied by d.
-const CUBE_ROOT: [f64; 6] = {
+pub(super) const CUBE_ROOT_DERIVED: [f64; 6] = {
     let mut series = [(0.0, 0.0); 10];
     // The coefficients C(1/3, k + 1) of the binomial series.
     let mut c = 1.0 / 3.0;

@@ -3,12 +3,13 @@
 //!
 //! The reduction subtracts π/2 in three pieces for an angle below 2²⁰ (Cody and Waite), and for a larger one, or one so
 //! near a multiple of π/2 that the pieces leave too few bits, multiplies the angle exactly by the bits of 2/π that
-//! matter (Payne and Hanek). Both from the constants derived at compile time ([`super::constants`]).
+//! matter (Payne and Hanek). Both from the constants derived at compile time ([`super::constants`]), read as literals
+//! ([`super::tables`]).
 
 use std::f64::consts::FRAC_PI_4;
 
-use super::constants::{HALF_PI, HALF_PI_PIECES, HALF_PI_TAIL, TWO_OVER_PI};
 use super::economize::economized;
+use super::tables::{COSINE, HALF_PI, HALF_PI_PIECES, HALF_PI_TAIL, SINE, TWO_OVER_PI};
 use super::{
     EXPONENT_BIAS, EXPONENT_MASK, FRACTION_BITS, FRACTION_MASK, POLYNOMIAL_ACCURACY,
     alternating_inverse_factorials_double, polynomial, power_of_two, round_to_integer,
@@ -57,8 +58,8 @@ const SINE_SERIES: ([f64; 6], f64) = economized(
     KERNEL_RADIUS * KERNEL_RADIUS,
 );
 
-/// The coefficients of [`SINE_SERIES`].
-const SINE: [f64; 6] = {
+/// The coefficients of [`SINE_SERIES`], within its accuracy; the kernel reads them as the literal [`SINE`].
+pub(super) const SINE_DERIVED: [f64; 6] = {
     assert!(
         SINE_SERIES.1 * KERNEL_RADIUS * KERNEL_RADIUS <= POLYNOMIAL_ACCURACY,
         "the sine kernel's accuracy"
@@ -74,8 +75,8 @@ const COSINE_SERIES: ([f64; 6], f64) = economized(
     KERNEL_RADIUS * KERNEL_RADIUS,
 );
 
-/// The coefficients of [`COSINE_SERIES`].
-const COSINE: [f64; 6] = {
+/// The coefficients of [`COSINE_SERIES`], within its accuracy; the kernel reads them as the literal [`COSINE`].
+pub(super) const COSINE_DERIVED: [f64; 6] = {
     let z = KERNEL_RADIUS * KERNEL_RADIUS;
     assert!(
         COSINE_SERIES.1 * z * z <= POLYNOMIAL_ACCURACY / 2.0,

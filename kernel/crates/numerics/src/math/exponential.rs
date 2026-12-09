@@ -1,4 +1,5 @@
-//! Exponentials and logarithms, from tables derived at compile time ([`super::constants`]).
+//! Exponentials and logarithms, from tables derived at compile time ([`super::constants`]), read as literals
+//! ([`super::tables`]).
 //!
 //! e^x = 2^m · 2^(j/128) · e^r with m · 128 + j the multiple k of ln 2 / 128 nearest x and r = x − k · ln 2 / 128
 //! (|r| ≤ ln 2 / 256) as a double-double, from ln 2 in pieces whose multiples are exact; e^r − 1 from its Taylor series
@@ -8,11 +9,12 @@
 //! directly, up to degree 13. `pow` multiplies the logarithm as a double-double by the exponent and takes e^ of the
 //! product; an integer exponent up to [`INTEGER_POWER_LIMIT`] multiplies out exactly instead.
 
-use super::constants::{
-    BINARY, DECIMAL, EXP_TABLE_BITS, EXP_TABLE_SIZE, INVERSE_LN_2, LN_2_DOUBLE, LN_2_PIECES, LOG_MIDDLES,
-    LOG_TABLE_BITS, LOG_TABLE_SIZE, LogBase, NATURAL, TWO_TO_FRACTIONS,
-};
+use super::constants::{EXP_TABLE_BITS, EXP_TABLE_SIZE, LOG_TABLE_BITS, LOG_TABLE_SIZE, LogBase};
 use super::economize::economized;
+use super::tables::{
+    BINARY, DECIMAL, EXPONENTIAL, INVERSE_LN_2, LN_2_DOUBLE, LN_2_PIECES, LOG_MIDDLES, LOGARITHM, LOGARITHM_NEAR_ONE,
+    NATURAL, TWO_TO_FRACTIONS,
+};
 use super::{
     EXPONENT_BIAS, EXPONENT_MASK, FRACTION_BITS, FRACTION_MASK, POLYNOMIAL_ACCURACY, add_double, exponent_of,
     mul_double, polynomial, round_to_integer, scale,
@@ -44,7 +46,7 @@ const EXPONENTIAL_TAYLOR: [(f64, f64); 10] = {
 
 /// (e^r − 1 − r) / r² over [−[`EXP_RADIUS`], [`EXP_RADIUS`]], economized to four terms, within
 /// [`POLYNOMIAL_ACCURACY`] of e^r ≥ 1/2 once multiplied by r².
-const EXPONENTIAL: [f64; 4] = {
+pub(super) const EXPONENTIAL_DERIVED: [f64; 4] = {
     let (c, bound) = economized::<10, 4>(&EXPONENTIAL_TAYLOR, -EXP_RADIUS, EXP_RADIUS);
     assert!(
         bound * EXP_RADIUS * EXP_RADIUS <= POLYNOMIAL_ACCURACY / 2.0,
@@ -67,14 +69,14 @@ const fn logarithm_coefficients<const N: usize>() -> [f64; N] {
 
 /// The coefficients of the logarithm after the reduction by the table, up to z⁷: the next term is below 2⁻⁶⁴ for |z| ≤
 /// 2⁻⁸.
-const LOGARITHM: [f64; 5] = logarithm_coefficients();
+pub(super) const LOGARITHM_DERIVED: [f64; 5] = logarithm_coefficients();
 
 /// The radius of the series of the logarithm near 1: 2⁻⁵ (see [`NEAR_ONE_INTERVALS`]).
 const NEAR_ONE_RADIUS: f64 = 1.0 / 32.0;
 
 /// The coefficients of the logarithm near 1: the series 1/3 − f/4 + … to f¹⁵, economized over [−2⁻⁵, 2⁻⁵] to eight
 /// terms, within [`POLYNOMIAL_ACCURACY`] of ln(1 + f) once multiplied by f³.
-const LOGARITHM_NEAR_ONE: [f64; 8] = {
+pub(super) const LOGARITHM_NEAR_ONE_DERIVED: [f64; 8] = {
     let series: [f64; 16] = logarithm_coefficients();
     let mut doubles = [(0.0, 0.0); 16];
     let mut k = 0;

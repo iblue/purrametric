@@ -1,6 +1,9 @@
 //! The constants of the elementary functions, derived at compile time from series ([`super::big`]): π/2 in the pieces
 //! the reduction of an angle subtracts, the bits of 2/π for the reduction of a large angle, ln 2 in the pieces the
 //! reduction of an exponent subtracts, the reciprocals of ln 2 and ln 10, and the arctangents of the eighths.
+//!
+//! The functions read none of these derivations (`…_DERIVED`): they read the same values as literals
+//! ([`super::tables`]), each checked bit for bit against its derivation when this crate compiles.
 
 use super::big::{Big, double_double, inverse_series, piece, power_of_two_over, rational_series};
 use super::economize::economized;
@@ -13,12 +16,12 @@ use crate::exact::{fast_two_sum, two_product};
 /// [`TWO_OVER_PI_BITS`].
 const PI_SCALE: usize = TWO_OVER_PI_BITS + 64;
 
-/// The words of π · 2^[`PI_SCALE`] and of the long division by it: π < 4 adds two bits, the factor 16 of Machin's formula
-/// four, a word is left for the remainder of the division. Depends on [`PI_SCALE`].
+/// The words of π · 2^[`PI_SCALE`] and of the long division by it: π < 4 adds two bits, the factor 16 of Machin's
+/// formula four, a word is left for the remainder of the division. Depends on [`PI_SCALE`].
 const PI_WORDS: usize = PI_SCALE / 64 + 2;
 
-/// π · 2^[`PI_SCALE`], from Machin's formula π = 16 arctan(1/5) − 4 arctan(1/239), below the exact value by fewer than a
-/// thousand units (one per term of the series).
+/// π · 2^[`PI_SCALE`], from Machin's formula π = 16 arctan(1/5) − 4 arctan(1/239), below the exact value by fewer than
+/// a thousand units (one per term of the series).
 const PI: Big<PI_WORDS> = inverse_series::<PI_WORDS>(5, PI_SCALE, true)
     .mul_small(16)
     .sub(&inverse_series::<PI_WORDS>(239, PI_SCALE, true).mul_small(4));
@@ -28,12 +31,12 @@ const PI: Big<PI_WORDS> = inverse_series::<PI_WORDS>(5, PI_SCALE, true)
 /// ([`super::trigonometric`]), so up to bit 1162; rounded up to whole words. Depends on the format of `f64`.
 pub(super) const TWO_OVER_PI_BITS: usize = 1280;
 
-/// The words of [`TWO_OVER_PI`]. Depends on [`TWO_OVER_PI_BITS`].
+/// The words of [`TWO_OVER_PI_DERIVED`]. Depends on [`TWO_OVER_PI_BITS`].
 pub(super) const TWO_OVER_PI_WORDS: usize = TWO_OVER_PI_BITS / 64;
 
 /// The bits of 2/π after the binary point, 64 per word, the first word holding the bits of 2⁻¹ to 2⁻⁶⁴: ⌊2/π ·
 /// 2^1280⌋ = ⌊2^(PI_SCALE + 1281) / (π · 2^PI_SCALE)⌋, exact to well below its last bit.
-pub(super) const TWO_OVER_PI: [u64; TWO_OVER_PI_WORDS] = {
+pub(super) const TWO_OVER_PI_DERIVED: [u64; TWO_OVER_PI_WORDS] = {
     let q = power_of_two_over(PI_SCALE + TWO_OVER_PI_BITS + 1, &PI);
     let mut words = [0; TWO_OVER_PI_WORDS];
     let mut k = 0;
@@ -45,16 +48,16 @@ pub(super) const TWO_OVER_PI: [u64; TWO_OVER_PI_WORDS] = {
 };
 
 /// π/2 as a double-double: within 2⁻¹⁰⁶ relatively. Its parts sum to the `f64` nearest π/2.
-pub(super) const HALF_PI: (f64, f64) = double_double(&PI, PI_SCALE + 1);
+pub(super) const HALF_PI_DERIVED: (f64, f64) = double_double(&PI, PI_SCALE + 1);
 
-/// The bits of each of the first three pieces of π/2 in [`HALF_PI_PIECES`]: 33, so that k · piece is exact for every
-/// multiple k below 2²⁰ the reduction of a medium angle takes (20 + 33 = 53). Depends on the format of `f64` and on
-/// [`super::trigonometric`].
+/// The bits of each of the first three pieces of π/2 in [`HALF_PI_PIECES_DERIVED`]: 33, so that k · piece is exact for
+/// every multiple k below 2²⁰ the reduction of a medium angle takes (20 + 33 = 53). Depends on the format of `f64` and
+/// on [`super::trigonometric`].
 const HALF_PI_PIECE_BITS: usize = 33;
 
 /// π/2 in four pieces for the reduction of a medium angle (Cody and Waite): three of [`HALF_PI_PIECE_BITS`] bits whose
 /// multiples are exact, and the rest to 53 bits; their sum is within 2⁻¹⁵² of π/2.
-pub(super) const HALF_PI_PIECES: [f64; 4] = {
+pub(super) const HALF_PI_PIECES_DERIVED: [f64; 4] = {
     // π/2 = PI · 2^−(PI_SCALE + 1); its leading bit, 2⁰, is bit PI_SCALE + 1 of PI.
     let top = PI_SCALE + 1;
     let n = HALF_PI_PIECE_BITS;
@@ -66,9 +69,9 @@ pub(super) const HALF_PI_PIECES: [f64; 4] = {
     ]
 };
 
-/// π/2 less its first piece of [`HALF_PI_PIECES`], to 53 bits: with that piece the two pieces of the quick reduction of
-/// a medium angle, within 2⁻⁸⁶ of π/2.
-pub(super) const HALF_PI_TAIL: f64 = piece(
+/// π/2 less its first piece of [`HALF_PI_PIECES_DERIVED`], to 53 bits: with that piece the two pieces of the quick
+/// reduction of a medium angle, within 2⁻⁸⁶ of π/2.
+pub(super) const HALF_PI_TAIL_DERIVED: f64 = piece(
     &PI,
     PI_SCALE + 1,
     PI_SCALE + 1 - HALF_PI_PIECE_BITS,
@@ -92,15 +95,15 @@ const LN_10: Big<LOG_WORDS> = LN_2
     .add(&inverse_series::<LOG_WORDS>(9, LOG_SCALE, false).mul_small(2));
 
 /// ln 2 as a double-double.
-pub(super) const LN_2_DOUBLE: (f64, f64) = double_double(&LN_2, LOG_SCALE);
+pub(super) const LN_2_DOUBLE_DERIVED: (f64, f64) = double_double(&LN_2, LOG_SCALE);
 
-/// The bits of the first piece of ln 2 in [`LN_2_PIECES`]: 32, so that k · piece is exact for every multiple k below 2²¹
-/// (the exponents of `f64` and the reductions of exp, 21 + 32 = 53). Depends on the format of `f64`.
+/// The bits of the first piece of ln 2 in [`LN_2_PIECES_DERIVED`]: 32, so that k · piece is exact for every multiple k
+/// below 2²¹ (the exponents of `f64` and the reductions of exp, 21 + 32 = 53). Depends on the format of `f64`.
 const LN_2_PIECE_BITS: usize = 32;
 
-/// ln 2 in two pieces for the reduction of an exponent: [`LN_2_PIECE_BITS`] bits whose multiples are exact, and the next
-/// 53 bits; their sum is within 2⁻⁸⁵ of ln 2.
-pub(super) const LN_2_PIECES: [f64; 2] = {
+/// ln 2 in two pieces for the reduction of an exponent: [`LN_2_PIECE_BITS`] bits whose multiples are exact, and the
+/// next 53 bits; their sum is within 2⁻⁸⁵ of ln 2.
+pub(super) const LN_2_PIECES_DERIVED: [f64; 2] = {
     // ln 2 lies in [1/2, 1): its leading bit is bit LOG_SCALE − 1.
     let top = LOG_SCALE - 1;
     [
@@ -110,9 +113,9 @@ pub(super) const LN_2_PIECES: [f64; 2] = {
 };
 
 /// 1 / ln 2 as a double-double: ⌊2^(2 · LOG_SCALE) / (ln 2 · 2^LOG_SCALE)⌋ · 2^−LOG_SCALE.
-pub(super) const INVERSE_LN_2: (f64, f64) = double_double(&power_of_two_over(2 * LOG_SCALE, &LN_2), LOG_SCALE);
+pub(super) const INVERSE_LN_2_DERIVED: (f64, f64) = double_double(&power_of_two_over(2 * LOG_SCALE, &LN_2), LOG_SCALE);
 
-/// 1 / ln 10 as a double-double, as [`INVERSE_LN_2`].
+/// 1 / ln 10 as a double-double, as [`INVERSE_LN_2_DERIVED`].
 pub(super) const INVERSE_LN_10: (f64, f64) = double_double(&power_of_two_over(2 * LOG_SCALE, &LN_10), LOG_SCALE);
 
 /// The bits of the steps of the table of the exponential: 2^(j/128), j = 0 … 127, so that the remainder of the
@@ -122,8 +125,8 @@ pub(super) const EXP_TABLE_BITS: u32 = 7;
 /// The entries of the table of the exponential. Depends on [`EXP_TABLE_BITS`].
 pub(super) const EXP_TABLE_SIZE: usize = 1 << EXP_TABLE_BITS;
 
-/// Terms of the Taylor series of e^y, |y| < ln 2, while deriving [`TWO_TO_FRACTIONS`]: y³⁰/30! < 2⁻¹¹⁰, below the last
-/// bit of a double-double.
+/// Terms of the Taylor series of e^y, |y| < ln 2, while deriving [`TWO_TO_FRACTIONS_DERIVED`]: y³⁰/30! < 2⁻¹¹⁰, below
+/// the last bit of a double-double.
 const EXP_SERIES_TERMS: u32 = 30;
 
 /// e^y for a double-double y, |y| < 1, by its Taylor series in double-double arithmetic: within 2⁻¹⁰⁰ relatively.
@@ -144,11 +147,11 @@ const fn exp_of_double(y: (f64, f64)) -> (f64, f64) {
 }
 
 /// 2^(j/128) for j = 0 … 127 as double-doubles: e^(j · ln 2 / 128), from ln 2 as a double-double.
-pub(super) const TWO_TO_FRACTIONS: [(f64, f64); EXP_TABLE_SIZE] = {
+pub(super) const TWO_TO_FRACTIONS_DERIVED: [(f64, f64); EXP_TABLE_SIZE] = {
     let mut out = [(0.0, 0.0); EXP_TABLE_SIZE];
     let mut j = 0;
     while j < EXP_TABLE_SIZE {
-        let y = mul_double((j as f64, 0.0), LN_2_DOUBLE);
+        let y = mul_double((j as f64, 0.0), LN_2_DOUBLE_DERIVED);
         let step = 1.0 / EXP_TABLE_SIZE as f64;
         out[j] = exp_of_double((y.0 * step, y.1 * step));
         j += 1;
@@ -164,7 +167,7 @@ pub(super) const LOG_TABLE_BITS: u32 = 7;
 pub(super) const LOG_TABLE_SIZE: usize = 1 << LOG_TABLE_BITS;
 
 /// Per interval i of [1, 2) of width 1/128: its middle cᵢ = 1 + (2i + 1)/256 (exact) and the reciprocal 1/cᵢ rounded.
-pub(super) const LOG_MIDDLES: [(f64, f64); LOG_TABLE_SIZE] = {
+pub(super) const LOG_MIDDLES_DERIVED: [(f64, f64); LOG_TABLE_SIZE] = {
     let mut out = [(0.0, 0.0); LOG_TABLE_SIZE];
     let mut i = 0;
     while i < LOG_TABLE_SIZE {
@@ -175,8 +178,8 @@ pub(super) const LOG_MIDDLES: [(f64, f64); LOG_TABLE_SIZE] = {
     out
 };
 
-/// ln cᵢ for the middles of [`LOG_MIDDLES`] as double-doubles: ln cᵢ = 2 artanh((cᵢ − 1)/(cᵢ + 1)) = 2 artanh((2i + 1)
-/// / (512 + 2i + 1)).
+/// ln cᵢ for the middles of [`LOG_MIDDLES_DERIVED`] as double-doubles: ln cᵢ = 2 artanh((cᵢ − 1)/(cᵢ + 1)) = 2
+/// artanh((2i + 1) / (512 + 2i + 1)).
 const LN_OF_MIDDLES: [(f64, f64); LOG_TABLE_SIZE] = {
     let mut out = [(0.0, 0.0); LOG_TABLE_SIZE];
     let denominator = 2 * LOG_TABLE_SIZE as u64;
@@ -202,11 +205,12 @@ const fn split_high(v: (f64, f64)) -> (f64, f64) {
     (high, (v.0 - high) + v.1)
 }
 
-/// A base B of the logarithm: per interval of [`LOG_MIDDLES`] log_B cᵢ split into a high part, a multiple of
+/// A base B of the logarithm: per interval of [`LOG_MIDDLES_DERIVED`] log_B cᵢ split into a high part, a multiple of
 /// [`LOG_HIGH_UNIT`], and the rest; log_B 2 in two pieces, the first a multiple of the unit; and 1/ln B as a
 /// double-double, the factor of the series of the natural logarithm.
 ///
-/// Invariant: e · `two[0]` + `table[i].0` is exact for every exponent e of an `f64`. Established by [`LogBase::of`].
+/// Invariant: e · `two[0]` + `table[i].0` is exact for every exponent e of an `f64`. Established by [`LogBase::of`],
+/// and for the literal bases ([`super::tables`]) by their check against it.
 pub(super) struct LogBase {
     pub(super) table: [(f64, f64); LOG_TABLE_SIZE],
     pub(super) two: [f64; 2],
@@ -235,13 +239,14 @@ impl LogBase {
 }
 
 /// The natural logarithm.
-pub(super) const NATURAL: LogBase = LogBase::of((1.0, 0.0), LN_2_DOUBLE, true);
+pub(super) const NATURAL_DERIVED: LogBase = LogBase::of((1.0, 0.0), LN_2_DOUBLE_DERIVED, true);
 
 /// The logarithm to base 2: log₂ 2 = 1 exactly, in the first piece.
-pub(super) const BINARY: LogBase = LogBase::of(INVERSE_LN_2, (1.0, 0.0), false);
+pub(super) const BINARY_DERIVED: LogBase = LogBase::of(INVERSE_LN_2_DERIVED, (1.0, 0.0), false);
 
 /// The logarithm to base 10.
-pub(super) const DECIMAL: LogBase = LogBase::of(INVERSE_LN_10, mul_double(LN_2_DOUBLE, INVERSE_LN_10), false);
+pub(super) const DECIMAL_DERIVED: LogBase =
+    LogBase::of(INVERSE_LN_10, mul_double(LN_2_DOUBLE_DERIVED, INVERSE_LN_10), false);
 
 /// A Taylor expansion of a function at a node: its value and its first derivative as double-doubles, then the
 /// polynomial P(u) of the rest f(c + u) − f(c) − f′(c) u = u² P(u), economized over the interval of the node.
@@ -303,7 +308,7 @@ const fn reciprocal_double(d: f64) -> (f64, f64) {
 /// The expansions of the arctangent at j/16, j = 0 … 16: the values from the series of arctan(j/16) (π/4 at 1), the
 /// derivative g = 1/(1 + x²) as a double-double, and the higher coefficients from (1 + x²) g = 1, which gives
 /// (1 + c²) gₖ = −2c gₖ₋₁ − gₖ₋₂ for the Taylor coefficients gₖ of g at c, and aₖ₊₁ = gₖ / (k + 1).
-pub(super) const ATAN_TAYLOR: [Taylor; ATAN_NODES + 1] = {
+pub(super) const ATAN_TAYLOR_DERIVED: [Taylor; ATAN_NODES + 1] = {
     let empty = Taylor {
         value: (0.0, 0.0),
         slope: (0.0, 0.0),
@@ -316,7 +321,7 @@ pub(super) const ATAN_TAYLOR: [Taylor; ATAN_NODES + 1] = {
         let value = if j == 0 {
             (0.0, 0.0)
         } else if j == ATAN_NODES {
-            (HALF_PI.0 / 2.0, HALF_PI.1 / 2.0)
+            (HALF_PI_DERIVED.0 / 2.0, HALF_PI_DERIVED.1 / 2.0)
         } else {
             double_double(
                 &rational_series::<LOG_WORDS>(j as u64, ATAN_NODES as u64, LOG_SCALE, true),
@@ -358,13 +363,13 @@ mod tests {
     #[test]
     fn the_constants_are_those_of_the_platform_and_their_pieces_sum_to_them() {
         // The f64 constants of the language are correctly rounded: independent references.
-        assert_eq!(HALF_PI.0 + HALF_PI.1, FRAC_PI_2);
-        let [a, b, c, d] = HALF_PI_PIECES;
+        assert_eq!(HALF_PI_DERIVED.0 + HALF_PI_DERIVED.1, FRAC_PI_2);
+        let [a, b, c, d] = HALF_PI_PIECES_DERIVED;
         assert_eq!(a + b + c + d, FRAC_PI_2);
         assert!(d > 0.0 && d < c / (1u64 << 31) as f64);
         // The first two pieces are the leading 66 bits of the double-double, exactly.
-        assert_eq!(a + b, HALF_PI.0 - (HALF_PI.0 - a - b));
-        assert_eq!(a + HALF_PI_TAIL, FRAC_PI_2);
+        assert_eq!(a + b, HALF_PI_DERIVED.0 - (HALF_PI_DERIVED.0 - a - b));
+        assert_eq!(a + HALF_PI_TAIL_DERIVED, FRAC_PI_2);
         // The third piece lies below the last of the 33 bits of the second.
         assert!(c > 0.0 && c < b / (1u64 << 31) as f64);
         assert_eq!(
@@ -372,15 +377,15 @@ mod tests {
             0,
             "the first piece has 33 bits"
         );
-        assert_eq!(LN_2_DOUBLE.0 + LN_2_DOUBLE.1, LN_2);
-        assert_eq!(LN_2_PIECES[0] + LN_2_PIECES[1], LN_2);
-        assert_eq!(INVERSE_LN_2.0 + INVERSE_LN_2.1, LOG2_E);
+        assert_eq!(LN_2_DOUBLE_DERIVED.0 + LN_2_DOUBLE_DERIVED.1, LN_2);
+        assert_eq!(LN_2_PIECES_DERIVED[0] + LN_2_PIECES_DERIVED[1], LN_2);
+        assert_eq!(INVERSE_LN_2_DERIVED.0 + INVERSE_LN_2_DERIVED.1, LOG2_E);
         assert_eq!(INVERSE_LN_10.0 + INVERSE_LN_10.1, LOG10_E);
         // The leading bits of 2/π: 0.A2F9836E4E441529FC2757D1F534DDC0DB629599…₁₆.
-        assert_eq!(TWO_OVER_PI[0], 0xA2F9_836E_4E44_1529);
-        assert_eq!(TWO_OVER_PI[1], 0xFC27_57D1_F534_DDC0);
+        assert_eq!(TWO_OVER_PI_DERIVED[0], 0xA2F9_836E_4E44_1529);
+        assert_eq!(TWO_OVER_PI_DERIVED[1], 0xFC27_57D1_F534_DDC0);
         assert_eq!(
-            (((TWO_OVER_PI[0] >> 10) + 1) >> 1) as f64 / (1u64 << 53) as f64,
+            (((TWO_OVER_PI_DERIVED[0] >> 10) + 1) >> 1) as f64 / (1u64 << 53) as f64,
             FRAC_2_PI,
             "rounded to 53 bits"
         );
@@ -392,28 +397,31 @@ mod tests {
         reason = "the functions of the platform as an independent reference"
     )]
     fn the_tables_of_the_exponential_and_the_logarithm_are_those_of_the_platform() {
-        for (j, &(hi, lo)) in TWO_TO_FRACTIONS.iter().enumerate() {
+        for (j, &(hi, lo)) in TWO_TO_FRACTIONS_DERIVED.iter().enumerate() {
             let reference = (j as f64 / EXP_TABLE_SIZE as f64).exp2();
             assert!((hi + lo - reference).abs() <= f64::EPSILON * reference, "2^({j}/128)");
             assert!(lo.abs() <= f64::EPSILON * hi, "{j}");
         }
-        assert_eq!(TWO_TO_FRACTIONS[0], (1.0, 0.0));
-        for (i, &(middle, reciprocal)) in LOG_MIDDLES.iter().enumerate() {
+        assert_eq!(TWO_TO_FRACTIONS_DERIVED[0], (1.0, 0.0));
+        for (i, &(middle, reciprocal)) in LOG_MIDDLES_DERIVED.iter().enumerate() {
             assert_eq!(middle, 1.0 + (2 * i + 1) as f64 / (2 * LOG_TABLE_SIZE) as f64);
             assert_eq!(reciprocal, 1.0 / middle);
             for (base, log) in [
-                (&NATURAL, middle.ln()),
-                (&BINARY, middle.log2()),
-                (&DECIMAL, middle.log10()),
+                (&NATURAL_DERIVED, middle.ln()),
+                (&BINARY_DERIVED, middle.log2()),
+                (&DECIMAL_DERIVED, middle.log10()),
             ] {
                 let (high, low) = base.table[i];
                 assert!((high + low - log).abs() <= f64::EPSILON * log, "{i}");
                 assert_eq!(high % LOG_HIGH_UNIT, 0.0, "a multiple of the unit");
             }
         }
-        assert_eq!(BINARY.two, [1.0, 0.0]);
-        assert_eq!(NATURAL.two[0] + NATURAL.two[1], std::f64::consts::LN_2);
-        assert_eq!(DECIMAL.two[0] + DECIMAL.two[1], std::f64::consts::LOG10_2);
+        assert_eq!(BINARY_DERIVED.two, [1.0, 0.0]);
+        assert_eq!(NATURAL_DERIVED.two[0] + NATURAL_DERIVED.two[1], std::f64::consts::LN_2);
+        assert_eq!(
+            DECIMAL_DERIVED.two[0] + DECIMAL_DERIVED.two[1],
+            std::f64::consts::LOG10_2
+        );
     }
 
     #[test]
@@ -443,7 +451,7 @@ mod tests {
                 );
             }
         };
-        for (j, t) in ATAN_TAYLOR.iter().enumerate() {
+        for (j, t) in ATAN_TAYLOR_DERIVED.iter().enumerate() {
             check(t, j as f64 / ATAN_NODES as f64, 0.5 / ATAN_NODES as f64, f64::atan);
         }
     }
