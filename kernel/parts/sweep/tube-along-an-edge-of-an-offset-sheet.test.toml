@@ -1,0 +1,39 @@
+description = "A spline through (-20, 0), (-10, 5), (0, 6), (10, 5), (20, 0) on Front, extruded as a sheet by 20 and offset by 3 to the side it faces (down): a circle of radius 1 on Right about (0, 3), where the Edge of the offset sheet at the start of the extrusion crosses Right, swept along that Edge, taken as the boundary of a Surface Sketch on the offset Face, a Curve on the offset Surface."
+
+# Checked by hand: the sheet faces down, so the offset Edge at y = 0 runs from (-18.441, 0, -2.563) to (18.441, 0,
+# -2.563): the normals of the spline at its ends are those points less (∓20, 0, 0) over 3, tilted by 31.317° each, a
+# turn of 62.635° = 1.09318 along the spline. An offset by 3 towards the centres of curvature is shorter by 3 times that
+# turn: the spline is 851.972 / 20 = 42.5986 long, the Edge 42.5986 - 3.2796 = 39.3191, and the offset sheet 20 ·
+# 39.3191 = 786.381. The spline and its offset are symmetric about x = 0, so the Edge crosses Right at the point (0, 0,
+# 6 - 3) along x, where the circle on Right lies across it: a tube of radius 1 about it, π · 39.3191 = 123.524 and 2π ·
+# 39.3191 + 2π = 253.332, its centroid on x = 0 and y = 0. Without the fit of the Curve on the offset Surface the sweep
+# has no body.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 851.972105145673
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 786.3812116731879
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 123.52447187421211
+area = 253.33212905560592
+centroid = [0.000000000000008196873153276201, -0.00000000000000017895374672827505, 1.2959676090357521]

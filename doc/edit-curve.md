@@ -92,7 +92,7 @@ The edited data (the knots of the base, the moved control points, the weights) a
 | Reference point gone | `Reference`, as every reference | 3 |
 | Two moves on one control point | both act, in order | 3 |
 | Weight not positive | `Curve.WeightNotPositive` with the move | 3 |
-| A weight other than 1 | rational pieces, which the sweep takes once it has their higher derivatives ([pipe-cut.md](pipe-cut.md#open-points), item 2); until then it refuses a rational path (`UnsupportedPath`) | 3, [curve-features.md](curve-features.md), 6 |
+| A weight other than 1 | rational pieces, which the sweep takes by their higher derivatives from the quotient rule ([sweep.md](sweep.md), principle 6) | 3, [curve-features.md](curve-features.md), 6 |
 | Inactive move | nothing | 3 |
 | Moves or flattening fold the curve (a cusp, a vanishing derivative) | `Curve.EditedCurveSingular` with the place | Algorithm 8 |
 | Flattening onto a plane | control points projected; exact | 4 |

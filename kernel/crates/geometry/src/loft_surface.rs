@@ -910,8 +910,8 @@ impl LoftSection {
     /// - `u`: the parameter of the surface.
     ///
     /// # Returns
-    /// The fourth derivative, 0 for a point; empty where the curve has no fourth derivative in closed form (a rational
-    /// NURBS curve, a curve on a surface: [`LoftSection::has_fourth_derivative`]). At a break of a cubic map, where its
+    /// The fourth derivative, 0 for a point; empty where the curve has no fourth derivative in closed form (a curve on
+    /// a surface that is no helix: [`LoftSection::has_fourth_derivative`]). At a break of a cubic map, where its
     /// third derivative jumps, that of the side [`SectionMap::derivatives`] takes there.
     ///
     /// # Preconditions

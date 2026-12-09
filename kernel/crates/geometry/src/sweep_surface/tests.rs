@@ -109,8 +109,9 @@ fn the_fourth_derivatives_match_the_differences_of_the_third() {
 }
 
 #[test]
-fn a_sweep_of_a_rational_profile_has_no_fourth_derivatives() {
-    // A quarter circle as a rational quadratic: its fourth derivative has no closed form here.
+fn a_sweep_of_a_rational_profile_has_its_fourth_derivatives_against_differences() {
+    // A quarter circle as a rational quadratic: its fourth derivative by the quotient rule, so that the sweep has its
+    // fourth partial derivatives in closed form, each the difference quotient of the third one below it.
     let w = std::f64::consts::FRAC_1_SQRT_2;
     let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
     let points = vec![
@@ -122,7 +123,10 @@ fn a_sweep_of_a_rational_profile_has_no_fourth_derivatives() {
         NurbsCurve::new(Arc::new(knots), points, vec![1.0, w, 1.0]).expect("regular"),
     ));
     let s = SweepSurface::new(profile, line_spine(), Vec3::Z, 0.5, Twist::Rate(0.6));
-    assert!(s.fourth_derivatives(0.4, 0.7).is_none());
+    assert!(s.has_fourth_derivatives());
+    for (u, v) in [(0.4, 0.7), (0.15, 1.3), (0.8, 0.2)] {
+        check_fourth_derivatives(&s, u, v);
+    }
 }
 
 #[test]

@@ -170,7 +170,7 @@ pub struct SweepSurface {
 /// ([`Binormal::of`]), [`Binormal::Minimizing`] only along a spine in no plane, `direction` across the axis of its
 /// tangent cone over the range it is used on, narrower than a right angle; the spine has a tangent everywhere in its
 /// domain and its fourth and fifth derivatives in closed form ([`Curve::has_higher_derivatives`]: a line, a circle,
-/// an ellipse, a NURBS curve that is not rational, a helix), which the third and fourth derivatives of a surface need;
+/// an ellipse, a NURBS curve, a helix), which the third and fourth derivatives of a surface need;
 /// `Twist::Turns` only with a closed spine. Established by [`SweepMotion::new`], the tangents not parallel to the
 /// direction by its caller, and by [`SweepMotion::minimizing`].
 ///
@@ -2379,7 +2379,7 @@ impl SurfaceEval for SweepSurface {
 
     /// ∂uⁱ ∂v⁴⁻ⁱ S = (R q⁽ⁱ⁾)⁽⁴⁻ⁱ⁾ + [i = 0]·P⁗, as [`SweepSurface::derivatives`] one order higher: the frame carries
     /// every derivative of the profile by its angular velocity up to ω‴ ([`SweepMotion::turning_to_third`]). Empty
-    /// where the profile has no fourth derivative in closed form (a rational NURBS curve).
+    /// where the profile has no fourth derivative in closed form (a curve on a surface that is no helix).
     fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
         let fourth_of_profile = self.local.fourth_derivative(u)?;
         let (omega, fourth_of_spine) = self.motion.turning_to_third(v)?;

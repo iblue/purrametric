@@ -41,7 +41,7 @@ The terms:
 | Plane parallel to P | no ruling meets P | `Parameter.NoNeutralCurve` | – |
 | Cone whose half does not reach P, or with its apex in P | no circle in P | `Parameter.NoNeutralCurve` | – |
 | Cylinder, Cone, Extrusion or sweep of a line along another direction; an Extrusion along d whose profile lies in no plane across d | the rulings do not lie in the planes perpendicular to the curve of their feet, or their feet lie at no one value of the parameter | `Parameter.NotDraftable` | – |
-| an Extrusion or a sweep whose curve is no spine of a sweep (a rational NURBS curve, a curve on a Surface) | – | `Parameter.NotDraftable` until the sweep takes such a spine ([pipe-cut.md](pipe-cut.md#open-points), item 2) | – |
+| an Extrusion or a sweep whose curve is a rational NURBS curve or a curve on a Surface | as for its kind above | the sweep takes such a curve by its spine (`GeometricAlgorithmsCurve::spine`, built): a rational NURBS curve as it is, a curve on a Surface without its higher derivatives in closed form by its fit with its points and tangents held at both ends ([sweep.md](sweep.md), principle 6) | as for its kind above |
 | Sphere, Torus, Nurbs, Blend, Loft, Guided Loft, Offset, any other Sweep | no rulings | `Parameter.NotDraftable` | – |
 
 "Along d" means parallel to d in either sense. A Face already at the angle α is its own drafted Surface within the resolution, and the rule decides its Edges as images, without a case of its own. The rule itself (T through N) needs only N; the domain is what gives N and the map exactly.

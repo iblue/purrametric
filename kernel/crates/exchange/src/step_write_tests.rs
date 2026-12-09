@@ -648,7 +648,8 @@ fn a_twisted_sweep_is_fitted_within_the_accuracy() {
         ),
         Vec3::Y,
         FRAC_PI_2 / 3.0,
-    );
+    )
+    .expect("a path of curves with their spines");
     let mut world = World::new();
     let profile = sheet(&mut world, &[square]);
     let solid = world
@@ -696,7 +697,8 @@ fn a_ring_twisted_onto_its_neighbour_is_written_as_the_two_pieces_of_its_face_an
             ),
             Vec3::Y,
             twist,
-        );
+        )
+        .expect("a path of curves with their spines");
         let mut world = World::new();
         let profile = sheet(&mut world, std::slice::from_ref(&square));
         let solid = world

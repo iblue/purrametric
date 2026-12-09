@@ -5,7 +5,7 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use pm_geometric_algorithms::PreparedCurve;
-use pm_geometry::{ChainPiece, Circle, CubicEnds, Curve, CurveChain, Ellipse, Frame, Line, NurbsCurve};
+use pm_geometry::{ChainPiece, Circle, CubicEnds, Curve, CurveChain, Ellipse, Frame, KnotVector, Line, NurbsCurve};
 use pm_numerics::{Vec3, sqrt};
 
 /// A frame at `origin` with the axis `z` and an x axis chosen across it.
@@ -46,6 +46,37 @@ pub(crate) fn arc(centre: Vec3, normal: Vec3, radius: f64, from: f64, to: f64) -
 pub(crate) fn ellipse(centre: Vec3, normal: Vec3, major: f64, minor: f64) -> CurveChain {
     let ellipse = Ellipse::new(frame_at(centre, normal), major, minor);
     CurveChain::new(vec![ChainPiece::new(Curve::Ellipse(ellipse), 0.0, TAU, false)], true)
+}
+
+/// The quarter of the circle of radius 2 about (2, 0, 0) in the plane y = 0 from the origin up to (2, 0, 2): as a
+/// rational quadratic NURBS curve and as a circle, in this order.
+pub(crate) fn quarter_rational_and_circle() -> (CurveChain, CurveChain) {
+    let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots");
+    let points = vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)];
+    let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
+    let rational = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, weights).expect("a curve"),
+    ));
+    let frame = Frame::new(Vec3::new(2.0, 0.0, 0.0), Vec3::Y, -Vec3::X).expect("a frame");
+    let circle = Curve::Circle(Circle::new(frame, 2.0));
+    (
+        CurveChain::new(vec![ChainPiece::new(rational, 0.0, 1.0, false)], false),
+        CurveChain::new(vec![ChainPiece::new(circle, 0.0, PI / 2.0, false)], false),
+    )
+}
+
+/// The two cages have the same elements, their vertices within `tol` of each other.
+pub(crate) fn assert_same_cage_within(a: &crate::Cage, b: &crate::Cage, tol: f64) {
+    let (a, b) = (
+        crate::ops_test_support::snapshot(a),
+        crate::ops_test_support::snapshot(b),
+    );
+    assert_eq!((&a.edges, &a.faces), (&b.edges, &b.faces));
+    assert_eq!(a.vertices.len(), b.vertices.len());
+    for (u, v) in a.vertices.iter().zip(&b.vertices) {
+        assert_eq!((u.0, u.2, u.3), (v.0, v.2, v.3));
+        assert!(u.1.dist(v.1) < tol, "vertex {}: {:?} against {:?}", u.0, u.1, v.1);
+    }
 }
 
 /// The open chain of the cubic spline through `points`, natural at its ends, as a NURBS curve.

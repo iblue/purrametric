@@ -3,20 +3,18 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
-use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3, atan2};
+use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2};
 
 use crate::chain_carriage::{CarriageError, ChainCarriage};
 use crate::curve::Curve;
 use crate::curve_chain::{ChainPiece, CurveChain};
 use crate::eval::CurveEval;
 use crate::frame::Frame;
-use crate::knots::KnotVector;
 use crate::line::Line;
-use crate::nurbs::NurbsCurve;
 use crate::surface_curve::SurfaceCurve;
 use crate::sweep_surface::{CarriedCurve, PlaneCrossing};
 use crate::test_support::{rounded_skew_quadrilateral, two_half_circles_and_a_line};
-use crate::{Circle, Curve as C};
+use crate::{Circle, Curve as C, Line2, PCurve, Sphere, Surface};
 
 fn circle_in_z(radius: f64) -> Curve {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
@@ -135,24 +133,24 @@ fn a_helix_that_turns_more_than_a_right_angle_is_carried_in_parts_by_one_frame()
 
 #[test]
 fn a_piece_without_higher_derivatives_is_refused() {
-    // A quarter circle as a rational quadratic: its fourth derivative has no closed form.
-    let w = std::f64::consts::FRAC_1_SQRT_2;
-    let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
-    let points = vec![
-        Vec3::new(1.0, 0.0, 0.0),
-        Vec3::new(1.0, 1.0, 0.0),
-        Vec3::new(0.0, 1.0, 0.0),
-    ];
-    let rational = C::Nurbs(Arc::new(
-        NurbsCurve::new(Arc::new(knots), points, vec![1.0, w, 1.0]).expect("regular"),
+    // The equator of the unit sphere from (1, 0, 0) on, tangent to the line before it: a curve on a surface whose
+    // fourth derivative has no closed form, a sphere having no partial derivatives of the fifth order.
+    let sphere = Surface::Sphere(Sphere::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        1.0,
     ));
+    let equator = C::Surface(Arc::new(SurfaceCurve::new(
+        sphere,
+        PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+    )));
+    assert!(!equator.has_higher_derivatives());
     let line = ChainPiece::new(
         Curve::Line(Line::new(Vec3::new(1.0, -2.0, 0.0), Vec3::Y)),
         0.0,
         2.0,
         false,
     );
-    let chain = CurveChain::new(vec![line, ChainPiece::new(rational, 0.0, 1.0, false)], false);
+    let chain = CurveChain::new(vec![line, ChainPiece::new(equator, 0.0, 1.0, false)], false);
     assert_eq!(
         ChainCarriage::new(&chain).err(),
         Some(CarriageError::Unsupported { piece: 1 })

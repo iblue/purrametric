@@ -1388,8 +1388,9 @@ pub trait CurveEval {
     /// boxes and cones of composite surfaces whose derivatives are sums of those of curves, e.g. the normal cone of a
     /// loft, which bounds S_u by interval arithmetic. In closed form where the type has one (the fixed vector of a
     /// line, the derivative of a conic, itself a conic arc about the origin), from the hodographs of the pieces of a
-    /// NURBS curve that is not rational; otherwise, the default, the box of the directions of the tangent cone times
-    /// the speeds up to the derivative bound ([`derivative_box_from`]), which holds the origin.
+    /// NURBS curve that is not rational, and of a rational one in the centred form from its derivative at the middle of
+    /// the range and the bound of the second; otherwise, the default, the box of the directions of the tangent cone
+    /// times the speeds up to the derivative bound ([`derivative_box_from`]), which holds the origin.
     ///
     /// # Parameters
     /// - `t0`: the start of the range.
