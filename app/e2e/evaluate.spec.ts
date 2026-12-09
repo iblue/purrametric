@@ -1,9 +1,10 @@
 // The tools of the Evaluate tab as a user meets them, against the real kernel, on a cube with every edge rounded: each
 // tool once on, its answer from the kernel checked and the view kept as a screenshot. Switching on an analysis of the
-// faces or a look must not block the page: its shaders compile in the background.
+// faces or a look must not block the page: its shaders compile in the background. The tools and the long tasks are two
+// tests, each on a page of its own.
 import { readFile } from 'node:fs/promises';
 
-import type { Page } from '@playwright/test';
+import type { Page, TestInfo } from '@playwright/test';
 
 import { appUrl, choose, expect, snapshot, test, viewShown } from './fixtures';
 
@@ -67,10 +68,11 @@ async function openTool(page: Page, command: string): Promise<void> {
   await choose(page, command);
 }
 
-test('every Evaluate tool works on a rounded cube, and analyses switch on without blocking the page', async ({
-  page,
-  kernel,
-}, testInfo) => {
+/**
+ * Opens the rounded cube on a new page with the Evaluate tab chosen, zoomed to fit, and recording its long tasks from
+ * the start; the names of its faces.
+ */
+async function openCube(page: Page, kernel: 'wasm' | 'http'): Promise<number[]> {
   await recordLongTasks(page);
   await page.goto(appUrl(kernel));
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
@@ -80,30 +82,31 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'cube'), content.toString());
   await expect.poll(async () => (await snapshot(page)).faces).toBeGreaterThan(6);
   await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
-  const faces = await page.evaluate(() => [...(window.purrametric?.store.getState().views.Main.faces.keys() ?? [])]);
-  const shoot = async (name: string) => {
-    const path = testInfo.outputPath(`${name}.png`);
-    await page.locator('section.viewport').screenshot({ path });
-    await testInfo.attach(name, { path, contentType: 'image/png' });
-  };
-  const parallel = await compilesInParallel(page);
-  await takeLongTasks(page);
+  return page.evaluate(() => [...(window.purrametric?.store.getState().views.Main.faces.keys() ?? [])]);
+}
 
-  await openTool(page, 'zebra');
-  await viewShown(page);
-  const zebraTasks = await takeLongTasks(page);
-  await shoot('zebra');
+/** Keeps a screenshot of the view under `name` with the results of the test. */
+async function shoot(page: Page, testInfo: TestInfo, name: string): Promise<void> {
+  const path = testInfo.outputPath(`${name}.png`);
+  await page.locator('section.viewport').screenshot({ path });
+  await testInfo.attach(name, { path, contentType: 'image/png' });
+}
+
+// Zebra and Appearance are used in the test of the long tasks below.
+test('every other Evaluate tool works on a rounded cube', async ({ page, kernel }, testInfo) => {
+  const faces = await openCube(page, kernel);
 
   await openTool(page, 'draft');
-  await shoot('draft');
+  await viewShown(page);
+  await shoot(page, testInfo, 'draft');
 
   await openTool(page, 'curvature');
   await expect.poll(() => evaluated(page, 'curvatureMap')).toBe('answered');
-  await shoot('curvature');
+  await shoot(page, testInfo, 'curvature');
 
   await openTool(page, 'section');
   await page.getByRole('radio', { name: 'Right', exact: true }).click();
-  await shoot('section');
+  await shoot(page, testInfo, 'section');
   // The section and the curvature map are switched off from the view, where their names stand while they are on.
   await page.locator('.hud-chip').getByRole('button', { name: 'Switch off' }).first().click();
   await page.locator('.hud-chip').getByRole('button', { name: 'Switch off' }).first().click();
@@ -112,13 +115,13 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await openTool(page, 'continuity');
   await expect.poll(() => evaluated(page, 'continuity')).toBe('answered');
   await expect(page.getByRole('table', { name: 'Edges' })).toBeVisible();
-  await shoot('continuity');
+  await shoot(page, testInfo, 'continuity');
 
   await page.evaluate((picked) => window.purrametric?.actions.select(picked), faces.slice(0, 2));
   await openTool(page, 'measure');
   await expect.poll(() => evaluated(page, 'measure')).toBe('answered');
   await expect(page.getByRole('table', { name: 'Between both' })).toBeVisible();
-  await shoot('measure');
+  await shoot(page, testInfo, 'measure');
 
   // A circular edge of a round: its comb has teeth of the same length, 1/r.
   await page.evaluate(() => {
@@ -128,9 +131,22 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   });
   await openTool(page, 'comb');
   await expect.poll(() => evaluated(page, 'comb')).toBe('answered');
-  await shoot('comb');
+  await shoot(page, testInfo, 'comb');
+});
 
-  await page.evaluate(() => window.purrametric?.actions.select([]));
+test('an analysis and a look switch on without blocking the page, and the look comes back with the part', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  const faces = await openCube(page, kernel);
+  const parallel = await compilesInParallel(page);
+  await takeLongTasks(page);
+
+  await openTool(page, 'zebra');
+  await viewShown(page);
+  const zebraTasks = await takeLongTasks(page);
+  await shoot(page, testInfo, 'zebra');
+
   await openTool(page, 'appearance');
   await takeLongTasks(page);
   await page.getByRole('tab', { name: 'Glass', exact: true }).click();
@@ -140,7 +156,7 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await expect.poll(looks).toBe(faces.length);
   await viewShown(page);
   const appearanceTasks = await takeLongTasks(page);
-  await shoot('appearance');
+  await shoot(page, testInfo, 'appearance');
 
   await page.reload();
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
