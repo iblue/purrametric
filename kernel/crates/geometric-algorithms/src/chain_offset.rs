@@ -2,11 +2,11 @@
 //! one distance, and the moved pieces joined again at the corners of the chain. The wall of a thin feature and Offset
 //! Entities of a sketch are built on it; they differ only in the join on the outer side of a corner ([`Join`]).
 //!
-//! 1. **Moved pieces.** A piece is moved in the parameter plane of the plane by [`Offsets`]: a line along its normal,
-//!    a circle about its centre with another radius, every other curve as a fit of its points at the distance. The
-//!    moved piece keeps the parameter of its piece. It must be regular over the whole range of its piece: on the side
-//!    of its centre of curvature the distance stays below the radius of curvature everywhere
-//!    ([`ChainOffsetError::NotRegular`]).
+//! 1. **Moved pieces.** A line is moved along its normal and a circle about its centre to another radius, in closed
+//!    form in space; every other curve in the parameter plane of the plane by [`Offsets`], as a fit of its points at
+//!    the distance. The moved piece keeps the parameter of its piece, and its corners and its curve between them are
+//!    taken from that one form. It must be regular over the whole range of its piece: on the side of its centre of
+//!    curvature the distance stays below the radius of curvature everywhere ([`ChainOffsetError::NotRegular`]).
 //! 2. **Corners.** At the corner K between a piece and the next, with the unit tangent a arriving and l leaving:
 //!
 //!    | Corner | Decided by | Joint |
@@ -34,11 +34,16 @@
 //! 6. **Length.** After both of its corners are joined, a moved piece runs from the joint at its start to the joint
 //!    at its end in the direction of its piece; where the joints meet or pass each other the piece has no offset
 //!    ([`ChainOffsetError::Vanishes`]).
+//! 7. **Points of the joints.** Each joint is one point, which both pieces that meet there share
+//!    ([`MovedPiece::start`], [`MovedPiece::end`]): at a crossing the crossing, at a tangent corner the point half way
+//!    between the two moved points, at a round join the moved end of the piece it starts at and the moved start of
+//!    the piece it ends at, at an end of an open chain the end of the moved piece.
 //!
 //! **Cost** for a chain of n pieces with c corners that are no tangents: per piece a moved curve between its joints
-//! (closed forms for lines and circles, a fit otherwise); per corner two moved points and the crossings of the moved
-//! neighbours, closed forms for lines and circles (at most two candidates), an intersection of curves per pair of
-//! parts otherwise; per other piece at such a corner one more fit over its range. The pieces are allocated once.
+//! (closed forms for lines and circles, which evaluate no surface; a fit otherwise); per corner two moved points and
+//! the crossings of the moved neighbours, closed forms for lines and circles (at most two candidates), an intersection
+//! of curves per pair of parts otherwise; per other piece at such a corner one more fit over its range. The pieces are
+//! allocated once.
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
@@ -77,14 +82,19 @@ pub enum MovedFrom {
 
 /// A piece of the offset of a chain: the moved curve of a piece between its two joints, or the arc of a round join.
 ///
-/// Invariant: the piece runs in the direction of the chain; it lies in the plane of the offset. Established by
-/// [`GeometricAlgorithmsChain::offset_in`].
+/// Invariant: the piece runs in the direction of the chain; it lies in the plane of the offset; `start` and `end` lie
+/// at the ends of its curve within the linear resolution, and the `end` of a piece is the `start` of the next, the
+/// same point. Established by [`GeometricAlgorithmsChain::offset_in`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct MovedPiece {
     /// The curve in space over its range, in the direction of the chain.
     pub piece: ChainPiece,
     /// The piece or corner of the chain it comes from.
     pub from: MovedFrom,
+    /// The point of the joint at its start in the direction of the chain (step 7 of the module).
+    pub start: Vec3,
+    /// The point of the joint at its end in the direction of the chain.
+    pub end: Vec3,
 }
 
 /// Why a chain has no offset by a distance ([`GeometricAlgorithmsChain::offset_in`]). A corner is named by the index
@@ -171,6 +181,123 @@ struct Crossing {
     on_leaving: f64,
 }
 
+/// A piece of a chain moved by the distance (step 1 of the module).
+///
+/// Invariant: a moved line or circle has the parameter of its piece, the moved point of the piece at t being the point
+/// of the curve at t. Established by [`MovedCurve::of`].
+struct MovedCurve<'a> {
+    /// The index of the piece in the chain.
+    index: usize,
+    /// The distance to the left of the curve of the piece.
+    side: f64,
+    /// The moved curve.
+    form: MovedForm<'a>,
+}
+
+/// The form of a moved piece ([`MovedCurve`]).
+enum MovedForm<'a> {
+    /// A line moved along its normal, with the direction of its piece.
+    Line(Line),
+    /// A circle moved about its centre to another radius, in the frame of its piece.
+    Circle(Circle),
+    /// Every other curve: the offsets of its curve in the parameter plane of the plane, the surface of that plane.
+    Fitted(Offsets<'a>, &'a Surface),
+}
+
+impl<'a> MovedCurve<'a> {
+    /// The piece `piece` with the index `index` moved by `side` to the left of its curve, in the plane `surface` with
+    /// the normal `normal`, where `flat` is its curve in the parameter plane.
+    ///
+    /// # Errors
+    /// [`ChainOffsetError::NotRegular`] for a circle whose radius the distance reaches on the side of its centre,
+    /// within the linear resolution, and for another curve whose offsets cannot be formed.
+    ///
+    /// # Cost
+    /// O(1) for a line or a circle; for another curve that of [`GeometricAlgorithmsPCurve::offsets_on`].
+    fn of(
+        piece: &ChainPiece,
+        index: usize,
+        flat: &'a PCurve,
+        surface: &'a Surface,
+        normal: Vec3,
+        side: f64,
+    ) -> Result<MovedCurve<'a>, ChainOffsetError> {
+        let form = match &piece.curve {
+            Curve::Line(line) => {
+                let left = normal.cross(line.direction());
+                MovedForm::Line(Line::new(line.origin() + left * side, line.direction()))
+            }
+            Curve::Circle(circle) => {
+                // A circle runs counterclockwise about the z axis of its frame: to its left lies its centre where that
+                // axis is the normal of the plane, and its outside where it is the opposite.
+                let towards_normal = compare_exact(
+                    circle.frame().z().dot(normal),
+                    0.0,
+                    "the cosine between the axis of a circle in a plane and the normal of the plane, ±1",
+                ) == Ordering::Greater;
+                let inward = if towards_normal { side } else { -side };
+                match compare_with_tolerance(inward, circle.radius(), LINEAR_RESOLUTION) {
+                    Comparison::Less => MovedForm::Circle(Circle::new(*circle.frame(), circle.radius() - inward)),
+                    Comparison::Within | Comparison::Greater => {
+                        return Err(ChainOffsetError::NotRegular { piece: index });
+                    }
+                }
+            }
+            _ => MovedForm::Fitted(
+                flat.offsets_on(surface, piece.t0, piece.t1)
+                    .map_err(|_| ChainOffsetError::NotRegular { piece: index })?,
+                surface,
+            ),
+        };
+        Ok(MovedCurve { index, side, form })
+    }
+
+    /// Why the moved piece has no point or no curve.
+    fn not_regular(&self) -> ChainOffsetError {
+        ChainOffsetError::NotRegular { piece: self.index }
+    }
+
+    /// The moved point at the parameter `t` of the piece, in space.
+    ///
+    /// # Errors
+    /// [`ChainOffsetError::NotRegular`] where the offsets of a curve that is no line and no circle have no point there.
+    ///
+    /// # Cost
+    /// O(1) for a line or a circle; for another curve that of [`Offsets::point`].
+    fn point(&self, t: f64) -> Result<Vec3, ChainOffsetError> {
+        match &self.form {
+            MovedForm::Line(line) => Ok(line.eval(t)),
+            MovedForm::Circle(circle) => Ok(circle.eval(t)),
+            MovedForm::Fitted(offsets, surface) => offsets
+                .point(t, self.side)
+                .map(|q| surface.eval(q.uv.x, q.uv.y))
+                .map_err(|_| self.not_regular()),
+        }
+    }
+
+    /// The moved piece over [`lo`, `hi`] of the parameter of its piece as a piece of a chain in space, run against its
+    /// curve where `reversed`; for `closed` the whole of a closed piece, whose range that is.
+    ///
+    /// # Errors
+    /// [`ChainOffsetError::NotRegular`] where the fit of a curve that is no line and no circle fails.
+    ///
+    /// # Cost
+    /// O(1) for a line or a circle; for another curve that of [`Offsets::curve`].
+    fn piece(&self, lo: f64, hi: f64, reversed: bool, closed: bool) -> Result<ChainPiece, ChainOffsetError> {
+        match &self.form {
+            MovedForm::Line(line) => Ok(ChainPiece::new(Curve::Line(*line), lo, hi, reversed)),
+            MovedForm::Circle(circle) => Ok(ChainPiece::new(Curve::Circle(*circle), lo, hi, reversed)),
+            MovedForm::Fitted(offsets, surface) => {
+                let foot = |t: f64| Foot { t, distance: self.side };
+                let (moved, _) = offsets
+                    .curve(foot(lo), foot(hi), closed)
+                    .map_err(|_| self.not_regular())?;
+                Ok(in_space(&moved, surface, lo, hi, reversed))
+            }
+        }
+    }
+}
+
 /// See [`crate::GeometricAlgorithmsChain::offset_in`].
 pub(crate) fn offset_in(
     chain: &CurveChain,
@@ -196,18 +323,15 @@ pub(crate) fn offset_in(
                 .0
         })
         .collect();
-    let offsets = flat
-        .iter()
-        .zip(pieces)
-        .enumerate()
-        .map(|(piece, (c, p))| {
-            c.offsets_on(&surface, p.t0, p.t1)
-                .map_err(|_| ChainOffsetError::NotRegular { piece })
-        })
-        .collect::<Result<Vec<Offsets<'_>>, ChainOffsetError>>()?;
     // The distance to the left of the curve of a piece: a piece run against its curve has the left of the chain on the
     // right of its curve.
     let side = |i: usize| if pieces[i].reversed { -distance } else { distance };
+    let moved = flat
+        .iter()
+        .zip(pieces)
+        .enumerate()
+        .map(|(i, (c, p))| MovedCurve::of(p, i, c, &surface, normal, side(i)))
+        .collect::<Result<Vec<MovedCurve<'_>>, ChainOffsetError>>()?;
     let lever = distance.abs();
     let extent = pieces
         .iter()
@@ -216,22 +340,13 @@ pub(crate) fn offset_in(
         + lever;
     if chain.is_closed() && n == 1 {
         let p = &pieces[0];
-        let (from, to) = (
-            Foot {
-                t: p.t0,
-                distance: side(0),
-            },
-            Foot {
-                t: p.t1,
-                distance: side(0),
-            },
-        );
-        let (moved, _) = offsets[0]
-            .curve(from, to, true)
-            .map_err(|_| ChainOffsetError::NotRegular { piece: 0 })?;
+        let piece = moved[0].piece(p.t0, p.t1, p.reversed, true)?;
+        let joint = piece.start();
         return Ok(vec![MovedPiece {
-            piece: in_space(&moved, &surface, p.t0, p.t1, p.reversed),
+            piece,
             from: MovedFrom::Piece(0),
+            start: joint,
+            end: joint,
         }]);
     }
     // Per piece the parameters of its joints, at its start and at its end in the direction of the chain.
@@ -239,6 +354,9 @@ pub(crate) fn offset_in(
         .iter()
         .map(|p| (p.start_parameter(), p.end_parameter()))
         .collect();
+    // Per piece the points of its joints at its start and at its end (step 7 of the module); none at the ends of an
+    // open chain, which are the ends of its moved piece.
+    let mut joints: Vec<(Option<Vec3>, Option<Vec3>)> = vec![(None, None); n];
     // The arcs of round joins, ascending by their corner.
     let mut rounds: Vec<MovedPiece> = Vec::new();
     // Per piece that is neither a line nor a circle the parts of its moved neighbour, built at its first corner.
@@ -248,17 +366,14 @@ pub(crate) fn offset_in(
     let corners = if chain.is_closed() { n } else { n - 1 };
     for k in 0..corners {
         let (i, j) = (k, (k + 1) % n);
-        let moved = |p: usize, t: f64| {
-            offsets[p]
-                .point(t, side(p))
-                .map(|q| q.uv)
-                .map_err(|_| ChainOffsetError::NotRegular { piece: p })
-        };
         let (end, start) = (
-            moved(i, pieces[i].end_parameter())?,
-            moved(j, pieces[j].start_parameter())?,
+            moved[i].point(pieces[i].end_parameter())?,
+            moved[j].point(pieces[j].start_parameter())?,
         );
         if end.coincides(start, LINEAR_RESOLUTION) {
+            let joint = end + (start - end) * 0.5;
+            joints[i].1 = Some(joint);
+            joints[j].0 = Some(joint);
             continue;
         }
         let arriving = tangent(&flat[i], &pieces[i], pieces[i].end_parameter());
@@ -273,43 +388,35 @@ pub(crate) fn offset_in(
         let outer = turns_left != to_left;
         if outer && join == Join::Round {
             let corner = pieces[i].end();
-            let from = surface.eval(end.x, end.y);
-            let to = surface.eval(start.x, start.y);
             let axis = if turns_left { normal } else { -normal };
-            let frame = Frame::new(corner, axis, from - corner).expect("a moved end lies off its corner");
-            let opening = representative_up_to(frame.local(to).azimuth(), TAU, TAU);
+            let frame = Frame::new(corner, axis, end - corner).expect("a moved end lies off its corner");
+            let opening = representative_up_to(frame.local(start).azimuth(), TAU, TAU);
             rounds.push(MovedPiece {
                 piece: ChainPiece::new(Curve::Circle(Circle::new(frame, lever)), 0.0, opening, false),
                 from: MovedFrom::Corner(k),
+                start: end,
+                end: start,
             });
+            joints[i].1 = Some(end);
+            joints[j].0 = Some(start);
             continue;
         }
         for p in [i, j] {
-            if general[p].is_none() && !matches!(pieces[p].curve, Curve::Line(_) | Curve::Circle(_)) {
-                let parts = general_arm(&pieces[p], &offsets[p], &surface, normal, side(p), extent);
+            if general[p].is_none()
+                && let MovedForm::Fitted(offsets, _) = &moved[p].form
+            {
+                let parts = general_arm(&pieces[p], offsets, &surface, normal, side(p), extent);
                 general[p] = Some(parts.ok_or(ChainOffsetError::NotRegular { piece: p })?);
             }
         }
-        let arriving_arm = arm(
-            &pieces[i],
-            normal,
-            side(i),
-            i,
-            pieces[i].end_parameter(),
-            general[i].as_deref(),
-        )?;
-        let leaving_arm = arm(
-            &pieces[j],
-            normal,
-            side(j),
-            j,
-            pieces[j].start_parameter(),
-            general[j].as_deref(),
-        )?;
+        let arriving_arm = arm(&moved[i], pieces[i].end_parameter(), general[i].as_deref());
+        let leaving_arm = arm(&moved[j], pieces[j].start_parameter(), general[j].as_deref());
         let at = nearest(pieces[i].end(), &arriving_arm, &leaving_arm, normal, lever)
             .ok_or(ChainOffsetError::NoCrossing { corner: k })?;
         feet[i].1 = at.on_arriving;
         feet[j].0 = at.on_leaving;
+        joints[i].1 = Some(at.position);
+        joints[j].0 = Some(at.position);
     }
     let mut out = Vec::with_capacity(n + rounds.len());
     let mut rounds = rounds.into_iter().peekable();
@@ -321,21 +428,12 @@ pub(crate) fn offset_in(
             Comparison::Less => {}
             Comparison::Within | Comparison::Greater => return Err(ChainOffsetError::Vanishes { piece: i }),
         }
-        let (moved, _) = offsets[i]
-            .curve(
-                Foot {
-                    t: lo,
-                    distance: side(i),
-                },
-                Foot {
-                    t: hi,
-                    distance: side(i),
-                },
-                false,
-            )
-            .map_err(|_| ChainOffsetError::NotRegular { piece: i })?;
+        let piece = moved[i].piece(lo, hi, p.reversed, false)?;
+        let (start, end) = joints[i];
         out.push(MovedPiece {
-            piece: in_space(&moved, &surface, lo, hi, p.reversed),
+            start: start.unwrap_or_else(|| piece.start()),
+            end: end.unwrap_or_else(|| piece.end()),
+            piece,
             from: MovedFrom::Piece(i),
         });
         if let Some(round) = rounds.next_if(|r| r.from == MovedFrom::Corner(i)) {
@@ -376,60 +474,30 @@ fn in_space(moved: &PCurve, surface: &Surface, lo: f64, hi: f64, reversed: bool)
     }
 }
 
-/// The moved neighbour of a corner made of `piece` moved by `side` to the left of its curve (step 3 of the module), as
-/// parts in space in `normal`'s plane, `at` the parameter of the piece at the corner: its whole moved line, or its
-/// whole moved circle over the angles within half a turn of `at`; for any other curve `general`, the parts
-/// [`general_arm`] built.
+/// The moved neighbour of a corner made of the moved piece `moved` (step 3 of the module), as parts in space, `at` the
+/// parameter of the piece at the corner: its whole moved line, or its whole moved circle over the angles within half a
+/// turn of `at`; for any other curve `general`, the parts [`general_arm`] built.
 ///
 /// # Preconditions
 /// `general` holds the parts of a piece that is neither a line nor a circle.
 ///
-/// # Errors
-/// [`ChainOffsetError::NotRegular`] with `index` for a circle whose radius the distance reaches on the side of its
-/// centre, within the linear resolution.
-///
 /// # Cost
 /// O(1), a clone of the parts.
-fn arm(
-    piece: &ChainPiece,
-    normal: Vec3,
-    side: f64,
-    index: usize,
-    at: f64,
-    general: Option<&[Part]>,
-) -> Result<Vec<Part>, ChainOffsetError> {
-    match &piece.curve {
-        Curve::Line(line) => {
-            let left = normal.cross(line.direction());
-            Ok(vec![Part {
-                curve: Curve::Line(Line::new(line.origin() + left * side, line.direction())),
-                range: (f64::NEG_INFINITY, f64::INFINITY),
-                scale: 1.0,
-                shift: 0.0,
-            }])
-        }
-        Curve::Circle(circle) => {
-            // A circle runs counterclockwise about the z axis of its frame: to its left lies its centre where that axis
-            // is the normal of the plane, and its outside where it is the opposite.
-            let towards_normal = compare_exact(
-                circle.frame().z().dot(normal),
-                0.0,
-                "the cosine between the axis of a circle in a plane and the normal of the plane, ±1",
-            ) == Ordering::Greater;
-            let inward = if towards_normal { side } else { -side };
-            match compare_with_tolerance(inward, circle.radius(), LINEAR_RESOLUTION) {
-                Comparison::Less => Ok(vec![Part {
-                    curve: Curve::Circle(Circle::new(*circle.frame(), circle.radius() - inward)),
-                    range: (at - PI, at + PI),
-                    scale: 1.0,
-                    shift: 0.0,
-                }]),
-                Comparison::Within | Comparison::Greater => Err(ChainOffsetError::NotRegular { piece: index }),
-            }
-        }
-        _ => Ok(general
+fn arm(moved: &MovedCurve<'_>, at: f64, general: Option<&[Part]>) -> Vec<Part> {
+    let whole = |curve: Curve, range: (f64, f64)| {
+        vec![Part {
+            curve,
+            range,
+            scale: 1.0,
+            shift: 0.0,
+        }]
+    };
+    match &moved.form {
+        MovedForm::Line(line) => whole(Curve::Line(*line), (f64::NEG_INFINITY, f64::INFINITY)),
+        MovedForm::Circle(circle) => whole(Curve::Circle(*circle), (at - PI, at + PI)),
+        MovedForm::Fitted(..) => general
             .expect("the parts of a piece that is no line and no circle are built before")
-            .to_vec()),
+            .to_vec(),
     }
 }
 
@@ -812,6 +880,42 @@ mod tests {
             assert_eq!(moved.len(), 2);
             assert!(moved[0].piece.end().dist(at(0.0, 1.0)) < CLOSE);
             assert!(moved[1].piece.start().dist(at(0.0, 1.0)) < CLOSE);
+        }
+    }
+
+    #[test]
+    fn neighbours_share_the_point_of_their_joint() {
+        // A slot run counterclockwise: two tangent corners at the ends of the arc, two corners of a quarter turn.
+        // Inward (to the left) the corners are crossings; outward they are mitres or round joins.
+        let pieces = vec![
+            line(at(0.0, 0.0), at(10.0, 0.0)),
+            arc(at(10.0, 5.0), 5.0, -FRAC_PI_2, FRAC_PI_2),
+            line(at(10.0, 10.0), at(0.0, 10.0)),
+            line(at(0.0, 10.0), at(0.0, 0.0)),
+        ];
+        for (closed, distance, join) in [
+            (true, 1.0, Join::Mitre),
+            (true, -1.0, Join::Mitre),
+            (true, -1.0, Join::Round),
+            (false, 1.0, Join::Round),
+        ] {
+            let moved = offset(pieces.clone(), closed, distance, join).expect("an offset");
+            let n = moved.len();
+            let joints = if closed { n } else { n - 1 };
+            for k in 0..joints {
+                assert_eq!(
+                    moved[k].end,
+                    moved[(k + 1) % n].start,
+                    "joint {k} by {distance}, {join:?}"
+                );
+            }
+            for m in &moved {
+                assert!(m.start.dist(m.piece.start()) < CLOSE && m.end.dist(m.piece.end()) < CLOSE);
+            }
+            if !closed {
+                assert_eq!(moved[0].start, moved[0].piece.start());
+                assert_eq!(moved[n - 1].end, moved[n - 1].piece.end());
+            }
         }
     }
 

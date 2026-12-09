@@ -67,7 +67,7 @@ const RESULT_OPTIONS: readonly IconSelectOption<ResultKind>[] = [
   { value: 'surface', label: 'toolBody.result.surface', tip: 'toolBody.result.surfaceTip', icon: 'sheetBody' },
 ];
 
-/** What every feature but a loft can build of its profile; a loft has no wall. */
+/** What a loft can build of its sections: solids or sheets; a loft has no wall. */
 export const LOFT_RESULTS: readonly ResultKind[] = ['solid', 'surface'];
 
 const WALL_SIDES: readonly ChoiceOption<WallSide>[] = [

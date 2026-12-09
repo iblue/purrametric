@@ -306,8 +306,8 @@ impl Derived {
             } else {
                 self.points[end].key.clone()
             };
-            let start = out.point(start_key, m.piece.start());
-            let end = out.point(end_key, m.piece.end());
+            let start = out.point(start_key, m.start);
+            let end = out.point(end_key, m.end);
             let geometry = match &m.piece.curve {
                 Curve::Line(_) => EntityGeometry::Line(LineEntity { start, end }),
                 Curve::Circle(c) => {
@@ -338,8 +338,8 @@ impl Derived {
             let corner_key = &self.points[self.travel(chain.pieces[k]).1].key;
             let center = out.point(role(Token::Center, corner_key), c.frame().origin());
             let mid = out.point(role(Token::Mid, corner_key), middle(&m.piece));
-            let start = out.point(role(Token::End, key_of(k)), m.piece.start());
-            let end = out.point(role(Token::Start, key_of(j)), m.piece.end());
+            let start = out.point(role(Token::End, key_of(k)), m.start);
+            let end = out.point(role(Token::Start, key_of(j)), m.end);
             let mut sources = key_of(k).sources.clone();
             sources.extend(key_of(j).sources.iter().cloned());
             out.entity(

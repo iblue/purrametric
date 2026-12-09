@@ -2351,8 +2351,9 @@ pub trait GeometricAlgorithmsChain {
     /// - `join`: how the outer side of a corner is closed.
     ///
     /// # Returns
-    /// The moved pieces in the order and direction of the chain, each with the piece or the corner it comes from
-    /// ([`MovedPiece`]); a closed chain gives a closed offset, an open one an open offset.
+    /// The moved pieces in the order and direction of the chain, each with the piece or the corner it comes from and
+    /// the points of its joints, which neighbours share ([`MovedPiece`]); a closed chain gives a closed offset, an open
+    /// one an open offset.
     ///
     /// # Preconditions
     /// The chain lies in `plane` within the linear resolution and every piece is regular over its range; `distance`
@@ -2366,9 +2367,9 @@ pub trait GeometricAlgorithmsChain {
     /// other.
     ///
     /// # Cost
-    /// Per piece a moved curve between its joints, in closed form for a line and a circle and a fit otherwise; per
-    /// corner that is no tangent the crossings of the moved neighbours, in closed form where both are lines and
-    /// circles, and a fit of each other piece there.
+    /// Per piece a moved curve between its joints, in closed form for a line and a circle (no evaluation of the
+    /// plane) and a fit otherwise; per corner that is no tangent the crossings of the moved neighbours, in closed form
+    /// where both are lines and circles, and a fit of each other piece there.
     ///
     /// # Examples
     /// ```
@@ -2383,8 +2384,9 @@ pub trait GeometricAlgorithmsChain {
     /// let along_y = ChainPiece::new(Curve::Line(Line::new(Vec3::new(10.0, 0.0, 0.0), Vec3::Y)), 0.0, 10.0, false);
     /// let chain = CurveChain::new(vec![along_x, along_y], false);
     /// let moved = chain.offset_in(&plane, 2.0, Join::Mitre).expect("an offset");
-    /// assert!(moved[0].piece.end().dist(Vec3::new(8.0, 2.0, 0.0)) < 1e-9);
-    /// assert!(moved[1].piece.start().dist(Vec3::new(8.0, 2.0, 0.0)) < 1e-9);
+    /// assert!(moved[0].end.dist(Vec3::new(8.0, 2.0, 0.0)) < 1e-9);
+    /// // Both pieces share the point of their joint.
+    /// assert_eq!(moved[0].end, moved[1].start);
     /// ```
     fn offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError>;
 }
