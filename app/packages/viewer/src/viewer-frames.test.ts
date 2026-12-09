@@ -213,6 +213,24 @@ describe('the frames of the viewer', () => {
     expect(drawnFrames(fake)).toBe(drawn + 1);
   });
 
+  it('paints the overlay again when the kinds to pick change, as it shows the pickable sketch points', () => {
+    const { viewer, fake } = viewerOnFakes();
+    viewer.setCage(cubeCage());
+    runUntilRest();
+    let painted = 0;
+    viewer.addOverlay(() => {
+      painted += 1;
+    });
+    runUntilRest();
+    const drawn = drawnFrames(fake);
+    const before = painted;
+    viewer.setPickable(['sketchPoint']);
+    expect(frameAsked()).toBe(true);
+    runUntilRest();
+    expect(painted).toBe(before + 1);
+    expect(drawnFrames(fake)).toBe(drawn);
+  });
+
   it('paints the overlay in a frame whose draw the GPU holds back, once per change, and with the draw that follows', () => {
     const { viewer, fake } = viewerOnFakes();
     viewer.setCage(cubeCage());

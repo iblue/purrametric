@@ -461,6 +461,8 @@ class ViewerImpl implements Viewer {
 
   setPickable(kinds: readonly PickKind[]): void {
     this.pickable = new Set(kinds);
+    // The overlay shows the sketch points while they can be picked.
+    this.requestPaint();
   }
 
   pick(at: ScreenPoint): PickHit | null {

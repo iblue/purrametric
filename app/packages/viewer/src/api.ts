@@ -771,7 +771,10 @@ export interface Viewer {
    * O(t) for the t triangles of the faces whose boxes the ray to the point passes.
    */
   occluded(point: Vec3): boolean;
-  /** Restricts picking to the given kinds; an empty list turns picking off. */
+  /**
+   * Restricts picking to the given kinds; an empty list turns picking off. The overlay is painted again, as it shows the
+   * sketch points while they can be picked.
+   */
   setPickable(kinds: readonly PickKind[]): void;
   /** The pickable object under a screen position, nearest to the camera, or none. */
   pick(at: ScreenPoint): PickHit | null;
