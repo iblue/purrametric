@@ -255,9 +255,9 @@ pub trait AnalysisBodyRef {
     /// (a target near the rounding of the coordinates).
     ///
     /// # Cost
-    /// Per face the triangulation of its sampled boundary; per triangle and per side on a lane at least 225
-    /// evaluations of the surface with its first derivatives, more where the quadrature subdivides. The faces in
-    /// parallel.
+    /// Per face the triangulation of its sampled boundary; per triangle and per side on a lane at least 49
+    /// evaluations of the surface with its first derivatives (225 where the integrand is not nearly polynomial over
+    /// it), more where the quadrature subdivides. The faces in parallel.
     fn mass_properties(self, target: f64) -> Result<MassProperties, SolveError>;
 
     /// The area of the faces of a sheet or a solid, as for [`AnalysisBodyRef::mass_properties`]; `target` bounds

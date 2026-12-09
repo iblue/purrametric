@@ -665,7 +665,7 @@ pub(crate) fn face_density_integral<T: Integrand>(
         let (t0, dt) = (side.t.0, side.t.1 - side.t.0);
         let (start, chord) = (side.uv.0, side.uv.1 - side.uv.0);
         // The rule for rectangles runs through its nodes column by column: the curve at τ is evaluated once per
-        // column, not once per node (15 times fewer evaluations of a fitted curve), with the same values.
+        // column, not once per node (7 or 15 times fewer evaluations of a fitted curve), with the same values.
         let mut column: Option<(f64, Vec2, Vec2, Vec2)> = None;
         // Across a kink the density jumps: a column between chord and curve is integrated in its cells between the
         // kinks, whose bounds are where the column crosses them.

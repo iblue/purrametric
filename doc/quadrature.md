@@ -8,6 +8,8 @@ Every integral of the kernel (area, mass properties, area sensitivity, arc lengt
 
 **The target of an integration is a bound on the sum of the error estimates of all its pieces.** As long as the sum is above it, the piece with the largest estimate is split (interval halved, cell quartered). Not: each piece against its share of the target by length or area. The share by area demands of a cell that covers a kink of the integrand along a line an error in proportion to its area; but its error falls only with h³ (kink like |x|, cell of width h), its share with h², so that the width of the cells at the line becomes proportional to the target and their number inversely proportional. With the sum as the bound, the cells along the line carry the target together: error g · h² · L ≤ target, the number of cells grows only with the square root of the reciprocal of the target.
 
+**A piece is refined in degree before it is split.** Every piece is integrated by nested rules, each of which evaluates only the nodes the one before did not: first the 7-point Gauss rule (49 nodes on a cell, the tensor product), then the 15-point Kronrod rule (225 nodes, of which 176 are new). Each stage returns its higher rule and estimates the error of its lower one: the Gauss stage by the difference to the interpolatory rule on five of the Gauss nodes (0, ±0.7415, ±0.9491, degree 5; of the three symmetric choices of five Gauss nodes the only one with positive weights), the Kronrod stage by |K15 − G7| as before. The piece with the largest estimate goes from the Gauss to the Kronrod stage; only at the Kronrod stage is it split. A piece over which the integrand is nearly a polynomial of low degree (every cell of a plane, where the moments are of degree 4 and 3 in the coordinates of the square; a small part of a triangle in a span of a fitted surface; a side whose curve is its chord) is done with the 49 nodes. A piece that needs the Kronrod rule costs the same 225 evaluations as before, and its estimate is the same. The estimate of each stage is the error of a rule of lower degree than the one it returns (5 for 13, 13 for 23), as it was at the single stage: for an integrand smooth over the piece the error of the lower rule exceeds that of the higher by orders, so the estimate overstates the error of what is returned at both stages.
+
 **An integration can start with several pieces** (the parts of a triangle in the cells of the spans of a surface, `integrate_triangle_in_cells`). They share the target by the same rule, and each piece brings a budget of `QUADRATURE_MAX_INTERVALS` splits; the budget is a bound on the cost that must not depend on the number of spans.
 
 **A target can be relative** (`QuadratureTarget::relative_or_absolute`): the sum of the estimates at most the larger of an absolute bound and a share of the magnitude of the integral (largest component). That is the target of a quantity needed to a number of digits, independent of its size; the absolute bound keeps an integral near 0 from chasing the rounding noise of its integrand. A share of a target (`QuadratureTarget::share`) divides the absolute bound and keeps the relative share: parts that each meet their target together meet the target of the whole if their integrals have one sign; otherwise the absolute bound plus the relative share of the sum of their magnitudes.
@@ -42,6 +44,23 @@ Runs (`--jobs 6`, comparison with `kernel/library/results` on main):
 | 500 parts `Correct` on main | 500 `Correct`, 93.5 s | 500 `Correct`, 93.1 s |
 | 10 parts `Built` with wrong area | 10 `Built` | 10 `Built`, tolerance different at most in the 6th digit |
 | 306 parts of the original run (35 with S, 265 `Correct`, 6 `Built` with area), `--jobs 4` | – | no regression, 1 better (00297350); 34 of the 35 now fail at the STEP reader (`SURFACE_OF_LINEAR_EXTRUSION`) |
+
+## Measurement (2026-12-09, the nested stages)
+
+Evaluations of the surface by the area and the mass properties of all part tests (`every_part_test_of_the_repository_passes`), by the kind of the surface, triangles and sides on lanes:
+
+| Surface | triangles | evaluations per triangle, before / after | sides | evaluations per side, before / after |
+|---|---|---|---|---|
+| plane | 55,401 | 225 / 49 | 60,877 | 336 / 178 |
+| cylinder | 47,638 | 237 / 194 | 51,490 | 396 / 93 |
+| sphere | 3,312 | 1005 / 856 | 3,367 | 2039 / 498 |
+| torus | 13,222 | 506 / 434 | 15,030 | 822 / 214 |
+| NURBS | 20,487 | 3167 / 1556 | 39,123 | 304 / 70 |
+| blend | 11,487 | 9660 / 3475 | 14,885 | 2791 / 991 |
+| loft | 2,464 | 2259 / 1096 | 3,224 | 1415 / 318 |
+| all | | 347 M evaluations / 140 M | | |
+
+A triangle on a blend is cut into 43 parts in the span areas of its surface on average, on a NURBS surface into 15; at the Gauss stage a part costs 49 evaluations, so most of what is left there is the number of parts. All part tests pass with their snapshots unchanged within their tolerances.
 
 ## Open points
 

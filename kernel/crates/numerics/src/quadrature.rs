@@ -2,9 +2,16 @@
 //! ([`Integrand`]).
 //!
 //! Every rule estimates its own error. While the estimates of all pieces of an integration sum to more than its
-//! target, the piece with the largest estimate is subdivided; the target bounds the sum, so that the pieces are spent
+//! target, the piece with the largest estimate is refined; the target bounds the sum, so that the pieces are spent
 //! where the integrand is rough, not spread by size. Ties are broken by the order in which the pieces were made, and
 //! the results are summed in that order, so that the sum is the same on every platform.
+//!
+//! A piece is integrated by nested rules in two stages: first by the 7-point Gauss rule (on a cell its tensor
+//! product, 49 nodes), whose error is estimated by its difference to the lower rule on five of its nodes; refined, it
+//! is taken on by the 15-point Kronrod rule (225 nodes on a cell), which evaluates only the nodes the Gauss rule did
+//! not, its error estimated by its difference to the Gauss rule. Only a piece at the second stage is subdivided. Each
+//! stage returns the higher of its two rules and estimates the error of the lower one, so that a piece nearly
+//! polynomial over its extent (a plane, a small cell of a smooth surface) is done with the Gauss nodes alone.
 //!
 //! Comparisons with operators: the error estimates of the pieces against each other and their sum against the target.
 //! They decide where to refine, and the result carries the target it reached.
@@ -64,24 +71,131 @@ const GAUSS_WEIGHTS: [f64; 4] = [
 /// Number of nodes of the Kronrod rule.
 const KRONROD_POINTS: usize = 2 * KRONROD_NODES.len() - 1;
 
-/// The highest degree of a polynomial the 15-point Kronrod rule integrates exactly ([`Quadrature::kronrod`]): 3n + 1
-/// for the Kronrod extension of the n-point Gauss rule with n = 7 odd, from the mathematics of the rule.
-pub const KRONROD_EXACT_DEGREE: usize = 3 * (KRONROD_NODES.len() - 1) + 1;
+/// The entries of [`KRONROD_NODES`] that, with their mirror images, are the nodes of the lower rule that estimates the
+/// error of the Gauss rule ([`LOWER_WEIGHTS`]): 0, ±0.7415 and ±0.9491, five of the seven Gauss nodes.
+const LOWER_ENTRIES: [usize; 3] = [1, 3, 7];
 
-/// The Kronrod nodes on [−1, 1] in ascending order with the Kronrod weight and the Gauss weight (0 off the Gauss
-/// nodes).
-fn kronrod_rule() -> [(f64, f64, f64); KRONROD_POINTS] {
+/// Weights of the lower rule at the entries [`LOWER_ENTRIES`] of [`KRONROD_NODES`]: the interpolatory rule on five
+/// of the seven Gauss nodes, exact for polynomials of degree up to 5, for its difference to the Gauss rule as the
+/// estimate of the error of the Gauss rule (a null rule of degree 5 on the Gauss nodes). Of the three symmetric
+/// subsets of five Gauss nodes, those without ±0.4058 are the one whose weights are all positive. With a² and b² the
+/// squares of the outer nodes, from ∫ 1, ∫ x² and ∫ x⁴ over [−1, 1].
+const LOWER_WEIGHTS: [f64; 3] = {
+    let (a, b) = (KRONROD_NODES[LOWER_ENTRIES[1]], KRONROD_NODES[LOWER_ENTRIES[0]]);
+    let (a2, b2) = (a * a, b * b);
+    let inner = (b2 / 3.0 - 1.0 / 5.0) / (a2 * (b2 - a2));
+    let outer = (1.0 / 5.0 - a2 / 3.0) / (b2 * (b2 - a2));
+    [outer, inner, 2.0 - 2.0 * inner - 2.0 * outer]
+};
+
+/// A node of the nested rules on [−1, 1] with its weight in each of them, 0 in a rule it is no node of.
+#[derive(Clone, Copy, Debug)]
+struct Node {
+    /// The place on [−1, 1].
+    x: f64,
+    /// The weight in the 15-point Kronrod rule.
+    kronrod: f64,
+    /// The weight in the 7-point Gauss rule.
+    gauss: f64,
+    /// The weight in the lower rule of five points ([`LOWER_WEIGHTS`]).
+    lower: f64,
+    /// The stage at which the node is evaluated: that of the Gauss rule for its nodes, else that of the Kronrod rule.
+    stage: Stage,
+}
+
+/// The stage of a piece of an adaptive integration: which of the nested rules it has been evaluated by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// The nodes of the Gauss rule: the integral by the Gauss rule, its error estimated against the lower rule.
+    Gauss,
+    /// All nodes of the Kronrod rule: the integral by the Kronrod rule, its error estimated against the Gauss rule.
+    Kronrod,
+}
+
+/// The sums of the values of an integrand at the nodes of a piece evaluated so far, each times its weight in one of
+/// the nested rules and the measure of the piece.
+#[derive(Clone, Copy, Debug)]
+struct Sums<T> {
+    lower: T,
+    gauss: T,
+    kronrod: T,
+}
+
+impl<T: Integrand> Sums<T> {
+    const ZERO: Sums<T> = Sums {
+        lower: T::ZERO,
+        gauss: T::ZERO,
+        kronrod: T::ZERO,
+    };
+
+    /// Adds `value` with the weights `weights` (lower, Gauss, Kronrod).
+    fn add(&mut self, value: T, weights: (f64, f64, f64)) {
+        self.lower = self.lower.plus(value.times(weights.0));
+        self.gauss = self.gauss.plus(value.times(weights.1));
+        self.kronrod = self.kronrod.plus(value.times(weights.2));
+    }
+
+    /// The sums of `self` and `other`, each times `factor` (the measure of a piece).
+    fn plus_scaled(self, other: Sums<T>, factor: f64) -> Sums<T> {
+        Sums {
+            lower: self.lower.plus(other.lower.times(factor)),
+            gauss: self.gauss.plus(other.gauss.times(factor)),
+            kronrod: self.kronrod.plus(other.kronrod.times(factor)),
+        }
+    }
+
+    /// The integral of a piece evaluated through `stage` and the estimate of its error: the higher rule of the stage,
+    /// and the magnitude of its difference to the lower one.
+    fn result(&self, stage: Stage) -> (T, f64) {
+        let (higher, lower) = match stage {
+            Stage::Gauss => (self.gauss, self.lower),
+            Stage::Kronrod => (self.kronrod, self.gauss),
+        };
+        (higher, minus(higher, lower).magnitude())
+    }
+}
+
+/// The nodes of the nested rules on [−1, 1] in ascending order.
+const NESTED_RULE: [Node; KRONROD_POINTS] = {
     let last = KRONROD_NODES.len() - 1;
-    std::array::from_fn(|p| {
+    let mut nodes = [Node {
+        x: 0.0,
+        kronrod: 0.0,
+        gauss: 0.0,
+        lower: 0.0,
+        stage: Stage::Kronrod,
+    }; KRONROD_POINTS];
+    let mut p = 0;
+    while p < KRONROD_POINTS {
         let (k, sign) = if p <= last {
             (p, -1.0)
         } else {
             (KRONROD_POINTS - 1 - p, 1.0)
         };
-        let gauss = if k % 2 == 1 { GAUSS_WEIGHTS[k / 2] } else { 0.0 };
-        (sign * KRONROD_NODES[k], KRONROD_WEIGHTS[k], gauss)
-    })
-}
+        let gauss = k % 2 == 1;
+        let mut lower = 0.0;
+        let mut e = 0;
+        while e < LOWER_ENTRIES.len() {
+            if LOWER_ENTRIES[e] == k {
+                lower = LOWER_WEIGHTS[e];
+            }
+            e += 1;
+        }
+        nodes[p] = Node {
+            x: sign * KRONROD_NODES[k],
+            kronrod: KRONROD_WEIGHTS[k],
+            gauss: if gauss { GAUSS_WEIGHTS[k / 2] } else { 0.0 },
+            lower,
+            stage: if gauss { Stage::Gauss } else { Stage::Kronrod },
+        };
+        p += 1;
+    }
+    nodes
+};
+
+/// The highest degree of a polynomial the 15-point Kronrod rule integrates exactly ([`Quadrature::kronrod`]): 3n + 1
+/// for the Kronrod extension of the n-point Gauss rule with n = 7 odd, from the mathematics of the rule.
+pub const KRONROD_EXACT_DEGREE: usize = 3 * (KRONROD_NODES.len() - 1) + 1;
 
 /// A value an adaptive quadrature integrates: a number, or a fixed array of numbers integrated together over the same
 /// pieces, so that one subdivision and one evaluation per node serve all of them (e.g. the volume, the moments and the
@@ -221,9 +335,10 @@ impl From<f64> for QuadratureTarget {
 pub enum Quadrature {}
 
 impl Quadrature {
-    /// The integral of `f` over [a, b], adaptive with Gauss-Kronrod (7/15 points): while the error estimates
-    /// |K15 − G7| (of the worst component) of the subintervals sum to more than `target` allows, the subinterval
-    /// with the largest estimate is halved.
+    /// The integral of `f` over [a, b], adaptive with the nested rules of Gauss and Kronrod (5/7/15 points): while the
+    /// error estimates (of the worst component) of the subintervals sum to more than `target` allows, the subinterval
+    /// with the largest estimate is refined: from the 7-point Gauss rule, estimated against the lower rule on five of
+    /// its nodes, to the 15-point Kronrod rule, estimated as |K15 − G7|; at the Kronrod rule it is halved.
     ///
     /// # Preconditions
     /// a ≤ b, both finite.
@@ -233,7 +348,7 @@ impl Quadrature {
     /// error estimate is NaN.
     ///
     /// # Cost
-    /// 15 evaluations of `f` per subinterval; a queue of the subintervals.
+    /// 7 evaluations of `f` per subinterval, 8 more for one taken on by the Kronrod rule; a queue of the subintervals.
     pub fn integrate<T: Integrand>(
         mut f: impl FnMut(f64) -> T,
         a: f64,
@@ -244,19 +359,16 @@ impl Quadrature {
             a <= b && a.is_finite() && b.is_finite(),
             "integration over a finite interval a <= b"
         );
-        let rule = kronrod_rule();
         adapt(
             [(a, b)],
             target.into(),
-            |&(lo, hi)| {
+            |&(lo, hi), stage, sums| {
                 let (half, mid) = ((hi - lo) * 0.5, lo + (hi - lo) * 0.5);
-                let (mut kronrod, mut gauss) = (T::ZERO, T::ZERO);
-                for &(x, wk, wg) in &rule {
-                    let v = f(mid + half * x);
-                    kronrod = kronrod.plus(v.times(wk));
-                    gauss = gauss.plus(v.times(wg));
+                let mut added = Sums::ZERO;
+                for node in NESTED_RULE.iter().filter(|node| node.stage == stage) {
+                    added.add(f(mid + half * node.x), (node.lower, node.gauss, node.kronrod));
                 }
-                (kronrod.times(half), minus(kronrod, gauss).times(half).magnitude())
+                *sums = sums.plus_scaled(added, half);
             },
             |&(lo, hi)| {
                 let mid = lo + (hi - lo) * 0.5;
@@ -299,8 +411,8 @@ impl Quadrature {
         );
         let (half, mid) = ((b - a) * 0.5, a + (b - a) * 0.5);
         let mut sum = T::ZERO;
-        for &(x, wk, _) in &kronrod_rule() {
-            sum = sum.plus(f(mid + half * x).times(wk));
+        for node in &NESTED_RULE {
+            sum = sum.plus(f(mid + half * node.x).times(node.kronrod));
         }
         sum.times(half)
     }
@@ -347,9 +459,10 @@ impl Quadrature {
         })
     }
 
-    /// The integral of `f` over a rectangle, with the tensor product of the Gauss-Kronrod rules: while the error
-    /// estimates (of the worst component) of the cells sum to more than `target` allows, the cell with the largest
-    /// estimate is split into four.
+    /// The integral of `f` over a rectangle, with the tensor products of the nested rules of Gauss and Kronrod: while
+    /// the error estimates (of the worst component) of the cells sum to more than `target` allows, the cell with the
+    /// largest estimate is refined, from the tensor product of the Gauss rule to that of the Kronrod rule, and at
+    /// that split into four.
     ///
     /// # Preconditions
     /// `region` is non-empty and finite.
@@ -359,7 +472,7 @@ impl Quadrature {
     /// estimate is NaN.
     ///
     /// # Cost
-    /// 225 evaluations of `f` per cell; a queue of the cells.
+    /// 49 evaluations of `f` per cell, 176 more for one taken on by the Kronrod rule; a queue of the cells.
     pub fn integrate_2d<T: Integrand>(
         mut f: impl FnMut(f64, f64) -> T,
         region: Box2,
@@ -369,11 +482,10 @@ impl Quadrature {
             !region.is_empty() && region.is_finite(),
             "integration over a non-empty, finite rectangle"
         );
-        let rule = kronrod_rule();
         adapt(
             [region],
             target.into(),
-            |cell| tensor_rule(&rule, &mut f, cell),
+            |cell, stage, sums| tensor_rule(&mut f, cell, stage, sums),
             Box2::quarters,
         )
     }
@@ -398,7 +510,8 @@ impl Quadrature {
     /// estimate is NaN.
     ///
     /// # Cost
-    /// 225 evaluations of `f` per cell of the square, as for [`Quadrature::integrate_2d`].
+    /// 49 evaluations of `f` per cell of the square, 176 more for one taken on by the Kronrod rule, as for
+    /// [`Quadrature::integrate_2d`].
     pub fn integrate_triangle<T: Integrand>(
         f: impl FnMut(f64, f64) -> T,
         a: Vec2,
@@ -472,7 +585,6 @@ fn integrate_triangles<T: Integrand>(
     triangles: &[[Vec2; 3]],
     target: QuadratureTarget,
 ) -> Result<T, SolveError> {
-    let rule = kronrod_rule();
     let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
     let solid: Vec<usize> = (0..triangles.len())
         .filter(|&k| {
@@ -483,53 +595,57 @@ fn integrate_triangles<T: Integrand>(
     adapt(
         solid.iter().map(|&k| (k, square)),
         target,
-        |&(k, cell)| {
+        |&(k, cell), stage, sums| {
             let [a, b, c] = triangles[k];
             let (ab, bc, double_area) = (b - a, c - b, Vec2::double_area(a, b, c));
             tensor_rule(
-                &rule,
                 &mut |xi, eta| {
                     let p = a + (ab + bc * eta) * xi;
                     f(p.x, p.y).times(double_area * xi)
                 },
                 &cell,
-            )
+                stage,
+                sums,
+            );
         },
         |&(k, cell)| cell.quarters().map(|quarter| (k, quarter)),
     )
 }
 
-/// The tensor product of the Gauss-Kronrod rules over `cell`: the Kronrod estimate of the integral of `f` and the
-/// error estimate, the magnitude of the difference to the Gauss estimate.
-fn tensor_rule<T: Integrand>(
-    rule: &[(f64, f64, f64); KRONROD_POINTS],
-    f: &mut impl FnMut(f64, f64) -> T,
-    cell: &Box2,
-) -> (T, f64) {
+/// Adds to `sums` the values of `f` at the nodes of the tensor products of the nested rules over `cell` that `stage`
+/// evaluates and no earlier stage did: at the stage of the Gauss rule the 49 nodes on which both coordinates are Gauss
+/// nodes, at that of the Kronrod rule the 176 others.
+fn tensor_rule<T: Integrand>(f: &mut impl FnMut(f64, f64) -> T, cell: &Box2, stage: Stage, sums: &mut Sums<T>) {
     let half = (cell.max - cell.min) * 0.5;
     let mid = cell.center();
-    let (mut kronrod, mut gauss) = (T::ZERO, T::ZERO);
-    for &(x, wkx, wgx) in rule {
-        for &(y, wky, wgy) in rule {
-            let v = f(mid.x + half.x * x, mid.y + half.y * y);
-            kronrod = kronrod.plus(v.times(wkx * wky));
-            gauss = gauss.plus(v.times(wgx * wgy));
+    let mut added = Sums::ZERO;
+    for nx in &NESTED_RULE {
+        for ny in &NESTED_RULE {
+            // A node of the product is a Gauss node exactly where both of its coordinates are.
+            let at = if nx.stage == Stage::Gauss && ny.stage == Stage::Gauss {
+                Stage::Gauss
+            } else {
+                Stage::Kronrod
+            };
+            if at != stage {
+                continue;
+            }
+            let v = f(mid.x + half.x * nx.x, mid.y + half.y * ny.x);
+            added.add(v, (nx.lower * ny.lower, nx.gauss * ny.gauss, nx.kronrod * ny.kronrod));
         }
     }
-    let jacobian = half.x * half.y;
-    (
-        kronrod.times(jacobian),
-        minus(kronrod, gauss).times(jacobian).magnitude(),
-    )
+    *sums = sums.plus_scaled(added, half.x * half.y);
 }
 
-/// A piece of an adaptive integration with the integral of its rule and the estimate of its error, and the number in
-/// the order in which the pieces were made.
+/// A piece of an adaptive integration at its stage of the nested rules, with the sums of its nodes so far, the
+/// integral and the estimate of its error at that stage, and the number in the order in which the pieces were made.
 ///
 /// Ordered by the estimate, the larger first, then by the number, the earlier first: the order in which [`adapt`]
-/// splits pieces, total also for equal estimates.
+/// refines pieces, total also for equal estimates.
 struct Estimate<P, T> {
     piece: P,
+    stage: Stage,
+    sums: Sums<T>,
     integral: T,
     error: f64,
     made: usize,
@@ -558,10 +674,11 @@ impl<P, T> Ord for Estimate<P, T> {
 }
 
 /// The adaptive scheme of every integration of this module, over the pieces `first` (intervals, cells, cells of
-/// triangles): `rule` gives the integral over a piece and the estimate of its error; while the estimates of all pieces
-/// sum to more than `target` allows for their integral, the piece with the largest estimate is replaced by its parts
-/// from `split`. The result is the sum of the integrals of the final pieces in the order in which they were made, the
-/// same on every platform.
+/// triangles): `add` adds to the sums of a piece the values at the nodes of the nested rules that a stage evaluates and
+/// no earlier one did. A new piece is evaluated at the stage of the Gauss rule. While the estimates of all pieces sum
+/// to more than `target` allows for their integral, the piece with the largest estimate is refined: taken on by the
+/// Kronrod rule if it is still at the Gauss rule, else replaced by its parts from `split`. The result is the sum of the
+/// integrals of the final pieces in the order in which they were made, the same on every platform.
 ///
 /// The target bounds the sum of the estimates, not each piece against a share of it: where the integrand is rough
 /// only on a small part of the region (a kink along a line, a nearly singular corner) the pieces there are refined
@@ -573,31 +690,39 @@ impl<P, T> Ord for Estimate<P, T> {
 /// subdividing, or if an error estimate is NaN.
 ///
 /// # Cost
-/// One `rule` per piece; a queue of the pieces. The sums of the estimates and of the integrals are kept as pieces come
-/// and go, and summed anew before they end the subdivision, which keeps the decision free of the rounding of the
-/// running subtractions.
+/// One `add` per piece and stage; a queue of the pieces. The sums of the estimates and of the integrals are kept as
+/// pieces come and go, and summed anew before they end the subdivision, which keeps the decision free of the rounding
+/// of the running subtractions.
 fn adapt<P, T: Integrand, S: IntoIterator<Item = P>>(
     first: impl IntoIterator<Item = P>,
     target: QuadratureTarget,
-    mut rule: impl FnMut(&P) -> (T, f64),
+    mut add: impl FnMut(&P, Stage, &mut Sums<T>),
     split: impl Fn(&P) -> S,
 ) -> Result<T, SolveError> {
     let mut queue: BinaryHeap<Estimate<P, T>> = BinaryHeap::new();
-    let mut made = 0;
-    let mut estimate = |piece: P| -> Result<Estimate<P, T>, SolveError> {
-        Trace::count(Counter::QuadratureIntervals, 1);
-        let (integral, error) = rule(&piece);
+    // The piece evaluated at `stage`, from the sums of its earlier stages.
+    let mut evaluate = |piece: P, stage: Stage, mut sums: Sums<T>, made: usize| {
+        add(&piece, stage, &mut sums);
+        let (integral, error) = sums.result(stage);
         if error.is_nan() {
             Trace::count(Counter::NotConverged, 1);
             return Err(SolveError::NotConverged);
         }
-        made += 1;
         Ok(Estimate {
             piece,
+            stage,
+            sums,
             integral,
             error,
             made,
         })
+    };
+    // A new piece, at the first stage.
+    let mut made = 0;
+    let mut fresh = || {
+        Trace::count(Counter::QuadratureIntervals, 1);
+        made += 1;
+        made
     };
     let sums = |queue: &BinaryHeap<Estimate<P, T>>| {
         queue.iter().fold((0.0, T::ZERO), |(error, integral), e| {
@@ -605,7 +730,7 @@ fn adapt<P, T: Integrand, S: IntoIterator<Item = P>>(
         })
     };
     for piece in first {
-        queue.push(estimate(piece)?);
+        queue.push(evaluate(piece, Stage::Gauss, Sums::ZERO, fresh())?);
     }
     let budget = QUADRATURE_MAX_INTERVALS * queue.len();
     let (mut error, mut integral) = sums(&queue);
@@ -622,13 +747,20 @@ fn adapt<P, T: Integrand, S: IntoIterator<Item = P>>(
             .expect("estimates above a positive target come from a piece");
         error -= worst.error;
         integral = minus(integral, worst.integral);
+        if worst.stage == Stage::Gauss {
+            let e = evaluate(worst.piece, Stage::Kronrod, worst.sums, worst.made)?;
+            error += e.error;
+            integral = integral.plus(e.integral);
+            queue.push(e);
+            continue;
+        }
         for part in split(&worst.piece) {
             if subdivided == budget {
                 Trace::count(Counter::NotConverged, 1);
                 return Err(SolveError::NotConverged);
             }
             subdivided += 1;
-            let e = estimate(part)?;
+            let e = evaluate(part, Stage::Gauss, Sums::ZERO, fresh())?;
             error += e.error;
             integral = integral.plus(e.integral);
             queue.push(e);
@@ -736,8 +868,20 @@ pub fn gauss_legendre(n: usize) -> (Vec<f64>, Vec<f64>) {
 mod tests {
     use std::f64::consts::PI;
 
+    use pm_trace::{TraceLevel, monotonic_clock};
+
     use super::*;
     use crate::math::{exp, sin, sqrt};
+
+    /// Number of nodes of the Gauss rule, the odd entries of [`KRONROD_NODES`] and their mirror images.
+    const GAUSS_POINTS: usize = KRONROD_NODES.len() - 1;
+
+    /// The result of `integrate` and the number of pieces (intervals or cells) its integrations made.
+    fn cells_of<R>(integrate: impl FnOnce() -> R) -> (R, usize) {
+        let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, integrate);
+        let pieces = record.expect("recorded").counters.get(Counter::QuadratureIntervals);
+        (result, usize::try_from(pieces).expect("a count of pieces fits"))
+    }
 
     /// The share of its size, and of 1 below it, by which an integral may differ between two ways of computing it and
     /// still be the same integral: the accuracy of a measurement, far above the rounding of either way and far below
@@ -748,9 +892,104 @@ mod tests {
     fn the_rule_is_exact_for_polynomials() {
         let x = Quadrature::integrate(|x| 3.0 * x * x + 2.0 * x + 1.0, 0.0, 2.0, 1e-12).expect("converges");
         assert!((x - 14.0).abs() <= 1e-13);
-        let weights: f64 = kronrod_rule().iter().map(|r| r.1).sum();
-        let gauss: f64 = kronrod_rule().iter().map(|r| r.2).sum();
+        let weights: f64 = NESTED_RULE.iter().map(|n| n.kronrod).sum();
+        let gauss: f64 = NESTED_RULE.iter().map(|n| n.gauss).sum();
         assert!((weights - 2.0).abs() <= 1e-15 && (gauss - 2.0).abs() <= 1e-15);
+    }
+
+    /// The weight of a node in one of the nested rules.
+    type Weight = fn(&Node) -> f64;
+
+    #[test]
+    fn the_nested_rules_hold_their_degrees_on_their_nodes() {
+        // xⁿ over [−1, 1]: 2 / (n + 1) for even n, 0 for odd n.
+        let exact = |n: usize| if n.is_multiple_of(2) { 2.0 / (n + 1) as f64 } else { 0.0 };
+        let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
+        let rule = |n: usize, weight: Weight| NESTED_RULE.iter().map(|node| weight(node) * power(node.x, n)).sum();
+        let degrees: [(Weight, usize); 3] = [(|n| n.lower, 5), (|n| n.gauss, 13), (|n| n.kronrod, 23)];
+        for (weight, degree) in degrees {
+            for n in 0..=degree {
+                let got: f64 = rule(n, weight);
+                assert!((got - exact(n)).abs() <= 1e-14, "x^{n} up to degree {degree}: {got}");
+            }
+            // The first degree beyond: the error of the Kronrod rule for x²⁴ is about 6e-9.
+            let beyond: f64 = rule(degree + 1, weight);
+            assert!(
+                (beyond - exact(degree + 1)).abs() > 1e-9,
+                "degree {degree} is the highest"
+            );
+        }
+        // Each rule's nodes are evaluated no later than the stage that needs them: the lower rule and the Gauss rule
+        // on the Gauss nodes alone, every weight of the lower rule positive.
+        for node in &NESTED_RULE {
+            if node.stage == Stage::Kronrod {
+                assert!(node.gauss == 0.0 && node.lower == 0.0);
+            }
+            assert!(node.lower >= 0.0);
+        }
+        let count = |stage| NESTED_RULE.iter().filter(|n| n.stage == stage).count();
+        assert_eq!(
+            (count(Stage::Gauss), count(Stage::Kronrod)),
+            (GAUSS_POINTS, KRONROD_POINTS - GAUSS_POINTS)
+        );
+        assert_eq!(
+            NESTED_RULE.iter().filter(|n| n.lower > 0.0).count(),
+            2 * LOWER_ENTRIES.len() - 1
+        );
+    }
+
+    #[test]
+    fn a_piece_nearly_polynomial_is_done_at_the_gauss_rule_and_a_rough_one_by_the_kronrod_rule() {
+        // A polynomial of degree 5 is integrated exactly by the lower rule: the Gauss nodes alone, one stage.
+        let mut evaluations = 0;
+        let quintic = Quadrature::integrate(
+            |x: f64| {
+                evaluations += 1;
+                x * x * x * x * x - 2.0 * x * x + 1.0
+            },
+            0.0,
+            2.0,
+            1e-12,
+        )
+        .expect("converges");
+        assert!((quintic - (64.0 / 6.0 - 16.0 / 3.0 + 2.0)).abs() <= 1e-13);
+        assert_eq!(evaluations, GAUSS_POINTS);
+        // The special case against the general one: the Kronrod rule over the same interval, the same integral.
+        let kronrod = Quadrature::kronrod(|x: f64| x * x * x * x * x - 2.0 * x * x + 1.0, 0.0, 2.0);
+        assert!((quintic - kronrod).abs() <= 1e-13);
+        // sin over [0, 1/2] to the rounding: beyond the lower rule, within the Kronrod rule, so both stages and one
+        // interval, the same as the fixed Kronrod rule.
+        evaluations = 0;
+        let smooth = Quadrature::integrate(
+            |x: f64| {
+                evaluations += 1;
+                sin(x)
+            },
+            0.0,
+            0.5,
+            1e-14,
+        )
+        .expect("converges");
+        assert_eq!(evaluations, KRONROD_POINTS);
+        assert!((smooth - Quadrature::kronrod(sin, 0.0, 0.5)).abs() <= 1e-16);
+        // On a cell a plane's moment, of degree 4 and 3 in the coordinates of the square, takes the 49 Gauss nodes.
+        let mut cells = 0;
+        let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.5), Vec2::new(0.5, 1.5));
+        let moment = Quadrature::integrate_triangle(
+            |x: f64, y: f64| {
+                cells += 1;
+                x * x * x + x * y
+            },
+            a,
+            b,
+            c,
+            1e-12,
+        )
+        .expect("converges");
+        assert_eq!(cells, GAUSS_POINTS * GAUSS_POINTS);
+        let kronrod =
+            Quadrature::integrate_triangle(|x, y| [x * x * x + x * y, exp(x) * y], a, b, c, 1e-12).expect("converges");
+        assert!((moment - kronrod[0]).abs() <= 1e-14);
     }
 
     #[test]
@@ -993,18 +1232,10 @@ mod tests {
         // it by their area would ask each for an error a million times below its size.
         let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
         let target = 1e-6;
-        let mut cells = 0;
-        let r = Quadrature::integrate_2d(
-            |x: f64, _| {
-                cells += 1;
-                (x - 1.0 / 3.0).abs()
-            },
-            square,
-            target,
-        )
-        .expect("converges");
+        let (r, cells) = cells_of(|| Quadrature::integrate_2d(|x: f64, _| (x - 1.0 / 3.0).abs(), square, target));
+        let r = r.expect("converges");
         assert!((r - 5.0 / 18.0).abs() <= target, "{r}");
-        assert!(cells / KRONROD_POINTS.pow(2) < QUADRATURE_MAX_INTERVALS);
+        assert!(cells < QUADRATURE_MAX_INTERVALS);
     }
 
     #[test]
@@ -1047,23 +1278,23 @@ mod tests {
         let periods = 5.0;
         let xs: Vec<f64> = (0..10).map(|j| (j as f64 + 0.25) / periods).collect();
         let target = 1e-6;
-        let mut cells = 0;
-        let r = Quadrature::integrate_triangle_in_cells(
-            |x: f64, _| {
-                cells += 1;
-                let t = x * periods;
-                (t - t.floor() - 0.5).abs()
-            },
-            a,
-            b,
-            c,
-            &xs,
-            &[],
-            target,
-        )
-        .expect("converges");
+        let (r, cells) = cells_of(|| {
+            Quadrature::integrate_triangle_in_cells(
+                |x: f64, _| {
+                    let t = x * periods;
+                    (t - t.floor() - 0.5).abs()
+                },
+                a,
+                b,
+                c,
+                &xs,
+                &[],
+                target,
+            )
+        });
+        let r = r.expect("converges");
         assert!((r - 0.5).abs() <= target, "{r}");
-        assert!(cells / KRONROD_POINTS.pow(2) > QUADRATURE_MAX_INTERVALS);
+        assert!(cells > QUADRATURE_MAX_INTERVALS);
     }
 
     #[test]
@@ -1079,6 +1310,6 @@ mod tests {
             1e-9,
         );
         assert_eq!(r, Err(SolveError::NotConverged));
-        assert_eq!(evaluations, KRONROD_POINTS);
+        assert_eq!(evaluations, GAUSS_POINTS);
     }
 }
