@@ -82,7 +82,7 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
   const content = await readFile(PART);
   await page.getByRole('tab', { name: 'Evaluate', exact: true }).click();
-  // The part is opened through the store, which the development build exposes: the dialogs are tested elsewhere.
+  // The part is opened through the store, which the build for the tests exposes: the dialogs are tested elsewhere.
   await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'cube'), content.toString());
   await expect.poll(async () => (await snapshot(page)).faces).toBeGreaterThan(6);
   await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();

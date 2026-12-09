@@ -90,7 +90,7 @@ test('a preview stays quick on a sketch of many entities', async ({ page, kernel
     async ({ circles, spacing, columns, radius, previews }) => {
       const app = window.purrametric;
       if (!app) {
-        throw new Error('the development build exposes the app');
+        throw new Error('the build for the tests exposes the app');
       }
       const centre = (i: number): [number, number, number] => [
         (i % columns) * spacing,

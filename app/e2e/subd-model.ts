@@ -60,7 +60,7 @@ async function sketchOn(page: Page, plane: 'Front' | 'Right'): Promise<void> {
   const opened = await page.evaluate(async (basePlane) => {
     const app = window.purrametric;
     if (!app) {
-      throw new Error('the development build exposes the app');
+      throw new Error('the build for the tests exposes the app');
     }
     await app.actions.edit({
       type: 'insert',
@@ -134,7 +134,7 @@ export async function buildModel(page: Page, url: string): Promise<void> {
  * The name of the curve of the sketches of the view behind the open cage whose middle lies at a point.
  *
  * # Preconditions
- * The page runs a development build and a cage is open; one curve has its middle there.
+ * The page runs a build that exposes the app, and a cage is open; one curve has its middle there.
  */
 export async function curveAt(page: Page, middle: Point): Promise<number> {
   const found = await page.evaluate((at) => {

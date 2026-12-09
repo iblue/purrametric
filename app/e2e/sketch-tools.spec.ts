@@ -322,7 +322,7 @@ async function sketchAcrossSplineStart(
   const at = await page.evaluate(
     async ([curve, reference]) => {
       const app = window.purrametric;
-      if (!app) throw new Error('the development build exposes the app');
+      if (!app) throw new Error('the build for the tests exposes the app');
       const inserted = async (spec: Parameters<typeof app.actions.beginFeature>[0]) => {
         await app.actions.edit({ type: 'insert', spec });
         const feature = app.store.getState().part?.features.at(-1);

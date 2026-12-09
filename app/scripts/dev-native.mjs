@@ -3,16 +3,22 @@
 // `?kernel=worker` a page takes the kernel as WebAssembly instead). The kernel runs in the dev profile, so a debugger
 // can attach to it. Ctrl+C ends both; if one of them ends, the other is ended too.
 //
-//   node scripts/dev-native.mjs [--kernel-port <port>] [--web-port <port>] [--debug]
+//   node scripts/dev-native.mjs [--kernel-port <port>] [--web-port <port>] [--debug | --built]
 //
 // Without options both use their default ports (the kernel's 7001, which the web app's proxy expects by default, and
 // Vite's own). The end-to-end tests pass other ports, so that they run next to a developer's servers.
 //
 // With `--debug` the kernel is built without optimization (profile `debugging`) and the development server runs it
 // under gdb, so that the Debug tab of the UI can stop and step it; gdb loads the Rust pretty printers of the toolchain.
+//
+// With `--built` the web app is built for the end-to-end tests (mode `e2e`: optimized as for production, with the app on
+// the window) and Vite's preview server serves the build, with the same proxy to the kernel, instead of the development
+// server serving every module on its own; React runs its production build. The build takes less than a second.
 import { execFileSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+
+import { E2E_MODE } from '../apps/web/src/debug-handle.ts';
 
 const app = join(import.meta.dirname, '..');
 const kernel = join(app, '..', 'kernel');
@@ -21,11 +27,18 @@ const { values } = parseArgs({
     'kernel-port': { type: 'string' },
     'web-port': { type: 'string' },
     debug: { type: 'boolean' },
+    built: { type: 'boolean' },
   },
 });
+if (values.debug && values.built) {
+  throw new Error('--debug runs the kernel under the development server, which --built replaces: give one of them');
+}
 
 /** The cargo profile of the kernel under gdb, and the directory of its binaries under `target`. */
 const DEBUG_PROFILE = 'debugging';
+
+/** Where the build for the end-to-end tests goes, apart from the production build in `dist`, relative to the web app. */
+const E2E_OUT = 'dist-e2e';
 
 // Built first, so that the web app does not start against a kernel that is still compiling. Cargo runs in the kernel's
 // directory, where it reads the kernel's configuration (kernel/.cargo/config.toml) as every other build of the kernel
@@ -34,7 +47,6 @@ const profile = values.debug ? ['--profile', DEBUG_PROFILE] : [];
 execFileSync('cargo', ['build', '-p', 'pm-server', ...profile], { cwd: kernel, stdio: 'inherit' });
 
 const kernelArgs = values['kernel-port'] === undefined ? [] : ['--port', values['kernel-port']];
-const webArgs = values['web-port'] === undefined ? [] : ['--', '--port', values['web-port'], '--strictPort'];
 // The pages talk to the native kernel this script starts, unless their address asks for another.
 const env = { ...process.env, VITE_KERNEL: 'http' };
 if (values['kernel-port'] !== undefined) {
@@ -47,7 +59,17 @@ if (values.debug) {
   env.PM_RUST_PRINTERS = join(sysroot, 'lib', 'rustlib', 'etc');
 }
 
-const web = spawn('npm', ['run', 'dev', '--workspace', '@purrametric/web', ...webArgs], {
+const builtArgs = values.built ? ['--mode', E2E_MODE, '--outDir', E2E_OUT] : [];
+if (values.built) {
+  execFileSync('npm', ['run', 'build', '--workspace', '@purrametric/web', '--', ...builtArgs], {
+    stdio: 'inherit',
+    cwd: app,
+    env,
+  });
+}
+const portArgs = values['web-port'] === undefined ? [] : ['--port', values['web-port'], '--strictPort'];
+const script = values.built ? 'preview' : 'dev';
+const web = spawn('npm', ['run', script, '--workspace', '@purrametric/web', '--', ...builtArgs, ...portArgs], {
   stdio: 'inherit',
   cwd: app,
   env,

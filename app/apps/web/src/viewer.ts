@@ -3,7 +3,7 @@
 import type { ViewerFactory } from '@purrametric/ui';
 import { createViewer, ViewerUnavailableError } from '@purrametric/viewer';
 
-import { exposeViewerInDevelopment } from './debug-handle';
+import { exposeViewer } from './debug-handle';
 
 /**
  * Creates the viewer, or none without WebGL 2; the UI then shows that the 3D view is unavailable.
@@ -14,7 +14,7 @@ import { exposeViewerInDevelopment } from './debug-handle';
 export const createWebViewer: ViewerFactory = (canvases, settings) => {
   try {
     const viewer = createViewer(canvases, settings);
-    exposeViewerInDevelopment(viewer);
+    exposeViewer(viewer);
     return viewer;
   } catch (error) {
     if (error instanceof ViewerUnavailableError) {

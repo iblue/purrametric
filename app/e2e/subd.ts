@@ -90,7 +90,7 @@ export interface CageState {
  * The open cage as the store holds it.
  *
  * # Preconditions
- * The page runs a development build, which exposes the app, and a cage is open.
+ * The page runs a build that exposes the app, and a cage is open.
  */
 export function cage(page: Page): Promise<CageState> {
   return page.evaluate((): CageState => {
@@ -192,7 +192,7 @@ export function edgeMiddle(state: CageState, edge: CageState['edges'][number]): 
  * as after a fit, has come to rest.
  *
  * # Preconditions
- * The page runs a development build with a live viewport; the point lies in front of the camera.
+ * The page runs a build that exposes the app, with a live viewport; the point lies in front of the camera.
  */
 export async function screenOf(page: Page, point: Point): Promise<Screen> {
   await settled(page);
@@ -204,7 +204,7 @@ export async function screenOf(page: Page, point: Point): Promise<Screen> {
  * Where several points of the model are seen in the page, once the camera has come to rest.
  *
  * # Preconditions
- * The page runs a development build with a live viewport; the points lie in front of the camera.
+ * The page runs a build that exposes the app, with a live viewport; the points lie in front of the camera.
  */
 export async function screensOf(page: Page, points: readonly Point[]): Promise<readonly Screen[]> {
   const [first] = points;

@@ -186,5 +186,5 @@
       }
     }
   ],
-  "ignorePatterns": ["packages/protocol/src/generated/**", "**/dist/**"]
+  "ignorePatterns": ["packages/protocol/src/generated/**", "**/dist/**", "**/dist-e2e/**"]
 }

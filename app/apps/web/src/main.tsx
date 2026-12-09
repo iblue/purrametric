@@ -15,7 +15,7 @@ import {
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { exposeInDevelopment } from './debug-handle';
+import { exposeApp } from './debug-handle';
 import { createDevelopmentBugReporter, createDevelopmentDebugger, createDevelopmentPartTests } from './debugger';
 import { createTransport, defaultKind } from './transport';
 import { createWebViewer } from './viewer';
@@ -42,7 +42,7 @@ const app = createApp({
   now: () => performance.now(),
   specNames: SPEC_NAMES,
 });
-exposeInDevelopment(app);
+exposeApp(app);
 createRoot(root).render(
   <StrictMode>
     <Shell

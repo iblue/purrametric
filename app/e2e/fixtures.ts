@@ -1,9 +1,9 @@
 // The fixtures of the end-to-end tests: which kernel the page talks to and how it renders, reading what the store holds
 // (the part as the kernel reported it, the main view's bodies and faces, the part as a document) through the app the
-// development build exposes, and opening and downloading part files as a user does.
+// build for the tests exposes, and opening and downloading part files as a user does.
 import { expect as baseExpect, type FileChooser, type Locator, type Page, test as base } from '@playwright/test';
 
-import type { DevelopmentHandle } from '../apps/web/src/debug-handle';
+import type { AppHandle } from '../apps/web/src/debug-handle';
 import { EVALUATE_SETTINGS_KEY } from '../packages/ui/src/evaluate/settings';
 
 /**
@@ -187,7 +187,7 @@ export const CURVE_SCAN_STEP = 2;
  * resolves with where.
  *
  * # Preconditions
- * The page runs a development build with a live viewport; the object can be hovered now (a page that takes picks
+ * The page runs a build that exposes the app, with a live viewport; the object can be hovered now (a page that takes picks
  * hovers only what its active field takes).
  */
 export async function pointAtObject(
@@ -231,7 +231,7 @@ const MARKER_PROBE_PX = 10;
  * hovered also `MARKER_PROBE_PX` to the left, the right, above and below; resolves with where.
  *
  * # Preconditions
- * The page runs a development build with a live viewport; the open page shows a marker for the object, whose area
+ * The page runs a build that exposes the app, with a live viewport; the open page shows a marker for the object, whose area
  * reaches `MARKER_PROBE_PX` beyond its point (a tag, not a knob).
  */
 export async function pointAtMarker(
@@ -297,7 +297,7 @@ export async function clickFirstShown(page: Page, names: readonly number[]): Pro
  * The bodies of the main view in its order, each with whether it is a solid and with its faces.
  *
  * # Preconditions
- * The page runs a development build, which exposes the app.
+ * The page runs a build that exposes the app (a development build, or the one for the tests).
  */
 export function bodies(page: Page): Promise<readonly { readonly solid: boolean; readonly faces: readonly number[] }[]> {
   return page.evaluate(() =>
@@ -362,13 +362,13 @@ export interface Snapshot {
  * The store's state as a snapshot.
  *
  * # Preconditions
- * The page runs a development build, which exposes the app.
+ * The page runs a build that exposes the app (a development build, or the one for the tests).
  */
 export function snapshot(page: Page): Promise<Snapshot> {
   return page.evaluate((): Snapshot => {
-    const app: DevelopmentHandle | undefined = window.purrametric;
+    const app: AppHandle | undefined = window.purrametric;
     if (!app) {
-      throw new Error('the development build exposes the app');
+      throw new Error('the build for the tests exposes the app');
     }
     const state = app.store.getState();
     const main = state.views.Main;

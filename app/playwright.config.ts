@@ -1,7 +1,8 @@
 // The end-to-end tests: the web app in headless Chromium against the real kernel, natively behind the debug server
 // (project `native`, `npm run e2e`) or as WebAssembly in a web worker (project `wasm`, `npm run e2e:wasm`, which builds
 // the kernel's module first). The configuration starts both servers through the same script a developer uses
-// (`npm run dev:native`), on ports of their own.
+// (`npm run dev:native`), on ports of their own, with the app built for the tests (`--built`): optimized as for
+// production, React included, with the app on the window for the tests to read.
 //
 // Every test has a page of its own and shares nothing with another one. Several pages run at a time, each with its own
 // kernel: a WebAssembly instance in its worker, or a session of the debug server, which handles the requests of
@@ -67,7 +68,7 @@ export default defineConfig<TestOptions>({
     { name: 'native', use: { kernel: 'http' } },
   ],
   webServer: {
-    command: `node scripts/dev-native.mjs --kernel-port ${KERNEL_PORT} --web-port ${WEB_PORT}`,
+    command: `node scripts/dev-native.mjs --built --kernel-port ${KERNEL_PORT} --web-port ${WEB_PORT}`,
     url: `http://localhost:${WEB_PORT}`,
     reuseExistingServer: !process.env['CI'],
     timeout: SERVER_TIMEOUT,
