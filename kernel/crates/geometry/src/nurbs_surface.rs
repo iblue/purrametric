@@ -1781,33 +1781,45 @@ impl NurbsSurface {
     ///
     /// # Cost
     /// The numerator of the normal of every piece looked at; a piece is cut from its parent only when it is looked at,
-    /// so the quarters that start no earlier than the earliest unproven piece are never cut.
+    /// so the quarters that start no earlier than the earliest unproven piece are never cut. A patch where the whole of
+    /// it is proven costs no allocation; otherwise one list of the pieces, one per depth the search reaches.
     fn unproven(&self, patch: &Patch, m: Vec3, start: &impl Fn(Box2) -> f64) -> Option<f64> {
+        let normals = self.normals(patch);
+        let size = normals.size();
+        if normals.coefficients().all(|c| proves_positive(c, m, size)) {
+            return None;
+        }
         let mut earliest = f64::INFINITY;
-        let size = self.normals(patch).size();
-        self.search_unproven(patch, m, size, 0, start, &mut earliest);
+        // The piece being looked at on each depth of halvings, `patch` on the first: the quarters of a piece are cut one
+        // after the other into the place of the next depth, each searched before the next is cut.
+        let mut pieces = vec![*patch];
+        self.search_unproven(&mut pieces, m, size, 0, start, &mut earliest);
         earliest.is_finite().then_some(earliest)
     }
 
-    /// The search of [`NurbsSurface::unproven`] below `patch`, at the depth `depth` of halvings, lowering `earliest` to
-    /// the start of every unproven piece at the greatest depth it finds. `patch` starts before `earliest`.
+    /// The search of [`NurbsSurface::unproven`] below `pieces[depth]`, an unproven piece at the depth `depth` of
+    /// halvings that starts before `earliest`, lowering `earliest` to the start of every unproven piece at the greatest
+    /// depth it finds. The pieces below are cut into the places of `pieces` beyond `depth`, which it adds as it reaches
+    /// their depth.
     fn search_unproven(
         &self,
-        patch: &Patch,
+        pieces: &mut Vec<Patch>,
         m: Vec3,
         size: f64,
         depth: usize,
         start: &impl Fn(Box2) -> f64,
         earliest: &mut f64,
     ) {
-        if self.normals(patch).coefficients().all(|c| proves_positive(c, m, size)) {
-            return;
-        }
+        let region = pieces[depth].region;
         if depth == REGULARITY_MAX_DEPTH {
-            *earliest = start(patch.region);
+            *earliest = start(region);
             return;
         }
-        let mut quarters = patch.region.quarters();
+        if pieces.len() == depth + 1 {
+            // A cut writes only the places in use: any patch serves as the place, and its own is at hand.
+            pieces.push(pieces[depth]);
+        }
+        let mut quarters = region.quarters();
         quarters.sort_by(|&a, &b| {
             compare_exact(
                 start(a),
@@ -1826,7 +1838,16 @@ impl NurbsSurface {
             {
                 break;
             }
-            self.search_unproven(&patch.subdivided(quarter), m, size, depth + 1, start, earliest);
+            let (piece, below) = pieces.split_at_mut(depth + 1);
+            piece[depth].cut_into(quarter, &mut below[0]);
+            if self
+                .normals(&below[0])
+                .coefficients()
+                .all(|c| proves_positive(c, m, size))
+            {
+                continue;
+            }
+            self.search_unproven(pieces, m, size, depth + 1, start, earliest);
         }
     }
 
