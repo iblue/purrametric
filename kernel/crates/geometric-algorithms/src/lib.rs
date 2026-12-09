@@ -1,7 +1,8 @@
 //! Geometric algorithms: intersections, projections and the creation of geometry on untrimmed curves and surfaces,
 //! and the building blocks several layers above share: sampling curves into polylines and the constrained Delaunay
-//! triangulation of a region in the plane ([`Triangulation`]). It draws curves for the trace ([`TracedCurve`],
-//! [`TracedPCurve`]). This layer knows geometry and numerics but no topology.
+//! triangulation of a region in the plane ([`Triangulation`]), and the mesh of triangles in space with shared points
+//! ([`TriangleMesh`]). It draws curves for the trace ([`TracedCurve`], [`TracedPCurve`]). This layer knows geometry
+//! and numerics but no topology.
 //!
 //! # Form of the calls
 //!
@@ -76,6 +77,7 @@ mod surface_traced;
 #[cfg(test)]
 mod touching_tests;
 mod traced;
+mod triangle_mesh;
 mod triangulation;
 
 pub use align::LoopPiece;
@@ -110,6 +112,7 @@ pub use spine::GeometricAlgorithmsChain;
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
+pub use triangle_mesh::TriangleMesh;
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{

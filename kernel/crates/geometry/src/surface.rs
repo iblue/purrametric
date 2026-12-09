@@ -1275,6 +1275,17 @@ impl Surface {
     /// # Cost
     /// None for a surface without poles; otherwise an evaluation at `uv` and one per pole.
     pub fn pole_axis(&self, uv: Vec2, tol: f64) -> Option<ParameterAxis> {
+        self.pole_at(uv, tol).map(|(_, axis)| axis)
+    }
+
+    /// The pole on which `uv` lies within `tol`, as [`Surface::pole_axis`] decides it: its index in the list of
+    /// [`SurfaceEval::poles`] and the direction whose parameter line contracts there; empty off a pole. Two places on
+    /// the same pole are one point of the surface, at any values of the coordinate along the line, also a period apart;
+    /// places on different poles of one surface (the two poles of a sphere) are not.
+    ///
+    /// # Cost
+    /// As [`Surface::pole_axis`].
+    pub fn pole_at(&self, uv: Vec2, tol: f64) -> Option<(usize, ParameterAxis)> {
         let poles = self.poles();
         if poles.is_empty() {
             return None;
@@ -1282,11 +1293,12 @@ impl Surface {
         let p = self.eval(uv.x, uv.y);
         poles
             .into_iter()
-            .find(|s| {
+            .enumerate()
+            .find(|(_, s)| {
                 let on = uv.with_component(s.across(), s.at);
                 self.eval(on.x, on.y).coincides(p, tol)
             })
-            .map(|s| s.axis)
+            .map(|(i, s)| (i, s.axis))
     }
 
     /// The box `b` cut at the sides beyond which the surface is not evaluated: evaluating the surface within the

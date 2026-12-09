@@ -12,6 +12,8 @@ import type { NameId } from "./NameId";
 import type { NameNode } from "./NameNode";
 import type { NamedBody } from "./NamedBody";
 import type { SketchOp } from "./SketchOp";
+import type { StlAccuracyView } from "./StlAccuracyView";
+import type { StlFormatView } from "./StlFormatView";
 import type { SubdElement } from "./SubdElement";
 import type { SubdExport } from "./SubdExport";
 import type { SubdOp } from "./SubdOp";
@@ -45,7 +47,19 @@ product: string,
 /**
  * The solids, each with the name the file gives it (as the user sees it), in the order of the file.
  */
-bodies: Array<NamedBody>, } | { "type": "openPart", 
+bodies: Array<NamedBody>, } | { "type": "exportStl", 
+/**
+ * The solids, each with the name an ASCII file gives it (as the user sees it), in the order of the file.
+ */
+bodies: Array<NamedBody>, 
+/**
+ * The largest deviation of the file from the solids, and the largest angle between neighbouring normals.
+ */
+accuracy: StlAccuracyView, 
+/**
+ * Binary or ASCII.
+ */
+format: StlFormatView, } | { "type": "openPart", 
 /**
  * The content of a file written by [`RequestBody::SavePart`].
  */

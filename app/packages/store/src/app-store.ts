@@ -211,6 +211,16 @@ export type SmoothNeighbours = Omit<Extract<Revived<ReplyBody>, { readonly type:
 /** What a STEP file holds and is called: the request of `exportStep` without its type. */
 export type StepExport = Omit<Extract<Revived<RequestBody>, { readonly type: 'exportStep' }>, 'type'>;
 
+/** What an STL file holds and how accurately: the request of `exportStl` without its type. */
+export type StlExport = Omit<Extract<Revived<RequestBody>, { readonly type: 'exportStl' }>, 'type'>;
+
+/** A written STL file: its bytes (a view on the reply of the kernel), its triangles and its deviation in mm. */
+export interface StlWritten {
+  readonly bytes: Uint8Array<ArrayBuffer>;
+  readonly triangles: number;
+  readonly deviation: number;
+}
+
 /** The request of an evaluation of kind `K`. */
 export type EvaluationQuery<K extends EvaluationKind> = Extract<Revived<RequestBody>, { readonly type: K }>;
 
@@ -290,6 +300,12 @@ export interface AppActions {
    * none if the kernel refused (the user is told why, e.g. a surface it could not approximate). Changes nothing.
    */
   exportStep(request: StepExport): Promise<string | null>;
+  /**
+   * Solids of the applied part as an STL file, as `request` names them and asks the accuracy and the form: its bytes,
+   * triangles and deviation, or none if the kernel refused (the user is told why, e.g. a deviation finer than the
+   * tolerances of the part). Changes nothing.
+   */
+  exportStl(request: StlExport): Promise<StlWritten | null>;
   /**
    * The part for a bug report: the applied part and the part with what the user tries now (the open sketch as it is,
    * or the draft of the open page applied), both in the kernel's file format, and what the kernel knows about the
@@ -1345,6 +1361,15 @@ export function createApp(dependencies: AppDependencies): App {
     async exportStep(request) {
       const outcome = await send({ type: 'exportStep', ...request });
       return outcome.kind === 'ok' && outcome.body.type === 'stepFile' ? outcome.body.content : null;
+    },
+
+    async exportStl(request) {
+      const outcome = await send({ type: 'exportStl', ...request });
+      if (outcome.kind !== 'ok' || outcome.body.type !== 'stlFile') {
+        return null;
+      }
+      const { content, triangles, deviation } = outcome.body;
+      return { bytes: content, triangles, deviation };
     },
 
     async captureBug(objects) {

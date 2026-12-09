@@ -29,7 +29,7 @@ use crate::evaluate::{
     comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view,
     open_tangent_chain_view, smooth_neighbours_view, tangent_chain_view,
 };
-use crate::export::step_file;
+use crate::export::{step_file, stl_file};
 use crate::features::{
     Input, apply_edit, base_plane_views, connector_views, feature_at, marker_views, names_in_edit, parameter_views,
     part_view, seed_parameter_views, shown_in_edit, sketch_feature,
@@ -419,6 +419,19 @@ impl SessionState {
                 let state = self.history.current().part.current();
                 let content = step_file(state, file_name, time_stamp, product, bodies, &mut self.names)?;
                 Ok(ReplyBody::StepFile { content })
+            }
+            RequestBody::ExportStl {
+                bodies,
+                accuracy,
+                format,
+            } => {
+                let state = self.history.current().part.current();
+                let written = stl_file(state, bodies, accuracy, *format, &mut self.names)?;
+                Ok(ReplyBody::StlFile {
+                    content: writer.push_u8(&written.bytes),
+                    triangles: written.triangles,
+                    deviation: written.deviation,
+                })
             }
             RequestBody::OpenPart { content, quality } => {
                 let quality = mesh_quality(*quality)?;

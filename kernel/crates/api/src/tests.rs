@@ -22,6 +22,7 @@ use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView,
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{
     FeatureEdit, FeatureStatus, NamedBody, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody,
+    StlAccuracyView, StlDeviationView, StlFormatView,
 };
 use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchOp, SketchPointView,
@@ -9972,6 +9973,101 @@ fn the_solids_of_the_part_are_exported_as_a_step_file_that_reads_back() {
         panic!("refused for a reason of the model");
     };
     assert_eq!(error.code, "Export.NoSolid");
+}
+
+/// The request of an STL file of `bodies` with `deviation`, `angle` and `format`.
+fn export_stl(bodies: Vec<NamedBody>, deviation: StlDeviationView, angle: f64, format: StlFormatView) -> RequestBody {
+    RequestBody::ExportStl {
+        bodies,
+        accuracy: StlAccuracyView { deviation, angle },
+        format,
+    }
+}
+
+/// The bytes of the buffer whose entry in the header of `envelope` is `buffer`.
+fn u8s<'e>(envelope: &'e [u8], buffer: &serde_json::Value) -> &'e [u8] {
+    assert_eq!(buffer["$buffer"], "u8");
+    let buffers = pm_protocol::split_envelope(envelope).expect("an envelope").buffers;
+    let at = |key: &str| usize::try_from(buffer[key].as_u64().expect("a buffer")).expect("an offset");
+    let (offset, len) = (at("offset"), at("len"));
+    &buffers[offset..offset + len]
+}
+
+#[test]
+fn the_solids_of_the_part_are_exported_as_an_stl_file_in_the_envelope() {
+    // The block of 20 × 10 × 10 mm: twelve triangles, the deviation 1/2500 of its diagonal of √600 mm.
+    let mut ui = Ui::new();
+    let (region, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let named = |body: NameId| NamedBody {
+        body,
+        name: "Körper 1".to_string(),
+    };
+    let standard = StlDeviationView::Relative { fraction: 1.0 / 2500.0 };
+    let (reply, header, envelope) = ui.send_raw(export_stl(vec![named(body)], standard, 0.3, StlFormatView::Binary));
+    let ReplyResult::Ok {
+        body: ReplyBody::StlFile {
+            triangles, deviation, ..
+        },
+    } = reply.result
+    else {
+        panic!("an STL file");
+    };
+    assert_eq!(triangles, 12);
+    assert!(
+        (deviation - pm_numerics::sqrt(600.0) / 2500.0).abs() < 1e-12,
+        "{deviation}"
+    );
+    let bytes = u8s(&envelope, &header["result"]["body"]["content"]);
+    assert_eq!(bytes.len(), 84 + 50 * 12);
+    let read = pm_exchange::read_stl(bytes).expect("the file reads back");
+    assert!(read[0].mesh.unpaired_sides().is_empty());
+    assert!((read[0].mesh.volume() - 2000.0).abs() < 1e-9);
+    // ASCII names the solid as the request does, outside printable ASCII replaced.
+    let (_, header, envelope) = ui.send_raw(export_stl(vec![named(body)], standard, 0.3, StlFormatView::Ascii));
+    let text = u8s(&envelope, &header["result"]["body"]["content"]);
+    assert!(text.starts_with(b"solid K_rper 1\n"));
+    // An absolute deviation is taken as it is.
+    let absolute = StlDeviationView::Absolute { mm: 0.05 };
+    let ReplyBody::StlFile { deviation, .. } =
+        ui.send(export_stl(vec![named(body)], absolute, 0.3, StlFormatView::Binary))
+    else {
+        panic!("an STL file");
+    };
+    assert_eq!(deviation, 0.05);
+    // Numbers that are not positive and finite and what is no body are bad requests.
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        for (deviation, angle) in [
+            (StlDeviationView::Relative { fraction: bad }, 0.3),
+            (StlDeviationView::Absolute { mm: bad }, 0.3),
+            (standard, bad),
+        ] {
+            assert!(matches!(
+                ui.refused(export_stl(vec![named(body)], deviation, angle, StlFormatView::Binary)),
+                RequestError::BadRequest { .. }
+            ));
+        }
+    }
+    for bodies in [vec![named(region)], vec![named(NameId(9999))]] {
+        assert!(matches!(
+            ui.refused(export_stl(bodies, standard, 0.3, StlFormatView::Binary)),
+            RequestError::BadRequest { .. }
+        ));
+    }
+    // The writer refuses no body, and a deviation that leaves no chord with the finest one.
+    let RequestError::Refused { error } = ui.refused(export_stl(Vec::new(), standard, 0.3, StlFormatView::Binary))
+    else {
+        panic!("refused for a reason of the model");
+    };
+    assert_eq!(error.code, "ExportStl.NoSolid");
+    let fine = StlDeviationView::Absolute { mm: 1e-9 };
+    let RequestError::Refused { error } = ui.refused(export_stl(vec![named(body)], fine, 0.3, StlFormatView::Binary))
+    else {
+        panic!("refused for a reason of the model");
+    };
+    assert_eq!(error.code, "ExportStl.TooFine");
+    assert_eq!(error.numbers.len(), 1);
+    assert!(error.numbers[0] > 1e-9);
 }
 
 #[test]

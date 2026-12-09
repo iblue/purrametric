@@ -20,6 +20,8 @@ export type NoticeMessage =
   | { readonly kind: 'opened' }
   /** The part was stored in the library under `name`. */
   | { readonly kind: 'stored'; readonly name: string }
+  /** The STL file `file` was written with `triangles` triangles, at most `deviation` mm from the model. */
+  | { readonly kind: 'stlWritten'; readonly file: string; readonly triangles: number; readonly deviation: number }
   /** The library of parts could not be read or written, e.g. because the browser's storage is full or disabled. */
   | { readonly kind: 'libraryFailed'; readonly operation: 'read' | 'write' }
   /** The file the user chose could not be read. */

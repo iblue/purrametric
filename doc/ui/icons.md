@@ -31,7 +31,7 @@ The icons belong to six families:
 | analyses | flat, with what the analysis shows in the accent | `zebra`, `curvature`, `comb` |
 | sketch and constraints | flat; reference thin and grey (`REFERENCE`), what is created or constrained wide (`ACTION`) in the accent, points as dark discs with a white rim | `line`, `rect`, `polygon`, `circle`, `ellipse`, `arc`, `threePointArc`, `spline`, `controlPointSpline`, `insertSplinePoint`, `raiseSplineDegree`, `convertSpline`, `showHandles`, `bridge`, `sketchText`, `point`, `trim`, `split`, `extend`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `collinear`, `tangent`, `curvatureContinuous`, `g3`, `tangentChain`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `symmetric`, `concentric`, `fix` |
 | operations on bodies | flat like a Venn diagram: the bodies as circles, the reference thin in `REFERENCE`, the result with rim `ACTION` in the accent and filled in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
-| controls | lines in `currentColor` (`LINE_WIDTH`) with at most one accent, so that they also work on the dark title bar | title bar, navigation, feature tree, debugger, e.g. `new`, `open`, `save`, `download`, `exportStep`, `undo`, `fit`, `show`, `edit`, `search`, `stepOver`, `debug`, `bugReport` |
+| controls | lines in `currentColor` (`LINE_WIDTH`) with at most one accent, so that they also work on the dark title bar | title bar, navigation, feature tree, debugger, e.g. `new`, `open`, `save`, `download`, `exportStep`, `exportStl`, `undo`, `fit`, `show`, `edit`, `search`, `stepOver`, `debug`, `bugReport` |
 | states | fixed signal colors, independent of the theme | `ok`, `cancel`, `warning`, `error`, `info` |
 
 `origin` follows the color rule like the other switches of the view (`planes`): the axes the command shows are in the accent, the origin is a point in `INK`. The origin in the 3D view keeps its own color.
@@ -77,7 +77,7 @@ The icons belong to six families:
 ### Controls and states
 
 - Lines in `currentColor` with the width `LINE_WIDTH` (that is the default of the component, an element then needs no attributes of its own), round ends and corners.
-- An accent marks what it is about (the plus of `new`, the content of `save`, the arrow of `exportStep` that leads out of the file to another system, the arrows of the debugger steps). Fills only in `ACCENT_LIGHT`, so that the icon works on light and dark backgrounds.
+- An accent marks what it is about (the plus of `new`, the content of `save`, the arrow of `exportStep` and `exportStl` that leads out of the file to another system, the arrows of the debugger steps). Fills only in `ACCENT_LIGHT`, so that the icon works on light and dark backgrounds.
 - States: confirm in `OK`, cancel and error in `ERR`, warning in `WARN` on `WARN_FILL`. Symbols on colored discs (exclamation mark, check mark) in `PAPER`.
 
 ### Colors and widths

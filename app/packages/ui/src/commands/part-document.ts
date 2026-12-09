@@ -1,11 +1,12 @@
 // The part as the user's document in the UI: the files a part is downloaded and exported as, the name a file gives
 // the part it holds, the name an unnamed part is offered, and the flows the commands and dialogs share (storing,
 // renaming, downloading, exporting, opening a file), with the questions they ask on the way.
+import type { NamedBody } from '@purrametric/protocol';
 import { nameLabel, partName, type StoredPart } from '@purrametric/store';
 
 import type { Translate } from '../i18n/i18n';
 import { nameVocabulary } from '../i18n/vocabulary';
-import type { NamingPurpose } from '../ui-store';
+import type { NamingPurpose, PartDialog } from '../ui-store';
 import type { CommandContext } from './command';
 
 /**
@@ -16,6 +17,9 @@ export const PART_FILE_EXTENSION = '.purr';
 
 /** The extension of the STEP files a part is exported as, for other systems. */
 export const STEP_FILE_EXTENSION = '.step';
+
+/** The extension of the STL files the solids of a part are exported as, e.g. for 3D printing. */
+export const STL_FILE_EXTENSION = '.stl';
 
 /**
  * The characters a file name cannot hold on the common systems: control characters, and those Windows reserves, among
@@ -56,6 +60,27 @@ export function partFileName(name: string): string {
  */
 export function stepFileName(name: string): string {
   return fileNameOf(name, STEP_FILE_EXTENSION);
+}
+
+/**
+ * The name of the STL file the solids of a part named `name` are exported as, made safe as `partFileName` makes it.
+ *
+ * # Preconditions
+ * `name` is a part name.
+ */
+export function stlFileName(name: string): string {
+  return fileNameOf(name, STL_FILE_EXTENSION);
+}
+
+/**
+ * The name of the STL file of the solid named `body` of the part named `part`, when every solid gets a file of its
+ * own: both as `stl.bodyFileName` words them, made safe as `partFileName` makes it.
+ *
+ * # Preconditions
+ * `part` is a part name.
+ */
+export function stlBodyFileName(part: string, body: string, t: Translate): string {
+  return fileNameOf(t('stl.bodyFileName', { part, body }), STL_FILE_EXTENSION);
 }
 
 /**
@@ -139,17 +164,29 @@ export async function downloadAs({ app, environment }: CommandContext, name: str
 }
 
 /**
+ * The solid Bodies of the applied part in the order of the main view, each with the name the user sees for it: what an
+ * export writes, and what the dialog of the export as STL lists.
+ *
+ * # Preconditions
+ * None.
+ */
+export function namedSolids({ state, uiState }: Pick<CommandContext, 'state' | 'uiState'>): NamedBody[] {
+  const vocabulary = nameVocabulary(uiState.locale);
+  return state.views.Main.bodies
+    .filter((body) => body.solid)
+    .map((body) => ({ body: body.name, name: nameLabel(state.names, body.name, vocabulary) }));
+}
+
+/**
  * Exports the solids of the applied part as the STEP file of `name` (see `stepFileName`), each named as the user sees
  * it and the file stamped with the time now; nothing if the kernel refused (the store tells the user why).
  *
  * # Preconditions
  * `name` is a part name.
  */
-export async function exportStepAs({ app, environment, state, uiState }: CommandContext, name: string): Promise<void> {
-  const vocabulary = nameVocabulary(uiState.locale);
-  const bodies = state.views.Main.bodies
-    .filter((body) => body.solid)
-    .map((body) => ({ body: body.name, name: nameLabel(state.names, body.name, vocabulary) }));
+export async function exportStepAs(context: CommandContext, name: string): Promise<void> {
+  const { app, environment } = context;
+  const bodies = namedSolids(context);
   const fileName = stepFileName(name);
   const content = await app.actions.exportStep({
     fileName,
@@ -163,9 +200,10 @@ export async function exportStepAs({ app, environment, state, uiState }: Command
 }
 
 /**
- * Names an unnamed part and does what it was named for: stores it under the name, or renames it and downloads or
- * exports it. Resolves whether it was done; it is not if the user kept another stored part of the name, or something
- * failed.
+ * Names an unnamed part and does what it was named for: stores it under the name, or renames it and downloads it or
+ * exports it as STEP; for an export as STL it only renames it, and the dialog of the export follows
+ * (`dialogAfterNaming`). Resolves whether it was done; it is not if the user kept another stored part of the name, or
+ * something failed.
  *
  * # Preconditions
  * `name` is a part name.
@@ -177,8 +215,27 @@ export async function nameAnd(context: CommandContext, name: string, purpose: Na
   if (!(await renameTo(context, name))) {
     return false;
   }
-  await (purpose === 'download' ? downloadAs(context, name) : exportStepAs(context, name));
-  return true;
+  switch (purpose) {
+    case 'download':
+      await downloadAs(context, name);
+      return true;
+    case 'exportStep':
+      await exportStepAs(context, name);
+      return true;
+    case 'exportStl':
+      return true;
+  }
+}
+
+/**
+ * The dialog that follows the naming of the part for `purpose` once it is done: the dialog of the export for STL, whose
+ * choices come after the name; none for the others, which are done with the naming.
+ *
+ * # Preconditions
+ * None.
+ */
+export function dialogAfterNaming(purpose: NamingPurpose): PartDialog | null {
+  return purpose === 'exportStl' ? { kind: 'exportStl' } : null;
 }
 
 /**

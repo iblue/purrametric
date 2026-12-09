@@ -9,8 +9,8 @@
 //! buffers  back to back, each starting at a multiple of BUFFER_ALIGNMENT, offsets relative to the first buffer
 //! ```
 //!
-//! A buffer appears in the header as an [`F32Buffer`] or [`U32Buffer`]: its element type, its offset in bytes and its
-//! length in elements. The UI turns each of them into a typed array view on the received bytes, without copying.
+//! A buffer appears in the header as an [`F32Buffer`], a [`U32Buffer`] or a [`U8Buffer`]: its element type, its offset
+//! in bytes and its length in elements. The UI turns each of them into a typed array view on the received bytes, without copying.
 //! Requests are plain JSON; they carry no buffers.
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,15 @@ pub enum U32Tag {
     U32,
 }
 
+/// Marks a buffer of bytes in the header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum U8Tag {
+    /// The only value.
+    #[serde(rename = "u8")]
+    U8,
+}
+
 /// A buffer of `f32` values in the envelope.
 ///
 /// Invariant: `offset` is a multiple of [`BUFFER_ALIGNMENT`] and the buffer lies within the envelope. Established by
@@ -61,6 +70,17 @@ pub struct F32Buffer {
 pub struct U32Buffer {
     #[serde(rename = "$buffer")]
     kind: U32Tag,
+    offset: u32,
+    len: u32,
+}
+
+/// A buffer of bytes in the envelope, e.g. a file the UI saves as it is. Invariant as for [`F32Buffer`], established by
+/// [`EnvelopeWriter::push_u8`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct U8Buffer {
+    #[serde(rename = "$buffer")]
+    kind: U8Tag,
     offset: u32,
     len: u32,
 }
@@ -100,6 +120,18 @@ impl EnvelopeWriter {
             kind: U32Tag::U32,
             offset,
             len,
+        }
+    }
+
+    /// Appends `bytes` as a buffer and returns its reference for the header. Cost as for [`Self::push_f32`]; the next
+    /// buffer starts at the next multiple of [`BUFFER_ALIGNMENT`] after it.
+    pub fn push_u8(&mut self, bytes: &[u8]) -> U8Buffer {
+        let offset = self.start_buffer();
+        self.buffers.extend_from_slice(bytes);
+        U8Buffer {
+            kind: U8Tag::U8,
+            offset,
+            len: length(bytes.len()),
         }
     }
 
@@ -205,6 +237,31 @@ mod tests {
         assert_eq!(u32::from_le_bytes(element(b_offset)), 7);
         assert_eq!(u32::from_le_bytes(element(b_offset + 4)), 8);
         assert_eq!(f32::from_le_bytes(element(0)), 1.0);
+    }
+
+    #[derive(Serialize)]
+    struct WithBytes {
+        a: U8Buffer,
+        b: U32Buffer,
+    }
+
+    #[test]
+    fn bytes_are_a_buffer_of_their_own_and_the_buffer_after_them_is_aligned() {
+        let mut writer = EnvelopeWriter::new();
+        let a = writer.push_u8(&[1, 2, 3, 4, 5]);
+        let b = writer.push_u32(&[9]);
+        let envelope = writer.finish(&WithBytes { a, b });
+        let (header, buffers) = header_of(&envelope);
+        assert_eq!(header["a"]["$buffer"], "u8");
+        assert_eq!(
+            (header["a"]["offset"].as_u64(), header["a"]["len"].as_u64()),
+            (Some(0), Some(5))
+        );
+        assert_eq!(&buffers[..5], &[1, 2, 3, 4, 5]);
+        let b_offset = header["b"]["offset"].as_u64().expect("an offset") as usize;
+        assert_eq!(b_offset, BUFFER_ALIGNMENT, "five bytes padded to the alignment");
+        assert_eq!(&buffers[5..b_offset], &[0, 0, 0]);
+        assert_eq!(&buffers[b_offset..b_offset + 4], &9u32.to_le_bytes());
     }
 
     #[test]

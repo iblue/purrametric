@@ -101,6 +101,12 @@ const BODIES = {
   exportStep:
     `<path d="M13 20.5H5.5a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1H13l4.5 4.5v4"/><path d="M12.5 3.5V8h5"/>` +
     `<path d="M10.5 16h10M17 12.5l3.5 3.5-3.5 3.5" stroke="${A}" stroke-width="1.8"/>`,
+  // The file and the arrow of exportStep, with a strip of three triangles of a mesh in the file.
+  exportStl:
+    `<path d="M13 20.5H5.5a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1H13l4.5 4.5v4"/><path d="M12.5 3.5V8h5"/>` +
+    `<path d="M6.25 13.5L8.13 9h3.74l1.88 4.5zM8.13 9L10 13.5L11.87 9" fill="${ACCENT_LIGHT}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M10.5 16h10M17 12.5l3.5 3.5-3.5 3.5" stroke="${A}" stroke-width="1.8"/>`,
   undo: `<path d="M5 10h9.5a5 5 0 0 1 0 10H9"/><path d="M8.5 6.5L5 10l3.5 3.5"/>`,
   redo: `<path d="M19 10H9.5a5 5 0 0 0 0 10H15"/><path d="M15.5 6.5L19 10l-3.5 3.5"/>`,
   log:

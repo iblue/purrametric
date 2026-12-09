@@ -25,6 +25,7 @@ import type { SnapPointView } from "./SnapPointView";
 import type { SubdElement } from "./SubdElement";
 import type { SubdFindingsView } from "./SubdFindingsView";
 import type { SubdView } from "./SubdView";
+import type { U8Buffer } from "./U8Buffer";
 import type { UnwrapStageView } from "./UnwrapStageView";
 
 /**
@@ -50,7 +51,19 @@ content: string, } | { "type": "stepFile",
 /**
  * The content of the file.
  */
-content: string, } | { "type": "fontAdded" } | { "type": "resynced", 
+content: string, } | { "type": "stlFile", 
+/**
+ * The bytes of the file, in the envelope.
+ */
+content: U8Buffer, 
+/**
+ * The number of its triangles.
+ */
+triangles: number, 
+/**
+ * The largest deviation of the file from the solids, in mm: as asked, or resolved from a fraction of the size.
+ */
+deviation: number, } | { "type": "fontAdded" } | { "type": "resynced", 
 /**
  * The numbers of the names in this session, in the order asked for.
  */
