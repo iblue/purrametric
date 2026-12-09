@@ -1231,6 +1231,10 @@ impl<P: VectorSpace> Segment<P> {
     }
 }
 
+/// Bounds of the mixed partial derivatives of a patch, entry [i][j] of ∂uⁱ ∂vʲ, up to the order
+/// [`NEXT_DERIVATIVE_ORDER`] in each direction ([`Patch::coefficient_derivative_bounds`]).
+type MixedBounds = [[UpperBound; NEXT_DERIVATIVE_ORDER + 1]; NEXT_DERIVATIVE_ORDER + 1];
+
 /// A piece of a surface in Bernstein form over a rectangle of (u, v).
 ///
 /// Invariant: (degree_u + 1)(degree_v + 1) ≤ [`PATCH_CAPACITY`] places are used, row by row as the control points of
@@ -1467,74 +1471,124 @@ impl Patch {
         value * factor
     }
 
-    /// A bound of |∂uⁱ ∂vʲ S| over the patch, not rational: the largest length of the coefficients of that derivative,
-    /// p!/(p − i)! · q!/(q − j)! / (Δuⁱ Δvʲ) times the mixed forward differences Δⁱ,ʲ of the control points, in whose
-    /// convex hull the derivative lies; 0 where i or j exceeds the degree. Rounded up: the differences and the factor
-    /// on ranges rounded outward, the length and the product as an [`UpperBound`], so that it bounds the derivative of
-    /// the patch of the control points as stored.
+    /// Bounds of |∂uⁱ ∂v^(order − i) S| over the patch, not rational, at place i for i ≤ `order` (the places above
+    /// it 0): [`Patch::coefficient_derivative_bounds`] of the control points. The largest length of the coefficients
+    /// of each derivative, p!/(p − i)! · q!/(q − j)! / (Δuⁱ Δvʲ) times the mixed forward differences Δⁱ,ʲ of the
+    /// control points, in whose convex hull the derivative lies; 0 where i or j exceeds the degree. Rounded up, so that
+    /// they bound the derivatives of the patch of the control points as stored.
     ///
     /// # Preconditions
-    /// The patch is not rational; its region has a width in every direction in which a derivative is taken.
+    /// The patch is not rational; `order` ≤ [`NEXT_DERIVATIVE_ORDER`]; its region has a width in every direction in
+    /// which a derivative is taken.
     ///
     /// # Cost
-    /// O((degree_u + 1) · (degree_v + 1) · (i + 1) · (j + 1)), no allocation.
-    pub fn mixed_derivative_bound(&self, i: usize, j: usize) -> f64 {
+    /// That of [`Patch::coefficient_derivative_bounds`] for one order.
+    pub fn mixed_derivative_bounds(&self, order: usize) -> [f64; NEXT_DERIVATIVE_ORDER + 1] {
         assert!(
             !self.rational,
             "the derivatives in Bernstein form are those of a patch that is not rational"
         );
-        self.coefficient_derivative_bound(i, j, |k| Range::coordinates_of(self.points[k]))
-            .value()
+        let bounds = self.coefficient_derivative_bounds(order..=order, |k| Range::coordinates_of(self.points[k]));
+        std::array::from_fn(|i| if i <= order { bounds[i][order - i].value() } else { 0.0 })
     }
 
-    /// The bound of [`Patch::mixed_derivative_bound`] for the polynomial patch with the coefficients `coefficient(k)`
-    /// of D coordinates (place k as in the patch, each given by the ranges of its coordinates, which hold the exact one)
-    /// over the degrees and the region of this patch: the points (D = 3), or the weights alone (D = 1).
-    fn coefficient_derivative_bound<const D: usize>(
+    /// Bounds of |∂uⁱ ∂vʲ| over the region of this patch of the polynomial patch of its degrees with the coefficients
+    /// `coefficient(k)` of D coordinates (place k as in the patch, each given by the ranges of its coordinates, which
+    /// hold the exact one): the points (D = 3), or the weights alone (D = 1). Entry [i][j] for every i + j in `orders`;
+    /// the others, and those where i or j exceeds the degree, 0.
+    ///
+    /// The derivative of the order (i, j) is the polynomial of the degree (p − i, q − j) whose Bernstein coefficients
+    /// are the mixed forward differences Δⁱ,ʲ of the coefficients times p!/(p − i)! · q!/(q − j)! / (Δuⁱ Δvʲ), so its
+    /// length is at most the largest length of those. The differences are taken as a table: Δv applied j times along
+    /// every row, then Δu i times along every column, each difference of two ranges rounded outward ([`Range::minus`]),
+    /// which holds the difference of every pair of numbers of its operands. By induction over the steps every entry
+    /// holds the exact difference of the exact coefficients, so the bound is that of the exact patch. The factor is
+    /// taken on ranges rounded outward, the lengths and the product as [`UpperBound`]s.
+    ///
+    /// # Preconditions
+    /// The end of `orders` is at most [`NEXT_DERIVATIVE_ORDER`]; the region has a width in every direction in which a
+    /// derivative of an order in `orders` is taken.
+    ///
+    /// # Cost
+    /// About (degree_u + 1) · (degree_v + 1) differences of D ranges per step of the table, the steps of the highest
+    /// order in v and those in u for each order in v; a length per coefficient of each order asked. No allocation.
+    fn coefficient_derivative_bounds<const D: usize>(
         &self,
-        i: usize,
-        j: usize,
+        orders: std::ops::RangeInclusive<usize>,
         coefficient: impl Fn(usize) -> [Range; D],
-    ) -> UpperBound {
+    ) -> MixedBounds {
+        let (lowest, highest) = (*orders.start(), *orders.end());
+        assert!(
+            highest <= NEXT_DERIVATIVE_ORDER,
+            "mixed derivatives are bounded up to the order {NEXT_DERIVATIVE_ORDER}, asked {highest}"
+        );
         let (p, q) = (self.degree_u, self.degree_v);
-        if i > p || j > q {
-            return UpperBound::ZERO;
-        }
         let r = self.region;
         // n!/(n − k)! / widthᵏ, multiplied out factor by factor, on ranges rounded outward.
         let factor = |n: usize, k: usize, lo: f64, hi: f64| {
             let width = Range::point(hi).minus(Range::point(lo));
             ((n - k + 1)..=n).fold(Range::point(1.0), |f, m| f.times(Range::point(m as f64).over(width)))
         };
-        let scale = UpperBound::new(
-            factor(p, i, r.min.x, r.max.x)
-                .times(factor(q, j, r.min.y, r.max.y))
-                .largest_magnitude(),
-        );
-        let sign = |k: usize| if k.is_multiple_of(2) { 1.0 } else { -1.0 };
-        let mut bound = UpperBound::ZERO;
-        for k in 0..=p - i {
-            for l in 0..=q - j {
-                // The mixed difference per coordinate on ranges, so that the exact one lies in them.
-                let mut difference = [Range::point(0.0); D];
-                for a in 0..=i {
-                    for b in 0..=j {
-                        let c = sign(i - a + j - b) * binomial(i, a) * binomial(j, b);
-                        let point = coefficient(self.index(k + a, l + b));
-                        for (slot, x) in difference.iter_mut().zip(point) {
-                            *slot = slot.plus(x.scaled(c));
+        // The orders of the derivatives in each direction, 0 to the fourth; the bound of (i, j) at i · ORDERS + j.
+        const ORDERS: usize = NEXT_DERIVATIVE_ORDER + 1;
+        let mut bounds = [UpperBound::ZERO; ORDERS * ORDERS];
+        // Coefficient (i, l) at place i · across + l, as in the patch; Δvʲ of the coefficients in `rows`, l ≤ q − j.
+        let across = q + 1;
+        let difference = |a: [Range; D], b: [Range; D]| -> [Range; D] { std::array::from_fn(|c| a[c].minus(b[c])) };
+        let mut rows = [[Range::point(0.0); D]; PATCH_CAPACITY];
+        for (k, slot) in rows.iter_mut().enumerate().take((p + 1) * across) {
+            *slot = coefficient(k);
+        }
+        let mut table = [[Range::point(0.0); D]; PATCH_CAPACITY];
+        for j in 0..=q.min(highest) {
+            if j > 0 {
+                for i in 0..=p {
+                    for l in 0..=q - j {
+                        let k = i * across + l;
+                        rows[k] = difference(rows[k + 1], rows[k]);
+                    }
+                }
+            }
+            // The orders in u with i + j in `orders`; none where even the highest in u stays below them.
+            let most = p.min(highest - j);
+            if most + j < lowest {
+                continue;
+            }
+            // Δuⁱ Δvʲ for i ≥ 1 in `table`, p − i + 1 rows of q − j + 1; for i = 0 it is `rows` itself.
+            for i in 0..=most {
+                if i > 0 {
+                    for row in 0..=p - i {
+                        for l in 0..=q - j {
+                            let k = row * across + l;
+                            table[k] = if i == 1 {
+                                difference(rows[k + across], rows[k])
+                            } else {
+                                difference(table[k + across], table[k])
+                            };
                         }
                     }
                 }
-                bound = bound.larger(UpperBound::length_over(difference) * scale);
+                if i + j < lowest {
+                    continue;
+                }
+                let current = if i == 0 { &rows } else { &table };
+                let largest = (0..=p - i)
+                    .flat_map(|row| (0..=q - j).map(move |l| row * across + l))
+                    .fold(UpperBound::ZERO, |largest, k| {
+                        largest.larger(UpperBound::length_over(current[k]))
+                    });
+                let scale = factor(p, i, r.min.x, r.max.x)
+                    .times(factor(q, j, r.min.y, r.max.y))
+                    .largest_magnitude();
+                bounds[i * ORDERS + j] = largest * UpperBound::new(scale);
             }
         }
-        bound
+        std::array::from_fn(|i| std::array::from_fn(|j| bounds[i * ORDERS + j]))
     }
 
     /// Bounds of the partial derivatives of the third order over the patch, and of the fourth where `fourth` asks them
     /// (∞, no statement, where not): `third[i]` bounds |∂uⁱ ∂v³⁻ⁱ S|, `fourth[i]` bounds |∂uⁱ ∂v⁴⁻ⁱ S|. The third are
-    /// the same either way. Not rational: [`Patch::mixed_derivative_bound`]. Rational, S =
+    /// the same either way. Not rational: [`Patch::coefficient_derivative_bounds`] of the control points. Rational, S =
     /// H / w with positive weights: by the rule of Leibniz in two variables about the centroid c of the projected
     /// points, the extension of that of a rational piece of a curve ([`Segment::derivative_bounds_over`]): w (S − c) = G
     /// with G = H − c w polynomial, so for every multi-index α ≠ 0
@@ -1544,66 +1598,58 @@ impl Patch {
     /// with C(α, β) the product of the binomials per direction, and |∂^α (S − c)| ≤ A_α by induction over |α|: A_0 the
     /// largest distance of a projected point from c (S is their convex combination, the weights being positive), and
     /// A_α = (|∂^α G| + Σ C(α, β) |∂^β w| A_{α−β}) / w_min, the derivatives of the polynomials G and w bounded by their
-    /// coefficients ([`Patch::mixed_derivative_bound`]) and w_min the lightest weight. Every quantity on ranges rounded
-    /// outward or as an [`UpperBound`].
+    /// coefficients ([`Patch::coefficient_derivative_bounds`]) and w_min the lightest weight. Every quantity on ranges
+    /// rounded outward or as an [`UpperBound`].
     ///
     /// # Preconditions
     /// The region has a width in both directions.
     ///
     /// # Cost
-    /// Not rational: four bounds of mixed differences, five more for the fourth order. Rational: nine of G and nine of w
-    /// (one for each of the multi-indices up to the third order but 0), five and five more for the fourth order, those
-    /// of w of one coordinate, G computed once per coefficient and kept on the stack, and the induction over those
-    /// multi-indices; no allocation.
+    /// Not rational: one table of the differences of the points up to the third order, or the fourth. Rational: one of
+    /// G and one of w (of one coordinate) from the first order up, G computed once per coefficient and kept on the
+    /// stack, and the induction over the multi-indices; no allocation.
     pub(crate) fn higher_derivative_bounds(&self, fourth: bool) -> HigherDerivativeBounds {
-        // The orders of the derivatives as places of the tables below: 0 to the fourth.
-        const ORDERS: usize = NEXT_DERIVATIVE_ORDER + 1;
         let none = [UpperBound::INFINITY; FOURTH_DERIVATIVES];
-        if !self.rational {
-            let bound =
-                |i: usize, j: usize| self.coefficient_derivative_bound(i, j, |k| Range::coordinates_of(self.points[k]));
-            return HigherDerivativeBounds {
-                third: std::array::from_fn(|i| bound(i, MAX_DERIVATIVE_ORDER - i)),
-                fourth: if fourth {
-                    std::array::from_fn(|i| bound(i, NEXT_DERIVATIVE_ORDER - i))
-                } else {
-                    none
-                },
-            };
-        }
         let highest = if fourth {
             NEXT_DERIVATIVE_ORDER
         } else {
             MAX_DERIVATIVE_ORDER
         };
+        let taken = |bounds: &MixedBounds| HigherDerivativeBounds {
+            third: std::array::from_fn(|i| bounds[i][MAX_DERIVATIVE_ORDER - i]),
+            fourth: if fourth {
+                std::array::from_fn(|i| bounds[i][NEXT_DERIVATIVE_ORDER - i])
+            } else {
+                none
+            },
+        };
+        if !self.rational {
+            let bounds = self.coefficient_derivative_bounds(MAX_DERIVATIVE_ORDER..=highest, |k| {
+                Range::coordinates_of(self.points[k])
+            });
+            return taken(&bounds);
+        }
         let count = (self.degree_u + 1) * (self.degree_v + 1);
         let projected = |k: usize| Range::coordinates_of(self.points[k]).map(|h| h.over(Range::point(self.weights[k])));
         let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
         let centre = Range::coordinates_of(centre);
-        // G = H − c w, the coefficients on ranges, each computed once: every order of its derivative reads all of them.
+        // G = H − c w, the coefficients on ranges, each computed once: the table of its differences reads them.
         let mut centred = [[Range::point(0.0); 3]; PATCH_CAPACITY];
         for (k, slot) in centred.iter_mut().enumerate().take(count) {
             let (h, w) = (Range::coordinates_of(self.points[k]), Range::point(self.weights[k]));
             *slot = std::array::from_fn(|d| h[d].minus(centre[d].times(w)));
         }
-        // The bounds of the derivatives of w, at place c · ORDERS + d for (c, d), each computed once: the induction
-        // below reads every one of them for each multi-index above it.
-        let mut weight_bounds = [UpperBound::ZERO; ORDERS * ORDERS];
-        for order in 1..=highest {
-            for c in 0..=order {
-                let d = order - c;
-                weight_bounds[c * ORDERS + d] =
-                    self.coefficient_derivative_bound(c, d, |k| [Range::point(self.weights[k])]);
-            }
-        }
+        let of_centred = self.coefficient_derivative_bounds(1..=highest, |k| centred[k]);
+        // The induction below reads every bound of w for each multi-index above it.
+        let of_weights = self.coefficient_derivative_bounds(1..=highest, |k| [Range::point(self.weights[k])]);
         let lightest = LowerBound::new(smallest_exact(
             self.weights[..count].iter().copied(),
             f64::INFINITY,
             "weights of one patch, the lightest of which bounds it; a tie changes nothing",
         ));
-        // A_α at place a · ORDERS + b for α = (a, b), a in u, b in v.
-        let mut about = [UpperBound::ZERO; ORDERS * ORDERS];
-        about[0] = (0..count).fold(UpperBound::ZERO, |largest, k| {
+        // A_α at [a][b] for α = (a, b), a in u, b in v.
+        let mut about: MixedBounds = [[UpperBound::ZERO; NEXT_DERIVATIVE_ORDER + 1]; NEXT_DERIVATIVE_ORDER + 1];
+        about[0][0] = (0..count).fold(UpperBound::ZERO, |largest, k| {
             let p = projected(k);
             largest.larger(UpperBound::length_over::<3>(std::array::from_fn(|d| {
                 p[d].minus(centre[d])
@@ -1612,28 +1658,20 @@ impl Patch {
         for order in 1..=highest {
             for a in 0..=order {
                 let b = order - a;
-                let mut sum = self.coefficient_derivative_bound(a, b, |k| centred[k]);
+                let mut sum = of_centred[a][b];
                 for c in 0..=a {
                     for d in 0..=b {
                         if c + d == 0 {
                             continue;
                         }
-                        let w = weight_bounds[c * ORDERS + d];
                         let binomials = UpperBound::new(binomial(a, c) * binomial(b, d));
-                        sum = sum + binomials * (w * about[(a - c) * ORDERS + (b - d)]);
+                        sum = sum + binomials * (of_weights[c][d] * about[a - c][b - d]);
                     }
                 }
-                about[a * ORDERS + b] = sum.over(lightest);
+                about[a][b] = sum.over(lightest);
             }
         }
-        HigherDerivativeBounds {
-            third: std::array::from_fn(|i| about[i * ORDERS + MAX_DERIVATIVE_ORDER - i]),
-            fourth: if fourth {
-                std::array::from_fn(|i| about[i * ORDERS + NEXT_DERIVATIVE_ORDER - i])
-            } else {
-                none
-            },
-        }
+        taken(&about)
     }
 
     /// The column j (all i) as a segment in u.
@@ -2703,13 +2741,90 @@ mod tests {
     fn the_bound_of_the_derivative_of_the_weights_is_that_of_a_point_with_two_coordinates_zero() {
         // The weights alone (one coordinate) give what the general case with the weights as a point on an axis gives.
         let p = sample_rational_patch();
-        for i in 0..=5 {
-            for j in 0..=6 {
-                let alone = p.coefficient_derivative_bound(i, j, |k| [Range::point(p.weights[k])]);
-                let padded = p.coefficient_derivative_bound(i, j, |k| {
-                    [Range::point(p.weights[k]), Range::point(0.0), Range::point(0.0)]
-                });
-                assert_eq!(alone, padded, "({i}, {j})");
+        let alone = p.coefficient_derivative_bounds(0..=NEXT_DERIVATIVE_ORDER, |k| [Range::point(p.weights[k])]);
+        let padded = p.coefficient_derivative_bounds(0..=NEXT_DERIVATIVE_ORDER, |k| {
+            [Range::point(p.weights[k]), Range::point(0.0), Range::point(0.0)]
+        });
+        assert_eq!(alone, padded);
+    }
+
+    /// The patch of [`sample_rational_patch`] with the projected points as a polynomial patch.
+    fn sample_polynomial_patch() -> Patch {
+        let mut p = sample_rational_patch();
+        for k in 0..p.index(p.degree_u, p.degree_v) + 1 {
+            p.points[k] = p.points[k] * (1.0 / p.weights[k]);
+            p.weights[k] = 1.0;
+        }
+        p.rational = false;
+        p
+    }
+
+    #[test]
+    fn the_bounds_of_the_mixed_derivatives_are_those_of_the_differences_by_their_definition() {
+        // Points of small integers: every difference is exact, so the table gives the largest length of the mixed
+        // differences Σ (−1)^(i − a + j − b) C(i, a) C(j, b) P(k + a, l + b) times p!/(p − i)! · q!/(q − j)! / 2ʲ, the
+        // widths of the region 1 and 2, up to the rounding of that factor and of the product.
+        // Steps of the factor and the product rounded up: eight quotients and products, a step of 2⁻⁵² each, with room.
+        const FACTOR_ROUNDING: f64 = 1e-14;
+        let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0));
+        let mut p = Patch::new(4, 3, region, false);
+        for i in 0..=4 {
+            for j in 0..=3 {
+                let k = p.index(i, j);
+                p.points[k] = Vec3::new((i * i * j) as f64, ((i + 2 * j) % 5) as f64, (i * j * j) as f64 - 3.0);
+            }
+        }
+        let falling = |n: usize, k: usize| ((n - k + 1)..=n).product::<usize>() as f64;
+        let sign = |k: usize| if k.is_multiple_of(2) { 1.0 } else { -1.0 };
+        let bounds = p.coefficient_derivative_bounds(0..=NEXT_DERIVATIVE_ORDER, |k| Range::coordinates_of(p.points[k]));
+        for (i, row) in bounds.iter().enumerate() {
+            for (j, &table) in row.iter().enumerate().take(NEXT_DERIVATIVE_ORDER - i + 1) {
+                if i > p.degree_u || j > p.degree_v {
+                    assert_eq!(table, UpperBound::ZERO, "({i}, {j}) above the degree");
+                    continue;
+                }
+                let mut largest = UpperBound::ZERO;
+                for k in 0..=p.degree_u - i {
+                    for l in 0..=p.degree_v - j {
+                        let mut d = Vec3::ZERO;
+                        for a in 0..=i {
+                            for b in 0..=j {
+                                let c = sign(i - a + j - b) * binomial(i, a) * binomial(j, b);
+                                d = d + p.points[p.index(k + a, l + b)] * c;
+                            }
+                        }
+                        largest = largest.larger(UpperBound::length(d));
+                    }
+                }
+                // The factor is rounded outward by a step per quotient and product; the differences not at all.
+                let exact = largest.value() * falling(4, i) * falling(3, j) / f64::from(1 << j);
+                let bound = table.value();
+                assert!(
+                    exact <= bound && bound <= exact * (1.0 + FACTOR_ROUNDING),
+                    "({i}, {j}): {bound} against {exact}"
+                );
+            }
+        }
+        // One order alone is that order of all of them.
+        let second = p.mixed_derivative_bounds(2);
+        assert_eq!(
+            second,
+            [0, 1, 2, 3, 4].map(|i| if i <= 2 { bounds[i][2 - i].value() } else { 0.0 })
+        );
+    }
+
+    #[test]
+    fn the_bounds_of_the_higher_derivatives_of_a_polynomial_patch_hold_its_fourth_derivatives() {
+        // Coordinates that are no small integers: the differences round, and the table holds them outward.
+        let p = sample_polynomial_patch();
+        let HigherDerivativeBounds { third, fourth } = p.higher_derivative_bounds(true);
+        assert!(third.iter().all(|b| b.is_finite()));
+        for k in 0..=8 {
+            for l in 0..=8 {
+                let (u, v) = (k as f64 / 8.0, 2.0 * l as f64 / 8.0);
+                for (i, (d, bound)) in p.fourth_derivatives_at(u, v).iter().zip(fourth).enumerate() {
+                    assert!(d.length() <= bound.value(), "entry {i} at ({u}, {v})");
+                }
             }
         }
     }

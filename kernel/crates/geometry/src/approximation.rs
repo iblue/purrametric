@@ -446,7 +446,7 @@ fn derivative_coefficients(patch: &Patch, along_u: bool, mut visit: impl FnMut([
 
 /// The approximation by an exact piece of the surface with the cone `normal_cone` of its normals: no deviation; the
 /// second derivatives and the least normal from the coefficients where the piece is not rational
-/// ([`Patch::mixed_derivative_bound`], [`normal_bounds`]), ∞ and 0 (no statement) where it is.
+/// ([`Patch::mixed_derivative_bounds`], [`normal_bounds`]), ∞ and 0 (no statement) where it is.
 ///
 /// # Preconditions
 /// `patch` is the surface over its region, which has a width in both directions; `normal_cone` holds the normals of
@@ -460,11 +460,8 @@ pub(crate) fn exact_approximation(patch: Patch, normal_cone: NormalCone) -> Appr
     } else {
         let middle = patch.region().center();
         let (_, fu, fv) = patch.derivatives_at(middle.x, middle.y);
-        let second = [
-            patch.mixed_derivative_bound(2, 0),
-            patch.mixed_derivative_bound(1, 1),
-            patch.mixed_derivative_bound(0, 2),
-        ];
+        let second = patch.mixed_derivative_bounds(2);
+        let second = [second[2], second[1], second[0]];
         (
             second,
             normal_bounds(&patch, fu, fv, UpperBound::ZERO, UpperBound::ZERO).1,
