@@ -64,6 +64,43 @@ export function isMessageKey(key: string): key is MessageKey {
   return Object.hasOwn(en, key);
 }
 
+/** The formatters of a language whose options do not depend on what they format. */
+interface Formats {
+  /** Numbers with at most `DISPLAY_FRACTION_DIGITS` digits after the point. */
+  readonly number: Intl.NumberFormat;
+  /** The plural form of a count. */
+  readonly plural: Intl.PluralRules;
+  /** Numbers of turns, with their sign unless zero. */
+  readonly turn: Intl.NumberFormat;
+  /** Lists joined by the language's words for "and". */
+  readonly list: Intl.ListFormat;
+}
+
+/** The formatters of each language asked for so far. */
+const FORMATS = new Map<Locale, Formats>();
+
+/**
+ * The formatters of a language, made on the first call for it and kept: making one reads the locale's data, which
+ * costs far more than formatting a value, and the texts of a page format numbers on every render.
+ *
+ * # Cost
+ * O(1) after the first call for the language.
+ */
+function formatsOf(locale: Locale): Formats {
+  const kept = FORMATS.get(locale);
+  if (kept !== undefined) {
+    return kept;
+  }
+  const made: Formats = {
+    number: new Intl.NumberFormat(locale, { maximumFractionDigits: DISPLAY_FRACTION_DIGITS }),
+    plural: new Intl.PluralRules(locale),
+    turn: new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }),
+    list: new Intl.ListFormat(locale, { type: 'conjunction' }),
+  };
+  FORMATS.set(locale, made);
+  return made;
+}
+
 /**
  * Formats a number for a language with at most `DISPLAY_FRACTION_DIGITS` digits after the point.
  *
@@ -71,7 +108,7 @@ export function isMessageKey(key: string): key is MessageKey {
  * None.
  */
 export function formatNumber(locale: Locale, value: number): string {
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: DISPLAY_FRACTION_DIGITS }).format(value);
+  return formatsOf(locale).number.format(value);
 }
 
 /** The stem of the keys of a text that has a form for one and a form for every other count (`.one`, `.other`). */
@@ -87,7 +124,7 @@ export type PluralKey = {
  * None.
  */
 export function pluralKey(locale: Locale, stem: PluralKey, count: number): MessageKey {
-  return new Intl.PluralRules(locale).select(count) === 'one' ? `${stem}.one` : `${stem}.other`;
+  return formatsOf(locale).plural.select(count) === 'one' ? `${stem}.one` : `${stem}.other`;
 }
 
 /**
@@ -98,7 +135,7 @@ export function pluralKey(locale: Locale, stem: PluralKey, count: number): Messa
  * `turn` is a whole number.
  */
 export function formatTurn(locale: Locale, turn: number): string {
-  return new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }).format(turn);
+  return formatsOf(locale).turn.format(turn);
 }
 
 /**
@@ -161,9 +198,7 @@ export function listText(locale: Locale, items: readonly string[]): string {
 export function listMessage(locale: Locale, items: Message): Message {
   const message: MessagePart[] = [];
   let next = 0;
-  for (const part of new Intl.ListFormat(locale, { type: 'conjunction' }).formatToParts(
-    items.map((item) => item.text),
-  )) {
+  for (const part of formatsOf(locale).list.formatToParts(items.map((item) => item.text))) {
     // The elements come in the order of the items; the language only puts words between them.
     append(message, part.type === 'element' ? (items[next++] ?? words(part.value)) : words(part.value));
   }

@@ -296,6 +296,14 @@ describe('translate', () => {
     expect(formatNumber('de', 1.234)).toBe('1,23');
   });
 
+  it('formats each language as its own once the other one formatted', () => {
+    const value = 1234.5;
+    const first = LOCALES.map((locale) => formatNumber(locale, value));
+    const again = LOCALES.toReversed().map((locale) => formatNumber(locale, value));
+    expect(again.toReversed()).toEqual(first);
+    expect(first).toEqual(LOCALES.map((locale) => new Intl.NumberFormat(locale).format(value)));
+  });
+
   it('labels a turn with its sign, the main turn without one', () => {
     expect(formatTurn('en', 1)).toBe('+1');
     expect(formatTurn('en', -2)).toBe('-2');
