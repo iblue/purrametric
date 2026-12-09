@@ -3,18 +3,16 @@
 import { isReady, partName } from '@purrametric/store';
 import { useRef, useState } from 'react';
 
-import type { CommandContext } from '../commands/command';
 import { renameTo } from '../commands/part-document';
-
-/** Properties of the name of the part. */
-export interface PartTitleProps {
-  readonly context: CommandContext;
-}
+import { useAppState, useTranslate } from '../context';
+import { useCurrentCommandContext } from './use-commands';
 
 /** The name of the part, or the field it is renamed in. */
-export function PartTitle({ context }: PartTitleProps) {
-  const { state, t } = context;
-  const { name } = state.document;
+export function PartTitle() {
+  const t = useTranslate();
+  const current = useCurrentCommandContext();
+  const name = useAppState((state) => state.document.name);
+  const ready = useAppState(isReady);
   /** The text of the field while the part is renamed, none while its name shows. */
   const [text, setText] = useState<string | null>(null);
   /** Set by Escape, so that leaving the field keeps the name. */
@@ -25,7 +23,7 @@ export function PartTitle({ context }: PartTitleProps) {
         type="button"
         className={`doc-title${name === null ? ' unnamed' : ''}`}
         title={t('title.renameTip')}
-        disabled={!isReady(state)}
+        disabled={!ready}
         onClick={() => {
           kept.current = false;
           setText(name ?? '');
@@ -56,7 +54,7 @@ export function PartTitle({ context }: PartTitleProps) {
         const typed = kept.current ? null : partName(text);
         setText(null);
         if (typed !== null && typed !== name) {
-          void renameTo(context, typed);
+          void renameTo(current(), typed);
         }
       }}
     />

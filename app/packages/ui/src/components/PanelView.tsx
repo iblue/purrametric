@@ -3,14 +3,15 @@
 // button of the panel (see `shownCommands`).
 import { useLayoutEffect, useRef, useState } from 'react';
 
-import type { CommandContext } from '../commands/command';
 import type { CommandPanel } from '../commands/panel';
 import { shownCommands } from '../commands/panel';
 import { recentCommand, withRecentCommand } from '../commands/recent-commands';
 import { commandById } from '../commands/registry';
+import { useTranslate, useUi } from '../context';
 import type { CommandTab } from '../ui-store';
 import { CommandButton } from './CommandButton';
 import { CommandMenu } from './CommandMenu';
+import { useCommandContext } from './use-commands';
 
 /** The space kept between a menu and the edge of the window, in CSS pixels. */
 export const MENU_MARGIN = 8;
@@ -20,7 +21,6 @@ export interface PanelViewProps {
   readonly entry: CommandPanel;
   /** The tab the panel is on, under which its last used command is kept. */
   readonly tab: CommandTab;
-  readonly context: CommandContext;
 }
 
 /** Properties of the menu of a panel. */
@@ -31,8 +31,12 @@ interface PanelMenuProps extends PanelViewProps {
   readonly onClose: (refocus: boolean) => void;
 }
 
-/** The open menu of a panel, with the backdrop that closes it when the user presses beside it. */
-function PanelMenu({ entry, tab, context, anchor, onClose }: PanelMenuProps) {
+/**
+ * The open menu of a panel, with the backdrop that closes it when the user presses beside it. It renders again on every
+ * change of the state while it is open, so that what is enabled stays current.
+ */
+function PanelMenu({ entry, tab, anchor, onClose }: PanelMenuProps) {
+  const context = useCommandContext();
   const place = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState(anchor.left);
   useLayoutEffect(() => {
@@ -67,9 +71,10 @@ function PanelMenu({ entry, tab, context, anchor, onClose }: PanelMenuProps) {
   );
 }
 
-/** A panel. */
-export function PanelView({ entry, tab, context }: PanelViewProps) {
-  const { t, uiState } = context;
+/** A panel. It renders again when its shown commands or the language change, not on other changes of the state. */
+export function PanelView({ entry, tab }: PanelViewProps) {
+  const t = useTranslate();
+  const recent = useUi((state) => recentCommand(state.recentCommands, tab, entry.id));
   const name = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const label = t(entry.label);
@@ -77,8 +82,8 @@ export function PanelView({ entry, tab, context }: PanelViewProps) {
   return (
     <div className="cm-panel" role="group" aria-label={label}>
       <div className={segmented ? 'cm-segments' : 'cm-buttons'}>
-        {shownCommands(entry, recentCommand(uiState.recentCommands, tab, entry.id)).map((id) => (
-          <CommandButton key={id} id={id} context={context} look={segmented ? 'segment' : 'manager'} />
+        {shownCommands(entry, recent).map((id) => (
+          <CommandButton key={id} id={id} look={segmented ? 'segment' : 'manager'} />
         ))}
       </div>
       <button
@@ -97,7 +102,6 @@ export function PanelView({ entry, tab, context }: PanelViewProps) {
         <PanelMenu
           entry={entry}
           tab={tab}
-          context={context}
           anchor={anchor}
           onClose={(refocus) => {
             setAnchor(null);

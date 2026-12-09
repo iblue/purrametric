@@ -5,13 +5,12 @@
 import { useEffect, useRef } from 'react';
 
 import { COMMAND_TAB_PANELS } from '../commands/registry';
-import { useAppState, useUi, useUiContext } from '../context';
+import { useAppState, useTranslate, useUi, useUiContext } from '../context';
 import { MODES } from '../modes/registry';
 import { type CommandTab, withCommandTab } from '../ui-store';
 import { BAR_VARIABLES } from './command-bar-layout';
 import { CommandSearch } from './CommandSearch';
 import { PanelView } from './PanelView';
-import { useCommandContext } from './use-commands';
 
 /** The tabs without a debugger. */
 const TABS: readonly CommandTab[] = ['features', 'surfaces', 'subd', 'sketch', 'evaluate'];
@@ -21,9 +20,8 @@ const DEBUG_TABS: readonly CommandTab[] = [...TABS, 'debug'];
 
 /** The command toolbar. */
 export function CommandToolbar() {
-  const context = useCommandContext();
   const { ui, debugger: debug } = useUiContext();
-  const { t, uiState } = context;
+  const t = useTranslate();
   const modeTab = useAppState((state) => MODES[state.mode.kind].tab);
   // The tab follows a mode that opens or ends, but not the first render, which keeps the tab the page had before a
   // reload, nor the mode that opens again after it, which was open with that tab. The flag is read in the render in
@@ -39,13 +37,13 @@ export function CommandToolbar() {
       ui.setState(withCommandTab(modeTab ?? ui.getState().featureTab));
     }
   }, [modeTab, restoringMode, ui]);
-  const tab = uiState.commandTab;
+  const tab = useUi((state) => state.commandTab);
   const tabs = debug === null ? TABS : DEBUG_TABS;
   return (
     <nav className="cmdmgr" style={BAR_VARIABLES}>
       <div className="cm-tools" role="toolbar" aria-label={t(`tab.${tab}`)}>
         {COMMAND_TAB_PANELS[tab].map((entry) => (
-          <PanelView key={entry.id} entry={entry} tab={tab} context={context} />
+          <PanelView key={entry.id} entry={entry} tab={tab} />
         ))}
       </div>
       <div className="cm-tabbar">
@@ -62,7 +60,7 @@ export function CommandToolbar() {
             </button>
           ))}
         </div>
-        <CommandSearch tabs={tabs} context={context} />
+        <CommandSearch tabs={tabs} />
       </div>
     </nav>
   );

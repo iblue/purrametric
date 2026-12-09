@@ -1,14 +1,13 @@
 // The title bar: the brand, the file and history commands, the name of the part, the language and the request log.
 import { SEPARATOR } from '../commands/command';
 import { TITLE_COMMANDS } from '../commands/registry';
-import { useUiContext } from '../context';
+import { useTranslate, useUi, useUiContext } from '../context';
 import catUrl from '../assets/cat.svg';
 import wordmarkUrl from '../assets/wordmark.svg';
 import { LOCALE_KEY, type Preferences } from '../ui-store';
 import { LOCALES } from '../i18n/i18n';
 import { CommandButton } from './CommandButton';
 import { PartTitle } from './PartTitle';
-import { useCommandContext } from './use-commands';
 
 /** Properties of the title bar. */
 export interface TitleBarProps {
@@ -18,9 +17,9 @@ export interface TitleBarProps {
 
 /** The title bar. */
 export function TitleBar({ preferences }: TitleBarProps) {
-  const context = useCommandContext();
   const { ui } = useUiContext();
-  const { t, uiState } = context;
+  const t = useTranslate();
+  const chosen = useUi((state) => state.locale);
   return (
     <header className="titlebar">
       <div className="brand" title={t('app.name')}>
@@ -33,18 +32,18 @@ export function TitleBar({ preferences }: TitleBarProps) {
             // oxlint-disable-next-line react/no-array-index-key
             <div key={`separator-${i}`} className="tb-sep" />
           ) : (
-            <CommandButton key={id} id={id} context={context} look="title" />
+            <CommandButton key={id} id={id} look="title" />
           ),
         )}
       </div>
       <div className="tb-spacer" />
-      <PartTitle context={context} />
+      <PartTitle />
       <div className="tb-spacer" />
       <select
         className="lang"
         title={t('title.language')}
         aria-label={t('title.language')}
-        value={uiState.locale}
+        value={chosen}
         onChange={(event) => {
           const locale = LOCALES.find((candidate) => candidate === event.target.value);
           if (locale) {
@@ -60,7 +59,7 @@ export function TitleBar({ preferences }: TitleBarProps) {
           </option>
         ))}
       </select>
-      <CommandButton id="requestLog" context={context} look="title" />
+      <CommandButton id="requestLog" look="title" />
     </header>
   );
 }

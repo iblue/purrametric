@@ -24,11 +24,11 @@ import {
   useRef,
   useState,
 } from 'react';
+import { shallow } from 'zustand/vanilla/shallow';
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
 import { ENTER_KEY, SEPARATOR, SPACE_KEY } from '../commands/command';
 import { CURVE_MENU, DISPLAY_STYLE_COMMANDS, displayStyleIcon, PLANE_MENU, VIEW_MENU } from '../commands/registry';
-import type { CommandContext } from '../commands/command';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
@@ -51,7 +51,7 @@ import { DimensionEditor } from './DimensionEditor';
 import { RequestLog } from './RequestLog';
 import { StrainLegend } from './StrainLegend';
 import { Toasts } from './Toasts';
-import { useCommandContext } from './use-commands';
+import { useCommandValue } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
 import { useEvaluateDisplay } from '../evaluate/use-evaluate-display';
@@ -449,20 +449,14 @@ function useKeyboard(controllers: Controllers) {
 }
 
 /** A group of commands in the corner of the view, one below the other; nothing without commands. */
-function CornerGroup({
-  commands,
-  context,
-}: {
-  readonly commands: readonly string[];
-  readonly context: CommandContext;
-}) {
+function CornerGroup({ commands }: { readonly commands: readonly string[] }) {
   if (commands.length === 0) {
     return null;
   }
   return (
     <div className="corner-group">
       {commands.map((id) => (
-        <CommandButton key={id} id={id} context={context} look="corner" />
+        <CommandButton key={id} id={id} look="corner" />
       ))}
     </div>
   );
@@ -473,12 +467,12 @@ function CornerGroup({
  * commands the mode offers there.
  */
 function Corner() {
-  const context = useCommandContext();
-  const { confirmation, cornerCommands } = MODES[context.state.mode.kind];
+  const { confirmation } = MODES[useAppState((state) => state.mode.kind)];
+  const offered = useCommandValue((context) => MODES[context.state.mode.kind].cornerCommands(context), shallow);
   return (
     <div className="corner">
-      <CornerGroup commands={confirmation === null ? [] : [confirmation.ok, confirmation.cancel]} context={context} />
-      <CornerGroup commands={cornerCommands(context)} context={context} />
+      <CornerGroup commands={confirmation === null ? [] : [confirmation.ok, confirmation.cancel]} />
+      <CornerGroup commands={offered} />
     </div>
   );
 }
@@ -486,7 +480,6 @@ function Corner() {
 /** Properties of a menu of the HUD. */
 /** Properties of a popover of the HUD. */
 interface HudPopoverProps {
-  readonly context: CommandContext;
   readonly label: MessageKey;
   readonly icon: IconName;
   /** Whether a click inside closes it, as for a menu of commands; a popover of settings stays open. */
@@ -499,7 +492,9 @@ interface HudPopoverProps {
  * A button of the HUD that opens a popover below it. A press outside of it or Escape closes it; a press outside only
  * closes it and does nothing else.
  */
-function HudPopover({ context, label, icon, closeOnClick, className, children }: HudPopoverProps) {
+function HudPopover({ label, icon, closeOnClick, className, children }: HudPopoverProps) {
+  const t = useTranslate();
+  const viewerless = useUi((state) => state.viewer === null);
   const [open, setOpen] = useState(false);
   const group = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -531,10 +526,10 @@ function HudPopover({ context, label, icon, closeOnClick, className, children }:
     <div className="hud-group" ref={group}>
       <button
         className={`hud-btn${open ? ' active' : ''}`}
-        title={context.t(label)}
-        aria-label={context.t(label)}
+        title={t(label)}
+        aria-label={t(label)}
         aria-expanded={open}
-        disabled={context.viewer === null}
+        disabled={viewerless}
         onClick={() => setOpen(!open)}
       >
         <Icon name={icon} />
@@ -550,7 +545,6 @@ function HudPopover({ context, label, icon, closeOnClick, className, children }:
 
 /** Properties of a menu of the HUD. */
 interface HudMenuProps {
-  readonly context: CommandContext;
   readonly label: MessageKey;
   readonly icon: IconName;
   /** The commands, with `SEPARATOR` between groups. */
@@ -561,14 +555,14 @@ interface HudMenuProps {
  * A button of the HUD that opens its commands as a list below it, each with its icon and its label. Choosing one
  * closes the list.
  */
-function HudMenu({ context, label, icon, commands }: HudMenuProps) {
+function HudMenu({ label, icon, commands }: HudMenuProps) {
   return (
-    <HudPopover context={context} label={label} icon={icon} closeOnClick className="hud-menu">
+    <HudPopover label={label} icon={icon} closeOnClick className="hud-menu">
       {commands.map((id, i) =>
         id === SEPARATOR ? (
           <hr key={`after-${commands[i - 1] ?? 'start'}`} className="hud-separator" />
         ) : (
-          <CommandButton key={id} id={id} context={context} look="menu" />
+          <CommandButton key={id} id={id} look="menu" />
         ),
       )}
     </HudPopover>
@@ -577,22 +571,21 @@ function HudMenu({ context, label, icon, commands }: HudMenuProps) {
 
 /** The buttons of the view. The menu of the display styles shows the chosen one. */
 function Hud() {
-  const context = useCommandContext();
+  const displayStyle = useUi((state) => state.displayStyle);
   // The switch of the materials only where a look is set: without one there is nothing to switch.
   const hasLooks = useAppState((state) => state.views[activeView(state.mode)].looks.size > 0);
   return (
     <div className="hud">
-      <CommandButton id="fit" context={context} look="hud" />
-      <CommandButton id="normalTo" context={context} look="hud" />
-      <CommandButton id="viewSelector" context={context} look="hud" />
+      <CommandButton id="fit" look="hud" />
+      <CommandButton id="normalTo" look="hud" />
+      <CommandButton id="viewSelector" look="hud" />
       <HudMenu
-        context={context}
         label="view.displayStyle"
-        icon={displayStyleIcon(context.uiState.displayStyle)}
+        icon={displayStyleIcon(displayStyle)}
         commands={[...DISPLAY_STYLE_COMMANDS, SEPARATOR, 'basicRendering', ...(hasLooks ? ['materials'] : [])]}
       />
-      <CommandButton id="basePlanes" context={context} look="hud" />
-      <CommandButton id="origin" context={context} look="hud" />
+      <CommandButton id="basePlanes" look="hud" />
+      <CommandButton id="origin" look="hud" />
     </div>
   );
 }

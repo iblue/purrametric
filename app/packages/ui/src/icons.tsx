@@ -16,6 +16,8 @@
 // - States have fixed colours (confirm, cancel or error, warning).
 // The coordinates in the bodies are the artwork; the colours and widths the set shares are the constants below. The
 // bodies are constant markup of this module, never user data.
+import { memo } from 'react';
+
 /** The accent colour of the icons, taken from the theme: what a command makes or changes. */
 const A = 'var(--accent)';
 
@@ -1801,8 +1803,8 @@ export interface IconProps {
   readonly name: IconName;
 }
 
-/** An icon in the size its container's CSS gives SVGs. */
-export function Icon({ name }: IconProps) {
+/** An icon in the size its container's CSS gives SVGs; it renders again only for another name. */
+export const Icon = memo(function Icon({ name }: IconProps) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -1818,4 +1820,4 @@ export function Icon({ name }: IconProps) {
       dangerouslySetInnerHTML={{ __html: BODIES[name] }}
     />
   );
-}
+});

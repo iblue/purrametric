@@ -3,18 +3,19 @@
 // the one in focus; a command that is not enabled shows greyed, with its tab, and does not run.
 import { useState } from 'react';
 
-import { type CommandContext, shortcutText } from '../commands/command';
+import { shortcutText } from '../commands/command';
 import { commandById, tabCommands } from '../commands/registry';
 import { searchCommands } from '../commands/search';
+import { useUi } from '../context';
 import { Icon } from '../icons';
 import type { CommandTab } from '../ui-store';
 import { CommandButton } from './CommandButton';
+import { useCommandContext } from './use-commands';
 
 /** Properties of the search. */
 export interface CommandSearchProps {
   /** The tabs the search looks through, in order. */
   readonly tabs: readonly CommandTab[];
-  readonly context: CommandContext;
 }
 
 /** The id of the list of matches, which the field names as what it controls. */
@@ -25,8 +26,12 @@ function optionId(at: number): string {
   return `cm-search-option-${at}`;
 }
 
-/** The open field with the list of matches. */
-function SearchField({ tabs, context }: CommandSearchProps) {
+/**
+ * The open field with the list of matches. It renders again on every change of the state while it is open, so that
+ * what is enabled stays current.
+ */
+function SearchField({ tabs }: CommandSearchProps) {
+  const context = useCommandContext();
   const { ui, t, uiState } = context;
   const [query, setQuery] = useState('');
   /** The match the user chose by the arrow keys or the pointer, or none: the first match that can run. */
@@ -124,12 +129,13 @@ function SearchField({ tabs, context }: CommandSearchProps) {
 }
 
 /** The search: its button while it is closed, its field while it is open. */
-export function CommandSearch({ tabs, context }: CommandSearchProps) {
-  return context.uiState.commandSearch ? (
-    <SearchField tabs={tabs} context={context} />
+export function CommandSearch({ tabs }: CommandSearchProps) {
+  const open = useUi((state) => state.commandSearch);
+  return open ? (
+    <SearchField tabs={tabs} />
   ) : (
     <div className="cm-search">
-      <CommandButton id="searchCommands" context={context} look="search" />
+      <CommandButton id="searchCommands" look="search" />
     </div>
   );
 }
