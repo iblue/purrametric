@@ -1982,7 +1982,7 @@ pub trait OperationsWorld {
     /// let edge = world.face(top).edges().next().expect("the top has edges").id();
     /// let chain = BlendChainSpec {
     ///     edges: vec![edge],
-    ///     section: Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     section: Arc::new(BlendSection::circular(Law::Constant(2.0))),
     ///     skip_unblendable: false,
     ///     courses: SectionCourses::default(),
     /// };
@@ -2538,7 +2538,7 @@ pub trait OperationsWorld {
     ///     .expect("a cube has top edges");
     /// let chain = BlendChainSpec {
     ///     edges: vec![edge],
-    ///     section: Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     section: Arc::new(BlendSection::circular(Law::Constant(2.0))),
     ///     skip_unblendable: false,
     ///     courses: SectionCourses::default(),
     /// };
@@ -2585,6 +2585,19 @@ pub trait OperationsWorld {
         chains: &[BlendChainSpec],
         options: &BlendOptions,
     ) -> Result<Vec<CourseMarker>, BlendError>;
+
+    /// The contact points of the ball of radius `radius` that rounds the edge `edge` at its parameter t, on its faces,
+    /// left and right as the blend takes its supports: the cross section of the circular blend of the edge at t, for
+    /// an application to show where a round touches the faces. Empty where the edge does not have a face on each side
+    /// (laminar or slit), where it does not open for the ball there (smooth, or its band within its tolerance), and
+    /// where no ball of that radius touches both faces at t.
+    ///
+    /// # Preconditions
+    /// t lies in the range of the edge; `radius` > 0.
+    ///
+    /// # Cost
+    /// The opening of the edge at t, and a cross section of the ball, about a dozen Newton solves.
+    fn ball_contacts(&self, edge: EdgeId, t: f64, radius: f64) -> Option<[Vec3; 2]>;
 }
 
 impl OperationsWorld for World {
@@ -2882,6 +2895,10 @@ impl OperationsWorld for World {
         options: &BlendOptions,
     ) -> Result<Vec<CourseMarker>, BlendError> {
         blend::course_markers(self, body, chains, options)
+    }
+
+    fn ball_contacts(&self, edge: EdgeId, t: f64, radius: f64) -> Option<[Vec3; 2]> {
+        blend::ball_contacts(self, edge, t, radius)
     }
 }
 

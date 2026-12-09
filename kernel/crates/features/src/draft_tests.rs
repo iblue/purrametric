@@ -186,7 +186,7 @@ fn rounded() -> (Part, Name, [Name; 2]) {
     let name = part.new_feature_name(Token::Fillet);
     let set = FilletSet {
         targets: vec![reference(&part, &vertical)],
-        radius: 2.0,
+        size: 2.0,
         controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], true)));
@@ -287,7 +287,7 @@ fn a_fillet_chosen_alone_is_refused_since_it_follows_its_faces() {
     let name = part.new_feature_name(Token::Fillet);
     let set = FilletSet {
         targets: vec![reference(&part, &horizontal)],
-        radius: 1.0,
+        size: 1.0,
         controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], false)));

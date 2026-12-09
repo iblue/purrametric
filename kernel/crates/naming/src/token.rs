@@ -210,8 +210,26 @@ pub enum Token {
     /// Role: the face of a subdivision surface that caps the surface around the centre of a cage face that is not a
     /// quad.
     FaceCap = 96,
+    /// Object of an assembly: a component, one use of a definition placed by a pose.
+    Component = 97,
+    /// Object of an assembly: a mate, a relation between components; one token for every kind of mate, so that a
+    /// mate keeps its name when its kind is edited.
+    Mate = 98,
+    /// Object of an assembly: a linear pattern of components.
+    ComponentLinearPattern = 99,
+    /// Object of an assembly: a circular pattern of components.
+    ComponentCircularPattern = 100,
+    /// Object of an assembly: the mirrored components of seeds in a plane.
+    ComponentMirror = 101,
+    /// Object of an assembly: an exploded view, steps that move occurrences for display only.
+    ExplodedView = 102,
+    /// Object of an assembly: one step of an exploded view.
+    ExplodeStep = 103,
+    /// Creator of the objects of a mirrored definition of an assembly, the mirror image of another definition: its
+    /// objects are the copies of those of the original under it.
+    MirroredDefinition = 104,
     /// Feature: a curve of a sketch or a curve feature projected along a direction onto Faces.
-    ProjectCurve = 97,
+    ProjectCurve = 105,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
@@ -316,6 +334,14 @@ impl Token {
         Token::CageFace,
         Token::VertexCap,
         Token::FaceCap,
+        Token::Component,
+        Token::Mate,
+        Token::ComponentLinearPattern,
+        Token::ComponentCircularPattern,
+        Token::ComponentMirror,
+        Token::ExplodedView,
+        Token::ExplodeStep,
+        Token::MirroredDefinition,
         Token::ProjectCurve,
     ];
 
@@ -438,6 +464,14 @@ impl Token {
             Token::CageFace => "CageFace",
             Token::VertexCap => "VertexCap",
             Token::FaceCap => "FaceCap",
+            Token::Component => "Component",
+            Token::Mate => "Mate",
+            Token::ComponentLinearPattern => "ComponentLinearPattern",
+            Token::ComponentCircularPattern => "ComponentCircularPattern",
+            Token::ComponentMirror => "ComponentMirror",
+            Token::ExplodedView => "ExplodedView",
+            Token::ExplodeStep => "ExplodeStep",
+            Token::MirroredDefinition => "MirroredDefinition",
             Token::ProjectCurve => "ProjectCurve",
         }
     }
@@ -514,7 +548,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 97] = [
+    const STORED: [(Token, u16); 105] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -611,7 +645,15 @@ mod tests {
         (Token::CageFace, 94),
         (Token::VertexCap, 95),
         (Token::FaceCap, 96),
-        (Token::ProjectCurve, 97),
+        (Token::Component, 97),
+        (Token::Mate, 98),
+        (Token::ComponentLinearPattern, 99),
+        (Token::ComponentCircularPattern, 100),
+        (Token::ComponentMirror, 101),
+        (Token::ExplodedView, 102),
+        (Token::ExplodeStep, 103),
+        (Token::MirroredDefinition, 104),
+        (Token::ProjectCurve, 105),
     ];
 
     #[test]

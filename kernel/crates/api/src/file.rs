@@ -20,6 +20,8 @@
 //! ([`Token::value`]), which never change; the variants of this module's types are stored by their names, which are
 //! the file's own and do not follow renamings in the kernel. Hashes of names are computed again when they are read.
 //!
+//! The file of an assembly document, which embeds part files, is read and written by the submodule [`assembly`].
+//!
 //! Content a kernel did not write may also break preconditions this module does not check (e.g. a dimension out of
 //! its range); the boundary of the request reports that as an internal error and the session stays as it was.
 
@@ -40,8 +42,8 @@ use pm_features::{
     ModifiedInstance, Motion, MoveFaceFeature, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
     PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
-    RevolveFeature, Seed, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature,
-    ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    RevolveFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch,
+    SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
     TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
     Vary,
 };
@@ -69,6 +71,8 @@ use serde::{Deserialize, Serialize};
 use crate::errors::Refusal;
 use crate::features::carried_parameters;
 use crate::sketch::{label_of, text_content};
+
+pub mod assembly;
 
 /// The value of `format` in a part file, so that another JSON file is recognised as none.
 pub const PART_FORMAT: &str = "purrametric-part";
@@ -519,6 +523,8 @@ enum FeatureFile {
         keeps_edges: bool,
         #[serde(default, skip_serializing_if = "OverflowFile::is_default")]
         overflow: OverflowFile,
+        #[serde(default, skip_serializing_if = "SizeKindFile::is_default")]
+        size_kind: SizeKindFile,
         #[serde(default, skip_serializing_if = "FilletCrossSectionFile::is_default")]
         cross_section: FilletCrossSectionFile,
         #[serde(default, skip_serializing_if = "TransitionFile::is_default")]
@@ -941,13 +947,15 @@ fn thread_of(file: &ThreadFile) -> Thread {
     }
 }
 
-/// A set of a fillet: its edges or faces, its radius and its control places. Without control places they are not
-/// written, so that files written before courses existed read as they were.
+/// A set of a fillet: its edges or faces, its size and its control places. Without control places they are not
+/// written, so that files written before courses existed read as they were. The size is read as `radius` from files
+/// written before a fillet had a chord width.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FilletSetFile {
     targets: Vec<ReferenceFile>,
-    radius: f64,
+    #[serde(alias = "radius")]
+    size: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     controls: Vec<FilletControlFile>,
 }
@@ -1081,12 +1089,33 @@ enum FilletCrossSectionFile {
     Conic {
         rho: f64,
     },
+    Curvature {
+        shape: f64,
+        g3: bool,
+    },
 }
 
 impl FilletCrossSectionFile {
     /// Whether it is the default, which is not written.
     fn is_default(&self) -> bool {
         matches!(self, FilletCrossSectionFile::Circular)
+    }
+}
+
+/// What the size of the sets of a fillet measures. The default, the radius, is not written, so that files written
+/// before a fillet had a chord width read as they were.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SizeKindFile {
+    #[default]
+    Radius,
+    ChordWidth,
+}
+
+impl SizeKindFile {
+    /// Whether it is the default, which is not written.
+    fn is_default(&self) -> bool {
+        matches!(self, SizeKindFile::Radius)
     }
 }
 
@@ -1587,7 +1616,9 @@ enum ParameterFile {
     Extent,
     First,
     Second,
-    Radius(usize),
+    /// Read as `radius` from files written before a fillet had a chord width.
+    #[serde(alias = "radius")]
+    Size(usize),
     ChamferFirst(usize),
     ChamferSecond(usize),
     ChamferAngle(usize),
@@ -1606,6 +1637,7 @@ enum ParameterFile {
     Draft,
     SecondDraft,
     ConicShape,
+    CurvatureShape,
     HeadAngle,
     TipAngle,
     ThreadDiameter,
@@ -1707,7 +1739,7 @@ impl ParameterFile {
             FeatureParameter::Extent => ParameterFile::Extent,
             FeatureParameter::First => ParameterFile::First,
             FeatureParameter::Second => ParameterFile::Second,
-            FeatureParameter::Radius(set) => ParameterFile::Radius(set),
+            FeatureParameter::Size(set) => ParameterFile::Size(set),
             FeatureParameter::ChamferFirst(set) => ParameterFile::ChamferFirst(set),
             FeatureParameter::ChamferSecond(set) => ParameterFile::ChamferSecond(set),
             FeatureParameter::ChamferAngle(set) => ParameterFile::ChamferAngle(set),
@@ -1726,6 +1758,7 @@ impl ParameterFile {
             FeatureParameter::Draft => ParameterFile::Draft,
             FeatureParameter::SecondDraft => ParameterFile::SecondDraft,
             FeatureParameter::ConicShape => ParameterFile::ConicShape,
+            FeatureParameter::CurvatureShape => ParameterFile::CurvatureShape,
             FeatureParameter::HeadAngle => ParameterFile::HeadAngle,
             FeatureParameter::TipAngle => ParameterFile::TipAngle,
             FeatureParameter::ThreadDiameter => ParameterFile::ThreadDiameter,
@@ -1762,7 +1795,7 @@ impl ParameterFile {
             ParameterFile::Extent => FeatureParameter::Extent,
             ParameterFile::First => FeatureParameter::First,
             ParameterFile::Second => FeatureParameter::Second,
-            ParameterFile::Radius(set) => FeatureParameter::Radius(set),
+            ParameterFile::Size(set) => FeatureParameter::Size(set),
             ParameterFile::ChamferFirst(set) => FeatureParameter::ChamferFirst(set),
             ParameterFile::ChamferSecond(set) => FeatureParameter::ChamferSecond(set),
             ParameterFile::ChamferAngle(set) => FeatureParameter::ChamferAngle(set),
@@ -1781,6 +1814,7 @@ impl ParameterFile {
             ParameterFile::Draft => FeatureParameter::Draft,
             ParameterFile::SecondDraft => FeatureParameter::SecondDraft,
             ParameterFile::ConicShape => FeatureParameter::ConicShape,
+            ParameterFile::CurvatureShape => FeatureParameter::CurvatureShape,
             ParameterFile::HeadAngle => FeatureParameter::HeadAngle,
             ParameterFile::TipAngle => FeatureParameter::TipAngle,
             ParameterFile::ThreadDiameter => FeatureParameter::ThreadDiameter,
@@ -1976,6 +2010,10 @@ enum PlaneDefinitionFile {
         from: Option<AngleFromFile>,
         angle: f64,
         reverse: bool,
+    },
+    Fixed {
+        point: [f64; 3],
+        normal: [f64; 3],
     },
 }
 
@@ -2856,14 +2894,21 @@ struct BugFileJson {
 /// # Cost
 /// O(features + objects of their sketches + nodes of their names).
 pub fn write_part(part: &Part) -> String {
-    let file = part_file(
+    serde_json::to_string(&part_file_of(part)).expect("a part file serializes to JSON")
+}
+
+/// The file of `part`, as [`write_part`] writes it, to be embedded in another file.
+///
+/// # Cost
+/// As [`write_part`].
+fn part_file_of(part: &Part) -> PartFile {
+    part_file(
         part.features(),
         part.rollback(),
         part.counters(),
         part.appearance(),
         part.variables(),
-    );
-    serde_json::to_string(&file).expect("a part file serializes to JSON")
+    )
 }
 
 /// The content of the reproduction file of a bug: the part up to and with the failed feature, which feature, what
@@ -2973,6 +3018,11 @@ struct NameWriter {
 }
 
 impl NameWriter {
+    /// The table of names and the split groups written, for the file.
+    fn finish(self) -> (Vec<NodeFile>, Vec<GroupFile>) {
+        (self.nodes, self.groups)
+    }
+
     /// The index of a name, writing its node after those of its embedded names if it has none yet.
     fn name(&mut self, name: &Name) -> NameIndex {
         if let Some(&i) = self.index.get(name) {
@@ -3229,7 +3279,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .iter()
                 .map(|s| FilletSetFile {
                     targets: s.targets.iter().map(|r| reference(r, table)).collect(),
-                    radius: s.radius,
+                    size: s.size,
                     controls: s
                         .controls
                         .iter()
@@ -3259,9 +3309,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 Overflow::KeepEdgeOrFallback => OverflowFile::KeepEdgeOrFallback,
                 Overflow::KeepSurface => OverflowFile::KeepSurface,
             },
+            size_kind: match f.size_kind() {
+                SizeKind::Radius => SizeKindFile::Radius,
+                SizeKind::ChordWidth => SizeKindFile::ChordWidth,
+            },
             cross_section: match f.cross_section() {
                 FilletCrossSection::Circular => FilletCrossSectionFile::Circular,
                 FilletCrossSection::Conic { rho } => FilletCrossSectionFile::Conic { rho },
+                FilletCrossSection::Curvature { shape, g3 } => FilletCrossSectionFile::Curvature { shape, g3 },
             },
             transition: match f.transition() {
                 Transition::Straight => TransitionFile::Straight,
@@ -3687,6 +3742,10 @@ fn definition_file(definition: &PlaneDefinition, table: &mut NameWriter) -> Plan
             }),
             angle: *angle,
             reverse: *reverse,
+        },
+        PlaneDefinition::Fixed { point, normal } => PlaneDefinitionFile::Fixed {
+            point: (*point).into(),
+            normal: (*normal).into(),
         },
     }
 }
@@ -4330,22 +4389,24 @@ pub struct OpenedPart {
 pub fn read_part(content: &str, fonts: &dyn FontSource) -> Result<OpenedPart, Refusal> {
     let file: PartFile =
         serde_json::from_str(content).map_err(|e| Refusal::BadRequest(format!("not a part file: {e}")))?;
+    read_part_file(&file, fonts)
+}
+
+/// Reads a part file that was parsed already, e.g. as the content of a definition of an assembly file.
+///
+/// # Errors
+/// As [`read_part`], but for the JSON.
+///
+/// # Cost
+/// As [`read_part`].
+fn read_part_file(file: &PartFile, fonts: &dyn FontSource) -> Result<OpenedPart, Refusal> {
     if file.format != PART_FORMAT || file.version != FILE_VERSION {
         return Err(Refusal::BadRequest(format!(
             "a file of format {} version {}, not {PART_FORMAT} version {FILE_VERSION}",
             file.format, file.version
         )));
     }
-    let mut reader = NameReader {
-        groups: &file.groups,
-        built_groups: vec![None; file.groups.len()],
-        names: Vec::with_capacity(file.names.len()),
-        fonts,
-    };
-    for node in &file.names {
-        let name = reader.node(node)?;
-        reader.names.push(name);
-    }
+    let reader = NameReader::read(&file.names, &file.groups, fonts)?;
     let counters = counters(&file.counters)?;
     let mut features = Vec::with_capacity(file.features.len());
     for feature in &file.features {
@@ -4456,7 +4517,22 @@ fn expression(text: &str) -> Result<Expression, Refusal> {
 /// # Cost
 /// That of [`read_part`] and of the evaluation of the table and of every driver and driven dimension.
 pub fn open_part(content: &str, fonts: &dyn FontSource, sink: Arc<dyn BugSink>) -> Result<Part, Refusal> {
-    let opened = read_part(content, fonts)?;
+    restored(read_part(content, fonts)?, sink)
+}
+
+/// The part of a parsed part file, as [`open_part`] makes it.
+///
+/// # Errors
+/// As [`open_part`], but for the JSON.
+fn open_part_file(file: &PartFile, fonts: &dyn FontSource, sink: Arc<dyn BugSink>) -> Result<Part, Refusal> {
+    restored(read_part_file(file, fonts)?, sink)
+}
+
+/// The part of what a part file holds.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] if the variables of the file do not apply.
+fn restored(opened: OpenedPart, sink: Arc<dyn BugSink>) -> Result<Part, Refusal> {
     let mut part = Part::restore(
         sink,
         opened.features,
@@ -4492,7 +4568,25 @@ struct NameReader<'f> {
     fonts: &'f dyn FontSource,
 }
 
-impl NameReader<'_> {
+impl<'f> NameReader<'f> {
+    /// The reader of the names `names` with the split groups `groups`, every name read in the order of the table.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for an index that refers to nothing or to a later name, or an unknown token.
+    fn read(names: &[NodeFile], groups: &'f [GroupFile], fonts: &'f dyn FontSource) -> Result<NameReader<'f>, Refusal> {
+        let mut reader = NameReader {
+            groups,
+            built_groups: vec![None; groups.len()],
+            names: Vec::with_capacity(names.len()),
+            fonts,
+        };
+        for node in names {
+            let name = reader.node(node)?;
+            reader.names.push(name);
+        }
+        Ok(reader)
+    }
+
     /// The name at an index that was read before.
     /// The seed of a pattern or a mirror: the features of `features` if it holds any, else the planes of `planes` if
     /// it holds any, else the bodies of `bodies` with the operation `operation` of their copies, or with `merge` (of a
@@ -4746,6 +4840,10 @@ impl NameReader<'_> {
                 },
                 angle: *angle,
                 reverse: *reverse,
+            },
+            PlaneDefinitionFile::Fixed { point, normal } => PlaneDefinition::Fixed {
+                point: Vec3::from(*point),
+                normal: Vec3::from(*normal),
             },
         })
     }
@@ -5105,6 +5203,7 @@ impl NameReader<'_> {
                 propagates_over,
                 keeps_edges,
                 overflow,
+                size_kind,
                 cross_section,
                 transition,
                 ..
@@ -5138,7 +5237,7 @@ impl NameReader<'_> {
                             .collect::<Result<_, Refusal>>()?;
                         Ok(FilletSet {
                             targets,
-                            radius: s.radius,
+                            size: s.size,
                             controls,
                         })
                     })
@@ -5153,9 +5252,16 @@ impl NameReader<'_> {
                             OverflowFile::KeepEdgeOrFallback => Overflow::KeepEdgeOrFallback,
                             OverflowFile::KeepSurface => Overflow::KeepSurface,
                         })
+                        .with_size_kind(match size_kind {
+                            SizeKindFile::Radius => SizeKind::Radius,
+                            SizeKindFile::ChordWidth => SizeKind::ChordWidth,
+                        })
                         .with_cross_section(match *cross_section {
                             FilletCrossSectionFile::Circular => FilletCrossSection::Circular,
                             FilletCrossSectionFile::Conic { rho } => FilletCrossSection::Conic { rho },
+                            FilletCrossSectionFile::Curvature { shape, g3 } => {
+                                FilletCrossSection::Curvature { shape, g3 }
+                            }
                         })
                         .with_transition(match transition {
                             TransitionFile::Straight => Transition::Straight,
@@ -6265,6 +6371,32 @@ impl NameReader<'_> {
 mod tests {
     use super::*;
     use pm_geometry::CurveEval;
+
+    #[test]
+    fn the_size_of_a_fillet_is_written_as_size_and_read_also_as_the_radius_of_older_files() {
+        let set = FilletSetFile {
+            targets: Vec::new(),
+            size: 2.0,
+            controls: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_string(&set).expect("serializes"),
+            r#"{"targets":[],"size":2.0}"#
+        );
+        let old: FilletSetFile = serde_json::from_str(r#"{"targets":[],"radius":3.0}"#).expect("deserializes");
+        assert_eq!(old.size, 3.0);
+        // The number of a set: `size` now, `radius` in older files.
+        let written = serde_json::to_string(&ParameterFile::Size(1)).expect("serializes");
+        assert_eq!(written, r#"{"size":1}"#);
+        let old: ParameterFile = serde_json::from_str(r#"{"radius":1}"#).expect("deserializes");
+        assert!(matches!(old, ParameterFile::Size(1)));
+        // The size kind: the radius is the default and is not written.
+        assert!(SizeKindFile::default().is_default());
+        assert_eq!(
+            serde_json::to_string(&SizeKindFile::ChordWidth).expect("serializes"),
+            r#""chordWidth""#
+        );
+    }
 
     #[test]
     fn the_ends_of_a_spline_are_written_as_their_handles_and_read_also_as_derivatives() {

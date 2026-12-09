@@ -4,9 +4,10 @@
 //! gives what it creates, which for a feature regenerated as a copy is the name of the copy ([`Creator`]).
 
 use pm_naming::{Name, NameBody, Token};
-use pm_numerics::Transform;
+use pm_numerics::{Transform, Vec3};
 use pm_topology::{BodyId, FaceId, ImageError};
 
+use crate::index::IndexEntry;
 use crate::regeneration::Regeneration;
 use crate::state::State;
 use crate::thread::ThreadEntry;
@@ -94,6 +95,82 @@ pub(crate) fn copy_threads(state: &mut State, bodies: &[BodyId], motion: &Transf
         .collect();
     for entry in on_bodies {
         state.push_thread(entry);
+    }
+}
+
+impl State {
+    /// The mirror image of the bodies of this state in the plane x = 0 as a state of its own, on a new family of IDs:
+    /// per body its image under the reflection x ↦ −x ([`pm_topology::World::transform_body`], which keeps the
+    /// parametrization of every surface and turns the faces to keep the material inside), and nothing else of this
+    /// state (no sketch, plane, point, curve or thread). Every object of an image is named after its original as the
+    /// copy `copy` names
+    /// it ([`CopyOf::copied`]), the body, the faces, the edges and the vertices alike: the names of the originals are
+    /// unique, so are those of their copies, and no naming has to run. E.g. the opposite-hand definition of an
+    /// assembly, whose objects are found by the names of the original under its creator.
+    ///
+    /// # Parameters
+    /// - `copy`: the copy the images are, whose owner names them.
+    ///
+    /// # Returns
+    /// The state of the images, the bodies in the order of this state.
+    ///
+    /// # Preconditions
+    /// The state is the state after a feature: every edge and vertex has a name.
+    ///
+    /// # Errors
+    /// The [`ImageError`] of an image the reflection does not have, in the world of the result.
+    ///
+    /// # Cost
+    /// A copy of every body and its image, O(objects of the bodies); a node per name of the copies.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{CopyOf, State};
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let copy = CopyOf { owner: Name::numbered(None, Token::MirroredDefinition, 1), instance: None };
+    /// let image = State::empty().mirror_image(&copy).expect("nothing to mirror");
+    /// assert!(image.bodies().is_empty());
+    /// ```
+    pub fn mirror_image(&self, copy: &CopyOf) -> Result<State, ImageError> {
+        let reflection = Transform::from_reflection(Vec3::ZERO, Vec3::X);
+        let mut image = State::empty();
+        let mut bodies = Vec::with_capacity(self.bodies().len());
+        for &body in self.bodies() {
+            let world = image.world_mut();
+            let copied = world.copy_body_from(self.world(), body);
+            world.transform_body(copied.body, &reflection)?;
+            let name = copy.copied(world.body(copied.body).name());
+            world.body_mut(copied.body).set_name(name);
+            let faces: Vec<FaceId> = copied.faces.iter().map(|&(_, face)| face).collect();
+            let (edges, vertices) = world.edges_and_vertices(&faces);
+            let named = |name: Option<&Name>| {
+                copy.copied(name.expect("every edge and vertex of the state after a feature has a name"))
+            };
+            let mut entries = Vec::with_capacity(faces.len() + edges.len() + vertices.len());
+            for face in faces {
+                let name = copy.copied(world.face(face).name());
+                world.face_mut(face).set_name(name.clone());
+                entries.push((name, IndexEntry::Face(face)));
+            }
+            for edge in edges {
+                let name = named(world.edge(edge).name());
+                world.edge_mut(edge).set_name(name.clone());
+                entries.push((name, IndexEntry::Edge(edge)));
+            }
+            for vertex in vertices {
+                let name = named(world.vertex(vertex).name());
+                world.vertex_mut(vertex).set_name(name.clone());
+                entries.push((name, IndexEntry::Vertex(vertex)));
+            }
+            let index = image.index_mut();
+            for (name, entry) in entries {
+                index.insert(&name, entry);
+            }
+            bodies.push(copied.body);
+        }
+        image.set_bodies(bodies);
+        Ok(image)
     }
 }
 

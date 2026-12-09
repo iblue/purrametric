@@ -46,6 +46,7 @@ function fillet(name: number, error: Revived<ErrorView> | null): Revived<Feature
     spec: {
       type: 'fillet',
       sets: [],
+      sizeKind: 'radius',
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
@@ -82,6 +83,7 @@ function editing(preview: PreviewState): Mode {
       spec: {
         type: 'fillet',
         sets: [],
+        sizeKind: 'radius',
         propagate: true,
         propagatesOver: 'bodyAsRounded',
         overflow: 'byConvexity',

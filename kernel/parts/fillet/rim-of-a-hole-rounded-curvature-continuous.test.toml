@@ -1,0 +1,23 @@
+description = "The top rim of the hole of radius 3 through the cube of 10 of fillet/rim-of-a-hole rounded curvature continuous with r = 1 and the shape 0.5: in every plane through the axis both supports are lines, so the section is that of a right angle, swept about the axis."
+
+# Checked by hand, independently of the kernel: the section of r = 1 as for fillet/edge-of-a-block-rounded-curvature-
+# continuous (the layout solved anew, Hermite polynomials of degree 5, Green's theorem) takes A = 0.26627662 off the
+# corner, its centroid d = 0.25275767 from both faces, ∫u·w dA = 0.00914848 in the distances u, w from them; the curve
+# is 2.35621495 long, its centroid 0.46252767 from either face. Pappus about the axis of the hole (ρ = 3 + u): volume
+# 1000 − 90π − 2π·(3·A + d·A) = 711.81459; area 600 − 18π + 60π less the ring out to 3 + R on the lid (R = 1.41625007)
+# and R of the wall, plus 2π·(3 + 0.46252767)·2.35621495: 723.51534. Centroid on the axis (5, 5), z = 4.9636362 from
+# the moment of the ring turned (∫ 2π·(3 + u)·(10 − w) over the section). Genus 1, the hole.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 15
+vertices = 8
+genus = 1
+volume = 711.814585133
+area = 723.515340025
+centroid = [5.0, 5.0, 4.963636234921]
+
+[budget.time_ms]
+"Fillet 1" = 30

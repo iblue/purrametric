@@ -59,6 +59,7 @@ pub use build::{BuildReport, Built, build_parts, build_report};
 pub use calls::{CURVE_SURFACE_TARGET, CallKind, CallSummary, DEFAULT_WORST, IntersectionCall, SURFACE_SURFACE_TARGET};
 pub use certify::{CERTIFY_PLACES, Certification, CertificationVerdict, MEASUREMENT_ULPS};
 pub use featurescript::{Call, Expr, ProgramError, read_program};
+pub use fwpart::assembly::{AssemblyTranslation, is_fwassembly, translate_fwassembly};
 pub use fwpart::translate_fwpart;
 pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};
 pub use library::{

@@ -67,7 +67,7 @@ fn a_blend_seeded_by_its_neighbour_stands_on_the_face_its_contact_point_lies_on(
     let (body, [first, second], walls, beyond) = strip_beside_a_split_wall(&mut world);
     let specs = [BlendChainSpec {
         edges: vec![first, second],
-        section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+        section: Arc::new(BlendSection::circular(Law::Constant(r))),
         skip_unblendable: false,
         courses: SectionCourses::default(),
     }];
@@ -122,7 +122,7 @@ fn a_blend_without_a_neighbour_that_has_a_blend_is_not_seeded() {
     let (body, [first, second], _, _) = strip_beside_a_split_wall(&mut world);
     let specs = [BlendChainSpec {
         edges: vec![first, second],
-        section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+        section: Arc::new(BlendSection::circular(Law::Constant(r))),
         skip_unblendable: false,
         courses: SectionCourses::default(),
     }];

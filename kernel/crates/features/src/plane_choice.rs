@@ -356,7 +356,7 @@ impl PointChoice {
     ///
     /// # Cost
     /// The resolution; O(1) for the point, on Faces that of [`crate::SketchPlace::point_in_space`].
-    pub(crate) fn chosen(
+    pub fn chosen(
         &self,
         input: &State,
         resolve: impl FnOnce(&Reference) -> Result<Resolution, FeatureError>,
@@ -441,7 +441,7 @@ impl PlaneChoice {
     ///
     /// # Cost
     /// The resolution and, for a face, a box of it, O(lanes of the face); O(1) otherwise.
-    pub(crate) fn chosen(
+    pub fn chosen(
         &self,
         input: &State,
         resolve: impl FnOnce(&Reference) -> Result<Resolution, FeatureError>,

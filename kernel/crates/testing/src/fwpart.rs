@@ -63,7 +63,11 @@
 //! kernel lacks makes the part unsupported, not failed: among them trimming both surfaces (`mutual`), a mirror of a
 //! sheet that lies on its own image (which the old mirror trims again), a plane of a curve without three points that
 //! span it (a circular edge without vertices), a knit with a tolerance of its own, cut thickening and rotating moves.
+//!
+//! An assembly file of the earlier code base (`kind: "assembly"`, or a file of inserts) is translated by
+//! [`assembly::translate_fwassembly`], each embedded part by this translation.
 
+pub mod assembly;
 mod curves;
 mod document;
 mod locate;

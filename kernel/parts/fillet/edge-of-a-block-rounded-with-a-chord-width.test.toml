@@ -1,0 +1,18 @@
+description = "A top edge of the block 20 × 20 × 10 rounded with the chord width 5·√2: at the right angle the ball whose contact points lie that far apart has the radius 5, so the band is the quarter cylinder of the circular round of radius 5."
+
+# Checked by hand: the circular round of radius 5 takes (1 − π/4) · 25 off the corner, along 20: 4000 − 107.300918 =
+# 3892.699082, the volume of the round of radius 5 on the same edge. Area: 1600 less the strips of 5 on the lid and the
+# side along 20, less (1 − π/4) · 25 on both ends, plus the quarter cylinder 20 · 5π/2: 1546.349541.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 3892.699081698724
+area = 1546.349540849362
+
+[budget.time_ms]
+"Fillet 1" = 30

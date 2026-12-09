@@ -83,7 +83,7 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
     case 'first':
     case 'second':
       return extent.type === 'twoSides' ? { ...extent, [parameter.type]: angle } : null;
-    case 'radius':
+    case 'size':
     case 'controlSize':
     case 'controlRho':
     case 'controlFraction':
@@ -102,6 +102,7 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
     case 'draft':
     case 'secondDraft':
     case 'conicShape':
+    case 'curvatureShape':
     case 'headAngle':
     case 'tipAngle':
     case 'threadDiameter':
@@ -138,7 +139,7 @@ export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
       case 'first':
       case 'second':
         return extent.type === 'twoSides' ? extent[parameter.type] : null;
-      case 'radius':
+      case 'size':
       case 'controlSize':
       case 'controlRho':
       case 'controlFraction':
@@ -157,6 +158,7 @@ export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
       case 'draft':
       case 'secondDraft':
       case 'conicShape':
+      case 'curvatureShape':
       case 'headAngle':
       case 'tipAngle':
       case 'threadDiameter':

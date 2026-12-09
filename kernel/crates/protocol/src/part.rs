@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::appearance::{AppearanceTarget, AppearanceView, LookView};
+use crate::assembly::{AssemblyRequest, AssemblyView, BomRowView, DefinitionMeshes};
 use crate::bytes::Bytes;
 use crate::debug::{DebugField, DebugInspection};
 use crate::envelope::U8Buffer;
@@ -111,12 +112,14 @@ pub enum RequestBody {
     },
     /// Drop the preview: the UI shows the main view again.
     EndPreview,
-    /// Go back one step in the session's history of the part.
+    /// Go back one step in the session's history of the document. While a part is edited in context, only the
+    /// steps made in that edit.
     Undo {
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
-    /// Go forward one step in the session's history of the part.
+    /// Go forward one step in the session's history of the document. While a part is edited in context, only to a
+    /// step made editing that part.
     Redo {
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
@@ -426,6 +429,11 @@ pub enum RequestBody {
         edit: Option<FeatureEdit>,
         /// The faces, edges and vertices the user marked in the report, in the user's order.
         objects: Vec<NameId>,
+    },
+    /// A request of an assembly document.
+    Assembly {
+        /// What is asked.
+        request: AssemblyRequest,
     },
 }
 
@@ -862,6 +870,41 @@ pub enum ReplyBody {
         part: Option<PartView>,
         /// The changes of the views.
         views: Vec<ModelView>,
+    },
+    /// The assembly changed, or what is shown of it.
+    Assembly {
+        /// The assembly.
+        assembly: Box<AssemblyView>,
+        /// The changes of the meshes of definitions whose geometry or quality changed.
+        meshes: Vec<DefinitionMeshes>,
+    },
+    /// A part is edited in context, or its in-context values changed: the assembly around it and the part.
+    InContext {
+        /// The assembly.
+        assembly: Box<AssemblyView>,
+        /// The changes of the meshes of definitions.
+        meshes: Vec<DefinitionMeshes>,
+        /// The part edited, as the feature tree shows it.
+        part: PartView,
+        /// The changes of the part's views.
+        views: Vec<ModelView>,
+    },
+    /// The assembly in the kernel's file format. The UI stores it as it is; only the kernel reads it.
+    AssemblyFile {
+        /// The content of the file.
+        content: String,
+    },
+    /// The answer to [`RequestBody::ExportDefinition`].
+    DefinitionFile {
+        /// The content of the file.
+        content: String,
+        /// True for an assembly file, false for a part file.
+        assembly: bool,
+    },
+    /// The answer to [`RequestBody::Bom`]: the rows in the order of the structure.
+    Bom {
+        /// The rows.
+        rows: Vec<BomRowView>,
     },
 }
 

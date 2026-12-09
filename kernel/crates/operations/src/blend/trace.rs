@@ -471,7 +471,7 @@ fn run_out_ends(
 
 /// The support of the blend of an edge in the face of `lane`, one of its [`support_lanes`]: the surface of the face
 /// with the side of the centre that follows from the convexity and the facing of the face.
-fn edge_support(lane: LaneRef<'_>, convex: bool) -> BlendSupport {
+pub(super) fn edge_support(lane: LaneRef<'_>, convex: bool) -> BlendSupport {
     BlendSupport::Surface(lane.face().surface().clone(), centre_side(lane.face().facing(), convex))
 }
 
@@ -498,7 +498,36 @@ pub(super) fn contact_offsets_at(
     BlendSurface::contact_offsets(
         edge_support(left, convex),
         edge_support(right, convex),
-        Arc::new(BlendSection::Circular(Law::Constant(radius))),
+        Arc::new(BlendSection::circular(Law::Constant(radius))),
+        e.curve().clone(),
+        (e.t0(), e.t1()),
+        t,
+        [left.pcurve().eval(t), right.pcurve().eval(t)],
+    )
+}
+
+/// The contact points of the ball of radius `radius` of the blend of `edge` of the convexity `convex` at t, left and
+/// right ([`GeometricAlgorithmsBlendSurface::contact_points`]), with the supports of its blend ([`edge_blend`]).
+///
+/// # Preconditions
+/// As for [`contact_offsets_at`].
+///
+/// # Errors
+/// As for [`contact_offsets_at`].
+///
+/// # Cost
+/// As for [`contact_offsets_at`].
+pub(super) fn contact_points_at(
+    e: EdgeRef<'_>,
+    t: f64,
+    radius: f64,
+    convex: bool,
+) -> Result<[Vec3; 2], BlendSurfaceError> {
+    let [left, right] = support_lanes(e, convex);
+    BlendSurface::contact_points(
+        edge_support(left, convex),
+        edge_support(right, convex),
+        Arc::new(BlendSection::circular(Law::Constant(radius))),
         e.curve().clone(),
         (e.t0(), e.t1()),
         t,
@@ -661,12 +690,13 @@ impl TracedPiece {
     }
 
     /// How far from a contact curve the blend stays within `tol` of the surface of its support: the reach of the
-    /// second order, √(2 · r · tol) ([`second_order_reach`] of the curvature 1/r). The blend leaves the support by
-    /// δ²/(2r) at the distance δ from the contact curve, r the radius of curvature of the cross section at its contact,
-    /// the flattest along the chain: the larger of the largest radius of the chain and that of the section at the
-    /// reference ([`pm_geometry::Blended::contact_radius`]), which differs from the radius of the ball on a conic. The
-    /// support is taken as flat across the contact curve; one that bends along with the ball stays nearer to it, over a
-    /// wider zone. None for a section that crosses its supports (a chamfer): it leaves them at the first order.
+    /// touch, the flattest along the chain. The larger of the reach of the second order of the largest radius of the
+    /// chain, √(2 · r · tol) ([`second_order_reach`] of the curvature 1/r: the blend leaves a flat support by δ²/(2r)
+    /// at the distance δ from the contact curve), and the reach of the section at the reference
+    /// ([`pm_geometry::Blended::touch_reach`]), which differs from that of the ball on a conic and on a
+    /// curvature-continuous section. The support is taken as flat across the contact curve; one that bends along with
+    /// the ball stays nearer to it, over a wider zone. None for a section that crosses its supports (a chamfer): it
+    /// leaves them at the first order.
     ///
     /// # Preconditions
     /// `tol` > 0.
@@ -674,14 +704,12 @@ impl TracedPiece {
     /// # Cost
     /// O(1).
     pub fn touch_reach(&self, tol: f64) -> Option<f64> {
-        let contact_radius = self.blended.contact_radius()?;
-        let flattest = larger_exact(
-            self.radius,
-            contact_radius,
-            "two radii of curvature of the section at its contact, the larger of which bounds the reach; a tie changes \
-             nothing",
-        );
-        Some(second_order_reach(1.0 / flattest, tol))
+        let section = self.blended.touch_reach(tol)?;
+        Some(larger_exact(
+            second_order_reach(1.0 / self.radius, tol),
+            section,
+            "two reaches of the touch of the section, the larger of which is the flattest; a tie changes nothing",
+        ))
     }
 
     /// Whether the point `x`, on the surface `surface` of the support of `side` at the place `place` of it where that is
@@ -2848,9 +2876,6 @@ fn inherited_corner(
     let chain = &chains[edges[i].0];
     // The section of the piece that ends at the vertex: a ball of one radius.
     let own = &chain.sections[&edges[i].1];
-    if !matches!(&**own, BlendSection::Circular(_)) {
-        return Ok(None);
-    }
     let Some(radius) = own.constant_size() else {
         return Ok(None);
     };
@@ -5750,8 +5775,8 @@ fn cliff_from_start(
         return Ok(None);
     };
     let chain = &chains[piece.chain];
-    // A chamfer and a conic have no ball to roll along an edge: their contact curves overflow and notch.
-    if !chain.section.rolls_a_ball() {
+    // Only the arc of a ball rolls along an edge: the contact curves of any other section overflow and notch.
+    if !chain.section.is_ball_arc() {
         return Ok(None);
     }
     let mut off_its_support = None;
@@ -6231,8 +6256,8 @@ fn keeps_or_fails(options: &BlendOptions) -> bool {
 fn overflowed(options: &BlendOptions, chain: &Chain, crossed: EdgeRef<'_>, at_chain_end: bool) -> Overflowed {
     let convex = chain.convex;
     let named = options.cliff_edges.contains(&crossed.id());
-    // Nothing rolls along an edge without a ball, whatever the options or the name of the edge ask.
-    if options.no_roll_edges.contains(&crossed.id()) || !chain.section.rolls_a_ball() {
+    // Nothing rolls along an edge but the arc of a ball, whatever the options or the name of the edge ask.
+    if options.no_roll_edges.contains(&crossed.id()) || !chain.section.is_ball_arc() {
         return if options.overflow.notch {
             Overflowed::Notch
         } else {
@@ -13327,7 +13352,7 @@ mod tests {
 
     /// Phase B of the round of radius [`RADIUS`] of `edge` of `body`.
     fn traced(world: &World, body: BodyId, edge: EdgeId) -> Traced {
-        traced_with(world, body, edge, BlendSection::Circular(Law::Constant(RADIUS)))
+        traced_with(world, body, edge, BlendSection::circular(Law::Constant(RADIUS)))
     }
 
     /// Phase B of the blend of the cross section `section` of `edge` of `body`.
@@ -13380,7 +13405,7 @@ mod tests {
         let (body, arcs) = crate::blend_tests::circle_to_rectangle_loft(&mut world, (30.0, 28.0));
         let spec = BlendChainSpec {
             edges: arcs,
-            section: Arc::new(BlendSection::Circular(Law::Constant(15.0))),
+            section: Arc::new(BlendSection::circular(Law::Constant(15.0))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -13513,7 +13538,7 @@ mod tests {
         let (body, cut) = crate::sweep_tests::square_ring_cut_by(&mut world, min, max);
         let mut checked = 0;
         for edge in cut {
-            let traced = traced_with(&world, body, edge, BlendSection::Circular(Law::Constant(0.05)));
+            let traced = traced_with(&world, body, edge, BlendSection::circular(Law::Constant(0.05)));
             for piece in &traced.pieces {
                 for side in 0..2 {
                     let face = world.face(piece.supports[side]);
@@ -13562,7 +13587,7 @@ mod tests {
         );
         let piece = &traced.pieces[0];
         assert!(piece.touch_reach(TOL).is_none(), "a chord has no touch");
-        let round = traced_with(&world, body, edge, BlendSection::Circular(Law::Constant(RADIUS)));
+        let round = traced_with(&world, body, edge, BlendSection::circular(Law::Constant(RADIUS)));
         let zone = round.pieces[0].touch_reach(TOL).expect("a round touches its supports");
         for side in 0..2 {
             let (on, across, surface) = across_contact(&world, piece, side);
@@ -13898,7 +13923,7 @@ mod tests {
         for radius in [41.0, 100.0] {
             let mut world = World::new();
             let (body, edge) = crate::blend_tests::ball_and_column(&mut world);
-            let traced = traced_with(&world, body, edge, BlendSection::Circular(Law::Constant(radius)));
+            let traced = traced_with(&world, body, edge, BlendSection::circular(Law::Constant(radius)));
             let rolling: Vec<_> = traced
                 .pieces
                 .iter()
@@ -14731,7 +14756,7 @@ mod tests {
     fn cap_edge_chain(world: &World, body: BodyId, cap: EdgeId) -> (crate::blend::definition::Chain, VertexId) {
         let spec = BlendChainSpec {
             edges: vec![cap],
-            section: Arc::new(BlendSection::Circular(Law::Constant(CAP_EDGE_ROUND))),
+            section: Arc::new(BlendSection::circular(Law::Constant(CAP_EDGE_ROUND))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -14903,7 +14928,7 @@ mod tests {
             .id();
         let spec = BlendChainSpec {
             edges: vec![top],
-            section: Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            section: Arc::new(BlendSection::circular(Law::Constant(1.0))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -14954,7 +14979,7 @@ mod tests {
         assert_eq!(domain.end, Some(pm_geometry::DomainLimit::EndOfData));
         let spec = BlendChainSpec {
             edges: vec![edge],
-            section: Arc::new(BlendSection::Circular(Law::Constant(SQUARE_RING_ROUND))),
+            section: Arc::new(BlendSection::circular(Law::Constant(SQUARE_RING_ROUND))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };

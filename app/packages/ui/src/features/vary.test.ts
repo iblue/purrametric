@@ -27,7 +27,7 @@ const LENGTH = {
 };
 const RADIUS = {
   feature: 7,
-  number: { type: 'parameter' as const, parameter: { type: 'radius' as const, set: 1 } },
+  number: { type: 'parameter' as const, parameter: { type: 'size' as const, set: 1 } },
   value: 2,
   kind: 'length' as const,
 };
@@ -38,7 +38,7 @@ const WIDTH = { feature: 3, number: { type: 'dimension' as const, dimension: 31 
 describe('the numbers of a feature by their text', () => {
   it('is the label of a number alone, with its set, control, entry, side or direction counted from 1, or its axis', () => {
     expect(parameterText(t, { type: 'extent' })).toBe(t('parameter.extent'));
-    expect(parameterText(t, { type: 'radius', set: 1 })).toBe(`${t('parameter.radius')} 2`);
+    expect(parameterText(t, { type: 'size', set: 1 })).toBe(`${t('parameter.size')} 2`);
     expect(parameterText(t, { type: 'controlSize', set: 1, control: 0 })).toBe(`${t('parameter.controlSize')} 2 1`);
     expect(parameterText(t, { type: 'endOffset', side: 'second' })).toBe(`${t('parameter.endOffset')} 2`);
     expect(parameterText(t, { type: 'modifiedPlace', entry: 0, direction: 'second' })).toBe(
@@ -72,7 +72,7 @@ describe('the instances to vary', () => {
   it('tell numbers apart by feature, kind and set', () => {
     expect(parameterKey(4, LENGTH.number)).toBe('4:extent');
     expect(parameterKey(7, RADIUS.number)).not.toBe(
-      parameterKey(7, { type: 'parameter', parameter: { type: 'radius', set: 0 } }),
+      parameterKey(7, { type: 'parameter', parameter: { type: 'size', set: 0 } }),
     );
     expect(parameterKey(3, WIDTH.number)).toBe('3:dimension:31');
     // Two controls of one set are two numbers.

@@ -22,7 +22,6 @@ use pm_numerics::{
 use super::nearest::SpanIndex;
 use super::{BlendSurface, SectionCircle, SectionFit, SectionPoint};
 use crate::bernstein::{SEGMENT_CAPACITY, Segment};
-use crate::blend::BlendSection;
 use crate::eval::SurfaceEval;
 use crate::normal_cone::NormalCone;
 use crate::periodic::covers_period;
@@ -112,10 +111,7 @@ impl BlendSurface {
     /// the radius of the tube about the curve of the centres of the circles ([`BlendSurface::tube_distance`]). Empty
     /// for a radius that varies, whose balls have their centres off the centres of the circles.
     pub fn tube_radius(&self) -> Option<f64> {
-        let BlendSection::Circular(law) = self.definition.section.as_ref() else {
-            return None;
-        };
-        law.is_constant().then(|| law.at(0.0))
+        self.definition.section.constant_size()
     }
 
     /// True if this blend and `other` roll the same ball between the same supports: both have a constant radius, the

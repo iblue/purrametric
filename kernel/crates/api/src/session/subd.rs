@@ -31,7 +31,7 @@ use pm_protocol::subd::{SubdElement, SubdExport, SubdMatchContinuity, SubdMatchV
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_subd::{Applied, Cage, Element, Elements, Expansion, MatchContinuity, SubdFaces};
 
-use super::{RegenerationScope, SessionState, Step, regenerate};
+use super::{RegenerationScope, SessionState, Step};
 use crate::errors::Refusal;
 use crate::features::{Input, feature_at};
 use crate::sketch::frame_view;
@@ -250,7 +250,7 @@ impl SessionState {
     ) -> Result<ReplyBody, Refusal> {
         self.modes_closed()?;
         let quality = mesh_quality(quality)?;
-        let part = self.history.current().part.clone();
+        let part = self.step().part;
         let at = feature_at(&part, feature, &self.names)?;
         let subd = subd_feature(&part, at)?;
         let base = Input::new(&part, at).state()?.clone();
@@ -471,9 +471,9 @@ impl SessionState {
     ) -> Result<ReplyBody, Refusal> {
         let quality = mesh_quality(quality)?;
         let open = self.open_cage()?.clone();
-        let mut part = with_open_cage(&self.history.current().part, &open);
-        let failure = regenerate(&mut part);
-        self.history.push(Step { part, failure });
+        let mut part = with_open_cage(&self.step().part, &open);
+        let failure = part.update().err();
+        self.push_step(Step { part, failure });
         self.subd = None;
         let main = self.main_view(quality, writer);
         Ok(ReplyBody::SubdClosed {
@@ -500,7 +500,7 @@ impl SessionState {
         }
         let feature = self.names.id(&open.feature);
         let step = self.edited(&FeatureEdit::Remove { feature }, RegenerationScope::Part)?;
-        self.history.push(step);
+        self.push_step(step);
         let main = self.main_view(quality, writer);
         Ok(ReplyBody::SubdClosed {
             part: Some(self.part_view()),

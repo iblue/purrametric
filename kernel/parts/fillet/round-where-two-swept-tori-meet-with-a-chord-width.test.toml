@@ -1,0 +1,22 @@
+description = "The edge where the two swept tori of fillet/round-where-two-swept-tori-meet meet, rounded with the chord width √2 instead of the radius 1: the blend between the curved supports does not fold, and the procedural surface does not take a chord width yet, so the fillet fails as unsupported and the body stays as the sweeps leave it."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unsupported.Surface"
+
+# Not checked by hand: the body of the sweeps as the kernel measures it, which fillet/round-where-two-swept-tori-meet
+# rounds; its round of radius 1 adds r²·(1 − π/4)·L = 24.26 with L ≈ 113 to the volume, as there.
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 1073362.553727585
+area = 156104.09461059343
+centroid = [-336.2951029751671, -60.61271597603651, 9.638424298435766]
+
+[budget.time_ms]
+"Fillet 2" = 30

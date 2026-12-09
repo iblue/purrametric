@@ -7,7 +7,7 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Draft;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{BlendSection, Circle, Curve, CurveEval, Frame, KnotVector, NurbsCurve, Surface};
+use pm_geometry::{Circle, Curve, CurveEval, Frame, KnotVector, NurbsCurve, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec3, acos, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
@@ -286,7 +286,7 @@ fn a_blend_on_drafted_sides_is_built_again_with_its_radius_and_alone_changes_not
     let Some(BlendKind::Section(section)) = rebuilt.blend() else {
         panic!("the round is a blend: {:?}", rebuilt.blend());
     };
-    assert!(matches!(section.as_ref(), BlendSection::Circular(_)) && section.constant_size() == Some(5.0));
+    assert!(section.is_ball_arc() && section.constant_size() == Some(5.0));
     // The round alone has no drafted surface of its own; it follows the faces it stands on, none of which is chosen.
     let mut world = World::new();
     let (body, round, _) = rounded_block(&mut world);

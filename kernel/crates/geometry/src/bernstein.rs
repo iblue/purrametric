@@ -646,6 +646,95 @@ impl<P: VectorSpace> Segment<P> {
         seg
     }
 
+    /// The Hermite interpolation over [t0, t1]: the piece of the odd degree n = 2m + 1 that has the value and the first m
+    /// derivatives by t `start` at t0 and `end` at t1, with m + 1 the length of both. Pieces that share these at a
+    /// break join C^m there. From the forward differences of the Bézier points at an end, Δᵏb₀ = (n − k)! / n! · hᵏ ·
+    /// D_k with h = t1 − t0: b_j = Σ_{k ≤ j} binom(j, k) · Δᵏb₀ for j ≤ m, and b_{n−j} alike from the other end with
+    /// the signs of the odd derivatives turned. Degree 5 (value and two derivatives) is the quintic of the pieces of a
+    /// traced curve ([`crate::hermite_points`]), degree 7 the septic that also meets the third derivative.
+    ///
+    /// # Preconditions
+    /// `start` and `end` have the same length m + 1 ≥ 1, with 2m + 1 < [`SEGMENT_CAPACITY`]; t0 < t1.
+    ///
+    /// # Cost
+    /// O(m²) operations on P, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    ///
+    /// // The cubic with the values 0 and 1 and the slopes 0 at both ends of [0, 2]: smoothstep, 1/2 in the middle.
+    /// let cubic = Segment::hermite(0.0, 2.0, &[0.0, 0.0], &[1.0, 0.0]);
+    /// assert!((cubic.value(1.0) - 0.5).abs() < 1e-15);
+    /// ```
+    pub fn hermite(t0: f64, t1: f64, start: &[P], end: &[P]) -> Segment<P> {
+        assert!(
+            !start.is_empty() && start.len() == end.len() && 2 * start.len() <= SEGMENT_CAPACITY,
+            "a Hermite piece has as many derivatives at both ends and a degree below {SEGMENT_CAPACITY}, got {} and {}",
+            start.len(),
+            end.len()
+        );
+        let m = start.len() - 1;
+        let n = 2 * m + 1;
+        let h = t1 - t0;
+        let mut piece = Segment::empty(n, t0, t1, false);
+        for j in 0..=m {
+            let (mut forward, mut backward) = (P::ZERO, P::ZERO);
+            // binom(j, k), (n − k)! / n! · hᵏ and (−1)ᵏ, carried along k.
+            let (mut binomial, mut scale, mut sign) = (1.0, 1.0, 1.0);
+            for k in 0..=j {
+                forward = forward + start[k] * (binomial * scale);
+                backward = backward + end[k] * (binomial * scale * sign);
+                binomial *= (j - k) as f64 / (k + 1) as f64;
+                scale *= h / (n - k) as f64;
+                sign = -sign;
+            }
+            piece.points[j] = forward;
+            piece.points[n - j] = backward;
+        }
+        piece
+    }
+
+    /// The same polynomial in Bernstein form over [a, b], which may reach beyond [t0, t1], where the polynomial
+    /// continues: Bézier point k is the blossom at a taken degree − k times and b taken k times ([`Segment::blossom`]).
+    /// Over a part of [t0, t1] it is the piece [`Segment::subdivided`] cuts.
+    ///
+    /// # Preconditions
+    /// The piece is not rational; a < b.
+    ///
+    /// # Cost
+    /// O(degree³), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    ///
+    /// // The parabola t² over [0, 1], continued over [−1, 2]: the same values.
+    /// let parabola = Segment::polynomial(0.0, 1.0, &[0.0, 0.0, 1.0]);
+    /// let wider = parabola.continued_over(-1.0, 2.0);
+    /// assert!((wider.value(1.5) - 2.25).abs() < 1e-14 && (wider.value(-1.0) - 1.0).abs() < 1e-14);
+    /// ```
+    pub fn continued_over(&self, a: f64, b: f64) -> Segment<P> {
+        let n = self.degree;
+        let mut piece = Segment::empty(n, a, b, false);
+        let mut args = [a; SEGMENT_CAPACITY];
+        for k in 0..=n {
+            piece.points[k] = self.blossom(&args[..n]);
+            if k < n {
+                args[n - 1 - k] = b;
+            }
+        }
+        piece
+    }
+
+    /// The degree of the piece.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn degree(&self) -> usize {
+        self.degree
+    }
+
     /// The blossom of the piece at `args`, one argument per degree: de Casteljau with the local parameter of one
     /// argument per level. At (t, …, t) it is the point at t; at the knots after the first of a control point of a
     /// B-spline that has this polynomial over one of its intervals around that point, it is that control point (the
@@ -2206,6 +2295,41 @@ mod tests {
     use pm_numerics::{Box3, bernstein_value_and_slope};
 
     use super::*;
+
+    #[test]
+    fn a_hermite_piece_meets_the_derivatives_at_both_ends_and_is_the_quintic_of_the_pieces_at_degree_five() {
+        let start = [
+            Vec2::new(1.0, 2.0),
+            Vec2::new(0.5, -1.0),
+            Vec2::new(3.0, 0.25),
+            Vec2::new(-2.0, 1.5),
+        ];
+        let end = [
+            Vec2::new(4.0, -1.0),
+            Vec2::new(-0.5, 2.0),
+            Vec2::new(1.0, -4.0),
+            Vec2::new(0.75, 0.5),
+        ];
+        let (t0, t1) = (0.5, 2.0);
+        // The septic: every derivative up to the third at both ends, from the hodographs.
+        let septic = Segment::hermite(t0, t1, &start, &end);
+        assert_eq!(septic.degree(), 7);
+        let mut derivative = septic;
+        for k in 0..4 {
+            assert!(
+                (derivative.value(t0) - start[k]).length() < 1e-11,
+                "order {k} at the start"
+            );
+            assert!((derivative.value(t1) - end[k]).length() < 1e-11, "order {k} at the end");
+            derivative = derivative.hodograph();
+        }
+        // At degree 5 it is the quintic of the pieces of a traced curve.
+        let quintic = Segment::hermite(t0, t1, &start[..3], &end[..3]);
+        let points = crate::hermite_points(t1 - t0, [start[0], start[1], start[2]], [end[0], end[1], end[2]]);
+        for (k, p) in points.iter().enumerate() {
+            assert!((quintic.points[k] - *p).length() < 1e-14, "point {k}");
+        }
+    }
 
     fn cubic() -> Segment<Vec2> {
         Segment::polynomial(

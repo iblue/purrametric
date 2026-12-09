@@ -10,7 +10,7 @@ use super::{
     BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, RunOutStart, SectionCircle, SectionPoint, SectionShape,
     chunk_end_of,
 };
-use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law};
+use crate::blend::{BlendSection, BlendSupport, ContactPoint};
 use crate::curve::Curve;
 use crate::eval::{CurveEval, SurfaceEval};
 
@@ -70,7 +70,7 @@ impl BlendDefinition {
     /// O(1).
     pub fn guided_by_spine(mut self, spine: Curve) -> BlendDefinition {
         assert!(
-            matches!(self.section.as_ref(), BlendSection::Circular(Law::Constant(_)))
+            self.section.constant_size().is_some()
                 && (matches!(self.left, BlendSupport::Surface(..)) || matches!(self.right, BlendSupport::Surface(..)))
                 && self.edge.period().is_none()
                 && matches!(
@@ -260,12 +260,12 @@ mod tests {
 
     #[test]
     fn a_definition_reads_back_its_parts_and_what_follows_from_them() {
-        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
         assert_eq!((d.t0(), d.t1()), (0.0, 10.0));
         assert_eq!(d.start(), &BlendStart::Edge([Vec2::ZERO; 2]));
         assert!(std::ptr::eq(d.support_at(0), d.left()) && std::ptr::eq(d.support_at(1), d.right()));
         assert_eq!(d.edge(), &Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X)));
-        assert!(matches!(d.section().as_ref(), BlendSection::Circular(Law::Constant(r)) if *r == 2.0));
+        assert_eq!(d.section().constant_size(), Some(2.0));
         assert!(!d.is_closed() && !d.is_chord());
         assert_eq!(d.offset_scale(), [1.0, 1.0]);
         // The points of the supports at their parameters: the front at (u, v) of its frame, the top likewise.
@@ -280,14 +280,14 @@ mod tests {
     #[test]
     #[should_panic(expected = "a blend has the supports 0 (left) and 1 (right), asked for 2")]
     fn a_support_other_than_left_and_right_is_a_violated_precondition() {
-        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
         d.support_at(2);
     }
 
     #[test]
     #[should_panic(expected = "a blend has the supports 0 (left) and 1 (right), asked for 2")]
     fn a_contact_with_a_support_other_than_left_and_right_is_a_violated_precondition() {
-        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
         let p = SectionPoint {
             centre: Vec3::new(0.0, 2.0, 8.0),
             x: Vec3::new(0.0, -2.0, 0.0),
@@ -325,7 +325,7 @@ mod tests {
             BlendDefinition::new(
                 BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
                 BlendSupport::Surface(top.clone(), NormalSide::Negative),
-                Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+                Arc::new(BlendSection::circular(Law::Constant(1.0))),
                 rim.clone(),
                 (0.0, t1),
                 BlendStart::Edge([Vec2::ZERO; 2]),
@@ -339,7 +339,7 @@ mod tests {
     /// The box of [`box_definition`] with a start at the cross section at 5 between run-outs, at both ends a contact
     /// curve meeting the edge: the start of a blend over its spine.
     fn box_between_run_outs() -> BlendDefinition {
-        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
         BlendDefinition::new(
             d.left().clone(),
             d.right().clone(),
@@ -371,7 +371,7 @@ mod tests {
     fn a_blend_that_continues_another_from_its_cross_section_may_run_over_its_spine() {
         // A change of support: the blend on the new supports starts at a cross section of the blend it continues and
         // keeps its course, its spine, so that both share that cross section.
-        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
         let continued = BlendDefinition::new(
             d.left().clone(),
             d.right().clone(),
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a spine guides a ball of one radius along an open edge from a cross section")]
     fn a_spine_of_a_blend_started_at_its_edge_is_a_violated_precondition() {
-        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
         let _ = d.guided_by_spine(Curve::Line(Line::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X)));
     }
 
@@ -404,7 +404,7 @@ mod tests {
         let _ = BlendDefinition::new(
             BlendSupport::Surface(top.clone(), NormalSide::Negative),
             BlendSupport::Surface(top, NormalSide::Negative),
-            Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            Arc::new(BlendSection::circular(Law::Constant(1.0))),
             Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
             (1.0, 1.0),
             BlendStart::Edge([Vec2::ZERO; 2]),

@@ -23,6 +23,10 @@ position: [number, number, number],
  */
 vertex: NameId | null, 
 /**
- * The radius there in millimetres.
+ * The size there in millimetres, as the size kind of the fillet measures it.
  */
-value: number, };
+value: number, 
+/**
+ * The rho of a conic cross section there; none for the other cross sections.
+ */
+rho: number | null, };

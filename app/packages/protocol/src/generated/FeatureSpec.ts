@@ -10,6 +10,7 @@ import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { ExtrudeStart } from "./ExtrudeStart";
 import type { FilletCrossSection } from "./FilletCrossSection";
 import type { FilletSet } from "./FilletSet";
+import type { FilletSizeKind } from "./FilletSizeKind";
 import type { FilletTransition } from "./FilletTransition";
 import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
@@ -181,9 +182,13 @@ result: ProfileResult, } | { "type": "boolean",
  */
 operation: BooleanOperation, } | { "type": "fillet", 
 /**
- * The sets of edges with their radius and control places; at least one.
+ * The sets of edges with their size and control places; at least one.
  */
 sets: Array<FilletSet>, 
+/**
+ * What the size of the sets measures: the radius or the chord width.
+ */
+sizeKind: FilletSizeKind, 
 /**
  * Take along edges that continue a chosen edge tangentially.
  */

@@ -2485,7 +2485,7 @@ mod tests {
             pm_geometry::BlendSurface::new(
                 pm_geometry::BlendSupport::Surface(front.clone(), pm_geometry::NormalSide::Negative),
                 pm_geometry::BlendSupport::Surface(top.clone(), pm_geometry::NormalSide::Negative),
-                Arc::new(pm_geometry::BlendSection::Circular(pm_geometry::Law::Constant(2.0))),
+                Arc::new(pm_geometry::BlendSection::circular(pm_geometry::Law::Constant(2.0))),
                 edge,
                 0.0,
                 10.0,
@@ -2567,7 +2567,7 @@ mod tests {
             let blend = BlendSurface::new_continued(
                 BlendSupport::Surface(cut.clone(), NormalSide::Negative),
                 BlendSupport::Surface(round.clone(), NormalSide::Negative),
-                Arc::new(BlendSection::Circular(Law::Constant(0.3))),
+                Arc::new(BlendSection::circular(Law::Constant(0.3))),
                 branch.curve.clone(),
                 (t0, t1),
                 BlendStart::Edge([branch.pcurve_b.eval(t0), branch.pcurve_a.eval(t0)]),

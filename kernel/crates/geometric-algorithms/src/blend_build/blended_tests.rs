@@ -1931,7 +1931,7 @@ fn a_folded_chord_scales_the_places_of_a_procedural_one_by_the_ratio_of_their_wi
     let chamfer = || BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0));
     let (folded, procedural) = (blend(chamfer(), true), blend(chamfer(), false));
     assert!((folded.place_scale_from(&procedural) - sqrt(2.0) / 2.0).abs() < 1e-12);
-    let round = blend(BlendSection::Circular(Law::Constant(1.0)), true);
+    let round = blend(BlendSection::circular(Law::Constant(1.0)), true);
     assert_eq!(round.place_scale_from(&round), 1.0);
 }
 

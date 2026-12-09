@@ -35,7 +35,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 6 | Dome, with the pole of the sweep Surface before it | [dome.md](dome.md) | 4 | not built |
 | 7 | Lip and Groove, with the shared pieces of the tools along Edges | [edge-sweeps.md](edge-sweeps.md), [lip.md](lip.md) | 4 | not built |
 | 8 | Pipe Cut | [pipe-cut.md](pipe-cut.md) | 1, 7 | not built |
-| 9 | Fillet profiles: curvature continuous and chord width | [fillet-profiles.md](fillet-profiles.md) | 3 | not built |
+| 9 | Fillet profiles: curvature continuous and chord width | [fillet-profiles.md](fillet-profiles.md) | 3 | built |
 | 10 | Full round | [fillet-full-round.md](fillet-full-round.md) | 9 | not built |
 | 11 | Freeform and Rebuild Face, the sides map | [freeform.md](freeform.md) | | not built |
 | 12 | Radius difference dimension | [sketch-radius-difference.md](sketch-radius-difference.md) | | not built |
@@ -46,7 +46,7 @@ Each row is built as one piece of work, by its document, and merged when the gat
 | 17 | Extrude of curves in space; its table of cases is written into [surface-features.md](surface-features.md) first | [curve-features.md](curve-features.md) (Open points) | 16 | not built |
 | 18 | STL export | [stl-export.md](stl-export.md) | | built |
 | 19 | Interference detection: the function and the command for parts | [interference.md](interference.md) | | not built |
-| 20 | Assemblies | [assemblies.md](assemblies.md) | | not built |
+| 20 | Assemblies | [assemblies.md](assemblies.md) | | kernel, file, session and protocol built; UI and the translation of mates, component patterns and lumps not built |
 | 21 | Mates | [mates.md](mates.md) | 20 | not built |
 | 22 | Interference detection in assemblies | [interference.md](interference.md) | 19, 20 | not built |
 
