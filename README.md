@@ -93,6 +93,7 @@ doc/ui                  documentation of the UI (English), e.g. the Command Tool
 tools/walkthroughs      builds the documentation of the kernel from code, catalogs and recordings
 tools/float_comparisons.py counts the messages of the lint float_comparison per crate
 tools/kernel_tests.sh   runs the kernel's tests and the examples of its doc comments side by side
+tools/gate.sh           runs the slow steps of the gate side by side (kernel tests, lints over WebAssembly, e2e)
 ```
 
 The layers of the kernel from top to bottom: `features`, `exchange` (reading and writing STEP), `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `subd` (the control cage of a SubD, its operations and its surface), `font` (TrueType fonts for texts in the sketch), `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Above them are `protocol` (the messages to the UI), `api` (session and mapping onto the protocol), the transports `wasm` and `server` and the tests `testing` (part tests and library).
@@ -163,6 +164,14 @@ npm run build
 The result is in `apps/web/dist`.
 
 ## Checking
+
+The slow steps of the gate run side by side with one command, from anywhere in the repository:
+
+```sh
+tools/gate.sh
+```
+
+It builds the kernel's tests and then the debug server (two calls of cargo, one after the other, as a build holds the lock of the build directory), starts the lints over WebAssembly at once (they build into their own directory), and then runs `tools/kernel_tests.sh`, `cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown` and `npm run e2e` side by side, each under its own memory limit of 6 GiB. It prints a line when a step ends, then the summary of every step that passed and the whole output of every step that failed, and fails if a build or a step failed. The fast checks below (`cargo fmt`, `cargo clippy`, the native lints, `npm run check`) run on their own.
 
 Kernel, in the directory `kernel/`:
 
