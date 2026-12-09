@@ -488,7 +488,7 @@ export class Renderer {
    * `drawDebug`), and where the style draws them one of the sides of the triangles. The frame is cleared once: under
    * the basic rendering the clear is the background, under the full one the gradient is a fullscreen pass over it, and
    * the shading's fullscreen passes and the resolve of its target follow. A section adds a fullscreen pass (see
-   * `FaceShading.capSection`). A line costs one instance of four vertices per segment; the plain edges of a shaded view
+   * `FaceShading.capSection`). A line costs a quad of four vertices per segment; the plain edges of a shaded view
    * cost theirs as well, drawn without width.
    */
   draw(frame: FrameInput): void {

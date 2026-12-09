@@ -61,7 +61,15 @@ import {
 } from './shaders/surface';
 import { GLASS_LAYERS, transmits } from './face-shading';
 import { LookTable } from './looks';
-import { CornerValueBuffer, FloatTableTexture, VertexBuffer } from './gpu-buffers';
+import {
+  CornerValueBuffer,
+  FloatTableTexture,
+  QUAD_TRIANGLE_CORNERS,
+  SEGMENT_QUAD_CORNERS,
+  SegmentBuffer,
+  STYLED_SEGMENT_STRIDE,
+  VertexBuffer,
+} from './gpu-buffers';
 import { CORNER_VALUES } from '../scene/corner-values';
 import { MarkBuffers } from './mark-buffers';
 import { assembleMarks } from '../scene/marks';
@@ -69,7 +77,7 @@ import { ViewerBug } from '../bug';
 import type { FakeDraw } from '../testing/fake-gl';
 import { FAKE_MAX_SAMPLES, fakeGl } from '../testing/fake-gl';
 import { cubeFrame, drawFrame, sheetOnCubeFrame } from '../testing/frames';
-import { BODY_NUMBERS } from '../scene/view-geometry';
+import { BODY_NUMBERS, SEGMENT_VERTICES, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
 import { analysisFragment } from './shaders/analysis';
 import { CAP_NUMBER, FACE_OVERLAP, NO_BODIES, OVERLAP_SHADE, OVERLAP_STRIPE_PIXELS } from './shaders/overlap';
 import { OVERLAP_BODIES_FRAGMENT, OVERLAP_NEAREST_FRAGMENT } from './shaders/overlap-passes';
@@ -618,7 +626,7 @@ describe('the marks of a renderer', () => {
     const lineDraws = (draw: () => void): number => {
       fake.calls.length = 0;
       draw();
-      return fake.calls.filter((name) => name === 'drawArraysInstanced').length;
+      return fake.calls.filter((name) => name === 'drawElements').length;
     };
     drawFrame(renderer, frame);
     const without = lineDraws(() => {
@@ -646,6 +654,122 @@ describe('CornerValueBuffer', () => {
     expect(() => {
       values.upload(new Float32Array(4), 3);
     }).toThrow(ViewerBug);
+  });
+});
+
+/** A write of data into a buffer, as the fake context was given it: the target, the first byte and a copy of the data. */
+interface BufferWrite {
+  readonly target: number;
+  readonly offset: number;
+  readonly data: number[];
+}
+
+/** A copy of the numbers of a float or index array given to the context; nothing for other data. */
+function copyOfData(data: ArrayBufferView): number[] {
+  return data instanceof Float32Array || data instanceof Uint32Array ? Array.from(data) : [];
+}
+
+/** A fake context that also keeps a copy of the data of every `bufferData` and `bufferSubData` it is given. */
+function recordingGl(): { fake: ReturnType<typeof fakeGl>; gl: WebGL2RenderingContext; writes: BufferWrite[] } {
+  const fake = fakeGl({ parallel: true, complete: () => true });
+  const writes: BufferWrite[] = [];
+  const gl = new Proxy(fake.gl, {
+    get: (target, key, receiver): unknown => {
+      if (key === 'bufferData') {
+        return (bufferTarget: number, data: ArrayBufferView, usage: number) => {
+          writes.push({ target: bufferTarget, offset: 0, data: copyOfData(data) });
+          target.bufferData(bufferTarget, data, usage);
+        };
+      }
+      if (key === 'bufferSubData') {
+        return (bufferTarget: number, offset: number, data: ArrayBufferView) => {
+          writes.push({ target: bufferTarget, offset, data: copyOfData(data) });
+          target.bufferSubData(bufferTarget, offset, data);
+        };
+      }
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  return { fake, gl, writes };
+}
+
+/** Records of `segments` segments of `stride` floats, every float its own place: no two floats are equal. */
+function numberedSegments(segments: number, stride: number): Float32Array<ArrayBuffer> {
+  return Float32Array.from({ length: segments * stride }, (_, i) => i);
+}
+
+describe('SegmentBuffer', () => {
+  const PLAIN_STRIDE = SEGMENT_VERTICES * SLOT_VERTEX_STRIDE;
+
+  it('draws every segment as the two triangles of a quad whose four corners read its record', () => {
+    const { fake, gl, writes } = recordingGl();
+    const segments = new SegmentBuffer(gl);
+    segments.upload(numberedSegments(3, PLAIN_STRIDE), 3);
+    const vertices = writes.find((w) => w.target === gl.ARRAY_BUFFER)?.data ?? [];
+    const indices = writes.find((w) => w.target === gl.ELEMENT_ARRAY_BUFFER)?.data ?? [];
+    expect(vertices).toHaveLength(3 * SEGMENT_QUAD_CORNERS * PLAIN_STRIDE);
+    const perSegment = QUAD_TRIANGLE_CORNERS.length;
+    expect(indices).toHaveLength(3 * perSegment);
+    // Each index names a vertex that holds the record of its segment, as corner `index & 3` of its quad.
+    indices.forEach((index, k) => {
+      const segment = Math.floor(k / perSegment);
+      expect(Math.floor(index / SEGMENT_QUAD_CORNERS)).toBe(segment);
+      expect(vertices.slice(index * PLAIN_STRIDE, (index + 1) * PLAIN_STRIDE)).toEqual(
+        Array.from(numberedSegments(3, PLAIN_STRIDE).subarray(segment * PLAIN_STRIDE, (segment + 1) * PLAIN_STRIDE)),
+      );
+    });
+    // The two triangles of every quad: corners 0–1–2 and 2–1–3 (bit 0 at the end, bit 1 on the left), which share the
+    // diagonal from corner 1 to corner 2 and together cover the quad.
+    const corners = indices.map((index) => index % SEGMENT_QUAD_CORNERS);
+    expect(corners).toEqual([0, 1, 2].flatMap(() => [0, 1, 2, 2, 1, 3]));
+    fake.drawn.length = 0;
+    segments.draw();
+    expect(fake.drawn.map((draw) => draw.count)).toEqual([3 * perSegment]);
+  });
+
+  it('draws nothing without segments', () => {
+    const { fake, gl } = recordingGl();
+    const segments = new SegmentBuffer(gl);
+    segments.draw();
+    segments.upload(new Float32Array(0), 0);
+    segments.draw();
+    expect(fake.drawn).toEqual([]);
+  });
+
+  it('writes a patch into every copy of the records it changes, and only there', () => {
+    const { gl, writes } = recordingGl();
+    const stride = STYLED_SEGMENT_STRIDE;
+    const segments = new SegmentBuffer(gl, 'styled');
+    segments.upload(numberedSegments(5, stride), 5);
+    writes.length = 0;
+    // Negative: unlike every float uploaded before.
+    const changed = numberedSegments(2, stride).map((value) => -1 - value);
+    segments.patch(2, changed);
+    expect(writes).toHaveLength(1);
+    const [write] = writes;
+    expect(write?.offset).toBe(2 * SEGMENT_QUAD_CORNERS * stride * Float32Array.BYTES_PER_ELEMENT);
+    const expected = [0, 1].flatMap((segment) =>
+      Array.from({ length: SEGMENT_QUAD_CORNERS }, () =>
+        Array.from(changed.subarray(segment * stride, (segment + 1) * stride)),
+      ).flat(),
+    );
+    expect(write?.data).toEqual(expected);
+    expect(() => {
+      segments.patch(4, changed);
+    }).toThrow(ViewerBug);
+  });
+
+  it('writes its indices again only for more segments than it has held', () => {
+    const { gl, writes } = recordingGl();
+    const segments = new SegmentBuffer(gl);
+    const indexWrites = (): number => writes.filter((w) => w.target === gl.ELEMENT_ARRAY_BUFFER).length;
+    segments.upload(numberedSegments(4, PLAIN_STRIDE), 4);
+    segments.upload(numberedSegments(2, PLAIN_STRIDE), 2);
+    segments.upload(numberedSegments(4, PLAIN_STRIDE), 4);
+    expect(indexWrites()).toBe(1);
+    segments.upload(numberedSegments(5, PLAIN_STRIDE), 5);
+    expect(indexWrites()).toBe(2);
+    expect(segments.count).toBe(5);
   });
 });
 

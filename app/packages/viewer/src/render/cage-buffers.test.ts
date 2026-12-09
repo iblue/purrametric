@@ -15,9 +15,13 @@ import { cubeCage, cubeEdge, edgeId, faceId, gridCage, quadMesh, stripMesh, vert
 import { fakeGl } from '../testing/fake-gl';
 import { CageBuffers } from './cage-buffers';
 import { CAGE_DOT_RECORDS, CAGE_SEGMENT_FLOATS, FACE_CORNER_FLOATS } from './cage-records';
+import { SEGMENT_QUAD_CORNERS } from './gpu-buffers';
 import { POOL_PLAIN_CORNER_FLOATS } from './triangle-pool';
 
 const BYTES = Float32Array.BYTES_PER_ELEMENT;
+
+/** The bytes a segment record of the cage takes in its buffer: one copy per corner of its quad. */
+const SEGMENT_BYTES = SEGMENT_QUAD_CORNERS * CAGE_SEGMENT_FLOATS * BYTES;
 
 /** The time a test of two million triangles may take, in milliseconds: about a second alone, more beside 100 other files. */
 const HEAVY_TEST_MS = 30_000;
@@ -54,8 +58,8 @@ describe('CageBuffers: the cage', () => {
     expect(buffers.faces.count).toBe(6 * 2 * 3);
     expect(buffers.faces.meshes).toBe(6);
     const sizes = fake.uploads.filter((u) => u.method === 'bufferData').map((u) => u.size);
-    expect(sizes).toContain(12 * CAGE_SEGMENT_FLOATS * BYTES);
-    expect(sizes).toContain(8 * CAGE_DOT_RECORDS * CAGE_SEGMENT_FLOATS * BYTES);
+    expect(sizes).toContain(12 * SEGMENT_BYTES);
+    expect(sizes).toContain(8 * CAGE_DOT_RECORDS * SEGMENT_BYTES);
     expect(sizes).toContain(36 * FACE_CORNER_FLOATS * BYTES);
     expect(buffers.hasCage).toBe(true);
   });
@@ -80,14 +84,14 @@ describe('CageBuffers: the cage', () => {
     buffers.updateCage(model, delta);
     expect(fake.uploads.every((u) => u.method === 'bufferSubData')).toBe(true);
     const written = fake.uploads.reduce((sum, u) => sum + u.size, 0);
-    const edges = 3 * CAGE_SEGMENT_FLOATS * BYTES;
-    const dots = CAGE_DOT_RECORDS * CAGE_SEGMENT_FLOATS * BYTES;
+    const edges = 3 * SEGMENT_BYTES;
+    const dots = CAGE_DOT_RECORDS * SEGMENT_BYTES;
     const faces = 3 * 6 * FACE_CORNER_FLOATS * BYTES;
     expect(written).toBe(edges + dots + faces);
     // The vertex's dots are written where they lie: records 28 … 31.
     expect(fake.uploads).toContainEqual({
       method: 'bufferSubData',
-      offset: 7 * CAGE_DOT_RECORDS * CAGE_SEGMENT_FLOATS * BYTES,
+      offset: 7 * CAGE_DOT_RECORDS * SEGMENT_BYTES,
       size: dots,
     });
     expect(buffers.faces.count).toBe(36);
@@ -110,7 +114,7 @@ describe('CageBuffers: the cage', () => {
       },
     });
     buffers.updateCage(model, delta);
-    expect(fake.uploads).toEqual([{ method: 'bufferSubData', offset: 0, size: 10 * CAGE_SEGMENT_FLOATS * BYTES }]);
+    expect(fake.uploads).toEqual([{ method: 'bufferSubData', offset: 0, size: 10 * SEGMENT_BYTES }]);
   });
 
   it('writes the states of faces whose tags changed, in one upload of a row', () => {

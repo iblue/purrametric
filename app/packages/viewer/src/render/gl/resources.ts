@@ -90,25 +90,28 @@ export interface VertexAttribute {
   readonly offset: number;
 }
 
-/**
- * An interleaved float buffer of a vertex array: records of `stride` floats with their attributes, read once per
- * vertex, or once per instance with `perInstance`.
- */
+/** An interleaved float buffer of a vertex array: records of `stride` floats with their attributes, one per vertex. */
 export interface VertexBinding {
   readonly buffer: WebGLBuffer;
   readonly stride: number;
   readonly attributes: readonly VertexAttribute[];
-  readonly perInstance?: boolean;
 }
 
-/** A vertex array over interleaved float buffers, each with the attributes it holds. */
+/**
+ * A vertex array over interleaved float buffers, each with the attributes it holds, and with `indices` as its index
+ * buffer if given (its data may be written later, with the vertex array bound).
+ */
 export function createVertexArray(
   gl: WebGL2RenderingContext,
   bindings: readonly VertexBinding[],
+  indices: WebGLBuffer | null = null,
 ): WebGLVertexArrayObject {
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
-  for (const { buffer, stride, attributes, perInstance } of bindings) {
+  if (indices !== null) {
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
+  }
+  for (const { buffer, stride, attributes } of bindings) {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     for (const { location, size, offset } of attributes) {
       gl.enableVertexAttribArray(location);
@@ -120,9 +123,6 @@ export function createVertexArray(
         stride * Float32Array.BYTES_PER_ELEMENT,
         offset * Float32Array.BYTES_PER_ELEMENT,
       );
-      if (perInstance === true) {
-        gl.vertexAttribDivisor(location, 1);
-      }
     }
   }
   gl.bindVertexArray(null);

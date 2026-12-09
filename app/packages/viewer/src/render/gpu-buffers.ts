@@ -54,8 +54,8 @@ const SLOT_VERTEX_ATTRIBUTES = [
 ] as const;
 
 /**
- * The attributes of a line segment, read once per instance: its start with the slot (the start's vertex record) and
- * its end (the position of the end's vertex record; both ends carry the same slot).
+ * The attributes of a line segment, read from each corner's copy of its record: its start with the slot (the start's
+ * vertex record) and its end (the position of the end's vertex record; both ends carry the same slot).
  */
 const SEGMENT_ATTRIBUTES = [
   { location: ATTRIBUTE_POSITION, size: 3, offset: 0 },
@@ -81,15 +81,24 @@ export const STYLED_SEGMENT_COLOR = SEGMENT_STRIDE;
 /** The offset of the width of a styled segment record. */
 export const STYLED_SEGMENT_WIDTH = SEGMENT_STRIDE + SEGMENT_COLOR_FLOATS;
 
-/** The attributes of a styled segment: those of a segment, and its own colour and width, read once per instance. */
+/** The attributes of a styled segment: those of a segment, and its own colour and width. */
 const STYLED_SEGMENT_ATTRIBUTES = [
   ...SEGMENT_ATTRIBUTES,
   { location: ATTRIBUTE_SEGMENT_COLOR, size: SEGMENT_COLOR_FLOATS, offset: STYLED_SEGMENT_COLOR },
   { location: ATTRIBUTE_SEGMENT_WIDTH, size: 1, offset: STYLED_SEGMENT_WIDTH },
 ] as const;
 
-/** The corners of the quad a segment is drawn as, a triangle strip the line shader places by `gl_VertexID`. */
+/**
+ * The corners of the quad a segment is drawn as: its record is stored once per corner, so that vertex `4k + c` is corner
+ * `c` of segment `k`, which the line shader places by `gl_VertexID`.
+ */
 export const SEGMENT_QUAD_CORNERS = 4;
+
+/**
+ * The two triangles of a segment's quad, as corners among its `SEGMENT_QUAD_CORNERS` (corner bit 0: at the end, bit 1:
+ * on the left side): 0–1–2 and 2–1–3 cover the quad.
+ */
+export const QUAD_TRIANGLE_CORNERS = [0, 1, 2, 2, 1, 3] as const;
 
 /** Which records a vertex buffer holds: corner records, or vertices of flat geometry. */
 export type VertexLayout = 'corners' | 'slotVertices';
@@ -107,7 +116,7 @@ export interface TriangleSource {
 
 /**
  * One interleaved float buffer with its vertex array, the part vertex and segment buffers share. Invariant: `count`
- * records of `recordFloats` floats lie in the buffer.
+ * records of `recordFloats` floats lie in the buffer, each `copies` times in a row, one vertex per copy.
  */
 abstract class RecordBuffer {
   /** The buffer, which other vertex arrays may read alongside their own (see `CornerValueBuffer`). */
@@ -115,11 +124,15 @@ abstract class RecordBuffer {
   /** The vertex array, bound for drawing. */
   protected readonly vertexArray: WebGLVertexArrayObject;
   private records = 0;
+  /** The copies of the records patched last, kept for the next patch; empty while every record is stored once. */
+  private patchCopies = new Float32Array(0);
 
   constructor(
     protected readonly gl: WebGL2RenderingContext,
     /** The floats of a record. */
     private readonly recordFloats: number,
+    /** How many vertices read each record: it is stored that many times in a row. */
+    private readonly copies: number,
     vertexArray: (buffer: WebGLBuffer) => WebGLVertexArrayObject,
   ) {
     this.buffer = gl.createBuffer();
@@ -135,12 +148,13 @@ abstract class RecordBuffer {
    * Replaces the content with `count` records of `data`.
    *
    * # Cost
-   * One upload of the data.
+   * One upload of the data, `copies` times; with more than one copy one allocation of that size.
    */
   upload(data: Float32Array<ArrayBuffer>, count: number): void {
     const gl = this.gl;
+    const stored = this.copies === 1 ? data : this.repeated(data, new Float32Array(data.length * this.copies));
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, stored, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     this.records = count;
   }
@@ -155,15 +169,36 @@ abstract class RecordBuffer {
    * Throws `ViewerBug` otherwise.
    *
    * # Cost
-   * One upload of the data, no allocation.
+   * One upload of the data, `copies` times; an allocation only for a patch larger than every one before.
    */
   patch(first: number, data: Float32Array): void {
     const records = data.length / this.recordFloats;
     check(Number.isInteger(records) && first >= 0 && first + records <= this.records, 'patch beyond the records');
+    let stored = data;
+    if (this.copies !== 1) {
+      const floats = data.length * this.copies;
+      if (this.patchCopies.length < floats) {
+        this.patchCopies = new Float32Array(floats);
+      }
+      stored = this.repeated(data, this.patchCopies.subarray(0, floats));
+    }
     const gl = this.gl;
+    const offset = first * this.copies * this.recordFloats * Float32Array.BYTES_PER_ELEMENT;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, first * this.recordFloats * Float32Array.BYTES_PER_ELEMENT, data);
+    gl.bufferSubData(gl.ARRAY_BUFFER, offset, stored);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  }
+
+  /** Writes every record of `data` `copies` times in a row into `out`, which has room for exactly that; returns `out`. */
+  private repeated<T extends Float32Array>(data: Float32Array, out: T): T {
+    const size = this.recordFloats;
+    for (let record = 0; record * size < data.length; record++) {
+      const source = data.subarray(record * size, (record + 1) * size);
+      for (let copy = 0; copy < this.copies; copy++) {
+        out.set(source, (record * this.copies + copy) * size);
+      }
+    }
+    return out;
   }
 
   /** Releases the buffer and the vertex array. */
@@ -176,7 +211,7 @@ abstract class RecordBuffer {
 /** A buffer of vertices: corner records or vertices of flat geometry, one record per vertex. */
 export class VertexBuffer extends RecordBuffer implements TriangleSource {
   constructor(gl: WebGL2RenderingContext, layout: VertexLayout) {
-    super(gl, layout === 'corners' ? CORNER_STRIDE : SLOT_VERTEX_STRIDE, (buffer) =>
+    super(gl, layout === 'corners' ? CORNER_STRIDE : SLOT_VERTEX_STRIDE, 1, (buffer) =>
       layout === 'corners'
         ? createVertexArray(gl, [{ buffer, stride: CORNER_STRIDE, attributes: CORNER_ATTRIBUTES }])
         : createVertexArray(gl, [{ buffer, stride: SLOT_VERTEX_STRIDE, attributes: SLOT_VERTEX_ATTRIBUTES }]),
@@ -199,24 +234,60 @@ export type SegmentLayout = 'plain' | 'styled';
 
 /**
  * A buffer of line segments, one record per segment (its two vertices, see `ViewGeometry.edgeSegments`), each drawn as
- * an instance of a quad that the line shader places on the screen. Each end is stored once. With the layout `styled` a
- * record carries also the segment's own colour and width (see `STYLED_SEGMENT_STRIDE`), which a line program that takes
- * them uses for a segment without emphasis.
+ * a quad of two triangles that the line shader places on the screen: the record is stored once per corner of the quad
+ * (see `SEGMENT_QUAD_CORNERS`) and an index buffer makes the triangles, so that all segments are one draw of
+ * triangles. With the layout `styled` a record carries also the segment's own colour and width (see
+ * `STYLED_SEGMENT_STRIDE`), which a line program that takes them uses for a segment without emphasis. Invariant: the
+ * index buffer holds the triangles of at least `count` segments.
+ *
+ * # Cost
+ * Per segment its record four times (128 bytes plain, 208 styled) and six 32-bit indices (24 bytes, kept for the most
+ * segments the buffer has held); one draw call for all segments.
  */
 export class SegmentBuffer extends RecordBuffer {
+  /** The indices of the quads' triangles, bound in the vertex array. */
+  private readonly indices: WebGLBuffer;
+  /** The segments whose triangles the index buffer holds. */
+  private indexedSegments = 0;
+
   constructor(gl: WebGL2RenderingContext, layout: SegmentLayout = 'plain') {
     const styled = layout === 'styled';
     const stride = styled ? STYLED_SEGMENT_STRIDE : SEGMENT_STRIDE;
-    super(gl, stride, (buffer) =>
-      createVertexArray(gl, [
-        {
-          buffer,
-          stride,
-          attributes: styled ? STYLED_SEGMENT_ATTRIBUTES : SEGMENT_ATTRIBUTES,
-          perInstance: true,
-        },
-      ]),
+    const indices = gl.createBuffer();
+    super(gl, stride, SEGMENT_QUAD_CORNERS, (buffer) =>
+      createVertexArray(
+        gl,
+        [{ buffer, stride, attributes: styled ? STYLED_SEGMENT_ATTRIBUTES : SEGMENT_ATTRIBUTES }],
+        indices,
+      ),
     );
+    this.indices = indices;
+  }
+
+  /**
+   * Replaces the content with `count` segment records of `data`.
+   *
+   * # Cost
+   * One upload of the records, four times, and one allocation of that size; the indices are written again only for
+   * more segments than the buffer has held before.
+   */
+  override upload(data: Float32Array<ArrayBuffer>, count: number): void {
+    super.upload(data, count);
+    if (count <= this.indexedSegments) {
+      return;
+    }
+    const perSegment = QUAD_TRIANGLE_CORNERS.length;
+    const indices = new Uint32Array(count * perSegment);
+    for (let segment = 0; segment < count; segment++) {
+      QUAD_TRIANGLE_CORNERS.forEach((corner, k) => {
+        indices[segment * perSegment + k] = segment * SEGMENT_QUAD_CORNERS + corner;
+      });
+    }
+    const gl = this.gl;
+    gl.bindVertexArray(this.vertexArray);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    this.indexedSegments = count;
   }
 
   /** Draws all segments with the bound program, the line program. */
@@ -226,8 +297,14 @@ export class SegmentBuffer extends RecordBuffer {
     }
     const gl = this.gl;
     gl.bindVertexArray(this.vertexArray);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, SEGMENT_QUAD_CORNERS, this.count);
+    gl.drawElements(gl.TRIANGLES, this.count * QUAD_TRIANGLE_CORNERS.length, gl.UNSIGNED_INT, 0);
     gl.bindVertexArray(null);
+  }
+
+  /** Releases the buffers and the vertex array. */
+  override dispose(): void {
+    super.dispose();
+    this.gl.deleteBuffer(this.indices);
   }
 }
 

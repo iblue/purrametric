@@ -9,6 +9,7 @@ import { fakeGl } from '../testing/fake-gl';
 import { cubeFrame, drawFrame } from '../testing/frames';
 import { CageBuffers } from './cage-buffers';
 import { CAGE_DOT_RECORDS } from './cage-records';
+import { QUAD_TRIANGLE_CORNERS } from './gpu-buffers';
 import { analysisFragment } from './shaders/analysis';
 import { FLAT_FRAGMENT } from './shaders/flat';
 import { LINE_FRAGMENT } from './shaders/line';
@@ -16,8 +17,10 @@ import { SURFACE_FRAGMENT } from './shaders/surface';
 import type { FrameInput } from './renderer';
 import { Renderer } from './renderer';
 
-const EDGES = 12;
-const DOTS = 8 * CAGE_DOT_RECORDS;
+/** The vertices a line draw of the cage's 12 edges draws: one quad of two triangles per edge. */
+const EDGES = 12 * QUAD_TRIANGLE_CORNERS.length;
+/** The vertices a line draw of the dots of the cage's 8 vertices draws. */
+const DOTS = 8 * CAGE_DOT_RECORDS * QUAD_TRIANGLE_CORNERS.length;
 /** The corners of the 6 faces of the cube, two triangles each. */
 const FACE_CORNERS = 6 * 2 * 3;
 /** The corners of the one quad of surface, two triangles. */

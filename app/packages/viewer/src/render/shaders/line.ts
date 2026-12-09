@@ -32,8 +32,9 @@ export const LINE_MIN_WIDTH_PIXELS = 1;
 export const LINE_LAYER_DEPTH = 1 / EMPHASIS_LEVELS;
 
 /**
- * The vertex shader of lines: places corner `gl_VertexID` (0–3, a triangle strip) of the quad around the segment from
- * `aPosition` to `aSegmentEnd`, in device pixels, and hands the fragment shader its position relative to the segment.
+ * The vertex shader of lines: places the corner of the quad around the segment from `aPosition` to `aSegmentEnd` that
+ * the low two bits of `gl_VertexID` name (bit 0: at the end, bit 1: on the left side; see `SEGMENT_QUAD_CORNERS`), in
+ * device pixels, and hands the fragment shader its position relative to the segment.
  *
  * The depth is the segment's own, pulled towards the viewer by `uPull` (a share of the depth range), so that lines on
  * faces are drawn over them; with `uLayered` it is instead the emphasis code, for lines over everything, emphasized
