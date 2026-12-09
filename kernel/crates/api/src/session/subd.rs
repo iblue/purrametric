@@ -31,7 +31,7 @@ use pm_protocol::subd::{SubdElement, SubdExport, SubdMatchContinuity, SubdMatchV
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_subd::{Applied, Cage, Element, Elements, Expansion, MatchContinuity, SubdFaces};
 
-use super::{RegenerationScope, SessionState, Step, regenerate};
+use super::{RegenerationScope, SessionState, Step};
 use crate::errors::Refusal;
 use crate::features::{Input, feature_at};
 use crate::sketch::frame_view;
@@ -472,7 +472,7 @@ impl SessionState {
         let quality = mesh_quality(quality)?;
         let open = self.open_cage()?.clone();
         let mut part = with_open_cage(&self.history.current().part, &open);
-        let failure = regenerate(&mut part);
+        let failure = part.update().err();
         self.history.push(Step { part, failure });
         self.subd = None;
         let main = self.main_view(quality, writer);

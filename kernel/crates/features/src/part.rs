@@ -779,6 +779,23 @@ impl Part {
         result
     }
 
+    /// Regenerates what the last change left uncomputed up to the rollback marker ([`Part::regenerate`] from the first
+    /// uncomputed feature), and rebuilds the part into a new family when its IDs run out ([`Part::needs_rebuild`],
+    /// [`Part::rebuild`]). What a holder of a part calls after every change of it.
+    ///
+    /// # Errors
+    /// The failure of the first feature that failed, of the rebuild where one ran.
+    ///
+    /// # Cost
+    /// The features from the first uncomputed one to the rollback marker; a rebuild regenerates every feature.
+    pub fn update(&mut self) -> Result<(), FeatureFailure> {
+        let failure = self.first_uncomputed().map_or(Ok(()), |from| self.regenerate(from));
+        if self.needs_rebuild() {
+            return self.rebuild();
+        }
+        failure
+    }
+
     /// The input of `features[from]`, checking the preconditions of a regeneration from there.
     fn start(&self, from: usize) -> &State {
         assert!(

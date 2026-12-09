@@ -16,6 +16,7 @@
 //! convention is written once and every error follows it.
 
 use pm_analysis::MeasureError;
+use pm_assembly::{AssemblyError, Malformed};
 use pm_errors::{BugKind, BugPayload};
 use pm_exchange::{StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
@@ -1278,6 +1279,16 @@ pub enum Refusal {
         /// Why.
         error: ExpressionError,
     },
+    /// An assembly file cannot be opened. Its code is `File.<variant>`: `File.Format`, `File.Version` with the
+    /// version, `File.PoseNotRigid` with the component, and for definitions that break the invariant of a document
+    /// `File.DefinitionCycle`, `File.DefinitionMissing` or `File.DefinitionUnused` with the definition's id.
+    AssemblyFile(crate::file::assembly::AssemblyFileError),
+    /// An edit of an assembly is refused or something derived from it fails. Its code is that of the
+    /// [`AssemblyError`] (e.g. `Definition.Cycle`, `Reference.Lost`), with its objects and numbers. An error that
+    /// wraps another (`Pattern`, `Mirror.PlaneLost`, `InContext.Lost`) has its own objects first, then the code, the
+    /// objects and the numbers of the wrapped error; a reference into an occurrence has the objects of its
+    /// [`ReferenceError`] first, then the names of the occurrence path, outermost first.
+    Assembly(AssemblyError),
     /// The variables of the part cannot be changed as asked: the table has errors (the code of the first,
     /// `Variable.<variant>` with its row), a variable in use is missing (`Variable.InUse` with its row and the features
     /// that use it), or a feature cannot take its new values (the code of its error, with the feature first).
@@ -1370,6 +1381,149 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Variables(refusal) => RequestError::Refused {
             error: error_view(refusal, names),
         },
+        Refusal::AssemblyFile(error) => RequestError::Refused {
+            error: error_view(error, names),
+        },
+        Refusal::Assembly(error) => RequestError::Refused {
+            error: error_view(error, names),
+        },
+    }
+}
+
+impl Coded for crate::file::assembly::AssemblyFileError {
+    fn describe(&self, data: &mut ErrorData) {
+        use crate::file::assembly::AssemblyFileError as E;
+        data.segment("File");
+        match self {
+            E::Format => {
+                data.segment("Format");
+            }
+            E::Version { version } => {
+                data.segment("Version").number(f64::from(*version));
+            }
+            E::PoseNotRigid { component } => {
+                data.segment("PoseNotRigid").objects([component]);
+            }
+            E::Document(AssemblyError::DefinitionCycle { definition }) => {
+                data.segment("DefinitionCycle").number(f64::from(definition.0));
+            }
+            E::Document(AssemblyError::DefinitionMissing { definition }) => {
+                data.segment("DefinitionMissing").number(f64::from(definition.0));
+            }
+            E::Document(AssemblyError::DefinitionUnused { definition }) => {
+                data.segment("DefinitionUnused").number(f64::from(definition.0));
+            }
+            E::Document(other) => {
+                other.describe(data);
+            }
+        }
+    }
+}
+
+impl Coded for AssemblyError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            AssemblyError::DefinitionCycle { definition } => {
+                data.segment("Definition")
+                    .segment("Cycle")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::DefinitionMissing { definition } => {
+                data.segment("Definition")
+                    .segment("Missing")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::DefinitionUnused { definition } => {
+                data.segment("Definition")
+                    .segment("Unused")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::NotAPartDefinition { definition } => {
+                data.segment("Definition")
+                    .segment("NotAPart")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::MirrorImagePlaced { definition } => {
+                data.segment("Definition")
+                    .segment("MirrorPlaced")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::ContentKind { definition } => {
+                data.segment("Definition")
+                    .segment("ContentKind")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::Malformed(malformed) => {
+                data.segment("Assembly").segment("Malformed").segment(match malformed {
+                    Malformed::DefinitionIds => "DefinitionIds",
+                    Malformed::RootNotAssembly => "RootNotAssembly",
+                    Malformed::MirrorOfMirror => "MirrorOfMirror",
+                    Malformed::TwoMirrors => "TwoMirrors",
+                    Malformed::Names => "Names",
+                    Malformed::Counters => "Counters",
+                    Malformed::Seeds => "Seeds",
+                    Malformed::Carriers => "Carriers",
+                    Malformed::MirrorPlaced => "MirrorPlaced",
+                });
+            }
+            AssemblyError::ComponentLost { path } => {
+                data.segment("Reference").segment("Lost");
+                data.objects(path.names());
+            }
+            AssemblyError::Suppressed { path } => {
+                data.segment("Reference").segment("Suppressed");
+                data.objects(path.names());
+            }
+            AssemblyError::Reference { path, error } => {
+                data.segment("Reference");
+                error.describe(data);
+                data.objects(path.names());
+            }
+            AssemblyError::NotAPart { path } => {
+                data.segment("Component").segment("NotAPart");
+                data.objects(path.names());
+            }
+            AssemblyError::UnknownName { name } => {
+                data.segment("Assembly").segment("UnknownName").objects([name]);
+            }
+            AssemblyError::PoseOutside => {
+                data.segment("Component").segment("PoseOutside");
+            }
+            AssemblyError::Pattern { pattern, error } => {
+                data.segment("Pattern").objects([pattern]);
+                error.describe(data);
+            }
+            AssemblyError::PatternUnsupported { pattern } => {
+                data.segment("Assembly")
+                    .segment("PatternUnsupported")
+                    .objects([pattern]);
+            }
+            AssemblyError::MirrorPlane { mirror, error } => {
+                data.segment("Mirror").segment("PlaneLost").objects([mirror]);
+                error.describe(data);
+            }
+            AssemblyError::NotASeed { owner } => {
+                data.segment("Assembly").segment("NotASeed").objects([owner]);
+            }
+            AssemblyError::InContextLost { feature, error } => {
+                data.segment("InContext").segment("Lost").objects([feature]);
+                error.describe(data);
+            }
+            AssemblyError::InContextItself => {
+                data.segment("InContext").segment("Itself");
+            }
+            AssemblyError::ExplodeMotion => {
+                data.segment("Explode").segment("Motion");
+            }
+            AssemblyError::Measure { definition, error } => {
+                data.segment("Measure")
+                    .segment(match error {
+                        MeasureError::Area => "Area",
+                        MeasureError::MassProperties => "MassProperties",
+                    })
+                    .number(f64::from(definition.0));
+            }
+        }
     }
 }
 
@@ -1643,6 +1797,61 @@ mod tests {
 
     fn face() -> Name {
         Name::numbered(None, Token::Extrude, 1)
+    }
+
+    #[test]
+    fn an_error_of_an_assembly_codes_its_path_after_the_objects_of_the_wrapped_error() {
+        use crate::file::assembly::AssemblyFileError;
+        use pm_assembly::{DefinitionId, OccurrencePath};
+        let mut names = NameTable::new();
+        let (outer, inner) = (
+            Name::numbered(None, Token::Component, 2),
+            Name::numbered(None, Token::Component, 1),
+        );
+        let path = OccurrencePath::new(vec![outer.clone(), inner.clone()]);
+        let candidates = vec![face()];
+        let error = AssemblyError::Reference {
+            path: path.clone(),
+            error: ReferenceError::Unclear(candidates),
+        };
+        let view = error_view(&error, &mut names);
+        assert_eq!(view.code, "Reference.Unclear");
+        assert_eq!(view.objects, names.ids(&[face(), outer.clone(), inner.clone()]));
+        let view = error_view(&AssemblyError::ComponentLost { path }, &mut names);
+        assert_eq!(view.code, "Reference.Lost", "a lost component is a lost reference");
+        let pattern = Name::numbered(None, Token::ComponentLinearPattern, 1);
+        let error = AssemblyError::Pattern {
+            pattern: pattern.clone(),
+            error: FeatureError::Parameter(ParameterError::LengthNotPositive { length: -2.0 }),
+        };
+        let view = error_view(&error, &mut names);
+        assert_eq!(view.code, "Pattern.Parameter.LengthNotPositive");
+        assert_eq!((view.objects, view.numbers), (names.ids(&[pattern]), vec![-2.0]));
+        let view = error_view(
+            &AssemblyFileError::PoseNotRigid {
+                component: outer.clone(),
+            },
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("File.PoseNotRigid", names.ids(&[outer]))
+        );
+        let cycle = AssemblyFileError::Document(AssemblyError::DefinitionCycle {
+            definition: DefinitionId(4),
+        });
+        let view = error_view(&cycle, &mut names);
+        assert_eq!((view.code.as_str(), view.numbers), ("File.DefinitionCycle", vec![4.0]));
+        let view = error_view(
+            &AssemblyError::DefinitionCycle {
+                definition: DefinitionId(4),
+            },
+            &mut names,
+        );
+        assert_eq!(
+            view.code, "Definition.Cycle",
+            "an edit names the cycle outside of a file"
+        );
     }
 
     #[test]

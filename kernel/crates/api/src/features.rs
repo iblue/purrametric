@@ -692,6 +692,10 @@ fn definition_view(definition: &KernelDefinition, names: &mut NameTable) -> Plan
             angle: *angle,
             reverse: *reverse,
         },
+        KernelDefinition::Fixed { point, normal } => PlaneDefinition::Fixed {
+            point: (*point).into(),
+            normal: (*normal).into(),
+        },
     }
 }
 
@@ -724,6 +728,7 @@ fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
             };
             line.iter().copied().chain(other).collect()
         }
+        PlaneDefinition::Fixed { .. } => Vec::new(),
     }
 }
 
@@ -1693,6 +1698,10 @@ fn kernel_definition(
             },
             angle: *angle,
             reverse: *reverse,
+        },
+        PlaneDefinition::Fixed { point, normal } => KernelDefinition::Fixed {
+            point: Vec3::from(*point),
+            normal: Vec3::from(*normal),
         },
     })
 }

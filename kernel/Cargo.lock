@@ -283,6 +283,7 @@ version = "0.1.0"
 dependencies = [
  "pm-analysis",
  "pm-arena",
+ "pm-assembly",
  "pm-errors",
  "pm-exchange",
  "pm-expression",
@@ -309,6 +310,21 @@ version = "0.1.0"
 dependencies = [
  "pm-errors",
  "pm-numerics",
+ "pm-trace",
+]
+
+[[package]]
+name = "pm-assembly"
+version = "0.1.0"
+dependencies = [
+ "pm-analysis",
+ "pm-errors",
+ "pm-features",
+ "pm-geometry",
+ "pm-naming",
+ "pm-numerics",
+ "pm-sketch",
+ "pm-topology",
  "pm-trace",
 ]
 

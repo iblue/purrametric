@@ -68,4 +68,12 @@ angle: number,
 /**
  * Turn the other way.
  */
-reverse: boolean, };
+reverse: boolean, } | { "type": "fixed", 
+/**
+ * A point of the plane, in the coordinates of the part.
+ */
+point: [number, number, number], 
+/**
+ * The unit normal of the plane.
+ */
+normal: [number, number, number], };

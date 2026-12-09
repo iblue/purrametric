@@ -69,8 +69,10 @@ Assembly
   patterns:    Vec<ComponentPattern>
   mirrors:     Vec<ComponentMirror>
   explodes:    Vec<ExplodedView>
-  base:        visibility of the base planes, base axes and origin
-  counters:    NameCounters (Component, Mate, ComponentPattern, ComponentMirror, ExplodedView, ExplodeStep)
+  links:       Vec<InContextLink>         the in-context links of the definitions the document reaches; only the
+                                          root's list is used (section Editing a part in context)
+  counters:    NameCounters (Component, Mate, ComponentLinearPattern, ComponentCircularPattern, ComponentMirror,
+                             ExplodedView, ExplodeStep)
   instances:   Vec<(DefinitionId, u32)>   per definition it uses, the next instance number
 
 Component
@@ -86,13 +88,17 @@ OccurrenceReference { path: OccurrencePath, reference: Reference }
                                           an empty `reference` names the occurrence as a whole
 ```
 
+The visibility of the base planes, base axes and origin is a setting of the view, as it is for a part, not data of the assembly.
+
 Invariants of the document, established by `AssemblyDocument::new` and the reader and kept by every edit: the root is an assembly; every definition a component names exists; no assembly reaches itself through its components (the definitions form a directed graph without a cycle); every definition is reached from the root, so the edit that removes the last use of a definition removes the definition, and undo brings both back with the step before.
 
 `Pose` is a `pm_numerics::Transform` with the invariant: rigid (`is_rigid`) and not a mirror (`!is_mirror`); established by `Pose::new`, which asserts both, and kept by `Pose::then` and `Pose::inverse`. Translation in mm, within `MODEL_EXTENT`.
 
-`ComponentPattern { name, seeds: Vec<OccurrencePath of a top-level component>, layout: PatternLayout, direction or axis as OccurrenceReference or BaseAxis, skipped: Vec<(u32, u32)> }`: its instances are derived components named `Name::created(pattern, Copy, [seed, instance (i, j)])` by the constructor `copies::image` uses for copies of faces, so that a reference to an instance survives a change of the count. `ComponentMirror { name, seeds, plane: OccurrenceReference or BasePlane }` likewise with one instance per seed. A pattern or a mirror belongs to the assembly its seeds are components of.
+`ComponentPattern { name, seeds: Vec<Name>, layout: PatternLayout, carriers: Vec<Option<OccurrencePath>>, skipped: Vec<(u32, u32)> }`: the layout is the feature pattern's; each of its directions or its axis (`AxisChoice`, in the order `PatternLayout` lists them) is chosen in the definition at the end of its carrier path and carried into the assembly by that occurrence's pose, or, without a carrier, in the assembly's own base planes and axes. A layout that reaches into the features of a part (a direction along a dimension, `up_to`, a varied sketch) is refused (`Assembly.PatternUnsupported`). Its instances are derived components named `CopyOf { owner: pattern, instance: (i, j) }.copied(seed)`, the constructor the copies of faces use, so that a reference to an instance survives a change of the count. `ComponentMirror { name, seeds, plane: OccurrenceReference or BasePlane }` likewise with one instance per seed, named `CopyOf { owner: mirror }.copied(seed)`. A pattern or a mirror belongs to the assembly its seeds are components of; the patterns and mirrors are edited in the root assembly, whose sub-assemblies are definitions shared by every use.
 
-`ExplodedView { name, steps: Vec<ExplodeStep> }`, `ExplodeStep { name, moved: Vec<(OccurrencePath, Option<Reference of a body>)>, motion: Translate { direction, distance } | Rotate { axis, angle } | Spread { factor } }` (section Exploded views).
+The seeds of a pattern or a mirror and the first component of each carrier path and plane path are stored components, never instances: a derived pose is a function of stored poses only, so there is no order in which derived poses are computed and no chain of instances of instances. Deleting the last seed of a pattern or a mirror deletes it.
+
+`ExplodedView { name, steps: Vec<ExplodeStep> }`, `ExplodeStep { name, moved: Vec<(OccurrencePath, Option<Name of a body>)>, motion: Translate { direction, distance } | Rotate { origin, axis, angle } | Spread { factor } }` (section Exploded views); a rotation needs a point of its axis.
 
 ### Parameters
 
@@ -133,8 +139,8 @@ An assembly file is JSON, `{"format": "purrametric-assembly", "version": 1, …}
   "next":        id
   "definitions": [{ "id", "label", "source"?,
                     "part": <part file>
-                    | "assembly": { "names", "counters", "components", "mates", "patterns", "mirrors", "explodes",
-                                    "instances", "base" }
+                    | "assembly": { "names", "groups", "counters", "components", "mates"?, "patterns"?, "mirrors"?,
+                                    "explodes"?, "links"?, "instances" }
                     | "mirror": {"of": id} }, …] }
 
 component: { "name", "definition": id, "instance", "pose": {"origin", "x", "y"}, "fixed"?, "suppressed"?, "hidden"?,
@@ -193,9 +199,9 @@ A selection of geometry of another occurrence in a part request becomes a value,
 | Edges or curves converted into a sketch | fixed curves (`FixedCurveEntity`) in the sketch's coordinates | (sketch entity, occurrence reference) |
 | A point or vertex | a fixed point of the sketch | likewise |
 
-A plane as a value is a construction plane given by its frame, `PlaneDefinition::Fixed { origin, normal, x }`, which the part does not have yet (section Where the code lives); a sketch in context lies on such a plane, made before it. Fixed curves and a fixed point are what a sketch has today (`FixedCurveEntity`, `GeometricConstraint::Fix`).
+A plane as a value is a construction plane given by a point and its normal, `PlaneDefinition::Fixed { point, normal }`, which the part does not have yet (section Where the code lives); its frame follows from the normal by the rule of every construction plane, the frame of the offset plane it coincides with, so the value has no x axis of its own to store. A sketch in context lies on such a plane, made before it. Fixed curves and a fixed point are what a sketch has today (`FixedCurveEntity`, `GeometricConstraint::Fix`).
 
-The links live in the assembly, per definition: `InContextLink { definition, entity: Reference in the part, source: OccurrenceReference, edited_from: OccurrencePath }`. `UpdateInContext { definition }` evaluates each source at the current poses, transforms it into the frame of the occurrence it was edited from, and writes the new value into the part as one edit (a new revision of the definition that every occurrence shares). A source that no longer resolves is reported (`InContext.Lost`) and its value stays. A definition used by several components shares the edit, as in the earlier application, where every instance with identical content took it.
+The links live in the root assembly of the document, per definition: `InContextLink { definition, feature: Name of the part feature, source: OccurrenceReference, edited_from: OccurrencePath }`. The root is where the paths of `source` and `edited_from` start; a link of a definition that is no longer reached is dropped with it. `UpdateInContext { definition }` evaluates each source at the current poses, transforms it into the frame of the occurrence it was edited from, and writes the new value into the part as one edit (a new revision of the definition that every occurrence shares). A source that no longer resolves is reported (`InContext.Lost`) and its value stays. A definition used by several components shares the edit, as in the earlier application, where every instance with identical content took it.
 
 ### New component
 
@@ -209,8 +215,8 @@ A new crate `pm-assembly` (`kernel/crates/assembly`) holds the document, its def
 testing  = [ …, "assembly", … ]
 api      = [ "protocol", "assembly", "features", … ]
 assembly = [
-  "features", "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "geometric-algorithms",
-  "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
+  "features", "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "subd", "font",
+  "expression", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
 ```
 
@@ -266,11 +272,13 @@ The meshes of a definition are sent once per revision and drawn once per occurre
 | `File.DefinitionCycle` | definitions | a file with an assembly that reaches itself |
 | `File.DefinitionMissing`, `File.DefinitionUnused` | definition | a file with a component of a definition it does not hold, or with a definition its root does not reach |
 | `Definition.Cycle` | definition | inserting or replacing a definition that reaches the assembly it would be placed in |
-| `Reference.Lost`, `.Ambiguous`, `.WrongKind`, … | path, name | from `OccurrenceReference::resolve` (above) |
+| `Reference.Lost`, `.Ambiguous`, `.WrongKind`, … | the objects of the part's error, then the path | from `OccurrenceReference::resolve` (above); a component of the path that is gone is `Reference.Lost` |
+| `Reference.Suppressed` | path | a reference through a suppressed component |
+| `Assembly.PatternUnsupported` | pattern | a component pattern whose layout reaches into the features of a part |
 | `Definition.Failed` | definition, its first failing feature | a part definition whose regeneration failed: the component shows what it builds, the tree marks it (a warning, not an error of the assembly) |
-| `Pattern.*` | pattern, the error of `PatternLayout` | a component pattern's direction or axis does not resolve or does not fit |
-| `Mirror.PlaneLost` | mirror | its plane does not resolve |
-| `InContext.Lost` | link | a source no longer resolves; the value stays |
+| `Pattern.*` | pattern, then the error of `PatternLayout` | a component pattern's direction or axis does not resolve or does not fit |
+| `Mirror.PlaneLost.*` | mirror, then the error of the plane | its plane does not resolve or is no plane |
+| `InContext.Lost.*` | the part feature, then the error of the source | a source no longer resolves; the value stays |
 | `Mate.*` | | [mates.md](mates.md) |
 
 Preconditions (violated = bug, `assert!`): a pose is rigid and proper; a path is not empty; a definition id is one of the document; the invariants of the document hold (checked when reading, `File.DefinitionCycle`, `File.DefinitionMissing`, `File.DefinitionUnused`).

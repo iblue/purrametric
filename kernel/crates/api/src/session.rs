@@ -369,19 +369,6 @@ fn step_view(step: &Step, history: &History, names: &mut NameTable) -> PartView 
     )
 }
 
-/// Regenerates what the last change left uncomputed, and rebuilds the part into a new family when its IDs run out.
-/// Returns the failure, if a feature failed.
-///
-/// # Cost
-/// The features from the first uncomputed one to the rollback marker; a rebuild regenerates every feature.
-fn regenerate(part: &mut Part) -> Option<FeatureFailure> {
-    let failure = part.first_uncomputed().and_then(|from| part.regenerate(from).err());
-    if part.needs_rebuild() {
-        return part.rebuild().err();
-    }
-    failure
-}
-
 impl SessionState {
     /// Carries out a request on this state.
     fn dispatch(
@@ -436,7 +423,7 @@ impl SessionState {
             RequestBody::OpenPart { content, quality } => {
                 let quality = mesh_quality(*quality)?;
                 let mut part = open_part(content, self.fonts.as_ref(), config.sink.clone())?;
-                let failure = regenerate(&mut part);
+                let failure = part.update().err();
                 self.sketch = None;
                 self.subd = None;
                 self.history = History::new(Step { part, failure });
@@ -853,7 +840,7 @@ impl SessionState {
             let at = feature_at(&part, *feature, &self.names)?;
             part.set_rollback(at + 1);
         }
-        let failure = regenerate(&mut part);
+        let failure = part.update().err();
         Ok(Step { part, failure })
     }
 
@@ -1096,7 +1083,7 @@ impl SessionState {
     fn finish_sketch(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let open = self.open()?.clone();
         let mut part = with_open_sketch(&self.history.current().part, &open);
-        let failure = regenerate(&mut part);
+        let failure = part.update().err();
         self.history.push(Step { part, failure });
         self.sketch = None;
         let main = self.main_view(quality, writer);

@@ -2682,6 +2682,49 @@ fn bodies_taken_together_have_the_mass_properties_of_the_body_they_form() {
 }
 
 #[test]
+fn mass_properties_carried_by_a_motion_are_those_of_the_moved_body() {
+    // The properties carried by the motion against those measured on the body moved, for a turn with a shift and for
+    // a reflection; the volume stays and the tensor turns.
+    let motions = [
+        Transform::from_rotation_about(Vec3::new(1.0, -2.0, 0.5), Vec3::new(1.0, 2.0, 2.0) * (1.0 / 3.0), 0.7)
+            .then(&Transform::from_translation(Vec3::new(-4.0, 9.0, 3.0))),
+        Transform::from_reflection(Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0) * FRAC_1_SQRT_2),
+    ];
+    for motion in motions {
+        let mut world = World::new();
+        let (body, _) = solid_box(&mut world, Vec3::new(1.0, 2.0, 3.0), Vec3::new(2.0, 3.0, 5.0));
+        let before = world.body(body).measure().expect("converges").mass.expect("a solid");
+        world
+            .transform_body(body, &motion)
+            .expect("a rigid motion has an image");
+        let measured = world.body(body).measure().expect("converges").mass.expect("a solid");
+        let carried = before.transformed(&motion);
+        assert_eq!(carried.volume, before.volume);
+        assert!((carried.volume - measured.volume).abs() < 1e-7);
+        assert!(carried.centroid.dist(measured.centroid) < 1e-9);
+        for (got, want) in carried.inertia.values.iter().zip(measured.inertia.values) {
+            assert!(
+                (got - want).abs() < 1e-5,
+                "{:?} instead of {:?}",
+                carried.inertia,
+                measured.inertia
+            );
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "only by a rigid motion")]
+fn mass_properties_are_not_carried_by_a_scale() {
+    let mass = MassProperties {
+        volume: 1.0,
+        centroid: Vec3::ZERO,
+        inertia: pm_numerics::Mat3::IDENTITY,
+    };
+    let _ = mass.transformed(&Transform::from_scale(2.0));
+}
+
+#[test]
 #[should_panic(expected = "is a sheet")]
 fn a_sheet_has_no_mass_properties() {
     let mut world = World::new();

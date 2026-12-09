@@ -113,6 +113,56 @@ fn a_block_mirrored_in_a_base_plane_is_a_second_body_named_after_it() {
 }
 
 #[test]
+fn the_mirror_image_of_a_state_is_the_image_the_mirror_feature_makes_named_under_its_copy() {
+    // The general case, the feature, against the image of the whole state: the same solid at x from −20 to 0.
+    let mut block = block();
+    let state = block.part.current().clone();
+    let body = body_reference(&block.part, 1);
+    let at = mirror(&mut block.part, PlaneChoice::Base(BasePlane::Right), vec![body], false).expect("mirrors");
+    let by_feature = solids(block.part.state_after(at).expect("computed"))[1];
+    let copy = CopyOf {
+        owner: Name::numbered(None, Token::MirroredDefinition, 1),
+        instance: None,
+    };
+    let image = state.mirror_image(&copy).expect("a block has an image");
+    let mirrored = solids(&image);
+    assert_eq!(mirrored.len(), 1);
+    assert_solid(mirrored[0], by_feature.0, by_feature.1);
+    // Every object is the copy of its original, found by that name; nothing else of the state is there.
+    let world = image.world();
+    let original = state.world().body(state.bodies()[0]);
+    let copied = world.body(image.bodies()[0]);
+    assert_eq!(copied.name(), &copy.copied(original.name()));
+    assert_eq!(world.faces().live(), 6);
+    for face in original.faces() {
+        let name = copy.copied(face.name());
+        assert!(
+            matches!(image.locate(&name), Some(Located::Face(_))),
+            "{}",
+            name.to_text()
+        );
+    }
+    for edge in original.edges() {
+        let name = copy.copied(edge.name().expect("named"));
+        assert!(
+            matches!(image.locate(&name), Some(Located::Edge(_))),
+            "{}",
+            name.to_text()
+        );
+    }
+    for vertex in original.vertices() {
+        let name = copy.copied(vertex.name().expect("named"));
+        assert!(
+            matches!(image.locate(&name), Some(Located::Vertex(_))),
+            "{}",
+            name.to_text()
+        );
+    }
+    assert_eq!(image.sketches().count(), 0);
+    assert!(image.locate(original.faces().next().expect("faces").name()).is_none());
+}
+
+#[test]
 fn a_block_united_with_its_image_is_one_block_twice_as_long() {
     let mut block = block();
     let body = body_reference(&block.part, 1);

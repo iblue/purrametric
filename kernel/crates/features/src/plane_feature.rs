@@ -7,7 +7,9 @@ use std::cmp::Ordering;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, cos, sin};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, cos, sin,
+};
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
@@ -74,6 +76,15 @@ pub enum PlaneDefinition {
         angle: f64,
         /// Turn the other way, as for an offset.
         reverse: bool,
+    },
+    /// A plane given as a value, made from no object of the part: e.g. the plane of a face of another component of an
+    /// assembly, taken into the part's coordinates when the part is edited in the assembly. It does not follow
+    /// anything; whoever set it sets it anew.
+    Fixed {
+        /// A point of the plane, in mm, in the coordinates of the part.
+        point: Vec3,
+        /// The unit normal of the plane.
+        normal: Vec3,
     },
 }
 
@@ -325,7 +336,8 @@ impl PlaneFeature {
             | PlaneDefinition::ThreePoints { .. }
             | PlaneDefinition::NormalToLine { .. }
             | PlaneDefinition::NormalToCurve { .. }
-            | PlaneDefinition::Middle { .. } => Vec::new(),
+            | PlaneDefinition::Middle { .. }
+            | PlaneDefinition::Fixed { .. } => Vec::new(),
         }
     }
 
@@ -378,6 +390,7 @@ impl PlaneFeature {
                 };
                 [line].into_iter().chain(other).collect()
             }
+            PlaneDefinition::Fixed { .. } => Vec::new(),
         }
     }
 
@@ -420,6 +433,7 @@ impl PlaneFeature {
                 };
                 [line].into_iter().chain(other).collect()
             }
+            PlaneDefinition::Fixed { .. } => Vec::new(),
         };
         *references
             .into_iter()
@@ -515,6 +529,15 @@ impl PlaneFeature {
                     if *reverse { -angle } else { *angle },
                 ))
             }
+            PlaneDefinition::Fixed { point, normal } => {
+                let unit = point.is_finite()
+                    && normal.is_finite()
+                    && compare_with_tolerance(normal.length(), 1.0, ANGULAR_RESOLUTION) == Comparison::Within;
+                if !unit {
+                    return Err(undetermined());
+                }
+                Ok(ChosenPlane::free(*point, *normal))
+            }
         }
     }
 
@@ -564,6 +587,8 @@ impl PlaneFeature {
     ///    - [`PlaneDefinition::Middle`]: see [`PlaneMiddle`].
     ///    - [`PlaneDefinition::AtAngle`]: the plane at the angle 0 ([`AngleFrom`], [`zero_normal`]) turned about the line,
     ///      against its direction with `reverse`.
+    ///    - [`PlaneDefinition::Fixed`]: the plane through its point with its normal; a normal not of length 1 within
+    ///      the angular resolution, or a number that is not finite, is [`ParameterError::PlaneUndetermined`].
     /// 2. **Frame** by the rule of the frame of a sketch ([`ChosenPlane::frame`]): the origin the projection of the
     ///    origin of the world onto the plane, the normal reversed with `flip`. Fills a gap: the documentation knows planes
     ///    from references only as an open question; the frame of a construction plane is the one a sketch on it gets, so
@@ -631,7 +656,8 @@ impl PlaneFeature {
             | PlaneDefinition::ThreePoints { .. }
             | PlaneDefinition::NormalToLine { .. }
             | PlaneDefinition::NormalToCurve { .. }
-            | PlaneDefinition::Middle { .. } => Ok(Vec::new()),
+            | PlaneDefinition::Middle { .. }
+            | PlaneDefinition::Fixed { .. } => Ok(Vec::new()),
         }
     }
 }
