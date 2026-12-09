@@ -157,7 +157,7 @@ export async function renameTo(context: CommandContext, name: string): Promise<b
  * `name` is a part name.
  */
 export async function downloadAs({ app, environment }: CommandContext, name: string): Promise<void> {
-  const content = await app.actions.savePart();
+  const content = await app.actions.saveDocument();
   if (content !== null) {
     environment.saveFile(content, partFileName(name));
   }

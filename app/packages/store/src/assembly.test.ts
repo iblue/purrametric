@@ -1,0 +1,297 @@
+import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/kernel-client/testing';
+import {
+  type AssemblyRequest,
+  type AssemblyView,
+  EMPTY_VIEW,
+  EMPTY_VIEWS,
+  type FaceMesh,
+  type ModelView,
+  type OccurrenceView,
+  type PartView,
+  PROTOCOL_VERSION,
+  type Request,
+  type Revived,
+} from '@purrametric/protocol';
+import { describe, expect, it } from 'vitest';
+
+import { createApp } from './app-store';
+import { assemblyChange, composeAssembly, contentHash, rootComponent, samePath, topOccurrences } from './assembly';
+import { memoryFonts } from './fonts';
+import { REGION_NAMES } from './held.fixture';
+import { memoryLibrary } from './part-library';
+
+/** A face mesh without triangles; the store looks only at its name. */
+function mesh(face: number): FaceMesh {
+  const f32 = { $buffer: 'f32', offset: 0, len: 0 } as const;
+  const u32 = { $buffer: 'u32', offset: 0, len: 0 } as const;
+  return {
+    face,
+    body: 1,
+    planar: true,
+    feature: null,
+    positions: f32,
+    normals: f32,
+    sideNormals: f32,
+    triangles: u32,
+    edges: [],
+    vertices: [],
+  };
+}
+
+/** The mesh of `mesh` as the store holds it, its buffers revived. */
+function revivedMesh(face: number): Revived<FaceMesh> {
+  return {
+    face,
+    body: 1,
+    planar: true,
+    feature: null,
+    positions: new Float32Array(),
+    normals: new Float32Array(),
+    sideNormals: new Float32Array(),
+    triangles: new Uint32Array(),
+    edges: [],
+    vertices: [],
+  };
+}
+
+/** The change `view` as the store holds it, its buffers revived. */
+function revived(faces: readonly number[], reset: boolean): Revived<ModelView> {
+  return {
+    kind: 'Main',
+    reset,
+    bodies: [],
+    faces: faces.map(revivedMesh),
+    removedFaces: [],
+    sketches: [],
+    planes: [],
+    points: [],
+    curves: [],
+    edgePieces: [],
+    threads: [],
+    looks: [],
+    faceLooks: [],
+    bounds: null,
+  };
+}
+
+/** A change of the main view of a definition that sends `faces`, resetting it if `reset`. */
+function view(faces: readonly number[], reset: boolean): ModelView {
+  return {
+    kind: 'Main',
+    reset,
+    bodies: [],
+    faces: faces.map(mesh),
+    removedFaces: [],
+    sketches: [],
+    planes: [],
+    points: [],
+    curves: [],
+    edgePieces: [],
+    threads: [],
+    looks: [],
+    faceLooks: [],
+    bounds: null,
+  };
+}
+
+/** An occurrence of definition 1 at the path `path`. */
+function occurrence(path: number[]): OccurrenceView {
+  return {
+    path,
+    definition: 1,
+    pose: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
+    origin: { type: 'component', instance: 1 },
+    fixed: false,
+    suppressed: false,
+    hidden: false,
+    look: null,
+    bodies: [],
+  };
+}
+
+/** An assembly of the definitions `definitions` (ids) with `occurrences`, edited in context at `editing` if given. */
+function assembly(definitions: number[], occurrences: OccurrenceView[] = [], editing: number[] | null = null) {
+  const shown: AssemblyView = {
+    root: 0,
+    definitions: definitions.map((id) => ({
+      id,
+      label: `D${id}`,
+      kind: { type: 'part' },
+      source: null,
+      failure: null,
+    })),
+    occurrences,
+    patterns: [],
+    mirrors: [],
+    explodes: [],
+    exploded: null,
+    problems: [],
+    editing: editing === null ? null : { path: editing, definition: 1 },
+    canUndo: false,
+    canRedo: false,
+  };
+  return shown;
+}
+
+const PART: PartView = {
+  features: [],
+  rollback: 0,
+  canUndo: false,
+  canRedo: false,
+  variables: [],
+  appearance: { part: null, features: [], faces: [] },
+};
+
+describe('the assembly of a reply', () => {
+  it('is that of an assembly reply, or the assembly around a part edited in context', () => {
+    const shown = assembly([1]);
+    expect(assemblyChange({ type: 'assembly', assembly: shown, meshes: [] })).toEqual({ view: shown, meshes: [] });
+    const around = { assembly: shown, meshes: [] };
+    expect(assemblyChange({ type: 'part', part: PART, views: [], around })).toEqual({ view: shown, meshes: [] });
+    expect(assemblyChange({ type: 'part', part: PART, views: [], around: null })).toBeNull();
+    expect(assemblyChange({ type: 'sketchClosed', part: null, views: [], around: null })).toBeNull();
+    expect(assemblyChange({ type: 'partFile', content: '' })).toBeNull();
+  });
+
+  it('composes the meshes of each definition with their changes and drops those of definitions gone', () => {
+    const first = composeAssembly(null, {
+      view: assembly([1, 2]),
+      meshes: [
+        { definition: 1, view: revived([10, 11], true) },
+        { definition: 2, view: revived([20], true) },
+      ],
+    });
+    expect([...(first.meshes.get(1)?.faces.keys() ?? [])]).toEqual([10, 11]);
+    const second = composeAssembly(first, {
+      view: assembly([1]),
+      meshes: [{ definition: 1, view: { ...revived([12], false), removedFaces: [10] } }],
+    });
+    expect([...(second.meshes.get(1)?.faces.keys() ?? [])]).toEqual([11, 12]);
+    expect(second.meshes.has(2)).toBe(false);
+    // A definition without a change keeps its meshes.
+    const third = composeAssembly(second, { view: assembly([1]), meshes: [] });
+    expect(third.meshes.get(1)).toBe(second.meshes.get(1));
+    expect(composeAssembly(null, { view: assembly([3]), meshes: [] }).meshes.get(3) ?? EMPTY_VIEW).toBe(EMPTY_VIEW);
+  });
+});
+
+describe('the occurrences of an assembly', () => {
+  it('are the components of the root at their first name, and paths are equal name by name', () => {
+    const shown = assembly([1], [occurrence([5]), occurrence([5, 7]), occurrence([6])]);
+    expect(topOccurrences(shown).map(rootComponent)).toEqual([5, 6]);
+    expect(rootComponent(occurrence([5, 7]))).toBe(5);
+    expect(samePath([5, 7], [5, 7])).toBe(true);
+    expect(samePath([5, 7], [5])).toBe(false);
+    expect(samePath([5, 7], [5, 8])).toBe(false);
+  });
+});
+
+describe('contentHash', () => {
+  it('is FNV-1a of 64 bits over the UTF-8 bytes, in 16 hexadecimal digits', () => {
+    expect(contentHash('')).toBe('cbf29ce484222325');
+    expect(contentHash('a')).toBe('af63dc4c8601ec8c');
+    expect(contentHash('ä')).not.toBe(contentHash('a'));
+  });
+});
+
+/** The answer of the assembly kernel to an assembly request: `shown`, with a part edited in context as `PART`. */
+function assemblyAnswer(request: AssemblyRequest, shown: { assembly: AssemblyView }): ScriptedAnswer {
+  if (request.type === 'saveAssembly') {
+    return { kind: 'ok', body: { type: 'assemblyFile', content: 'assembly' } };
+  }
+  if (request.type === 'bom') {
+    return { kind: 'ok', body: { type: 'bom', rows: [{ level: 0, definition: 1, quantity: 2, volume: 8 }] } };
+  }
+  if (request.type === 'editInContext') {
+    shown.assembly = { ...shown.assembly, editing: { path: request.path, definition: 1 } };
+    const around = { assembly: shown.assembly, meshes: [{ definition: 1, view: view([40], true) }] };
+    return { kind: 'ok', body: { type: 'part', part: PART, views: [view([30], true)], around } };
+  }
+  if (request.type === 'exitInContext') {
+    shown.assembly = { ...shown.assembly, editing: null };
+    return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes: [] } };
+  }
+  const meshes = [{ definition: 1, view: view([40], true) }];
+  return { kind: 'ok', body: { type: 'assembly', assembly: shown.assembly, meshes } };
+}
+
+/** A kernel that answers a part's requests with an empty part and an assembly's with `shown`. */
+function kernel(shown: { assembly: AssemblyView }) {
+  return (request: Request): ScriptedAnswer => {
+    const { body } = request;
+    if (body.type === 'hello') {
+      return { kind: 'ok', body: { type: 'hello', version: PROTOCOL_VERSION, build: 'fake', basePlanes: [] } };
+    }
+    if (body.type === 'newPart' || body.type === 'openPart') {
+      return { kind: 'ok', body: { type: 'part', part: PART, views: [view([1], true)], around: null } };
+    }
+    if (body.type === 'savePart') {
+      return { kind: 'ok', body: { type: 'partFile', content: 'part' } };
+    }
+    if (body.type === 'assembly') {
+      return assemblyAnswer(body.request, shown);
+    }
+    return { kind: 'failed', error: { type: 'unsupported', code: body.type } };
+  };
+}
+
+/** A started store on the assembly kernel. */
+async function started() {
+  const shown = { assembly: assembly([1], [occurrence([5]), occurrence([6])]) };
+  const transport = new ScriptedTransport(kernel(shown));
+  let clock = 0;
+  const app = createApp({
+    transport,
+    storage: null,
+    library: memoryLibrary(() => 0),
+    fonts: memoryFonts(),
+    now: () => clock++,
+    specNames: REGION_NAMES,
+    specNumbers: () => [],
+  });
+  await app.actions.start();
+  return { app, transport, shown };
+}
+
+describe('an assembly in the store', () => {
+  it('replaces the part with a new assembly and composes its definitions', async () => {
+    const { app } = await started();
+    expect(app.store.getState().part).not.toBeNull();
+    await app.actions.newAssembly('Frame');
+    const state = app.store.getState();
+    expect(state.assembly?.view.occurrences).toHaveLength(2);
+    expect([...(state.assembly?.meshes.get(1)?.faces.keys() ?? [])]).toEqual([40]);
+    expect(state.part).toBeNull();
+    expect(state.views).toBe(EMPTY_VIEWS);
+  });
+
+  it('shows the part edited in context with the assembly around it, and drops it when the edit ends', async () => {
+    const { app } = await started();
+    await app.actions.newAssembly('Frame');
+    app.actions.select([5]);
+    expect(await app.actions.assemblyRequest({ type: 'editInContext', path: [5], quality: null })).toBe(true);
+    let state = app.store.getState();
+    expect(state.part).toEqual(PART);
+    expect([...state.views.Main.faces.keys()]).toEqual([30]);
+    expect(state.assembly?.view.editing?.path).toEqual([5]);
+    expect(state.selection).toEqual([]);
+    expect(await app.actions.assemblyRequest({ type: 'exitInContext', quality: null })).toBe(true);
+    state = app.store.getState();
+    expect(state.part).toBeNull();
+    expect(state.views).toBe(EMPTY_VIEWS);
+    expect(state.assembly?.view.editing).toBeNull();
+  });
+
+  it('saves the assembly as an assembly, counts it, and gives way to a part that replaces it', async () => {
+    const { app, transport } = await started();
+    await app.actions.newAssembly('Frame');
+    expect(await app.actions.saveDocument()).toBe('assembly');
+    expect(await app.actions.bom('partsOnly')).toEqual([{ level: 0, definition: 1, quantity: 2, volume: 8 }]);
+    await app.actions.newPart();
+    await settle();
+    expect(app.store.getState().assembly).toBeNull();
+    expect(await app.actions.saveDocument()).toBe('part');
+    // The store asks the meshes of a request at the quality of the views, whatever the request names.
+    expect(transport.requestsOf('assembly').map((body) => body.request.type)).toContain('newAssembly');
+  });
+});

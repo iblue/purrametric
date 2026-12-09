@@ -52,6 +52,16 @@ export {
   withoutIndex,
 } from './drivers';
 export { type Font, type FontLibrary, memoryFonts } from './fonts';
+export {
+  type AssemblyChange,
+  assemblyChange,
+  type AssemblyDocument,
+  composeAssembly,
+  contentHash,
+  rootComponent,
+  samePath,
+  topOccurrences,
+} from './assembly';
 export { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 export {
   memoryLibrary,

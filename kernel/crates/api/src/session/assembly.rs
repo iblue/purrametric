@@ -627,7 +627,8 @@ impl SessionState {
         Ok(self.assembly_body(quality, writer))
     }
 
-    /// Starts editing the part at the end of `path` in context.
+    /// Starts editing the part at the end of `path` in context. The part's own views (main, preview, base) start anew, so
+    /// that the first reply of the edit resets them in the UI.
     ///
     /// # Errors
     /// Those of [`SessionState::unedited`]; [`Refusal::Assembly`] if the path does not end in a part.
@@ -646,6 +647,10 @@ impl SessionState {
             start: Step { part, failure },
             made: 0,
         });
+        // The part's own views begin afresh with each edit: the UI shows none of them outside an edit.
+        self.main = ViewCache::new(ViewKind::Main);
+        self.preview = ViewCache::new(ViewKind::Preview);
+        self.base = ViewCache::new(ViewKind::Base);
         Ok(())
     }
 
