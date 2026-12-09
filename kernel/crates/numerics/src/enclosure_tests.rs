@@ -8,6 +8,7 @@
 //! The inputs of a test come in batches, each drawn from a generator of its own, and the batches are checked side by
 //! side on the threads of the pool.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 
 use crate::bernstein::binomial;
@@ -132,8 +133,57 @@ impl Numbers {
 }
 
 /// An exact real number: an expansion of numbers that do not overlap, smallest first.
+///
+/// # Cost
+/// An operation allocates its result only: it computes in the buffers of its thread ([`Scratch`]).
 #[derive(Clone, Debug)]
 struct Exact(Vec<f64>);
+
+/// A buffer of an expansion that grows to the largest operation asked of it.
+///
+/// Invariant: `capacity` is the capacity of `expansion`.
+struct Buffer {
+    capacity: usize,
+    expansion: Large,
+}
+
+impl Buffer {
+    fn new() -> Buffer {
+        Buffer {
+            capacity: 0,
+            expansion: Large::with_capacity(0),
+        }
+    }
+
+    /// The expansion, with room for at least `parts` components: a new one of the next power of two where it has
+    /// less.
+    fn with_room(&mut self, parts: usize) -> &mut Large {
+        if self.capacity < parts {
+            self.capacity = parts.next_power_of_two();
+            self.expansion = Large::with_capacity(self.capacity);
+        }
+        &mut self.expansion
+    }
+}
+
+/// The buffers of the exact operations of one thread: the partial sums of a product and their spare, a scaled factor,
+/// and the negated subtrahend of a difference.
+struct Scratch {
+    sum: Buffer,
+    spare: Buffer,
+    scaled: Buffer,
+    negated: Vec<f64>,
+}
+
+thread_local! {
+    /// The buffers of the exact operations of this thread, kept from one operation to the next.
+    static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch {
+        sum: Buffer::new(),
+        spare: Buffer::new(),
+        scaled: Buffer::new(),
+        negated: Vec::new(),
+    });
+}
 
 impl Exact {
     fn of(x: f64) -> Exact {
@@ -141,9 +191,11 @@ impl Exact {
     }
 
     fn plus(&self, other: &Exact) -> Exact {
-        let mut e = Large::with_capacity(self.0.len() + other.0.len());
-        e.set_sum(&self.0, &other.0);
-        Exact(e.parts().to_vec())
+        SCRATCH.with_borrow_mut(|s| {
+            let sum = s.sum.with_room(self.0.len() + other.0.len());
+            sum.set_sum(&self.0, &other.0);
+            Exact(sum.parts().to_vec())
+        })
     }
 
     fn negated(&self) -> Exact {
@@ -151,26 +203,31 @@ impl Exact {
     }
 
     fn minus(&self, other: &Exact) -> Exact {
-        self.plus(&other.negated())
+        SCRATCH.with_borrow_mut(|s| Exact(s.difference(&self.0, &other.0).parts().to_vec()))
     }
 
     fn scaled(&self, b: f64) -> Exact {
-        let mut e = Large::with_capacity(2 * self.0.len());
-        e.set_scaled(&self.0, b);
-        Exact(e.parts().to_vec())
+        SCRATCH.with_borrow_mut(|s| {
+            let scaled = s.scaled.with_room(2 * self.0.len());
+            scaled.set_scaled(&self.0, b);
+            Exact(scaled.parts().to_vec())
+        })
     }
 
-    /// The product: `self` scaled by each component of `other`, summed, in three buffers for the whole sum.
+    /// The product: `self` scaled by each component of `other`, summed.
     fn times(&self, other: &Exact) -> Exact {
-        let capacity = 2 * self.0.len() * other.0.len();
-        let (mut sum, mut spare) = (Large::with_capacity(capacity), Large::with_capacity(capacity));
-        let mut scaled = Large::with_capacity(2 * self.0.len());
-        for &b in &other.0 {
-            scaled.set_scaled(&self.0, b);
-            spare.set_sum(sum.parts(), scaled.parts());
-            std::mem::swap(&mut sum, &mut spare);
-        }
-        Exact(sum.parts().to_vec())
+        SCRATCH.with_borrow_mut(|s| {
+            let capacity = 2 * self.0.len() * other.0.len();
+            let (mut sum, mut spare) = (s.sum.with_room(capacity), s.spare.with_room(capacity));
+            let scaled = s.scaled.with_room(2 * self.0.len());
+            sum.set_sum(&[], &[]);
+            for &b in &other.0 {
+                scaled.set_scaled(&self.0, b);
+                spare.set_sum(sum.parts(), scaled.parts());
+                std::mem::swap(&mut sum, &mut spare);
+            }
+            Exact(sum.parts().to_vec())
+        })
     }
 
     fn sign(&self) -> Ordering {
@@ -179,7 +236,25 @@ impl Exact {
 
     /// The order of the exact number against the number `x`.
     fn against(&self, x: f64) -> Ordering {
-        self.minus(&Exact::of(x)).sign()
+        // An expansion holds no zero component.
+        let parts = [x];
+        self.compare(if x == 0.0 { &[] } else { &parts })
+    }
+
+    /// The order of the exact number against the expansion `other`: the sign of their difference.
+    fn compare(&self, other: &[f64]) -> Ordering {
+        SCRATCH.with_borrow_mut(|s| s.difference(&self.0, other).sign())
+    }
+}
+
+impl Scratch {
+    /// The exact difference of the expansions `e` and `f`, in the buffer of the sums.
+    fn difference(&mut self, e: &[f64], f: &[f64]) -> &Large {
+        self.negated.clear();
+        self.negated.extend(f.iter().map(|x| -x));
+        let sum = self.sum.with_room(e.len() + f.len());
+        sum.set_sum(e, &self.negated);
+        sum
     }
 }
 
@@ -257,7 +332,7 @@ fn a_quotient_of_ranges_encloses_the_exact_quotients() {
         let pairs = [(a.lo(), d.lo()), (a.lo(), d.hi()), (a.hi(), d.lo()), (a.hi(), d.hi())];
         let order = |bound: f64, x: f64, y: f64| {
             // The order of x / y against `bound`.
-            let o = Exact::of(x).minus(&Exact::of(bound).times(&Exact::of(y))).sign();
+            let o = Exact::of(x).compare(&Exact::of(bound).times(&Exact::of(y)).0);
             if y > 0.0 { o } else { o.reverse() }
         };
         let (lo2, hi2) = (q.lo().next_up().next_up(), q.hi().next_down().next_down());
@@ -332,7 +407,7 @@ fn check_jet(jet: Jet<Range, PLACES>, order: impl Fn(usize, f64) -> Ordering, wh
 /// The order of the exact `numerator` / `denominator` against `bound`: the sign of bound · denominator − numerator,
 /// turned by the sign of the denominator.
 fn quotient_order(bound: f64, numerator: &Exact, denominator: &Exact) -> Ordering {
-    let o = Exact::of(bound).times(denominator).minus(numerator).sign();
+    let o = Exact::of(bound).times(denominator).compare(&numerator.0);
     if denominator.sign() == Ordering::Less {
         o.reverse()
     } else {
@@ -359,7 +434,7 @@ fn jets_of_ranges_enclose_the_exact_jets_of_their_points() {
         let (x, y) = (x.map(Exact::of), y.map(Exact::of));
         let exact = |values: &[Exact]| {
             let values = values.to_vec();
-            move |k: usize, bound: f64| Exact::of(bound).minus(&values[k]).sign()
+            move |k: usize, bound: f64| values[k].against(bound).reverse()
         };
         let sum: Vec<Exact> = (0..PLACES).map(|k| x[k].plus(&y[k])).collect();
         check_jet(f.plus(g), exact(&sum), "the sum");
@@ -424,12 +499,14 @@ fn reciprocals_quotients_and_roots_of_jets_of_ranges_enclose_the_exact_ones() {
             });
             p.push(twice[m - 1].times(&z[m]).minus(&s.scaled(0.5)));
         }
+        // h₀ · pₖ², the square of √h₀ · pₖ, for both ends of each place.
+        let squared: Vec<Exact> = p.iter().map(|pk| z[0].times(pk).times(pk)).collect();
         check_jet(
             h.root(),
             |k, bound| {
                 // The order of bound · (2h₀)ᵏ = L against √h₀ · pₖ, by the signs and the squares.
                 let l = Exact::of(bound).times(&twice[k]);
-                let squares = l.times(&l).minus(&z[0].times(&p[k]).times(&p[k])).sign();
+                let squares = l.times(&l).compare(&squared[k].0);
                 match (l.sign(), p[k].sign()) {
                     (Ordering::Less | Ordering::Equal, Ordering::Greater) => Ordering::Less,
                     (Ordering::Greater, Ordering::Less | Ordering::Equal) | (Ordering::Equal, Ordering::Less) => {
