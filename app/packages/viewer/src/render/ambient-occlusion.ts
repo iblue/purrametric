@@ -64,6 +64,8 @@ export function occlusionKernel(): Float32Array<ArrayBuffer> {
 
 /** The camera of the frame as the occlusion needs it. */
 export interface OcclusionView {
+  /** The framebuffer the frame is drawn into, bound again when the occlusion is rendered; none for the canvas. */
+  readonly framebuffer: WebGLFramebuffer | null;
   /** The drawing buffer's size in device pixels. */
   readonly width: number;
   readonly height: number;
@@ -161,7 +163,7 @@ export class AmbientOcclusion {
   /**
    * Renders the occlusion of what `drawFaces` draws (with the vertex array it binds) as seen now, and returns the
    * blurred result; without `enabled` or while a program is being compiled, the blurred target cleared to no
-   * occlusion. Leaves the default framebuffer bound, depth test on (LEQUAL), viewport at the drawing buffer.
+   * occlusion. Leaves the frame's framebuffer (`view.framebuffer`) bound, depth test on (LEQUAL), viewport at the view's size.
    *
    * # Cost
    * With `enabled`, one draw of the faces at a quarter of the pixels and two fullscreen passes there; a clear without.
@@ -176,7 +178,7 @@ export class AmbientOcclusion {
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.blurPass);
       gl.clearColor(...NO_OCCLUSION);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, view.framebuffer);
       gl.viewport(0, 0, view.width, view.height);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
@@ -222,7 +224,7 @@ export class AmbientOcclusion {
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, view.framebuffer);
     gl.viewport(0, 0, view.width, view.height);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);

@@ -9,8 +9,9 @@ export class ViewerUnavailableError extends Error {
 }
 
 /**
- * The WebGL2 context of `canvas`, opaque (the viewer draws its own background) and antialiased, with a stencil buffer
- * (which marks the caps of a section).
+ * The WebGL2 context of `canvas`, opaque (the viewer draws its own background), with a stencil buffer (which marks the
+ * caps of a section), and not antialiased: the frames of the full rendering are drawn multisampled into a target of
+ * their own (see `FrameTarget`), those of the basic rendering with one sample per pixel.
  *
  * # Errors
  * Throws `ViewerUnavailableError` without WebGL2, without rendering into floating-point textures
@@ -20,7 +21,7 @@ export class ViewerUnavailableError extends Error {
 export function createContext(canvas: HTMLCanvasElement): WebGL2RenderingContext {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
-    antialias: true,
+    antialias: false,
     depth: true,
     stencil: true,
     premultipliedAlpha: false,

@@ -48,6 +48,14 @@ export interface FakeUpload {
   readonly size: number;
 }
 
+/** The storage of a renderbuffer made in the fake context. */
+export interface FakeRenderbufferStorage {
+  /** The samples per pixel asked for; 0 for one sample. */
+  readonly samples: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 /** The fake context and what it recorded. */
 export interface FakeGl {
   readonly gl: WebGL2RenderingContext;
@@ -59,6 +67,8 @@ export interface FakeGl {
   readonly drawn: FakeDraw[];
   /** Every write into a buffer or texture in order: what it wrote and where. */
   readonly uploads: FakeUpload[];
+  /** Every storage given to a renderbuffer (`renderbufferStorageMultisample`), in order. */
+  readonly renderbuffers: FakeRenderbufferStorage[];
   /** The answers to the queries; may be replaced between frames. */
   options: FakeGlOptions;
   /** Whether the fences made from now on stay unsignaled, as of a GPU that has not finished, until `finishFences`. */
@@ -67,6 +77,9 @@ export interface FakeGl {
   finishFences(): void;
 }
 
+/** The samples per pixel the fake context offers at most (`MAX_SAMPLES`): the least WebGL2 guarantees. */
+export const FAKE_MAX_SAMPLES = 4;
+
 /** The fragment source of a fake program: that of its second shader. */
 function fragmentOf(program: FakeProgram): string {
   return program.shaders[1]?.source ?? '';
@@ -74,8 +87,8 @@ function fragmentOf(program: FakeProgram): string {
 
 /**
  * A fake WebGL2 context. Constants (upper-case names) are distinct numbers; `create…` methods return fresh objects;
- * queries of programs answer as `options` says, shaders always compile, framebuffers are complete, fences have passed;
- * every other method does nothing.
+ * queries of programs answer as `options` says, shaders always compile, framebuffers are complete, fences have passed,
+ * `MAX_SAMPLES` is `FAKE_MAX_SAMPLES` (every other parameter none); every other method does nothing.
  */
 export function fakeGl(options: FakeGlOptions): FakeGl {
   const constants = new Map<string, number>();
@@ -94,6 +107,7 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
     used: [],
     drawn: [],
     uploads: [],
+    renderbuffers: [],
     options,
     holdFences: false,
     finishFences: () => {
@@ -169,6 +183,16 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
       draw(instances);
     },
     checkFramebufferStatus: () => constant('FRAMEBUFFER_COMPLETE'),
+    renderbufferStorageMultisample: (
+      _target: number,
+      samples: number,
+      _format: number,
+      width: number,
+      height: number,
+    ) => {
+      fake.renderbuffers.push({ samples, width, height });
+    },
+    getParameter: (name: number) => (name === constant('MAX_SAMPLES') ? FAKE_MAX_SAMPLES : null),
     // The GPU of the fake is done at once, unless `holdFences` is set: then a fence passes at `finishFences`.
     fenceSync: (): FakeFence => {
       const fence = { signaled: !fake.holdFences };

@@ -13,15 +13,18 @@
 // (the size of a pixel on the model), and the overlay, on which the UI paints what it hits, which is painted in every
 // frame in which something it shows changed, whether the model is drawn in it or held back.
 //
-// The rule of rendering: the rendering (`Rendering`) decides one thing, the shading of the faces, in one place (the
-// renderer's shading of the faces). Full shades them physically based in the studio light, with the key light's shadow
-// and ambient occlusion, and plain while that shading is compiled and the light prefiltered; basic shades them plain
-// always: the base colours of their looks in a light fixed to the view. Basic keeps everything the user works with:
-// edges, vertices, curves, the overlay, picking, a section and its caps, the tints of emphasis, the stripes of faces
-// that lie on each other, the ghost, and the analyses the user switches on. It drops the studio light and its
-// reflections, the shadow, the occlusion, the features of the looks (patterns, clear coats, flakes) and glass seen
-// through, and with them their programs and textures: under basic the studio light is never prefiltered, unless the
-// swatch of a look asks for it.
+// The rule of rendering: the rendering (`Rendering`) decides how much a frame costs, in two places of the renderer: the
+// shading of the faces, and the samples per pixel of the frame. Full shades the faces physically based in the studio
+// light, with the key light's shadow and ambient occlusion, and plain while that shading is compiled and the light
+// prefiltered, and draws the frame multisampled (`MULTISAMPLE_SAMPLES`); basic is the very simple rendering: it shades
+// the faces plain always, the base colours of their looks in a light fixed to the view, and draws the frame with one
+// sample per pixel, so that the edges of faces step by whole pixels (the lines keep the soft fringes their shader
+// draws). Basic keeps everything the user works with: edges, vertices, curves, the overlay, picking, a section and its
+// caps, the tints of emphasis, the stripes of faces that lie on each other, the ghost, and the analyses the user
+// switches on. It drops the studio light and its reflections, the shadow, the occlusion, the features of the looks
+// (patterns, clear coats, flakes), glass seen through and the smoothing of the edges of faces, and with them their
+// programs, textures and targets: under basic the studio light is never prefiltered, unless the swatch of a look asks
+// for it, and no multisampled target exists.
 import type { BasePlaneView, FrameView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {

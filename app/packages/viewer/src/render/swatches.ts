@@ -14,6 +14,8 @@ import { CORNER_STRIDE, expandCorners } from '../scene/face-corners';
 import { SLOT_STATE_LOOK } from '../scene/view-geometry';
 import type { FaceShading, GlassPass, ShadingView } from './face-shading';
 import { transmits } from './face-shading';
+import type { DrawTarget } from './frame-target';
+import { singleSampled } from './frame-target';
 import { createFramebuffer, createTexture2d } from './gl/resources';
 import { FloatTableTexture, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 import { featureKey, LOOK_TEXELS, lookKey, LookTable, resolveLook } from './looks';
@@ -370,7 +372,7 @@ export class Swatches {
         const side = job.size * SWATCH_SUPERSAMPLING;
         const readback = this.draw(job, side, (view, target, table) => {
           const buffers = { faces: this.sphere, states: this.states, threads: this.threads };
-          const nearGlass = glass ? this.glass.prepare(view, buffers, this.looks.texture, target) : null;
+          const nearGlass = glass ? this.glass.prepare(view, buffers, this.looks.texture, target.framebuffer) : null;
           this.shading.bindSurface(
             program,
             view,
@@ -388,7 +390,7 @@ export class Swatches {
           );
           this.sphere.draw(this.gl.TRIANGLES);
           if (nearGlass !== null) {
-            this.glass.draw(view, buffers, program, target, this.checker, table.roughGlass);
+            this.glass.draw(view, buffers, program, this.checker, table.roughGlass);
           }
           this.shading.unbindSurface();
         });
@@ -443,7 +445,7 @@ export class Swatches {
   private draw(
     job: SwatchJob,
     side: number,
-    drawSphere: (view: ShadingView, target: WebGLFramebuffer, table: LookTable) => void,
+    drawSphere: (view: ShadingView, target: DrawTarget, table: LookTable) => void,
   ): SwatchReadback {
     const look = job.look;
     const gl = this.gl;
@@ -465,6 +467,7 @@ export class Swatches {
       view: viewMatrix(pose),
       viewProjection: viewProjectionMatrix(pose, viewport, reach),
       section: NO_SECTION,
+      target: singleSampled(gl, target.framebuffer),
     };
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.viewport(0, 0, side, side);
@@ -474,7 +477,7 @@ export class Swatches {
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.disable(gl.BLEND);
-    drawSphere(view, target.framebuffer, table);
+    drawSphere(view, view.target, table);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, side * side * PIXEL_BYTES, gl.STREAM_READ);

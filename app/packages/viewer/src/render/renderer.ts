@@ -26,6 +26,7 @@ import type { DisplayStyle, FaceAnalysis, Lighting, Look, MarkStyle, Rendering, 
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
+import { FrameTarget } from './frame-target';
 import type { Bounds } from '../math/bounds';
 import { boundsDiagonal } from '../math/bounds';
 import type { Mat4 } from '../math/mat4';
@@ -275,6 +276,8 @@ export class Renderer {
   /** The fences of the frames drawn that the GPU had not finished when last asked, the oldest first. */
   private readonly inFlight: WebGLSync[] = [];
   private readonly faces: FaceShading;
+  /** Where the frames are drawn: multisampled under the full rendering, the canvas itself under the basic one. */
+  private readonly target: FrameTarget;
   private readonly analysis: FaceAnalysisShading;
   private readonly swatches: Swatches;
   private readonly background: ProgramRequest<'uTop' | 'uBottom' | 'uHeight'>;
@@ -323,6 +326,7 @@ export class Renderer {
   ) {
     const programs = new ProgramCache(gl);
     this.programs = programs;
+    this.target = new FrameTarget(gl, rendering === 'full');
     // In the order the browser compiles them: the short programs first (the background, the lines, the flat fills,
     // the ghost, the plain shading of the faces), then the long ones (the physically based shading and the studio).
     this.background = programs.request({
@@ -366,13 +370,16 @@ export class Renderer {
   }
 
   /**
-   * Shades the faces as `rendering` says from the next frame on (see `FaceShading.setRendering`).
+   * Shades the faces as `rendering` says from the next frame on (see `FaceShading.setRendering`), and draws the frames
+   * multisampled under the full rendering, with a single sample per pixel under the basic one (see `FrameTarget`).
    *
    * # Cost
-   * Changing to full requests the programs of the physically based shading and of the studio light.
+   * Changing to full requests the programs of the physically based shading and of the studio light, and the next frame
+   * makes the multisampled target; changing to basic releases it.
    */
   setRendering(rendering: Rendering): void {
     this.faces.setRendering(rendering);
+    this.target.setMultisampled(rendering === 'full');
   }
 
   /**
@@ -440,7 +447,8 @@ export class Renderer {
   }
 
   /**
-   * Draws a frame into the default framebuffer, with the programs that are ready (see [`Renderer.advance`]).
+   * Draws a frame onto the canvas, through the multisampled target under the full rendering (see `FrameTarget`),
+   * with the programs that are ready (see [`Renderer.advance`]).
    *
    * # Cost
    * Three draws of the active view's faces (shadow, occlusion, shading; none in a wireframe; more with glass, see
@@ -451,7 +459,7 @@ export class Renderer {
    */
   draw(frame: FrameInput): void {
     const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.target.begin(frame.width, frame.height);
     gl.viewport(0, 0, frame.width, frame.height);
     gl.depthMask(true);
     // Until the background is compiled, the frame is cleared to the colour at its bottom.
@@ -486,7 +494,7 @@ export class Renderer {
     const active = frame.active;
     const shaded = frame.style !== 'wireframe';
     this.faces.setLooks(frame.looks);
-    const shading: ShadingView = { ...frame, view, viewProjection, section: lines.faceSection };
+    const shading: ShadingView = { ...frame, view, viewProjection, section: lines.faceSection, target: this.target };
     // An analysis replaces the shading once its variant is ready; until then the faces keep their looks.
     const analysis = frame.analysis;
     const analysisProgram = analysis === null ? null : this.analysis.program(analysis);
@@ -592,6 +600,7 @@ export class Renderer {
     }
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+    this.target.end();
     // A lost context gives no fence: then no frame counts as in flight.
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     if (fence !== null) {
@@ -917,6 +926,7 @@ export class Renderer {
     this.inFlight.length = 0;
     this.swatches.dispose();
     this.faces.dispose();
+    this.target.dispose();
     this.programs.dispose();
   }
 }

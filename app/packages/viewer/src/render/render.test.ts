@@ -66,7 +66,7 @@ import { MarkBuffers } from './mark-buffers';
 import { assembleMarks } from '../scene/marks';
 import { ViewerBug } from '../bug';
 import type { FakeDraw } from '../testing/fake-gl';
-import { fakeGl } from '../testing/fake-gl';
+import { FAKE_MAX_SAMPLES, fakeGl } from '../testing/fake-gl';
 import { cubeFrame, drawFrame, sheetOnCubeFrame } from '../testing/frames';
 import { BODY_NUMBERS } from '../scene/view-geometry';
 import { analysisFragment } from './shaders/analysis';
@@ -475,6 +475,56 @@ describe('the rendering of the faces', () => {
     expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(true);
   });
 
+  it('full draws the frame multisampled and resolves it onto the canvas, basic draws onto the canvas, one sample a pixel', () => {
+    const full = renderingRenderer('full');
+    const basic = renderingRenderer('basic');
+    drawFrame(full.renderer, full.frame);
+    drawFrame(basic.renderer, basic.frame);
+    const { width, height } = full.frame;
+    expect(full.fake.renderbuffers).toEqual([
+      { samples: FAKE_MAX_SAMPLES, width, height },
+      { samples: FAKE_MAX_SAMPLES, width, height },
+      { samples: 0, width, height },
+    ]);
+    // The resolve and the copy onto the canvas.
+    expect(count(full.fake.calls, 'blitFramebuffer')).toBe(2);
+    expect(basic.fake.renderbuffers).toEqual([]);
+    expect(count(basic.fake.calls, 'createRenderbuffer')).toBe(0);
+    expect(count(basic.fake.calls, 'blitFramebuffer')).toBe(0);
+  });
+
+  it('releases the multisampled target when it becomes basic, and makes it again when it is full again', () => {
+    const { fake, renderer, frame } = renderingRenderer('full');
+    drawFrame(renderer, frame);
+    fake.calls.length = 0;
+    renderer.setRendering('basic');
+    expect(count(fake.calls, 'deleteRenderbuffer')).toBe(3);
+    expect(count(fake.calls, 'deleteFramebuffer')).toBeGreaterThanOrEqual(2);
+    fake.calls.length = 0;
+    drawFrame(renderer, frame);
+    expect(count(fake.calls, 'createRenderbuffer')).toBe(0);
+    expect(count(fake.calls, 'blitFramebuffer')).toBe(0);
+    fake.renderbuffers.length = 0;
+    renderer.setRendering('full');
+    drawFrame(renderer, frame);
+    expect(fake.renderbuffers.map((storage) => storage.samples)).toEqual([FAKE_MAX_SAMPLES, FAKE_MAX_SAMPLES, 0]);
+  });
+
+  it('keeps the multisampled target while the frame keeps its size, and makes it anew at a new size', () => {
+    const { fake, renderer, frame } = renderingRenderer('full');
+    drawFrame(renderer, frame);
+    drawFrame(renderer, frame);
+    expect(fake.renderbuffers).toHaveLength(3);
+    fake.calls.length = 0;
+    drawFrame(renderer, { ...frame, width: frame.width * 2 });
+    expect(count(fake.calls, 'deleteRenderbuffer')).toBe(3);
+    expect(fake.renderbuffers.slice(3).map((storage) => storage.width)).toEqual([
+      frame.width * 2,
+      frame.width * 2,
+      frame.width * 2,
+    ]);
+  });
+
   it('basic shows the faces of two bodies that lie on each other in stripes, as full does', () => {
     const basic = renderingRenderer('basic');
     const frame = sheetOnCubeFrame(basic.fake.gl);
@@ -599,8 +649,11 @@ describe('glass', () => {
     expect(fake.used).toContain(surfaceFragment('transmission'));
     expect(fake.used).toContain(FACE_DEPTH_FRAGMENT);
     expect(count(fake.calls, 'copyTexSubImage2D')).toBe(1);
-    // Each peeled layer starts from a copy of the image behind it.
-    expect(count(fake.calls, 'blitFramebuffer')).toBe(GLASS_LAYERS);
+    // Each peeled layer starts from a copy of the image behind it; the multisampled frame is resolved once for the copy
+    // of the opaque image and twice onto the canvas at its end.
+    expect(count(fake.calls, 'blitFramebuffer')).toBe(GLASS_LAYERS + 3);
+    // The opaque image is copied from the resolved frame: a multisampled framebuffer cannot be copied from.
+    expect(fake.calls.indexOf('blitFramebuffer')).toBeLessThan(fake.calls.indexOf('copyTexSubImage2D'));
     // A clear glass reads the image behind sharp: no mip levels are made.
     expect(count(fake.calls, 'generateMipmap')).toBe(0);
   });
@@ -614,7 +667,8 @@ describe('glass', () => {
   it('is not drawn in passes of its own without a look that transmits light', () => {
     const { fake, renderer, frame } = readyRenderer(new LookTable([]));
     drawFrame(renderer, frame);
-    expect(fake.calls).not.toContain('blitFramebuffer');
+    // Only the two copies that resolve the multisampled frame onto the canvas.
+    expect(count(fake.calls, 'blitFramebuffer')).toBe(2);
     expect(fake.calls).not.toContain('copyTexSubImage2D');
   });
 });
@@ -685,7 +739,8 @@ describe('faces of different bodies that lie on each other', () => {
     const { fake, renderer, frame } = readyRenderer(new LookTable([look('glass')]));
     drawFrame(renderer, { ...sheetOnCubeFrame(fake.gl), looks: frame.looks });
     expect(fake.used).toContain(OVERLAP_NEAREST_FRAGMENT);
-    expect(count(fake.calls, 'blitFramebuffer')).toBe(GLASS_LAYERS);
+    // The layers of one glass, the resolve for the copy of the opaque image and the two at the end of the frame.
+    expect(count(fake.calls, 'blitFramebuffer')).toBe(GLASS_LAYERS + 3);
   });
 
   it('show both bodies in stripes of whole device pixels', () => {

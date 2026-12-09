@@ -69,6 +69,7 @@ import {
   unbindTextures,
 } from './texture-units';
 import type { ViewBuffers } from './view-buffers';
+import type { DrawTarget } from './frame-target';
 
 /**
  * The distance of the eye the shading assumes, in heights of the view's larger side: about that of a normal lens for
@@ -211,6 +212,8 @@ export interface ShadingView {
   readonly viewProjection: Mat4;
   /** The section the faces are cut by (see `sectionPlane`), `NO_SECTION` for none. */
   readonly section: SectionPlane;
+  /** Where the frame is drawn, and how the image drawn so far is read back. */
+  readonly target: DrawTarget;
 }
 
 /**
@@ -350,7 +353,7 @@ class GlassTargets {
     const image = (): WebGLTexture => {
       const texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
-      // RGB: the default framebuffer has no alpha, and a copy may only drop components, never add them.
+      // RGB: the glass needs no alpha of the image behind it, and a copy may only drop components, never add them.
       gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGB8, width, height);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -447,14 +450,14 @@ export class GlassPass {
   }
 
   /**
-   * Draws the glass of `buffers` into `framebuffer` with the variant `s` (its uniforms set as for the opaque faces):
-   * over `backdrop` laid over the view if given, else over a copy of the image drawn so far into `framebuffer`. Reads
-   * the image behind blurred from its mip levels if `rough`. Leaves `framebuffer` bound and `s` in use, set for its
-   * opaque pass.
+   * Draws the glass of `buffers` into the view's target with the variant `s` (its uniforms set as for the opaque
+   * faces): over `backdrop` laid over the view if given, else over a copy of the image drawn so far into the target
+   * (see `DrawTarget.bindForReading`). Reads the image behind blurred from its mip levels if `rough`. Leaves the
+   * target's framebuffer bound and `s` in use, set for its opaque pass.
    *
    * # Preconditions
-   * [`GlassPass.prepare`] returned the depth of the nearest glass for this view and these faces; `framebuffer` is bound
-   * with the viewport at the view's size; the polygon offset is off.
+   * [`GlassPass.prepare`] returned the depth of the nearest glass for this view and these faces; the target's
+   * framebuffer is bound with the viewport at the view's size; the polygon offset is off.
    *
    * # Cost
    * Per peeled layer one copy of the image and one draw of the faces; one more draw for the nearest glass; without
@@ -464,7 +467,6 @@ export class GlassPass {
     view: ShadingView,
     buffers: FaceBuffers,
     s: Program<SurfaceUniforms>,
-    framebuffer: WebGLFramebuffer | null,
     backdrop: WebGLTexture | null,
     rough: boolean,
   ): void {
@@ -478,6 +480,7 @@ export class GlassPass {
     // The image behind every glass: what the frame drew so far, or the backdrop.
     let [current, next] = t.layers;
     if (backdrop === null) {
+      view.target.bindForReading();
       bindTexture(gl, UNIT_SCENE, gl.TEXTURE_2D, current.image);
       gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
     } else {
@@ -512,7 +515,7 @@ export class GlassPass {
       behind = next.depth;
       [current, next] = [next, current];
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, view.target.framebuffer);
     gl.depthFunc(gl.LEQUAL);
     this.readImage(current.image, rough);
     bindTexture(gl, UNIT_BACK_GLASS, gl.TEXTURE_2D, t.behindNear.texture);
@@ -719,7 +722,7 @@ export class FaceShading {
   /**
    * Finds the faces of `buffers` that lie on each other as `view` sees them, every face counted as opaque, for a pass
    * that shades them by `FACE_OVERLAP` without telling glass (an analysis); see [`FaceOverlap.prepare`]. Leaves the
-   * default framebuffer bound.
+   * framebuffer of the view's target bound.
    *
    * # Preconditions
    * As for [`FaceOverlap.prepare`].
@@ -728,7 +731,14 @@ export class FaceShading {
    * For faces of two or more bodies, two draws of the faces without shading.
    */
   findOverlap(view: ShadingView, buffers: ShadedFaces): OverlapTextures | null {
-    return this.overlap.prepare(view, buffers, buffers.faceBodies, this.lookTexture.texture, null, null);
+    return this.overlap.prepare(
+      view,
+      buffers,
+      buffers.faceBodies,
+      this.lookTexture.texture,
+      null,
+      view.target.framebuffer,
+    );
   }
 
   /**
@@ -736,7 +746,7 @@ export class FaceShading {
    * base variant linked and the studio light prefiltered), else in the plain shading (see the module comment). The
    * studio shading draws in `lighting` the shadow (if on), the occlusion (if on), the opaque faces and the glass (see
    * [`GlassPass`]); both show the faces of different bodies that lie on each other in stripes of both (see
-   * [`FaceOverlap`]). Leaves the default framebuffer bound with the viewport at the drawing buffer, the depth test on
+   * [`FaceOverlap`]). Leaves the framebuffer of the view's target bound with the viewport at the view's size, the depth test on
    * (LEQUAL), blending off. Returns the depth of the nearest glass, by which the caps and a restored depth of the faces
    * tell the glass from the opaque faces (see [`FaceShading.capSection`]); none if no glass was drawn.
    *
@@ -750,27 +760,41 @@ export class FaceShading {
    */
   draw(view: ShadingView, buffers: ShadedFaces, faceBounds: Bounds, lighting: Lighting): WebGLTexture | null {
     const table = this.table;
-    // Before the passes below: prefiltering the studio light leaves the viewport and the depth test as it used them.
+    // Before the passes below: prefiltering the studio light leaves its own framebuffer, viewport and depth test; the
+    // view's are set again for every pass that follows.
     const studio = this.rendering === 'full' ? this.studio() : null;
     const textures = studio?.studio.textures() ?? null;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, view.target.framebuffer);
+    gl.viewport(0, 0, view.width, view.height);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
     const surface = textures === null || table === null ? null : (studio?.surfaceFor(table.features) ?? null);
     if (studio === null || textures === null || table === null || surface === null) {
       this.drawPlain(view, buffers);
       return null;
     }
-    const gl = this.gl;
     const drawFaces = (): void => {
       buffers.faces.draw(gl.TRIANGLES);
     };
     // The shadow and the occlusion set the viewport and the depth test for the faces.
     const basis = cameraBasis(view.pose);
     const shadow = shadowProjection(keyLightWorld(basis, keyDirection(lighting)), faceBounds, SHADOW_MAP_SIZE);
-    studio.shadowMap.render(shadow.viewProjection, view.width, view.height, view.section, lighting.shadows, drawFaces);
+    studio.shadowMap.render(
+      shadow.viewProjection,
+      view.target.framebuffer,
+      view.width,
+      view.height,
+      view.section,
+      lighting.shadows,
+      drawFaces,
+    );
     const halfHeight = view.pose.height / 2;
     const halfWidth = halfHeight * (view.viewport.width / view.viewport.height);
     const devicePixel = view.pose.height / view.height;
     const occlusion = studio.occlusion.render(
       {
+        framebuffer: view.target.framebuffer,
         width: view.width,
         height: view.height,
         view: view.view,
@@ -787,9 +811,16 @@ export class FaceShading {
     const s = surface.program;
     const nearGlass =
       table.transmissive && transmits(surface.key)
-        ? this.glass.prepare(view, buffers, this.lookTexture.texture, null)
+        ? this.glass.prepare(view, buffers, this.lookTexture.texture, view.target.framebuffer)
         : null;
-    const overlap = this.overlap.prepare(view, buffers, buffers.faceBodies, this.lookTexture.texture, nearGlass, null);
+    const overlap = this.overlap.prepare(
+      view,
+      buffers,
+      buffers.faceBodies,
+      this.lookTexture.texture,
+      nearGlass,
+      view.target.framebuffer,
+    );
     const shadowInput = { texture: studio.shadowMap.texture, matrix: shadow.textureMatrix, texel: shadow.texel };
     const looks = this.lookTexture.texture;
     this.bindSurface(s, view, buffers, faceBounds, textures, shadowInput, occlusion, looks, lighting, overlap);
@@ -798,7 +829,7 @@ export class FaceShading {
     drawFaces();
     gl.disable(gl.POLYGON_OFFSET_FILL);
     if (nearGlass !== null) {
-      this.glass.draw(view, buffers, s, null, null, table.roughGlass);
+      this.glass.draw(view, buffers, s, null, table.roughGlass);
     }
     this.unbindSurface();
     return nearGlass;
@@ -980,7 +1011,14 @@ export class FaceShading {
       return;
     }
     const gl = this.gl;
-    const overlap = this.overlap.prepare(view, buffers, buffers.faceBodies, this.lookTexture.texture, null, null);
+    const overlap = this.overlap.prepare(
+      view,
+      buffers,
+      buffers.faceBodies,
+      this.lookTexture.texture,
+      null,
+      view.target.framebuffer,
+    );
     const u = p.uniforms;
     gl.useProgram(p.handle);
     gl.uniformMatrix4fv(u.uViewProjection, false, view.viewProjection);

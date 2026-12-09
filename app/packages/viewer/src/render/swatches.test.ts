@@ -194,12 +194,15 @@ describe('the swatches of a renderer', () => {
     const swatch = renderer.lookSwatch(look('glassTinted'), 8);
     const frame = cubeFrame(fake.gl);
     drawFrame(renderer, frame);
+    let frames = 1;
     while (renderer.pending) {
       drawFrame(renderer, frame);
+      frames++;
     }
     await expect(swatch).resolves.toBe('data:image/png;base64,');
     expect(fake.used).toContain(IMAGE_FRAGMENT);
-    expect(fake.calls.filter((call) => call === 'blitFramebuffer')).toHaveLength(GLASS_LAYERS);
+    // The layers of the glass over its backdrop, and the two copies that resolve each multisampled frame of the view.
+    expect(fake.calls.filter((call) => call === 'blitFramebuffer')).toHaveLength(GLASS_LAYERS + 2 * frames);
   });
 
   it('rejects a swatch of no size, and the waiting ones when disposed', async () => {

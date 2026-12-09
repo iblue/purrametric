@@ -54,7 +54,7 @@ export class ShadowMap {
   /**
    * Renders the depth of what `drawFaces` draws as seen through `viewProjection`, without what `section` cuts away (so
    * that light falls into the cut); only clears the map (everything lit) without `shadows` or while the program is
-   * being compiled. Leaves the default framebuffer bound with the viewport at `width` × `height` and the depth test at
+   * being compiled. Leaves `framebuffer` (the frame's) bound with the viewport at `width` × `height` and the depth test at
    * LEQUAL.
    *
    * # Cost
@@ -62,6 +62,7 @@ export class ShadowMap {
    */
   render(
     viewProjection: Mat4,
+    framebuffer: WebGLFramebuffer | null,
     width: number,
     height: number,
     section: SectionPlane,
@@ -75,7 +76,7 @@ export class ShadowMap {
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     if (program === null || !shadows) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
       gl.viewport(0, 0, width, height);
       return;
     }
@@ -88,7 +89,7 @@ export class ShadowMap {
     gl.uniform4fv(program.uniforms.uSection, section);
     drawFaces();
     gl.disable(gl.POLYGON_OFFSET_FILL);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.viewport(0, 0, width, height);
     gl.depthFunc(gl.LEQUAL);
   }
