@@ -1887,6 +1887,7 @@ pub trait OperationsWorld {
     /// use std::sync::Arc;
     ///
     /// use pm_analysis::prelude::*;
+    /// use pm_face_algorithms::prelude::*;
     /// use pm_geometry::{BlendSection, Curve, Frame, Law, Line, Plane};
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::Vec3;
@@ -1895,6 +1896,7 @@ pub trait OperationsWorld {
     ///     BlendCell, BlendChainSpec, BlendOptions, FaceImage, LocalOperationError, ProfileLoop, ProfileSegment,
     ///     SectionCourses, SkinCell, SweepCell, SweepEnd,
     /// };
+    /// use pm_oriented_geometry::prelude::*;
     /// use pm_topology::{BlendKind, Direction, World};
     ///
     /// # fn named(token: Token, n: u32) -> Name {
@@ -1954,7 +1956,10 @@ pub trait OperationsWorld {
     ///     .expect("a radius of 2 fits a cube of 10")
     ///     .faces[0];
     ///
-    /// // The top moved up by 3: the round follows it with its radius, the cube is 13 high less the round.
+    /// // The top moved up by 3: the round follows it with its radius, the cube is 13 high less the round. The blend gave
+    /// // the top a new face.
+    /// let top = world.body(body).faces().find(|f| f.blend().is_none() && f.normal(f.inner_point()).z > 0.5);
+    /// let top = top.expect("the top").id();
     /// let up = |_| FaceImage::offset(3.0);
     /// let keep = |cell: SkinCell<'_>| match cell {
     ///     SkinCell::Body => named(Token::Body, 1),
