@@ -1,0 +1,1272 @@
+//! The assembly document of a session: its history of documents, the part edited in context, the exploded view shown
+//! and the meshes sent per definition; and the requests of an assembly, from the wire to the document and back.
+//!
+//! A change of the assembly is a new document (a cheap clone) regenerated and pushed as a step of the history. While a
+//! part is edited in context, the requests of a part act on its definition and every change of the part is a step of
+//! the assembly's history, which undo and redo walk within the edit and across it once it ended.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use pm_analysis::MeshQuality;
+use pm_assembly::{
+    AssemblyDocument, AssemblyError, BomStructure, Built, ComponentSettings, Content, DefinitionId, ExplodeMotion,
+    Incoming, MirrorPlane, Moved, Occurrence, OccurrencePath, OccurrenceReference, Origin, Pose, Shown, Source,
+};
+use pm_features::{AxisChoice as KernelAxisChoice, FeaturesReference, Need, Part, PatternLayout};
+use pm_naming::{Name, Reference};
+use pm_numerics::{Transform, Vec3};
+use pm_protocol::assembly::{
+    AssemblyRequest, AssemblyView, BomRowView, BomStructureView, ComponentMirrorSpec, ComponentMirrorView,
+    ComponentMotion, ComponentPatternLayout, ComponentPatternSpec, ComponentPatternView, ComponentSource,
+    DefinitionFailureView, DefinitionKind, DefinitionMeshes, DefinitionView, ExplodeMotionView, ExplodeStepView,
+    ExplodedViewView, InContextView, LibrarySource, MirrorPlaneSpec, MovedView, OccurrenceReferenceView,
+    OccurrenceView, OriginView, PoseView, ShownBodyView,
+};
+use pm_protocol::feature::{AxisChoice, InstanceIndex};
+use pm_protocol::model::ViewKind;
+use pm_protocol::part::ReplyBody;
+use pm_protocol::{EnvelopeWriter, NameId};
+use serde::Deserialize;
+
+use super::{Document, History, SessionConfig, SessionState, Step, new_part};
+use crate::appearance::{kernel_look, look_view};
+use crate::errors::{ExplodeMissing, Refusal, error_view};
+use crate::features::{
+    axis_view, circular_view, kernel_base_axis, kernel_circular, kernel_linear, kernel_plane, kernel_second,
+    linear_view, second_view, wire_plane,
+};
+use crate::file::assembly::{ASSEMBLY_FORMAT, AssemblyFileError, canonical, read_assembly, write_assembly};
+use crate::file::{PART_FORMAT, open_part, write_part};
+use crate::names::NameTable;
+use crate::sketch::known;
+use crate::views::{ViewCache, mesh_quality};
+
+/// A step of the assembly's history: the document, and for a step made editing a part in context that definition
+/// and its part with the failure of its regeneration up to its rollback marker.
+#[derive(Clone)]
+struct AssemblyStep {
+    document: AssemblyDocument,
+    edited: Option<(DefinitionId, Step)>,
+}
+
+/// A part edited in context.
+///
+/// Invariant: the last `made` steps of the history up to the current one were made editing `definition`; with none
+/// made, `start` is the part as the current step holds it. Established by the request that starts the edit and kept
+/// by [`AssemblyState::push_edited`], [`AssemblyState::undo`] and [`AssemblyState::redo`].
+#[derive(Clone)]
+pub(super) struct InContext {
+    path: OccurrencePath,
+    definition: DefinitionId,
+    start: Step,
+    made: usize,
+}
+
+/// What the UI holds of the meshes of a definition: the build they show, at which quality, and the view's cache.
+#[derive(Clone)]
+struct Sent {
+    built: Arc<Built>,
+    quality: MeshQuality,
+    cache: ViewCache,
+}
+
+/// The assembly of a session.
+///
+/// Invariants: every document of the history is regenerated; `exploded` names an exploded view of the current root or
+/// none. Established by [`AssemblyState::new`] and kept by every request.
+///
+/// # Cost
+/// A clone is O(1): the history and the meshes sent are shared.
+#[derive(Clone)]
+pub(super) struct AssemblyState {
+    history: History<AssemblyStep>,
+    editing: Option<InContext>,
+    exploded: Option<Name>,
+    sent: Arc<BTreeMap<DefinitionId, Sent>>,
+}
+
+impl AssemblyState {
+    /// The state of an assembly that was just regenerated, without an edit in context.
+    fn new(document: AssemblyDocument) -> AssemblyState {
+        AssemblyState {
+            history: History::new(AssemblyStep { document, edited: None }),
+            editing: None,
+            exploded: None,
+            sent: Arc::default(),
+        }
+    }
+
+    /// The current document.
+    fn document(&self) -> &AssemblyDocument {
+        &self.history.current().document
+    }
+
+    /// The part edited in context, if one is.
+    pub(super) fn editing(&self) -> Option<&InContext> {
+        self.editing.as_ref()
+    }
+
+    /// The applied step of the part edited in context; none outside an edit.
+    pub(super) fn edited_step(&self) -> Option<Step> {
+        let editing = self.editing.as_ref()?;
+        Some(match editing.made {
+            0 => editing.start.clone(),
+            _ => {
+                let (_, step) = self
+                    .history
+                    .current()
+                    .edited
+                    .as_ref()
+                    .expect("a step made in the edit holds its part");
+                step.clone()
+            }
+        })
+    }
+
+    /// Makes `step` the applied part of the edit: the current document with that part in its definition, regenerated,
+    /// as a new step of the history.
+    ///
+    /// # Preconditions
+    /// A part is edited in context.
+    pub(super) fn push_edited(&mut self, step: Step) {
+        let editing = self.editing.as_mut().expect("a part is edited in context");
+        let mut document = self.history.current().document.clone();
+        document
+            .set_part(editing.definition, step.part.clone())
+            .expect("the definition edited in context is a part of the document");
+        document.regenerate();
+        self.history.push(AssemblyStep {
+            document,
+            edited: Some((editing.definition, step)),
+        });
+        editing.made += 1;
+    }
+
+    /// Pushes a regenerated document made outside an edit in context.
+    fn push(&mut self, document: AssemblyDocument) {
+        self.history.push(AssemblyStep { document, edited: None });
+        self.keep_exploded();
+    }
+
+    /// Pushes a regenerated document whose part `definition` changed in the edit in context, with its part step.
+    fn push_in_edit(&mut self, document: AssemblyDocument, definition: DefinitionId) {
+        let mut part = document
+            .definition(definition)
+            .part()
+            .expect("the definition edited in context is a part")
+            .clone();
+        let failure = part.update().err();
+        let editing = self.editing.as_mut().expect("a part is edited in context");
+        self.history.push(AssemblyStep {
+            document,
+            edited: Some((definition, Step { part, failure })),
+        });
+        editing.made += 1;
+    }
+
+    /// Drops the exploded view shown if the current root has it no longer.
+    fn keep_exploded(&mut self) {
+        let root = self.history.current().document.root_assembly();
+        if self
+            .exploded
+            .as_ref()
+            .is_some_and(|view| !root.explodes().iter().any(|v| v.name == *view))
+        {
+            self.exploded = None;
+        }
+    }
+
+    /// Whether undo can go back: in an edit in context, to the step before one made in it.
+    pub(super) fn can_undo(&self) -> bool {
+        match &self.editing {
+            Some(editing) => editing.made > 0 && self.history.can_undo(),
+            None => self.history.can_undo(),
+        }
+    }
+
+    /// Whether redo can go forward: in an edit in context, to a step made editing the same definition.
+    pub(super) fn can_redo(&self) -> bool {
+        match &self.editing {
+            Some(editing) => self
+                .history
+                .next()
+                .is_some_and(|next| next.edited.as_ref().is_some_and(|(d, _)| *d == editing.definition)),
+            None => self.history.can_redo(),
+        }
+    }
+
+    /// Goes back one step; false, and nothing changes, if [`AssemblyState::can_undo`] is false.
+    pub(super) fn undo(&mut self) -> bool {
+        let can = self.can_undo();
+        if can {
+            self.history.undo();
+            if let Some(editing) = &mut self.editing {
+                editing.made -= 1;
+            }
+            self.keep_exploded();
+        }
+        can
+    }
+
+    /// Goes forward one step; false, and nothing changes, if [`AssemblyState::can_redo`] is false.
+    pub(super) fn redo(&mut self) -> bool {
+        let can = self.can_redo();
+        if can {
+            self.history.redo();
+            if let Some(editing) = &mut self.editing {
+                editing.made += 1;
+            }
+            self.keep_exploded();
+        }
+        can
+    }
+}
+
+/// The `format` of a file, read before the rest to tell a part file from an assembly file.
+#[derive(Deserialize)]
+struct Format {
+    format: String,
+}
+
+impl SessionState {
+    /// Carries out a request of an assembly.
+    ///
+    /// # Errors
+    /// [`Refusal::WrongState`] with `AssemblyOpen` for a request of an assembly while the session holds a part, with
+    /// `InContextClosed` for a change of the assembly while a part is edited in context, with `InContextOpen` for a
+    /// request of the edit outside one; [`Refusal::Assembly`] for an edit the document refuses; those of reading a
+    /// file and of the names and numbers of the request.
+    pub(super) fn assembly_request(
+        &mut self,
+        request: &AssemblyRequest,
+        config: &SessionConfig,
+        writer: &mut EnvelopeWriter,
+    ) -> Result<ReplyBody, Refusal> {
+        match request {
+            AssemblyRequest::NewAssembly { label, quality } => {
+                let quality = mesh_quality(*quality)?;
+                let mut document = AssemblyDocument::new(label.clone());
+                document.regenerate();
+                self.open_assembly(document);
+                Ok(self.assembly_body(quality, writer))
+            }
+            AssemblyRequest::OpenAssembly { content, quality } => {
+                let quality = mesh_quality(*quality)?;
+                let mut document = read_assembly(content, self.fonts.as_ref(), config.sink.clone())?;
+                document.regenerate();
+                self.open_assembly(document);
+                Ok(self.assembly_body(quality, writer))
+            }
+            AssemblyRequest::SaveAssembly => Ok(ReplyBody::AssemblyFile {
+                content: write_assembly(self.assembly()?.document()),
+            }),
+            AssemblyRequest::InsertComponent { source, at, quality } => {
+                let incoming = self.incoming(source, config)?;
+                self.change(*quality, writer, |document, _| {
+                    document
+                        .insert_component(incoming, Pose::translation(Vec3::from(*at)), &canonical)
+                        .map(|_| ())
+                        .map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::NewComponent { label, at, quality } => {
+                let quality = mesh_quality(*quality)?;
+                let mut document = self.unedited()?.clone();
+                let incoming = Incoming::Part {
+                    part: Box::new(new_part(config)),
+                    label: label.clone(),
+                    source: None,
+                };
+                let name = document
+                    .insert_component(incoming, Pose::translation(Vec3::from(*at)), &canonical)
+                    .map_err(Refusal::Assembly)?;
+                let fixed = ComponentSettings {
+                    fixed: Some(true),
+                    ..ComponentSettings::default()
+                };
+                document.set_component(&name, fixed).map_err(Refusal::Assembly)?;
+                document.regenerate();
+                self.assembly_mut()?.push(document);
+                self.edit_in_context(OccurrencePath::top(name))?;
+                Ok(self.in_context_body(quality, writer))
+            }
+            AssemblyRequest::MakeIndependent { component, quality } => {
+                let name = known(*component, &self.names)?;
+                self.change(*quality, writer, |document, _| {
+                    document.make_independent(&name).map(|_| ()).map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::SetComponent {
+                component,
+                fixed,
+                suppressed,
+                hidden,
+                look,
+                quality,
+            } => {
+                let name = known(*component, &self.names)?;
+                let appearance = match look {
+                    Some(change) => Some(match &change.look {
+                        Some(view) => {
+                            let look = kernel_look(view);
+                            look.check().map_err(Refusal::Look)?;
+                            Some(look)
+                        }
+                        None => None,
+                    }),
+                    None => None,
+                };
+                let settings = ComponentSettings {
+                    fixed: *fixed,
+                    suppressed: *suppressed,
+                    hidden: *hidden,
+                    appearance,
+                };
+                self.change(*quality, writer, |document, _| {
+                    document.set_component(&name, settings).map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::DeleteComponents { components, quality } => {
+                let names = components
+                    .iter()
+                    .map(|&id| known(id, &self.names))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.change(*quality, writer, |document, _| {
+                    document.delete_components(&names).map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::ReplaceDefinition {
+                component,
+                source,
+                quality,
+            } => {
+                let name = known(*component, &self.names)?;
+                let incoming = self.incoming(source, config)?;
+                self.change(*quality, writer, |document, _| {
+                    document
+                        .replace_definition(&name, incoming, &canonical)
+                        .map(|_| ())
+                        .map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::MoveComponent {
+                component,
+                motion,
+                quality,
+            } => {
+                let name = known(*component, &self.names)?;
+                let motion = Pose::new(component_motion(motion)?);
+                self.change(*quality, writer, |document, _| {
+                    let pose = document.component(&name).map_err(Refusal::Assembly)?.pose;
+                    document
+                        .move_component(&name, pose.then(&motion))
+                        .map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::AddComponentPattern { spec, quality } => {
+                self.change(*quality, writer, |document, names| {
+                    let (seeds, layout, carriers, skipped) = kernel_pattern(spec, document, names)?;
+                    document
+                        .add_pattern(seeds, layout, carriers, skipped)
+                        .map(|_| ())
+                        .map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::EditComponentPattern { pattern, spec, quality } => {
+                let pattern = known(*pattern, &self.names)?;
+                self.change(*quality, writer, |document, names| {
+                    let (seeds, layout, carriers, skipped) = kernel_pattern(spec, document, names)?;
+                    document
+                        .edit_pattern(&pattern, seeds, layout, carriers, skipped)
+                        .map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::AddComponentMirror { spec, quality } => {
+                self.change(*quality, writer, |document, names| {
+                    let (seeds, plane) = kernel_mirror(spec, document, names)?;
+                    document.add_mirror(seeds, plane).map(|_| ()).map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::EditComponentMirror { mirror, spec, quality } => {
+                let mirror = known(*mirror, &self.names)?;
+                self.change(*quality, writer, |document, names| {
+                    let (seeds, plane) = kernel_mirror(spec, document, names)?;
+                    document.edit_mirror(&mirror, seeds, plane).map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::DeleteAssemblyObject { name, quality } => {
+                let name = known(*name, &self.names)?;
+                self.change(*quality, writer, |document, _| {
+                    document.delete_object(&name).map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::AddExplodedView { quality } => self.change(*quality, writer, |document, _| {
+                document.add_exploded_view();
+                Ok(())
+            }),
+            AssemblyRequest::EditExplodeStep {
+                view,
+                step,
+                moved,
+                motion,
+                quality,
+            } => {
+                let view = known(*view, &self.names)?;
+                let step = step.map(|id| known(id, &self.names)).transpose()?;
+                let moved = moved
+                    .iter()
+                    .map(|m| kernel_moved(m, &self.names))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let motion = kernel_explode_motion(motion);
+                self.change(*quality, writer, |document, _| {
+                    document
+                        .set_explode_step(&view, step.as_ref(), moved, motion)
+                        .map(|_| ())
+                        .map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::ShowExploded { view, quality } => {
+                let quality = mesh_quality(*quality)?;
+                let view = view.map(|id| known(id, &self.names)).transpose()?;
+                let assembly = self.assembly_mut()?;
+                if let Some(view) = &view
+                    && !assembly
+                        .document()
+                        .root_assembly()
+                        .explodes()
+                        .iter()
+                        .any(|v| v.name == *view)
+                {
+                    return Err(Refusal::Assembly(AssemblyError::UnknownName { name: view.clone() }));
+                }
+                assembly.exploded = view;
+                Ok(self.assembly_body(quality, writer))
+            }
+            AssemblyRequest::Bom { structure } => {
+                let structure = match structure {
+                    BomStructureView::TopLevel => BomStructure::TopLevel,
+                    BomStructureView::PartsOnly => BomStructure::PartsOnly,
+                    BomStructureView::Indented => BomStructure::Indented,
+                };
+                let rows = self
+                    .assembly()?
+                    .document()
+                    .bom(structure)
+                    .into_iter()
+                    .map(|row| BomRowView {
+                        level: row.level,
+                        definition: row.definition.0,
+                        quantity: row.quantity,
+                        volume: row.volume,
+                    })
+                    .collect();
+                Ok(ReplyBody::Bom { rows })
+            }
+            AssemblyRequest::EditInContext { path, quality } => {
+                let quality = mesh_quality(*quality)?;
+                let path = occurrence_path(path, &self.names)?;
+                self.edit_in_context(path)?;
+                Ok(self.in_context_body(quality, writer))
+            }
+            AssemblyRequest::ExitInContext { quality } => {
+                let quality = mesh_quality(*quality)?;
+                self.closed()?;
+                let assembly = self.assembly_mut()?;
+                if assembly.editing.take().is_none() {
+                    return Err(Refusal::WrongState("InContextOpen"));
+                }
+                Ok(self.assembly_body(quality, writer))
+            }
+            AssemblyRequest::AddInContextPlane { source, quality } => {
+                let quality = mesh_quality(*quality)?;
+                self.closed()?;
+                let assembly = self.assembly()?;
+                let editing = assembly.editing.as_ref().ok_or(Refusal::WrongState("InContextOpen"))?;
+                let (path, definition) = (editing.path.clone(), editing.definition);
+                let mut document = assembly.document().clone();
+                let source = occurrence_reference(source, &document, &self.names)?;
+                document
+                    .add_in_context_plane(&path, &source)
+                    .map_err(Refusal::Assembly)?;
+                document.regenerate();
+                self.assembly_mut()?.push_in_edit(document, definition);
+                Ok(self.in_context_body(quality, writer))
+            }
+            AssemblyRequest::UpdateInContext { definition, quality } => {
+                let quality = mesh_quality(*quality)?;
+                self.closed()?;
+                let definition = DefinitionId(*definition);
+                let assembly = self.assembly()?;
+                let mut document = assembly.document().clone();
+                let editing = assembly.editing.as_ref().map(|e| e.definition);
+                if editing.is_some_and(|edited| edited != definition) {
+                    return Err(Refusal::WrongState("InContextClosed"));
+                }
+                // The sources that no longer resolve are problems of every view, as long as they stay lost.
+                document.update_in_context(definition).map_err(Refusal::Assembly)?;
+                document.regenerate();
+                let assembly = self.assembly_mut()?;
+                match editing {
+                    Some(edited) => {
+                        assembly.push_in_edit(document, edited);
+                        Ok(self.in_context_body(quality, writer))
+                    }
+                    None => {
+                        assembly.push(document);
+                        Ok(self.assembly_body(quality, writer))
+                    }
+                }
+            }
+            AssemblyRequest::UpdateFromLibrary {
+                definition,
+                content,
+                hash,
+                quality,
+            } => {
+                let library = self
+                    .assembly()?
+                    .document()
+                    .find(DefinitionId(*definition))
+                    .and_then(|d| d.source.as_ref())
+                    .map(|s| s.library.clone())
+                    .ok_or(Refusal::Assembly(AssemblyError::DefinitionMissing {
+                        definition: DefinitionId(*definition),
+                    }))?;
+                let source = kernel_source(&LibrarySource {
+                    library,
+                    hash: hash.clone(),
+                })?;
+                let incoming = self.incoming_file(content, String::new(), None, config)?;
+                self.change(*quality, writer, |document, _| {
+                    document
+                        .update_from_library(DefinitionId(*definition), incoming, source, &canonical)
+                        .map_err(Refusal::Assembly)
+                })
+            }
+            AssemblyRequest::ExportDefinition { definition } => {
+                let document = self.assembly()?.document();
+                let id = DefinitionId(*definition);
+                let found = document
+                    .find(id)
+                    .ok_or(Refusal::Assembly(AssemblyError::DefinitionMissing { definition: id }))?;
+                match &found.content {
+                    Content::Part(part) => Ok(ReplyBody::DefinitionFile {
+                        content: write_part(part),
+                        assembly: false,
+                    }),
+                    Content::Assembly(_) => Ok(ReplyBody::DefinitionFile {
+                        content: write_assembly(&document.extract(id)),
+                        assembly: true,
+                    }),
+                    Content::Mirror { .. } => Err(Refusal::Assembly(AssemblyError::ContentKind { definition: id })),
+                }
+            }
+        }
+    }
+
+    /// Replaces the session's document by the regenerated assembly `document`.
+    fn open_assembly(&mut self, document: AssemblyDocument) {
+        self.sketch = None;
+        self.subd = None;
+        self.previewed = None;
+        self.document = Document::Assembly(Box::new(AssemblyState::new(document)));
+    }
+
+    /// The session's assembly.
+    ///
+    /// # Errors
+    /// [`Refusal::WrongState`] with `AssemblyOpen` while the session holds a part.
+    fn assembly(&self) -> Result<&AssemblyState, Refusal> {
+        match &self.document {
+            Document::Assembly(assembly) => Ok(assembly),
+            Document::Part(_) => Err(Refusal::WrongState("AssemblyOpen")),
+        }
+    }
+
+    /// The session's assembly, to change.
+    ///
+    /// # Errors
+    /// As [`SessionState::assembly`].
+    fn assembly_mut(&mut self) -> Result<&mut AssemblyState, Refusal> {
+        match &mut self.document {
+            Document::Assembly(assembly) => Ok(assembly),
+            Document::Part(_) => Err(Refusal::WrongState("AssemblyOpen")),
+        }
+    }
+
+    /// The current document, which a change of the assembly starts from.
+    ///
+    /// # Errors
+    /// As [`SessionState::assembly`]; [`Refusal::WrongState`] with `InContextClosed` while a part is edited in
+    /// context.
+    fn unedited(&self) -> Result<&AssemblyDocument, Refusal> {
+        let assembly = self.assembly()?;
+        if assembly.editing.is_some() {
+            return Err(Refusal::WrongState("InContextClosed"));
+        }
+        Ok(assembly.document())
+    }
+
+    /// Applies `change` to a copy of the current document, regenerates it, makes it a step of the history and
+    /// replies with the assembly at `quality`.
+    ///
+    /// # Errors
+    /// Those of [`SessionState::unedited`], of the quality, and of `change`.
+    fn change(
+        &mut self,
+        quality: Option<pm_protocol::model::MeshQualityView>,
+        writer: &mut EnvelopeWriter,
+        change: impl FnOnce(&mut AssemblyDocument, &NameTable) -> Result<(), Refusal>,
+    ) -> Result<ReplyBody, Refusal> {
+        let quality = mesh_quality(quality)?;
+        let mut document = self.unedited()?.clone();
+        change(&mut document, &self.names)?;
+        document.regenerate();
+        self.assembly_mut()?.push(document);
+        Ok(self.assembly_body(quality, writer))
+    }
+
+    /// Starts editing the part at the end of `path` in context.
+    ///
+    /// # Errors
+    /// Those of [`SessionState::unedited`]; [`Refusal::Assembly`] if the path does not end in a part.
+    fn edit_in_context(&mut self, path: OccurrencePath) -> Result<(), Refusal> {
+        let document = self.unedited()?;
+        let (definition, _) = document.part_occurrence(&path).map_err(Refusal::Assembly)?;
+        let mut part = document
+            .definition(definition)
+            .part()
+            .expect("a part occurrence places a part")
+            .clone();
+        let failure = part.update().err();
+        self.assembly_mut()?.editing = Some(InContext {
+            path,
+            definition,
+            start: Step { part, failure },
+            made: 0,
+        });
+        Ok(())
+    }
+
+    /// The definition a request brings.
+    ///
+    /// # Errors
+    /// Those of reading the file; [`Refusal::BadRequest`] for a hash that is no 16 hexadecimal digits.
+    fn incoming(&self, source: &ComponentSource, config: &SessionConfig) -> Result<Incoming, Refusal> {
+        match source {
+            ComponentSource::File {
+                content,
+                label,
+                library,
+            } => {
+                let source = library.as_ref().map(kernel_source).transpose()?;
+                self.incoming_file(content, label.clone(), source, config)
+            }
+            ComponentSource::Existing { definition } => Ok(Incoming::Existing(DefinitionId(*definition))),
+        }
+    }
+
+    /// The definition a part or an assembly file brings, labelled `label` (an assembly keeps its root's label) and
+    /// taken from `source`.
+    ///
+    /// # Errors
+    /// [`Refusal::AssemblyFile`] with [`AssemblyFileError::Format`] for content that is neither; those of reading
+    /// the file.
+    fn incoming_file(
+        &self,
+        content: &str,
+        label: String,
+        source: Option<Source>,
+        config: &SessionConfig,
+    ) -> Result<Incoming, Refusal> {
+        let format: Format =
+            serde_json::from_str(content).map_err(|_| Refusal::AssemblyFile(AssemblyFileError::Format))?;
+        if format.format == PART_FORMAT {
+            let part = open_part(content, self.fonts.as_ref(), config.sink.clone())?;
+            Ok(Incoming::Part {
+                part: Box::new(part),
+                label,
+                source,
+            })
+        } else if format.format == ASSEMBLY_FORMAT {
+            let mut document = read_assembly(content, self.fonts.as_ref(), config.sink.clone())?;
+            let root = document.root();
+            document.set_source(root, source).map_err(Refusal::Assembly)?;
+            Ok(Incoming::Document(document))
+        } else {
+            Err(Refusal::AssemblyFile(AssemblyFileError::Format))
+        }
+    }
+
+    /// The reply of a change of the assembly: the assembly and the meshes of definitions that changed, at `quality`.
+    pub(super) fn assembly_body(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
+        let meshes = self.definition_meshes(quality, writer);
+        ReplyBody::Assembly {
+            assembly: Box::new(self.assembly_view()),
+            meshes,
+        }
+    }
+
+    /// The reply in an edit in context: the assembly, its meshes, the part and its main view, at `quality`.
+    fn in_context_body(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
+        let meshes = self.definition_meshes(quality, writer);
+        let assembly = Box::new(self.assembly_view());
+        let views = vec![self.main_view(quality, writer)];
+        ReplyBody::InContext {
+            assembly,
+            meshes,
+            part: self.part_view(),
+            views,
+        }
+    }
+
+    /// The changes of the meshes of every definition whose build or quality differs from what the UI holds; what the
+    /// UI holds of a definition the document no longer has is forgotten.
+    ///
+    /// # Cost
+    /// The update of the view of each changed definition ([`ViewCache::update`]); O(definitions) for the others.
+    fn definition_meshes(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> Vec<DefinitionMeshes> {
+        let Document::Assembly(assembly) = &mut self.document else {
+            panic!("the meshes of definitions are sent for an assembly");
+        };
+        let document = &assembly.history.current().document;
+        let sent = Arc::make_mut(&mut assembly.sent);
+        sent.retain(|id, _| document.find(*id).is_some());
+        let mut meshes = Vec::new();
+        for (id, definition) in document.definitions() {
+            let Some(built) = document.built(id) else {
+                continue;
+            };
+            let held = sent.get(&id);
+            // A quality is positive and finite, so `==` meets no NaN and no zero of either sign.
+            if held.is_some_and(|held| Arc::ptr_eq(&held.built, built) && held.quality == quality) {
+                continue;
+            }
+            let part: Option<&Part> = match definition.content {
+                Content::Part(_) => definition.part(),
+                Content::Mirror { of } => document.definition(of).part(),
+                Content::Assembly(_) => None,
+            };
+            let Some(part) = part else {
+                continue;
+            };
+            // Only the bodies are shown in an assembly: the sketches, planes and points of a part are its own.
+            let hidden: Vec<&Name> = match definition.content {
+                Content::Part(_) => part.features().iter().map(|f| f.name()).collect(),
+                Content::Mirror { .. } | Content::Assembly(_) => Vec::new(),
+            };
+            let mut cache = held.map_or_else(|| ViewCache::new(ViewKind::Main), |held| held.cache.clone());
+            let view = cache.update(
+                &built.state,
+                &hidden,
+                part.appearance(),
+                quality,
+                &mut self.names,
+                writer,
+            );
+            sent.insert(
+                id,
+                Sent {
+                    built: built.clone(),
+                    quality,
+                    cache,
+                },
+            );
+            meshes.push(DefinitionMeshes { definition: id.0, view });
+        }
+        meshes
+    }
+
+    /// The assembly as the tree and the views show it.
+    ///
+    /// # Preconditions
+    /// The session holds an assembly.
+    ///
+    /// # Cost
+    /// The occurrences of the root ([`AssemblyDocument::occurrences`]) and, with an exploded view shown, its poses
+    /// ([`AssemblyDocument::shown`]); a resolution per in-context link.
+    fn assembly_view(&mut self) -> AssemblyView {
+        let Document::Assembly(assembly) = &self.document else {
+            panic!("the view of an assembly is made of an assembly");
+        };
+        let names = &mut self.names;
+        let document = assembly.document();
+        let root = document.root_assembly();
+        let mut problems = Vec::new();
+        let definitions = document
+            .definitions()
+            .map(|(id, definition)| DefinitionView {
+                id: id.0,
+                label: definition.label.clone(),
+                kind: match definition.content {
+                    Content::Part(_) => DefinitionKind::Part,
+                    Content::Assembly(_) => DefinitionKind::Assembly,
+                    Content::Mirror { of } => DefinitionKind::Mirror { of: of.0 },
+                },
+                source: definition.source.as_ref().map(|s| LibrarySource {
+                    library: s.library.clone(),
+                    hash: format!("{:016x}", s.hash),
+                }),
+                failure: document
+                    .built(id)
+                    .and_then(|b| b.failure.as_ref())
+                    .map(|failure| DefinitionFailureView {
+                        feature: match failure {
+                            pm_assembly::BuildFailure::Feature(f) => Some(names.id(&f.feature_name)),
+                            pm_assembly::BuildFailure::Image(_) => None,
+                        },
+                        error: error_view(failure, names),
+                    }),
+            })
+            .collect();
+        let occurrences = document.occurrences();
+        problems.extend(occurrences.problems.iter().map(|p| error_view(p, names)));
+        let exploded = match &assembly.exploded {
+            Some(view) => match document.shown(view) {
+                Ok(exploded) => {
+                    for (step, moved) in &exploded.missing {
+                        problems.push(error_view(&ExplodeMissing { step, moved }, names));
+                    }
+                    Some(exploded.shown)
+                }
+                Err(error) => {
+                    problems.push(error_view(&error, names));
+                    None
+                }
+            },
+            None => None,
+        };
+        let mut shown = exploded.iter().flatten();
+        let occurrence_views = occurrences
+            .list
+            .iter()
+            .map(|occurrence| {
+                let at = match occurrence.suppressed {
+                    true => None,
+                    false => exploded.as_ref().map(|_| {
+                        let at = shown
+                            .next()
+                            .expect("an exploded view shows every occurrence not suppressed");
+                        debug_assert!(at.path == occurrence.path);
+                        at
+                    }),
+                };
+                occurrence_view(occurrence, at, names)
+            })
+            .collect();
+        for link in root.links() {
+            if let Err(error) = document.resolve(&link.source, Need::One) {
+                let lost = AssemblyError::InContextLost {
+                    feature: link.feature.clone(),
+                    error: Box::new(error),
+                };
+                problems.push(error_view(&lost, names));
+            }
+        }
+        AssemblyView {
+            root: document.root().0,
+            definitions,
+            occurrences: occurrence_views,
+            patterns: root
+                .patterns()
+                .iter()
+                .map(|p| ComponentPatternView {
+                    name: names.id(&p.name),
+                    spec: pattern_spec(p, names),
+                })
+                .collect(),
+            mirrors: root
+                .mirrors()
+                .iter()
+                .map(|m| ComponentMirrorView {
+                    name: names.id(&m.name),
+                    spec: ComponentMirrorSpec {
+                        seeds: names.ids(&m.seeds),
+                        plane: match &m.plane {
+                            MirrorPlane::Base(plane) => pm_protocol::assembly::MirrorPlaneSpec::Base {
+                                plane: wire_plane(*plane),
+                            },
+                            MirrorPlane::On(on) => MirrorPlaneSpec::On {
+                                source: OccurrenceReferenceView {
+                                    path: names.ids(on.path.names()),
+                                    reference: on.reference.as_ref().map(|r| names.id(r.name())),
+                                },
+                            },
+                        },
+                    },
+                })
+                .collect(),
+            explodes: root
+                .explodes()
+                .iter()
+                .map(|v| ExplodedViewView {
+                    name: names.id(&v.name),
+                    steps: v
+                        .steps
+                        .iter()
+                        .map(|s| ExplodeStepView {
+                            name: names.id(&s.name),
+                            moved: s
+                                .moved
+                                .iter()
+                                .map(|m| MovedView {
+                                    path: names.ids(m.path.names()),
+                                    body: m.body.as_ref().map(|b| names.id(b)),
+                                })
+                                .collect(),
+                            motion: explode_motion_view(&s.motion),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            exploded: assembly.exploded.as_ref().map(|v| names.id(v)),
+            problems,
+            editing: assembly.editing.as_ref().map(|e| InContextView {
+                path: names.ids(e.path.names()),
+                definition: e.definition.0,
+            }),
+            can_undo: assembly.can_undo(),
+            can_redo: assembly.can_redo(),
+        }
+    }
+}
+
+/// The wire form of an occurrence, at its shown pose in an exploded view if one is shown.
+fn occurrence_view(occurrence: &Occurrence, shown: Option<&Shown>, names: &mut NameTable) -> OccurrenceView {
+    let member = &occurrence.member;
+    OccurrenceView {
+        path: names.ids(occurrence.path.names()),
+        definition: member.definition.0,
+        pose: pose_view(shown.map_or(&occurrence.pose, |s| &s.pose)),
+        origin: match &member.origin {
+            Origin::Component { instance } => OriginView::Component { instance: *instance },
+            Origin::PatternInstance { pattern, seed, index } => OriginView::PatternInstance {
+                pattern: names.id(pattern),
+                seed: names.id(seed),
+                index: InstanceIndex {
+                    first: index.0,
+                    second: index.1,
+                },
+            },
+            Origin::Mirrored { mirror, seed } => OriginView::Mirrored {
+                mirror: names.id(mirror),
+                seed: names.id(seed),
+            },
+        },
+        fixed: member.fixed,
+        suppressed: occurrence.suppressed,
+        hidden: occurrence.hidden,
+        look: occurrence.appearance.as_ref().map(look_view),
+        bodies: shown.map_or_else(Vec::new, |s| {
+            s.bodies
+                .iter()
+                .map(|(body, pose)| ShownBodyView {
+                    body: names.id(body),
+                    pose: pose_view(pose),
+                })
+                .collect()
+        }),
+    }
+}
+
+/// The wire form of a pose: the columns of its matrix.
+fn pose_view(pose: &Pose) -> PoseView {
+    PoseView {
+        origin: pose.origin().into(),
+        x: pose.apply_direction(Vec3::X).into(),
+        y: pose.apply_direction(Vec3::Y).into(),
+        z: pose.apply_direction(Vec3::Z).into(),
+    }
+}
+
+/// The rigid motion the UI asks a component to make.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a rotation about an axis of length zero.
+fn component_motion(motion: &ComponentMotion) -> Result<Transform, Refusal> {
+    match *motion {
+        ComponentMotion::Translate { shift } => Ok(Transform::from_translation(Vec3::from(shift))),
+        ComponentMotion::Rotate { origin, axis, angle } => {
+            let axis = Vec3::from(axis)
+                .normalized()
+                .ok_or_else(|| Refusal::BadRequest("a rotation about an axis of length zero".to_string()))?;
+            Ok(Transform::from_rotation_about(Vec3::from(origin), axis, angle))
+        }
+    }
+}
+
+/// The kernel's source of a definition from the library.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a hash that is no 16 hexadecimal digits.
+fn kernel_source(source: &LibrarySource) -> Result<Source, Refusal> {
+    let hash = match source.hash.len() {
+        16 => u64::from_str_radix(&source.hash, 16).ok(),
+        _ => None,
+    }
+    .ok_or_else(|| Refusal::BadRequest(format!("{} is no hash of 16 hexadecimal digits", source.hash)))?;
+    Ok(Source {
+        library: source.library.clone(),
+        hash,
+    })
+}
+
+/// The occurrence path of the names `path`.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for an empty path; those of [`known`].
+fn occurrence_path(path: &[NameId], names: &NameTable) -> Result<OccurrencePath, Refusal> {
+    if path.is_empty() {
+        return Err(Refusal::BadRequest("an empty occurrence path".to_string()));
+    }
+    Ok(OccurrencePath::new(
+        path.iter().map(|&id| known(id, names)).collect::<Result<_, _>>()?,
+    ))
+}
+
+/// The reference to the object `id` of the definition at the end of `path`, made in its final state.
+///
+/// # Errors
+/// [`Refusal::Assembly`] if the path does not reach a built definition or the object is not in it; those of
+/// [`known`].
+fn reference_in(
+    document: &AssemblyDocument,
+    path: &OccurrencePath,
+    id: NameId,
+    names: &NameTable,
+) -> Result<Reference, Refusal> {
+    let occurrence = OccurrenceReference {
+        path: path.clone(),
+        reference: None,
+    };
+    let resolved = document.resolve(&occurrence, Need::One).map_err(Refusal::Assembly)?;
+    let state = resolved
+        .state
+        .ok_or_else(|| Refusal::Assembly(AssemblyError::NotAPart { path: path.clone() }))?;
+    Reference::new(state, known(id, names)?).map_err(|error| {
+        Refusal::Assembly(AssemblyError::Reference {
+            path: path.clone(),
+            error,
+        })
+    })
+}
+
+/// The kernel's reference through an occurrence.
+///
+/// # Errors
+/// Those of [`occurrence_path`] and [`reference_in`].
+fn occurrence_reference(
+    view: &OccurrenceReferenceView,
+    document: &AssemblyDocument,
+    names: &NameTable,
+) -> Result<OccurrenceReference, Refusal> {
+    let path = occurrence_path(&view.path, names)?;
+    let reference = view
+        .reference
+        .map(|id| reference_in(document, &path, id, names))
+        .transpose()?;
+    Ok(OccurrenceReference { path, reference })
+}
+
+/// The kernel's choice of a direction or an axis of a component pattern, chosen in the definition at the end of
+/// `carrier`, or among the assembly's base axes without one.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for an object without a carrier and for a dimension, which names a sketch of a part; those
+/// of [`reference_in`].
+fn carried_axis(
+    choice: &AxisChoice,
+    carrier: Option<&OccurrencePath>,
+    document: &AssemblyDocument,
+    names: &NameTable,
+) -> Result<KernelAxisChoice, Refusal> {
+    match (choice, carrier) {
+        (AxisChoice::Base { axis }, _) => Ok(KernelAxisChoice::Base(kernel_base_axis(*axis))),
+        (AxisChoice::On { reference }, Some(path)) => {
+            Ok(KernelAxisChoice::On(reference_in(document, path, *reference, names)?))
+        }
+        (AxisChoice::On { .. }, None) => Err(Refusal::BadRequest(
+            "a component pattern chooses an object in an occurrence".to_string(),
+        )),
+        (AxisChoice::Dimension { .. }, _) => Err(Refusal::BadRequest(
+            "a component pattern has no dimension as its direction".to_string(),
+        )),
+    }
+}
+
+/// The parts of a component pattern: its seeds, its layout, the carriers of its directions and its skipped
+/// instances.
+type KernelPattern = (Vec<Name>, PatternLayout, Vec<Option<OccurrencePath>>, Vec<(u32, u32)>);
+
+/// The kernel's component pattern of `spec`.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a direction up to a reference, which names objects of a part, and for carriers that
+/// do not match the directions; those of [`carried_axis`].
+fn kernel_pattern(
+    spec: &ComponentPatternSpec,
+    document: &AssemblyDocument,
+    names: &NameTable,
+) -> Result<KernelPattern, Refusal> {
+    let seeds = spec
+        .seeds
+        .iter()
+        .map(|&id| known(id, names))
+        .collect::<Result<Vec<_>, _>>()?;
+    let carriers = spec
+        .carriers
+        .iter()
+        .map(|c| c.as_deref().map(|path| occurrence_path(path, names)).transpose())
+        .collect::<Result<Vec<_>, _>>()?;
+    let directions = match &spec.layout {
+        ComponentPatternLayout::Linear { second: Some(_), .. } => 2,
+        ComponentPatternLayout::Linear { second: None, .. } | ComponentPatternLayout::Circular { .. } => 1,
+    };
+    if carriers.len() != directions {
+        return Err(Refusal::BadRequest(format!(
+            "a component pattern of {directions} directions with {} carriers",
+            carriers.len()
+        )));
+    }
+    let linear = |d: &pm_protocol::feature::LinearDirection, carrier: Option<&OccurrencePath>| {
+        if d.up_to.is_some() {
+            return Err(Refusal::BadRequest(
+                "a component pattern has no direction up to a reference".to_string(),
+            ));
+        }
+        Ok(kernel_linear(
+            d,
+            carried_axis(&d.direction, carrier, document, names)?,
+            None,
+        ))
+    };
+    let layout = match &spec.layout {
+        ComponentPatternLayout::Linear {
+            first,
+            second,
+            seed_only,
+        } => PatternLayout::Linear {
+            first: linear(first, carriers[0].as_ref())?,
+            second: second.as_ref().map(|d| linear(d, carriers[1].as_ref())).transpose()?,
+            seed_only: *seed_only,
+        },
+        ComponentPatternLayout::Circular {
+            axis,
+            flip,
+            first,
+            second,
+        } => PatternLayout::Circular {
+            axis: carried_axis(axis, carriers[0].as_ref(), document, names)?,
+            flip: *flip,
+            first: kernel_circular(first),
+            second: second.as_ref().map(kernel_second),
+        },
+    };
+    let skipped = spec.skip.iter().map(|i| (i.first, i.second)).collect();
+    Ok((seeds, layout, carriers, skipped))
+}
+
+/// The wire form of a component pattern.
+fn pattern_spec(pattern: &pm_assembly::ComponentPattern, names: &mut NameTable) -> ComponentPatternSpec {
+    let layout = match &pattern.layout {
+        PatternLayout::Linear {
+            first,
+            second,
+            seed_only,
+        } => ComponentPatternLayout::Linear {
+            first: linear_view(first, names),
+            second: second.as_ref().map(|d| linear_view(d, names)),
+            seed_only: *seed_only,
+        },
+        PatternLayout::Circular {
+            axis,
+            flip,
+            first,
+            second,
+        } => ComponentPatternLayout::Circular {
+            axis: axis_view(axis, names),
+            flip: *flip,
+            first: circular_view(first),
+            second: second.as_ref().map(second_view),
+        },
+    };
+    ComponentPatternSpec {
+        seeds: names.ids(&pattern.seeds),
+        layout,
+        carriers: pattern
+            .carriers
+            .iter()
+            .map(|c| c.as_ref().map(|path| names.ids(path.names())))
+            .collect(),
+        skip: pattern
+            .skipped
+            .iter()
+            .map(|&(first, second)| InstanceIndex { first, second })
+            .collect(),
+    }
+}
+
+/// The kernel's component mirror of `spec`: its seeds and its plane.
+///
+/// # Errors
+/// Those of [`known`] and [`occurrence_reference`].
+fn kernel_mirror(
+    spec: &ComponentMirrorSpec,
+    document: &AssemblyDocument,
+    names: &NameTable,
+) -> Result<(Vec<Name>, MirrorPlane), Refusal> {
+    let seeds = spec
+        .seeds
+        .iter()
+        .map(|&id| known(id, names))
+        .collect::<Result<Vec<_>, _>>()?;
+    let plane = match &spec.plane {
+        MirrorPlaneSpec::Base { plane } => MirrorPlane::Base(kernel_plane(*plane)),
+        MirrorPlaneSpec::On { source } => MirrorPlane::On(occurrence_reference(source, document, names)?),
+    };
+    Ok((seeds, plane))
+}
+
+/// The kernel's object of an explode step.
+///
+/// # Errors
+/// Those of [`occurrence_path`] and [`known`].
+fn kernel_moved(moved: &MovedView, names: &NameTable) -> Result<Moved, Refusal> {
+    Ok(Moved {
+        path: occurrence_path(&moved.path, names)?,
+        body: moved.body.map(|id| known(id, names)).transpose()?,
+    })
+}
+
+/// The kernel's motion of an explode step.
+fn kernel_explode_motion(motion: &ExplodeMotionView) -> ExplodeMotion {
+    match *motion {
+        ExplodeMotionView::Translate { direction, distance } => ExplodeMotion::Translate {
+            direction: Vec3::from(direction),
+            distance,
+        },
+        ExplodeMotionView::Rotate { origin, axis, angle } => ExplodeMotion::Rotate {
+            origin: Vec3::from(origin),
+            axis: Vec3::from(axis),
+            angle,
+        },
+        ExplodeMotionView::Spread { factor } => ExplodeMotion::Spread { factor },
+    }
+}
+
+/// The wire form of the motion of an explode step.
+fn explode_motion_view(motion: &ExplodeMotion) -> ExplodeMotionView {
+    match *motion {
+        ExplodeMotion::Translate { direction, distance } => ExplodeMotionView::Translate {
+            direction: direction.into(),
+            distance,
+        },
+        ExplodeMotion::Rotate { origin, axis, angle } => ExplodeMotionView::Rotate {
+            origin: origin.into(),
+            axis: axis.into(),
+            angle,
+        },
+        ExplodeMotion::Spread { factor } => ExplodeMotionView::Spread { factor },
+    }
+}

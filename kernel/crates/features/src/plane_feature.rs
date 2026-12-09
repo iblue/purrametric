@@ -5,9 +5,13 @@
 use std::cmp::Ordering;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Line};
+use pm_geometry::{Curve, CurveEval, JointKind, Line};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, cos, sin};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, cos,
+    equal_exact, sin, smallest_exact,
+};
+use pm_operations::BoundaryCurve;
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
@@ -15,7 +19,7 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::plane_choice::{BasePlane, ChosenPlane, PLANE_EXTENT, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::state::{PlaneEntry, RangedCurve};
+use crate::state::{PlaneEntry, RangedCurve, State};
 
 /// How a construction plane is made. Each construction brings its own references and parameters; the same object (a
 /// plane with a name) results from all of them.
@@ -54,7 +58,7 @@ pub enum PlaneDefinition {
     /// Perpendicular to a curve at the place nearest to a point, through that point. The normal is the tangent of the
     /// curve there, in the direction of the curve.
     NormalToCurve {
-        /// The curve: an edge or an entity of a sketch.
+        /// The curve: an edge, an entity of a sketch or a construction curve ([`PlaneFeature::CURVE_KINDS`]).
         curve: Reference,
         /// The point it passes through.
         point: PointChoice,
@@ -74,6 +78,15 @@ pub enum PlaneDefinition {
         angle: f64,
         /// Turn the other way, as for an offset.
         reverse: bool,
+    },
+    /// A plane given as a value, made from no object of the part: e.g. the plane of a face of another component of an
+    /// assembly, taken into the part's coordinates when the part is edited in the assembly. It does not follow
+    /// anything; whoever set it sets it anew.
+    Fixed {
+        /// A point of the plane, in mm, in the coordinates of the part.
+        point: Vec3,
+        /// The unit normal of the plane.
+        normal: Vec3,
     },
 }
 
@@ -233,6 +246,20 @@ impl PlaneInputs<'_, '_> {
         Ok((self.ctx.input().curve_of(hit)?, hit))
     }
 
+    /// The pieces of the curve of the next reference, of the kinds [`PlaneFeature::CURVE_KINDS`], with the object
+    /// ([`State::curve_pieces`]); none for an object without a curve, a point entity.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`]; [`FeatureError::Sketch`] if the entity gives no curve.
+    fn chain(&mut self) -> Result<(Option<Vec<BoundaryCurve>>, Located), FeatureError> {
+        let index = self.index();
+        let hit = self
+            .ctx
+            .resolve_among(index, &PlaneFeature::CURVE_KINDS, Need::One)?
+            .hits[0];
+        Ok((self.ctx.input().curve_pieces(hit)?, hit))
+    }
+
     /// The axis of a line, a circle or an arc.
     ///
     /// # Errors
@@ -270,6 +297,63 @@ impl PlaneInputs<'_, '_> {
     }
 }
 
+/// The unit tangent of the curve `pieces` of the object `hit` at its place nearest to `through`, in the direction of
+/// the curve: the nearest place on each piece ([`CurveEval::project`]); the pieces whose distance lies within the sum
+/// of the tolerances of the nearest piece and of that piece from the smallest are nearest, and their places must be one
+/// within those tolerances. None where the nearest places lie apart (the point determines no place), at a
+/// [`JointKind::Corner`] of a construction curve (the place within the tolerance of the joint), which has two
+/// tangents, and where the derivative vanishes.
+///
+/// # Preconditions
+/// `pieces` are those of `hit` ([`State::curve_pieces`]), at least one.
+///
+/// # Cost
+/// A projection onto every piece; O(points) for the joints of a construction curve.
+fn tangent_nearest(input: &State, hit: Located, pieces: &[BoundaryCurve], through: Vec3) -> Option<Vec3> {
+    let places: Vec<(f64, Vec3, f64)> = pieces
+        .iter()
+        .map(|piece| {
+            let (t, _) = piece.curve.project(through, piece.t0, piece.t1);
+            let at = piece.curve.eval(t);
+            (t, at, (at - through).length())
+        })
+        .collect();
+    let smallest = smallest_exact(
+        places.iter().map(|place| place.2),
+        f64::INFINITY,
+        "the distances to the pieces, an anchor: the pieces within their tolerances of it are taken next",
+    );
+    let first = places
+        .iter()
+        .position(|place| equal_exact(&place.2, &smallest, "the smallest of these distances, found above"))
+        .expect("the smallest distance is one of them");
+    let nearest: Vec<usize> = (0..pieces.len())
+        .filter(|&k| {
+            let tol = pieces[first].tol + pieces[k].tol;
+            match compare_with_tolerance(places[k].2, smallest, tol) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+        })
+        .collect();
+    let at = places[first].1;
+    if !nearest
+        .iter()
+        .all(|&k| places[k].1.coincides(at, pieces[first].tol + pieces[k].tol))
+    {
+        return None;
+    }
+    if let Located::Curve(c) = hit {
+        let entry = input.curve_at(c);
+        let corner = (0..entry.point_names().len())
+            .any(|k| entry.joint(k) == Some(JointKind::Corner) && entry.point(k).coincides(at, entry.tolerance(k)));
+        if corner {
+            return None;
+        }
+    }
+    pieces[first].curve.derivative(places[first].0).normalized()
+}
+
 /// The error of references that determine no plane.
 fn undetermined() -> FeatureError {
     FeatureError::Parameter(ParameterError::PlaneUndetermined)
@@ -291,6 +375,10 @@ pub struct PlaneFeature {
 }
 
 impl PlaneFeature {
+    /// The kinds of objects the curve of a plane normal to a curve takes: an Edge, an entity of a sketch, a
+    /// construction curve.
+    pub const CURVE_KINDS: [EntityKind; 3] = [EntityKind::Edge, EntityKind::SketchEntity, EntityKind::Curve];
+
     /// A plane feature named `name` (e.g. Plane 1, drawn with [`crate::Part::new_feature_name`]), not suppressed and
     /// shown. `flip` reverses the normal of the plane: sketches on it look at it from the other side, and planes offset
     /// from it go the other way.
@@ -325,7 +413,8 @@ impl PlaneFeature {
             | PlaneDefinition::ThreePoints { .. }
             | PlaneDefinition::NormalToLine { .. }
             | PlaneDefinition::NormalToCurve { .. }
-            | PlaneDefinition::Middle { .. } => Vec::new(),
+            | PlaneDefinition::Middle { .. }
+            | PlaneDefinition::Fixed { .. } => Vec::new(),
         }
     }
 
@@ -378,6 +467,7 @@ impl PlaneFeature {
                 };
                 [line].into_iter().chain(other).collect()
             }
+            PlaneDefinition::Fixed { .. } => Vec::new(),
         }
     }
 
@@ -420,6 +510,7 @@ impl PlaneFeature {
                 };
                 [line].into_iter().chain(other).collect()
             }
+            PlaneDefinition::Fixed { .. } => Vec::new(),
         };
         *references
             .into_iter()
@@ -472,15 +563,14 @@ impl PlaneFeature {
                 Ok(ChosenPlane::free(through, axis.direction))
             }
             PlaneDefinition::NormalToCurve { point, .. } => {
-                let (curve, hit) = inputs.curve()?;
-                let Some((curve, t0, t1)) = curve else {
+                let (pieces, hit) = inputs.chain()?;
+                let Some(pieces) = pieces else {
                     return Err(FeatureError::Parameter(ParameterError::NoCurve {
                         object: inputs.ctx.input().name_of(hit),
                     }));
                 };
                 let through = inputs.point(point)?;
-                let (t, _) = curve.project(through, t0, t1);
-                let tangent = curve.derivative(t).normalized().ok_or_else(undetermined)?;
+                let tangent = tangent_nearest(inputs.ctx.input(), hit, &pieces, through).ok_or_else(undetermined)?;
                 Ok(ChosenPlane::free(through, tangent))
             }
             PlaneDefinition::Middle { of } => match of {
@@ -514,6 +604,15 @@ impl PlaneFeature {
                     zero,
                     if *reverse { -angle } else { *angle },
                 ))
+            }
+            PlaneDefinition::Fixed { point, normal } => {
+                let unit = point.is_finite()
+                    && normal.is_finite()
+                    && compare_with_tolerance(normal.length(), 1.0, ANGULAR_RESOLUTION) == Comparison::Within;
+                if !unit {
+                    return Err(undetermined());
+                }
+                Ok(ChosenPlane::free(*point, *normal))
             }
         }
     }
@@ -564,6 +663,8 @@ impl PlaneFeature {
     ///    - [`PlaneDefinition::Middle`]: see [`PlaneMiddle`].
     ///    - [`PlaneDefinition::AtAngle`]: the plane at the angle 0 ([`AngleFrom`], [`zero_normal`]) turned about the line,
     ///      against its direction with `reverse`.
+    ///    - [`PlaneDefinition::Fixed`]: the plane through its point with its normal; a normal not of length 1 within
+    ///      the angular resolution, or a number that is not finite, is [`ParameterError::PlaneUndetermined`].
     /// 2. **Frame** by the rule of the frame of a sketch ([`ChosenPlane::frame`]): the origin the projection of the
     ///    origin of the world onto the plane, the normal reversed with `flip`. Fills a gap: the documentation knows planes
     ///    from references only as an open question; the frame of a construction plane is the one a sketch on it gets, so
@@ -631,7 +732,8 @@ impl PlaneFeature {
             | PlaneDefinition::ThreePoints { .. }
             | PlaneDefinition::NormalToLine { .. }
             | PlaneDefinition::NormalToCurve { .. }
-            | PlaneDefinition::Middle { .. } => Ok(Vec::new()),
+            | PlaneDefinition::Middle { .. }
+            | PlaneDefinition::Fixed { .. } => Ok(Vec::new()),
         }
     }
 }

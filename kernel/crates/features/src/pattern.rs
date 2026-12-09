@@ -241,9 +241,10 @@ impl UpTo {
 }
 
 /// The reference of an [`UpTo`] resolved: a point, or a plane by a point on it and its unit normal; and the point of
-/// the seed, if one is chosen.
+/// the seed, if one is chosen. Made by the pattern feature when it resolves its references; a layout without a
+/// direction up to a reference ([`PatternLayout::instances`]) takes none.
 #[derive(Clone, Copy, Debug)]
-struct Reach {
+pub struct Reach {
     target: Target,
     from: Option<Vec3>,
 }
@@ -353,13 +354,146 @@ impl PatternLayout {
         }
     }
 
-    /// Checks the numbers of the layout, as the user gave them.
+    /// Every instance of the layout with its rigid motion, in the order of their indices (the seed first), skipped
+    /// ones included: which take part in the copies and in the check for coinciding instances is the caller's to
+    /// decide. The one computation of the motions of a pattern, for the pattern feature and for every other pattern
+    /// of copies (the components of an assembly), which resolve the directions or the axis each in their own way.
+    ///
+    /// | Layout | Motion of (i, j) |
+    /// |---|---|
+    /// | linear | translation by the place of i along the first direction plus that of j along the second |
+    /// | circular | rotation about the axis by the place of i along the first arm, or of j against the second |
+    ///
+    /// The place of an index is that of a modified instance of `vary` where it gives one, else the spacing times the
+    /// index less 1 plus the increments ([`Vary`]).
+    ///
+    /// # Parameters
+    /// - `axes`: per direction of a linear layout, or the axis of a circular one, what it resolved to
+    ///   ([`AxisChoice`]: a line, a normal, or nothing) and the name of its object for an error, none for a base
+    ///   axis; in the order of the directions.
+    /// - `seed`: the box of what the instances copy, in the coordinates of the motions: what a direction up to a
+    ///   reference measures from, and the size against which two directions count as parallel.
+    /// - `reaches`: per direction its reference up to which it reaches, resolved, in the order of the directions;
+    ///   none where the direction has no [`UpTo`], and a missing entry counts as none.
+    /// - `vary`: the instances with places of their own.
+    ///
+    /// # Returns
+    /// The instances with their motions, and per linear direction its unit vector, spacing and increment (none for a
+    /// circular layout).
+    ///
+    /// # Preconditions
+    /// `axes` has an entry per direction of the layout; the numbers of the layout passed their check
+    /// ([`ParameterError`] of a count, a spacing or an angle) before.
+    ///
+    /// # Errors
+    /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`], [`ParameterError::DirectionsParallel`]; those
+    /// of a direction up to a reference.
+    ///
+    /// # Cost
+    /// O(instances log instances).
+    pub fn instances(
+        &self,
+        axes: &[(Option<ChosenAxis>, Option<Name>)],
+        seed: &Box3,
+        reaches: &[Option<Reach>],
+        vary: &Vary,
+    ) -> Result<(Vec<Instance>, Vec<Step>), FeatureError> {
+        let named = |object: Option<Name>| object.expect("only an object, never a base axis, gives no line");
+        let mut instances = Vec::new();
+        let mut steps = Vec::new();
+        match self {
+            PatternLayout::Linear {
+                first,
+                second,
+                seed_only,
+            } => {
+                // Per direction its unit vector, spacing and count.
+                let directions: Vec<(Vec3, f64, u32, f64)> = std::iter::once(first)
+                    .chain(second)
+                    .zip(axes)
+                    .enumerate()
+                    .map(|(k, (direction, (chosen, object)))| {
+                        let reach = reaches.get(k).copied().flatten();
+                        let d = match chosen {
+                            Some(axis) if direction.flip => -axis.direction(),
+                            Some(axis) => axis.direction(),
+                            None => {
+                                return Err(FeatureError::Parameter(ParameterError::NoDirection {
+                                    object: named(object.clone()),
+                                }));
+                            }
+                        };
+                        let (spacing, count) =
+                            numbers(direction, d, seed, reach.as_ref()).map_err(FeatureError::Parameter)?;
+                        Ok((d, spacing, count, direction.increment))
+                    })
+                    .collect::<Result<_, _>>()?;
+                steps = directions
+                    .iter()
+                    .map(|&(d, s, _, increment)| (d, s, increment))
+                    .collect();
+                let (d1, s1, n1, increment1) = directions[0];
+                // Without a second direction, the instances along it are the one at its start.
+                let (d2, s2, n2, increment2) = match directions.get(1) {
+                    Some(&(d2, s2, n2, increment2)) => {
+                        if d1.is_parallel_within(d2, seed.diagonal(), LINEAR_RESOLUTION) {
+                            return Err(FeatureError::Parameter(ParameterError::DirectionsParallel));
+                        }
+                        (d2, s2, n2, increment2)
+                    }
+                    None => (Vec3::ZERO, 0.0, 1, 0.0),
+                };
+                for i in 1..=n1 {
+                    for j in 1..=n2 {
+                        if *seed_only && i > 1 && j > 1 {
+                            continue;
+                        }
+                        let offset =
+                            d1 * vary.place((i, j), 0, s1, increment1) + d2 * vary.place((i, j), 1, s2, increment2);
+                        instances.push(((i, j), Transform::from_translation(offset)));
+                    }
+                }
+            }
+            PatternLayout::Circular {
+                flip, first, second, ..
+            } => {
+                let (chosen, object) = axes[0].clone();
+                let Some(line) = chosen.and_then(|axis| axis.line()) else {
+                    return Err(FeatureError::Parameter(ParameterError::NoAxisLine {
+                        object: named(object),
+                    }));
+                };
+                let axis = if *flip { -line.direction() } else { line.direction() };
+                let turn = |angle: f64| Transform::from_rotation_about(line.origin(), axis, angle);
+                let step1 = step(first).map_err(FeatureError::Parameter)?;
+                for i in 1..=first.count {
+                    instances.push(((i, 1), turn(vary.place((i, 1), 0, step1, first.increment))));
+                }
+                let other = match second {
+                    Some(CircularSecond::Symmetric) => Some(*first),
+                    Some(CircularSecond::Own(direction)) => Some(*direction),
+                    None => None,
+                };
+                if let Some(other) = other {
+                    let step2 = step(&other).map_err(FeatureError::Parameter)?;
+                    for j in 2..=other.count {
+                        instances.push(((1, j), turn(-vary.place((1, j), 1, step2, other.increment))));
+                    }
+                }
+            }
+        }
+        instances.sort_by_key(|(index, _)| *index);
+        Ok((instances, steps))
+    }
+
+    /// Checks the numbers of the layout, as the user gave them: what every pattern of this layout checks before it
+    /// computes its instances ([`PatternLayout::instances`]).
     ///
     /// # Errors
     /// [`ParameterError::InstanceCountZero`]; [`ParameterError::LengthNotPositive`] for a spacing,
     /// [`ParameterError::AngleNotPositive`] for an angle not above 0 (or not a finite number);
     /// [`ParameterError::AngleAboveFullTurn`] for a total angle above a full turn by more than the angular resolution.
-    fn check(&self) -> Result<(), ParameterError> {
+    pub fn check(&self) -> Result<(), ParameterError> {
         match self {
             PatternLayout::Linear { first, second, .. } => {
                 for direction in std::iter::once(first).chain(second) {
@@ -985,7 +1119,7 @@ impl PatternFeature {
                 _ => None,
             });
         }
-        let (instances, steps) = self.instances(&axes, &bounds, &resolved)?;
+        let (instances, steps) = self.layout.instances(&axes, &bounds, &resolved, &self.vary)?;
         Ok(Placed {
             seeds,
             bounds,
@@ -1046,104 +1180,6 @@ impl PatternFeature {
             _ => None,
         };
         Ok(Reach { target, from })
-    }
-
-    /// Every instance of the layout with its motion, in the order of their indices (the seed first), skipped ones
-    /// included: which take part in the copies and in the check for coinciding instances is the caller's to decide.
-    ///
-    /// # Errors
-    /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`], [`ParameterError::DirectionsParallel`].
-    fn instances(
-        &self,
-        axes: &[(Option<ChosenAxis>, Option<Name>)],
-        seed: &Box3,
-        reaches: &[Option<Reach>],
-    ) -> Result<(Vec<Instance>, Vec<Step>), FeatureError> {
-        let named = |object: Option<Name>| object.expect("only an object, never a base axis, gives no line");
-        let mut instances = Vec::new();
-        let mut steps = Vec::new();
-        match &self.layout {
-            PatternLayout::Linear {
-                first,
-                second,
-                seed_only,
-            } => {
-                // Per direction its unit vector, spacing and count.
-                let directions: Vec<(Vec3, f64, u32, f64)> = std::iter::once(first)
-                    .chain(second)
-                    .zip(axes)
-                    .zip(reaches)
-                    .map(|((direction, (chosen, object)), reach)| {
-                        let d = match chosen {
-                            Some(axis) if direction.flip => -axis.direction(),
-                            Some(axis) => axis.direction(),
-                            None => {
-                                return Err(FeatureError::Parameter(ParameterError::NoDirection {
-                                    object: named(object.clone()),
-                                }));
-                            }
-                        };
-                        let (spacing, count) =
-                            numbers(direction, d, seed, reach.as_ref()).map_err(FeatureError::Parameter)?;
-                        Ok((d, spacing, count, direction.increment))
-                    })
-                    .collect::<Result<_, _>>()?;
-                steps = directions
-                    .iter()
-                    .map(|&(d, s, _, increment)| (d, s, increment))
-                    .collect();
-                let (d1, s1, n1, increment1) = directions[0];
-                // Without a second direction, the instances along it are the one at its start.
-                let (d2, s2, n2, increment2) = match directions.get(1) {
-                    Some(&(d2, s2, n2, increment2)) => {
-                        if d1.is_parallel_within(d2, seed.diagonal(), LINEAR_RESOLUTION) {
-                            return Err(FeatureError::Parameter(ParameterError::DirectionsParallel));
-                        }
-                        (d2, s2, n2, increment2)
-                    }
-                    None => (Vec3::ZERO, 0.0, 1, 0.0),
-                };
-                for i in 1..=n1 {
-                    for j in 1..=n2 {
-                        if *seed_only && i > 1 && j > 1 {
-                            continue;
-                        }
-                        let offset = d1 * self.vary.place((i, j), 0, s1, increment1)
-                            + d2 * self.vary.place((i, j), 1, s2, increment2);
-                        instances.push(((i, j), Transform::from_translation(offset)));
-                    }
-                }
-            }
-            PatternLayout::Circular {
-                flip, first, second, ..
-            } => {
-                let (chosen, object) = axes[0].clone();
-                let Some(line) = chosen.and_then(|axis| axis.line()) else {
-                    return Err(FeatureError::Parameter(ParameterError::NoAxisLine {
-                        object: named(object),
-                    }));
-                };
-                let axis = if *flip { -line.direction() } else { line.direction() };
-                let turn = |angle: f64| Transform::from_rotation_about(line.origin(), axis, angle);
-                let step1 = step(first).map_err(FeatureError::Parameter)?;
-                for i in 1..=first.count {
-                    instances.push(((i, 1), turn(self.vary.place((i, 1), 0, step1, first.increment))));
-                }
-                let other = match second {
-                    Some(CircularSecond::Symmetric) => Some(*first),
-                    Some(CircularSecond::Own(direction)) => Some(*direction),
-                    None => None,
-                };
-                if let Some(other) = other {
-                    let step2 = step(&other).map_err(FeatureError::Parameter)?;
-                    for j in 2..=other.count {
-                        instances.push(((1, j), turn(-self.vary.place((1, j), 1, step2, other.increment))));
-                    }
-                }
-            }
-        }
-        instances.sort_by_key(|(index, _)| *index);
-        Ok((instances, steps))
     }
 }
 

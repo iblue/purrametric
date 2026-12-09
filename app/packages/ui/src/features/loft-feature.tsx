@@ -83,7 +83,7 @@ const START: SelectionField<'loft'> = optionalNameField(
  * guide and whether it meets the sections the kernel decides.
  */
 const GUIDES: SelectionField<'loft'> = nameListField(
-  { id: 'guides', label: 'loft.guides', hint: 'loft.guidesHint', kinds: ['sketchCurve', 'edge'] },
+  { id: 'guides', label: 'loft.guides', hint: 'loft.guidesHint', kinds: ['sketchCurve', 'edge', 'curve'] },
   (spec) => spec.guides,
   (spec, guides) => ({ ...spec, guides }),
 );

@@ -120,6 +120,7 @@ function previewing(
           instances: [],
           seedParameters: [],
           fillet: controls === null ? null : { controls, springs },
+          curve: null,
           changedObjects: [],
         },
       },

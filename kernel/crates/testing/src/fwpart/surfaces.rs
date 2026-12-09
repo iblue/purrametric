@@ -22,7 +22,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, Closedness, EdgeId, FaceId, VertexId};
 use serde_json::Value;
 
-use super::document::{OldFeature, continuity, old_edge};
+use super::document::{OldFeature, continuity};
 use super::{Builder, Step, locate, reference, unsupported};
 use crate::translator::TranslationError;
 
@@ -154,26 +154,6 @@ impl Builder {
         Ok((guides, f.number("guideStrength", MEOW_STRENGTH_DEFAULT)?))
     }
 
-    /// The reference to an old curve `{"kind": "sketchCurve", "sketch", "entity"}` or an edge `{"kind": "edge",
-    /// "faces", "at"}` (also without its kind).
-    fn curve(&self, f: &OldFeature<'_>, curve: &Value) -> Result<Reference, TranslationError> {
-        match curve.get("kind").and_then(Value::as_str) {
-            Some("sketchCurve") => {
-                let sketch = curve.get("sketch").and_then(Value::as_str).unwrap_or_default();
-                let entity = curve.get("entity").and_then(Value::as_str).unwrap_or_default();
-                let name = self
-                    .sketches
-                    .get(sketch)
-                    .and_then(|s| s.entities.get(entity))
-                    .cloned()
-                    .ok_or_else(|| TranslationError::Query(format!("no curve {entity} of {sketch}")))?;
-                reference(self.state(), name)
-            }
-            Some("edge") | None => self.edge(f, &old_edge(curve)?),
-            Some(other) => Err(unsupported(format!("a curve of the kind {other}"))),
-        }
-    }
-
     /// The continuity of the old feature `f` as a whole: `continuity`, G0 where it gives none.
     fn feature_continuity(f: &OldFeature<'_>) -> Result<Continuity, TranslationError> {
         f.text("continuity").map_or(Ok(Continuity::G0), continuity)
@@ -187,7 +167,7 @@ impl Builder {
         let mut bordered: Vec<Name> = Vec::new();
         for entry in f.get("edges").and_then(Value::as_array).into_iter().flatten() {
             let piece = self.curve(f, entry)?;
-            let is_curve = entry.get("kind").and_then(Value::as_str) == Some("sketchCurve");
+            let is_curve = matches!(entry.get("kind").and_then(Value::as_str), Some("sketchCurve" | "curve"));
             let continuity = match entry.get("continuity").and_then(Value::as_str) {
                 _ if is_curve => Continuity::G0,
                 Some(c) => continuity(c)?,

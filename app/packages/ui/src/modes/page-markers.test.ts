@@ -80,6 +80,7 @@ function editing(type: 'linearPattern' | 'mirror'): Mode {
         instances: ROW,
         seedParameters: [],
         fillet: null,
+        curve: null,
         changedObjects: [],
       },
     },

@@ -14,9 +14,9 @@ use pm_protocol::feature::{
     FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
     LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView,
-    SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven,
-    Variation, VariedNumber, Vary,
+    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionSense, PropagatesOver, RevolveExtent, Seed,
+    SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -34,6 +34,7 @@ use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
 use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
+mod assembly;
 mod evaluate;
 mod subd;
 mod subd_codes;
@@ -12376,4 +12377,109 @@ fn a_face_whose_edges_run_out_and_back_converts_into_the_arcs_they_cover_and_its
         (center[0] + 19.550_081).abs() < 1e-4 && (center[1] - 13.952_838).abs() < 1e-4,
         "{center:?}"
     );
+}
+
+#[test]
+fn a_projected_curve_reports_its_curve_takes_a_plane_at_its_point_hides_and_survives_the_file() {
+    let mut ui = Ui::new();
+    // A line of the sketch a block stands on, projected up onto its end only.
+    let (region, drawn) = rectangle_on_top(&mut ui);
+    let line = drawn.entities[0].name;
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let end = face_named(&ui, &views[0], "End");
+    let projection = |sense: ProjectionSense| FeatureSpec::ProjectCurve {
+        source: vec![line],
+        along: None,
+        faces: Some(vec![end]),
+        sense,
+    };
+    let ReplyBody::Previewed { curve, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: projection(ProjectionSense::Both),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }) else {
+        panic!("a preview reply")
+    };
+    let report = curve.expect("the report of the curve");
+    assert_eq!((report.pieces, report.corners, report.closed), (1, 0, false));
+    let length = report.length.expect("a length");
+    assert!((length - 20.0).abs() < 1e-9 || (length - 10.0).abs() < 1e-9, "{length}");
+    assert!(report.direction.is_some(), "the direction of the projection");
+
+    let (inserted, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: projection(ProjectionSense::Both),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let name = inserted.features[2].name;
+    assert_eq!(inserted.features[2].status, FeatureStatus::Ok);
+    assert_eq!(ui.text(name), "ProjectCurve 1");
+    let shown = views[0]
+        .curves
+        .iter()
+        .find(|c| c.name == name)
+        .expect("the curve in the view");
+    // Its start and its end, both on the end of the block, 10 above the sketch.
+    assert_eq!(shown.points.len(), 2);
+    assert!(
+        shown
+            .points
+            .iter()
+            .all(|p| (p.position[1] - 10.0).abs() < 1e-9 || (p.position[2] - 10.0).abs() < 1e-9)
+    );
+    let start = shown.points[0].name;
+
+    // A plane normal to the curve at its start.
+    let (with_plane, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Plane {
+                definition: PlaneDefinition::NormalToCurve {
+                    curve: Some(name),
+                    point: PointChoice::On { reference: start },
+                },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert!(with_plane.features.iter().all(|f| f.status == FeatureStatus::Ok));
+
+    let (hidden, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Hide {
+            feature: name,
+            hidden: true,
+        },
+        quality: None,
+    }));
+    assert!(hidden.features[2].hidden);
+    assert!(
+        views[0].curves.iter().all(|c| c.name != name),
+        "a hidden curve leaves the view"
+    );
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert!(reopened.features[2].hidden);
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(again, content, "the file reads back as it was written");
 }

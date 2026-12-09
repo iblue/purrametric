@@ -1,6 +1,6 @@
 # Project Curve: a curve projected onto Faces
 
-Status: signed off, not built.
+Status: signed off, built without the rebuild (principle 4, "Rebuilt"), which comes with Edit Curve ([edit-curve.md](edit-curve.md), row 16 of [fwpart-compatibility.md](fwpart-compatibility.md)). Where the code deviates from the text below, the section [As built](#as-built) says how.
 
 This document specifies Project Curve: a curve of a sketch, or a curve feature, projected along a direction onto Faces of the part. The result is a construction curve, following the principle of curve features in [curve-features.md](curve-features.md). [edit-curve.md](edit-curve.md) specifies the rebuild that Project Curve can apply to its result. The Surface Sketch, which lays a sketch onto Faces by flattening them rather than by projecting, is in [surface-sketch.md](surface-sketch.md). That document names "the Projected Curve, a feature of its own" as the way to project a planar sketch along a direction, and as the way a source that does not lie on the Faces gets into a Surface Sketch (its section 10).
 
@@ -40,7 +40,7 @@ The pieces of the set are what the arrangement reports between a Face of the she
 
 Two pieces join where they end at one group of the arrangement. That group is the one decision about the point, made for both. A group where more than two ends meet is a branch. Pieces that join into more than one chain give no projected curve.
 
-**Direction and start.** The source parameter s(x) of a point is the parameter, along the source chain, of its image π(x). Points are ordered by s, and, where s is equal (on a wall parallel to d), by h. An open curve starts at the first of its two ends in that order. A closed curve starts at the first of its joints in that order (over every corner and joint of the source the sheet has an Edge, and a piece ends where it crosses an Edge). A closed curve without a joint is one piece on a closed Curve (a circle of a sketch, which has no point on it, projected onto one Face) and starts where the parameter of that Curve starts; its start is a name only, since no two pieces meet there (open point 2). From its start a curve runs in the direction in which s grows, or, where s stays, in which h grows. A curve over the source in the ordinary case therefore runs as its source runs.
+**Direction and start.** The source parameter s(x) of a point is the parameter, along the source chain, of its image π(x). Points are ordered by s, and, where s is equal (on a wall parallel to d), by h. An open curve starts at the first of its two ends in that order. A closed curve starts at the first of its joints in that order (over every corner and joint of the source the sheet has an Edge, and a piece ends where it crosses an Edge). The start of a closed source of one segment (a circle of a sketch, which has no point on it) counts as a corner: the sheet has an Edge over it too, so a curve that goes around the extrusion once has a joint there and starts at it. A closed curve without any joint is one piece that does not go around the extrusion (a line across a full cylinder, whose curve closes over the near and the far side): it starts at its first point in (s, h), the place where s is least, where its tangent lies along d. Its start is a name only, since no two pieces meet there, but a geometric one: it stays where it is when the Faces change a little (see Open points, settled by a measurement). From its start a curve runs in the direction in which s grows, or, where s stays, in which h grows; at the first point of a piece without a joint s stays, and the curve runs the way along which h grows. A curve over the source in the ordinary case therefore runs as its source runs.
 
 ### 4. The pieces are the Curves on the Faces, or rebuilt by the one rebuild
 
@@ -59,7 +59,8 @@ A translated old file always asks for the rebuild, because the earlier applicati
 | Source crosses one Face transversally | one piece, the cut curve; open or closed as it runs | 1, 3 |
 | Source crosses several Faces in a row (across Edges) | one piece per Face, joined at the groups on the Edges; joints `Tangent` where the Faces join smoothly, `Corner` at a crease | 1, 2, 3 |
 | Source runs past the Faces at one or both ends | an open curve over the part of the source that projects onto the Faces | 1 |
-| Source closed, its projection fully on the Faces | closed curve, started at its first joint; of one piece without a joint where the source is one closed curve and crosses no Edge | 1, 3 |
+| Source closed, its projection fully on the Faces | closed curve, started at its first joint; a source of one closed segment has a joint over its start | 1, 3 |
+| A closed curve without a joint (one piece that does not go around the extrusion) | started at its first point in (s, h), running the way h grows | 3 |
 | Source closed, its projection partly off the Faces | open curve | 1 |
 | Source with a corner (two sketch lines) | the projections of the two lines join at the group where the sheet's Edge between them crosses the Face; joint `Corner` | 2, 3 |
 | A Face that closes around the direction (a full cylinder across d), the source across it | one closed curve over its near and its far side, with its tangent along d where the Face turns away from d; a piece ends there only where an Edge of the Face lies there | 1, 3 |
@@ -99,7 +100,7 @@ A translated old file always asks for the rebuild, because the earlier applicati
 | `along` | `Option<PlaneChoice>` (a base plane, a construction plane, a planar Face) | P and its normal d. None: the plane of the source (Algorithm 2) | None |
 | `faces` | `FaceScope`: `Every` or `Chosen(Vec<Reference>)` of kind Face | the Faces projected onto, of solids and sheets; `Every` is every Face of every Body of the state | `Chosen`, picked |
 | `sense` | `Both`, `Along`, `Against` | which heights over P count | `Both` |
-| `rebuild` | `Option<Rebuild>` | the rebuild of [edit-curve.md](edit-curve.md) applied to the result, with ends held and corners kept; its degree and tolerance | None (exact) |
+| `rebuild` | `Option<Rebuild>` | the rebuild of [edit-curve.md](edit-curve.md) applied to the result, with ends held and corners kept; its degree and tolerance. Not built yet (see As built) | None (exact) |
 
 `Rebuild` is the type Edit Curve uses (degree, method, held ends, held tangents, kept corners). Project Curve sets the method to `Tolerance`, keeps the ends and corners, and holds no tangents. The page shows only the degree and the tolerance. One type, so that the rebuild of both features is one function with one definition. The rebuild stays inside Project Curve instead of a second feature on top of it (an Edit Curve without moves): one old feature stays one new feature with the same name in the tree, and what refers to it keeps its target.
 
@@ -215,6 +216,20 @@ Section titles: `projectCurve.sourceSection`, `projectCurve.directionSection`, `
 
 **i18n:** the keys above in `en.ts` and `de.ts`; `token.ProjectCurve`; `tip.projectCurve`; `error.Curve.NotAChain`, `error.Curve.NotOneChain`, `error.Curve.ProjectionNoDirection`, `error.Curve.SourceAlongDirection`, `error.Curve.SourceImageOverlaps`, `error.Curve.ProjectionMisses`, `error.Curve.ProjectionSeveral`, `error.Curve.ProjectionBranches`, `error.Curve.FaceOnProjection`, `error.Curve.ProjectionFailed`, `error.Curve.TurnsBack`; `warning.Curve.ToleranceNotReached`.
 
+## As built
+
+What the code does where it differs from the text above, and why:
+
+- **No rebuild yet.** The rebuild is one function with Edit Curve ([edit-curve.md](edit-curve.md), principle 2), and Edit Curve comes after Project Curve (row 16 of [fwpart-compatibility.md](fwpart-compatibility.md)). The feature has no `rebuild` field, the page no Rebuild section, the report no control points or deviation, and the warning `Curve.ToleranceNotReached` does not exist yet. The field, the keys and the translation of `degree` and `tolerance` come with it. Until then the curve is always exact, also when it is translated from an old file (see Translation).
+- **`OperationsWorld::projection(plane, contour, (h0, h1), faces)`** takes one contour: the source is one chain, and its image is one contour of the profile. The heights are a pair.
+- **s of a point** is found by projecting the point onto the image of its segment, not read from the parameters of the sheet Face: the parameters of a Face of an extrusion are not those of the profile in general (the Face may be reparametrized), and the image of the segment is the curve s is measured along.
+- **The direction of a piece** is the sign of the rate of s, else of h, along it at its start (the outgoing tangent), each against its tolerance. At the first point of a closed piece without a joint the rate of s vanishes by construction, so h alone decides there.
+- **The rail at the start of a closed source of one segment** and **the first point of a closed piece** are the rule of principle 3 as settled by open point 1.
+- **`tangent_along`** is the method of the trait `CurveEval` (pm-geometry), which existed for the sweep's binormal; Project Curve uses it as it is.
+- **A failed intersection of two sheet Faces** whose question failed because what it asked about lies on a Face (`IntersectionError::Coincident`) is `Curve.SourceImageOverlaps`, as `CoincidentFaces` of two sheet Faces is: both say that the image of the source lies on itself. `Curve.ProjectionFailed` names the Faces of the failed question, and the source pieces of those of the sheet.
+- **The direction arrow of the preview** is reported by the kernel (`CurvePreviewView::direction`, a point on the source and d), and the page shows the report; the viewer has no arrow marker yet, so it is not drawn.
+- **Hide and show** are the commands of every curve feature ([curve-features.md](curve-features.md), As built).
+
 ## Translation of old files
 
 An old `projectCurve`:
@@ -226,7 +241,7 @@ An old `projectCurve`:
 | `plane` | the curve's own plane | the plane whose normal it is projected along | `along`: the translated plane (`plane_choice`) |
 | `faces` | none: every Face of the solid and the sheets | Face names | absent or empty: `Every`. Otherwise `Chosen`: each name located by `located.faces` (its points and normals), as the translator locates Faces for other features |
 | `direction` | `both` | `both`, `forward`, `reverse` | `Both`, `Along`, `Against`; `Along` and `Against` exchanged where the translated plane has the normal of the old one reversed (`plane_choice` says so) |
-| `degree` | 3 | the degree of the rebuild | `rebuild: Some { degree, Tolerance(tolerance), ends held, corners kept, no tangents }` |
+| `degree` | 3 | the degree of the rebuild | `rebuild: Some { degree, Tolerance(tolerance), ends held, corners kept, no tangents }`; not translated until the rebuild is built (As built) |
 | `tolerance` | 0.001 | the tolerance of the rebuild | as above |
 | `visible`, `userHidden`, `name`, `num` | | display | hidden where invisible; not geometry |
 
@@ -284,14 +299,6 @@ None is a decision. Decided at the sign-off:
 
 - **The projection has one meaning, principle 1; there is no nearest-only projection.** A line projected onto a full cylindrical Face gives the closed curve over both of its sides, and a projection through a solid whose top and bottom are chosen fails with `ProjectionSeveral`. A user who wants only the side facing the sketch chooses the Faces of that side, or a one-sided sense with the plane between the sides. A projection of which only the first point along each line counts is a question of visibility (pieces end at silhouettes and where one Face hides another), a computation the kernel does not have; no old file needs it, since the earlier application projected as principle 1 does.
 
-To be settled when it is built, by a measurement:
+Settled by a measurement when it was built:
 
-1. **The start of a closed curve without a joint.** It is where the parameter of its one Curve starts: for a circle or an ellipse a point of its frame, for a closed Curve on a Surface the point at which the intersection began to trace it. Whether that point stays where it is when the Faces change a little is not verified. Only what refers to the point Start of such a curve depends on it (a plane normal to the curve there). If it is not stable, the rule that replaces it is the first point of the curve in (s, h), which is geometric but needs the place along a piece where s is least; it is built only if the measurement asks for it.
-
-## Links to add
-
-For the coordinator, in existing files:
-
-- [surface-sketch.md](surface-sketch.md), at "It is the Projected Curve, a feature of its own (later)" and in section 10: link to this document.
-- [space-curves.md](space-curves.md), open points: link to this document.
-- README.md, list of documents: this document.
+1. **The start of a closed curve without a joint.** Measured: where the parameter of its one Curve starts is not stable. A line across a cylinder gave one closed piece that started where the intersection began to trace it, and that start moved by 0.79 mm when the source moved by 0.01 mm. Built therefore: the rule of principle 3. The start of a closed source of one segment is a corner of the sheet, and a closed piece without a joint starts at its first point in (s, h), found as the least s along the piece (the samples of the piece, then a maximum search of −s down to the parameter resolution), the piece rebased to start there. The tests `the_first_point_of_a_closed_piece_that_does_not_go_around_follows_the_face` and `a_line_across_a_full_cylinder_is_one_closed_curve_over_both_sides` (pm-operations) hold the start in place.

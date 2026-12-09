@@ -33,6 +33,7 @@ mod blend_targets;
 mod boolean_feature;
 mod chamfer;
 mod copies;
+mod curves;
 mod delete_body;
 mod delete_face;
 mod derive;
@@ -63,6 +64,7 @@ mod planar_surface;
 mod plane_choice;
 mod plane_feature;
 mod point_feature;
+mod project_curve;
 mod reference;
 mod regeneration;
 mod revolve;
@@ -87,6 +89,7 @@ pub use axis_choice::{AxisChoice, BaseAxis, ChosenAxis};
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
+pub use curves::{ChainFailure, CurveEntry, CurveFailure, PieceOnFace, curve_piece_names};
 pub use delete_body::DeleteBodyFeature;
 pub use delete_face::{DeleteFaceFeature, DeleteFaceOption};
 pub use draft::DraftFeature;
@@ -121,20 +124,21 @@ pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, Para
 pub use part::{Part, ReorderError};
 pub use pattern::{
     AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, ModifiedInstance,
-    PatternFeature, PatternLayout, SEED, UpTo, UpToGiven, Variation, Vary,
+    PatternFeature, PatternLayout, Reach, SEED, UpTo, UpToGiven, Variation, Vary,
 };
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
 pub use pm_oriented_geometry::SmoothNeighbours;
 pub use point_feature::{PointDefinition, PointFeature};
+pub use project_curve::{CurveReport, FaceScope, ProjectCurveFeature, ProjectionSense};
 pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 pub use regeneration::Regeneration;
 pub use revolve::{RevolveExtent, RevolveFeature};
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
 pub use split_line::SplitLineFeature;
-pub use state::{CurveEntry, PlacedCurve, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
+pub use state::{PlacedCurve, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
 pub use subd::{SubdFailure, SubdFeature, SubdMatch};
 pub use subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces, LaidRegion};
@@ -212,6 +216,8 @@ mod planar_tests;
 mod plane_tests;
 #[cfg(test)]
 mod point_tests;
+#[cfg(test)]
+mod project_curve_tests;
 #[cfg(test)]
 mod seed_tests;
 #[cfg(test)]

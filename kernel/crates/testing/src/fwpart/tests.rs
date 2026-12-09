@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pm_expression::{Number, Variable, VariableTable};
-use pm_features::{Feature, FeatureParameter, OfTwo, PlaneDefinition};
+use pm_features::{FaceScope, Feature, FeatureParameter, OfTwo, PlaneDefinition, ProjectionSense};
 use pm_numerics::{Box3, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::EntityGeometry;
@@ -1154,6 +1154,197 @@ fn the_expressions_of_an_old_feature_are_those_the_old_regeneration_evaluated() 
     });
     let f = document::OldFeature::new(&sketch).expect("a feature");
     assert_eq!(f.expressions(), ["w/2"]);
+}
+
+/// The old sketch `id` on `plane` with one line from `from` to `to` (in its own coordinates), its points `p1`, `p2` and
+/// its line `e1`.
+fn line_sketch(id: &str, plane: Value, from: [f64; 2], to: [f64; 2]) -> Value {
+    json!({
+        "id": id, "type": "sketch", "plane": plane,
+        "points": [{"id": "p1", "x": from[0], "y": from[1]}, {"id": "p2", "x": to[0], "y": to[1]}],
+        "entities": [{"id": "e1", "type": "line", "p1": "p1", "p2": "p2"}],
+        "constraints": []
+    })
+}
+
+/// The box with a line `F3` on the old front plane (its bottom) across the middle from x = 2 to 18, projected onto the
+/// top as `F4`.
+fn projected_onto_the_top() -> Vec<Value> {
+    let mut features = block();
+    features.push(line_sketch(
+        "F3",
+        json!({"kind": "std", "id": "front"}),
+        [2.0, 5.0],
+        [18.0, 5.0],
+    ));
+    features.push(json!({
+        "id": "F4", "type": "projectCurve", "sketch": "F3", "faces": ["F2.C1"], "located": top_located()
+    }));
+    features
+}
+
+/// The construction curve of the feature at `at` of a translation, in its last state.
+fn curve_of(translation: &Translation, at: usize) -> &pm_features::CurveEntry {
+    let name = translation.part.features()[at].name();
+    translation
+        .part
+        .current()
+        .curves()
+        .find(|c| c.name() == name)
+        .expect("the feature made its curve")
+}
+
+/// The two ends of an open curve, in its direction.
+fn ends(curve: &pm_features::CurveEntry) -> [Vec3; 2] {
+    [curve.point(0), curve.point(curve.point_names().len() - 1)]
+}
+
+#[test]
+fn an_old_projection_of_the_curves_of_a_sketch_lies_on_the_faces_it_names() {
+    let translation = translate(projected_onto_the_top()).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::ProjectCurve(feature) = &translation.part.features()[3] else {
+        panic!("a projection of curves");
+    };
+    assert!(matches!(feature.faces(), FaceScope::Chosen(faces) if faces.len() == 1));
+    assert_eq!(
+        (feature.along(), feature.sense(), feature.is_hidden()),
+        (None, ProjectionSense::Both, false)
+    );
+    // The line moved up onto the top: one piece of 16 between its ends.
+    let curve = curve_of(&translation, 3);
+    assert_eq!(curve.chain().pieces().len(), 1);
+    let length = curve.chain().length().expect("a length");
+    assert!((length - 16.0).abs() < 1e-9, "{length}");
+    let [a, b] = ends(curve);
+    let (left, right) = (Vec3::new(2.0, 5.0, 5.0), Vec3::new(18.0, 5.0, 5.0));
+    assert!(
+        (a.dist(left) < 1e-9 && b.dist(right) < 1e-9) || (a.dist(right) < 1e-9 && b.dist(left) < 1e-9),
+        "{a:?} {b:?}"
+    );
+    // Without faces it takes every face, and one the old part did not show is hidden. Along the old normal, up from
+    // the bottom the line lies on, it meets the bottom and the top: two curves, which the kernel refuses.
+    let mut features = projected_onto_the_top();
+    features[3] = json!({"id": "F4", "type": "projectCurve", "sketch": "F3", "direction": "forward", "visible": false});
+    let translation = translate(features).expect("translated");
+    assert!(
+        matches!(
+            &translation.result,
+            Err(pm_features::FeatureFailure {
+                error: pm_features::FeatureError::Curve(pm_features::CurveFailure::ProjectionSeveral { count: 2, .. }),
+                ..
+            })
+        ),
+        "{:?}",
+        translation.result
+    );
+    let Feature::ProjectCurve(feature) = &translation.part.features()[3] else {
+        panic!("a projection of curves");
+    };
+    assert!(matches!(feature.faces(), FaceScope::Every) && feature.is_hidden());
+    assert_eq!(feature.sense(), ProjectionSense::Along);
+}
+
+#[test]
+fn the_side_of_an_old_projection_follows_the_old_normal_where_the_kernel_turns_it() {
+    // A line on the old top plane (normal +Y), whose plane in the kernel has the normal −Y: the old y of the sketch is
+    // −Z, so the line runs at the height 2.5 along the side y = 0 of the box. Its back side lies at y = 10.
+    let back = json!({"faces": {"F2.S.e3": [{"name": "F2.S.e3", "at": [10, 10, 2.5], "normal": [0, 1, 0]}]}});
+    let projected = |direction: &str| {
+        let mut features = block();
+        features.push(line_sketch(
+            "F3",
+            json!({"kind": "std", "id": "top"}),
+            [2.0, -2.5],
+            [18.0, -2.5],
+        ));
+        features.push(json!({
+            "id": "F4", "type": "projectCurve", "sketch": "F3", "faces": ["F2.S.e3"], "direction": direction,
+            "located": back
+        }));
+        translate(features).expect("translated")
+    };
+    // Along the old normal, +Y: against the normal of the kernel, onto the back side.
+    let forward = projected("forward");
+    assert!(forward.result.is_ok(), "{:?}", forward.result);
+    let Feature::ProjectCurve(feature) = &forward.part.features()[3] else {
+        panic!("a projection of curves");
+    };
+    assert_eq!(feature.sense(), ProjectionSense::Against);
+    assert!(ends(curve_of(&forward, 3)).iter().all(|p| (p.y - 10.0).abs() < 1e-9));
+    // Against it, away from the box: it meets nothing there, as it met nothing in the old part.
+    let reverse = projected("reverse");
+    let Feature::ProjectCurve(feature) = &reverse.part.features()[3] else {
+        panic!("a projection of curves");
+    };
+    assert_eq!(feature.sense(), ProjectionSense::Along);
+    assert!(reverse.result.is_err());
+}
+
+#[test]
+fn a_plane_normal_to_an_old_curve_lies_at_the_end_where_the_old_plane_lay_and_a_sweep_follows_the_curve() {
+    // The old plane at the left end of the projected line, its normal +X; a circle of radius 1 on it, swept along the
+    // curve as a cut: the tube's lower half leaves the box over the length of the curve.
+    let plane_at = |origin: [f64; 3]| {
+        json!({
+            "id": "F5", "type": "plane", "mode": "normal", "path": "F4", "atEnd": true,
+            "located": {"after": {"plane": {"origin": origin, "x": [0, 1, 0], "y": [0, 0, 1], "z": [1, 0, 0]}}}
+        })
+    };
+    let mut features = projected_onto_the_top();
+    features.push(plane_at([2.0, 5.0, 5.0]));
+    let frame = json!({"origin": [2, 5, 5], "x": [0, 1, 0], "y": [0, 0, 1], "z": [1, 0, 0]});
+    features.push(json!({
+        "id": "F6", "type": "sketch", "plane": {"kind": "feature", "id": "F5"},
+        "points": [{"id": "c", "x": 0, "y": 0}], "entities": [{"id": "e1", "type": "circle", "c": "c", "r": 1}],
+        "constraints": [], "located": {"frame": frame}
+    }));
+    features.push(json!({
+        "id": "F7", "type": "sweep", "op": "cut", "sketch": "F6", "path": {"kind": "curve", "id": "F4"}
+    }));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::Plane(plane) = &translation.part.features()[4] else {
+        panic!("a plane");
+    };
+    let PlaneDefinition::NormalToCurve { point, .. } = plane.definition() else {
+        panic!("a plane normal to the curve");
+    };
+    let curve = curve_of(&translation, 3);
+    let index = curve
+        .point_names()
+        .iter()
+        .position(|n| Some(n) == point.reference().map(Reference::name))
+        .expect("a point of the curve");
+    assert!(curve.point(index).dist(Vec3::new(2.0, 5.0, 5.0)) < 1e-9);
+    let state = translation.part.current();
+    let entry = state
+        .planes()
+        .find(|p| p.name == *translation.part.features()[4].name())
+        .expect("the plane");
+    assert!(entry.frame.z().dist(Vec3::X) < 1e-9, "{:?}", entry.frame.z());
+    assert!((Vec3::new(2.0, 5.0, 5.0) - entry.frame.origin()).dot(Vec3::X).abs() < 1e-9);
+    assert_volumes(&translation, &[1000.0 - 8.0 * std::f64::consts::PI]);
+    // An old plane at neither end is not the plane of the kernel.
+    let mut features = projected_onto_the_top();
+    features.push(plane_at([10.0, 5.0, 5.0]));
+    assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+}
+
+#[test]
+fn what_the_translation_of_curves_lacks_is_unsupported() {
+    // A plane normal to the path of a sketch.
+    let mut features = projected_onto_the_top();
+    features.push(json!({"id": "F5", "type": "plane", "mode": "normal", "path": "F3"}));
+    assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
+    // One side of the plane of a curve feature, whose old normal the file does not give.
+    let mut features = projected_onto_the_top();
+    features.push(json!({"id": "F5", "type": "projectCurve", "curve": "F4", "direction": "forward"}));
+    assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
+    // A side the old format does not have.
+    let mut features = projected_onto_the_top();
+    features[3]["direction"] = json!("sideways");
+    assert!(matches!(translate(features), Err(TranslationError::Unsupported(_))));
 }
 
 /// The old sketch `F1` on the old front plane: the U of the lines `e1` from (0, 10) down to (0, 0), `e2` along the

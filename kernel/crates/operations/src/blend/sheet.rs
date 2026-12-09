@@ -13,7 +13,7 @@ use pm_geometry::{Blended, Continuation, Curve, NormalSide, PCurve, PCurveEval, 
 use pm_numerics::{
     Box2, Comparison, Vec3, compare_exact, compare_parameters, larger_exact, largest_tolerance, smaller_exact,
 };
-use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
+use pm_topology::{BlendKind, BlendSide, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
 
 use super::BlendCell;
 
@@ -70,6 +70,10 @@ pub(super) struct SheetPiece {
     pub blend: BlendKind,
     /// The rim, in the direction of travel.
     pub loops: Vec<Vec<SheetUse>>,
+    /// For a blend, the curves of the sheet (indices) that its contact curves became, each with the side of the blend
+    /// on which the support it touches there lies ([`BlendSide`]): what the face records on its lanes along them where
+    /// that support stays across ([`pm_topology::LaneMut::set_blend_side`]). Empty for a corner and an end face.
+    pub contacts: Vec<(usize, BlendSide)>,
 }
 
 /// A curve in a loop of a piece, or in a path a face is rerouted along.

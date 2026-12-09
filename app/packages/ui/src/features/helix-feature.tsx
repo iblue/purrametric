@@ -19,7 +19,7 @@ import {
   type SelectionField,
   type SpecOf,
 } from './feature-module';
-import { hideCommands } from './hiding';
+import { CURVE_KINDS, hideCommands } from './hiding';
 
 type HelixSpec = SpecOf<'helix'>;
 
@@ -337,17 +337,18 @@ export const HELIX_FEATURE: FeatureModule<'helix'> = {
       enabled: inModel,
       run: ({ app, ui, uiState }) => openPage(app, ui, HELIX_FEATURE, newHelix(uiState.menu?.target ?? null), null),
     }),
+    // The commands of every curve feature, as the sketch's are of every sketch.
     ...hideCommands(
-      ['helix'],
-      { id: 'hideHelix', label: 'command.hideHelix', tip: 'tip.hideHelix' },
-      { id: 'showHelix', label: 'command.showHelix', tip: 'tip.showHelix' },
+      CURVE_KINDS,
+      { id: 'hideCurve', label: 'command.hideCurve', tip: 'tip.hideCurve' },
+      { id: 'showCurve', label: 'command.showCurve', tip: 'tip.showCurve' },
     ),
   ],
   defaultPreview: ghostPreview,
   toolbar: ['helix'],
   group: 'reference',
   tabs: ON_BOTH_TABS,
-  treeMenu: ['hideHelix', 'showHelix'],
+  treeMenu: ['hideCurve', 'showCurve'],
   placement: {
     command: 'helix',
     spec: (state, on) =>

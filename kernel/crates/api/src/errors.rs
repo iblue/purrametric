@@ -16,14 +16,15 @@
 //! convention is written once and every error follows it.
 
 use pm_analysis::MeasureError;
+use pm_assembly::{AssemblyError, BuildFailure, Malformed, Moved};
 use pm_errors::{BugKind, BugPayload};
 use pm_exchange::{StepWriteError, StlWriteError};
 use pm_expression::{ExpressionError, Operation, Quantity, VariableError};
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
-    BugReport, CheckError, CheckFailure, DriverRefusal, FeatureError, FeatureParameter as KernelParameter,
-    FeatureWarning, HoleMeasure, LookError, OperationError, OperationFailure, ParameterError, ReferenceError,
-    ReorderError, SubdFailure, VariableRefusal,
+    BugReport, CheckError, CheckFailure, CurveFailure, DriverRefusal, FeatureError,
+    FeatureParameter as KernelParameter, FeatureWarning, HoleMeasure, LookError, OperationError, OperationFailure,
+    ParameterError, ReferenceError, ReorderError, SubdFailure, VariableRefusal,
 };
 use pm_font::{FontError, MAX_FONT_BYTES};
 use pm_geometric_algorithms::{IntersectionError, MeowFailure};
@@ -123,6 +124,10 @@ impl Coded for FeatureError {
                 data.segment("Subd");
                 failure.describe(data);
             }
+            FeatureError::Curve(failure) => {
+                data.segment("Curve");
+                failure.describe(data);
+            }
             FeatureError::Internal(report) => report.describe(data),
             // The copy and the seed feature first, then the error of the seed feature there, so that the UI tells
             // where the error of the seed feature arose and words it as it words the error of any feature.
@@ -136,6 +141,52 @@ impl Coded for FeatureError {
                     None => data.segment("Image").objects([feature]),
                 };
                 error.describe(data);
+            }
+        }
+    }
+}
+
+/// The places of `TurnsBack`, `SourceAlongDirection`, `ProjectionSeveral` and `ProjectionBranches` are the position of
+/// the error, which the preview marks; the number of chains of `ProjectionSeveral` is its number.
+impl Coded for CurveFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            CurveFailure::TurnsBack { at } => {
+                data.segment("TurnsBack");
+                data.position = Some(*at);
+            }
+            CurveFailure::NotAChain { curves } => {
+                data.segment("NotAChain").objects(curves);
+            }
+            CurveFailure::NotOneChain { chains } => {
+                data.segment("NotOneChain").objects(chains);
+            }
+            CurveFailure::ProjectionNoDirection { sources } => {
+                data.segment("ProjectionNoDirection").objects(sources);
+            }
+            CurveFailure::SourceAlongDirection { source, at } => {
+                data.segment("SourceAlongDirection").objects([source]);
+                data.position = Some(*at);
+            }
+            CurveFailure::SourceImageOverlaps { sources } => {
+                data.segment("SourceImageOverlaps").objects(sources);
+            }
+            CurveFailure::ProjectionMisses => {
+                data.segment("ProjectionMisses");
+            }
+            CurveFailure::ProjectionSeveral { faces, count, at } => {
+                data.segment("ProjectionSeveral").objects(faces).index(*count);
+                data.position = Some(*at);
+            }
+            CurveFailure::ProjectionBranches { faces, at } => {
+                data.segment("ProjectionBranches").objects(faces);
+                data.position = Some(*at);
+            }
+            CurveFailure::FaceOnProjection { face, source } => {
+                data.segment("FaceOnProjection").objects([face, source]);
+            }
+            CurveFailure::ProjectionFailed { faces } => {
+                data.segment("ProjectionFailed").objects(faces);
             }
         }
     }
@@ -670,11 +721,8 @@ impl Coded for OperationFailure {
                 });
             }
             OperationError::Image(error) => {
-                data.segment("Image").segment(match error {
-                    ImageError::Surface(_) => "Surface",
-                    ImageError::Curve(_) | ImageError::PCurve(_) => "Curve",
-                    ImageError::EdgeTolerance(_) | ImageError::VertexTolerance(_) => "Tolerance",
-                });
+                data.segment("Image");
+                error.describe(data);
             }
             OperationError::Thicken(error) => {
                 data.segment("Thicken").segment(match error {
@@ -1303,6 +1351,16 @@ pub enum Refusal {
         /// Why.
         error: ExpressionError,
     },
+    /// An assembly file cannot be opened. Its code is `File.<variant>`: `File.Format`, `File.Version` with the
+    /// version, `File.PoseNotRigid` with the component, and for definitions that break the invariant of a document
+    /// `File.DefinitionCycle`, `File.DefinitionMissing` or `File.DefinitionUnused` with the definition's id.
+    AssemblyFile(crate::file::assembly::AssemblyFileError),
+    /// An edit of an assembly is refused or something derived from it fails. Its code is that of the
+    /// [`AssemblyError`] (e.g. `Definition.Cycle`, `Reference.Lost`), with its objects and numbers. An error that
+    /// wraps another (`Pattern`, `Mirror.PlaneLost`, `InContext.Lost`) has its own objects first, then the code, the
+    /// objects and the numbers of the wrapped error; a reference into an occurrence has the objects of its
+    /// [`ReferenceError`] first, then the names of the occurrence path, outermost first.
+    Assembly(AssemblyError),
     /// The variables of the part cannot be changed as asked: the table has errors (the code of the first,
     /// `Variable.<variant>` with its row), a variable in use is missing (`Variable.InUse` with its row and the features
     /// that use it), or a feature cannot take its new values (the code of its error, with the feature first).
@@ -1395,6 +1453,191 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Variables(refusal) => RequestError::Refused {
             error: error_view(refusal, names),
         },
+        Refusal::AssemblyFile(error) => RequestError::Refused {
+            error: error_view(error, names),
+        },
+        Refusal::Assembly(error) => RequestError::Refused {
+            error: error_view(error, names),
+        },
+    }
+}
+
+impl Coded for ImageError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment(match self {
+            ImageError::Surface(_) => "Surface",
+            ImageError::Curve(_) | ImageError::PCurve(_) => "Curve",
+            ImageError::EdgeTolerance(_) | ImageError::VertexTolerance(_) => "Tolerance",
+        });
+    }
+}
+
+impl Coded for BuildFailure {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            BuildFailure::Feature(failure) => failure.error.describe(data),
+            BuildFailure::Image(error) => {
+                data.segment("Definition").segment("MirrorImage");
+                error.describe(data);
+            }
+        }
+    }
+}
+
+/// An object a step of an exploded view moves that is not there: an occurrence that is gone or suppressed, or a body
+/// its definition does not have. Its code is `Explode.Missing`, its objects the step, the names of the occurrence's
+/// path and the body.
+pub(crate) struct ExplodeMissing<'a> {
+    /// The step.
+    pub step: &'a Name,
+    /// What it moves.
+    pub moved: &'a Moved,
+}
+
+impl Coded for ExplodeMissing<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Explode")
+            .segment("Missing")
+            .objects([self.step])
+            .objects(self.moved.path.names())
+            .objects(&self.moved.body);
+    }
+}
+
+impl Coded for crate::file::assembly::AssemblyFileError {
+    fn describe(&self, data: &mut ErrorData) {
+        use crate::file::assembly::AssemblyFileError as E;
+        data.segment("File");
+        match self {
+            E::Format => {
+                data.segment("Format");
+            }
+            E::Version { version } => {
+                data.segment("Version").number(f64::from(*version));
+            }
+            E::PoseNotRigid { component } => {
+                data.segment("PoseNotRigid").objects([component]);
+            }
+            E::Document(AssemblyError::DefinitionCycle { definition }) => {
+                data.segment("DefinitionCycle").number(f64::from(definition.0));
+            }
+            E::Document(AssemblyError::DefinitionMissing { definition }) => {
+                data.segment("DefinitionMissing").number(f64::from(definition.0));
+            }
+            E::Document(AssemblyError::DefinitionUnused { definition }) => {
+                data.segment("DefinitionUnused").number(f64::from(definition.0));
+            }
+            E::Document(other) => {
+                other.describe(data);
+            }
+        }
+    }
+}
+
+impl Coded for AssemblyError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            AssemblyError::DefinitionCycle { definition } => {
+                data.segment("Definition")
+                    .segment("Cycle")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::DefinitionMissing { definition } => {
+                data.segment("Definition")
+                    .segment("Missing")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::DefinitionUnused { definition } => {
+                data.segment("Definition")
+                    .segment("Unused")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::NotAPartDefinition { definition } => {
+                data.segment("Definition")
+                    .segment("NotAPart")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::MirrorImagePlaced { definition } => {
+                data.segment("Definition")
+                    .segment("MirrorPlaced")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::ContentKind { definition } => {
+                data.segment("Definition")
+                    .segment("ContentKind")
+                    .number(f64::from(definition.0));
+            }
+            AssemblyError::Malformed(malformed) => {
+                data.segment("Assembly").segment("Malformed").segment(match malformed {
+                    Malformed::DefinitionIds => "DefinitionIds",
+                    Malformed::RootNotAssembly => "RootNotAssembly",
+                    Malformed::MirrorOfMirror => "MirrorOfMirror",
+                    Malformed::TwoMirrors => "TwoMirrors",
+                    Malformed::Names => "Names",
+                    Malformed::Counters => "Counters",
+                    Malformed::Seeds => "Seeds",
+                    Malformed::Carriers => "Carriers",
+                    Malformed::MirrorPlaced => "MirrorPlaced",
+                });
+            }
+            AssemblyError::ComponentLost { path } => {
+                data.segment("Reference").segment("Lost");
+                data.objects(path.names());
+            }
+            AssemblyError::Suppressed { path } => {
+                data.segment("Reference").segment("Suppressed");
+                data.objects(path.names());
+            }
+            AssemblyError::Reference { path, error } => {
+                data.segment("Reference");
+                error.describe(data);
+                data.objects(path.names());
+            }
+            AssemblyError::NotAPart { path } => {
+                data.segment("Component").segment("NotAPart");
+                data.objects(path.names());
+            }
+            AssemblyError::UnknownName { name } => {
+                data.segment("Assembly").segment("UnknownName").objects([name]);
+            }
+            AssemblyError::PoseOutside => {
+                data.segment("Component").segment("PoseOutside");
+            }
+            AssemblyError::Pattern { pattern, error } => {
+                data.segment("Pattern").objects([pattern]);
+                error.describe(data);
+            }
+            AssemblyError::PatternUnsupported { pattern } => {
+                data.segment("Assembly")
+                    .segment("PatternUnsupported")
+                    .objects([pattern]);
+            }
+            AssemblyError::MirrorPlane { mirror, error } => {
+                data.segment("Mirror").segment("PlaneLost").objects([mirror]);
+                error.describe(data);
+            }
+            AssemblyError::NotASeed { owner } => {
+                data.segment("Assembly").segment("NotASeed").objects([owner]);
+            }
+            AssemblyError::InContextLost { feature, error } => {
+                data.segment("InContext").segment("Lost").objects([feature]);
+                error.describe(data);
+            }
+            AssemblyError::InContextItself => {
+                data.segment("InContext").segment("Itself");
+            }
+            AssemblyError::ExplodeMotion => {
+                data.segment("Explode").segment("Motion");
+            }
+            AssemblyError::Measure { definition, error } => {
+                data.segment("Measure")
+                    .segment(match error {
+                        MeasureError::Area => "Area",
+                        MeasureError::MassProperties => "MassProperties",
+                    })
+                    .number(f64::from(definition.0));
+            }
+        }
     }
 }
 
@@ -1668,6 +1911,61 @@ mod tests {
 
     fn face() -> Name {
         Name::numbered(None, Token::Extrude, 1)
+    }
+
+    #[test]
+    fn an_error_of_an_assembly_codes_its_path_after_the_objects_of_the_wrapped_error() {
+        use crate::file::assembly::AssemblyFileError;
+        use pm_assembly::{DefinitionId, OccurrencePath};
+        let mut names = NameTable::new();
+        let (outer, inner) = (
+            Name::numbered(None, Token::Component, 2),
+            Name::numbered(None, Token::Component, 1),
+        );
+        let path = OccurrencePath::new(vec![outer.clone(), inner.clone()]);
+        let candidates = vec![face()];
+        let error = AssemblyError::Reference {
+            path: path.clone(),
+            error: ReferenceError::Unclear(candidates),
+        };
+        let view = error_view(&error, &mut names);
+        assert_eq!(view.code, "Reference.Unclear");
+        assert_eq!(view.objects, names.ids(&[face(), outer.clone(), inner.clone()]));
+        let view = error_view(&AssemblyError::ComponentLost { path }, &mut names);
+        assert_eq!(view.code, "Reference.Lost", "a lost component is a lost reference");
+        let pattern = Name::numbered(None, Token::ComponentLinearPattern, 1);
+        let error = AssemblyError::Pattern {
+            pattern: pattern.clone(),
+            error: FeatureError::Parameter(ParameterError::LengthNotPositive { length: -2.0 }),
+        };
+        let view = error_view(&error, &mut names);
+        assert_eq!(view.code, "Pattern.Parameter.LengthNotPositive");
+        assert_eq!((view.objects, view.numbers), (names.ids(&[pattern]), vec![-2.0]));
+        let view = error_view(
+            &AssemblyFileError::PoseNotRigid {
+                component: outer.clone(),
+            },
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("File.PoseNotRigid", names.ids(&[outer]))
+        );
+        let cycle = AssemblyFileError::Document(AssemblyError::DefinitionCycle {
+            definition: DefinitionId(4),
+        });
+        let view = error_view(&cycle, &mut names);
+        assert_eq!((view.code.as_str(), view.numbers), ("File.DefinitionCycle", vec![4.0]));
+        let view = error_view(
+            &AssemblyError::DefinitionCycle {
+                definition: DefinitionId(4),
+            },
+            &mut names,
+        );
+        assert_eq!(
+            view.code, "Definition.Cycle",
+            "an edit names the cycle outside of a file"
+        );
     }
 
     #[test]

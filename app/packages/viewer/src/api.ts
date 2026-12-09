@@ -57,7 +57,8 @@ export type ModelPickKind =
   | 'sketchPoint'
   | 'plane'
   | 'point'
-  | 'curve';
+  | 'curve'
+  | 'curvePoint';
 
 /**
  * The kinds of elements of a SubD control cage the viewer can pick (see [`Viewer.pickCage`]): a vertex, an edge or a

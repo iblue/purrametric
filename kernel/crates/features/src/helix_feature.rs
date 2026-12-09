@@ -7,17 +7,18 @@ use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use pm_expression::NumberKind;
-use pm_geometry::{Curve, Frame, SurfaceCurve};
+use pm_geometry::{Curve, CurveChain, Frame, SurfaceCurve};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, sin_cos};
 use pm_sketch::EntityGeometry;
 
+use crate::curves::CurveEntry;
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
-use crate::state::{CurveEntry, State};
+use crate::state::State;
 
 /// The size of a helix by two of its pitch (the rise per revolution), its height and its number of revolutions; the
 /// third follows from them.
@@ -250,7 +251,8 @@ impl HelixFeature {
     /// 3. **Curve:** the axis a = n, or −n reversed; the frame with the origin c, z = a and x turned about a by the start
     ///    angle; the helix of that frame with the radius r ([`SurfaceCurve::helix`]) over [0, 1]. A radius at its end
     ///    r + h·tan α within the linear resolution is [`ParameterError::HelixRadius`].
-    /// 4. **State:** the curve joins the curves of the state; the world does not change.
+    /// 4. **State:** the curve joins the curves of the state as a curve of one piece over [0, 1], named as the feature,
+    ///    with its points Start and End ([`CurveEntry::new`]); the world does not change.
     ///
     /// # Errors
     /// [`ParameterError::HelixSize`], [`ParameterError::HelixTaper`], [`ParameterError::HelixRadius`];
@@ -287,12 +289,11 @@ impl HelixFeature {
         let start = base.x * c + axis.cross(base.x) * s;
         let frame = Frame::new(base.center, axis, start).expect("the x axis of a circle lies across its normal");
         let helix = SurfaceCurve::helix(&frame, base.radius, height, revolutions, self.left_handed, self.taper);
-        ctx.state_mut().push_curve(CurveEntry {
-            name: self.header.name().clone(),
-            curve: Curve::Surface(Arc::new(helix)),
-            t0: 0.0,
-            t1: 1.0,
-        });
+        let name = self.header.name().clone();
+        let chain = CurveChain::single(Curve::Surface(Arc::new(helix)), 0.0, 1.0);
+        let entry = CurveEntry::new(name.clone(), chain, vec![name], vec![LINEAR_RESOLUTION; 2], vec![None])
+            .map_err(FeatureError::Curve)?;
+        ctx.state_mut().push_curve(entry);
         Ok(())
     }
 }

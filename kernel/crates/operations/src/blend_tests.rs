@@ -20,7 +20,7 @@ use pm_numerics::{
     classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, FaceId, Facing, World};
 
 use std::collections::BTreeMap;
 
@@ -7429,4 +7429,93 @@ fn a_failure_that_met_no_older_round_of_the_opposite_convexity_fails_alike_with_
     let failure = attempt(&mut world.clone(), body, &chains, options(false)).expect_err("an overflow");
     assert!(!failure.met_opposite_round, "{failure:?}");
     assert_eq!(attempt(&mut world, body, &chains, options(true)), Err(failure));
+}
+
+/// The faces across the lanes of the blend face `face` that record `side`, each once.
+fn recorded(world: &World, face: FaceId, side: Option<BlendSide>) -> Vec<FaceId> {
+    let mut faces: Vec<FaceId> = world
+        .face(face)
+        .lanes()
+        .filter(|l| l.blend_side() == side)
+        .filter_map(|l| l.partner())
+        .map(|p| p.face().id())
+        .collect();
+    faces.sort();
+    faces.dedup();
+    faces
+}
+
+#[test]
+fn a_chamfer_records_on_its_contact_lanes_the_support_each_offset_belongs_to_and_its_caps_none() {
+    // The chamfer of offsets 1 and 2 on the top edge along x at y = 0 of the cube of edge 10. Its centre lies 1 from
+    // the support on its left and 2 from the one on its right, so at the right angle the left support loses the strip
+    // 2 wide and the right one the strip 1 wide: 80 and 90 of their 100. The two caps record nothing.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let section = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
+    let result =
+        blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default()).expect("a chamfer");
+    let chamfer = result.faces[0];
+    let area = |f: FaceId| world.face(f).area().expect("converges");
+    let [left] = recorded(&world, chamfer, Some(BlendSide::Left))[..] else {
+        panic!("one support on the left");
+    };
+    let [right] = recorded(&world, chamfer, Some(BlendSide::Right))[..] else {
+        panic!("one support on the right");
+    };
+    assert!((area(left) - 80.0).abs() < 1e-9, "{}", area(left));
+    assert!((area(right) - 90.0).abs() < 1e-9, "{}", area(right));
+    assert_eq!(
+        world.face(chamfer).lanes().filter(|l| l.blend_side().is_none()).count(),
+        2,
+        "the caps"
+    );
+}
+
+#[test]
+fn the_bands_at_a_corner_record_their_supports_and_the_corner_records_none() {
+    // The three rounds at (0, 0, 10) of the cube: each band stands on the two faces of its edge, one on each side, and
+    // ends at the ball of the corner and at a cap; the corner face and the caps record no side.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let corner = Vec3::new(0.0, 0.0, 10.0);
+    let ends = [Vec3::new(10.0, 0.0, 10.0), Vec3::new(0.0, 10.0, 10.0), Vec3::ZERO];
+    let edges: Vec<EdgeId> = ends
+        .iter()
+        .map(|&end| edge_between(&world, body, corner, end))
+        .collect();
+    let supports: Vec<Vec<Name>> = edges
+        .iter()
+        .map(|&e| {
+            let mut faces: Vec<Name> = world.edge(e).lanes().map(|l| l.face().name().clone()).collect();
+            faces.sort();
+            faces
+        })
+        .collect();
+    let result = fillet(&mut world, body, &[(edges, 2.0)]).expect("the blend succeeds");
+    let mut bands = 0;
+    for &face in &result.faces {
+        let read = [
+            recorded(&world, face, Some(BlendSide::Left)),
+            recorded(&world, face, Some(BlendSide::Right)),
+        ];
+        match world.face(face).blend() {
+            Some(BlendKind::Section(_)) => {
+                let [[left], [right]] = [&read[0][..], &read[1][..]] else {
+                    panic!("one support per side");
+                };
+                let mut pair = vec![world.face(*left).name().clone(), world.face(*right).name().clone()];
+                pair.sort();
+                assert!(
+                    supports.contains(&pair),
+                    "the faces of the edge of the band, by their names"
+                );
+                bands += 1;
+            }
+            Some(BlendKind::Corner) => assert!(read.iter().all(Vec::is_empty), "a corner has no supports"),
+            other => panic!("a band or the corner, not {other:?}"),
+        }
+    }
+    assert_eq!(bands, 3);
 }

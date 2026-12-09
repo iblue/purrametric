@@ -20,7 +20,7 @@
 //! refused with [`RequestMismatch`] before the kernel sees it.
 
 use pm_arena::Id;
-use pm_features::{FeatureError, Need, SUBD_CURVE_KINDS, State, SubdMatch, SurfaceTargets};
+use pm_features::{FeatureError, Need, SUBD_CURVE_KINDS, State, SubdFailure, SubdMatch, SurfaceTargets};
 use pm_geometry::{Curve, CurveChain, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::Vec3;
@@ -117,7 +117,12 @@ impl<'a> ModelRefs<'a> {
         let hits = self
             .state
             .resolve_all(&self.references(ids)?, &SUBD_CURVE_KINDS, Need::Many)?;
-        Ok(self.state.curve_chains(&hits)?.into_iter().map(|c| c.chain).collect())
+        Ok(self
+            .state
+            .curve_chains(&hits, SubdFailure::of_chain)?
+            .into_iter()
+            .map(|c| c.chain)
+            .collect())
     }
 
     /// The one chain the curves of the objects the numbers name join into.
@@ -128,7 +133,7 @@ impl<'a> ModelRefs<'a> {
         let hits = self
             .state
             .resolve_all(&self.references(ids)?, &SUBD_CURVE_KINDS, Need::Many)?;
-        Ok(self.state.curve_chain(&hits)?.chain)
+        Ok(self.state.curve_chain(&hits, SubdFailure::of_chain)?.chain)
     }
 
     /// The Faces the numbers name, as the sources of From Faces.

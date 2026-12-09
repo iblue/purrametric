@@ -38,7 +38,7 @@ const CURVE: SelectionField<'point'> = {
   id: 'curve',
   label: 'point.curve',
   hint: 'point.curveHint',
-  kinds: ['edge', 'sketchCurve'],
+  kinds: ['edge', 'sketchCurve', 'curve'],
   items({ definition }): readonly PickedItem[] {
     return definition.curve === null ? [] : [{ kind: 'name', name: definition.curve }];
   },

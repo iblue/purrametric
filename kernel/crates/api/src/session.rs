@@ -1,5 +1,6 @@
-//! The session: one part, its history for undo and redo, the open sketch with its own history, the names and views
-//! sent so far, and the handling of one request from its JSON to the envelope of its reply.
+//! The session: one document (a part, or an assembly whose parts can be edited in context), its history for undo and
+//! redo, the open sketch with its own history, the names and views sent so far, and the handling of one request from
+//! its JSON to the envelope of its reply.
 
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -7,6 +8,7 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_arena::HISTORY_DEPTH;
 use pm_errors::Bug;
+use pm_expression::VariableValues;
 use pm_features::{
     BugSink, Feature, FeatureFailure, KERNEL_VERSION, LaidFaces, Located, Part, SketchFeature, SketchPlace, State,
     SurfacePlacement,
@@ -31,8 +33,8 @@ use crate::evaluate::{
 };
 use crate::export::{step_file, stl_file};
 use crate::features::{
-    Input, apply_edit, base_plane_views, connector_views, feature_at, fillet_preview_view, marker_views, names_in_edit,
-    parameter_views, part_view, seed_parameter_views, shown_in_edit, sketch_feature,
+    Input, apply_edit, base_plane_views, connector_views, curve_preview_view, feature_at, fillet_preview_view,
+    marker_views, names_in_edit, parameter_views, part_view, seed_parameter_views, shown_in_edit, sketch_feature,
 };
 use crate::file::{open_part, write_part};
 use crate::measure::mass_properties_view;
@@ -44,7 +46,9 @@ use crate::sketch::{
 use crate::views::{ViewCache, mesh_quality};
 use pm_font::FontSet;
 
+mod assembly;
 mod subd;
+use assembly::AssemblyState;
 use subd::OpenSubd;
 
 /// Whether an edit regenerates the whole rollback range or stops immediately after the feature being edited.
@@ -88,19 +92,19 @@ struct Step {
     failure: Option<FeatureFailure>,
 }
 
-/// The history of the part: clones of it, which share what is unchanged.
+/// The history of a document: clones of it, which share what is unchanged.
 ///
 /// Invariant: `steps` is not empty, `current` < its length, and it holds at most [`HISTORY_DEPTH`] + 1 steps.
 /// Established by [`History::new`] and kept by every method.
 #[derive(Clone)]
-struct History {
-    steps: Arc<Vec<Step>>,
+struct History<S> {
+    steps: Arc<Vec<S>>,
     current: usize,
 }
 
-impl History {
+impl<S: Clone> History<S> {
     /// A history with one step.
-    fn new(step: Step) -> History {
+    fn new(step: S) -> History<S> {
         History {
             steps: Arc::new(vec![step]),
             current: 0,
@@ -108,13 +112,18 @@ impl History {
     }
 
     /// The current step.
-    fn current(&self) -> &Step {
+    fn current(&self) -> &S {
         &self.steps[self.current]
+    }
+
+    /// The step after the current one, if there is one.
+    fn next(&self) -> Option<&S> {
+        self.steps.get(self.current + 1)
     }
 
     /// Drops the steps after the current one, appends `step` and makes it current; the oldest step goes when there
     /// are more than [`HISTORY_DEPTH`] before it.
-    fn push(&mut self, step: Step) {
+    fn push(&mut self, step: S) {
         let steps = Arc::make_mut(&mut self.steps);
         steps.truncate(self.current + 1);
         steps.push(step);
@@ -200,14 +209,24 @@ impl OpenSketch {
     }
 }
 
+/// The document of a session.
+#[derive(Clone)]
+enum Document {
+    /// A part and its history.
+    Part(History<Step>),
+    /// An assembly, its history and what is shown of it.
+    Assembly(Box<AssemblyState>),
+}
+
 /// Everything a request can change. Cloned for every request, which then works on the clone: a request that is
 /// refused or stopped by a bug leaves the session as it was.
 ///
 /// # Cost
-/// A clone is O(1): the history, the sketch's history, the name table, the views and the fonts share their contents.
+/// A clone is O(1) for a part: the history, the sketch's history, the name table, the views and the fonts share their
+/// contents; for an assembly O(definitions) for the meshes sent per definition.
 #[derive(Clone)]
 struct SessionState {
-    history: History,
+    document: Document,
     sketch: Option<OpenSketch>,
     /// The cage open for editing; never while a sketch is open.
     subd: Option<OpenSubd>,
@@ -245,7 +264,7 @@ impl Session {
         let part = new_part(&config);
         Session {
             state: SessionState {
-                history: History::new(Step { part, failure: None }),
+                document: Document::Part(History::new(Step { part, failure: None })),
                 sketch: None,
                 subd: None,
                 names: NameTable::new(),
@@ -357,29 +376,28 @@ fn hidden_except<'a>(part: &'a Part, shown: &[Name]) -> Vec<&'a Name> {
     part.hidden().into_iter().filter(|name| !shown.contains(name)).collect()
 }
 
-/// A step as the feature tree shows it, with what undo and redo can do from `history`: the applied step or the step of
-/// a preview.
-fn step_view(step: &Step, history: &History, names: &mut NameTable) -> PartView {
-    part_view(
-        &step.part,
-        step.failure.as_ref(),
-        history.can_undo(),
-        history.can_redo(),
-        names,
-    )
+/// A step as the feature tree shows it, with whether undo and redo can go back and forward (`can`): the applied step
+/// or the step of a preview.
+fn step_view(step: &Step, can: (bool, bool), names: &mut NameTable) -> PartView {
+    part_view(&step.part, step.failure.as_ref(), can.0, can.1, names)
 }
 
-/// Regenerates what the last change left uncomputed, and rebuilds the part into a new family when its IDs run out.
-/// Returns the failure, if a feature failed.
-///
-/// # Cost
-/// The features from the first uncomputed one to the rollback marker; a rebuild regenerates every feature.
-fn regenerate(part: &mut Part) -> Option<FeatureFailure> {
-    let failure = part.first_uncomputed().and_then(|from| part.regenerate(from).err());
-    if part.needs_rebuild() {
-        return part.rebuild().err();
-    }
-    failure
+/// Whether a request acts on a part: the part document, or the part edited in context of an assembly.
+fn needs_part(body: &RequestBody) -> bool {
+    !matches!(
+        body,
+        RequestBody::Hello { .. }
+            | RequestBody::NewPart { .. }
+            | RequestBody::OpenPart { .. }
+            | RequestBody::Undo { .. }
+            | RequestBody::Redo { .. }
+            | RequestBody::Refresh { .. }
+            | RequestBody::Resync { .. }
+            | RequestBody::AddFont { .. }
+            | RequestBody::Evaluate { .. }
+            | RequestBody::EvaluateVariables { .. }
+            | RequestBody::Assembly { .. }
+    )
 }
 
 impl SessionState {
@@ -390,6 +408,9 @@ impl SessionState {
         config: &SessionConfig,
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
+        if needs_part(body) && !self.part_open() {
+            return Err(Refusal::WrongState("PartOpen"));
+        }
         match body {
             RequestBody::Hello { version } if *version != PROTOCOL_VERSION => Err(Refusal::ProtocolVersion),
             RequestBody::Hello { .. } => Ok(ReplyBody::Hello {
@@ -401,14 +422,14 @@ impl SessionState {
                 let quality = mesh_quality(*quality)?;
                 self.sketch = None;
                 self.subd = None;
-                self.history = History::new(Step {
+                self.document = Document::Part(History::new(Step {
                     part: new_part(config),
                     failure: None,
-                });
+                }));
                 Ok(self.part_changed(quality, writer))
             }
             RequestBody::SavePart => Ok(ReplyBody::PartFile {
-                content: write_part(&self.history.current().part),
+                content: write_part(&self.step().part),
             }),
             RequestBody::ExportStep {
                 file_name,
@@ -416,7 +437,8 @@ impl SessionState {
                 product,
                 bodies,
             } => {
-                let state = self.history.current().part.current();
+                let step = self.step();
+                let state = step.part.current();
                 let content = step_file(state, file_name, time_stamp, product, bodies, &mut self.names)?;
                 Ok(ReplyBody::StepFile { content })
             }
@@ -425,7 +447,8 @@ impl SessionState {
                 accuracy,
                 format,
             } => {
-                let state = self.history.current().part.current();
+                let step = self.step();
+                let state = step.part.current();
                 let written = stl_file(state, bodies, accuracy, *format, &mut self.names)?;
                 Ok(ReplyBody::StlFile {
                     content: writer.push_u8(&written.bytes),
@@ -436,17 +459,17 @@ impl SessionState {
             RequestBody::OpenPart { content, quality } => {
                 let quality = mesh_quality(*quality)?;
                 let mut part = open_part(content, self.fonts.as_ref(), config.sink.clone())?;
-                let failure = regenerate(&mut part);
+                let failure = part.update().err();
                 self.sketch = None;
                 self.subd = None;
-                self.history = History::new(Step { part, failure });
+                self.document = Document::Part(History::new(Step { part, failure }));
                 Ok(self.part_changed(quality, writer))
             }
             RequestBody::Edit { edit, quality } => {
                 let quality = mesh_quality(*quality)?;
                 self.closed()?;
                 let step = self.edited(edit, RegenerationScope::Part)?;
-                self.history.push(step);
+                self.push_step(step);
                 Ok(self.part_changed(quality, writer))
             }
             RequestBody::Preview { edit, quality } => {
@@ -457,7 +480,8 @@ impl SessionState {
             RequestBody::FeatureInput { feature, quality } => {
                 self.closed()?;
                 let quality = mesh_quality(*quality)?;
-                let part = &self.history.current().part;
+                let step = self.step();
+                let part = &step.part;
                 let at = feature_at(part, *feature, &self.names)?;
                 let input = part.state_before(at).ok_or(Refusal::WrongState("InputComputed"))?;
                 let hidden = hidden_except(part, &part.features()[at].consumes());
@@ -476,23 +500,29 @@ impl SessionState {
             RequestBody::Undo { quality } => {
                 let quality = mesh_quality(*quality)?;
                 self.closed()?;
-                if !self.history.undo() {
+                if !self.step_back() {
                     return Err(Refusal::WrongState("CanUndo"));
                 }
-                Ok(self.part_changed(quality, writer))
+                Ok(self.document_changed(quality, writer))
             }
             RequestBody::Redo { quality } => {
                 let quality = mesh_quality(*quality)?;
                 self.closed()?;
-                if !self.history.redo() {
+                if !self.step_forward() {
                     return Err(Refusal::WrongState("CanRedo"));
                 }
-                Ok(self.part_changed(quality, writer))
+                Ok(self.document_changed(quality, writer))
             }
             RequestBody::Refresh { quality } => {
                 let quality = mesh_quality(Some(*quality))?;
-                Ok(self.refreshed(quality, writer))
+                match &self.document {
+                    Document::Assembly(assembly) if assembly.editing().is_none() => {
+                        Ok(self.assembly_body(quality, writer))
+                    }
+                    Document::Part(_) | Document::Assembly(_) => Ok(self.refreshed(quality, writer)),
+                }
             }
+            RequestBody::Assembly { request } => self.assembly_request(request, config, writer),
             RequestBody::OpenSketch { feature, quality } => {
                 if self.subd.is_some() {
                     return Err(Refusal::WrongState("SubdClosed"));
@@ -590,7 +620,8 @@ impl SessionState {
             }
             RequestBody::Inspect { object } => self.inspect(*object, writer),
             RequestBody::MassProperties { bodies, density } => {
-                let state = self.history.current().part.current();
+                let step = self.step();
+                let state = step.part.current();
                 let properties = mass_properties_view(state, bodies, *density, &mut self.names)?;
                 Ok(ReplyBody::MassProperties { properties })
             }
@@ -611,7 +642,8 @@ impl SessionState {
             }
             RequestBody::SmoothNeighbours { feature, faces } => {
                 self.closed()?;
-                let part = &self.history.current().part;
+                let step = self.step();
+                let part = &step.part;
                 let input = match feature {
                     Some(feature) => {
                         let at = feature_at(part, *feature, &self.names)?;
@@ -678,12 +710,13 @@ impl SessionState {
             }
             RequestBody::DimensionCandidates { picks } => {
                 let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
+                let applied = self.step();
                 let scope = SketchScope {
                     sketch: open.shown(),
                     input: &open.input,
                     faces: open.faces.as_ref().map(|faces| &*faces.placement),
                     fonts: self.fonts.as_ref(),
-                    values: self.history.current().part.variable_values(),
+                    values: applied.part.variable_values(),
                 };
                 Ok(ReplyBody::DimensionCandidates {
                     candidates: dimension_candidates(scope, picks, &mut self.names)?,
@@ -698,9 +731,10 @@ impl SessionState {
                 })
             }
             RequestBody::SnapPoints { anchor } => {
+                let step = self.step();
                 let open = self.sketch.as_mut().ok_or(Refusal::WrongState("SketchOpen"))?;
                 let sketch = open.history.current();
-                let hidden = self.history.current().part.hidden();
+                let hidden = step.part.hidden();
                 let outside = match &open.snap_curves {
                     Some((made_with, curves)) if made_with.iter().eq(hidden.iter().copied()) => curves.clone(),
                     // The curves of the model lie in the flat of a Surface Sketch only as its boundary, which is
@@ -721,12 +755,13 @@ impl SessionState {
                     .map_err(Refusal::Font)?;
                 Ok(ReplyBody::FontAdded)
             }
-            RequestBody::Evaluate { text, kind } => Ok(crate::variables::evaluated(
-                text,
-                *kind,
-                self.history.current().part.variable_values(),
-                &mut self.names,
-            )),
+            RequestBody::Evaluate { text, kind } => {
+                // Outside a part, as on a page of an assembly, an expression has no variables.
+                let step = self.part_open().then(|| self.step());
+                let none = VariableValues::default();
+                let values = step.as_ref().map_or(&none, |step| step.part.variable_values());
+                Ok(crate::variables::evaluated(text, *kind, values, &mut self.names))
+            }
             RequestBody::EvaluateVariables { variables, renames } => Ok(crate::variables::variables_evaluated(
                 variables,
                 renames,
@@ -736,7 +771,8 @@ impl SessionState {
                 names: self.names.resync(nodes, names)?,
             }),
             RequestBody::CaptureBug { edit, objects } => {
-                let part = &self.history.current().part;
+                let step = self.step();
+                let part = &step.part;
                 let (attempted, refused) = match (&self.sketch, edit) {
                     (Some(open), _) => (Some(with_open_sketch(part, open)), None),
                     (None, Some(edit)) => {
@@ -789,7 +825,8 @@ impl SessionState {
     /// main view holds of it.
     fn inspect(&self, object: NameId, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let name = known(object, &self.names)?;
-        let state = self.history.current().part.current();
+        let step = self.step();
+        let state = step.part.current();
         if state.locate(&name).is_none() {
             return Err(Refusal::BadRequest(format!(
                 "{} is not in the state shown",
@@ -816,7 +853,7 @@ impl SessionState {
     /// The clone of a state: O(bodies + sketches), the world shared.
     fn shown(&self, view: ViewKind) -> Result<(State, ViewCache), Refusal> {
         match view {
-            ViewKind::Main => Ok((self.history.current().part.current().clone(), self.main.clone())),
+            ViewKind::Main => Ok((self.step().part.current().clone(), self.main.clone())),
             ViewKind::Preview => {
                 let state = self.previewed.clone().ok_or(Refusal::WrongState("Previewing"))?;
                 Ok((state, self.preview.clone()))
@@ -845,7 +882,7 @@ impl SessionState {
 
     /// The current part with `edit` applied and regenerated.
     fn edited(&self, edit: &FeatureEdit, scope: RegenerationScope) -> Result<Step, Refusal> {
-        let mut part = self.history.current().part.clone();
+        let mut part = self.step().part;
         apply_edit(&mut part, edit, &self.names)?;
         if let RegenerationScope::EditedFeature = scope
             && let FeatureEdit::Replace { feature, .. } = edit
@@ -853,7 +890,7 @@ impl SessionState {
             let at = feature_at(&part, *feature, &self.names)?;
             part.set_rollback(at + 1);
         }
-        let failure = regenerate(&mut part);
+        let failure = part.update().err();
         Ok(Step { part, failure })
     }
 
@@ -865,7 +902,8 @@ impl SessionState {
 
     /// The change of the main view to the state the applied part shows, at `quality`.
     fn main_view(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ModelView {
-        let part = &self.history.current().part;
+        let step = self.step();
+        let part = &step.part;
         self.main.update(
             part.current(),
             &part.hidden(),
@@ -881,7 +919,8 @@ impl SessionState {
     fn refreshed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
         let mut views = vec![self.main_view(quality, writer)];
         if let Some(open) = &self.sketch {
-            let part = &self.history.current().part;
+            let step = self.step();
+            let part = &step.part;
             let hidden = part.hidden();
             views.push(self.base.update(
                 &open.input,
@@ -905,7 +944,79 @@ impl SessionState {
 
     /// The applied part as the feature tree shows it.
     fn part_view(&mut self) -> PartView {
-        step_view(self.history.current(), &self.history, &mut self.names)
+        let step = self.step();
+        let can = self.can_step();
+        step_view(&step, can, &mut self.names)
+    }
+
+    /// Whether a part is open for the requests of a part: the session holds a part, or edits one in context.
+    fn part_open(&self) -> bool {
+        match &self.document {
+            Document::Part(_) => true,
+            Document::Assembly(assembly) => assembly.editing().is_some(),
+        }
+    }
+
+    /// The applied step of the part the requests of a part act on: the part document's, or that of the part edited
+    /// in context.
+    ///
+    /// # Preconditions
+    /// A part is open ([`SessionState::part_open`]): the dispatch refuses the requests of a part otherwise.
+    ///
+    /// # Cost
+    /// O(1): a clone of the part and of its failure.
+    fn step(&self) -> Step {
+        match &self.document {
+            Document::Part(history) => history.current().clone(),
+            Document::Assembly(assembly) => assembly
+                .edited_step()
+                .expect("a request of a part acts on a part: the dispatch refuses it in an assembly outside an edit"),
+        }
+    }
+
+    /// Makes `step` the applied step of the part: a step of the part's history, or of the assembly's while the part
+    /// is edited in context, where the assembly regenerates with it.
+    ///
+    /// # Preconditions
+    /// A part is open ([`SessionState::part_open`]).
+    fn push_step(&mut self, step: Step) {
+        match &mut self.document {
+            Document::Part(history) => history.push(step),
+            Document::Assembly(assembly) => assembly.push_edited(step),
+        }
+    }
+
+    /// Whether undo and redo can go back and forward in the history of the document.
+    fn can_step(&self) -> (bool, bool) {
+        match &self.document {
+            Document::Part(history) => (history.can_undo(), history.can_redo()),
+            Document::Assembly(assembly) => (assembly.can_undo(), assembly.can_redo()),
+        }
+    }
+
+    /// Goes back one step in the history of the document; false, and nothing changes, if there is none.
+    fn step_back(&mut self) -> bool {
+        match &mut self.document {
+            Document::Part(history) => history.undo(),
+            Document::Assembly(assembly) => assembly.undo(),
+        }
+    }
+
+    /// Goes forward one step in the history of the document; false, and nothing changes, if there is none.
+    fn step_forward(&mut self) -> bool {
+        match &mut self.document {
+            Document::Part(history) => history.redo(),
+            Document::Assembly(assembly) => assembly.redo(),
+        }
+    }
+
+    /// The reply after a step of the history: the part and its main view, or the assembly and its meshes.
+    fn document_changed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
+        if self.part_open() {
+            self.part_changed(quality, writer)
+        } else {
+            self.assembly_body(quality, writer)
+        }
     }
 
     /// The preview of an edit: the part with the edit applied, on a clone, and its state in the preview view; for a
@@ -925,7 +1036,8 @@ impl SessionState {
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
         let step = self.edited(edit, RegenerationScope::EditedFeature)?;
-        let shown = shown_in_edit(&self.history.current().part, &step.part, edit, &self.names);
+        let applied = self.step();
+        let shown = shown_in_edit(&applied.part, &step.part, edit, &self.names);
         let hidden = hidden_except(&step.part, &shown);
         // A replaced feature's input lies before it; the input of an inserted one is what the main view shows already.
         let replaced = match edit {
@@ -934,7 +1046,7 @@ impl SessionState {
                 .and_then(|at| step.part.state_before(at)),
             _ => None,
         };
-        let input = replaced.unwrap_or_else(|| self.history.current().part.current());
+        let input = replaced.unwrap_or_else(|| applied.part.current());
         let appearance = step.part.appearance();
         let mut views = vec![self.preview.update(
             step.part.current(),
@@ -955,13 +1067,14 @@ impl SessionState {
         self.previewed = Some(step.part.current().clone());
         Ok(ReplyBody::Previewed {
             changed_objects,
-            part: step_view(&step, &self.history, &mut self.names),
+            part: step_view(&step, self.can_step(), &mut self.names),
             views,
             parameters: parameter_views(&step.part, edit, &self.names),
             connectors: connector_views(&step.part, edit, &mut self.names),
             instances: marker_views(&step.part, edit, &self.names),
             seed_parameters: seed_parameter_views(&step.part, edit, &mut self.names),
             fillet: fillet_preview_view(&step.part, edit, &mut self.names),
+            curve: curve_preview_view(&step.part, edit, &self.names).map(Box::new),
         })
     }
 
@@ -983,7 +1096,7 @@ impl SessionState {
         quality: MeshQuality,
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
-        let part = self.history.current().part.clone();
+        let part = self.step().part;
         let at = feature_at(&part, feature, &self.names)?;
         let f = sketch_feature(&part, at)?;
         let mut input = Input::new(&part, at);
@@ -1077,12 +1190,13 @@ impl SessionState {
     fn edited_sketch(&self, ops: &[SketchOp]) -> Result<(Sketch, Vec<Vec<Name>>), Refusal> {
         let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
         let current = open.history.current();
+        let applied = self.step();
         let scope = SketchScope {
             sketch: current,
             input: &open.input,
             faces: open.faces.as_ref().map(|faces| &*faces.placement),
             fonts: self.fonts.as_ref(),
-            values: self.history.current().part.variable_values(),
+            values: applied.part.variable_values(),
         };
         let batch = sketch_edits(ops, &self.names, scope)?;
         let (sketch, mut created) = current.edit(&batch.edits).map_err(Refusal::Sketch)?;
@@ -1095,9 +1209,9 @@ impl SessionState {
     /// the part regenerates as one step of the history. The main view changes at `quality`.
     fn finish_sketch(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> Result<ReplyBody, Refusal> {
         let open = self.open()?.clone();
-        let mut part = with_open_sketch(&self.history.current().part, &open);
-        let failure = regenerate(&mut part);
-        self.history.push(Step { part, failure });
+        let mut part = with_open_sketch(&self.step().part, &open);
+        let failure = part.update().err();
+        self.push_step(Step { part, failure });
         self.sketch = None;
         let main = self.main_view(quality, writer);
         Ok(ReplyBody::SketchClosed {
@@ -1170,7 +1284,7 @@ mod tests {
     }
 
     /// The index the current step of `history` was made with.
-    fn current(history: &History) -> usize {
+    fn current(history: &History<Step>) -> usize {
         history.current().failure.as_ref().expect("made by step").feature
     }
 

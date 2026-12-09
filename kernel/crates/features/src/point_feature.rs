@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 
 use pm_expression::NumberKind;
-use pm_geometry::CurveEval;
+use pm_geometry::{ChainPiece, CurveChain, MeasuredChain};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Vec3, compare_exact};
 
@@ -23,7 +23,8 @@ pub enum PointDefinition {
     /// On a curve, at a share of its length from its start: the share 0.5 is its middle by length, whatever its
     /// parameter does.
     OnCurve {
-        /// The curve: an edge, from its start as it runs, or an entity of a sketch, from its start.
+        /// The curve: an edge, from its start as it runs, an entity of a sketch, from its start, or a construction
+        /// curve, the share of the length of the whole chain from its start.
         curve: Reference,
         /// The share of the length from the start of the curve, from 0 (its start) to 1 (its end).
         share: f64,
@@ -32,7 +33,7 @@ pub enum PointDefinition {
 
 impl PointDefinition {
     /// The kinds of objects [`PointDefinition::OnCurve`] takes.
-    pub const CURVE_KINDS: [EntityKind; 2] = [EntityKind::Edge, EntityKind::SketchEntity];
+    pub const CURVE_KINDS: [EntityKind; 3] = [EntityKind::Edge, EntityKind::SketchEntity, EntityKind::Curve];
 }
 
 /// A construction point.
@@ -120,7 +121,8 @@ impl PointFeature {
     /// See [`PointFeature::regenerate`].
     ///
     /// # Cost
-    /// The resolution of the reference and the search for the share ([`pm_geometry::Curve::at_length_share`]).
+    /// The resolution of the reference, the length of every piece and the search for the share
+    /// ([`MeasuredChain::at_share`]).
     fn position(&self, ctx: &mut Regeneration<'_>) -> Result<Vec3, FeatureError> {
         match &self.definition {
             PointDefinition::OnCurve { share, .. } => {
@@ -140,13 +142,20 @@ impl PointFeature {
                 let hit = ctx.resolve_among(0, &PointDefinition::CURVE_KINDS, Need::One)?.hits[0];
                 let input = ctx.input();
                 let object = || input.name_of(hit);
-                let Some((curve, t0, t1)) = input.curve_of(hit)? else {
+                let Some(pieces) = input.curve_pieces(hit)? else {
                     return Err(FeatureError::Parameter(ParameterError::NoCurve { object: object() }));
                 };
-                let t = curve
-                    .at_length_share(t0, t1, *share)
-                    .map_err(|_| FeatureError::Parameter(ParameterError::LengthUnmeasured { object: object() }))?;
-                Ok(curve.eval(t))
+                let chain = CurveChain::new(
+                    pieces
+                        .into_iter()
+                        .map(|piece| ChainPiece::new(piece.curve, piece.t0, piece.t1, false))
+                        .collect(),
+                    false,
+                );
+                let unmeasured = |_| FeatureError::Parameter(ParameterError::LengthUnmeasured { object: object() });
+                MeasuredChain::new(&chain)
+                    .and_then(|measured| measured.at_share(*share))
+                    .map_err(unmeasured)
             }
         }
     }
@@ -154,7 +163,8 @@ impl PointFeature {
     /// Regenerates the point:
     ///
     /// 1. **Point** by the definition, in the input: [`PointDefinition::OnCurve`] the point where the length of the
-    ///    curve from its start is the share of its whole length ([`pm_geometry::Curve::at_length_share`]); a share
+    ///    curve from its start is the share of its whole length, over every piece of a construction curve
+    ///    ([`crate::State::curve_pieces`], [`MeasuredChain::at_share`]); a share
     ///    below 0, above 1 or not a number is [`ParameterError::ShareOutOfRange`].
     /// 2. **State:** the point joins the points of the state; the world does not change.
     ///

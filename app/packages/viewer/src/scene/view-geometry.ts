@@ -294,6 +294,11 @@ export interface ViewGeometry {
    * as `curve`.
    */
   readonly constructionCurves: readonly PickPolyline[];
+  /**
+   * The named points of the construction curves (start, joints, end), drawn as dots where a field takes them and
+   * picked as `curvePoint`.
+   */
+  readonly curvePoints: readonly PickPoint[];
   /** The box around the faces, or none without faces. */
   readonly faceBounds: Bounds | null;
   /**
@@ -570,10 +575,14 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     }
   }
   const constructionCurves: PickPolyline[] = [];
-  for (const { name, polyline } of view.curves) {
+  const curvePoints: PickPoint[] = [];
+  for (const { name, polyline, points } of view.curves) {
     if (selected === undefined || selected.has(name)) {
       constructionCurves.push({ name, points: polyline });
       bounds.addPoints(polyline);
+      for (const point of points) {
+        curvePoints.push({ name: point.name, point: point.position });
+      }
     }
   }
   const regionVertices = new Float32Array(regionCorners * SLOT_VERTEX_STRIDE);
@@ -626,6 +635,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     planes: selected === undefined ? view.planes : view.planes.filter((plane) => selected.has(plane.name)),
     points: constructionPoints,
     constructionCurves,
+    curvePoints,
     faceBounds: faceBounds.build(),
     bounds: bounds.build(),
   };

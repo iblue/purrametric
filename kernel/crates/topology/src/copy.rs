@@ -8,7 +8,7 @@ use pm_geometry::PCurve;
 use pm_naming::Name;
 
 use crate::ids::{BodyId, EdgeId, FaceId, ShellId, VertexId};
-use crate::objects::{BodyKind, Direction, Edge, Face, Vertex};
+use crate::objects::{BlendSide, BodyKind, Direction, Edge, Face, Vertex};
 use crate::spec::{LaneSpec, LoopSpec};
 use crate::world::World;
 
@@ -36,14 +36,15 @@ struct CopiedBody {
     faces: Vec<CopiedFace>,
 }
 
-/// A face as a copy takes it: its ID, its data and per loop per lane the edge, the direction and the curve.
-type CopiedFace = (FaceId, Face, Vec<Vec<(EdgeId, Direction, PCurve)>>);
+/// A face as a copy takes it: its ID, its data and per loop per lane the edge, the direction, the curve and the side
+/// of a blend it records.
+type CopiedFace = (FaceId, Face, Vec<Vec<(EdgeId, Direction, PCurve, Option<BlendSide>)>>);
 
 impl World {
     /// A new body of the same kind with a copy of every shell, face, loop, lane, edge and vertex of `body`, in the same
     /// order and with the same connections. The copy shares all geometry (geometry is immutable and shared, and a
     /// shared surface is what lets exact cases recognize two faces on the same surface) and takes over names,
-    /// facing, direction, blend, smoothness and tolerances. `body` stays unchanged. The only method that multiplies
+    /// facing, direction, blend, the sides of blends the lanes record, smoothness and tolerances. `body` stays unchanged. The only method that multiplies
     /// topology; the copy carries the same names, which the feature layer tells apart at the end of the feature.
     ///
     /// Order: the faces in the order of their IDs, the edges and vertices in the order they first occur in the loops;
@@ -116,7 +117,7 @@ impl World {
                                 .iter()
                                 .map(|lane| {
                                     let lane = self.lanes.get(lane);
-                                    (lane.edge, lane.direction, lane.pcurve.clone())
+                                    (lane.edge, lane.direction, lane.pcurve.clone(), lane.blend_side)
                                 })
                                 .collect()
                         })
@@ -151,12 +152,13 @@ impl World {
         }
         let mut face_map = Vec::with_capacity(copied.faces.len());
         for (face, data, loops) in copied.faces {
+            let sides: Vec<Option<BlendSide>> = loops.iter().flatten().map(|lane| lane.3).collect();
             let loops = loops
                 .into_iter()
                 .map(|lanes| LoopSpec {
                     lanes: lanes
                         .into_iter()
-                        .map(|(edge, direction, pcurve)| LaneSpec {
+                        .map(|(edge, direction, pcurve, _)| LaneSpec {
                             edge: edge_map[&edge],
                             direction,
                             pcurve,
@@ -172,6 +174,7 @@ impl World {
                 data.blend,
                 loops,
             );
+            self.face_mut(new).set_blend_sides(&sides);
             face_map.push((face, new));
         }
         BodyCopy {

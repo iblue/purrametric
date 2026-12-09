@@ -150,6 +150,50 @@ impl MassProperties {
         self.inertia.symmetric_eigen()
     }
 
+    /// The mass properties of the same solid moved by the rigid motion `motion`, e.g. of a body of a component in the
+    /// coordinates of its assembly, without moving the body: the volume stays, the centroid moves, and the inertia
+    /// tensor turns with the linear part Q of the motion, Q · I · Qᵀ (a reflection included, under which the tensor is
+    /// carried the same way).
+    ///
+    /// # Parameters
+    /// - `motion`: the rigid motion from the coordinates of the properties into the new ones.
+    ///
+    /// # Returns
+    /// The properties in the new coordinates.
+    ///
+    /// # Preconditions
+    /// `motion` is rigid ([`Transform::is_rigid`]): a scale changes the volume, which this does not.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::MassProperties;
+    /// use pm_numerics::{Mat3, Transform, Vec3};
+    ///
+    /// // A rod along x, turned a quarter about z, lies along y: its moments about x and y swap.
+    /// let inertia = Mat3::from_rows(Vec3::X * 2.0, Vec3::Y * 50.0, Vec3::Z * 50.0);
+    /// let rod = MassProperties { volume: 12.0, centroid: Vec3::new(5.0, 0.0, 0.0), inertia };
+    /// let turned = rod.transformed(&Transform::from_rotation(Vec3::Z, std::f64::consts::FRAC_PI_2));
+    /// assert_eq!(turned.volume, 12.0);
+    /// assert!(turned.centroid.dist(Vec3::new(0.0, 5.0, 0.0)) < 1e-12);
+    /// assert!((turned.inertia.values[0] - 50.0).abs() < 1e-12 && (turned.inertia.values[4] - 2.0).abs() < 1e-12);
+    /// ```
+    pub fn transformed(&self, motion: &Transform) -> MassProperties {
+        assert!(
+            motion.is_rigid(),
+            "mass properties are carried only by a rigid motion, got the scale {}",
+            motion.scale()
+        );
+        let rotation = motion.linear();
+        MassProperties {
+            volume: self.volume,
+            centroid: motion.apply_point(self.centroid),
+            inertia: rotation * self.inertia * rotation.transposed(),
+        }
+    }
+
     /// The mass properties of several solids of density 1 taken together: the sum of their volumes, the centroid of
     /// all of them and the sum of their inertia tensors about it ([`MassProperties::inertia_about`]). Bodies that
     /// overlap count twice where they do, as bodies of a part that each have their own material do.

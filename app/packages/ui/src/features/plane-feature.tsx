@@ -77,6 +77,12 @@ const KIND_OPTIONS: readonly ChoiceOption<PlaneKind>[] = [
   { value: 'atAngle', label: 'plane.kind.atAngle' },
 ];
 
+/**
+ * The kind of a plane taken in context: a value, not made of objects the page could pick, so it is listed only while it
+ * is the plane's kind; choosing another kind replaces it.
+ */
+const FIXED_OPTION: ChoiceOption<PlaneKind> = { value: 'fixed', label: 'plane.kind.fixed' };
+
 const MIDDLE_OPTIONS: readonly ChoiceOption<MiddleKind>[] = [
   { value: 'planes', label: 'plane.middle.planes' },
   { value: 'line', label: 'plane.middle.line' },
@@ -139,7 +145,7 @@ function lineField(
     id,
     label,
     hint,
-    kinds: ['sketchCurve', 'edge'],
+    kinds: ['sketchCurve', 'edge', 'curve'],
     items(spec): readonly PickedItem[] {
       const line = part.get(spec);
       return line === null ? [] : [{ kind: 'name', name: line }];
@@ -435,6 +441,8 @@ function fieldsOf({ definition }: PlaneSpec): readonly SelectionField<'plane'>[]
       return [NORMAL_CURVE, NORMAL_CURVE_POINT];
     case 'atAngle':
       return [ANGLE_LINE, ANGLE_FROM_FIELD];
+    case 'fixed':
+      return [];
     case 'middle':
       switch (definition.of.type) {
         case 'planes':
@@ -466,6 +474,7 @@ export function planeComplete({ definition }: PlaneSpec): boolean {
   switch (definition.type) {
     case 'offset':
     case 'throughPoint':
+    case 'fixed':
       return true;
     case 'threePoints':
       return !hasEqualPoints(definition.points);
@@ -503,6 +512,7 @@ function lineOf(definition: Definition): number | null {
     case 'throughPoint':
     case 'threePoints':
     case 'middle':
+    case 'fixed':
       return null;
   }
 }
@@ -530,6 +540,9 @@ export function withPlaneKind(definition: Definition, kind: PlaneKind): Definiti
       return { type: 'middle', of: withMiddleKind('planes') };
     case 'atAngle':
       return { type: 'atAngle', line: lineOf(definition), from: null, angle: DEFAULT_PLANE_ANGLE, reverse: false };
+    case 'fixed':
+      // Offered only while the plane is fixed: its value is taken in context, never typed.
+      return definition;
   }
 }
 
@@ -613,7 +626,7 @@ function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
       <ChoiceField
         label="plane.kind"
         value={definition.type}
-        options={KIND_OPTIONS}
+        options={definition.type === 'fixed' ? [...KIND_OPTIONS, FIXED_OPTION] : KIND_OPTIONS}
         change={(kind) => changeTo(withPlaneKind(definition, kind))}
       />
       {definition.type === 'middle' && (
@@ -682,6 +695,7 @@ function planeNumbers(spec: PlaneSpec): readonly Revived<FeatureParameter>[] {
     case 'normalToLine':
     case 'normalToCurve':
     case 'middle':
+    case 'fixed':
       return [];
   }
 }

@@ -12,7 +12,7 @@ use pm_features::{
     CircularSecond as KernelSecond, ControlPlace as KernelControlPlace, Coordinate as KernelCoordinate,
     DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption, Draft as KernelDraft,
     DraftFeature, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent,
-    ExtrudeFeature, ExtrudeStart as KernelStart, Feature, FeatureError, FeatureFailure,
+    ExtrudeFeature, ExtrudeStart as KernelStart, FaceScope, Feature, FeatureError, FeatureFailure,
     FeatureParameter as KernelParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature,
     HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
@@ -22,14 +22,14 @@ use pm_features::{
     Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
     PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
     PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
-    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, State, SubdFeature,
-    SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
-    Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
-    UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber,
-    Vary as KernelVary, resolve_faces, seed_numbers,
+    ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement,
+    SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
+    ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    TransformFeature, Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature,
+    TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation,
+    VariedNumber as KernelNumber, Vary as KernelVary, resolve_faces, seed_numbers,
 };
 use pm_geometry::CarriedParameters;
 use pm_naming::{EntityKind, Name, Reference, Token};
@@ -40,16 +40,16 @@ use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, ControlMarkerView,
-    ControlPlace as WireControlPlace, Coordinate, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
-    FeatureParameter, FeatureSpec, FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection,
-    FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, HelixSize, HoleEnd, HoleHead,
-    HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection,
-    LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, OfTwo,
-    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed,
-    SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
-    VariedNumber, Vary,
+    ControlPlace as WireControlPlace, Coordinate, CurvePreviewView, DeleteFaceOption, DirectionMarkerView, Draft,
+    EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletControl as WireFilletControl,
+    FilletCrossSection as WireCrossSection, FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind,
+    FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex,
+    InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
+    MeowPieceSpec, ModifiedInstance, Motion, OfTwo, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
+    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
+    ProfileResult, ProjectionSense, PropagatesOver, RevolveExtent, Seed, SeedParameterView, SpringView,
+    SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
@@ -450,6 +450,19 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             start_angle: f.start_angle(),
             reverse: f.is_reversed(),
         },
+        Feature::ProjectCurve(f) => FeatureSpec::ProjectCurve {
+            source: f.source().iter().map(|r| names.id(r.name())).collect(),
+            along: f.along().map(|choice| choice_view(choice, names)),
+            faces: match f.faces() {
+                FaceScope::Every => None,
+                FaceScope::Chosen(faces) => Some(faces.iter().map(|r| names.id(r.name())).collect()),
+            },
+            sense: match f.sense() {
+                KernelSense::Both => ProjectionSense::Both,
+                KernelSense::Along => ProjectionSense::Along,
+                KernelSense::Against => ProjectionSense::Against,
+            },
+        },
         Feature::Mirror(f) => FeatureSpec::Mirror {
             plane: choice_view(f.plane(), names),
             seed: seed_view(f.seed(), names),
@@ -712,6 +725,10 @@ fn definition_view(definition: &KernelDefinition, names: &mut NameTable) -> Plan
             angle: *angle,
             reverse: *reverse,
         },
+        KernelDefinition::Fixed { point, normal } => PlaneDefinition::Fixed {
+            point: (*point).into(),
+            normal: (*normal).into(),
+        },
     }
 }
 
@@ -744,6 +761,7 @@ fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
             };
             line.iter().copied().chain(other).collect()
         }
+        PlaneDefinition::Fixed { .. } => Vec::new(),
     }
 }
 
@@ -807,7 +825,41 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
         .iter()
         .map(|&(first, second)| InstanceIndex { first, second })
         .collect();
-    let mut linear = |d: &KernelLinear| LinearDirection {
+    match f.layout() {
+        PatternLayout::Linear {
+            first,
+            second,
+            seed_only,
+        } => FeatureSpec::LinearPattern {
+            seed,
+            first: linear_view(first, names),
+            second: second.as_ref().map(|d| linear_view(d, names)),
+            seed_only: *seed_only,
+            skip,
+            propagate: f.propagate(),
+            vary: vary_view(f.vary(), names),
+        },
+        PatternLayout::Circular {
+            axis,
+            flip,
+            first,
+            second,
+        } => FeatureSpec::CircularPattern {
+            seed,
+            axis: axis_view(axis, names),
+            flip: *flip,
+            first: circular_view(first),
+            second: second.as_ref().map(second_view),
+            skip,
+            propagate: f.propagate(),
+            vary: vary_view(f.vary(), names),
+        },
+    }
+}
+
+/// The wire form of a direction of a linear pattern.
+pub(crate) fn linear_view(d: &KernelLinear, names: &mut NameTable) -> LinearDirection {
+    LinearDirection {
         direction: axis_view(&d.direction, names),
         flip: d.flip,
         spacing: d.spacing,
@@ -824,46 +876,21 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
         }),
         increment: d.increment,
         vary_sketch: d.vary_sketch,
-    };
-    match f.layout() {
-        PatternLayout::Linear {
-            first,
-            second,
-            seed_only,
-        } => FeatureSpec::LinearPattern {
-            seed,
-            first: linear(first),
-            second: second.as_ref().map(linear),
-            seed_only: *seed_only,
-            skip,
-            propagate: f.propagate(),
-            vary: vary_view(f.vary(), names),
-        },
-        PatternLayout::Circular {
-            axis,
-            flip,
-            first,
-            second,
-        } => FeatureSpec::CircularPattern {
-            seed,
-            axis: axis_view(axis, names),
-            flip: *flip,
-            first: circular_view(first),
-            second: second.map(|second| match second {
-                KernelSecond::Symmetric => CircularSecond::Symmetric,
-                KernelSecond::Own(direction) => CircularSecond::Own {
-                    direction: circular_view(&direction),
-                },
-            }),
-            skip,
-            propagate: f.propagate(),
-            vary: vary_view(f.vary(), names),
+    }
+}
+
+/// The wire form of the second arm of a circular pattern.
+pub(crate) fn second_view(second: &KernelSecond) -> CircularSecond {
+    match second {
+        KernelSecond::Symmetric => CircularSecond::Symmetric,
+        KernelSecond::Own(direction) => CircularSecond::Own {
+            direction: circular_view(direction),
         },
     }
 }
 
 /// The wire form of an arm of a circular pattern.
-fn circular_view(direction: &KernelCircular) -> CircularDirection {
+pub(crate) fn circular_view(direction: &KernelCircular) -> CircularDirection {
     CircularDirection {
         spacing: match direction.spacing {
             KernelSpacing::Instance(angle) => AngularSpacing::Instance { angle },
@@ -875,7 +902,7 @@ fn circular_view(direction: &KernelCircular) -> CircularDirection {
 }
 
 /// The wire form of a choice of a direction or an axis.
-fn axis_view(choice: &KernelAxisChoice, names: &mut NameTable) -> AxisChoice {
+pub(crate) fn axis_view(choice: &KernelAxisChoice, names: &mut NameTable) -> AxisChoice {
     match choice {
         KernelAxisChoice::Base(axis) => AxisChoice::Base {
             axis: match axis {
@@ -1023,6 +1050,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Plane { .. } => Token::Plane,
         FeatureSpec::Point { .. } => Token::ConstructionPoint,
         FeatureSpec::Helix { .. } => Token::Helix,
+        FeatureSpec::ProjectCurve { .. } => Token::ProjectCurve,
         FeatureSpec::Hole { .. } => Token::Hole,
         FeatureSpec::Mirror { .. } => Token::Mirror,
         FeatureSpec::LinearPattern { .. } => Token::LinearPattern,
@@ -1384,6 +1412,27 @@ pub fn build_feature(
                 *reverse,
             )))
         }
+        FeatureSpec::ProjectCurve {
+            source,
+            along,
+            faces,
+            sense,
+        } => {
+            let source = references(source, "a projection needs the curves to project", input, names)?;
+            let along = along.map(|plane| kernel_choice(&plane, input, names)).transpose()?;
+            let faces = match faces {
+                None => FaceScope::Every,
+                Some(faces) => FaceScope::Chosen(references(faces, "a projection needs its Faces", input, names)?),
+            };
+            let sense = match sense {
+                ProjectionSense::Both => KernelSense::Both,
+                ProjectionSense::Along => KernelSense::Along,
+                ProjectionSense::Against => KernelSense::Against,
+            };
+            Ok(Feature::ProjectCurve(ProjectCurveFeature::new(
+                name, source, along, faces, sense,
+            )))
+        }
         FeatureSpec::Mirror { plane, seed, propagate } => {
             let plane = kernel_choice(plane, input, names)?;
             let seed = kernel_seed(seed, input, names)?;
@@ -1412,15 +1461,7 @@ pub fn build_feature(
                     }),
                     None => None,
                 };
-                Ok(KernelLinear {
-                    direction: kernel_axis(&d.direction, input, names)?,
-                    flip: d.flip,
-                    spacing: d.spacing,
-                    count: d.count,
-                    up_to,
-                    increment: d.increment,
-                    vary_sketch: d.vary_sketch,
-                })
+                Ok(kernel_linear(d, kernel_axis(&d.direction, input, names)?, up_to))
             };
             let layout = PatternLayout::Linear {
                 first: linear(first)?,
@@ -1447,10 +1488,7 @@ pub fn build_feature(
                 axis: kernel_axis(axis, input, names)?,
                 flip: *flip,
                 first: kernel_circular(first),
-                second: second.map(|second| match second {
-                    CircularSecond::Symmetric => KernelSecond::Symmetric,
-                    CircularSecond::Own { direction } => KernelSecond::Own(kernel_circular(&direction)),
-                }),
+                second: second.as_ref().map(kernel_second),
             };
             let seed = kernel_seed(seed, input, names)?;
             Ok(Feature::Pattern(
@@ -1740,6 +1778,10 @@ fn kernel_definition(
             angle: *angle,
             reverse: *reverse,
         },
+        PlaneDefinition::Fixed { point, normal } => KernelDefinition::Fixed {
+            point: Vec3::from(*point),
+            normal: Vec3::from(*normal),
+        },
     })
 }
 
@@ -1789,11 +1831,7 @@ fn kernel_choice(choice: &PlaneChoice, input: &mut Input<'_>, names: &NameTable)
 /// Those of [`reference`].
 fn kernel_axis(choice: &AxisChoice, input: &mut Input<'_>, names: &NameTable) -> Result<KernelAxisChoice, Refusal> {
     Ok(match choice {
-        AxisChoice::Base { axis } => KernelAxisChoice::Base(match axis {
-            BaseAxis::X => KernelBaseAxis::X,
-            BaseAxis::Y => KernelBaseAxis::Y,
-            BaseAxis::Z => KernelBaseAxis::Z,
-        }),
+        AxisChoice::Base { axis } => KernelAxisChoice::Base(kernel_base_axis(*axis)),
         AxisChoice::On { reference: on } => KernelAxisChoice::On(reference(*on, input, names)?),
         AxisChoice::Dimension { dimension } => KernelAxisChoice::Dimension(known(*dimension, names)?),
     })
@@ -1831,8 +1869,43 @@ fn kernel_motion(motion: &Motion, input: &mut Input<'_>, names: &NameTable) -> R
     })
 }
 
+/// The kernel's base axis.
+pub(crate) fn kernel_base_axis(axis: BaseAxis) -> KernelBaseAxis {
+    match axis {
+        BaseAxis::X => KernelBaseAxis::X,
+        BaseAxis::Y => KernelBaseAxis::Y,
+        BaseAxis::Z => KernelBaseAxis::Z,
+    }
+}
+
+/// The kernel's direction of a linear pattern of the numbers of `d`, running along `direction`, with the end
+/// `up_to`: the choices, which name objects, are made by the caller in the state they are chosen in.
+pub(crate) fn kernel_linear(
+    d: &LinearDirection,
+    direction: KernelAxisChoice,
+    up_to: Option<KernelUpTo>,
+) -> KernelLinear {
+    KernelLinear {
+        direction,
+        flip: d.flip,
+        spacing: d.spacing,
+        count: d.count,
+        up_to,
+        increment: d.increment,
+        vary_sketch: d.vary_sketch,
+    }
+}
+
+/// The kernel's second arm of a circular pattern.
+pub(crate) fn kernel_second(second: &CircularSecond) -> KernelSecond {
+    match second {
+        CircularSecond::Symmetric => KernelSecond::Symmetric,
+        CircularSecond::Own { direction } => KernelSecond::Own(kernel_circular(direction)),
+    }
+}
+
 /// The kernel's arm of a circular pattern.
-fn kernel_circular(direction: &CircularDirection) -> KernelCircular {
+pub(crate) fn kernel_circular(direction: &CircularDirection) -> KernelCircular {
     KernelCircular {
         spacing: match direction.spacing {
             AngularSpacing::Instance { angle } => KernelSpacing::Instance(angle),
@@ -2042,6 +2115,13 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::Plane { definition, .. }) => found.extend(definition_names(definition)),
         Some(FeatureSpec::Point { definition }) => found.extend(definition.references()),
         Some(FeatureSpec::Helix { circle, .. }) => found.extend(circle),
+        Some(FeatureSpec::ProjectCurve {
+            source, along, faces, ..
+        }) => {
+            found.extend(source);
+            found.extend(along.and_then(|plane| plane.reference()));
+            found.extend(faces.iter().flatten());
+        }
         Some(FeatureSpec::Extrude {
             profile,
             extent,
@@ -2284,6 +2364,41 @@ pub fn fillet_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTabl
             })
             .collect(),
     })
+}
+
+/// What the curve feature that `edit` inserts or replaces in `part` (the part with the edit applied) reports for its
+/// page ([`pm_features::CurveReport::of`] of its curve in the state after it), with the direction of a projection in
+/// the state before it ([`Feature::projection_direction`]); none for other edits and other features. Where the curve
+/// fails the report counts nothing and only the direction is given, where it resolves.
+///
+/// # Cost
+/// The length of the curve, and for a projection the resolution of its source and plane.
+pub fn curve_preview_view(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<CurvePreviewView> {
+    let at = edited_at(part, edit, names)?;
+    let features = part.features();
+    let name = features[at].name();
+    let direction = part
+        .state_before(at)
+        .and_then(|input| features[at].projection_direction(input, &features[..at]))
+        .map(|(at, direction)| DirectionMarkerView {
+            at: at.into(),
+            direction: direction.into(),
+        });
+    let report = part.state_after(at).and_then(|state| match state.locate(name) {
+        Some(pm_features::Located::Curve(c)) => Some(pm_features::CurveReport::of(state.curve_at(c))),
+        _ => None,
+    });
+    let count = |n: usize| u32::try_from(n).expect("a curve has fewer than 2³² pieces");
+    match (report, direction) {
+        (None, None) => None,
+        (report, direction) => Some(CurvePreviewView {
+            pieces: report.map_or(0, |r| count(r.pieces)),
+            corners: report.map_or(0, |r| count(r.corners)),
+            length: report.and_then(|r| r.length),
+            closed: report.is_some_and(|r| r.closed),
+            direction,
+        }),
+    }
 }
 
 /// The numbers of the seed of the pattern that `edit` inserts or replaces in `part` (the part with the edit applied),

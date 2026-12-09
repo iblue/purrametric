@@ -92,6 +92,33 @@ pub enum BlendKind {
     End,
 }
 
+/// The side of a blend on which the support across one of its contact curves lies, as the lane of the blend face
+/// ([`BlendKind::Section`]) along that curve records it ([`Lane::blend_side`]): so that the supports of a blend, its
+/// contact edges and its ends are read from the body, not recognized from its geometry.
+///
+/// The side is that of the direction in which the cross section of the blend reads, seen from outside the material:
+/// the direction of its chain for the offsets of a chamfer (whose `left` is the distance from the support on the left),
+/// that of the blended edge for a course (which runs over the fraction of the length of the edge from its start). A
+/// section never needs both: a chamfer has no course, and a circle and a conic are the same on both sides. The lane of
+/// the blend face along a contact curve on its left runs against that direction, the one on its right along it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BlendSide {
+    /// The support on the left of the direction in which the section reads.
+    Left,
+    /// The support on the right.
+    Right,
+}
+
+impl BlendSide {
+    /// The other side: what a reversal of the orientation makes of a side, as it exchanges left and right.
+    pub fn other(self) -> BlendSide {
+        match self {
+            BlendSide::Left => BlendSide::Right,
+            BlendSide::Right => BlendSide::Left,
+        }
+    }
+}
+
 /// The object a user works with: one connected piece, solid or sheet.
 ///
 /// Invariants: `shells` holds the outer shell first and the cavities after it; a sheet has exactly one shell; every
@@ -226,16 +253,21 @@ impl Loop {
 /// An edge as one loop runs through it, with direction, and the edge in the parameter plane of the surface of the
 /// face. Named after the two lanes of a road: the face lies left of the lane, as with driving on the left.
 ///
-/// Invariants: `loop` lists the lane, `edge` lists the lane. Established by `World::add_face`.
+/// Invariants: `loop` lists the lane, `edge` lists the lane. Established by `World::add_face`. `blend_side` is set only
+/// on a lane of a blend face along one of its contact curves with the support across it, by the blend that sews the
+/// face; the lane carries it where its edge is split or its body copied, a reversal of the orientation exchanges it,
+/// and it goes where the face across the lane goes or changes (the face removed, the lane across rerouted, the edge
+/// merged with another one or the lane detached).
 ///
 /// # Cost
-/// About 88 bytes: the curve in the parameter plane 72, loop, edge and direction.
+/// About 88 bytes: the curve in the parameter plane 72, loop, edge, direction and `blend_side`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lane {
     pub(crate) r#loop: LoopId,
     pub(crate) edge: EdgeId,
     pub(crate) direction: Direction,
     pub(crate) pcurve: PCurve,
+    pub(crate) blend_side: Option<BlendSide>,
 }
 
 impl Lane {
@@ -258,6 +290,12 @@ impl Lane {
     /// parameter of its curve.
     pub fn pcurve(&self) -> &PCurve {
         &self.pcurve
+    }
+
+    /// Where the lane is one of a blend face along a contact curve: the side of the blend on which the support across
+    /// it lies ([`BlendSide`]); empty for every other lane.
+    pub fn blend_side(&self) -> Option<BlendSide> {
+        self.blend_side
     }
 }
 

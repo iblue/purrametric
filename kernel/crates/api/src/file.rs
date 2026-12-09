@@ -20,6 +20,8 @@
 //! ([`Token::value`]), which never change; the variants of this module's types are stored by their names, which are
 //! the file's own and do not follow renamings in the kernel. Hashes of names are computed again when they are read.
 //!
+//! The file of an assembly document, which embeds part files, is read and written by the submodule [`assembly`].
+//!
 //! Content a kernel did not write may also break preconditions this module does not check (e.g. a dimension out of
 //! its range); the boundary of the request reports that as an internal error and the session stays as it was.
 
@@ -33,16 +35,17 @@ use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BugSink, BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond,
     ControlPlace, Coordinate, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Draft, DraftFeature,
-    EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
+    EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, FaceScope, Feature,
     FeatureParameter, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HelixFeature, HelixSize, HoleEnd,
     HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
     LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
     ModifiedInstance, Motion, MoveFaceFeature, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SizeKind,
-    SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature,
-    ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature,
-    Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature, ProjectionSense, RevolveExtent,
+    RevolveFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch,
+    SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation,
+    VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -68,6 +71,8 @@ use serde::{Deserialize, Serialize};
 use crate::errors::Refusal;
 use crate::features::carried_parameters;
 use crate::sketch::{label_of, text_content};
+
+pub mod assembly;
 
 /// The value of `format` in a part file, so that another JSON file is recognised as none.
 pub const PART_FORMAT: &str = "purrametric-part";
@@ -586,6 +591,23 @@ enum FeatureFile {
         left_handed: bool,
         start_angle: f64,
         reverse: bool,
+    },
+    /// Added without a new version of the format: an older kernel refuses a file with a projection as an unknown
+    /// feature. `faces` absent is every Face of the part.
+    ProjectCurve {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow; a projection has no numbers, so it is never written. Read as every
+        /// feature reads it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        hidden: bool,
+        source: Vec<ReferenceFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        along: Option<PlaneChoiceFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        faces: Option<Vec<ReferenceFile>>,
+        sense: ProjectionSenseFile,
     },
     /// The seed is `bodies` with the operation of their copies, or the features of `features` or the planes of
     /// `planes` if one of them holds any ([`NameReader::seed`]); files before features and planes as seeds have
@@ -1484,6 +1506,17 @@ enum KindFile {
     SketchPiece,
     /// Added without a new version of the format, as the pieces of edges.
     EdgePiece,
+    /// Added without a new version of the format, as the points of construction curves.
+    CurvePoint,
+}
+
+/// Which heights over the plane of a projection count.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ProjectionSenseFile {
+    Both,
+    Along,
+    Against,
 }
 
 /// The plane a sketch lies on or a construction plane is offset from.
@@ -1993,6 +2026,10 @@ enum PlaneDefinitionFile {
         from: Option<AngleFromFile>,
         angle: f64,
         reverse: bool,
+    },
+    Fixed {
+        point: [f64; 3],
+        normal: [f64; 3],
     },
 }
 
@@ -2912,14 +2949,21 @@ struct BugFileJson {
 /// # Cost
 /// O(features + objects of their sketches + nodes of their names).
 pub fn write_part(part: &Part) -> String {
-    let file = part_file(
+    serde_json::to_string(&part_file_of(part)).expect("a part file serializes to JSON")
+}
+
+/// The file of `part`, as [`write_part`] writes it, to be embedded in another file.
+///
+/// # Cost
+/// As [`write_part`].
+fn part_file_of(part: &Part) -> PartFile {
+    part_file(
         part.features(),
         part.rollback(),
         part.counters(),
         part.appearance(),
         part.variables(),
-    );
-    serde_json::to_string(&file).expect("a part file serializes to JSON")
+    )
 }
 
 /// The content of the reproduction file of a bug: the part up to and with the failed feature, which feature, what
@@ -3029,6 +3073,11 @@ struct NameWriter {
 }
 
 impl NameWriter {
+    /// The table of names and the split groups written, for the file.
+    fn finish(self) -> (Vec<NodeFile>, Vec<GroupFile>) {
+        (self.nodes, self.groups)
+    }
+
     /// The index of a name, writing its node after those of its embedded names if it has none yet.
     fn name(&mut self, name: &Name) -> NameIndex {
         if let Some(&i) = self.index.get(name) {
@@ -3396,6 +3445,23 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             start_angle: f.start_angle(),
             reverse: f.is_reversed(),
         },
+        Feature::ProjectCurve(f) => FeatureFile::ProjectCurve {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            hidden: f.is_hidden(),
+            source: f.source().iter().map(|r| reference_file(r, table)).collect(),
+            along: f.along().map(|choice| choice_file(choice, table)),
+            faces: match f.faces() {
+                FaceScope::Every => None,
+                FaceScope::Chosen(faces) => Some(faces.iter().map(|r| reference_file(r, table)).collect()),
+            },
+            sense: match f.sense() {
+                ProjectionSense::Both => ProjectionSenseFile::Both,
+                ProjectionSense::Along => ProjectionSenseFile::Along,
+                ProjectionSense::Against => ProjectionSenseFile::Against,
+            },
+        },
         Feature::Mirror(f) => FeatureFile::Mirror {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -3736,6 +3802,10 @@ fn definition_file(definition: &PlaneDefinition, table: &mut NameWriter) -> Plan
             angle: *angle,
             reverse: *reverse,
         },
+        PlaneDefinition::Fixed { point, normal } => PlaneDefinitionFile::Fixed {
+            point: (*point).into(),
+            normal: (*normal).into(),
+        },
     }
 }
 
@@ -4061,6 +4131,7 @@ fn kind_file(kind: EntityKind) -> KindFile {
         EntityKind::Curve => KindFile::Curve,
         EntityKind::SketchPiece => KindFile::SketchPiece,
         EntityKind::EdgePiece => KindFile::EdgePiece,
+        EntityKind::CurvePoint => KindFile::CurvePoint,
     }
 }
 
@@ -4378,22 +4449,24 @@ pub struct OpenedPart {
 pub fn read_part(content: &str, fonts: &dyn FontSource) -> Result<OpenedPart, Refusal> {
     let file: PartFile =
         serde_json::from_str(content).map_err(|e| Refusal::BadRequest(format!("not a part file: {e}")))?;
+    read_part_file(&file, fonts)
+}
+
+/// Reads a part file that was parsed already, e.g. as the content of a definition of an assembly file.
+///
+/// # Errors
+/// As [`read_part`], but for the JSON.
+///
+/// # Cost
+/// As [`read_part`].
+fn read_part_file(file: &PartFile, fonts: &dyn FontSource) -> Result<OpenedPart, Refusal> {
     if file.format != PART_FORMAT || file.version != FILE_VERSION {
         return Err(Refusal::BadRequest(format!(
             "a file of format {} version {}, not {PART_FORMAT} version {FILE_VERSION}",
             file.format, file.version
         )));
     }
-    let mut reader = NameReader {
-        groups: &file.groups,
-        built_groups: vec![None; file.groups.len()],
-        names: Vec::with_capacity(file.names.len()),
-        fonts,
-    };
-    for node in &file.names {
-        let name = reader.node(node)?;
-        reader.names.push(name);
-    }
+    let reader = NameReader::read(&file.names, &file.groups, fonts)?;
     let counters = counters(&file.counters)?;
     let mut features = Vec::with_capacity(file.features.len());
     for feature in &file.features {
@@ -4504,7 +4577,22 @@ fn expression(text: &str) -> Result<Expression, Refusal> {
 /// # Cost
 /// That of [`read_part`] and of the evaluation of the table and of every driver and driven dimension.
 pub fn open_part(content: &str, fonts: &dyn FontSource, sink: Arc<dyn BugSink>) -> Result<Part, Refusal> {
-    let opened = read_part(content, fonts)?;
+    restored(read_part(content, fonts)?, sink)
+}
+
+/// The part of a parsed part file, as [`open_part`] makes it.
+///
+/// # Errors
+/// As [`open_part`], but for the JSON.
+fn open_part_file(file: &PartFile, fonts: &dyn FontSource, sink: Arc<dyn BugSink>) -> Result<Part, Refusal> {
+    restored(read_part_file(file, fonts)?, sink)
+}
+
+/// The part of what a part file holds.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] if the variables of the file do not apply.
+fn restored(opened: OpenedPart, sink: Arc<dyn BugSink>) -> Result<Part, Refusal> {
     let mut part = Part::restore(
         sink,
         opened.features,
@@ -4540,7 +4628,25 @@ struct NameReader<'f> {
     fonts: &'f dyn FontSource,
 }
 
-impl NameReader<'_> {
+impl<'f> NameReader<'f> {
+    /// The reader of the names `names` with the split groups `groups`, every name read in the order of the table.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for an index that refers to nothing or to a later name, or an unknown token.
+    fn read(names: &[NodeFile], groups: &'f [GroupFile], fonts: &'f dyn FontSource) -> Result<NameReader<'f>, Refusal> {
+        let mut reader = NameReader {
+            groups,
+            built_groups: vec![None; groups.len()],
+            names: Vec::with_capacity(names.len()),
+            fonts,
+        };
+        for node in names {
+            let name = reader.node(node)?;
+            reader.names.push(name);
+        }
+        Ok(reader)
+    }
+
     /// The name at an index that was read before.
     /// The seed of a pattern or a mirror: the features of `features` if it holds any, else the planes of `planes` if
     /// it holds any, else the bodies of `bodies` with the operation `operation` of their copies, or with `merge` (of a
@@ -4725,6 +4831,7 @@ impl NameReader<'_> {
             KindFile::Plane => EntityKind::Plane,
             KindFile::Point => EntityKind::Point,
             KindFile::Curve => EntityKind::Curve,
+            KindFile::CurvePoint => EntityKind::CurvePoint,
             KindFile::SketchPiece => EntityKind::SketchPiece,
             KindFile::EdgePiece => EntityKind::EdgePiece,
         };
@@ -4793,6 +4900,10 @@ impl NameReader<'_> {
                 },
                 angle: *angle,
                 reverse: *reverse,
+            },
+            PlaneDefinitionFile::Fixed { point, normal } => PlaneDefinition::Fixed {
+                point: Vec3::from(*point),
+                normal: Vec3::from(*normal),
             },
         })
     }
@@ -5326,6 +5437,40 @@ impl NameReader<'_> {
                 feature.set_hidden(*hidden);
                 Feature::Helix(feature)
             }
+            FeatureFile::ProjectCurve {
+                name,
+                hidden,
+                source,
+                along,
+                faces,
+                sense,
+                ..
+            } => {
+                if source.is_empty() {
+                    return Err(Refusal::BadRequest(
+                        "a projection of the file without a source".to_string(),
+                    ));
+                }
+                let source = source
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let along = along.as_ref().map(|choice| self.choice(choice)).transpose()?;
+                let faces = match faces {
+                    None => FaceScope::Every,
+                    Some(faces) => {
+                        FaceScope::Chosen(faces.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?)
+                    }
+                };
+                let sense = match sense {
+                    ProjectionSenseFile::Both => ProjectionSense::Both,
+                    ProjectionSenseFile::Along => ProjectionSense::Along,
+                    ProjectionSenseFile::Against => ProjectionSense::Against,
+                };
+                let mut feature = ProjectCurveFeature::new(self.at(*name)?, source, along, faces, sense);
+                feature.set_hidden(*hidden);
+                Feature::ProjectCurve(feature)
+            }
             FeatureFile::Mirror {
                 name,
                 plane,
@@ -5768,6 +5913,9 @@ impl NameReader<'_> {
             suppressed, drivers, ..
         }
         | FeatureFile::Helix {
+            suppressed, drivers, ..
+        }
+        | FeatureFile::ProjectCurve {
             suppressed, drivers, ..
         }
         | FeatureFile::Mirror {

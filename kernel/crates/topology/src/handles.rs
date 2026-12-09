@@ -22,9 +22,11 @@ use pm_numerics::{
 
 use crate::check::euler_terms;
 use crate::ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
-use crate::objects::{BlendKind, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex};
+use crate::objects::{
+    BlendKind, BlendSide, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell, Vertex,
+};
 use crate::spec::{LanePos, LaneSpec, LoopSpec};
-use crate::world::{World, local_tol};
+use crate::world::{World, local_invariant, local_tol};
 
 /// Why a shell has no genus ([`ShellRef::genus_by`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -791,6 +793,12 @@ impl<'w> LaneRef<'w> {
         self.data().direction
     }
 
+    /// Where the lane is one of a blend face along a contact curve: the side of the blend on which the support across
+    /// it lies ([`BlendSide`]); empty for every other lane.
+    pub fn blend_side(self) -> Option<BlendSide> {
+        self.data().blend_side
+    }
+
     /// The edge in the parameter plane of the surface of the face.
     pub fn pcurve(self) -> &'w PCurve {
         &self.data().pcurve
@@ -1373,6 +1381,34 @@ impl<'w> FaceMut<'w> {
         self.world.faces.get_mut(self.id).blend = blend;
     }
 
+    /// Records on every lane of the face, in the order of its loops and their lanes (that of the specification it was
+    /// added with), the side of a blend in `sides` ([`LaneMut::set_blend_side`]): for an operation that makes the face
+    /// anew from one that recorded them.
+    ///
+    /// # Preconditions
+    /// `sides` has one entry per lane of the face; those of [`LaneMut::set_blend_side`] for each side given.
+    /// Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(lanes of the face).
+    pub fn set_blend_sides(&mut self, sides: &[Option<BlendSide>]) {
+        let face = self.world.faces.get(self.id);
+        let lanes: Vec<LaneId> = face
+            .loops
+            .iter()
+            .flat_map(|l| self.world.loops.get(l).lanes.iter())
+            .collect();
+        if lanes.len() != sides.len() {
+            local_invariant(
+                [&face.name],
+                "the sides of a blend recorded on a face are one per lane".to_string(),
+            );
+        }
+        for (lane, &side) in lanes.into_iter().zip(sides) {
+            self.world.lanes.get_mut(lane).blend_side = side;
+        }
+    }
+
     /// Replaces the name.
     pub fn set_name(&mut self, name: Name) {
         self.world.faces.get_mut(self.id).name = name;
@@ -1400,6 +1436,16 @@ impl<'w> LaneMut<'w> {
     /// Replaces the curve in the parameter plane.
     pub fn set_pcurve(&mut self, pcurve: PCurve) {
         self.world.lanes.get_mut(self.id).pcurve = pcurve;
+    }
+
+    /// Records that the lane is one of a blend face along a contact curve, with the side of the blend on which the
+    /// support across it lies ([`BlendSide`]); none records that it is not.
+    ///
+    /// # Preconditions
+    /// With a side, the face of the lane is a blend of a cross section ([`crate::BlendKind::Section`]) and the face
+    /// across the lane is its support on that side: what the blend that sews the face knows.
+    pub fn set_blend_side(&mut self, side: Option<BlendSide>) {
+        self.world.lanes.get_mut(self.id).blend_side = side;
     }
 }
 

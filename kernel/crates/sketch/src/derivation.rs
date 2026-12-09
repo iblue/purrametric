@@ -107,10 +107,11 @@ impl DerivationKind {
     }
 
     /// True if the kind takes geometry from objects of this kind: a projection from faces (their edges), edges,
-    /// vertices, regions of other sketches (their edges), the entities and points of other sketches and construction
-    /// curves; an intersection from the curves among them (faces, edges, regions, entities, construction curves); an
-    /// offset from the curves of the model and of sketches (faces, edges, regions, entities); a silhouette from faces;
-    /// a plane from faces and construction planes; the boundary from nothing, as it has no sources.
+    /// vertices, regions of other sketches (their edges), the entities and points of other sketches, and construction
+    /// curves and their points; an intersection from the curves among them (faces, edges, regions, entities,
+    /// construction curves); an offset from the curves of the model and of sketches (faces, edges, regions, entities);
+    /// a silhouette from faces; a plane from faces and construction planes; the boundary from nothing, as it has no
+    /// sources.
     pub fn accepts(self, kind: EntityKind) -> bool {
         match self {
             DerivationKind::Convert => matches!(
@@ -122,6 +123,7 @@ impl DerivationKind {
                     | EntityKind::SketchPoint
                     | EntityKind::Region
                     | EntityKind::Curve
+                    | EntityKind::CurvePoint
             ),
             DerivationKind::Intersection => matches!(
                 kind,

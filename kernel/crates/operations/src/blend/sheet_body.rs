@@ -613,6 +613,7 @@ mod tests {
                     })
                     .collect(),
             ],
+            contacts: Vec::new(),
         };
         Sheet {
             pieces: vec![piece; pieces],
