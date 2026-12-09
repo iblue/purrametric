@@ -29,14 +29,12 @@ The user asks which components (or bodies of a part) interfere, and gets the lis
 | One inside the other | no intersection events; a point of one classifies inside the other | interference: the inner solid's volume |
 | Identical or overlapping coincident faces of the same sense (two copies at one place) | coincident faces of the same sense bound the region | interference: their volume |
 | Overlap and contact together (a press-fit pin against a shoulder) | both | interference, with the contacts listed beside it |
-| Overlap of matching cosmetic threads (a screw at its major diameter in a hole at its minor diameter) | overlap inside the threads' annulus | thread engagement: its own category, not interference |
-| A sheet with anything | — | not checked (open point 1) |
+| A screw modelled at its major diameter in a tapped hole | overlap in the annulus of the thread | interference, with its volume: the kernel knows the thread of the hole but none on the screw (section Not part of this design) |
+| A sheet with anything | — | not checked: only volume interferes. A sheet in the scope `All` is passed over; a selected sheet is refused with `Interference.NotSolid` |
 | A Boolean that fails on the pair | its error | undecided, with the error's code; never dropped and never counted as either |
 | Bodies of one occurrence (a multi-body part) | as any pair | listed only with "include multi-body parts" |
 | Two occurrences of one rigid sub-assembly | as any pair | listed unless "treat sub-assemblies as components" is on |
 | Hidden or suppressed occurrences | — | excluded (hidden ones included with an option) |
-
-Thread engagement: the pair carries cosmetic threads (`State::threads`) of the same designation, coaxial within the linear tolerance, one external and one internal, and every face of the shared region lies radially between the threads' minor and major diameters about the common axis (`compare_with_tolerance` of its radial range against both, with the faces' tolerances; `Within` lies inside). A region that reaches beyond the annulus is interference.
 
 ## Definition
 
@@ -45,17 +43,16 @@ The request names a scope and options; nothing is stored in a file (it is a comm
 ```text
 InterferenceRequest
   scope:   All | Selected(Vec<OccurrencePath or BodyReference>)
-  options: { contacts: bool                       list contacts too
+  options: { contacts: bool                       list contacts too, off by default: the list then shows what
+                                                  overlaps, as the earlier application's did
              sub_assemblies_as_components: bool
              multi_body: bool
-             hidden: bool
-             threads: bool }                      thread engagement as its own category (on) or as interference (off)
+             hidden: bool }
 
 InterferencePair
   a, b:    (OccurrencePath, body Reference) in an assembly; body Reference in a part; a before b in the order of the scope
   kind:    Interference { volume (mm³), centroid (mm), region box }
          | Contact { kind: Point | Curve { length } | Area { area } }
-         | ThreadEngagement { volume }
          | Undecided { error }
 ```
 
@@ -72,8 +69,8 @@ One function in `pm-operations` (both parts and assemblies use it, and it is the
 1. **Boxes.** Per body an `OrientedBox` in its own coordinates (cached per definition revision for assemblies), grown by the body's tolerance (the largest tolerance of its edges, at least `LINEAR_RESOLUTION`); per item its box moved by its motion (a new method of `OrientedBox` in `pm-numerics` that rotates its axes and shifts its ranges under a rigid motion).
 2. **Broad phase.** A `BoxTree` of the axis-aligned boxes of the moved oriented boxes; each item queries it; the pairs found are tested by the separating test of `OrientedBox` (`parts_from`, with the sum of the two tolerances). Pairs to skip (the same body; bodies of one occurrence without the multi-body option; occurrences inside one sub-assembly with that option) are dropped here.
 3. **The pair in one World.** The Boolean works on bodies of one World. For two bodies of one World with the same motion (a part), the World is cloned (O(1)) and used as it is. Otherwise the clone of A's World receives B by `World::copy_body_from` and `World::transform_body` with the relative motion M_A⁻¹ ∘ M_B: A stays exact in its own coordinates, and only B is moved, once.
-4. **Classification.** The Boolean's phases up to classification (candidates, events, cut curves, groups, imprint, classify) on the pair: which faces (and pieces of faces after imprinting) of each lie inside the other, which are coincident and with which sense, and which edges and vertices touch. A new entry point of the Boolean returns this as a shared region instead of assembling a body: the faces of A inside B, the faces of B inside A, the coincident faces of the same sense (once), and the contacts (coincident faces of opposite sense, touching edges and vertices). It is the same code as the Boolean's, stopped after classification, not a second implementation. Assembling the intersection body is not needed for the decision or the volume, so a pair whose intersection would not be manifold (two regions touching in an edge, `NotManifold`) is still decided.
-5. **Decision.** The region's boundary is not empty → interference (or thread engagement, by the test above); else contacts → contact; else apart.
+4. **Classification.** The Boolean's phases up to classification (candidates, events, cut curves, groups, imprint, classify) on the pair: which faces (and pieces of faces after imprinting) of each lie inside the other, which are coincident and with which sense, and which edges and vertices touch. A new entry point of the Boolean, public in `pm-operations`, returns this as a shared region instead of assembling a body: the faces of A inside B, the faces of B inside A, the coincident faces of the same sense (once), and the contacts (coincident faces of opposite sense, touching edges and vertices). It is the same code as the Boolean's, stopped after classification, not a second implementation. Assembling the intersection body is not needed for the decision or the volume, so a pair whose intersection would not be manifold (two regions touching in an edge, `NotManifold`) is still decided. Rejected: calling the intersecting Boolean and measuring its body. The answer would then depend on whether the shared region can be assembled into a manifold body, which has nothing to do with whether the solids share volume, and such a pair could only be reported as undecided.
+5. **Decision.** The region's boundary is not empty → interference; else contacts → contact; else apart.
 6. **Measurement.** Volume and centroid of the region by the divergence theorem over its boundary faces (each face's oriented integral, as `MassProperties` computes them for a body, over the region's faces with their senses), moved into the common frame for the centroid. Contact areas and lengths likewise by the measures of the faces and edges.
 7. **Region for display**, only for the selected pair and on request: the region's faces tessellated in the common frame and sent as a view of its own.
 
@@ -90,14 +87,12 @@ Per pair the key is (the two definitions' revisions, the two bodies, the relativ
 | Boxes in the broad phase | growing each box | the body's tolerance, at least `LINEAR_RESOLUTION` | — (a conservative filter; nothing is decided here) |
 | Gap, penetration, coincidence | the Boolean's own rules | the sum of the tolerances of the faces and edges involved | coincident: contact |
 | Containment | the Boolean's point classification | its tolerance | on the boundary: the classification of the Boolean, which then has events |
-| Thread annulus | `compare_with_tolerance` of radial extents with the minor and major radii | the faces' tolerances | inside the annulus |
-| Coaxial threads | `is_parallel_within` and the distance of the axes | linear, over the thread's length | coaxial |
 
 No tolerance is added for interference: what the Boolean calls coincident is contact, what it classifies inside is interference.
 
 ## Contracts
 
-Per pair: `Undecided { error }` with the Boolean's error as its code (`Interference.Undecided.<the BooleanError path>`, e.g. `Interference.Undecided.IntersectionFailed`), the objects named in the error. For the request: `Interference.Unresolved { path }` (an occurrence of the scope that does not resolve), `Interference.NotSolid { body }` (a selected sheet, open point 1). Preconditions: each item's motion is rigid; each body is a closed solid of its World (`OpenOperand` otherwise, which is a bug of the caller).
+Per pair: `Undecided { error }` with the Boolean's error as its code (`Interference.Undecided.<the BooleanError path>`, e.g. `Interference.Undecided.IntersectionFailed`), the objects named in the error. For the request: `Interference.Unresolved { path }` (an occurrence of the scope that does not resolve), `Interference.NotSolid { body }` (a selected sheet). Preconditions: each item's motion is rigid; each body is a closed solid of its World (`OpenOperand` otherwise, which is a bug of the caller).
 
 ## Costs
 
@@ -108,8 +103,8 @@ Memory per pair: the clone of A's World (O(1)), the copy of B (its faces and edg
 ## UI
 
 - **Command** Interference Detection on the tabs Assembly and Evaluate (for parts with several solids).
-- **Page:** the scope (all, or the selected components or bodies), the options, a button Calculate; the result list: per pair the two components (as in the tree, `Label<k>`) or bodies, the kind and the volume; contacts and thread engagements in their own groups, undecided pairs with their error. Selecting a row shows the two occurrences, the rest translucent, and the region in the colour of interference (the kernel sends the region's mesh; the UI only draws it). The earlier application's dialog had the list of pairs and volumes.
-- **i18n keys** (the earlier application's `interf.*` keys are the source): `command.interference`; `interf.title`, `interf.calculate`, `interf.scope.all`, `interf.scope.selected`, `interf.option.contacts`, `interf.option.subAssemblies`, `interf.option.multiBody`, `interf.option.hidden`, `interf.option.threads`, `interf.none`, `interf.group.interferences`, `interf.group.contacts`, `interf.group.threads`, `interf.group.undecided`, `interf.volume`, `interf.contact.point`, `interf.contact.curve`, `interf.contact.area`, `interf.length`, `interf.area`; `error.Interference.<code>`.
+- **Page:** the scope (all, or the selected components or bodies), the options, a button Calculate; the result list: per pair the two components (as in the tree, `Label<k>`) or bodies, the kind and the volume; contacts in their own group, undecided pairs with their error. Selecting a row shows the two occurrences, the rest translucent, and the region in the colour of interference (the kernel sends the region's mesh; the UI only draws it). The earlier application's dialog had the list of pairs and volumes.
+- **i18n keys** (the earlier application's `interf.*` keys are the source): `command.interference`; `interf.title`, `interf.calculate`, `interf.scope.all`, `interf.scope.selected`, `interf.option.contacts`, `interf.option.subAssemblies`, `interf.option.multiBody`, `interf.option.hidden`, `interf.none`, `interf.group.interferences`, `interf.group.contacts`, `interf.group.undecided`, `interf.volume`, `interf.contact.point`, `interf.contact.curve`, `interf.contact.area`, `interf.length`, `interf.area`; `error.Interference.<code>`.
 
 ## Translation of old files
 
@@ -117,7 +112,7 @@ Interference results are not stored in old files, so nothing is translated. The 
 
 ## Tests
 
-Unit tests of `interference` and of the classification entry point of the Boolean, each case of the table on blocks, cylinders and spheres: apart (a gap of twice the tolerance); point, curve and area contact, with the length and the area; overlap of two boxes with a known volume (2 × 3 × 4 = 24 mm³ within `MEASURE_ACCURACY` relative to the size) and centroid; containment; identical bodies; a press-fit pin (volume π(R² − r²)·L); overlap and contact together; a gap and a penetration of half the tolerance (contact) against twice the tolerance (apart; interference); an intersection that is not manifold (two boxes overlapping in two regions touching in an edge) still decided with its volume; matching cosmetic threads (thread engagement) against mismatched designations (interference).
+Unit tests of `interference` and of the classification entry point of the Boolean, each case of the table on blocks, cylinders and spheres: apart (a gap of twice the tolerance); point, curve and area contact, with the length and the area; overlap of two boxes with a known volume (2 × 3 × 4 = 24 mm³ within `MEASURE_ACCURACY` relative to the size) and centroid; containment; identical bodies; a press-fit pin (volume π(R² − r²)·L); overlap and contact together; a gap and a penetration of half the tolerance (contact) against twice the tolerance (apart; interference); an intersection that is not manifold (two boxes overlapping in two regions touching in an edge) still decided with its volume; a sheet passed over in the scope `All` and refused when selected.
 
 Special cases against the general case: the part path (one World, identity) against the assembly path (copy and motion) for the same geometry; the cache against recomputation; the broad phase against testing every pair.
 
@@ -125,14 +120,16 @@ Invariance: the same pair under a random common rigid motion gives the same volu
 
 Assembly tests: the translated assemblies of the earlier application ([assemblies.md](assemblies.md)) with their expected list of interferences and contacts.
 
+## Not part of this design
+
+- **Thread engagement as its own category.** The rule would be: the pair carries threads of the same designation, coaxial, one external and one internal, and every face of the shared region lies radially between their minor and major diameters; a region that reaches beyond is interference. This kernel has cosmetic threads on holes only (`ThreadEntry`, made by the Hole), none on the outside of a cylinder, so the rule has nothing to test on the screw. It comes with external cosmetic threads; until then such a pair is interference, with its volume, as in the earlier application.
+- **A sheet crossing a solid,** listed as a crossing with the length of the intersection curve.
+- **Clearance verification** (pairs closer than a given clearance). It would use the same broad phase with grown boxes and `AnalysisWorld::come_within`.
+- **Collision during a drag** ([mates.md](mates.md)). This function on the moving mechanism per frame, with the cache, would be its basis.
+
 ## Open points
 
-1. **Sheets.** Recommendation: solids only; a sheet crossing a solid could later be listed as a crossing with the length of the intersection curve.
-2. **Contacts by default.** Recommendation: off; the list then shows only what overlaps, as the earlier application did.
-3. **Thread engagement** needs the radial extent of a face about an axis (`pm-analysis`, a new function if no distance function gives it) and the threads' minor diameters (from the designation). Recommendation: in the first stage the option exists and is off when the data are missing; a thread pair then counts as interference.
-4. **Clearance verification**: the same broad phase with grown boxes and `AnalysisWorld::come_within`; later.
-5. **Collision during drag** ([mates.md](mates.md), open point 6): the same function on the moving mechanism per frame, with the cache, would be the basis.
-6. **The classification entry point of the Boolean** is new public API of `pm-operations`; if its owners prefer, interference could call the full intersect Boolean instead and fall back to nothing on `NotManifold`. Recommendation: the entry point, because the decision must not depend on whether the shared region is manifold.
+Nothing is left for a decision. What the draft asked is decided in the text: solids only (the row of the sheet in "Cases"); contacts are listed on request ("Definition"); the Boolean gets an entry point that stops after classification ("Steps", step 4).
 
 ## Links to add
 

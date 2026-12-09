@@ -15,7 +15,7 @@ What exists: a part (`pm_features::Part`, a linear list of features with cached 
 
 **An assembly is a set of occurrences of definitions, each placed by a rigid motion. Nothing in an assembly changes a definition, and nothing in a definition depends on an assembly.**
 
-1. **Definition.** A definition is a part or an assembly. Its geometry is the final state of the part (all its features, independent of the position of its rollback bar, which is an editing state) or, for an assembly, its occurrences. It is regenerated once, however often and wherever it is placed; its geometry is shared by all its occurrences and never copied into the assembly.
+1. **Definition.** A definition is a part or an assembly. Its geometry is the final state of the part (all its features, independent of the position of its rollback bar, which is an editing state) or, for an assembly, its occurrences. It is regenerated once, however often and wherever it is placed; its geometry is shared by all its occurrences and never copied into the assembly. A definition has an identity of its own in the document, the same at every level of nesting: a screw used by the top assembly and by two of its sub-assemblies is one definition, regenerated once, edited once and one row of the bill of materials. Identity is not content: two definitions may hold the same content, and an edit of one does not touch the other.
 2. **Component and occurrence.** A component is one use of a definition in an assembly, with a pose: a rigid motion (proper rotation and translation, never a reflection or a scale) from the coordinates of the definition into those of the assembly. An occurrence is a path of components from the top assembly down to one component; its pose is the composition of the poses along the path, outermost last.
 3. **One source per pose.** A component's pose is either stored and known (a fixed component, a component inside a rigid sub-assembly), or the unknown of the mate solve that starts from the stored pose ([mates.md](mates.md)), or a function of other poses (an instance of a component pattern, a mirrored component). There is no fourth source: a component is not moved by the order of anything.
 4. **References through occurrences.** A reference to geometry of a component is the occurrence path plus a reference (`pm_naming::Reference`, kind and name) in the final state of the definition at its end. It is resolved in the definition, as a part resolves its own references, and the element it yields is carried into the assembly by the pose of the occurrence. A definition's names are not changed by its use: which instance an object belongs to lives in the path, not in the name.
@@ -29,28 +29,41 @@ What exists: a part (`pm_features::Part`, a linear list of features with cached 
 | Fixed | part or assembly | stored | known |
 | Instance of a component pattern | that of its seed | pattern motion ∘ pose of the seed (the motion in the assembly, from the pattern's direction or axis at the current poses) | function of the seed's pose and of the pose of the occurrence that carries the direction or axis |
 | Mirrored component | the mirror image of the seed's definition (a derived definition) | reflection in the plane ∘ pose of the seed ∘ reflection of the derived definition: a proper motion | function of the seed's pose and of the plane's occurrence |
-| Component inside a rigid sub-assembly | any | stored in the sub-assembly; the sub-assembly's pose composed after it | known relative to the sub-assembly |
-| Component inside a flexible sub-assembly | any | as in its own assembly, but solved with the parent | open point 1 |
+| Component inside a sub-assembly | any | stored in the sub-assembly, solved there by the sub-assembly's own mates; the sub-assembly's pose composed after it | known relative to the sub-assembly |
 | Suppressed | any | none | absent; its mates are suppressed with it |
 | Component of an empty definition (a new component before its first feature) | a part without bodies | stored | as placed or fixed; a reference to it fails `Lost` |
+
+A sub-assembly is placed as one rigid body: its components keep the poses its own solve gave them, and the parent moves it as a whole. A flexible sub-assembly, whose free components the parent solves, is not part of this design (section Not part of this design).
 
 ### Cases: where a definition comes from
 
 | Definition | Content in the assembly file | Updated |
 |---|---|---|
-| Embedded | the part file or assembly file, in full | by editing it in context or opening it in its own window of the session |
+| Embedded | a part: its part file, in full; an assembly: its components, mates, patterns, mirrors and exploded views | by editing it in context or opening it in its own window of the session |
 | From the library | the same, plus its source (the library name and the hash of the content it was taken from) | only by the explicit command Update from Library, which replaces the content; the UI marks a definition whose library entry has another hash |
 | Derived mirror | none: the reflection of another definition | follows its original |
 
-An assembly file is complete in itself: it opens identically whatever the library holds (open point 2).
+An assembly file is complete in itself: every definition it uses is stored in it, and it opens identically whatever the library holds. Rejected: definitions as links to files outside the document. Opening would then depend on what lies elsewhere and on its version, the storage of the application has no place such a link could name, and a file sent to someone else would arrive without its parts. The source and its hash give what a link is wanted for, the notice that the library has moved on, without making the content depend on it.
+
+**When a definition is made.** Inserting a component from bytes (a file, a library entry) reuses the definition of the document whose content is the same at that moment, and makes a new definition otherwise; inserting the same library part twice gives two components of one definition. This is a rule of the insert only. Afterwards the two are the same definition because they are, not because their contents compare equal: nothing merges definitions that become equal by editing, and Make Independent gives a component a definition of its own with the same content, which then goes its own way.
 
 ## Definition
 
 ### Data (`pm-assembly`)
 
 ```text
+AssemblyDocument
+  definitions: Vec<(DefinitionId, Definition)>   sorted by id; shared by every level of nesting
+  next:        DefinitionId                      the next id; an id is never reused
+  root:        DefinitionId                      the assembly the document shows; its content is an Assembly
+
+Definition
+  content:  Part(Part) | Assembly(Assembly) | Mirror { of: DefinitionId }
+  label:    String                        the name the user gave the part, shown as typed (user data, not i18n)
+  source:   Option<Source { library: String, hash: u64 }>
+  revision: u64                           counts every change of the content
+
 Assembly
-  definitions: Vec<Definition>            index = DefinitionId; at most one per distinct content
   components:  Vec<Component>             in the order of insertion; the order is that of the tree, not of the solve
   mates:       Vec<Mate>                  a set; its order is only that of the tree (mates.md)
   patterns:    Vec<ComponentPattern>
@@ -58,30 +71,26 @@ Assembly
   explodes:    Vec<ExplodedView>
   base:        visibility of the base planes, base axes and origin
   counters:    NameCounters (Component, Mate, ComponentPattern, ComponentMirror, ExplodedView, ExplodeStep)
-  instances:   Vec<u32> per DefinitionId, the next instance number
-
-Definition
-  content:  Part(Part) | Assembly(Arc<Assembly>) | Mirror { of: DefinitionId, plane: BasePlane of the definition }
-  label:    String                        the name the user gave the part, shown as typed (user data, not i18n)
-  source:   Option<Source { library: String, hash: u64 }>
-  rigid:    bool                          for an assembly: placed as one rigid body (true) or flexible (open point 1)
+  instances:   Vec<(DefinitionId, u32)>   per definition it uses, the next instance number
 
 Component
   name:       Name                        Name::numbered(None, Token::Component, n); never reused
-  definition: DefinitionId
-  instance:   u32                         the <k> of "Label<k>"; per definition, never reused
+  definition: DefinitionId                a definition of the document
+  instance:   u32                         the <k> of "Label<k>"; per definition and assembly, never reused
   pose:       Pose                        rigid and proper; the start of every solve
   fixed, suppressed, hidden: bool
   appearance: Option<Appearance>          a look that overrides the definition's
 
-OccurrencePath  = Vec<Name>               component names from the top assembly down, at least one
+OccurrencePath  = Vec<Name>               component names from the root assembly down, at least one
 OccurrenceReference { path: OccurrencePath, reference: Reference }
                                           an empty `reference` names the occurrence as a whole
 ```
 
+Invariants of the document, established by `AssemblyDocument::new` and the reader and kept by every edit: the root is an assembly; every definition a component names exists; no assembly reaches itself through its components (the definitions form a directed graph without a cycle); every definition is reached from the root, so the edit that removes the last use of a definition removes the definition, and undo brings both back with the step before.
+
 `Pose` is a `pm_numerics::Transform` with the invariant: rigid (`is_rigid`) and not a mirror (`!is_mirror`); established by `Pose::new`, which asserts both, and kept by `Pose::then` and `Pose::inverse`. Translation in mm, within `MODEL_EXTENT`.
 
-`ComponentPattern { name, seeds: Vec<OccurrencePath of a top-level component>, layout: PatternLayout, direction or axis as OccurrenceReference or BaseAxis, skipped: Vec<(u32, u32)> }`: its instances are derived components named `Name::created(pattern, Copy, [seed, instance (i, j)])` by the constructor `copies::image` uses for copies of faces, so that a reference to an instance survives a change of the count. `ComponentMirror { name, seeds, plane: OccurrenceReference or BasePlane }` likewise with one instance per seed.
+`ComponentPattern { name, seeds: Vec<OccurrencePath of a top-level component>, layout: PatternLayout, direction or axis as OccurrenceReference or BaseAxis, skipped: Vec<(u32, u32)> }`: its instances are derived components named `Name::created(pattern, Copy, [seed, instance (i, j)])` by the constructor `copies::image` uses for copies of faces, so that a reference to an instance survives a change of the count. `ComponentMirror { name, seeds, plane: OccurrenceReference or BasePlane }` likewise with one instance per seed. A pattern or a mirror belongs to the assembly its seeds are components of.
 
 `ExplodedView { name, steps: Vec<ExplodeStep> }`, `ExplodeStep { name, moved: Vec<(OccurrencePath, Option<Reference of a body>)>, motion: Translate { direction, distance } | Rotate { axis, angle } | Spread { factor } }` (section Exploded views).
 
@@ -100,7 +109,7 @@ OccurrenceReference { path: OccurrencePath, reference: Reference }
 
 Every new kind of object draws a number from the assembly's own counters, as features do in a part (`Part::new_feature_name`). New tokens, appended after the last one (`FaceCap` = 96; the coordinator assigns the values): `Component`, `Mate`, `ComponentLinearPattern`, `ComponentCircularPattern`, `ComponentMirror`, `ExplodedView`, `ExplodeStep`, `MirroredDefinition`. One token `Mate` for every kind of mate, so that a mate keeps its name when its kind is edited ([mates.md](mates.md)).
 
-The tree shows a component as its definition's label and its instance, `Shaft<2>`, as the earlier application does. The instance number is stored, not counted: deleting `Shaft<1>` does not rename `Shaft<2>` (open point 3).
+The tree shows a component as its definition's label and its instance, `Shaft<2>`, as the earlier application does. The instance number is stored, not counted: deleting `Shaft<1>` does not rename `Shaft<2>`, and the number of a deleted component is not given again. Counting at display would rename the components that remain whenever one is deleted.
 
 A name is meaningful only within its definition: the same name in two definitions names two objects. On the wire an object of an assembly is the pair (occurrence path as `NameId`s of components, `NameId` of the object in its definition); the session's `NameTable` interns names as values, so the same value in two definitions has one id, and the path tells them apart.
 
@@ -120,40 +129,41 @@ An assembly file is JSON, `{"format": "purrametric-assembly", "version": 1, …}
 
 ```text
 { "format": "purrametric-assembly", "version": 1,
-  "names":       [node, …]          the assembly's own names, as in a part file
-  "counters":    [{kind, next}]
-  "definitions": [{ "label", "source"?, "rigid"?, "part": <part file> | "assembly": <assembly file>
-                    | "mirror": {"of", "plane"} }, …]
-  "components":  [{ "name", "definition", "instance", "pose": {"origin", "x", "y"}, "fixed"?, "suppressed"?,
-                    "hidden"?, "appearance"? }, …]
-  "mates":       [mate, …]           mates.md
-  "patterns", "mirrors", "explodes": […]
-  "instances":   [next instance per definition]
-  "base":        {…} }
+  "root":        id
+  "next":        id
+  "definitions": [{ "id", "label", "source"?,
+                    "part": <part file>
+                    | "assembly": { "names", "counters", "components", "mates", "patterns", "mirrors", "explodes",
+                                    "instances", "base" }
+                    | "mirror": {"of": id} }, …] }
+
+component: { "name", "definition": id, "instance", "pose": {"origin", "x", "y"}, "fixed"?, "suppressed"?, "hidden"?,
+             "appearance"? }
 ```
 
-A definition's content is a complete part file (or assembly file) of its own, with its own name table; it is the same text the part would have on its own, so that a part leaves an assembly as a file without conversion. The pose stores the origin and the x and y axes as exact `f64` (z = x × y); reading checks orthonormality within `ANGULAR_RESOLUTION` and rejects the file otherwise (`File.PoseNotRigid`), it does not orthonormalize: a file is read as it was written.
+The definitions are one table for the whole document; a sub-assembly is an entry of it, not a file inside a file, and a part used at several levels is stored once. A part definition's content is a complete part file of its own, with its own name table: the same text the part has on its own, so that a part leaves an assembly as a file without conversion. An assembly definition carries the names of its own objects (components, mates, patterns, mirrors, exploded views) as a part file carries its names. Exporting an assembly definition writes a document with that definition as the root and the definitions it reaches.
 
-Identical definitions are stored once: two components of the same content share one definition. Two contents are the same if their canonical bytes (the file as this kernel writes it) are equal; the hash of the source is of those bytes.
+The pose stores the origin and the x and y axes as exact `f64` (z = x × y); reading checks orthonormality within `ANGULAR_RESOLUTION` and rejects the file otherwise (`File.PoseNotRigid`), it does not orthonormalize: a file is read as it was written.
+
+Two contents are the same, for the insert and for the hash of a source, if their canonical bytes (the definition as this kernel writes it) are equal.
 
 ## Algorithm
 
 ### Opening an assembly
 
-1. Read the file; build the definitions bottom up (a nested assembly before the assembly that uses it). Each part definition is regenerated as a part (`Part::restore`), all definitions in parallel on the pool; a derived mirror after its original. The result per definition: its final `State` and, for the views, its tessellation.
-2. Resolve every mate's references to elements in the coordinates of their definitions ([mates.md](mates.md)); cached per definition revision.
-3. Solve the mates from the stored poses. A file written by this kernel stores solved poses, so the solve finds every mate holding and moves nothing ("for a start that is solved and equal to anchor, nothing moves", `GaussNewton::solve`); it only analyses the degrees of freedom.
-4. Derive the poses of pattern instances and mirrored components.
+1. Read the file and check the invariants of the document. Each part definition is regenerated as a part (`Part::restore`), all of them in parallel on the kernel's pool; a derived mirror after its original. The result per definition: its final `State` and, for the views, its tessellation.
+2. Per assembly definition, a sub-assembly before the assemblies that use it: resolve every mate's references to elements in the coordinates of their definitions ([mates.md](mates.md)), cached per definition revision, and solve its mates from the stored poses. A file written by this kernel stores solved poses, so the solve finds every mate holding and moves nothing ("for a start that is solved and equal to anchor, nothing moves", `GaussNewton::solve`); it only analyses the degrees of freedom.
+3. Derive the poses of pattern instances and mirrored components.
 
 ### Changing an assembly
 
-Every request makes a new assembly (an O(1) clone: definitions behind `Arc`) and a step of the session's history, as a part does. A change to a definition (editing it in context) regenerates that definition from the changed feature on, as a part does; the solve then re-resolves only the mates that reference occurrences of that definition. A change to a mate, a component or a pose solves again from the stored poses. The solved poses are stored in the new step: they are the start of the next solve.
+Every request makes a new document (a cheap clone: the table behind an `Arc`, each definition behind its own) and a step of the session's history, as a part does. A change to a part definition (editing it in context) regenerates that definition from the changed feature on, as a part does. Every assembly definition that has an occurrence of the changed definition then resolves again the mates that reference such an occurrence and solves, a sub-assembly before the assemblies that use it, because the poses a sub-assembly solves are what its parents place. A change to a mate, a component or a pose solves the assembly it belongs to from the stored poses, and then the assemblies that use it. The solved poses are stored in the new step: they are the start of the next solve.
 
 ### Patterns and mirrors of components
 
-The instance motions M(i, j) of a component pattern are those of the feature pattern (`PatternLayout`), computed by one function: the private `PatternFeature::instances` becomes public as a method of `PatternLayout` that takes the resolved directions or axes and returns the motions, and the feature and the component pattern both call it (DRY; [pattern.md](../pattern.md)). The pose of instance (i, j) of seed s is M(i, j) ∘ P(s). The direction or axis is resolved at the current poses of its occurrence, so an instance moves with the seed and with the component that carries the axis. In the solve, the pose of an instance is a function of those poses: a mate on an instance is an equation on the seed's (and the axis carrier's) unknowns by the chain rule ([mates.md](mates.md), open point 7 there).
+The instance motions M(i, j) of a component pattern are those of the feature pattern (`PatternLayout`), computed by one function: the private `PatternFeature::instances` becomes public as a method of `PatternLayout` that takes the resolved directions or axes and returns the motions, and the feature and the component pattern both call it (DRY; [pattern.md](../pattern.md)). The pose of instance (i, j) of seed s is M(i, j) ∘ P(s). The direction or axis is resolved at the current poses of its occurrence, so an instance moves with the seed and with the component that carries the axis. In the solve, the pose of an instance is a function of those poses: a mate on an instance is an equation on the seed's (and the axis carrier's) unknowns by the chain rule ([mates.md](mates.md), "Cases: what a mate's references may be").
 
-A mirrored component of seed s across the plane Π (a reflection S in the assembly) is an occurrence of the derived definition D′ = S₀(D), the mirror image of the seed's definition D across a base plane Π₀ of D (reflection S₀; the plane of D chosen most nearly parallel to Π under the seed's pose, so that the derived part looks as the user expects in its own window). Its pose is P′ = S ∘ P(s) ∘ S₀, a product of two reflections and a rigid motion, hence proper. D′ is built by mirroring every body of D (the operation of the feature Mirror, which keeps the parametrization of every surface and is checked for handedness, [pattern.md](../pattern.md) section 17); it is one definition however many components mirror D across planes of the same orientation.
+A mirrored component of seed s across the plane Π (a reflection S in the assembly) is an occurrence of the derived definition D′ = S₀(D), the mirror image of the seed's definition D across the Right plane of D (reflection S₀: x ↦ −x, the plane across which a part is conventionally left or right). Its pose is P′ = S ∘ P(s) ∘ S₀, a product of two reflections and a rigid motion, hence proper. For a part D, D′ is built by mirroring every body of D (the operation of the feature Mirror, which keeps the parametrization of every surface and is checked for handedness, [pattern.md](../pattern.md) section 17). For an assembly D, D′ is the assembly of the mirror images of the definitions of its components, each at the pose S₀ ∘ P ∘ S₀ of its component's pose P, so that the rule goes through the nesting and every derived definition is the mirror image of one definition. A definition has one mirror image, however many components mirror it and across whatever planes: the mirror images of D across two planes differ by a rigid motion, which is in the pose. So the plane of D is a constant, not a choice; choosing it by how the seed lay when the mirror was made would let the same assembly hold different definitions depending on the order in which it was built.
 
 ### Exploded views
 
@@ -169,7 +179,7 @@ The quantity of a definition is the number of its occurrences that are not suppr
 | Parts only | each part definition anywhere | occurrences of the part through all levels (a part in a sub-assembly used 3 times, inside it twice: 6) |
 | Indented | the tree of definitions | per level, occurrences in the parent |
 
-Derived mirror definitions are rows of their own ("opposite hand"). Columns: item number, label, quantity, volume (the part's solids, `MassProperties`), and mass and material once a part has a physical material (the kernel has none yet; open point 6). The earlier application counted bodies of the innermost part and so listed a part of two lumps with twice its quantity; counting occurrences is what every BOM means, and the difference appears only for parts of several bodies. The CSV export (semicolons, as before) is written by the UI from the rows the kernel sends; the header texts come from the i18n.
+A row is a definition, by its identity: a part used at several levels of nesting is one row, and two definitions of the same content are two rows. Derived mirror definitions are rows of their own ("opposite hand"). Columns: item number, label, quantity, volume (the part's solids, `MassProperties`), and mass and material once a part has a physical material (the kernel has none yet; open point 1). The earlier application counted bodies of the innermost part and so listed a part of two lumps with twice its quantity; counting occurrences is what every BOM means, and the difference appears only for parts of several bodies. The CSV export (semicolons, as before) is written by the UI from the rows the kernel sends; the header texts come from the i18n.
 
 ### Editing a part in context
 
@@ -182,32 +192,35 @@ A selection of geometry of another occurrence in a part request becomes a value,
 | A planar face as the plane of a sketch or construction plane | a fixed plane: the frame of the face's plane in the part's coordinates | (part feature, occurrence reference) |
 | Edges or curves converted into a sketch | fixed curves (`FixedCurveEntity`) in the sketch's coordinates | (sketch entity, occurrence reference) |
 | A point or vertex | a fixed point of the sketch | likewise |
-| A face as the end of an extrude ("up to face") | a fixed surface: a copy of the face's surface under the motion, held by the feature as a value (open point 9) | likewise |
+
+A plane as a value is a construction plane given by its frame, `PlaneDefinition::Fixed { origin, normal, x }`, which the part does not have yet (section Where the code lives); a sketch in context lies on such a plane, made before it. Fixed curves and a fixed point are what a sketch has today (`FixedCurveEntity`, `GeometricConstraint::Fix`).
 
 The links live in the assembly, per definition: `InContextLink { definition, entity: Reference in the part, source: OccurrenceReference, edited_from: OccurrencePath }`. `UpdateInContext { definition }` evaluates each source at the current poses, transforms it into the frame of the occurrence it was edited from, and writes the new value into the part as one edit (a new revision of the definition that every occurrence shares). A source that no longer resolves is reported (`InContext.Lost`) and its value stays. A definition used by several components shares the edit, as in the earlier application, where every instance with identical content took it.
 
 ### New component
 
-`NewComponent { pose }` adds an embedded empty part as a new definition (label from the UI, e.g. the i18n's default name and a number) and a component of it at the pose given (identity by default), then enters `EditInContext` on it. Recommended: the new component is fixed, so that the geometry the user draws in context stays where it was drawn (open point 4; the earlier application left it free).
+`NewComponent { pose }` adds an embedded empty part as a new definition (label from the UI, e.g. the i18n's default name and a number) and a component of it at the pose given (identity by default), then enters `EditInContext` on it. The new component is fixed: what the user draws in context is drawn against the other occurrences where they stand, and it would lose that place with the first solve that moved it. The user floats it like any fixed component. The earlier application left it free; none of its files depends on that.
 
 ### Where the code lives
 
-A new crate `pm-assembly` (`kernel/crates/assembly`) holds the assembly, its references, its file types (the serde of the definitions' contents is that of `pm-api`'s part file, so the part file module moves to where both can use it, or `pm-assembly` defines a trait the api implements; decided when built, without a second implementation of the part file), the mate solve ([mates.md](mates.md)), patterns, mirrors, exploded views and the BOM. It sits above `features` and below `api`:
+A new crate `pm-assembly` (`kernel/crates/assembly`) holds the document, its definitions and assemblies, its references, the mate solve ([mates.md](mates.md)), patterns, mirrors, exploded views and the BOM. It sits above `features` and below `api`:
 
 ```toml
 testing  = [ …, "assembly", … ]
 api      = [ "protocol", "assembly", "features", … ]
 assembly = [
-  "features", "exchange", "operations", "analysis", "face-algorithms", "oriented-geometry", "topology",
-  "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
+  "features", "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "geometric-algorithms",
+  "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
 ```
 
-`protocol` stays without dependencies: it gains plain types for assemblies (below). The interference function is in `pm-operations` because parts use it too ([interference.md](interference.md)). New functions in lower crates, each where its type lives: the exponential map of a rotation vector and its Jacobian (`pm-numerics`, [mates.md](mates.md)), the public instance motions of `PatternLayout` (`pm-features`), `MassProperties::transformed` under a rigid motion (`pm-analysis`; the BOM and the mass properties of an assembly need the properties of a body in the assembly's frame without moving it).
+The file is written and read in `pm-api`, in a module beside the part file (`file.rs`), as the part file is: `pm-features` holds the part without any serialization, and `pm-api` maps it to the file and to the protocol. The assembly file module maps the document the same way and calls the part file module for the content of each part definition, so there is one implementation of the part file and no serialization in `pm-assembly`.
+
+`protocol` stays without dependencies: it gains plain types for assemblies (below). The interference function is in `pm-operations` because parts use it too ([interference.md](interference.md)). New in lower crates, each where its type lives: the exponential map of a rotation vector and its Jacobian (`pm-numerics`, [mates.md](mates.md)); the public instance motions of `PatternLayout` and the construction plane `PlaneDefinition::Fixed` (`pm-features`); `MassProperties::transformed` under a rigid motion (`pm-analysis`; the BOM and the mass properties of an assembly need the properties of a body in the assembly's frame without moving it).
 
 ### Session
 
-`SessionState` holds a document: a part (as now) or an assembly (`AssemblyHistory`: steps of `Assembly`, each an O(1) clone, with the failure of the step). One session per open document; editing in context is a mode of the assembly's session, and its part edits are steps of the assembly's history, so undo crosses the edit as the user expects.
+`SessionState` holds a document: a part (as now) or an assembly (`AssemblyHistory`: steps of `AssemblyDocument`, each a cheap clone, with the failure of the step). One session per open document; editing in context is a mode of the assembly's session, and its part edits are steps of the assembly's history, so undo crosses the edit as the user expects.
 
 Views: a part document sends `ModelView`s as now. An assembly sends an `AssemblyView`:
 
@@ -225,7 +238,8 @@ The meshes of a definition are sent once per revision and drawn once per occurre
 | Request | Effect |
 |---|---|
 | `NewAssembly`, `OpenAssembly { bytes }`, `SaveAssembly` | as for parts |
-| `InsertComponent { definition: Bytes(part or assembly file, label, source) or Existing(DefinitionId), pose }` | adds a component; an identical content reuses its definition |
+| `InsertComponent { definition: Bytes(part or assembly file, label, source) or Existing(DefinitionId), pose }` | adds a component to the root assembly; bytes whose content a definition of the document has reuse that definition (section Cases: where a definition comes from); an assembly file brings its definitions, each reused or added by the same rule; a definition that reaches the root is refused (`Definition.Cycle`) |
+| `MakeIndependent { component }` | gives the component a new definition with the content of its old one; its mates and the references to it are kept, because the names in the content are the same |
 | `NewComponent { pose }` | section New component |
 | `SetComponent { path, fixed?, suppressed?, hidden?, appearance? }` | |
 | `DeleteComponents { paths, with_mates }` | mates that reference a deleted component are deleted with it, or kept and reported `Lost` |
@@ -239,7 +253,7 @@ The meshes of a definition are sent once per revision and drawn once per occurre
 | `Interference { scope, options }` | [interference.md](interference.md) |
 | `EditInContext { path }`, `ExitInContext`, `UpdateInContext { definition }` | |
 | `UpdateFromLibrary { definition, bytes, hash }` | replaces the content; references resolved again |
-| `ExportDefinition { definition }` | the part file or assembly file of a definition, e.g. to put it into the library |
+| `ExportDefinition { definition }` | the part file of a part definition, or the assembly file with an assembly definition as its root and the definitions it reaches, e.g. to put it into the library |
 
 ## Contracts
 
@@ -249,7 +263,9 @@ The meshes of a definition are sent once per revision and drawn once per occurre
 |---|---|---|
 | `File.Format`, `File.Version` | — | not an assembly file, or a newer version |
 | `File.PoseNotRigid` | component | a stored pose not rigid and proper within `ANGULAR_RESOLUTION` |
-| `File.DefinitionCycle` | definitions | an assembly that contains itself |
+| `File.DefinitionCycle` | definitions | a file with an assembly that reaches itself |
+| `File.DefinitionMissing`, `File.DefinitionUnused` | definition | a file with a component of a definition it does not hold, or with a definition its root does not reach |
+| `Definition.Cycle` | definition | inserting or replacing a definition that reaches the assembly it would be placed in |
 | `Reference.Lost`, `.Ambiguous`, `.WrongKind`, … | path, name | from `OccurrenceReference::resolve` (above) |
 | `Definition.Failed` | definition, its first failing feature | a part definition whose regeneration failed: the component shows what it builds, the tree marks it (a warning, not an error of the assembly) |
 | `Pattern.*` | pattern, the error of `PatternLayout` | a component pattern's direction or axis does not resolve or does not fit |
@@ -257,7 +273,7 @@ The meshes of a definition are sent once per revision and drawn once per occurre
 | `InContext.Lost` | link | a source no longer resolves; the value stays |
 | `Mate.*` | | [mates.md](mates.md) |
 
-Preconditions (violated = bug, `assert!`): a pose is rigid and proper; a path is not empty; a definition id is below the number of definitions; the definitions form a tree of nesting (checked when reading, `File.DefinitionCycle`).
+Preconditions (violated = bug, `assert!`): a pose is rigid and proper; a path is not empty; a definition id is one of the document; the invariants of the document hold (checked when reading, `File.DefinitionCycle`, `File.DefinitionMissing`, `File.DefinitionUnused`).
 
 ## Costs
 
@@ -266,7 +282,8 @@ A realistic large assembly for this kernel: 300 components of 60 definitions, 90
 | Item | Memory | Time |
 |---|---|---|
 | Component | about 160 bytes (name 8, pose 96, ids, flags) | — |
-| Definition | its part's states (as an open part) and one tessellation | regenerated once: the sum over the 60 definitions, not the 300 components; in parallel on the pool |
+| Definition | its part's states (as an open part) and one tessellation | regenerated once in the document, at whatever levels it is used: the sum over the 60 definitions, not the 300 components; in parallel on the pool |
+| Insert from bytes | the canonical bytes of the new content while it is compared | reading and writing the content once, a hash of it, and a comparison with the definitions of the same hash |
 | Mate | about 200 bytes plus its resolved elements | resolution O(log n) per reference, once per definition revision |
 | Open | the definitions, not the occurrences | regeneration of the definitions + one residual evaluation and the degrees-of-freedom analysis of the solve (a QR per block, [mates.md](mates.md)) |
 | View | meshes once per definition | sending a pose is 96 bytes per occurrence; a drag sends poses only |
@@ -280,14 +297,14 @@ The views of a drag must keep up with the pointer: the kernel's part of a frame 
 ## UI
 
 - **Documents.** The store gets an `AssemblyDocument` beside `PartDocument`; the kind of a file is its `format`. The library (`PartLibrary`) offers parts and assemblies for Insert Component.
-- **Command Toolbar.** A tab "Assembly": Insert Component, New Component, Edit Part (in context), Mate, Linear Component Pattern, Circular Component Pattern, Mirror Components, Move Component, Interference Detection, Exploded View, Bill of Materials, Plane, Axis (the earlier application's tab, `COMMAND_TABS.assembly`). Each command is a module registered in the registry; the frame knows none of them.
+- **Command Toolbar.** A tab "Assembly": Insert Component, New Component, Edit Part (in context), Mate, Linear Component Pattern, Circular Component Pattern, Mirror Components, Move Component, Interference Detection, Exploded View, Bill of Materials (the earlier application's tab, `COMMAND_TABS.assembly`, without its Plane and Axis, which no file of the corpus uses and this design leaves out). Each command is a module registered in the registry; the frame knows none of them.
 - **Tree.** Base planes and origin; the components in insertion order as `Label<k>` with a prefix for their state: `(f)` fixed, `(-)` degrees of freedom left, `(+)` conflicting; a component of a nested assembly expands into its components; the folder Mates with every mate (its kind's name and number, a marker for conflicting, lost or suppressed), and under each component the mates that reference it; patterns and mirrors with their instances; exploded views.
-- **Component menu.** Edit Part, Fix / Float, Suppress, Hide, Copy Component (a new component of the same definition beside it), Replace Part, Delete (with its mates, or keeping them as lost), Open Part (the definition in its own window, a session of its own on the exported bytes; saving it back is Update from Library or Replace Part).
-- **Insert Component.** A page with the library list and a file chooser; the component follows the pointer until a click places it at the point under the pointer (the kernel gives the point; open point 8 for smart mates on insert).
+- **Component menu.** Edit Part, Fix / Float, Suppress, Hide, Copy Component (a new component of the same definition beside it), Make Independent, Replace Part, Delete (with its mates, or keeping them as lost), Open Part (the definition in its own window, a session of its own on the exported bytes; saving it back is Update from Library or Replace Part).
+- **Insert Component.** A page with the library list and a file chooser; the component follows the pointer until a click places it at the point under the pointer (the kernel gives the point).
 - **Exploded View.** A page with the steps of the view; selecting occurrences and dragging the gizmo adds a translate or rotate step; a button for the automatic spread with its factor; a toggle between exploded and assembled.
 - **BOM.** A table with the structure choice and a CSV export.
 - **Edit Part.** The other occurrences translucent; the part's own tree and Command Toolbar as in a part document; a banner with Exit; Update In-Context References in the component menu.
-- **i18n keys** (the texts of the earlier application's `asm.*`, `explode.*` and `bom.*` keys are the source for English and German): `tab.assembly`; `command.insertComponent`, `command.newComponent`, `command.editInContext`, `command.mate`, `command.componentLinearPattern`, `command.componentCircularPattern`, `command.mirrorComponents`, `command.moveComponent`, `command.interference`, `command.explodedView`, `command.bom`; `tree.components`, `tree.mates`, `tree.explodedViews`, `tree.state.fixed`, `tree.state.free`, `tree.state.conflict`; `asm.component.instance` (the `Label<k>` pattern), `asm.menu.editPart`, `asm.menu.fix`, `asm.menu.float`, `asm.menu.suppress`, `asm.menu.hide`, `asm.menu.copy`, `asm.menu.replace`, `asm.menu.delete`, `asm.menu.deleteWithMates`, `asm.menu.open`, `asm.menu.updateInContext`, `asm.menu.updateFromLibrary`, `asm.outdated`, `asm.newComponent.label`; `explode.step`, `explode.translate`, `explode.rotate`, `explode.spread`, `explode.factor`, `explode.show`, `explode.collapse`; `bom.title`, `bom.structure.topLevel`, `bom.structure.partsOnly`, `bom.structure.indented`, `bom.column.item`, `bom.column.part`, `bom.column.quantity`, `bom.column.volume`, `bom.column.material`, `bom.column.massEach`, `bom.column.massTotal`, `bom.export`; and `error.<code>` for every code of the Contracts.
+- **i18n keys** (the texts of the earlier application's `asm.*`, `explode.*` and `bom.*` keys are the source for English and German): `tab.assembly`; `command.insertComponent`, `command.newComponent`, `command.editInContext`, `command.mate`, `command.componentLinearPattern`, `command.componentCircularPattern`, `command.mirrorComponents`, `command.moveComponent`, `command.interference`, `command.explodedView`, `command.bom`; `tree.components`, `tree.mates`, `tree.explodedViews`, `tree.state.fixed`, `tree.state.free`, `tree.state.conflict`; `asm.component.instance` (the `Label<k>` pattern), `asm.menu.editPart`, `asm.menu.fix`, `asm.menu.float`, `asm.menu.suppress`, `asm.menu.hide`, `asm.menu.copy`, `asm.menu.makeIndependent`, `asm.menu.replace`, `asm.menu.delete`, `asm.menu.deleteWithMates`, `asm.menu.open`, `asm.menu.updateInContext`, `asm.menu.updateFromLibrary`, `asm.outdated`, `asm.newComponent.label`; `explode.step`, `explode.translate`, `explode.rotate`, `explode.spread`, `explode.factor`, `explode.show`, `explode.collapse`; `bom.title`, `bom.structure.topLevel`, `bom.structure.partsOnly`, `bom.structure.indented`, `bom.column.item`, `bom.column.part`, `bom.column.quantity`, `bom.column.volume`, `bom.column.material`, `bom.column.massEach`, `bom.column.massTotal`, `bom.export`; and `error.<code>` for every code of the Contracts.
 
 ## Translation of old files
 
@@ -297,7 +314,7 @@ The translator (`kernel/crates/testing/src/fwpart.rs`) gains assemblies. What th
 |---|---|
 | `kind: "assembly"`, or no `kind` and the old `isAssemblyDoc` inference (at least one `insertPart`, every feature of the assembly kinds, no seeds) | an assembly; `hair-dryer-housing` is one by the inference |
 | `insertPart { part, name, fixed, dx, dy, dz, axis, angle, place }` | a component of the definition of `part`; `fixed` as it is; the pose is the placement after the whole old regeneration, from the located block (not `dx…place`, which are only where the mates started) |
-| `part` (embedded JSON) | a definition: a part translated by `translate_fwpart`, or, if it is itself an assembly, a nested assembly translated by this table; identical JSON contents become one definition; its `name` is the label |
+| `part` (embedded JSON) | a definition: a part translated by `translate_fwpart`, or, if it is itself an assembly, an assembly definition translated by this table; identical JSON contents become one definition, at whatever level of nesting they are embedded (the old application treated identical content as one part); its `name` is the label |
 | `insertPart` that failed in the old regeneration (`InsertPartMissing`, `InsertPartErrors`, `InsertPartEmpty`) | a suppressed component, so that what follows builds on what the old assembly had |
 | `mate` | a mate ([mates.md](mates.md), Translation) |
 | `cpattern`, `lpattern` with `bodies` (faces of components) | a component pattern of the components those faces belong to, with the axis or direction as the old pattern had it, where the instances' old final placements are the pattern's motions applied to the seed's final placement within `LINEAR_RESOLUTION`; otherwise (the seed was moved by a later mate after the old pattern copied it) each copy becomes a fixed component of the seed's definition at its old final placement, since the old copies did not follow the seed |
@@ -305,7 +322,7 @@ The translator (`kernel/crates/testing/src/fwpart.rs`) gains assemblies. What th
 | `stdRefs` (visibility of the standard planes) | the visibility of the base planes |
 | `exploded { offsets, frozen: true }` | one exploded view with a `Translate` step per key with a non-zero offset |
 | `exploded { frozen: false, factor }` | one exploded view with one `Spread { factor }` step of every occurrence |
-| `material` of a part | the physical material of the definition, once there is one (open point 6); dropped until then |
+| `material` of a part | the physical material of the definition, once there is one (open point 1); dropped until then |
 | `seq`, `counters`, `rollback` of the assembly | not needed: the assembly has no feature order |
 | `ctxFace` plane of a sketch in an inserted part (with its last `frame`) | translated by the part translator as a plane from its frame (the value), which it does not do yet: it needs this case; the link is recorded in the assembly where the face name resolves |
 
@@ -328,31 +345,36 @@ Where the new behaviour differs from the old (documented for the user's release 
 Unit tests per public function of `pm-assembly`, each normal case and each special case its description names:
 
 - `Pose::new` (rigid and proper accepted; a reflection and a scale rejected), `then`, `inverse` (composition and inverse against `Transform`).
-- `Assembly::insert_component` (a new definition; an identical content reuses the definition; instance numbers count per definition and are not reused after a delete).
+- `AssemblyDocument::insert_component` (a new definition; bytes of a content the document has reuse its definition; an assembly file whose part the document has reuses that part's definition, so a part shared by two sub-assemblies is one definition; a definition that reaches the root is refused; instance numbers count per definition and are not reused after a delete).
+- `AssemblyDocument::make_independent`: the component has a new definition of the same content; an edit of it leaves the other components of the old definition as they were; its mates still resolve. Editing two definitions to the same content merges nothing.
+- The last use of a definition deleted removes the definition; undo brings it back.
 - `OccurrencePath` and `OccurrenceReference::resolve`: a face of a top-level component; of a component two levels down (the pose is the composition, outermost last, checked against applying the poses one by one); a lost component name; a suppressed component on the path; a reference into a pattern instance and into a mirrored component.
-- File round trip: write, read, write gives the same bytes; a pose that is not rigid is rejected; a cycle of definitions is rejected; identical definitions are stored once.
+- File round trip: write, read, write gives the same bytes; a pose that is not rigid is rejected; a cycle of definitions, a missing definition and an unused definition are rejected; a part used at three levels is stored once; two definitions of the same content stay two.
 - Component pattern: the instance poses against the feature pattern's motions for the same layout (one function); a seed moved moves its instances; skipped instances are absent.
-- Mirrored component: the pose is proper; every point of the mirrored occurrence is the reflection of the seed's point (the special case of a plane through the origin of the definition against the general case).
+- Mirrored component: the pose is proper; every point of the mirrored occurrence is the reflection of the seed's point, for planes through the origin of the definition and away from it, parallel to its Right plane and oblique to it; two mirrors of one definition across different planes share one derived definition.
 - Exploded view: step order, nesting (a step on a sub-assembly moves its components), a body step moves only that body, the spread against the old formula for a step of all occurrences.
-- BOM: the three structures on a nested assembly with a part used at two levels; suppressed occurrences not counted; mirrored definitions as rows of their own.
+- BOM: the three structures on a nested assembly with a part used at two levels, which is one row with the occurrences of both levels; suppressed occurrences not counted; mirrored definitions as rows of their own.
 - Edit in context: a sketch plane taken from another occurrence's face is a fixed plane in the part's coordinates; Update In-Context after moving that occurrence moves the plane; a lost source keeps the value.
 
 Assembly tests (the counterpart of the part tests): the five old assemblies translated; for each, the counts (components, definitions, mates), every mate holding, the degrees of freedom per component, the total volume and centroid of all occurrences (`MassProperties::combined` of the transformed properties) against the old application's values, the exploded poses of the two old exploded views, and the BOM quantities. A synthetic assembly of 300 components (60 definitions) for the costs: open, one solve, one drag frame.
 
+## Not part of this design
+
+Each of these is left out, and none is needed to open a file of the corpus. Each would be an addition to this design, not a change of its principle.
+
+- **Flexible sub-assemblies.** The earlier application placed a nested assembly as one rigid body, and so does this design. Flexible would be a flag of the component, not of the definition (the same sub-assembly rigid in one place and flexible in another): the free components of that occurrence become unknowns of the parent's solve, with the sub-assembly's mates as equations on them, the stored poses inside staying those of the sub-assembly's own definition.
+- **Insert Part into a part** (a derived part). The earlier application allowed `insertPart`, and mates between bodies, in a part; no file of the corpus does this. It would be a part feature of its own, the bodies of another part's final state copied with their names under the feature; until it exists such a part is `Unsupported` in translation.
+- **Smart mates** on insert and drag (a face dropped on a face proposes a mate).
+- **In-context ends of features** ("up to a face of another component"). It needs a feature end at a surface held as a value. The in-context sketch plane and converted curves, which are what the earlier application had, are in.
+- **Assembly reference geometry** beyond the base planes (planes and axes on faces of components, layout sketches). Such a plane depends on poses and would be a derived object of the solve.
+- **A mirrored component as a moved copy of the same definition,** for a part that is its own mirror image, instead of an opposite-hand definition.
+- **Assembly features** (cuts across components) and configurations.
+
 ## Open points
 
-1. **Flexible sub-assemblies.** The earlier application placed a nested assembly as one rigid body. Recommendation: rigid by default and as the translation; a later option per component makes a sub-assembly flexible: its free components become unknowns of the parent's solve with the sub-assembly's mates, the stored poses inside staying those of the sub-assembly's own file.
-2. **Linked definitions.** Recommendation: every definition stored in the assembly file; a source with a hash; updating from the library only on request. True references to files outside the document are not possible in the app's storage today and would make opening depend on what lies elsewhere.
-3. **Instance numbers.** Recommendation: stored and never reused; the alternative, counting at display, renames components when one is deleted.
-4. **New component fixed or free.** Recommendation: fixed at the pose it is created at; the earlier application left it free.
-5. **BOM counting.** Recommendation: occurrences, not lumps (above).
-6. **Physical material.** The kernel has optical appearances only; mass in the BOM and the assembly's mass properties need a density per part (the earlier application had a material per part with a density table: steel, stainless, aluminium, brass, copper, titanium, ABS, PLA, nylon, POM, rubber, oak). A design of its own, outside this group; the BOM shows volumes until it exists.
-7. **Insert Part into a part.** The earlier application also allowed `insertPart` (and mates between bodies) in a part, a derived part. No file of the corpus does this. Recommendation: a part feature Insert Part (the bodies of another part's final state, copied with their names under the feature) designed on its own; until then such a part is unsupported in translation.
-8. **Smart mates on insert and drag** (a face dropped on a face proposes a mate): later.
-9. **In-context ends of features** ("up to a face of another component"): needs a feature end at a fixed surface held as a value; recommendation: later, with the in-context sketch plane and converted curves first, which are what the earlier application had.
-10. **Assembly reference geometry** beyond the base planes (planes and axes on components' faces, layout sketches): the earlier application had Plane and Axis in its assembly tab, which no file of the corpus uses. Recommendation: later; such a plane depends on poses and would be a derived object of the solve.
-11. **Mirror of a symmetric part** as a rotated copy of the same definition instead of an opposite-hand definition: later, as an option of Mirror Components.
-12. **Assembly features** (cuts across components, configurations): not in scope.
+1. **Physical material.** The kernel has optical looks only, and the mass properties take a density with the request. Mass and material in the BOM and the mass properties of an assembly need a material per part with a density (the earlier application had one: steel, stainless, aluminium, brass, copper, titanium, ABS, PLA, nylon, POM, rubber, oak). That is a design of its own, for parts first; the BOM shows volumes until it exists. Question for the user: is it to be designed with this group, or after it? Recommendation: after it, because no assembly of the corpus fails to open without it.
+
+What the draft asked beyond this is decided in the text: every definition is stored in the file ("Cases: where a definition comes from"); instance numbers are stored and never reused ("Names"); a new component is fixed ("New component"); the BOM counts occurrences ("Bill of materials").
 
 ## Links to add
 

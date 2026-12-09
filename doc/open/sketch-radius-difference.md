@@ -78,12 +78,12 @@ The residual of an equality flips its sign against today (`r_b − r_a` instead 
 
 ### Measuring and the candidate
 
-**Measuring.** `measure_value` in `dimension.rs` measures `|held_radius(b) − held_radius(a)|`, with the existing `held_radius(&lengths, e)` of the dimension module. It places the dimension as `DimensionGeometry::RadialGap { a, radius_a, b, radius_b, normal }`:
+**Measuring.** `measure_value` in `dimension.rs` measures `|held_radius(b) − held_radius(a)|`, with the existing `held_radius(&lengths, e)` of the dimension module. It places the dimension at the second round, as the radius of `b` measured from the radius of `a`: `DimensionGeometry::RadialGap { center, from, to, normal }` with
 
-- the centres and radii of both rounds, from `self.round(e)`;
-- the normal of `b`, which is +z in a planar sketch.
+- `center` the centre of `b`, and `normal` its normal, which is +z in a planar sketch;
+- `from` the radius of `a` and `to` the radius of `b`, both from `self.round(e)`.
 
-`anchor()` is the midpoint of the two centres. That is the common centre where they coincide, and it is symmetric in `a` and `b`.
+`anchor()` is `center`, as for `Radial`. For concentric rounds it is their common centre.
 
 **The candidate.** `pair_candidates` gets one rule for two rounds, picked as entities, not as their centre points.
 
@@ -105,19 +105,22 @@ Both tests are those of the module, with the resolution they already use. The ol
 
 ### Display
 
-`RadialGap` is drawn in the plane across `normal` through the anchor (`dimensionPlane` in `app/packages/ui/src/modes/sketch/dimension-geometry.ts`):
+**The dimension line spans what the dimension holds.** `RadialGap` is drawn in the plane across `normal` through the anchor (`dimensionPlane` in `app/packages/ui/src/modes/sketch/dimension-geometry.ts`), on one ray from the centre of `b`:
 
 - **The ray.** Let `u` be the unit direction from the anchor towards the label, in that plane. The UI uses the existing default direction of `Radial` while the label is not placed.
-- **The dimension line.** It runs from `c_a + r_a·u` to `c_b + r_b·u`, with an arrow at each rim.
-- **The extension line.** If the label lies beyond the outer rim, an extension runs from the outer rim to the label.
+- **The dimension line.** It runs from `center + from·u` to `center + to·u`, with an arrow at each end. Its length is `|to − from|`, the value.
+- **The witness arc.** A short arc of radius `from` about `center`, across the ray, marks the end of the line that is not on the rim of `b`: the radius of `a`, carried to the centre of `b`. Its half length is the length the UI gives the extension lines of a linear dimension beyond the dimension line.
+- **The extension line.** If the label lies beyond the outer end, an extension runs from the outer end to the label.
 - **The label.** It shows the value as a length, `dimension.length` ("{value}"), because the gap between two rims is a distance.
 
-For concentric rounds, this is the radial gap on one ray, as in the earlier application. For rounds whose centres have moved apart, it is the line between the two rims in the direction of the label. Its length then differs from the value (see "Open points").
+For concentric rounds the witness arc lies on the rim of `a`, and the line is the radial gap from rim to rim, as in the earlier application. For rounds whose centres have moved apart the same rule draws the same line at `b`, and the witness arc, which then lies on no curve of the sketch, shows that the radius of `a` is measured and not its rim. Hovering the dimension highlights both rounds, which tells which round `a` is.
+
+Rejected: a line from the rim of `a` to the rim of `b` along `u`. Where the centres lie apart its length is not the value, and every other dimension of the sketch draws a line as long as what it holds.
 
 `placementOps` stores the label as an offset from the anchor, as for every dimension. In `app/packages/ui/src/modes/sketch/dimensions.ts`:
 
 - `unitOf('radiusDifference')` is `length`;
-- `rangeOf('radiusDifference')` is the range the UI uses for distances, because it is one.
+- `rangeOf('radiusDifference')` is `positive`, the range the UI enters every distance in. The kernel's range is `NonNegative`: it takes the 0 of an old file and of an expression that passes through 0, where the dimension says what `EqualRadius` says. A user who wants equal radii picks that constraint, so the editor does not offer 0, as it offers no distance of 0.
 
 ## Contracts
 
@@ -139,7 +142,7 @@ For concentric rounds, this is the radial gap on one ray, as in the earlier appl
 
 ## Protocol, file and UI
 
-- **Protocol.** `ValueConstraintView::RadiusDifference { a, b, value }` (camelCase `radiusDifference`) and `DimensionGeometryView::RadialGap { a, radiusA, b, radiusB, normal }`. `PROTOCOL_VERSION` is raised, together with the change of [variables.md](variables.md) if they are built together.
+- **Protocol.** `ValueConstraintView::RadiusDifference { a, b, value }` (camelCase `radiusDifference`) and `DimensionGeometryView::RadialGap { center, from, to, normal }`. `PROTOCOL_VERSION` is raised, together with the change of [variables.md](variables.md) if they are built together.
 - **File.** `ConditionFile::RadiusDifference { a, b, value }`. It is a new tagged variant, which an older kernel refuses, so `FILE_VERSION` stays 1.
 - **UI.**
   - The dimension painter draws `radialGap`.
@@ -173,7 +176,7 @@ The old dimension is `raddiff { e1, e2, sign s, value v }`, with the residual `(
 - **Spatial sketch.** Two arcs in one plane are offered the dimension and hold it. Two arcs in different planes are not offered it.
 - **Equalities against the general case.** `EqualRadius` and `EqualLength` through `MeasureDifference` give the same solutions and the same redundancy reports as before, on the existing tests of both.
 - **Candidates.** Two concentric rounds are offered exactly `RadiusDifference` with the measured value. Two rounds with their centres apart are offered the distances, as before. Two coinciding equal circles are offered nothing.
-- **Measuring.** Its anchor is the common centre.
+- **Measuring.** Its anchor is the centre of `b`, the common centre for concentric rounds; `from` and `to` are the radii of `a` and `b`, for both orders of their sizes.
 
 `pm-api`:
 
@@ -182,15 +185,14 @@ The old dimension is `raddiff { e1, e2, sign s, value v }`, with the residual `(
 
 UI (Vitest):
 
-- The painter draws the line between the rims along the direction of the label, for concentric rounds and for rounds whose centres lie apart.
+- The painter draws the line on the ray from the centre of `b` towards the label, from the radius of `a` to the radius of `b`, with the witness arc at the radius of `a`; its length is the value for concentric rounds and for rounds whose centres lie apart.
 - `unitOf` and `rangeOf`.
 
 ## Open points
 
-1. **The display when the centres lie apart.** The line between the two rims in the direction of the label is longer or shorter than the value. Recommendation: draw it so, as specified. It shows which rims are dimensioned. The alternative, drawing from the centre of `b` with the inner rim projected onto that ray, would hide that the rounds lie apart.
-2. **Offering the dimension only for concentric rounds,** as the earlier application did. Recommendation: keep it. For rounds apart, the difference of the radii is no gap that can be seen.
-3. **Merging `EqualLength` in the same change.** Recommendation: yes. It is the same row, and leaving it would keep two copies of the algorithm.
-4. **The range the UI enters distances in** (`rangeOf` gives `positive` for every distance, while the kernel's range is `NonNegative`). The radius difference follows the distances. Whether 0 should be typed for a distance at all is a question for all of them, not for this dimension.
+Nothing is left for a decision. What the draft asked is decided in the text: the dimension line is as long as the value also where the centres lie apart ("Display"); the smart dimension offers the radius difference only for concentric rounds (rows 11 to 13), because for rounds apart the difference of the radii is no gap that can be seen; `EqualLength` moves to `MeasureDifference` in the same change as `EqualRadius`, because leaving it would keep two copies of one row ("Definition"); the editor enters the value as `positive`, as every distance ("Display").
+
+One dependency is not this document's to resolve: an old `raddiff` carries over only once the translator brings the constraints of a sketch, which is prerequisite 2 of the plan ([fwpart-compatibility.md](fwpart-compatibility.md)).
 
 ## Links to add
 

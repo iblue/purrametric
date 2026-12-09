@@ -31,8 +31,8 @@ Why it deviates by at most d: the refinement keeps every triangle within the cho
 | A solid of planes, cylinders and cones (a block with a hole) | the points of every Vertex and every sample of an Edge, across its two Faces | none | closed; plane Faces are not refined |
 | A solid with a cavity | as above | none | a second closed piece whose triangles face into the cavity, out of the material; its volume counts negative |
 | Several solids in one file | within each Body | none | the Bodies one after the other, in the order asked, each closed; where two solids touch, a reader that joins points by their numbers joins them there, as the part has them touching |
-| One file per Body (option) | as above | none | one request and one file per Body |
-| A sheet | — | — | not written (`NotSolid`): an STL file bounds material, and a sheet has none |
+| One file per Body (option) | as above | none | one request, one file and one download per Body |
+| A sheet | — | — | not written (`NotSolid`), as for STEP: an STL file is read as the boundary of material, a sheet has none, and an open mesh is an error for every slicer |
 | A Face whose strip the mesh closes on a seam (the mantle of a cylinder) | the two copies of every point on the seam | none | closed across the seam |
 | A seam that crosses a Loop several times (a groove that runs out of a cylinder across its rim) | every crossing is a sample of its Lane; its two copies are one point | none | closed |
 | An Edge with both Lanes in one Face (an Edge along the closure of a periodic Surface) | the points of its two Lanes, by their samples | none | closed |
@@ -46,7 +46,7 @@ Why it deviates by at most d: the refinement keeps every triangle within the cho
 | A small part, the relative deviation below what the file holds | — | — | `TooFine` with the finest deviation |
 | A part far from the origin, whose rounding r leaves no chord | — | — | `TooFine` with the finest deviation |
 | Points of different objects closer than the spacing of the numbers of the file where they lie (a narrow slot of a large part) | they round to one point of the file | the triangles collapsed by it | closed where the collapse leaves every side paired; `Rounding` with the Face otherwise |
-| A Face whose refinement stops at the most points a mesh may have before it meets the quality | — | — | `Incomplete` with the Face |
+| A Face whose refinement stops at the most points a mesh may have before it meets the quality | — | — | `Incomplete` with the Face: the coarser mesh is not written, because the file would deviate by more than it states; the user asks for a coarser deviation or writes the Body alone |
 | More triangles than a file may hold | — | — | `TooLarge` with the limit |
 | A Face that cannot be tessellated (its Loops bound no region) | — | — | a bug of the Body, `Internal` with the Face, as in the view |
 | A triangle whose three corners lie on a line after rounding | — | none | written, with the normal zero |
@@ -67,7 +67,7 @@ Why it deviates by at most d: the refinement keeps every triangle within the cho
 | Angle | the largest angle between the normals of neighbouring points of a mesh, as for the view; > 0, at most a right angle in the dialog | Standard: 0.3 rad | rad on the wire, degrees in the dialog |
 | Format | binary or ASCII | binary | — |
 
-The presets are constants of the dialog (their values are open point 5):
+The presets are constants of the dialog:
 
 | Preset | f | Angle | Why |
 |---|---|---|---|
@@ -331,20 +331,18 @@ A sweep over the part tests like the STEP round trip: `cargo run --release -p pm
 
 In the gate it runs on a few part tests (a plate with a hole, a loft, the apple from an arc ending on its axis, a groove that runs out across a seam, a SubD Body, a blend); over all part tests as an ignored test, before a push or after a change to the tessellation or the writer. A Body that fails is a finding about the tessellation or the writer, listed with the kinds of its Surfaces.
 
+## Not part of this design
+
+- **3MF.** A ZIP package with an XML model: indexed points and triangles (the mesh of the Body as it is; the joining by the numbers of the file is not needed, since 3MF writes decimal numbers of any precision), the unit, several objects with names, colours and materials (the looks of the part). It needs a ZIP writer (stored entries need only the headers and a CRC-32; compressed ones deflate) without a new external dependency. It is the next format after STL, on `BodyMesh`, with a specification of its own.
+- **One archive for the files of "One file per Body".** It comes with the ZIP writer of 3MF. Until then there is one download per Body, and a browser may ask before it lets a page download several files.
+- **Sheets as open meshes,** closed where the sheet is closed. If a user needs it, it is an option that writes sheets open.
+- **A preview of the mesh in the view before the export.** The view already shows the same tessellation at the quality of the view.
+- **An Export menu in the title bar.** The earlier application had one menu with STEP and STL; the title bar of the new one has no menus yet, so the command is a second button.
+- **Meshes without the side normals.** The meshes of the export compute the normals at the middles of the sides for the renderer (about 1.5 evaluations per triangle), which the file does not use. A mesh without them is an optimization that gives the same triangles; it is built when the sweep over the part tests measures their share.
+
 ## Open points
 
-1. **ASCII in the first version.** It shares everything but the encoding, costs one function and its tests, and some programs read only it. Recommendation: build it with binary.
-2. **The name of the part in the binary header.** The earlier application wrote `Purrametric STL <name>`; nobody reads the header but a few programs that show it. Recommendation: no name; the file name carries it, and the header stays free of anything of the user.
-3. **Sheets.** The same rule writes a sheet as an open mesh, closed where the sheet is closed; but an STL file is read as the boundary of material, and an open mesh is an error for every slicer. Recommendation: not now, as for STEP; when a user needs it, as an option that writes sheets open.
-4. **One file per Body: several downloads or one archive.** A browser may ask before it lets a page download several files. Recommendation: several downloads now; one archive once the ZIP writer of 3MF exists (point 10).
-5. **The values of the presets and of `STL_MAX_BYTES`.** Recommendation: as in the tables above; Standard is the earlier application's accuracy and stays the default.
-6. **A Face that does not meet the quality within `MESH_MAX_POINTS`.** Refuse (`Incomplete`) or write the coarser mesh with a notice. Recommendation: refuse; the file would deviate by more than it states, and a coarser deviation or the Body alone in a file of its own is the user's choice.
-7. **Title bar: a second button or one Export menu.** The earlier application had one menu with STEP and STL; the title bar of the new one has no menus yet. Recommendation: a second button now; a menu when the title bar runs out of room.
-8. **A preview of the mesh in the view before the export.** Recommendation: later; the view already shows the same tessellation at the quality of the view.
-9. **Units other than millimetres.** STL has no unit, and slicers assume millimetres. Recommendation: millimetres only; 3MF states its unit.
-10. **3MF.** A ZIP package with an XML model: indexed points and triangles (the mesh of the Body as it is, the joining by the numbers of the file not needed, since 3MF writes decimal numbers of any precision), the unit, several objects with names, colours and materials (the looks of the part). It needs a ZIP writer (stored entries need only the headers and a CRC-32; compressed ones deflate) without a new external dependency. Recommendation: the next format after STL, on `BodyMesh`, with a specification of its own.
-11. **The side normals.** The meshes of the export compute the normals at the middles of the sides for the renderer (about 1.5 evaluations per triangle) that the file does not use. Recommendation: leave them until the sweep measures their share; then a mesh without them is an optimization that gives the same triangles.
-12. **The selection.** The dialog could start with only the selected solids on (or the solids of the selected Faces) instead of all. Recommendation: all on, the selection not consulted, so that the dialog always starts the same; the check boxes make the choice.
+Nothing is left for a decision. What the draft asked is decided in the text: ASCII is built with binary, since it shares everything but the encoding ("ASCII layout"); the binary header names no part, so that the same part gives the same bytes ("Binary layout"); a sheet and a Face that does not meet the quality are refused ("Cases"); the unit is the millimetre, which STL cannot state and slicers assume ("Goal"); the dialog starts with every solid on and does not consult the selection, so that it always starts the same ("UI"); the presets and `STL_MAX_BYTES` have the values of their tables, Standard being the accuracy of the earlier application ("Options", "Costs").
 
 ## The earlier application
 

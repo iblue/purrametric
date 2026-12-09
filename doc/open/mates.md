@@ -14,7 +14,7 @@ The earlier application solved a mate by moving the component of its first refer
 
 **The poses of the free components are the poses nearest to their stored poses at which every mate holds.**
 
-1. **Unknowns.** Each placed (not fixed) component has an unknown rigid pose. Fixed components, the components inside rigid sub-assemblies and the assembly's base geometry are known. The poses of pattern instances and mirrored components are functions of other poses ([assemblies.md](assemblies.md)); they have no unknowns of their own, and a mate on them acts through those functions. A coupled mate adds the turn of each turning side as an unknown (its phase, below); a path or cam mate adds the foot of the contact on the path or the cam.
+1. **Unknowns.** Each placed (not fixed) component has an unknown rigid pose. Fixed components, the components inside rigid sub-assemblies and the assembly's base geometry are known. The poses of pattern instances and mirrored components are functions of other poses ([assemblies.md](assemblies.md)); they have no unknowns of their own, and a mate on them acts through those functions. The poses are the only unknowns of a solve (a drag adds the grabbed point, which carries the pull of the pointer). What a mate keeps besides them (how often a turning side has turned, where a follower touches its path or cam) is a function of the poses on the branch its stored value names (Held values, below), so the motion that principle 4 measures is the motion of the components and of nothing else.
 2. **Elements.** Each reference of a mate is reduced to an element (table below) in the coordinates of its definition, and carried into the assembly by the pose of its occurrence.
 3. **Mates are equations.** A mate is a set of equations on its elements (and, for limits, inequalities). Every equation is a residual in mm: a distance directly, an angle times a lever.
 4. **Nearest.** Among the poses that satisfy all equations, the solve takes the one at which the components move least: the sum over the free components of |t|² + ℓ²·|ω|², with t the translation of the centre of the component's box, ω the rotation vector of the change of pose and ℓ the component's lever (half the diagonal of its definition's box). This is the squared motion of a typical point of the component; it does not depend on the order of mates or components, and for poses that already satisfy everything it is zero: nothing moves.
@@ -56,7 +56,15 @@ Every equation is built from four measures, each defined once:
 
 The lever of a directional or turning residual is the larger lever of the two occurrences of the mate: an angular error ε shows as a displacement ε·ℓ at the rim of the larger component, which is what the linear tolerance bounds.
 
-**Phases.** A turn is known from a pose only modulo a full turn, but a gear driven by a rack that travels three turns of its pinion must turn by the ratio of three turns, not of what remains modulo one. So each turning side of a coupled mate has a phase τ: an unknown, stored with the mate, tied to the pose by the residual wrap(turn(pose) − τ) = 0 (wrap into (−π, π], exact), while the mate's own equation relates phases linearly. Windings accumulate across solves; the earlier application retook its turns at every regeneration within half a turn, which agrees with this wherever a single solve turns a side by less than half a turn.
+### Held values: the branch of a measure
+
+Two measures are known from the poses only up to a choice, and the mate holds the choice.
+
+**Phases.** A turn is known from a pose only modulo a full turn, but a gear driven by a rack that travels three turns of its pinion must turn by the ratio of three turns, not of what remains modulo one. So each turning side of a coupled mate holds a phase τ₀, the turn it had after the last solve with its windings. During a solve its turn is τ(P) = τ₀ + wrap(turn(P) − τ₀), with wrap into (−π, π], exact: the turn at the pose P that is nearest to the held phase. The mate's own equation relates these turns linearly. After the solve the mate holds τ(P) of the solution, so windings accumulate across solves. A single solve follows a side through less than half a turn; one that would turn a side further takes the nearest winding instead, which a drag never does (it solves frame by frame) and a typed pose can. The earlier application retook its turns at every regeneration within half a turn, which is this rule.
+
+**Feet.** A follower touches a path or a cam at a foot, and a curved path or cam may have several feet for one place of the follower. The mate holds the foot of the last solve, and during a solve its foot is the foot nearest to the held one: the local foot found from it (`Surface::foot` from a start for a point on a surface, the projection of `pm-geometric-algorithms` `curve_distance` from a start for a point on a curve, and the common normal by the same iteration where the follower's core is a line or a plane). The residual of the mate is measured at that foot. When the foot leaves its piece of a chain it continues on the neighbour (path and cam, below).
+
+Neither is an unknown of the solve. As unknowns they would count in the least motion of principle 4, a geared wheel twice (its pose and its phase), and they would enlarge every block they belong to. As functions of the poses they cost an evaluation. Their derivatives are those of the measures: a turn's derivative by the pose is the turn's; a foot's derivative does not enter the rows at a solution, since the distance at a foot is stationary in the foot and the offset of a point from its foot is multiplied by a residual that is 0 there, and the rows leave it out, which is the approximation Gauss-Newton makes of every second-order term.
 
 ### Alignment and side
 
@@ -76,8 +84,8 @@ Rows are the number of independent scalar equations; a pair not in a table is re
 | point, cylinder / sphere | the point lies at r from the core | 1 |
 | point, cone | the point lies on the cone (its distance to the axis is its height above the apex times tan α) | 1 |
 | point, torus | the point lies at r from the spine circle | 1 |
-| point, surface | the point is S(u, v), the foot an unknown | 3 (2 unknowns) |
-| point, curve | the point is C(u), the foot an unknown | 3 (1 unknown) |
+| point, surface | the point lies on the surface: its distance from the surface at its foot is 0, along the normal there | 1 |
+| point, curve | the point lies on the curve: its offset from the curve at its foot is 0, across the tangent there | 2 |
 | line, line | the lines coincide | 4 |
 | line, plane | the line lies in the plane | 2 |
 | line, cylinder | the line is a ruling: parallel to the axis at r | 3 |
@@ -120,7 +128,7 @@ Where the distance is a norm (point–point, point–line, line–line), d = 0 i
 | cylinder, cylinder | parallel axes at the core distance | 3 |
 | cylinder, sphere; sphere, sphere | the centre at the core distance from the axis; from the centre | 1 |
 | line, cylinder | as coincident line, cylinder | 3 |
-| surface, any | a cam (below) | — |
+| surface, any element with a core | the core lies at side · r from the surface at its foot, along the normal there (the cam, below) | 1 |
 
 **Lock**: the relative pose of the two occurrences is the one stored when the mate was created (6 rows: the translation and the rotation vector of P_b⁻¹ ∘ P_a ∘ L⁻¹, the rotation times the lever).
 
@@ -128,11 +136,11 @@ Where the distance is a norm (point–point, point–line, line–line), d = 0 i
 
 **Symmetric** (A, B and a plane Π of any occurrence or a base plane): B coincides with the mirror image of A in Π, by the coincident table applied to (mirror(A), B), with alignment between the mirrored direction of A and that of B. Round elements must have equal radii (`RadiiDiffer`).
 
-**Width** (tab A and optionally A2, groove B and B2): the tab is centred in the groove. The groove's mid-plane is the plane of the points equidistant from B and B2 between them: with the normals n, n₂ of the groove's faces (out of the material, into the gap), its normal is n − n₂ and it satisfies (n − n₂) · x = n · p − n₂ · p₂. One formula for parallel faces (the plane half-way) and for faces at an angle (the bisector); faces facing the same way (n − n₂ = 0 within `LINEAR_RESOLUTION` over the lever) are no groove: `Mate.NotAGroove`. The tab: two planar faces give their mid-plane by the same formula, which coincides with the groove's (3 rows); one cylindrical face gives its axis, which lies in the groove's mid-plane (2 rows).
+**Width** (tab A and optionally A2, groove B and B2): the tab is centred in the groove. The groove's mid-plane is the plane of the points equidistant from B and B2 between them: with the normals n, n₂ of the groove's faces (out of the material, into the gap), its normal is n − n₂ and it satisfies (n − n₂) · x = n · p − n₂ · p₂. One formula for parallel faces (the plane half-way) and for faces at an angle (the bisector); faces facing the same way (n − n₂ = 0 within `LINEAR_RESOLUTION` over the lever) are no groove: `Mate.NotAGroove`. The tab: two planar faces give their mid-plane by the same formula, which coincides with the groove's (3 rows); one cylindrical face gives its axis, which lies in the groove's mid-plane (2 rows). The earlier application had centred only, and so has this design (section Not part of this design).
 
-**Profile centre** (A, B: planar faces or circular edges): the centre of A's profile lies on the normal through the centre of B's profile at the offset (mm), the planes parallel with alignment (default anti-aligned: the faces face each other). The centre of a planar face's profile is the area centroid of the region its outer loop bounds; of a circular edge, its centre. 5 rows. Locking the rotation is open point 3.
+**Profile centre** (A, B: planar faces or circular edges): the centre of A's profile lies on the normal through the centre of B's profile at the offset (mm), the planes parallel with alignment (default anti-aligned: the faces face each other). The centre of a planar face's profile is the area centroid of the region its outer loop bounds; of a circular edge, its centre. 5 rows.
 
-**Path** (a point of A: vertex, sketch point or circle centre; a path of B: a chain of edges or sketch curves, open or closed): the point lies on the path at a foot (piece and parameter, an unknown; 3 rows). When the foot leaves its piece (`Range::holds` gives `Before` or `Beyond`), it continues on the neighbouring piece of the chain at the shared end; at the ends of an open chain the foot stays on the chain (an inequality, as a limit). Modes: free; a distance along the path from its start (mm) or a percentage of its length (1 more row). Pitch and yaw control is open point 3.
+**Path** (a point of A: vertex, sketch point or circle centre; a path of B: a chain of edges or sketch curves, open or closed): the point lies on the path at its foot (piece and parameter, held), as a point on a curve (2 rows). When the foot leaves its piece (`Range::holds` gives `Before` or `Beyond`), it continues on the neighbouring piece of the chain at the shared end. At an end of an open chain the foot stays at the end, and the point may not pass it: its place along the tangent at the end stays on the side of the chain (an inequality, as a limit). Modes: free; a distance along the path from its start (mm) or a percentage of its length (1 more row: the length of the path up to the foot).
 
 **Linear coupler** (lines A and B, each with a reference occurrence, by default the assembly): the travels relate as Δs_B = q · Δs_A, q ≠ 0 (1 row; the travels at the stored poses are held).
 
@@ -142,13 +150,13 @@ Where the distance is a norm (point–point, point–line, line–line), d = 0 i
 
 **Slot** (pin A: a cylinder's axis or a point; the slot's two end faces B and B2, cylinders of equal radius with parallel axes): the pin's axis is parallel to the end axes and lies in the plane through them (3 rows; a point pin: 1 row), at a position s along the segment from B's axis to B2's: free (0 ≤ s ≤ L, an inequality), centred (s = L/2), distance (s = d) or percentage (s = p·L).
 
-**Cam** (follower A: a point, a sphere, a cylinder or a plane; cam B: a chain of faces of B, smooth across their edges): the follower touches the cam at a foot (u, v) on one face of the chain (an unknown). A point or sphere follower: centre − S(u, v) − side · r · n(u, v) = 0 (3 rows, 2 unknowns). A cylinder follower: its axis is perpendicular to n(u, v) and passes at r from S(u, v) along n (3 rows, 3 unknowns with the point on the axis). A plane follower: its normal is anti-parallel to n(u, v) and S(u, v) lies in the plane (3 rows). A foot that leaves its face (`Range::holds` on u or v, then the face's loops) moves to the neighbouring face of the chain across the edge it crossed, by projecting the contact point onto it.
+**Cam** (follower A: a point, a sphere, a cylinder or a plane; cam B: a chain of faces of B, smooth across their edges): the follower is tangent to the cam, by the core rule of the tangent mate with a surface on one side. The core of the follower (the point, the centre of the sphere, the axis of the cylinder, the plane) lies at side · r from the cam at its foot (u, v) on one face of the chain (held), along the normal there; r is 0 for a point and a plane. One row for every follower: touching takes one degree of freedom, whatever touches. The foot of a point or a centre is its foot on the surface; the foot of an axis is where the common normal of the axis and the surface meets the surface; the foot of a plane is where the normal of the surface is anti-parallel to the plane's. A foot that leaves its face (`Range::holds` on u or v, then the face's loops) moves to the neighbouring face of the chain across the edge it crossed, by projecting the contact point onto it.
 
-**Gear** (axes A, B: cylinders, circles or lines; ratio q > 0; reverse): A turns q times as far as B, in the opposite sense about aligned axes, in the same sense with reverse: Δτ_A = −q · Δτ_B (or +q). Each turn is measured about its own axis from the line of centres (the common normal of the two axes), so that the relation is that of meshing teeth also when a carrier moves both axes (planetary gears). Where the axes are coaxial (the common normal shorter than `LINEAR_RESOLUTION`: `Within`), the line of centres does not exist and the reference direction is a direction of the assembly fixed when the mate is created, stored. 1 row plus the two phase residuals.
+**Gear** (axes A, B: cylinders, circles or lines; ratio q > 0; reverse): A turns q times as far as B, in the opposite sense about aligned axes, in the same sense with reverse: Δτ_A = −q · Δτ_B (or +q). Each turn is measured about its own axis from the line of centres (the common normal of the two axes), so that the relation is that of meshing teeth also when a carrier moves both axes (planetary gears). Where the axes are coaxial (the common normal shorter than `LINEAR_RESOLUTION`: `Within`), the line of centres does not exist and the reference direction is a direction of the assembly fixed when the mate is created, stored. 1 row.
 
-**Rack and pinion** (pinion A: an axis; rack B: a line giving the direction of travel; distance per revolution L > 0 mm, the pitch circumference; reverse): the pinion's turn about its axis, from the rack's direction, and the rack's travel along its direction relative to the pinion's axis relate as Δτ_A = ±2π · Δs_B / L. 1 row plus the phase.
+**Rack and pinion** (pinion A: an axis; rack B: a line giving the direction of travel; distance per revolution L > 0 mm, the pitch circumference; reverse): the pinion's turn about its axis, from the rack's direction, and the rack's travel along its direction relative to the pinion's axis relate as Δτ_A = ±2π · Δs_B / L. 1 row.
 
-**Screw** (A, B: axes; pitch p > 0 mm per revolution; reverse for a left-hand thread): A's travel along B's axis relative to B and A's turn about B's axis relative to B relate as Δs = ±p · Δτ / 2π. 1 row plus the phase. The screw couples motion only; concentricity is a mate of its own, as in the earlier application.
+**Screw** (A, B: axes; pitch p > 0 mm per revolution; reverse for a left-hand thread): A's travel along B's axis relative to B and A's turn about B's axis relative to B relate as Δs = ±p · Δτ / 2π. 1 row. The screw couples motion only; concentricity is a mate of its own, as in the earlier application.
 
 **Universal joint** (shafts A, B: axes): the pins of the cross, y_A fixed in A across A's shaft and y_B fixed in B across B's shaft, stay perpendicular: (R_A y_A) · (R_B y_B) = 0 (1 row, times the lever). The pins are chosen at creation: y_A across both shafts (d_A × d_B), y_B across B's shaft and y_A; where the shafts are parallel at creation (`Within`), y_A is the axis of A's definition frame least parallel to d_A, made perpendicular to it. They are stored in the definitions' coordinates. The centre of the joint is held by other mates.
 
@@ -197,29 +205,29 @@ Mate
 | Screw | a, b | p > 0, mm; reverse | phase τ; travel s0 |
 | UniversalJoint | shafts a, b | — | pins y_A, y_B |
 
-In the file a mate is `{ "name", "kind", "a": {"path": [name, …], "reference": {…}}, "b": …, <parameters>, "alignment"?, "side"?, "limits"?, "held"?, "suppressed"? }`, the variants by their names, as in the part file. Angles are stored in radians, lengths in mm. The held values are file data: they are written by the kernel and read back exactly; the phases change with every solve that turns a coupled side.
+In the file a mate is `{ "name", "kind", "a": {"path": [name, …], "reference": {…}}, "b": …, <parameters>, "alignment"?, "side"?, "limits"?, "held"?, "suppressed"? }`, the variants by their names, as in the part file. Angles are stored in radians, lengths in mm. The held values are file data: they are written by the kernel and read back exactly; the phases and feet change with every solve that turns a coupled side or moves a follower.
 
 ## Algorithm
 
 ### The solve
 
-1. **Collect.** The free components in the order of the assembly; for each, its stored pose P and lever ℓ. The coupled mates' phases and the feet of path and cam mates as further unknowns.
+1. **Collect.** The free components in the order of the assembly; for each, its stored pose P and lever ℓ. The held phases and feet of the mates, which name the branch of their measures and are no unknowns.
 2. **Elements.** Resolve each reference ([assemblies.md](assemblies.md), `OccurrenceReference::resolve`) and reduce it to its element in the definition's coordinates; cached per definition revision, so a solve after a pose change only moves elements.
-3. **Unknowns.** For a free component, x = (t, ℓ·ω) ∈ ℝ⁶: the pose at x is P(x) = translate(t) ∘ rotate(exp(ω)) about the centre c of the component's box at the stored pose ∘ P. At x = 0 it is the stored pose. The exponential chart is regular for |ω| < 2π, and the nearest pose has |ω| ≤ π, so a solve never meets its singularity. A turn's phase is scaled by its lever, a foot by the speed of its curve or surface at the foot, so that every unknown is in mm and weight 1 is the motion of a point.
-4. **Residuals and Jacobian.** Per mate its rows (case tables), with the analytic Jacobian: a point q of a component moves by dq = dt + dω × (q − c) at x = 0 and by the Jacobian of the exponential map elsewhere. Derived poses (pattern instances, mirrors) are composed from their sources, and their Jacobians by the chain rule.
+3. **Unknowns.** For a free component, x = (t, ℓ·ω) ∈ ℝ⁶: the pose at x is P(x) = translate(t) ∘ rotate(exp(ω)) about the centre c of the component's box at the stored pose ∘ P. At x = 0 it is the stored pose. The exponential chart is regular for |ω| < 2π, and the nearest pose has |ω| ≤ π, so a solve never meets its singularity. Every unknown is in mm, and weight 1 is the motion of a point of the component.
+4. **Residuals and Jacobian.** Per mate its rows (case tables), with the analytic Jacobian: a point q of a component moves by dq = dt + dω × (q − c) at x = 0 and by the Jacobian of the exponential map elsewhere. Derived poses (pattern instances, mirrors) are composed from their sources, and their Jacobians by the chain rule. A turn is taken on the branch of its held phase and a foot from its held foot (Held values); the foot found at one evaluation is the start of the search at the next within the solve.
 5. **Blocks.** `Matrix::blocks` on the structure of the Jacobian splits the system into independent blocks (components connected through mates among free components; a mate to a fixed component couples nothing). Each block is solved alone; blocks are ordered by their smallest component index and the result of each does not depend on the others.
 6. **Solve each block.** `GaussNewton::solve(residuals, start = 0, anchor = 0, weights = 1, target = MATE_TARGET, accepted = MATE_RESOLUTION)`. Its restore phase finds a solution, its slide phase the one nearest the anchor in the weighted norm, which is the principle's least motion; "for a start that is solved and equal to anchor, nothing moves".
-7. **Limits.** An active-set iteration around step 6: solve with the limits that are active (as equations at their bound); then every inactive limit whose measure lies beyond its range (`compare_with_tolerance` → `Less` than min or `Greater` than max) becomes active at that bound, and every active limit whose multiplier pulls the measure into its range is released. The multipliers come from the Jacobian at the solution: the λ with x = −Jᵀ λ in the least-squares sense (λ = −(J Jᵀ)⁺ J x, the stationarity of the least motion under the equations; least-norm where rows depend). All changes of a round are made at once, so the result does not depend on the order of the limits. At most `LIMIT_ROUNDS` rounds (twice the number of limits plus one, the most an active set without cycling needs), else `Mate.LimitsUnsettled`.
+7. **Limits.** An active-set iteration around step 6: solve with the limits that are active (as equations at their bound); then every inactive limit whose measure lies beyond its range (`compare_with_tolerance` → `Less` than min or `Greater` than max) becomes active at that bound, and every active limit whose multiplier pulls the measure into its range is released. The multipliers come from the Jacobian at the solution: the λ with x = −Jᵀ λ in the least-squares sense (λ = −(J Jᵀ)⁺ J x, the stationarity of the least motion under the equations; least-norm where rows depend). All changes of a round are made at once, so the result does not depend on the order of the limits. The rounds end when a round changes nothing: the limits are settled. Changing several limits at once can also return to a set of active limits it had before, and would then repeat for ever; the sets of the rounds are kept, and a set that comes a second time ends the rounds with `Mate.LimitsUnsettled`. So do more than `LIMIT_ROUNDS` rounds, twice the number of limits of the block plus one: each limit activated once and released once and the round that finds nothing to change, which is what a motion that runs into its stops needs. That number is a budget, not a bound of the method (the sets of k limits number up to 3ᵏ); a block that exceeds it is reported instead of searched further, and keeps its stored poses like a block in conflict.
 8. **Analysis** (section Degrees of freedom).
-9. **Result.** For every block that solved: the new stored poses, phases and feet. A block in conflict keeps its stored poses; its mates are marked. The session stores the result in the new step of the history.
+9. **Result.** For every block that solved: the new stored poses, and the phases and feet at them as the new held values. A block in conflict keeps its stored poses; its mates are marked. The session stores the result in the new step of the history.
 
 ### Degrees of freedom
 
 At the solution of each block, from the Jacobian J (rows: equations and active limits; columns: the block's unknowns):
 
-- The null space of J (`Matrix::qr`, `null_space` with the relative threshold the sketch's analysis uses, `ANALYSIS_RATIO` times the largest column norm). The degrees of freedom of a component are the rank of the null-space basis restricted to the component's six columns: the number of independent ways it can still move, others moving along. Phases and feet are not degrees of freedom of a component.
+- The null space of J (`Matrix::qr`, `null_space` with the relative threshold the sketch's analysis uses, `ANALYSIS_RATIO` times the largest column norm). The degrees of freedom of a component are the rank of the null-space basis restricted to the component's six columns: the number of independent ways it can still move, others moving along.
 - Redundant rows: the rows that depend on the others (the rank of J is below the number of rows). A mate all of whose dependent rows hold is redundant and allowed.
-- Conflict: the residual that no motion can remove is the projection of r onto the left null space of J, r⊥ = r − J J⁺ r. The mates whose rows carry a component of r⊥ above `MATE_RESOLUTION` are in conflict, all of them: which of two contradicting mates is "the wrong one" is not decided by their order.
+- Conflict: the residual that no motion can remove is the projection of r onto the left null space of J, r⊥ = r − J J⁺ r. The mates whose rows carry a component of r⊥ above `CONSTRAINT_RESOLUTION` are in conflict, all of them: which of two contradicting mates is "the wrong one" is not decided by their order.
 
 The null space per block is the same computation as the sketch's analysis (`pm-sketch`, `free_unknowns`, private): it moves to `pm-numerics` as one function both call (DRY).
 
@@ -239,7 +247,7 @@ During a drag, components with 0 degrees of freedom (from the last analysis) are
 
 | Quantity | Comparison | Tolerance | `Within` |
 |---|---|---|---|
-| A positional residual | `classify(r, MATE_RESOLUTION)` | `MATE_RESOLUTION` = `LINEAR_RESOLUTION` / `TENTH`, the derivation of `SKETCH_RESOLUTION`: solved poses lie within the linear resolution | holds |
+| A positional residual | `classify(r, CONSTRAINT_RESOLUTION)` | `CONSTRAINT_RESOLUTION` = `LINEAR_RESOLUTION` / `TENTH`, today's `SKETCH_RESOLUTION` under the name both solves share: solved positions lie within the linear resolution | holds |
 | A directional or turning residual | as positional: angle times the lever | the same; at least `ANGULAR_RESOLUTION` × lever | holds |
 | Alignment at creation | `side_within(a, b, lever, LINEAR_RESOLUTION)` | linear resolution over the lever | the kind's default |
 | A distance of 0 between elements whose distance is a norm | `compare_with_tolerance(d, 0, LINEAR_RESOLUTION)` | linear | coincident rows |
@@ -252,16 +260,17 @@ During a drag, components with 0 degrees of freedom (from the last analysis) are
 | Rank of J | relative to the largest column norm, `ANALYSIS_RATIO` | as the sketch | — |
 | The wrap of a turn into (−π, π] | exact (`compare_exact`, the range of a wrapped angle is exact) | — | — |
 
-The solver's target is `MATE_TARGET` = `MATE_RESOLUTION` / `TARGET_DIVISOR`, as `SKETCH_TARGET` to `SKETCH_RESOLUTION`. The two pairs of constants have the same derivation (open point 1). `DRAG_WEIGHT` is the weight of the grab point: the sketch's drag weight if the sketch has one, moved into `pm-numerics` so that both use one constant; else a new constant there, derived from the ratio of `MATE_TARGET` to the size of the model.
+The solver's target is `CONSTRAINT_TARGET` = `CONSTRAINT_RESOLUTION` / `TARGET_DIVISOR`, today's `SKETCH_TARGET`. The resolution and the target of the sketch and of the mates have one derivation (a solved position lies within the linear resolution, and the solver aims a margin below what counts as solved) and `GaussNewton` is tuned to that target. So there is one pair of constants for every constraint solve: the sketch's two are renamed, and no second pair is defined beside them, which would have to be kept equal by hand. `DRAG_WEIGHT` is the weight of the grab point: the sketch's weight of a dragged point (`pm_sketch::DRAG_WEIGHT`), which moves into `pm-numerics` so that both solves use one constant.
 
 ### Determinism
 
-The unknowns are ordered as the components of the assembly, the rows as the mates in the order of the assembly's list; `GaussNewton` and the QR are deterministic; trigonometry from `pm-numerics`; no `HashMap` is iterated. The least-motion solution is unique, so a different order of the mates (a file written in another order) gives the same poses within `MATE_TARGET`, not bit for bit; a file opened twice gives the same bits.
+The unknowns are ordered as the components of the assembly, the rows as the mates in the order of the assembly's list; `GaussNewton` and the QR are deterministic; trigonometry from `pm-numerics`; no `HashMap` is iterated. The least-motion solution is unique, so a different order of the mates (a file written in another order) gives the same poses within `CONSTRAINT_TARGET`, not bit for bit; a file opened twice gives the same bits.
 
 ### New functions in lower crates
 
-- `pm-numerics`: the exponential map of a rotation vector and its Jacobian (closed form; the series near 0 that avoids the cancellation of 1 − cos is tested against the closed form); the per-block null space and free directions now private in the sketch's analysis; the constants `MATE_RESOLUTION`, `MATE_TARGET`, `DRAG_WEIGHT`, `LIMIT_ROUNDS`. For blocks of several hundred components, `GaussNewton` needs a sparse path (section Costs).
+- `pm-numerics`: the exponential map of a rotation vector and its Jacobian (closed form; the series near 0 that avoids the cancellation of 1 − cos is tested against the closed form); the per-block null space and free directions now private in the sketch's analysis, with their threshold `ANALYSIS_RATIO`; the constants `CONSTRAINT_RESOLUTION` and `CONSTRAINT_TARGET` (the sketch's, renamed) and `DRAG_WEIGHT` (the sketch's, moved). The budget of the limits is a formula of the number of limits and has no constant. For blocks of several hundred components, `GaussNewton` needs a sparse path (section Costs).
 - `pm-analysis`: the area centroid of the region a planar face's outer loop bounds (profile centre), if no existing function gives it.
+- `pm-geometric-algorithms`: the foot of a point on a curve from a start, beside the projection of `curve_distance`, and the common normal of a line or a plane with a surface from a start, beside `Surface::foot`; each only if no existing function gives it.
 
 ## Contracts
 
@@ -278,7 +287,8 @@ The unknowns are ordered as the components of the assembly, the rows as the mate
 | `Mate.NotPlanar` | mate; the reference | a profile centre of a face that is not planar |
 | `Mate.Conflict` | the mates in conflict; the largest residual | r⊥ above the resolution |
 | `Mate.Unsolved` | the mates whose residuals stay above the resolution | the solver stopped above `accepted` without a proven conflict |
-| `Mate.LimitsUnsettled` | the limited mates | the active set did not settle |
+| `Mate.LimitsUnsettled` | the limited mates of the block | the active set came back to a set it had, or used up its rounds |
+| `Mate.FootLost` | mate | a path or cam mate whose follower has no foot near the held one (it left the chain where the chain does not continue, or the search did not converge) |
 | `Parameter.DistanceNegative`, `AngleOutOfRange`, `LimitsReversed`, `RatioNotPositive`, `PitchNotPositive`, `PercentageOutOfRange`, `CouplerRatioZero` | mate; the value; the range | on add or edit |
 | `Reference.*` | mate; path; name | from the resolution of a reference |
 
@@ -297,7 +307,7 @@ Realistic: 300 components, 900 mates. Most components are fastened to one or two
 | Drag frame | only the mechanism (components with degrees of freedom left, connected to the dragged one): typically under 30 components, a few steps of under a millisecond; at 60 frames per second the solve is a small part of the frame |
 | Limits | a solve per round of the active set; rounds are few (the corpus has 2 limited mates) |
 
-A block of several hundred components makes the dense step cost seconds. `GaussNewton` then needs a sparse path: J W⁻¹ Jᵀ is sparse by the mate graph (rows share entries only through a common component), and an envelope Cholesky (`SymmetricEnvelope::cholesky`) with a bandwidth-reducing order solves it in O(m·b²) for bandwidth b. It is an optimization: it gives the result of the dense path within `MATE_TARGET` and is tested against it. It is built when an assembly with such a block is measured; the corpus' largest assembly has 100 components.
+A block of several hundred components makes the dense step cost seconds. `GaussNewton` then needs a sparse path: J W⁻¹ Jᵀ is sparse by the mate graph (rows share entries only through a common component), and an envelope Cholesky (`SymmetricEnvelope::cholesky`) with a bandwidth-reducing order solves it in O(m·b²) for bandwidth b. It is an optimization: it gives the result of the dense path within `CONSTRAINT_TARGET` and is tested against it. It is built when an assembly with such a block is measured; the corpus' largest assembly has 100 components.
 
 ## UI
 
@@ -341,33 +351,35 @@ Old error codes: `mateConflict` → `Mate.Conflict`; `mateFixed` → none (above
 Unit tests per public function:
 
 - Elements: each shape kind of `AnalysisWorld::shape` to its element; a circle in each of its forms against the other side's kind.
-- Rows of each kind and each pair of the case tables: the residual is 0 at a constructed solution and grows linearly away from it; the analytic Jacobian against central differences; each pair outside the tables gives `Unsupported`.
+- Rows of each kind and each pair of the case tables: the residual is 0 at a constructed solution and grows linearly away from it; the analytic Jacobian against central differences; the number of degrees of freedom the pair takes is the number of its rows (a cam takes one for every kind of follower); each pair outside the tables gives `Unsupported`.
 - Special cases against the general case: a distance just above 0 converges to the poses of coincident as it goes to 0; an angle near 0 to the poses of parallel; the series of the exponential map against the closed form; the drag with fully defined components known against the full solve; the sparse path against the dense one.
-- The solve: a free cube with one coincident moves only along the normal, by the distance (least motion); a component already satisfying its mates does not move (bit for bit); the same assembly with its mates permuted gives the same poses within `MATE_TARGET`; independent blocks solve as they would alone.
+- Held values: a turn follows its phase through a full turn made in steps below half a turn each, and takes the nearest winding in one step of more; a follower on a path with two feet for its place keeps the foot nearest the held one; a foot crosses from one piece of a chain to the next and from one face of a cam to the next; a point follower stops at the end of an open path.
+- Least motion counts the components only: two wheels of equal lever coupled by a gear of ratio 1, one of them forced to turn by a mate, share the motion as two wheels coupled by a lock of their turns would, and a follower's sliding along its path costs nothing beyond the motion of the components.
+- The solve: a free cube with one coincident moves only along the normal, by the distance (least motion); a component already satisfying its mates does not move (bit for bit); the same assembly with its mates permuted gives the same poses within `CONSTRAINT_TARGET`; independent blocks solve as they would alone.
 - Degrees of freedom of the standard joints: coincident planes 3, concentric cylinders 2, concentric and coincident (a hinge) 1, a slider (two coincident planes and a parallel) 1, a ball (concentric spheres) 3, lock 0.
 - Redundancy and conflict: two coincident mates on the same planes are redundant and allowed; distance 10 and distance 20 between the same planes are in conflict and both reported; a conflict in one block leaves another block solved.
-- Limits: inactive inside the range; active at the bound crossed; released when the pull reverses; the order of limits does not change the result.
-- Coupled mates: a rack travelling three revolutions turns its pinion three turns and a gear on the pinion by the ratio of three turns (phases); gear on a moving carrier (a planetary stage) keeps the meshing relation; screw direction for right- and left-hand; universal joint with shafts at 30°: the output turn against the closed form tan φ_out = tan φ_in / cos 30°.
+- Limits: inactive inside the range; active at the bound crossed; released when the pull reverses; the order of limits does not change the result; a constructed block whose active set repeats is reported `LimitsUnsettled` and keeps its poses.
+- Coupled mates: a rack dragged through three revolutions of its pinion, frame by frame, turns the pinion three turns and a gear on the pinion by the ratio of three turns (phases); gear on a moving carrier (a planetary stage) keeps the meshing relation; screw direction for right- and left-hand; universal joint with shafts at 30°: the output turn against the closed form tan φ_out = tan φ_in / cos 30°.
 - Drag: a hinged arm follows the pointer around its axis; a slider along its line; a free component without mates moves with the pointer.
 - File: a mate of each kind round-trips; held values are read back bit for bit.
 
 Assembly tests: the five translated assemblies open with every mate holding and no motion; dragging the joystick's stick moves the gimbal and the pots by their mates; the gearmotor's gear train turns by its ratios.
 
+## Not part of this design
+
+- Each would be a parameter of its kind, not a new kind.
+- **Collision during a drag** (stopping at contact, physical dynamics). It would build on [interference.md](interference.md).
+- **Flexible sub-assemblies** ([assemblies.md](assemblies.md)): their mates would join the parent's solve as equations on the sub-assembly's components.
+- **Mates in parts.** The earlier application also mated bodies of a part; no file of the corpus does. A part file with mates between bodies is `Unsupported` in translation; it would translate into Transform features with the old final motions.
+- **Pairs outside the case tables** (tangent of a cone and a cylinder, of two tori, coincident of a torus with anything but a point) are `Unsupported`. Each would be a row of the tables by the core rule, added when a use needs it.
+- **The sparse path of `GaussNewton`** is an optimization of the dense one and is built when a measured assembly needs it (Costs).
+
 ## Open points
 
-1. **One constant for both solvers.** `MATE_RESOLUTION` and `MATE_TARGET` have the derivation of `SKETCH_RESOLUTION` and `SKETCH_TARGET`. Recommendation: one pair of constants for every constraint solve (e.g. `CONSTRAINT_RESOLUTION`, `CONSTRAINT_TARGET`), the sketch's renamed; two constants with one derivation invite drifting apart.
-2. **Flexible sub-assemblies** ([assemblies.md](assemblies.md), open point 1): their mates join the parent's solve as equations on the sub-assembly's components.
-3. Recommendation: later, each a parameter of its kind, not a new kind.
-4. **Gear turns from the line of centres.** The earlier application's rule, which keeps planetary stages right.
-5. **The ratio of a gear** as "A turns q times as far as B" (the old meaning). Recommendation: keep it and let the page take teeth or diameters and compute q.
-6. **Collision during drag**: later, with [interference.md](interference.md).
-7. **Mates on pattern instances move the seed** by the chain rule. Recommendation: allow, as the principle gives it; the alternative, refusing them, would be a special rule. No file of the corpus has one.
-8. **The sparse path** of `GaussNewton`: built when a measured assembly needs it (Costs).
-9. **Mates in parts.** The earlier application also mated bodies of a part; no file of the corpus does. Recommendation: no mates in parts; a part file with mates between bodies translates into Transform features with the old final motions, unsupported until needed.
-10. **Pairs not in the tables** (tangent of a cone and a cylinder, of two tori, coincident of a torus with anything but a point): `Unsupported` until a use needs them; each would be a row of the tables, by the same core rule.
+Nothing is left for a decision. What the draft asked is decided in the text: the sketch and the mates share one pair of constants ("Tolerances"); a gear's turns are measured from the line of centres and its ratio means "A turns q times as far as B", both as in the earlier application, whose files say so; the page takes teeth or diameters and computes q ("UI"); a mate on a pattern instance acts on the seed by the chain rule, because refusing it would be a rule of its own ("Cases: what a mate's references may be").
 
 ## Links to add
 
 - README.md, list of features: mates under the entry for assemblies.
 - [assemblies.md](assemblies.md) links here (it does).
-- The module documentation of the sketch's solver and analysis (`pm-sketch`): the constants and the null-space analysis it shares with the mates (open point 1, section Degrees of freedom).
+- The module documentation of the sketch's solver and analysis (`pm-sketch`): the constants and the null-space analysis it shares with the mates (sections Tolerances and Degrees of freedom).
