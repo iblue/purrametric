@@ -59,7 +59,7 @@ import {
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
-import { assemblyChange, type AssemblyDocument, composeAssembly } from './assembly';
+import { assemblyChange, type AssemblyDocument, type AssemblyPage, composeAssembly } from './assembly';
 
 import { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 import {
@@ -432,6 +432,17 @@ export interface AppActions {
    */
   listStored(): Promise<readonly StoredPart[] | null>;
   /**
+   * The content the library holds under `name`, changing nothing: e.g. to insert it into an assembly, or to compare it
+   * with what a definition of the assembly was inserted from.
+   *
+   * # Preconditions
+   * `name` is a part name.
+   *
+   * # Errors
+   * None if no part has the name or the library cannot be read; the user is told.
+   */
+  loadStored(name: string): Promise<string | null>;
+  /**
    * Removes the entry `name` from the library; the part, if it was stored under that name, is no longer stored.
    *
    * # Errors
@@ -547,6 +558,15 @@ export interface AppActions {
   commitFeature(): Promise<boolean>;
   /** Closes the page without applying the draft. */
   cancelFeature(): Promise<void>;
+  /**
+   * Opens a page of the assembly, or puts another state of the open one in its place.
+   *
+   * # Preconditions
+   * The session holds an assembly that is not edited in context, and the mode is the model or a page of the assembly.
+   */
+  setAssemblyPage(page: AssemblyPage): void;
+  /** Closes the open page of the assembly, if one is open: the mode returns to the model. */
+  closeAssemblyPage(): void;
   /** Opens the sketch of a sketch feature for editing. */
   openSketch(feature: NameId): Promise<boolean>;
   /** Applies a batch of operations to the open sketch, as one step of its history. */
@@ -764,6 +784,31 @@ function assertPartName(name: string): void {
   }
 }
 
+/**
+ * The mode as it is held by name: a draft by its parameters; a page of the assembly as the model, as the kernel holds
+ * nothing of it.
+ */
+function heldMode(mode: Mode): HeldMode {
+  switch (mode.kind) {
+    case 'editFeature':
+      return {
+        kind: 'editFeature',
+        spec: mode.draft.spec,
+        target: mode.draft.target,
+        awaiting: mode.draft.awaiting,
+        preview: mode.draft.previewable,
+        previewMode: mode.draft.previewMode,
+        expressions: mode.draft.expressions,
+      };
+    case 'assembly':
+      return { kind: 'model' };
+    case 'model':
+    case 'sketch':
+    case 'subd':
+      return mode;
+  }
+}
+
 /** `request` asking its meshes at `quality`, if it asks any; the kernel's default for none. */
 function withQuality(
   request: Revived<AssemblyRequest>,
@@ -897,18 +942,7 @@ export function createApp(dependencies: AppDependencies): App {
   /** What the application holds by name now. */
   const heldNow = (): Held => {
     const { mode, selection, names } = store.getState();
-    const held: HeldMode =
-      mode.kind === 'editFeature'
-        ? {
-            kind: 'editFeature',
-            spec: mode.draft.spec,
-            target: mode.draft.target,
-            awaiting: mode.draft.awaiting,
-            preview: mode.draft.previewable,
-            previewMode: mode.draft.previewMode,
-            expressions: mode.draft.expressions,
-          }
-        : mode;
+    const held: HeldMode = heldMode(mode);
     return heldNames(held, selection, names, dependencies.specNames);
   };
 
@@ -1590,12 +1624,10 @@ export function createApp(dependencies: AppDependencies): App {
     openStored(name) {
       assertPartName(name);
       return inTurn(async () => {
-        const content = await dependencies.library.load(name);
-        if (content === null) {
-          notify('error', { kind: 'libraryFailed', operation: 'read' });
-          return;
+        const content = await actions.loadStored(name);
+        if (content !== null) {
+          await openContent(content, { name, stored: true });
         }
-        await openContent(content, { name, stored: true });
       });
     },
 
@@ -1662,6 +1694,15 @@ export function createApp(dependencies: AppDependencies): App {
         notify('error', { kind: 'libraryFailed', operation: 'read' });
       }
       return entries;
+    },
+
+    async loadStored(name) {
+      assertPartName(name);
+      const content = await dependencies.library.load(name);
+      if (content === null) {
+        notify('error', { kind: 'libraryFailed', operation: 'read' });
+      }
+      return content;
     },
 
     removeStored(name) {
@@ -1868,6 +1909,20 @@ export function createApp(dependencies: AppDependencies): App {
         await openSketch(created.name);
       }
       return true;
+    },
+
+    setAssemblyPage(page) {
+      const { assembly, mode } = store.getState();
+      if (assembly === null || assembly.view.editing !== null || (mode.kind !== 'model' && mode.kind !== 'assembly')) {
+        throw new Error('a page of the assembly opens on an assembly that is the model, from the model or a page');
+      }
+      store.setState({ mode: { kind: 'assembly', page } });
+    },
+
+    closeAssemblyPage() {
+      if (store.getState().mode.kind === 'assembly') {
+        store.setState({ mode: MODEL_MODE });
+      }
     },
 
     async cancelFeature() {

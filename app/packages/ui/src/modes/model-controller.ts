@@ -3,9 +3,11 @@
 // model), puts it into the page's active field, or marks it in the report. On a feature's page the marks of its lengths
 // and angles, the connectors of a loft and the markers of the page (e.g. of the instances of a pattern) come first:
 // their knobs are dragged, those of the marks stepped by the wheel, the markers clicked.
-import type { BugReporter } from '@purrametric/store';
-import type { PickKind } from '@purrametric/viewer/api';
+import type { NameId } from '@purrametric/protocol';
+import type { App, BugReporter } from '@purrametric/store';
+import type { PickHit, PickKind } from '@purrametric/viewer/api';
 
+import { placedComponent } from '../assembly/shown';
 import { pickableOnPage, pickIntoDraft } from '../features/pages';
 import { combinedHandles } from './handles';
 import { connectorsController } from './loft-connectors';
@@ -26,13 +28,27 @@ import {
  */
 export const MODEL_PICKABLE: readonly PickKind[] = ['face', 'edge', 'vertex', 'region', 'plane', 'curve', 'basePlane'];
 
+/**
+ * What can be picked in the model while the session holds an assembly: what a part offers, and the placements of the
+ * assembly, which stand for components of the assembly that is the model or are the context of a part edited in it.
+ */
+export const ASSEMBLY_PICKABLE: readonly PickKind[] = [...MODEL_PICKABLE, 'placement'];
+
+/**
+ * The name a hit stands for in the model: that of the object hit, and for a placement of the assembly that is the model
+ * the component of the root it belongs to (see `hitName`, `placedComponent`).
+ */
+function pickedName(app: App, hit: PickHit | null): NameId | null {
+  return hit?.kind === 'placement' ? placedComponent(app.store.getState().assembly, hit.placement) : hitName(hit);
+}
+
 /** Hovering, shared by both controllers. */
 function hoverController({ app, ui, viewer }: ControllerDependencies, pickable: () => readonly PickKind[]) {
   return {
     pickable,
     pointerMove(input: PointerInput) {
       const hit = viewer.pick(input.screen);
-      app.actions.setHover(hitName(hit));
+      app.actions.setHover(pickedName(app, hit));
       const plane = hit?.kind === 'basePlane' ? hit.plane : null;
       if (ui.getState().hoverPlane !== plane) {
         ui.setState({ hoverPlane: plane });
@@ -56,8 +72,8 @@ function hoverController({ app, ui, viewer }: ControllerDependencies, pickable: 
 }
 
 /**
- * The model: a click selects the object under the pointer, with a modifier it toggles it, on empty space it clears
- * the selection.
+ * The model: a click selects the object under the pointer (a component of an assembly that is the model), with a
+ * modifier it toggles it, on empty space it clears the selection.
  *
  * # Preconditions
  * None.
@@ -65,12 +81,14 @@ function hoverController({ app, ui, viewer }: ControllerDependencies, pickable: 
 export function modelController(dependencies: ControllerDependencies): ModeController {
   const { app, viewer } = dependencies;
   return {
-    ...hoverController(dependencies, () => MODEL_PICKABLE),
+    ...hoverController(dependencies, () =>
+      app.store.getState().assembly === null ? MODEL_PICKABLE : ASSEMBLY_PICKABLE,
+    ),
     pointerDown(input) {
       if (input.button !== PRIMARY_BUTTON) {
         return;
       }
-      const name = hitName(viewer.pick(input.screen));
+      const name = pickedName(app, viewer.pick(input.screen));
       if (name === null) {
         if (!input.toggle) {
           app.actions.select([]);

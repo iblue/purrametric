@@ -63,12 +63,17 @@ interface Wrapper {
 
 /**
  * The codes that wrap another error: where the error of a seed feature arose (the instance of a pattern or the image of
- * a mirror, and the seed feature), and the row of a table of variables whose expression has the wrapped error.
+ * a mirror, and the seed feature), the row of a table of variables whose expression has the wrapped error, and in an
+ * assembly the component pattern whose direction failed, the component mirror whose plane is lost, and the feature of
+ * a part edited in context that lost what it took from the assembly.
  */
 const WRAPPERS: readonly Wrapper[] = [
   { own: 'Instance', wraps: null, key: 'error.Instance', objects: 1, numbers: 2 },
   { own: 'Image', wraps: null, key: 'error.Image', objects: 1, numbers: 0 },
   { own: 'Variable', wraps: 'Expression', key: 'error.Variable.Expression', objects: 0, numbers: 1 },
+  { own: 'Pattern', wraps: null, key: 'error.Pattern', objects: 1, numbers: 0 },
+  { own: 'Mirror.PlaneLost', wraps: null, key: 'error.Mirror.PlaneLost', objects: 1, numbers: 0 },
+  { own: 'InContext.Lost', wraps: null, key: 'error.InContext.Lost', objects: 1, numbers: 0 },
 ];
 
 /** The wrapper of a code and the code it wraps, or none for a code that wraps nothing. */

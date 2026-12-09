@@ -84,7 +84,7 @@ export interface MeasureFieldProps {
    * the draft (see `FeatureDraft.expressions`), and an expression the number follows is shown. Without it the field
    * only takes the value of what is typed, e.g. outside the part.
    */
-  readonly number?: Revived<FeatureParameter>;
+  readonly number?: Revived<FeatureParameter> | undefined;
 }
 
 /**
@@ -471,7 +471,7 @@ export interface WholeNumberFieldProps {
   /** Whether the value is why the feature failed: the field is marked, as an invalid entry is. */
   readonly invalid?: boolean;
   /** The number of the feature of the open page the field enters, if it is one (see `MeasureFieldProps.number`). */
-  readonly number?: Revived<FeatureParameter>;
+  readonly number?: Revived<FeatureParameter> | undefined;
 }
 
 /**

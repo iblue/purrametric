@@ -19,18 +19,12 @@ import { useAppState, useNameLabel, useNameText, useTranslate, useUi, useUiConte
 import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../features/registry';
 import { pickIntoDraft } from '../features/pages';
 import { framePlaneOf } from '../modes/sketch/sketch-model';
+import { TreeRow } from './TreeRow';
 import { errorMessage, warningMessage } from '../i18n/errors';
 import { messageText } from '../i18n/i18n';
-import { Icon, type IconName } from '../icons';
 
 /** The base planes in the order the tree lists them. */
 const BASE_PLANES: readonly BasePlane[] = ['Front', 'Top', 'Right'];
-
-/** Indentation of a tree row per level, in CSS pixels. */
-const INDENT = 16;
-
-/** Indentation of the first level, in CSS pixels. */
-const ROOT_INDENT = 8;
 
 /**
  * A feature in the tree with the sketches and planes it consumes, in the order of regeneration.
@@ -74,94 +68,6 @@ function firstIndex(node: TreeNode): number {
 /** Whether `node` consumes, directly or through a consumed feature, a feature whose name `lit` holds. */
 function consumesLit(node: TreeNode, lit: ReadonlySet<NameId>): boolean {
   return node.children.some((child) => lit.has(child.feature.name) || consumesLit(child, lit));
-}
-
-interface RowProps {
-  readonly icon: IconName;
-  readonly text: string;
-  readonly depth: number;
-  readonly className?: string;
-  readonly selected?: boolean;
-  /** Whether the row stands for what is hovered, here or in the 3D view. */
-  readonly hovered?: boolean;
-  readonly error?: string | null;
-  /** What the feature of the row says about its result, for a row that built; none without anything to say. */
-  readonly warning?: string | null;
-  /** Whether the row's children are shown, for a row that has children; none for a row without. */
-  readonly expanded?: boolean | undefined;
-  readonly onClick?: (toggle: boolean) => void;
-  /** Opens or closes the children of a row that has them; without it a click on the chevron is a click on the row. */
-  readonly onToggle?: (() => void) | undefined;
-  readonly onDoubleClick?: () => void;
-  readonly onMenu?: (at: { x: number; y: number }) => void;
-  readonly onPointerEnter?: () => void;
-  readonly onPointerLeave?: () => void;
-}
-
-function Row(props: RowProps) {
-  const {
-    icon,
-    text,
-    depth,
-    className,
-    selected,
-    hovered,
-    error,
-    warning,
-    expanded,
-    onClick,
-    onToggle,
-    onDoubleClick,
-    onMenu,
-    ...hover
-  } = props;
-  return (
-    <div
-      className={`tree-row ${className ?? ''}${selected ? ' selected' : ''}${hovered ? ' hovered' : ''}`}
-      style={{ paddingLeft: ROOT_INDENT + depth * INDENT }}
-      role="treeitem"
-      aria-selected={selected ?? false}
-      aria-expanded={expanded}
-      title={error ?? warning ?? text}
-      onClick={(event) => onClick?.(event.ctrlKey || event.metaKey || event.shiftKey)}
-      onDoubleClick={onDoubleClick}
-      onContextMenu={(event) => {
-        if (onMenu) {
-          event.preventDefault();
-          onMenu({ x: event.clientX, y: event.clientY });
-        }
-      }}
-      {...hover}
-    >
-      <span
-        className={`tree-toggle${expanded ? ' open' : ''}`}
-        onClick={
-          onToggle &&
-          ((event) => {
-            event.stopPropagation();
-            onToggle();
-          })
-        }
-        onDoubleClick={onToggle && ((event) => event.stopPropagation())}
-      >
-        {expanded !== undefined && <Icon name="chevron" />}
-      </span>
-      <span className="tree-icon">
-        <Icon name={icon} />
-      </span>
-      <span className="tree-name">{text}</span>
-      {error && (
-        <span className="tree-err" aria-label={error}>
-          <Icon name="error" />
-        </span>
-      )}
-      {!error && warning && (
-        <span className="tree-err" aria-label={warning}>
-          <Icon name="warning" />
-        </span>
-      )}
-    </div>
-  );
 }
 
 /** The pointer dragging the rollback marker and its latest position, including moves not yet rendered by React. */
@@ -322,7 +228,7 @@ export function FeatureTree() {
     const hovered = rowHover.hovered || (expanded === false && consumesLit(node, lit));
     return (
       <Fragment key={feature.name}>
-        <Row
+        <TreeRow
           icon={FEATURES[feature.spec.type].icon}
           text={nameText(feature.name)}
           depth={depth}
@@ -356,7 +262,7 @@ export function FeatureTree() {
               const placed = target === null ? [] : placementCommands(app.store.getState(), target);
               const own = featureMenu(feature.spec.type);
               const commands = target === null ? own : [...placed, SEPARATOR, ...PLANE_MENU, SEPARATOR, ...own];
-              ui.setState({ menu: { at, commands, target } });
+              ui.setState({ menu: { at, commands, target, occurrence: null } });
             }
           }}
         />
@@ -377,10 +283,10 @@ export function FeatureTree() {
       onPointerCancel={(event) => endRollback(event, false)}
       onLostPointerCapture={(event) => endRollback(event, false)}
     >
-      <Row icon="part" text={partName ?? t('document.unnamed')} depth={0} className="tree-root" />
+      <TreeRow icon="part" text={partName ?? t('document.unnamed')} depth={0} className="tree-root" />
       {bodies.length > 0 && (
         <>
-          <Row
+          <TreeRow
             icon="folder"
             text={t('tree.bodies', { count: bodies.length })}
             depth={1}
@@ -391,7 +297,7 @@ export function FeatureTree() {
           />
           {bodiesOpen &&
             bodies.map((body) => (
-              <Row
+              <TreeRow
                 key={body.name}
                 icon={body.solid ? 'solidBody' : 'sheetBody'}
                 text={nameLabel(body.name)}
@@ -403,7 +309,7 @@ export function FeatureTree() {
         </>
       )}
       {BASE_PLANES.map((plane) => (
-        <Row
+        <TreeRow
           key={plane}
           icon="plane"
           text={t(`plane.${plane}`)}
@@ -423,7 +329,7 @@ export function FeatureTree() {
               const target = { kind: 'basePlane', plane } as const;
               const placed = placementCommands(app.store.getState(), target);
               const commands = placed.length > 0 ? [...placed, SEPARATOR, ...PLANE_MENU] : PLANE_MENU;
-              ui.setState({ menu: { at, commands, target } });
+              ui.setState({ menu: { at, commands, target, occurrence: null } });
             }
           }}
         />

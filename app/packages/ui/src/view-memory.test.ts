@@ -56,7 +56,7 @@ describe('view memory', () => {
 
   it('recalls the tab in front and the tab of features the user worked on', () => {
     const kept = storage();
-    for (const commandTab of ['features', 'surfaces', 'sketch', 'evaluate', 'debug'] as const) {
+    for (const commandTab of ['features', 'surfaces', 'sketch', 'evaluate', 'assembly', 'debug'] as const) {
       for (const featureTab of ['features', 'surfaces'] as const) {
         keepView(kept, { ...VIEW, commandTab, featureTab });
         expect(recallView(kept)).toMatchObject({ commandTab, featureTab });

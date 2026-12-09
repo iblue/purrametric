@@ -27,10 +27,9 @@ describe('the tabs of the command toolbar', () => {
 
   it('keep the tab of features the user chose last while another tab is in front', () => {
     const ui = createUiStore('en');
-    expect((['features', 'surfaces', 'sketch', 'evaluate', 'debug'] as const).filter(isFeatureTab)).toEqual([
-      'features',
-      'surfaces',
-    ]);
+    expect((['features', 'surfaces', 'sketch', 'evaluate', 'assembly', 'debug'] as const).filter(isFeatureTab)).toEqual(
+      ['features', 'surfaces'],
+    );
     ui.setState(withCommandTab('surfaces'));
     expect(ui.getState()).toMatchObject({ commandTab: 'surfaces', featureTab: 'surfaces' });
     ui.setState(withCommandTab('sketch'));

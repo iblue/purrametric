@@ -15,10 +15,21 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { createApp } from './app-store';
-import { assemblyChange, composeAssembly, contentHash, rootComponent, samePath, topOccurrences } from './assembly';
+import {
+  assemblyChange,
+  composeAssembly,
+  contentHash,
+  definitionOf,
+  modelAssembly,
+  occurrenceAt,
+  rootComponent,
+  samePath,
+  topOccurrences,
+} from './assembly';
 import { memoryFonts } from './fonts';
 import { REGION_NAMES } from './held.fixture';
 import { memoryLibrary } from './part-library';
+import { canRedoDocument, canUndoDocument, documentReady, openDocumentKind } from './selectors';
 
 /** A face mesh without triangles; the store looks only at its name. */
 function mesh(face: number): FaceMesh {
@@ -184,6 +195,21 @@ describe('the occurrences of an assembly', () => {
     expect(samePath([5, 7], [5])).toBe(false);
     expect(samePath([5, 7], [5, 8])).toBe(false);
   });
+
+  it('are found by their path, and their definitions by their id, none where the view has none', () => {
+    const shown = assembly([1], [occurrence([5]), occurrence([5, 7])]);
+    expect(occurrenceAt(shown, [5, 7])?.path).toEqual([5, 7]);
+    expect(occurrenceAt(shown, [7])).toBeNull();
+    expect(definitionOf(shown, 1)?.id).toBe(1);
+    expect(definitionOf(shown, 9)).toBeNull();
+  });
+
+  it('are the model while no part of the assembly is edited in context', () => {
+    const held = { view: assembly([1], [occurrence([5])]), meshes: new Map() };
+    expect(modelAssembly(held)).toBe(held);
+    expect(modelAssembly({ ...held, view: assembly([1], [occurrence([5])], [5]) })).toBeNull();
+    expect(modelAssembly(null)).toBeNull();
+  });
 });
 
 describe('contentHash', () => {
@@ -280,6 +306,34 @@ describe('an assembly in the store', () => {
     expect(state.part).toBeNull();
     expect(state.views).toBe(EMPTY_VIEWS);
     expect(state.assembly?.view.editing).toBeNull();
+  });
+
+  it('is the open document: ready, of its kind, with the history of the part edited in context while one is', async () => {
+    const { app } = await started();
+    expect([documentReady(app.store.getState()), openDocumentKind(app.store.getState())]).toEqual([true, 'part']);
+    await app.actions.newAssembly('Frame');
+    let state = app.store.getState();
+    expect([documentReady(state), openDocumentKind(state)]).toEqual([true, 'assembly']);
+    const held = state.assembly?.view;
+    if (held === undefined) {
+      throw new Error('a new assembly is held');
+    }
+    app.store.setState({ assembly: { view: { ...held, canUndo: true }, meshes: new Map() } });
+    expect([canUndoDocument(app.store.getState()), canRedoDocument(app.store.getState())]).toEqual([true, false]);
+    app.actions.select([5]);
+    await app.actions.assemblyRequest({ type: 'editInContext', path: [5], quality: null });
+    state = app.store.getState();
+    expect([documentReady(state), openDocumentKind(state)]).toEqual([true, 'assembly']);
+    const around = state.assembly;
+    if (around === null) {
+      throw new Error('the assembly is held around the part edited in context');
+    }
+    // The assembly has a step to undo, the part edited in it none: the history is that of the part.
+    app.store.setState({ assembly: { ...around, view: { ...around.view, canUndo: true } } });
+    state = app.store.getState();
+    expect([PART.canUndo, PART.canRedo]).toEqual([false, false]);
+    expect([canUndoDocument(state), canRedoDocument(state)]).toEqual([false, false]);
+    expect(documentReady({ ...state, part: null, assembly: null })).toBe(false);
   });
 
   it('saves the assembly as an assembly, counts it, and gives way to a part that replaces it', async () => {

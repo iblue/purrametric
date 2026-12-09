@@ -124,6 +124,7 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
       commandTab === 'subd' ||
       commandTab === 'sketch' ||
       commandTab === 'evaluate' ||
+      commandTab === 'assembly' ||
       commandTab === 'debug') &&
     (featureTab === 'features' || featureTab === 'surfaces') &&
     (debugColumn === 'debugger' || debugColumn === 'tests') &&

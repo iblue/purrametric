@@ -6,6 +6,7 @@ import type { AxisChoice, BaseAxis, InstanceIndex, Revived } from '@purrametric/
 import { type AppState, shownAnswer } from '@purrametric/store';
 
 import { useAppState, useNameLabel, useTranslate } from '../context';
+import type { MessageKey } from '../i18n/i18n';
 import { ChoiceField, type ChoiceOption, type CodeOption, DirectionToggle, SelectionBox } from './fields';
 import { pageSeedParameters } from './vary';
 import type { FeatureMarker, PickedObject, SpecField } from './feature-module';
@@ -143,6 +144,37 @@ export interface AxisRowProps<S> {
   readonly setFlip: (flip: boolean) => void;
 }
 
+/** Properties of the choice of an axis of the world. */
+export interface WorldAxisFieldProps {
+  /** The direction or the axis: an axis of the world, or another choice, for which the field shows `none`. */
+  readonly axis: Axis;
+  readonly setWorldAxis: (axis: BaseAxis) => void;
+  /** Whether the direction or the sense of the turn is reversed. */
+  readonly flip: boolean;
+  readonly setFlip: (flip: boolean) => void;
+}
+
+/**
+ * The choice of an axis of the world for a direction or an axis, with the button that reverses it in front. It shows
+ * `none` while the direction is another choice (a picked object or a dimension); choosing `none` changes nothing, as
+ * the other choice is made where it is picked.
+ */
+export function WorldAxisField({ axis, setWorldAxis, flip, setFlip }: WorldAxisFieldProps) {
+  return (
+    <ChoiceField
+      label="pattern.worldAxis"
+      value={axis.type === 'base' ? axis.axis : 'none'}
+      options={WORLD_AXES}
+      change={(value) => {
+        if (value !== 'none') {
+          setWorldAxis(value);
+        }
+      }}
+      leading={<DirectionToggle pressed={flip} change={setFlip} />}
+    />
+  );
+}
+
 /**
  * A direction or an axis: the selection box of a picked object, the choice of an axis of the world with the button
  * that reverses it in front, and, for a pattern of features, the choice of a dimension of a sketch the seed features
@@ -163,16 +195,11 @@ export function AxisRow<S>({ field, spec, change, axis, setAxis, flip, setFlip }
   return (
     <>
       <SelectionBox field={field} spec={spec} change={change} />
-      <ChoiceField
-        label="pattern.worldAxis"
-        value={axis.type === 'base' ? axis.axis : 'none'}
-        options={WORLD_AXES}
-        change={(value) => {
-          if (value !== 'none') {
-            setAxis({ type: 'base', axis: value });
-          }
-        }}
-        leading={<DirectionToggle pressed={flip} change={setFlip} />}
+      <WorldAxisField
+        axis={axis}
+        setWorldAxis={(world) => setAxis({ type: 'base', axis: world })}
+        flip={flip}
+        setFlip={setFlip}
       />
       {dimensions.length > 0 && (
         <ChoiceField
@@ -196,20 +223,23 @@ export function AxisRow<S>({ field, spec, change, axis, setAxis, flip, setFlip }
 /** Properties of the list of the instances to skip. */
 export interface SkipListProps {
   readonly skip: readonly Index[];
+  /** What the empty list says: how the user adds an instance. */
+  readonly hint: MessageKey;
   readonly change: (skip: readonly Index[]) => void;
 }
 
 /**
- * The instances to skip, each by its index with a button that brings it back. The user adds one by clicking its marker
- * in the 3D view; until then the list says so.
+ * The instances to skip, each by its index with a button that brings it back. The user adds one by clicking it in the
+ * 3D view (the marker of an instance of a feature, an instance of a component pattern itself); until then the list says
+ * `hint`.
  */
-export function SkipList({ skip, change }: SkipListProps) {
+export function SkipList({ skip, hint, change }: SkipListProps) {
   const t = useTranslate();
   return (
     <div className="pm-selwrap">
       <div className="pm-label">{t('pattern.skip')}</div>
       <div className="pm-selbox" role="listbox" aria-label={t('pattern.skip')}>
-        {skip.length === 0 && <div className="pm-selhint">{t('pattern.skipHint')}</div>}
+        {skip.length === 0 && <div className="pm-selhint">{t(hint)}</div>}
         {skip.map((index) => (
           <div key={`${index.first}-${index.second}`} className="pm-selitem" role="option" aria-selected="true">
             <span>{t('pattern.instance', { first: index.first, second: index.second })}</span>

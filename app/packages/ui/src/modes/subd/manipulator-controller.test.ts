@@ -5,7 +5,7 @@ import type { FrameView } from '@purrametric/protocol';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PointerInput } from '../controller';
-import { shownHandles } from './manipulator';
+import { shownHandles } from '../manipulator';
 import { createManipulator, NEUTRAL_AMOUNT } from './manipulator-controller';
 import { face, openCage, type OpenCage, vertex } from './subd.fixture';
 import { defaultValues } from './tool';

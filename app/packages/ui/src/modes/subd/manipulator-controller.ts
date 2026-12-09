@@ -5,14 +5,7 @@
 // then say `extrude`, and the preview and the release send the extrusion and the motion as one batch. The amount is
 // computed on the screen in the axes of the space the manipulator stands in; the kernel moves the vertices.
 import { type App, type SubdValue } from '@purrametric/store';
-import {
-  emphasisCssColor,
-  fillArrowHead,
-  type OverlayContext,
-  type ScreenPoint,
-  strokeScreenPath,
-  type Viewer,
-} from '@purrametric/viewer/api';
+import { type OverlayContext, type ScreenPoint, type Viewer } from '@purrametric/viewer/api';
 
 import type { PointerInput } from '../controller';
 import {
@@ -20,44 +13,24 @@ import {
   type Handle,
   handleAt,
   type ManipulatorFrame,
-  moveAlong,
-  moveInPlane,
-  remainingAxis,
+  sameHandle,
   scaleAbout,
   scaleAlong,
-  type ShownHandle,
   shownHandles,
   screenPerMillimetre,
+  shiftOf,
   towardViewer,
   turnAbout,
   type Vec,
   viewAxes,
   WORLD_FRAME_AXES,
-  BOX_HALF_PX,
-} from './manipulator';
+} from '../manipulator';
+import { paintHandles } from '../manipulator-paint';
 import { followSelectionFrame } from './selection-frame';
 import { extrudeInPlace } from './tools-topology';
 import { SPACES, TRANSFORM_TOOL } from './tools-shape';
 import { applyTool, buildContextOf, centreOf } from './tool-run';
 import { defaultValues, selectedElements } from './tool';
-
-/** The colours of the three axes: red, green and blue, as in the manipulators of other modellers. */
-export const AXIS_COLORS: readonly [string, string, string] = ['#e5484d', '#30a46c', '#3b82f6'];
-
-/** The colour of the centre box, which scales along every axis: a neutral grey. */
-export const CENTRE_COLOR = '#8b94a1';
-
-/** The width of the lines of a handle, in CSS pixels. */
-export const HANDLE_LINE_WIDTH = 2;
-
-/** The width of the lines of the handle under the pointer or being dragged, in CSS pixels: wider by one. */
-export const HANDLE_HOT_LINE_WIDTH = 3;
-
-/** The opacity of the fill of a plane square: translucent, so that the model shows through. */
-export const SQUARE_FILL_OPACITY = 0.35;
-
-/** The opacity of a handle that is not the one being dragged while one is: it recedes. */
-export const RECEDING_OPACITY = 0.35;
 
 /** The values of the Transform tool that stand for no motion: what a drag starts from and what it returns to. */
 export const NEUTRAL_AMOUNT: Readonly<Record<string, SubdValue>> = {
@@ -129,69 +102,6 @@ export interface Manipulator {
 
 /** The plane of the Transform tool: its id, as the registry names it. */
 const TRANSFORM = TRANSFORM_TOOL.id;
-
-/** The color of a handle. */
-function colorOf(handle: Handle): string {
-  switch (handle.kind) {
-    case 'scaleAll':
-      return CENTRE_COLOR;
-    case 'move':
-    case 'scale':
-    case 'turn':
-      return AXIS_COLORS[handle.axis];
-    case 'plane': {
-      // The square is in the color of the axis it is the plane of.
-      return AXIS_COLORS[remainingAxis(handle.axes)];
-    }
-  }
-}
-
-/** Whether two handles are the same. */
-function sameHandle(a: Handle | null, b: Handle | null): boolean {
-  return a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b);
-}
-
-/** Paints one handle in `color`, at the opacity and width its state asks for. */
-function paintHandle(overlay: OverlayContext, shown: ShownHandle, color: string, hot: boolean, opacity: number): void {
-  const { context } = overlay;
-  context.save();
-  context.globalAlpha = opacity;
-  context.strokeStyle = color;
-  context.fillStyle = color;
-  context.lineWidth = hot ? HANDLE_HOT_LINE_WIDTH : HANDLE_LINE_WIDTH;
-  context.lineJoin = 'round';
-  const { handle, path, at } = shown;
-  switch (handle.kind) {
-    case 'move': {
-      strokeScreenPath(context, path);
-      const [from, tip] = path;
-      if (from !== undefined && tip !== undefined) {
-        fillArrowHead(context, from, tip);
-      }
-      break;
-    }
-    case 'turn':
-      strokeScreenPath(context, path);
-      break;
-    case 'plane': {
-      context.globalAlpha = opacity * SQUARE_FILL_OPACITY;
-      context.beginPath();
-      path.forEach((point, i) => (i === 0 ? context.moveTo(point.x, point.y) : context.lineTo(point.x, point.y)));
-      context.closePath();
-      context.fill();
-      context.globalAlpha = opacity;
-      context.stroke();
-      break;
-    }
-    case 'scale':
-    case 'scaleAll':
-      if (at !== null) {
-        context.fillRect(at.x - BOX_HALF_PX, at.y - BOX_HALF_PX, 2 * BOX_HALF_PX, 2 * BOX_HALF_PX);
-      }
-      break;
-  }
-  context.restore();
-}
 
 /** The values of a scaling with the axes of the frame it scales along. */
 function framed(
@@ -300,29 +210,10 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
     const axes = current.space === 'normal' ? WORLD_FRAME_AXES : frame.axes;
     const [x, y, z] = axes;
     switch (handle.kind) {
-      case 'move': {
-        const along = perMillimetre(handle.axis);
-        if (along === null) {
-          return null;
-        }
-        const mm = moveAlong(along, current.grab, at);
-        const direction = axes[handle.axis];
-        return { ...NEUTRAL_AMOUNT, moveX: direction[0] * mm, moveY: direction[1] * mm, moveZ: direction[2] * mm };
-      }
+      case 'move':
       case 'plane': {
-        const [a, b] = handle.axes;
-        const [screenA, screenB] = [perMillimetre(a), perMillimetre(b)];
-        const moved = screenA === null || screenB === null ? null : moveInPlane(screenA, screenB, current.grab, at);
-        if (moved === null) {
-          return null;
-        }
-        const [u, v] = [axes[a], axes[b]];
-        return {
-          ...NEUTRAL_AMOUNT,
-          moveX: u[0] * moved[0] + v[0] * moved[1],
-          moveY: u[1] * moved[0] + v[1] * moved[1],
-          moveZ: u[2] * moved[0] + v[2] * moved[1],
-        };
+        const shift = shiftOf(project, frame, handle, axes, current.grab, at);
+        return shift === null ? null : { ...NEUTRAL_AMOUNT, moveX: shift[0], moveY: shift[1], moveZ: shift[2] };
       }
       case 'turn': {
         // The sense of the turn on the screen follows the axis as it is drawn.
@@ -443,12 +334,12 @@ export function createManipulator(app: App, viewer: Viewer): Manipulator {
       if (frame === null) {
         return;
       }
-      for (const shown of shownHandles((point) => overlay.project(point), frame, overlay.pixel)) {
-        const active = sameHandle(drag?.handle ?? null, shown.handle);
-        const hot = active || (drag === null && sameHandle(hovered, shown.handle));
-        const opacity = drag === null || active ? 1 : RECEDING_OPACITY;
-        paintHandle(overlay, shown, hot ? emphasisCssColor('hover') : colorOf(shown.handle), hot, opacity);
-      }
+      paintHandles(
+        overlay,
+        shownHandles((point) => overlay.project(point), frame, overlay.pixel),
+        drag?.handle ?? null,
+        hovered,
+      );
     },
 
     dragging: () => drag !== null,

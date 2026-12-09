@@ -4,10 +4,14 @@
 // occurrence; the store composes no pose and no geometry.
 import {
   type AssemblyView,
+  type ComponentPatternSpec,
+  type ComponentSource,
   type ComposedView,
   composeView,
   type DefinitionMeshes,
+  type DefinitionView,
   EMPTY_VIEW,
+  type MirrorPlaneSpec,
   type NameId,
   type OccurrenceView,
   type ReplyBody,
@@ -26,6 +30,38 @@ export interface AssemblyDocument {
   readonly view: Revived<AssemblyView>;
   /** The meshes of the bodies of each definition in its own coordinates, by the definition's id. */
   readonly meshes: ReadonlyMap<number, ComposedView>;
+}
+
+/**
+ * A page of the assembly in the feature settings, with what the user has set on it so far. The kernel is asked when
+ * the page applies (or, on the pages that move, when a drag ends); until then nothing of the assembly changes.
+ */
+export type AssemblyPage =
+  /**
+   * Insert Component: the definition chosen to insert and its text for the page, none before one is chosen; a click in
+   * the 3D view then places it.
+   */
+  | { readonly kind: 'insert'; readonly source: InsertedSource | null }
+  /** Replace Part: the component whose definition is replaced, and the definition chosen to replace it, if any. */
+  | { readonly kind: 'replace'; readonly component: NameId; readonly source: InsertedSource | null }
+  /** Move Component: the component moved, none before one is chosen. */
+  | { readonly kind: 'move'; readonly component: NameId | null }
+  /** A component pattern: the pattern edited, none for a new one, and what it is to be made of. */
+  | { readonly kind: 'pattern'; readonly target: NameId | null; readonly spec: Revived<ComponentPatternSpec> }
+  /** A component mirror: the mirror edited, none for a new one, its seeds and its plane, none before one is chosen. */
+  | {
+      readonly kind: 'mirror';
+      readonly target: NameId | null;
+      readonly seeds: readonly NameId[];
+      readonly plane: Revived<MirrorPlaneSpec> | null;
+    }
+  /** Exploded View: the exploded view whose steps the page adds, and the components a step is to move. */
+  | { readonly kind: 'explode'; readonly view: NameId; readonly moved: readonly NameId[] };
+
+/** A definition chosen for a component, with the text the page shows for it. */
+export interface InsertedSource {
+  readonly source: Revived<ComponentSource>;
+  readonly label: string;
 }
 
 /** The assembly a reply carries: its view and the changes of the meshes of its definitions. */
@@ -73,6 +109,43 @@ export function composeAssembly(held: AssemblyDocument | null, change: AssemblyC
     meshes.set(definition, composeView(meshes.get(definition) ?? EMPTY_VIEW, view));
   }
   return { view: change.view, meshes };
+}
+
+/**
+ * The assembly the user works on as the model: the one held while no part of it is edited in context; none while a
+ * part is open, alone or in context.
+ *
+ * # Preconditions
+ * None.
+ */
+export function modelAssembly(assembly: AssemblyDocument | null): AssemblyDocument | null {
+  return assembly !== null && assembly.view.editing === null ? assembly : null;
+}
+
+/**
+ * The definition `id` of an assembly view, or none if the view has none of that id.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(definitions).
+ */
+export function definitionOf(view: Revived<AssemblyView>, id: number): Revived<DefinitionView> | null {
+  return view.definitions.find((definition) => definition.id === id) ?? null;
+}
+
+/**
+ * The occurrence at `path` of an assembly view, or none if the view has none there.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(occurrences · path length).
+ */
+export function occurrenceAt(view: Revived<AssemblyView>, path: readonly NameId[]): Revived<OccurrenceView> | null {
+  return view.occurrences.find((occurrence) => samePath(occurrence.path, path)) ?? null;
 }
 
 /**
