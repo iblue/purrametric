@@ -359,7 +359,7 @@ fn an_image_takes_features_like_any_body() {
     let name = block.part.new_feature_name(Token::Fillet);
     let sets = vec![FilletSet {
         targets: vec![edge],
-        radius: 2.0,
+        size: 2.0,
         controls: Vec::new(),
     }];
     let fillet = block.part.insert(Feature::Fillet(FilletFeature::new(name, sets, true)));
@@ -497,7 +497,7 @@ fn the_united_body_takes_a_round_across_the_mirror_plane() {
     let name = block.part.new_feature_name(Token::Fillet);
     let sets = vec![FilletSet {
         targets: vec![reference],
-        radius: 2.0,
+        size: 2.0,
         controls: Vec::new(),
     }];
     let fillet = block.part.insert(Feature::Fillet(FilletFeature::new(name, sets, true)));

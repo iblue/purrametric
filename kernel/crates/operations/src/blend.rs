@@ -475,8 +475,8 @@ pub enum BlendError {
     SmoothEdge(EdgeId),
     /// The radius lies below the minimum size of the edge.
     TooSmall(EdgeId),
-    /// The supports of a cross section without a ball become tangent along the edge at t: its straight line would lie
-    /// on them there.
+    /// The supports of a cross section that does not shrink where they become tangent (a chamfer, a conic, a chord
+    /// width) become tangent along the edge at t: it keeps its width there and would lie on them.
     CannotRunOut(EdgeId, f64),
     /// Two chains continue each other tangentially at the vertex with different cross sections.
     ChainConflict(VertexId),
@@ -678,6 +678,11 @@ pub(crate) fn course_markers(
     flag_smooth_edges(&mut world, body);
     let follows = |_| options.propagation.follows_tangents();
     definition::course_markers(&world, body, specs, (follows, options.propagation.kink()))
+}
+
+/// See [`crate::OperationsWorld::ball_contacts`].
+pub(crate) fn ball_contacts(world: &World, edge: EdgeId, t: f64, radius: f64) -> Option<[Vec3; 2]> {
+    definition::ball_contacts(world, edge, t, radius)
 }
 
 /// See [`crate::OperationsWorld::blend`].
@@ -1643,7 +1648,7 @@ fn second_round(
     for chain in chains {
         let mut named = Vec::new();
         let mut others = Vec::new();
-        let courses = chain.sections.values().any(|s| !Arc::ptr_eq(s, &chain.section));
+        let courses = chain.recorded.values().any(|s| !Arc::ptr_eq(s, &chain.section));
         for &e in &chain.edges {
             let alive = lineage.pieces(world, e);
             let given = explicit.binary_search(&e).is_ok();
@@ -1963,7 +1968,7 @@ mod tests {
             .iter()
             .map(|&e| BlendChainSpec {
                 edges: vec![e],
-                section: Arc::new(BlendSection::Circular(pm_geometry::Law::Constant(r))),
+                section: Arc::new(BlendSection::circular(pm_geometry::Law::Constant(r))),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             })

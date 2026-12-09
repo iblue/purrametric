@@ -153,6 +153,59 @@ describe('a number field', () => {
     expect(mode.kind === 'editFeature' && mode.draft.expressions).toEqual([]);
     expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({ extent: { end: { length: 8 } } });
   });
+
+  it('holds an absent number from the first text on: an expression starts it at the value the field showed', async () => {
+    const { app } = renderShell({ answer: scripted({ '=w*2': length(20, true) }) });
+    await screen.findByText(`${t('token.Extrude')} 1`);
+    // A conic fillet whose control at a vertex gives only its rho: its size field is empty and shows the set's 2.
+    act(() =>
+      app.actions.beginFeature(
+        {
+          type: 'fillet',
+          sets: [
+            {
+              targets: [16],
+              size: 2,
+              controls: [{ place: { type: 'vertex', vertex: 17 }, size: null, rho: 0.3 }],
+            },
+          ],
+          sizeKind: 'radius',
+          propagate: true,
+          propagatesOver: 'bodyAsRounded',
+          overflow: 'byConvexity',
+          crossSection: { type: 'conic', rho: 0.5 },
+          transition: 'straight',
+        },
+        null,
+        true,
+      ),
+    );
+    const [, field] = await screen.findAllByRole('textbox', { name: (name) => name.startsWith(t('fillet.radius')) });
+    if (!(field instanceof HTMLInputElement)) {
+      throw new Error('the size of the control is an input');
+    }
+    expect(field.value).toBe('');
+    expect(field.placeholder).toBe('2');
+    const draft = () => {
+      const { mode } = app.store.getState();
+      if (mode.kind !== 'editFeature' || mode.draft.spec.type !== 'fillet') {
+        throw new Error('the fillet page is open');
+      }
+      return { controls: mode.draft.spec.sets[0]?.controls, expressions: mode.draft.expressions };
+    };
+    fireEvent.change(field, { target: { value: '=w*2' } });
+    // At once the number is present at the value shown, and its expression goes with the draft.
+    const number = { type: 'controlSize', set: 0, control: 0 } as const;
+    expect(draft().controls?.[0]?.size).toBe(2);
+    expect(draft().expressions).toEqual([{ number, expression: '=w*2' }]);
+    // The kernel's value then replaces it.
+    await waitFor(() => expect(draft().controls?.[0]?.size).toBe(20));
+    expect(draft().expressions).toEqual([{ number, expression: '=w*2' }]);
+    // Emptying the field makes the number absent again, and its expression goes with it.
+    fireEvent.change(field, { target: { value: '' } });
+    expect(draft().controls?.[0]?.size).toBeNull();
+    expect(draft().expressions).toEqual([]);
+  });
 });
 
 describe('the equations dialog', () => {

@@ -8,4 +8,12 @@ export type FilletCrossSection = { "type": "circular" } | { "type": "conic",
  * Where its shoulder lies between the middle of the contact points (0) and the corner where the tangents meet
  * (1), strictly between: below 1/2 an ellipse, at 1/2 a parabola, above a hyperbola.
  */
-rho: number, };
+rho: number, } | { "type": "curvature", 
+/**
+ * The share of the turn of the section that the transitions take, from 0.1 to 1.
+ */
+shape: number, 
+/**
+ * Whether the rate of the curvature is continuous too (G3).
+ */
+g3: boolean, };

@@ -1,0 +1,15 @@
+description = "Bug report 2026-12-09-184921: a ball of radius 29.19 about (-29.19, 0, 0) united with a column of radius 18.53 whose axis runs from (3.10, 0, 0) along -y, 60 long, its top in the plane of symmetry y = 0 of the ball. Fillet 1 rounds the concave edge where the side of the column enters the ball, from one point of the top rim of the column to the other. r = 100. At both ends of the chain the top of the column lies in the plane of the cross section, and on the ball the foot of the top runs on behind the end inside the ball: the cap point on the ball lies on that continuation, in the cross section, and the top grows down to the round. The ball rolls along the bottom rim of the column and leaves it where its centre comes back over the side of the column, placed within the linear resolution as where it entered; placed r times the linear resolution off, the joint there was refused with Unsupported.Support from about r = 100 on. Expected: three rounds, seven faces."
+# Checked by hand: as at r = 41, the ball rolls along the bottom rim of the column, seven faces. Every point of each
+# face of the round has its centre at r from the ball and the column within 1.2e-8 mm (sampled); the volume grows
+# with r and levels off: 181079.48 mm^3 at r = 95, 186902.28 at 200, 191138.66 at 500.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 7
+edges = 13
+vertices = 8
+genus = 0
+volume = 181549.79265740703
+area = 17896.07715457568
+centroid = [-17.171142665531356, -13.606745746991873, 0.00000011447558605011945]

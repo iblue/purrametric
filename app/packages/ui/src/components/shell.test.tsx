@@ -392,7 +392,8 @@ describe('Shell', () => {
       app.actions.beginFeature(
         {
           type: 'fillet',
-          sets: [{ targets: [16], radius: 1, controls: [] }],
+          sets: [{ targets: [16], size: 1, controls: [] }],
+          sizeKind: 'radius',
           propagate: true,
           propagatesOver: 'bodyAsRounded',
           overflow: 'byConvexity',
@@ -429,7 +430,8 @@ describe('Shell', () => {
       app.actions.beginFeature(
         {
           type: 'fillet',
-          sets: [{ targets: [target], radius: 1, controls: [] }],
+          sets: [{ targets: [target], size: 1, controls: [] }],
+          sizeKind: 'radius',
           propagate: true,
           propagatesOver: 'bodyAsRounded',
           overflow: 'byConvexity',
@@ -1880,7 +1882,8 @@ describe('Viewport', () => {
     const mode = app.store.getState().mode;
     expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({
       type: 'fillet',
-      sets: [{ targets: [16], radius: DEFAULT_FILLET_RADIUS, controls: [] }],
+      sets: [{ targets: [16], size: DEFAULT_FILLET_RADIUS, controls: [] }],
+      sizeKind: 'radius',
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',

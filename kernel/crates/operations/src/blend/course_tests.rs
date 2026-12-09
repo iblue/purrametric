@@ -148,7 +148,7 @@ fn the_course_is_held_beyond_the_outermost_places_and_varies_between_them() {
     );
     let (places, _) = placed(&world, &run, &course).expect("placed");
     let values: Vec<(f64, f64)> = places.iter().map(|p| (p.place.s, p.value)).collect();
-    let section = Arc::new(BlendSection::Circular(Law::Constant(2.0)));
+    let section = Arc::new(BlendSection::circular(Law::Constant(2.0)));
     let first = run.section_of(&section, (&values, &[]), Transition::Straight, (0.0, 20.0));
     assert_eq!(first.constant_size(), Some(1.0));
     let second = run.section_of(&section, (&values, &[]), Transition::Straight, (20.0, 30.0));
@@ -171,7 +171,7 @@ fn two_edges_give_the_same_value_at_their_common_vertex_exactly() {
     );
     let (places, _) = placed(&world, &run, &course).expect("placed");
     let values: Vec<(f64, f64)> = places.iter().map(|p| (p.place.s, p.value)).collect();
-    let section = Arc::new(BlendSection::Circular(Law::Constant(1.0)));
+    let section = Arc::new(BlendSection::circular(Law::Constant(1.0)));
     let corner = run.arc_length_at(edges[0], 1.0);
     assert_eq!(corner, run.arc_length_at(edges[1], 0.0));
     let first = run.section_of(&section, (&values, &[]), Transition::Straight, (0.0, corner));
@@ -219,7 +219,7 @@ fn a_value_of_zero_is_not_supported_in_stage_one() {
 
 #[test]
 fn a_course_without_controls_is_constant_and_its_largest_size_is_the_largest_value() {
-    let section = BlendSection::Circular(Law::Constant(2.0));
+    let section = BlendSection::circular(Law::Constant(2.0));
     assert!(SectionCourses::default().is_constant());
     assert_eq!(SectionCourses::default().largest_size(&section), 2.0);
     let (_, _, vertices) = block_with_two_top_edges();

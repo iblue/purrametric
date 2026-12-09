@@ -23,10 +23,11 @@
 //! | the supports of a blend share no edge in the result | [`RebuildError::Lost`] |
 //! | the blend does not fit its edges in the result | [`RebuildError::Fails`] |
 //!
-//! **Stage.** Taken out are bands of a constant cross section (a circle, a conic or a chamfer) between two supports,
-//! that end at vertices, where they meet other bands in mitres or end at faces that cap them, or that are rings; every
-//! other blend in T is in the way: a cross section with a course, a corner face, an end face, a band whose sides its
-//! face does not record.
+//! **Stage.** Taken out are bands of a constant cross section (a ball of one size with any curve between its contacts:
+//! the arc, a conic, the curvature-continuous section; or a chamfer) between two supports, that end at vertices, where
+//! they meet other bands in mitres or end at faces that cap them, or that are rings; every other blend in T is in the
+//! way: a cross section with a course, a corner face, an end face, a band whose sides its face does not record. A
+//! round of a chord width is built again with its width, its ball solved anew on its new edge.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -346,7 +347,7 @@ pub(crate) mod tests {
     pub(crate) fn rounded_block(world: &mut World) -> (BodyId, FaceId, FaceId) {
         let body = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
         let vertical = edge(world, body, Vec3::new(40.0, 40.0, 0.0), Vec3::new(40.0, 40.0, 20.0));
-        let round = blended(world, body, &[vertical], BlendSection::Circular(Law::Constant(5.0)))[0];
+        let round = blended(world, body, &[vertical], BlendSection::circular(Law::Constant(5.0)))[0];
         let side = facing(world, body, Vec3::Y);
         (body, round, side)
     }
@@ -397,7 +398,7 @@ pub(crate) mod tests {
             &mut general,
             grown,
             &[vertical],
-            BlendSection::Circular(Law::Constant(5.0)),
+            BlendSection::circular(Law::Constant(5.0)),
         );
         let expected = general.body(grown).mass_properties(1e-9).expect("converges").volume;
         assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
@@ -442,9 +443,9 @@ pub(crate) mod tests {
         };
         let bottom = |world: &World, body| edge(world, body, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0));
         let edges = rim(&world, body, 40.0);
-        let rounds = blended(&mut world, body, &edges, BlendSection::Circular(Law::Constant(2.0)));
+        let rounds = blended(&mut world, body, &edges, BlendSection::circular(Law::Constant(2.0)));
         let edges = [bottom(&world, body)];
-        let below = blended(&mut world, body, &edges, BlendSection::Circular(Law::Constant(1.0)));
+        let below = blended(&mut world, body, &edges, BlendSection::circular(Law::Constant(1.0)));
         let side = facing(&world, body, Vec3::X);
         let mut expected_taken = rounds.clone();
         expected_taken.sort_unstable();
@@ -471,9 +472,9 @@ pub(crate) mod tests {
         };
         let grown = general.offset_solid(sharp, image, keep).expect("the side moves")[0];
         let edges = rim(&general, grown, 43.0);
-        blended(&mut general, grown, &edges, BlendSection::Circular(Law::Constant(2.0)));
+        blended(&mut general, grown, &edges, BlendSection::circular(Law::Constant(2.0)));
         let edges = [bottom(&general, grown)];
-        blended(&mut general, grown, &edges, BlendSection::Circular(Law::Constant(1.0)));
+        blended(&mut general, grown, &edges, BlendSection::circular(Law::Constant(1.0)));
         let expected = general.body(grown).mass_properties(1e-9).expect("converges").volume;
         assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
     }
@@ -613,7 +614,7 @@ pub(crate) mod tests {
         let mut world = World::new();
         let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
         let rim = top_rim(&world, body);
-        let ring = blended(&mut world, body, &[rim], BlendSection::Circular(Law::Constant(2.0)))[0];
+        let ring = blended(&mut world, body, &[rim], BlendSection::circular(Law::Constant(2.0)))[0];
         assert_eq!(world.face(ring).loops().count(), 2, "a ring band");
         let top = facing(&world, body, Vec3::Z);
         let result = moved(&mut world, body, &[top], 5.0).expect("the ring is built again");
@@ -625,7 +626,7 @@ pub(crate) mod tests {
         let mut general = World::new();
         let sharp = column(&mut general, 1, 0.0, 0.0, 10.0, 0.0, 25.0);
         let rim = top_rim(&general, sharp);
-        blended(&mut general, sharp, &[rim], BlendSection::Circular(Law::Constant(2.0)));
+        blended(&mut general, sharp, &[rim], BlendSection::circular(Law::Constant(2.0)));
         let expected = general.body(sharp).mass_properties(1e-9).expect("converges").volume;
         assert!((volume - expected).abs() < 1e-6, "{volume} against {expected}");
     }
@@ -635,10 +636,7 @@ pub(crate) mod tests {
         // The vertical edge of the block rounded with a conic of radius 5 and rho 0.3, the side y = 40 moved out by 1:
         // the conic is built again on the edge at (40, 41) with its section. The same as the sharp block with the side
         // moved and then rounded.
-        let section = || BlendSection::Conic {
-            radius: Law::Constant(5.0),
-            rho: Law::Constant(0.3),
-        };
+        let section = || BlendSection::conic(Law::Constant(5.0), Law::Constant(0.3));
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
         let vertical = edge(&world, body, Vec3::new(40.0, 40.0, 0.0), Vec3::new(40.0, 40.0, 20.0));
@@ -670,7 +668,7 @@ pub(crate) mod tests {
         let groove = block(&mut world, 2, Vec3::new(15.0, -1.0, 15.0), Vec3::new(25.0, 41.0, 21.0));
         world.boolean(body, &[groove], BoolOp::Subtract).expect("the groove");
         let rim = edge(&world, body, Vec3::new(0.0, 0.0, 20.0), Vec3::new(15.0, 0.0, 20.0));
-        let round = blended(&mut world, body, &[rim], BlendSection::Circular(Law::Constant(2.0)))[0];
+        let round = blended(&mut world, body, &[rim], BlendSection::circular(Law::Constant(2.0)))[0];
         assert!(
             unblend(&mut world.clone(), &[round]).is_ok(),
             "the round itself can be taken out"
@@ -717,7 +715,7 @@ pub(crate) mod tests {
                 };
                 Spine {
                     supports: [named(&names[0]), named(&names[1])],
-                    section: Arc::new(BlendSection::Circular(Law::Constant(6.0))),
+                    section: Arc::new(BlendSection::circular(Law::Constant(6.0))),
                     edges,
                     ..spine.clone()
                 }

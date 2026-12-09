@@ -1,0 +1,100 @@
+{
+  "test": "fillet/round-where-two-swept-tori-meet-with-a-chord-width",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Fillet 2",
+    "error": "Operation.Blend.Unsupported.Surface"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 1073362.553727585,
+      "area": 156104.09461059343,
+      "centroid": [
+        -336.2951029751671,
+        -60.61271597603651,
+        9.638424298435766
+      ],
+      "min": [
+        -668.5707713574453,
+        -298.4669220080729,
+        -8.824496688930594e-11
+      ],
+      "max": [
+        5.059338068263902e-19,
+        65.09030622800117,
+        25.109790139763394
+      ],
+      "faceNames": [
+        "Merged(Sweep 2 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 2), Sweep 3 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 3))",
+        "Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
+        "Sweep 2 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 2)",
+        "Sweep 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Arc 1 Right)›)",
+        "Sweep 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›)",
+        "Sweep 3 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 3) ‹Sweep 3: Twin, Around(Sweep 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›))›",
+        "Sweep 3 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 3) ‹Sweep 3: Twin, Around(Sweep 3 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›))›",
+        "Sweep 3 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Left, Sketch 1 / Arc 2 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 60,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 15,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 4,
+        "Projections": 7
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CurveEvaluations": 253,
+        "Projections": 6,
+        "SurfaceEvaluations": 164
+      }
+    },
+    {
+      "feature": "Sweep 3",
+      "counters": {
+        "CandidatePairs": 36,
+        "Classifications": 92,
+        "CurveEvaluations": 6977,
+        "CurveSurfaceIntersections": 22,
+        "FaceIntersections": 5,
+        "IsolationParts": 4167,
+        "LeafCopies": 8,
+        "MarchingSteps": 128,
+        "NewtonSolves": 299,
+        "NewtonSteps": 436,
+        "Projections": 1327,
+        "RootSteps": 952,
+        "SubdivisionPairs": 187,
+        "SurfaceEvaluations": 4184,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "CurveEvaluations": 92,
+        "SurfaceEvaluations": 16
+      }
+    }
+  ]
+}

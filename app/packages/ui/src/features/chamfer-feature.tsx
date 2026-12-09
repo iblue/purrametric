@@ -97,7 +97,7 @@ export const CHAMFER_MEASURES: FeatureMeasures<ChamferSpec> = {
       case 'extent':
       case 'first':
       case 'second':
-      case 'radius':
+      case 'size':
       case 'controlSize':
       case 'controlRho':
       case 'controlFraction':
@@ -113,6 +113,7 @@ export const CHAMFER_MEASURES: FeatureMeasures<ChamferSpec> = {
       case 'draft':
       case 'secondDraft':
       case 'conicShape':
+      case 'curvatureShape':
       case 'headAngle':
       case 'tipAngle':
       case 'threadDiameter':

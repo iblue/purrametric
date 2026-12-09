@@ -218,8 +218,96 @@ fn a_variable_fillet_puts_its_first_radius_at_the_vertex_nearer_the_pick() {
     let Feature::Fillet(fillet) = &translation.part.features()[2] else {
         panic!("a fillet");
     };
-    assert_eq!(fillet.sets()[0].radius, 1.0);
+    assert_eq!(fillet.sets()[0].size, 1.0);
     assert!(fillet.propagate());
+}
+
+#[test]
+fn a_chord_fillet_rounds_with_the_chord_width_the_file_gives_as_its_radius() {
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "fillet", "radius": 2, "profile": "chord",
+        "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]
+    }));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+        panic!("a fillet");
+    };
+    assert_eq!(
+        (fillet.size_kind(), fillet.sets()[0].size),
+        (pm_features::SizeKind::ChordWidth, 2.0)
+    );
+    // At the right angle the chord width 2 is the circle of radius √2: (1 − π/4) · 2 across, along 20.
+    assert_volumes(
+        &translation,
+        &[1000.0 - (1.0 - std::f64::consts::FRAC_PI_4) * 2.0 * 20.0],
+    );
+}
+
+/// The area of the cross section that a curvature-continuous round with springs at `spring` from the corner of a right
+/// angle between planes cuts off, of the section with the shape `shape` and the layout of the geometry, by the shoelace
+/// formula over the corner, the springs and points of the section between them.
+fn curvature_cut_area(spring: f64, shape: f64) -> f64 {
+    const SAMPLES: usize = 2000;
+    let arc = pm_geometry::CurvatureArc::layout(
+        Vec3::new(spring, spring, 0.0),
+        [Vec3::new(spring, 0.0, 0.0), Vec3::new(0.0, spring, 0.0)],
+        [pm_geometry::SpringJet {
+            curvature: 0.0,
+            rate: 0.0,
+        }; 2],
+        shape,
+        false,
+    )
+    .expect("a layout between two planes at a right angle");
+    let (a, b) = arc.contact_places();
+    let mut outline = vec![Vec3::ZERO];
+    outline.extend((0..=SAMPLES).map(|i| arc.point(a + (b - a) * i as f64 / SAMPLES as f64)));
+    let twice: f64 = outline
+        .iter()
+        .zip(outline.iter().cycle().skip(1))
+        .map(|(p, q)| p.x * q.y - q.x * p.y)
+        .sum();
+    twice.abs() / 2.0
+}
+
+#[test]
+fn a_curvature_fillet_rounds_with_the_spring_ball_of_its_radius_and_reads_its_shape_and_g3() {
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "fillet", "radius": 1, "profile": "curvature",
+        "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]
+    }));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+        panic!("a fillet");
+    };
+    // Without a shape and g3 the old defaults: half of the turn in the transitions, G2.
+    assert_eq!(
+        fillet.cross_section(),
+        pm_features::FilletCrossSection::Curvature { shape: 0.5, g3: false }
+    );
+    // The springs lie q(0.5) = 1.416 from the edge on both planes at the right angle; the section between them is cut
+    // off along the 20 of the edge.
+    let spring = pm_geometry::curvature_spring_ratio(0.5);
+    assert_volumes(&translation, &[1000.0 - curvature_cut_area(spring, 0.5) * 20.0]);
+
+    let mut features = block();
+    features.push(json!({
+        "id": "F3", "type": "fillet", "radius": 1, "profile": "curvature", "shape": 0.3, "g3": true,
+        "edges": [{"faces": ["F2.C1", "F2.S.e1"], "at": [10, 0, 5]}]
+    }));
+    let translation = translate(features).expect("translated");
+    assert!(translation.result.is_ok(), "{:?}", translation.result);
+    let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+        panic!("a fillet");
+    };
+    assert_eq!(
+        fillet.cross_section(),
+        pm_features::FilletCrossSection::Curvature { shape: 0.3, g3: true }
+    );
 }
 
 #[test]

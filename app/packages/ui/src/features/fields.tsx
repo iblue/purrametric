@@ -66,17 +66,12 @@ export interface MeasureFieldProps {
   readonly label: MessageKey;
   /** The quantity and its input unit: mm, degrees or g/cm³; angles and densities are converted for the wire. */
   readonly unit: ExpressionUnit;
-  /** The value on the wire: millimetres, radians or g/mm³; none for a field that may stay empty (see `clear`). */
+  /** The value on the wire: millimetres, radians or g/mm³; none for a value that is absent (see `absent`). */
   readonly value: number | null;
   /** Called with every valid value the user types: one of `range`, on the wire. */
   readonly change: (value: number) => void;
-  /**
-   * Called when the user empties the field, for a value that may be absent; without it an empty field is an invalid
-   * entry. The field is empty while the value is none.
-   */
-  readonly clear?: () => void;
-  /** What an empty field shows in place of a value, on the wire: e.g. the value the kernel takes where none is given. */
-  readonly placeholder?: number | undefined;
+  /** For a value that may be absent: what an empty field stands for (see `AbsentValue`). */
+  readonly absent?: AbsentValue | undefined;
   /** The values the field accepts; by default `positive`, the range of lengths and of the angles of a turn. */
   readonly range?: ValueRange;
   /** A control in front of the input that belongs to the value, e.g. the button that reverses its direction. */
@@ -89,6 +84,21 @@ export interface MeasureFieldProps {
    * only takes the value of what is typed, e.g. outside the part.
    */
   readonly number?: Revived<FeatureParameter>;
+}
+
+/**
+ * A value that may be absent, as a field of it stands for it while it is empty. Without one an empty field is an entry
+ * the field does not take.
+ */
+export interface AbsentValue {
+  /**
+   * The value the empty field shows in its place and stands for, on the wire, e.g. the value the kernel takes where
+   * none is given. Every entry into the empty field starts from it: the wheel steps from it, and an expression makes
+   * the value present at it until the kernel's value of the expression replaces it.
+   */
+  readonly shown: number;
+  /** Called when the user empties the field: the value goes. */
+  readonly clear: () => void;
 }
 
 /** The unit shown in a field of each kind of value. */
@@ -145,13 +155,10 @@ interface NumberEntryOptions {
   readonly kind: NumberKindView;
   /** The number of the feature of the open page the field enters, if it is one. */
   readonly number: Revived<FeatureParameter> | undefined;
-  /** The value on the wire; none for a number that may be absent, which an empty field stands for (see `clear`). */
+  /** The value on the wire; none for a number that is absent, which an empty field stands for (see `absent`). */
   readonly value: number | null;
-  /**
-   * Called when the user empties the field, for a number that may be absent; without it an empty field is an entry
-   * the field does not take.
-   */
-  readonly clear?: (() => void) | undefined;
+  /** For a number that may be absent: what an empty field stands for. */
+  readonly absent: AbsentValue | undefined;
   /** The text of a value on the wire as the field shows it. */
   readonly format: (value: number) => string;
   /** Whether `text` is a plain number, which the field takes without the kernel. */
@@ -193,11 +200,11 @@ interface NumberEntry {
  * Anything more is an expression: the field asks the kernel for its value (`useEvaluation`), is pending until the
  * answer, and then takes the value or marks the error at its place in the text. A field of a number of the open page
  * also puts the expression into the draft at once, so that a commit before the answer sends the text; an expression
- * that names no variable leaves only its value once the kernel has answered. A number that may be absent (see
- * `clear`) is absent while its field is empty: the draft keeps expressions of present numbers only, so an expression
- * typed into the empty field goes into the draft once the kernel's value has made the number present, and a commit
- * before that answer takes the number as absent. A number that follows an expression shows its value with the mark Σ,
- * and `=` with the expression while it is edited.
+ * that names no variable leaves only its value once the kernel has answered. A field holds its number while it holds
+ * text: a number that may be absent (see `absent`) is absent while its field is empty, and an entry into the empty
+ * field makes it present, an expression at the value the field showed in its place, which the kernel replaces with the
+ * value of the expression within every preview and edit. A number that follows an expression shows its value with the
+ * mark Σ, and `=` with the expression while it is edited.
  */
 function useNumberEntry(options: NumberEntryOptions): NumberEntry {
   const { app } = useUiContext();
@@ -220,7 +227,7 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
       : null;
   });
   const [element, setElement] = useState<HTMLInputElement | null>(null);
-  const { clear } = options;
+  const { absent } = options;
   // The text of a value: empty for an absent one.
   const textOf = (wire: number | null) => (wire === null ? '' : format(wire));
   const [text, setText] = useState(() => textOf(value));
@@ -256,9 +263,6 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
     }
     if (!answer.namesVariable && expression === text) {
       app.actions.setExpression(number, null);
-    } else if (answer.namesVariable && value === null) {
-      // The number was absent, so its expression goes with the draft once its value made it present.
-      app.actions.setExpression(number, text);
     }
   };
   const evaluation = useEvaluation(plainText ? null : text, kind, answered);
@@ -273,7 +277,7 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
   }, [element, error, focused, text]);
   // An empty field is taken where the number may be absent.
   const untaken = plainText
-    ? !(empty && clear !== undefined) && plain(text) === null
+    ? !(empty && absent !== undefined) && plain(text) === null
     : evaluation.status === 'value' && options.evaluated(evaluation.value) === null;
   const driven = focused ? null : expression;
   return {
@@ -283,10 +287,10 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
       onChange: (event) => {
         const next = event.target.value;
         setText(next);
-        if (next.trim() === '' && clear !== undefined) {
+        if (next.trim() === '' && absent !== undefined) {
           // The number goes, and the draft drops its expression with it.
           setTyped(null);
-          clear();
+          absent.clear();
           return;
         }
         if (isPlain(next) || next.trim() === '') {
@@ -300,8 +304,13 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
           }
           return;
         }
-        // An expression: it goes with the draft at once if the number is present, its value comes from the kernel.
-        if (number !== undefined && value !== null) {
+        // An expression: its value comes from the kernel. An absent number becomes present at the value the empty
+        // field stood for, so that the expression goes with the draft at once, as for every other number.
+        if (value === null && absent !== undefined) {
+          setTyped(absent.shown);
+          options.change(absent.shown);
+        }
+        if (number !== undefined) {
           app.actions.setExpression(number, next);
         }
       },
@@ -356,8 +365,7 @@ export function MeasureField({
   unit,
   value,
   change,
-  clear,
-  placeholder,
+  absent,
   range = 'positive',
   leading,
   invalid = false,
@@ -370,7 +378,7 @@ export function MeasureField({
     kind: numberKind(unit),
     number,
     value,
-    clear,
+    absent,
     format,
     isPlain: (text) => plainNumber(text) !== null,
     plain: (text) => plainWireValue(text, unit, range),
@@ -381,7 +389,7 @@ export function MeasureField({
     change,
   });
   // The wheel steps from the value, or from what an empty field shows in its place.
-  useWheelSteps(entry.element, unit, range, value ?? placeholder ?? null, change, entry.follows);
+  useWheelSteps(entry.element, unit, range, value ?? absent?.shown ?? null, change, entry.follows);
   // Not a wrapping label: a click on the label would also press a button in front of the input.
   const id = useId();
   return (
@@ -400,7 +408,7 @@ export function MeasureField({
             aria-busy={entry.pending}
             title={entry.error ?? undefined}
             inputMode="decimal"
-            placeholder={placeholder === undefined ? undefined : format(placeholder)}
+            placeholder={absent === undefined ? undefined : format(absent.shown)}
           />
           <DrivenMark entry={entry} />
           <span className="pm-unit">{t(UNIT_LABELS[unit])}</span>
@@ -459,6 +467,7 @@ export function WholeNumberField({
     kind: 'count',
     number,
     value,
+    absent: undefined,
     format: String,
     isPlain: (text) => /^\s*\d+\s*$/.test(text),
     plain: (text) => enteredWholeNumber(text, min, max),

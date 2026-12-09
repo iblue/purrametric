@@ -81,7 +81,7 @@ fn only_a_run_out_where_the_supports_touch_goes_over_the_spine() {
     let growing = BlendDefinition::new(
         tangent.left().clone(),
         tangent.right().clone(),
-        std::sync::Arc::new(BlendSection::Circular(Law::linear(
+        std::sync::Arc::new(BlendSection::circular(Law::linear(
             Sample { at: 0.0, value: ROUND },
             Sample {
                 at: 1.0,
@@ -230,7 +230,7 @@ fn a_ball_that_rolls_along_a_line_up_to_where_it_touches_a_cylinder_runs_out_ove
     let surface = BlendSurface::new(
         BlendSupport::Surface(cylinder, NormalSide::Positive),
         BlendSupport::Curve(std::sync::Arc::new(cliff)),
-        std::sync::Arc::new(BlendSection::Circular(Law::Constant(ball))),
+        std::sync::Arc::new(BlendSection::circular(Law::Constant(ball))),
         edge,
         t0,
         t1,

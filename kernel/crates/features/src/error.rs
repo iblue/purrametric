@@ -163,6 +163,12 @@ pub enum ParameterError {
         /// The place of the shoulder between the middle of the contact points (0) and the apex (1).
         rho: f64,
     },
+    /// Fillet with a curvature-continuous cross section: the share of the turn its transitions take outside
+    /// [`crate::CURVATURE_SHAPE_MIN`, `crate::CURVATURE_SHAPE_MAX`].
+    CurvatureShapeOutOfRange {
+        /// The share of the turn of the section that the transitions take.
+        shape: f64,
+    },
     /// Extrude: a blind or symmetric length not above 0; chamfer: a length not above 0; extend surface, offset
     /// surface, move face: a distance not above 0 or not finite; hollow, thicken: a thickness not above 0 or not finite;
     /// linear pattern: a spacing not above 0.

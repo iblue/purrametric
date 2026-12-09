@@ -38,7 +38,7 @@ fn channel(path: f64, radius: f64) -> BlendSurface {
     BlendSurface::new(
         upper,
         lower,
-        Arc::new(BlendSection::Circular(Law::Constant(radius))),
+        Arc::new(BlendSection::circular(Law::Constant(radius))),
         edge,
         0.0,
         FRAC_PI_2,

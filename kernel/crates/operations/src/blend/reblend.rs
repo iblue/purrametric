@@ -948,7 +948,7 @@ mod tests {
 
     /// Rounds `edges` of `body` with the radius `r`, as one call.
     fn round(world: &mut World, body: BodyId, edges: &[EdgeId], r: f64) {
-        blended(world, body, edges, BlendSection::Circular(Law::Constant(r)));
+        blended(world, body, edges, BlendSection::circular(Law::Constant(r)));
     }
 
     /// Blends `edges` of `body` with `section`, one chain per edge, as one call.
@@ -1183,7 +1183,7 @@ mod tests {
         let spec = |r: f64| {
             vec![BlendChainSpec {
                 edges: vec![vertical],
-                section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+                section: Arc::new(BlendSection::circular(Law::Constant(r))),
                 skip_unblendable: false,
                 courses: SectionCourses::default(),
             }]

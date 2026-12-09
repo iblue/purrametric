@@ -396,7 +396,7 @@ pub(crate) fn rounded_block(radius: f64) -> (Part, usize, [Reference; 3]) {
     let name = block.part.new_feature_name(Token::Fillet);
     let set = crate::FilletSet {
         targets: vec![edge],
-        radius,
+        size: radius,
         controls: Vec::new(),
     };
     let at = block
@@ -1180,7 +1180,7 @@ fn a_point_on_a_round_keeps_its_place_across_the_round_when_the_radius_changes()
         panic!("the fillet")
     };
     let wider = 2.0;
-    let fillet = fillet.with_radius(wider);
+    let fillet = fillet.with_size(wider);
     part.replace(at, Feature::Fillet(fillet));
     part.regenerate(at).expect("regenerates");
     let after = points_in_space(&part, sketch, &points);
@@ -2172,7 +2172,7 @@ fn a_lid_with_the_round_of_its_rim_is_refused_naming_each_join_of_the_round_with
     let name = part.new_feature_name(Token::Fillet);
     let set = crate::FilletSet {
         targets: vec![edge],
-        radius: 1.0,
+        size: 1.0,
         controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(crate::FilletFeature::new(name, vec![set], true)));
@@ -2287,7 +2287,7 @@ fn the_faces_around_two_corners_whose_blends_are_left_out_go_around_twice_and_ha
     let name = block.part.new_feature_name(Token::Fillet);
     let set = crate::FilletSet {
         targets: edges,
-        radius: 1.0,
+        size: 1.0,
         controls: Vec::new(),
     };
     let at = block

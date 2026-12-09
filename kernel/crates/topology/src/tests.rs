@@ -3954,7 +3954,7 @@ fn a_reflection_exchanges_the_offsets_of_a_chamfer_and_keeps_a_round() {
     let body = solid_cylinder(&mut world, 1);
     let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
     let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
-    let round = Arc::new(BlendSection::Circular(Law::Constant(3.0)));
+    let round = Arc::new(BlendSection::circular(Law::Constant(3.0)));
     world
         .face_mut(faces[0])
         .set_blend(Some(BlendKind::Section(chamfer.clone())));

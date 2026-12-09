@@ -7106,7 +7106,7 @@ mod tests {
         use crate::blend::trace::{Continuations, Tracing, trace};
         let spec = crate::BlendChainSpec {
             edges,
-            section: Arc::new(pm_geometry::BlendSection::Circular(pm_geometry::Law::Constant(radius))),
+            section: Arc::new(pm_geometry::BlendSection::circular(pm_geometry::Law::Constant(radius))),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };

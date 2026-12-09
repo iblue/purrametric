@@ -2678,7 +2678,7 @@ fn a_ball_on_a_curve_that_ends_stays_within_its_reach() {
     let blend = BlendSurface::new(
         BlendSupport::Surface(floor, NormalSide::Positive),
         BlendSupport::Curve(Arc::new(cliff)),
-        Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+        Arc::new(BlendSection::circular(Law::Constant(3.0))),
         Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X)),
         0.0,
         5.0,
@@ -2949,7 +2949,7 @@ fn a_ball_rolls_along_a_curve_as_the_tube_about_it_says() {
     let blend = BlendSurface::new(
         BlendSupport::Surface(plane, NormalSide::Positive),
         BlendSupport::Curve(Arc::new(cliff)),
-        Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+        Arc::new(BlendSection::circular(Law::Constant(3.0))),
         edge,
         0.0,
         10.0,
@@ -3008,7 +3008,7 @@ fn a_fit_that_carries_a_place_beyond_the_window_of_a_cliff_deviates_without_boun
     let blend = BlendSurface::new(
         BlendSupport::Surface(floor, NormalSide::Positive),
         BlendSupport::Curve(cliff),
-        Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+        Arc::new(BlendSection::circular(Law::Constant(3.0))),
         Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X)),
         0.0,
         10.0,

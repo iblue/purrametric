@@ -1,0 +1,19 @@
+description = "The top edge of fillet/edge-of-a-block-rounded-curvature-continuous rounded with the same r = 2 and shape 0.5 and with G3: the springs and the layout are the same, the pieces also meet the rate of the curvature (0 at the planes and in the arc), so they are of degree 7 and the section lies a little further out."
+
+# Checked by hand as the round without G3, with the Hermite polynomials of degree 7 of the jets with the third
+# derivative: A = 1.06520290, its centroid d = 0.50539644 from both faces, the length of the section 4.71228538; volume
+# 4000 − 20·A = 3978.69594, area 1578.81530, centroid (0, 0.0508392, 4.9759335).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 3978.695941924
+area = 1578.815296226
+centroid = [0.0, 0.05083916657327022, 4.975933497619996]
+
+[budget.time_ms]
+"Fillet 1" = 30

@@ -3,7 +3,7 @@ import type { FilletControl } from "./FilletControl";
 import type { NameId } from "./NameId";
 
 /**
- * Edges rounded with one radius, or with courses of the cross section between control places.
+ * Edges rounded with one size, or with courses of the cross section between control places.
  */
 export type FilletSet = { 
 /**
@@ -11,9 +11,10 @@ export type FilletSet = {
  */
 targets: Array<NameId>, 
 /**
- * The radius in millimetres, greater than 0: the value of a run without a control place of the radius.
+ * The size in millimetres, greater than 0, as the size kind of the fillet measures it (a radius or a chord
+ * width): the value of a run without a control place of the size.
  */
-radius: number, 
+size: number, 
 /**
  * The control places of the courses, in the order the user added them; empty for a constant set.
  */

@@ -136,7 +136,7 @@ fn rounded_block() -> (Part, usize, Name, Name, f64) {
     let name = part.new_feature_name(Token::Fillet);
     let set = FilletSet {
         targets: vec![reference(&part, &vertical)],
-        radius: 2.0,
+        size: 2.0,
         controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], true)));

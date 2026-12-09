@@ -35,7 +35,8 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendBuild, BlendCourse, BlendData, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurface,
-    BlendSurfaceError, ContactPoint, Continuation, CrossSection, Curve, DomainLimit, PCurve, SupportSide,
+    BlendSurfaceError, ContactPoint, Continuation, CrossSection, Curve, DomainLimit, PCurve, SectionSolution,
+    SupportSide,
 };
 use pm_numerics::{
     Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, cos, same_parameter, sin,
@@ -244,7 +245,7 @@ pub trait GeometricAlgorithmsBlendSurface {
     ///     BlendSurface::new(
     ///         BlendSupport::Surface(left.clone(), NormalSide::Negative),
     ///         BlendSupport::Surface(right.clone(), NormalSide::Negative),
-    ///         Arc::new(BlendSection::Circular(Law::Constant(r))),
+    ///         Arc::new(BlendSection::circular(Law::Constant(r))),
     ///         Curve::Line(Line::new(corner, direction)),
     ///         0.0,
     ///         5.0,
@@ -347,7 +348,7 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// let [left, right] = BlendSurface::contact_offsets(
     ///     BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///     BlendSupport::Surface(top.clone(), NormalSide::Negative),
-    ///     Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     Arc::new(BlendSection::circular(Law::Constant(2.0))),
     ///     Curve::Line(Line::new(corner, Vec3::X)),
     ///     (0.0, 5.0),
     ///     1.0,
@@ -366,6 +367,55 @@ pub trait GeometricAlgorithmsBlendSurface {
         u: f64,
         seeds: [Vec2; 2],
     ) -> Result<[f64; 2], BlendSurfaceError>;
+
+    /// The contact points of the ball of the blend between `left` and `right` along `edge` at u, left and right: the
+    /// cross section at u found as for [`GeometricAlgorithmsBlendSurface::contact_offsets`], from edge(u) at `seeds`.
+    ///
+    /// # Preconditions
+    /// As for [`GeometricAlgorithmsBlendSurface::contact_offsets`].
+    ///
+    /// # Errors
+    /// As for [`GeometricAlgorithmsBlendSurface::contact_offsets`].
+    ///
+    /// # Cost
+    /// As for [`GeometricAlgorithmsBlendSurface::contact_offsets`].
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+    /// use pm_geometry::{BlendSection, BlendSupport, BlendSurface, Curve, Frame, Law, Line, NormalSide};
+    /// use pm_geometry::{Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = |origin, normal| Surface::Plane(Plane::new(Frame::new(origin, normal, Vec3::X).expect("a frame")));
+    /// let (front, top) = (plane(Vec3::ZERO, -Vec3::Y), plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z));
+    /// let corner = Vec3::new(0.0, 0.0, 10.0);
+    /// let seed = |s: &Surface| s.uv_of(corner, Vec2::ZERO).expect("a plane has the parameters of every point");
+    /// // The ball of r = 2 between two perpendicular planes touches each 2 from the edge.
+    /// let [left, right] = BlendSurface::contact_points(
+    ///     BlendSupport::Surface(front.clone(), NormalSide::Negative),
+    ///     BlendSupport::Surface(top.clone(), NormalSide::Negative),
+    ///     Arc::new(BlendSection::circular(Law::Constant(2.0))),
+    ///     Curve::Line(Line::new(corner, Vec3::X)),
+    ///     (0.0, 5.0),
+    ///     1.0,
+    ///     [seed(&front), seed(&top)],
+    /// )
+    /// .expect("a ball fits between two perpendicular planes");
+    /// assert!(left.coincides(Vec3::new(1.0, 0.0, 8.0), 1e-9));
+    /// assert!(right.coincides(Vec3::new(1.0, 2.0, 10.0), 1e-9));
+    /// ```
+    fn contact_points(
+        left: BlendSupport,
+        right: BlendSupport,
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        u: f64,
+        seeds: [Vec2; 2],
+    ) -> Result<[Vec3; 2], BlendSurfaceError>;
 
     /// The surface over the window [w0, w1] of u, as far as its cross sections reach: a new value with every chunk of
     /// this one, and on each side where the window reaches beyond the end of the data the next chunks up to the first
@@ -436,6 +486,31 @@ pub trait GeometricAlgorithmsBlendSurface {
     fn contact_pcurves(&self, side: SupportSide, u0: f64, u1: f64) -> Result<(PCurve, PCurve, f64), BlendSurfaceError>;
 }
 
+/// What `read` takes from the cross section at u of the blend between `supports` along `edge` over `range`, found by
+/// continuation in the radius from edge(u) at `seeds` ([`GeometricAlgorithmsBlendSurface::contact_offsets`]): no
+/// surface is built, only that cross section.
+///
+/// # Errors
+/// As for [`GeometricAlgorithmsBlendSurface::contact_offsets`]; [`BlendSurfaceError::NoSection`] where `read` fails.
+///
+/// # Cost
+/// As for [`GeometricAlgorithmsBlendSurface::contact_offsets`], and `read`.
+fn grown_section<T>(
+    [left, right]: [BlendSupport; 2],
+    section: Arc<BlendSection>,
+    edge: Curve,
+    range: (f64, f64),
+    (u, seeds): (f64, [Vec2; 2]),
+    read: impl FnOnce(&Build<'_>, &SectionSolution) -> Result<T, SolveError>,
+) -> Result<T, BlendSurfaceError> {
+    let definition = BlendDefinition::new(left, right, section, edge, range, BlendStart::Edge(seeds))?;
+    let build = BlendBuild::new(definition, None)?;
+    let at = Build::of(&build);
+    at.grown_at(u, seeds, &mut Vec::new())
+        .and_then(|s| read(&at, &s))
+        .map_err(|_| BlendSurfaceError::NoSection(u))
+}
+
 impl GeometricAlgorithmsBlendSurface for BlendSurface {
     fn new(
         left: BlendSupport,
@@ -471,12 +546,21 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         u: f64,
         seeds: [Vec2; 2],
     ) -> Result<[f64; 2], BlendSurfaceError> {
-        let definition = BlendDefinition::new(left, right, section, edge, range, BlendStart::Edge(seeds))?;
-        let build = BlendBuild::new(definition, None)?;
-        let at = Build::of(&build);
-        at.grown_at(u, seeds, &mut Vec::new())
-            .and_then(|s| at.contact_offsets(&s))
-            .map_err(|_| BlendSurfaceError::NoSection(u))
+        grown_section([left, right], section, edge, range, (u, seeds), |at, s| {
+            at.contact_offsets(s)
+        })
+    }
+
+    fn contact_points(
+        left: BlendSupport,
+        right: BlendSupport,
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        u: f64,
+        seeds: [Vec2; 2],
+    ) -> Result<[Vec3; 2], BlendSurfaceError> {
+        grown_section([left, right], section, edge, range, (u, seeds), |_, s| Ok(s.contacts))
     }
 
     fn extended(&self, w0: f64, w1: f64) -> BlendSurface {

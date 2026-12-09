@@ -311,6 +311,7 @@ describe('activeView', () => {
     spec: {
       type: 'fillet',
       sets: [],
+      sizeKind: 'radius',
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
@@ -455,6 +456,7 @@ function page(reference: 'Base' | 'Main'): Mode {
       spec: {
         type: 'fillet',
         sets: [],
+        sizeKind: 'radius',
         propagate: true,
         propagatesOver: 'bodyAsRounded',
         overflow: 'byConvexity',

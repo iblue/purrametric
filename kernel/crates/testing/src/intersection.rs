@@ -2341,7 +2341,7 @@ impl SurfaceFile {
                 let blend = BlendSurface::new(
                     left,
                     right,
-                    Arc::new(BlendSection::Circular(law)),
+                    Arc::new(BlendSection::circular(law)),
                     edge,
                     range[0],
                     range[1],

@@ -908,6 +908,77 @@ impl<P: InnerProductSpace> Nurbs<P> {
         }
     }
 
+    /// The open, clamped B-spline of the polynomial pieces `pieces`, consecutive and joined C^(degree − m) at their
+    /// breaks, without a fit: the same curve within the rounding of the pieces, with the knots of multiplicity m =
+    /// `multiplicity` at the breaks. Control point j is the blossom at the degree knots after the j-th (Ramshaw), taken
+    /// from the piece whose interval holds the middle of those knots; pieces that join C^(degree − m) agree in every
+    /// blossom with m arguments at their break, so every piece around the control point gives the same. For a quintic
+    /// joined C2 that is the curve of [`Nurbs::from_c2_quintics`], which takes the blossom across a break in closed form.
+    ///
+    /// # Parameters
+    /// - `pieces`: the pieces, each over its own interval in Bernstein form ([`Segment::range`]), the end of each the
+    ///   start of the next.
+    /// - `multiplicity`: the multiplicity of every inner knot, at most the degree less 2 ([`KnotVector::new`]).
+    ///
+    /// # Preconditions
+    /// At least one piece; all of one degree ≥ 1, not rational, consecutive; the pieces join C^(degree − `multiplicity`)
+    /// within the rounding.
+    ///
+    /// # Errors
+    /// [`NurbsError::KnotsTooClose`] for breaks within the parameter resolution; [`NurbsError::Singular`] where the
+    /// regularity cannot be proven.
+    ///
+    /// # Cost
+    /// One blossom, O(degree²), per control point and the check of [`Nurbs::new`]; three allocations.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{NurbsCurve2, PCurveEval, Segment};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // Two cubic pieces of the parabola y = x² over [0, 1] and [1, 2], joined C2: one knot of multiplicity 1.
+    /// let parabola = |a: f64, b: f64| {
+    ///     let at = |s: f64, t: f64| Vec2::new((s + t) / 2.0, s * t);
+    ///     Segment::polynomial(a, b, &[at(a, a), at(a, b), at(b, b)]).elevated()
+    /// };
+    /// let curve = NurbsCurve2::from_joined_pieces(&[parabola(0.0, 1.0), parabola(1.0, 2.0)], 1).expect("regular");
+    /// assert!((PCurveEval::eval(&curve, 1.5) - Vec2::new(1.5, 2.25)).length() < 1e-14);
+    /// ```
+    pub fn from_joined_pieces(pieces: &[Segment<P>], multiplicity: usize) -> Result<Nurbs<P>, NurbsError> {
+        let (first, last) = match pieces {
+            [first, .., last] | [first @ last] => (first, last),
+            [] => panic!("a curve has at least one piece"),
+        };
+        let degree = first.degree();
+        assert!(
+            degree >= 1 && pieces.iter().all(|p| p.degree() == degree && !p.is_rational()),
+            "the pieces of a curve share one degree of at least 1 and are not rational"
+        );
+        let mut knots = Vec::with_capacity(2 * (degree + 1) + multiplicity * (pieces.len() - 1));
+        knots.extend(std::iter::repeat_n(first.range().0, degree + 1));
+        for piece in &pieces[1..] {
+            knots.extend(std::iter::repeat_n(piece.range().0, multiplicity));
+        }
+        knots.extend(std::iter::repeat_n(last.range().1, degree + 1));
+        let points: Vec<P> = (0..knots.len() - degree - 1)
+            .map(|j| {
+                let args = &knots[j + 1..=j + degree];
+                let middle = (args[0] + args[degree - 1]) / 2.0;
+                // The last piece that starts before the middle; the first where none does.
+                let after = pieces.partition_point(|p| {
+                    compare_exact(
+                        p.range().0,
+                        middle,
+                        "a break against the middle of knots that are breaks; a piece starting at it holds it",
+                    ) != Ordering::Greater
+                });
+                pieces[after.saturating_sub(1)].blossom(args)
+            })
+            .collect();
+        let knots = KnotVector::new(degree, knots, false)?;
+        Nurbs::new(Arc::new(knots), points, Vec::new())
+    }
+
     /// Whether this curve has the layout of quintic Bézier pieces joined C2, as [`Nurbs::from_c2_quintics`] builds them
     /// (the data of a traced intersection): degree [`PIECE_DEGREE`], no weights, every knot inside of the multiplicity
     /// of a join C2 (the degree less 2), on a periodic curve the join at the seam as well. The first rule broken
@@ -2612,6 +2683,63 @@ mod tests {
 
     use super::*;
     use crate::pieces::{Pieces, SplineEnds};
+
+    #[test]
+    fn joined_pieces_are_the_curve_of_their_pieces_and_quintics_joined_c2_are_those_of_the_closed_form() {
+        // Three pieces of one septic polynomial, cut at 1 and 2.5: joined C6, any multiplicity up to the degree less 2
+        // gives the same curve.
+        let whole = Segment::hermite(
+            0.0,
+            4.0,
+            &[
+                Vec2::new(0.0, 0.0),
+                Vec2::new(1.0, 0.5),
+                Vec2::new(0.0, 1.0),
+                Vec2::new(0.5, 0.0),
+            ],
+            &[
+                Vec2::new(4.0, 1.0),
+                Vec2::new(1.0, -0.5),
+                Vec2::new(-1.0, 0.0),
+                Vec2::new(0.0, 2.0),
+            ],
+        );
+        let cut = [
+            whole.subdivided(0.0, 1.0),
+            whole.subdivided(1.0, 2.5),
+            whole.subdivided(2.5, 4.0),
+        ];
+        for multiplicity in [1, 4, 5] {
+            let curve = NurbsCurve2::from_joined_pieces(&cut, multiplicity).expect("regular");
+            assert_eq!(curve.knots.degree(), 7);
+            for t in [0.0, 0.7, 1.0, 2.0, 3.3, 4.0] {
+                assert!(
+                    (curve.eval(t) - whole.value(t)).length() < 1e-12,
+                    "multiplicity {multiplicity} at {t}"
+                );
+            }
+        }
+        // Two quintic pieces joined C2 (by the Hermite interpolation of shared jets at the break): the closed form of
+        // the quintics gives the same control points.
+        let jets = [
+            [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)],
+            [Vec2::new(2.0, 1.0), Vec2::new(0.5, 1.0), Vec2::new(-1.0, 0.0)],
+            [Vec2::new(3.0, 3.0), Vec2::new(0.0, 1.0), Vec2::new(0.5, 0.5)],
+        ];
+        let breaks = [0.0, 1.5, 4.0];
+        let quintics: Vec<Segment<Vec2>> = (0..2)
+            .map(|i| Segment::hermite(breaks[i], breaks[i + 1], &jets[i], &jets[i + 1]))
+            .collect();
+        let general = NurbsCurve2::from_joined_pieces(&quintics, 3).expect("regular");
+        let points: Vec<Coefficients<Vec2>> = (0..2)
+            .map(|i| hermite_points(breaks[i + 1] - breaks[i], jets[i], jets[i + 1]))
+            .collect();
+        let closed = NurbsCurve2::from_c2_quintics(&breaks, &points, None).expect("regular");
+        assert_eq!(general.knots, closed.knots);
+        for (a, b) in general.points.iter().zip(&closed.points) {
+            assert!((*a - *b).length() < 1e-13);
+        }
+    }
 
     #[test]
     fn a_bezier_curve_is_the_single_span_of_its_points() {
