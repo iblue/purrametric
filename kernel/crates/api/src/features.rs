@@ -23,8 +23,8 @@ use pm_features::{
     PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
     PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
     ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    Seed as KernelSeed, SketchFeature, SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement,
-    SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
+    Seed as KernelSeed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature, State, SubdFeature,
+    SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
@@ -42,13 +42,13 @@ use pm_protocol::feature::{
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, ControlMarkerView,
     ControlPlace as WireControlPlace, Coordinate, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
     FeatureParameter, FeatureSpec, FilletControl as WireFilletControl, FilletCrossSection as WireCrossSection,
-    FilletPreviewView, FilletSet as WireFilletSet, FilletTransition, HelixSize, HoleEnd, HoleHead, HoleShape,
-    HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec,
-    LoftConnectorView, LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, OfTwo, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView,
-    SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
-    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FilletPreviewView, FilletSet as WireFilletSet, FilletSizeKind, FilletTransition, HelixSize, HoleEnd, HoleHead,
+    HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection,
+    LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec, ModifiedInstance, Motion, OfTwo,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
+    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed,
+    SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
@@ -151,6 +151,7 @@ pub fn kernel_cross_section(section: WireCrossSection) -> FilletCrossSection {
     match section {
         WireCrossSection::Circular => FilletCrossSection::Circular,
         WireCrossSection::Conic { rho } => FilletCrossSection::Conic { rho },
+        WireCrossSection::Curvature { shape, g3 } => FilletCrossSection::Curvature { shape, g3 },
     }
 }
 
@@ -159,6 +160,23 @@ pub fn wire_cross_section(section: FilletCrossSection) -> WireCrossSection {
     match section {
         FilletCrossSection::Circular => WireCrossSection::Circular,
         FilletCrossSection::Conic { rho } => WireCrossSection::Conic { rho },
+        FilletCrossSection::Curvature { shape, g3 } => WireCrossSection::Curvature { shape, g3 },
+    }
+}
+
+/// The kernel's form of what the size of the sets of a fillet measures.
+pub fn kernel_size_kind(kind: FilletSizeKind) -> SizeKind {
+    match kind {
+        FilletSizeKind::Radius => SizeKind::Radius,
+        FilletSizeKind::ChordWidth => SizeKind::ChordWidth,
+    }
+}
+
+/// The wire form of what the size of the sets of a fillet measures.
+pub fn wire_size_kind(kind: SizeKind) -> FilletSizeKind {
+    match kind {
+        SizeKind::Radius => FilletSizeKind::Radius,
+        SizeKind::ChordWidth => FilletSizeKind::ChordWidth,
     }
 }
 
@@ -363,7 +381,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 .iter()
                 .map(|s| WireFilletSet {
                     targets: s.targets.iter().map(|r| names.id(r.name())).collect(),
-                    radius: s.radius,
+                    size: s.size,
                     controls: s
                         .controls
                         .iter()
@@ -384,6 +402,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                         .collect(),
                 })
                 .collect(),
+            size_kind: wire_size_kind(f.size_kind()),
             propagate: f.propagate(),
             propagates_over: wire_propagates_over(f.propagation()),
             overflow: wire_overflow(f.overflow()),
@@ -1214,6 +1233,7 @@ pub fn build_feature(
         }
         FeatureSpec::Fillet {
             sets,
+            size_kind,
             propagate,
             propagates_over,
             overflow,
@@ -1251,7 +1271,7 @@ pub fn build_feature(
                         .collect::<Result<_, Refusal>>()?;
                     Ok(FilletSet {
                         targets: references(&s.targets, "a set of a fillet rounds at least one edge", input, names)?,
-                        radius: s.radius,
+                        size: s.size,
                         controls,
                     })
                 })
@@ -1260,6 +1280,7 @@ pub fn build_feature(
                 FilletFeature::new(name, sets, *propagate)
                     .with_propagation(kernel_propagation(*propagate, *propagates_over))
                     .with_overflow(kernel_overflow(*overflow))
+                    .with_size_kind(kernel_size_kind(*size_kind))
                     .with_cross_section(kernel_cross_section(*cross_section))
                     .with_transition(kernel_transition(*transition)),
             ))
@@ -2162,23 +2183,40 @@ pub fn marker_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<I
         .collect()
 }
 
-/// The control places of the fillet that `edit` inserts or replaces in `part` (the part with the edit applied), in the
-/// state before it ([`Feature::fillet_markers`]), for the reply to a preview; none for other edits and other features,
-/// for a fillet without controls, and where the state before the fillet is not computed or its controls cannot be
-/// placed.
+/// The control places and the springs of the fillet that `edit` inserts or replaces in `part` (the part with the edit
+/// applied), in the state before it ([`Feature::fillet_markers`], [`Feature::fillet_springs`]), for the reply to a
+/// preview; none for other edits and other features, and where the state before the fillet is not computed or it has
+/// neither: no controls or none that can be placed, and no springs to show.
 ///
 /// # Cost
-/// That of [`Feature::fillet_markers`].
+/// That of [`Feature::fillet_markers`] and [`Feature::fillet_springs`].
 pub fn fillet_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Option<FilletPreviewView> {
     let at = edited_at(part, edit, names)?;
     let input = part.state_before(at)?;
     let features = part.features();
-    let markers = features[at].fillet_markers(input, &features[..at]).ok()??;
-    if markers.is_empty() {
+    let markers = features[at]
+        .fillet_markers(input, &features[..at])
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let springs = features[at]
+        .fillet_springs(input, &features[..at])
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if markers.is_empty() && springs.is_empty() {
         return None;
     }
     let index = |i: usize| u32::try_from(i).expect("an index of a set or a control fits in 32 bits");
     Some(FilletPreviewView {
+        springs: springs
+            .iter()
+            .map(|s| SpringView {
+                set: index(s.set),
+                distance: s.distance,
+                angle: s.angle,
+            })
+            .collect(),
         controls: markers
             .iter()
             .map(|m| ControlMarkerView {
@@ -2187,6 +2225,7 @@ pub fn fillet_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTabl
                 position: m.point.into(),
                 vertex: m.vertex.as_ref().map(|v| names.id(v)),
                 value: m.size,
+                rho: m.rho,
             })
             .collect(),
     })
@@ -2293,7 +2332,7 @@ pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
         KernelParameter::Extent => FeatureParameter::Extent,
         KernelParameter::First => FeatureParameter::First,
         KernelParameter::Second => FeatureParameter::Second,
-        KernelParameter::Radius(set) => FeatureParameter::Radius { set: wire_set(set) },
+        KernelParameter::Size(set) => FeatureParameter::Size { set: wire_set(set) },
         KernelParameter::ChamferFirst(set) => FeatureParameter::ChamferFirst { set: wire_set(set) },
         KernelParameter::ChamferSecond(set) => FeatureParameter::ChamferSecond { set: wire_set(set) },
         KernelParameter::ChamferAngle(set) => FeatureParameter::ChamferAngle { set: wire_set(set) },
@@ -2321,6 +2360,7 @@ pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
         KernelParameter::Draft => FeatureParameter::Draft,
         KernelParameter::SecondDraft => FeatureParameter::SecondDraft,
         KernelParameter::ConicShape => FeatureParameter::ConicShape,
+        KernelParameter::CurvatureShape => FeatureParameter::CurvatureShape,
         KernelParameter::HeadAngle => FeatureParameter::HeadAngle,
         KernelParameter::TipAngle => FeatureParameter::TipAngle,
         KernelParameter::ThreadDiameter => FeatureParameter::ThreadDiameter,
@@ -2373,7 +2413,7 @@ pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
         FeatureParameter::Extent => KernelParameter::Extent,
         FeatureParameter::First => KernelParameter::First,
         FeatureParameter::Second => KernelParameter::Second,
-        FeatureParameter::Radius { set: s } => KernelParameter::Radius(set(s)),
+        FeatureParameter::Size { set: s } => KernelParameter::Size(set(s)),
         FeatureParameter::ChamferFirst { set: s } => KernelParameter::ChamferFirst(set(s)),
         FeatureParameter::ChamferSecond { set: s } => KernelParameter::ChamferSecond(set(s)),
         FeatureParameter::ChamferAngle { set: s } => KernelParameter::ChamferAngle(set(s)),
@@ -2392,6 +2432,7 @@ pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
         FeatureParameter::Draft => KernelParameter::Draft,
         FeatureParameter::SecondDraft => KernelParameter::SecondDraft,
         FeatureParameter::ConicShape => KernelParameter::ConicShape,
+        FeatureParameter::CurvatureShape => KernelParameter::CurvatureShape,
         FeatureParameter::HeadAngle => KernelParameter::HeadAngle,
         FeatureParameter::TipAngle => KernelParameter::TipAngle,
         FeatureParameter::ThreadDiameter => KernelParameter::ThreadDiameter,

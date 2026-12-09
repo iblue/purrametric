@@ -1,22 +1,31 @@
 // Tests of the fillet page's control places: the control a picked vertex or edge adds, the numbers of the controls,
 // when a fillet with controls is complete, the names its controls hold, and the markers of the places the kernel
-// reported.
+// reported; and of its cross sections: the kinds a user switches between, the size kinds each offers, and the springs
+// of a curvature-continuous section the kernel reported.
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import type { ControlMarkerView, Revived } from '@purrametric/protocol';
+import type { ControlMarkerView, Revived, SpringView } from '@purrametric/protocol';
 import { createApp, memoryFonts, memoryLibrary, type Mode, type Spec } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import type { SpecOf } from './feature-module';
 import {
   controlMarkersOf,
+  crossSectionOfKind,
+  CURVATURE_SHAPE_MAX,
+  CURVATURE_SHAPE_MIN,
+  DEFAULT_CONIC_RHO,
   DEFAULT_CONTROL_FRACTION,
+  DEFAULT_CURVATURE_SHAPE,
   FILLET_FEATURE,
   FILLET_MEASURES,
   filletMarkers,
   filletNumbers,
   newControl,
   placeName,
+  shaped,
+  springsOf,
   withControlValue,
+  withCrossSectionKind,
 } from './fillet-feature';
 import { SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
@@ -34,13 +43,14 @@ const VARIABLE: FilletSpec = {
   sets: [
     {
       targets: [EDGE],
-      radius: 2,
+      size: 2,
       controls: [
         { place: { type: 'vertex', vertex: START }, size: 1, rho: null },
         { place: { type: 'along', edge: EDGE, from: START, fraction: 0.25 }, size: 3, rho: 0.4 },
       ],
     },
   ],
+  sizeKind: 'radius',
   propagate: true,
   propagatesOver: 'bodyAsRounded',
   overflow: 'byConvexity',
@@ -85,8 +95,11 @@ function controlsField() {
   return field;
 }
 
-/** The page of a fillet with `controls` reported by the kernel for its preview. */
-function previewing(controls: readonly Revived<ControlMarkerView>[] | null): { readonly mode: Mode } {
+/** The page of a fillet with `controls` and `springs` reported by the kernel for its preview. */
+function previewing(
+  controls: readonly Revived<ControlMarkerView>[] | null,
+  springs: readonly SpringView[] = [],
+): { readonly mode: Mode } {
   return {
     mode: {
       kind: 'editFeature',
@@ -106,7 +119,7 @@ function previewing(controls: readonly Revived<ControlMarkerView>[] | null): { r
           connectors: null,
           instances: [],
           seedParameters: [],
-          fillet: controls === null ? null : { controls },
+          fillet: controls === null ? null : { controls, springs },
           changedObjects: [],
         },
       },
@@ -115,7 +128,7 @@ function previewing(controls: readonly Revived<ControlMarkerView>[] | null): { r
 }
 
 describe('newControl', () => {
-  it('is at a picked vertex, or in the middle of a picked edge, with the radius of the set', () => {
+  it('is at a picked vertex, or in the middle of a picked edge, with the size of the set', () => {
     const set = onlySet(VARIABLE);
     expect(newControl(set, 'vertex', END)).toEqual({ place: { type: 'vertex', vertex: END }, size: 2, rho: null });
     expect(newControl(set, 'edge', OTHER_EDGE)).toEqual({
@@ -160,7 +173,7 @@ describe('the field of control places', () => {
 });
 
 describe('the numbers of the controls', () => {
-  it('are the radius, the rho and the fraction of each control, by its index', () => {
+  it('are the size, the rho and the fraction of each control, by its index', () => {
     const size = { type: 'controlSize', set: 0, control: 1 } as const;
     const rho = { type: 'controlRho', set: 0, control: 1 } as const;
     const fraction = { type: 'controlFraction', set: 0, control: 1 } as const;
@@ -175,9 +188,9 @@ describe('the numbers of the controls', () => {
     expect(onlySet(changed).controls[0]).toEqual(onlySet(VARIABLE).controls[0]);
   });
 
-  it('are listed as the kernel lists them: a radius and a rho where a control has one, the rho on a conic only', () => {
+  it('are listed as the kernel lists them: a size and a rho where a control has one, the rho on a conic only', () => {
     expect(filletNumbers(VARIABLE)).toEqual([
-      { type: 'radius', set: 0 },
+      { type: 'size', set: 0 },
       { type: 'controlSize', set: 0, control: 0 },
       { type: 'controlSize', set: 0, control: 1 },
       { type: 'controlFraction', set: 0, control: 1 },
@@ -197,11 +210,19 @@ describe('the numbers of the controls', () => {
       crossSection: { type: 'conic', rho: 0.5 },
     };
     expect(filletNumbers(conic)).toEqual([
-      { type: 'radius', set: 0 },
+      { type: 'size', set: 0 },
       { type: 'controlSize', set: 0, control: 0 },
       { type: 'controlRho', set: 0, control: 1 },
       { type: 'controlFraction', set: 0, control: 1 },
       { type: 'conicShape' },
+    ]);
+    // A curvature-continuous section lists its shape and no rho of a control.
+    const curvature: FilletSpec = { ...conic, crossSection: { type: 'curvature', shape: 0.5, g3: false } };
+    expect(filletNumbers(curvature)).toEqual([
+      { type: 'size', set: 0 },
+      { type: 'controlSize', set: 0, control: 0 },
+      { type: 'controlFraction', set: 0, control: 1 },
+      { type: 'curvatureShape' },
     ]);
   });
 
@@ -226,9 +247,9 @@ describe('the numbers of the controls', () => {
 
 describe('the markers of the control places', () => {
   const MARKERS: readonly Revived<ControlMarkerView>[] = [
-    { set: 0, control: 0, position: [0, 0, 5], vertex: START, value: 1 },
-    { set: 0, control: 1, position: [5, 0, 5], vertex: null, value: 3 },
-    { set: 0, control: null, position: [20, 0, 5], vertex: END, value: 2.5 },
+    { set: 0, control: 0, position: [0, 0, 5], vertex: START, value: 1, rho: null },
+    { set: 0, control: 1, position: [5, 0, 5], vertex: null, value: 3, rho: null },
+    { set: 0, control: null, position: [20, 0, 5], vertex: END, value: 2.5, rho: null },
   ];
 
   it('are a knob where a control gives a value and a ring at a vertex without one', () => {
@@ -241,7 +262,7 @@ describe('the markers of the control places', () => {
     expect(markers[0]?.clicked).toBe(VARIABLE);
   });
 
-  it('add a control at a ring with the radius the course takes there', () => {
+  it('add a control at a ring with the size the course takes there', () => {
     const ring = filletMarkers(previewing(MARKERS), VARIABLE)[2];
     expect(ring && onlySet(ring.clicked).controls[2]).toEqual({
       place: { type: 'vertex', vertex: END },
@@ -253,5 +274,58 @@ describe('the markers of the control places', () => {
   it('are none before the kernel reported any', () => {
     expect(controlMarkersOf(previewing(null))).toEqual([]);
     expect(controlMarkersOf({ mode: { kind: 'model' } })).toEqual([]);
+  });
+});
+
+/** A curvature-continuous cross section of the shape `shape`, without G3. */
+function curvatureSection(shape: number) {
+  return { type: 'curvature', shape, g3: false } as const;
+}
+
+describe('the cross sections', () => {
+  it('keep the shape of a section of the same kind and start a new kind at its default', () => {
+    const conic = { type: 'conic', rho: 0.3 } as const;
+    const curvature = { type: 'curvature', shape: 0.7, g3: true } as const;
+    expect(crossSectionOfKind('conic', conic)).toEqual(conic);
+    expect(crossSectionOfKind('curvature', curvature)).toEqual(curvature);
+    expect(crossSectionOfKind('conic', curvature)).toEqual({ type: 'conic', rho: DEFAULT_CONIC_RHO });
+    expect(crossSectionOfKind('curvature', conic)).toEqual({
+      type: 'curvature',
+      shape: DEFAULT_CURVATURE_SHAPE,
+      g3: false,
+    });
+    expect(crossSectionOfKind('circular', curvature)).toEqual({ type: 'circular' });
+  });
+
+  it('offer the chord width with the circle alone: another section measures by the radius', () => {
+    const chord: FilletSpec = { ...VARIABLE, sizeKind: 'chordWidth' };
+    expect(withCrossSectionKind(chord, 'circular').sizeKind).toBe('chordWidth');
+    expect(withCrossSectionKind(chord, 'conic')).toMatchObject({ sizeKind: 'radius', crossSection: { type: 'conic' } });
+    expect(withCrossSectionKind(chord, 'curvature')).toMatchObject({
+      sizeKind: 'radius',
+      crossSection: { type: 'curvature' },
+    });
+  });
+
+  it('take the shape of a curvature-continuous section over its whole range, ends included', () => {
+    expect(shaped(curvatureSection(CURVATURE_SHAPE_MIN))).toBe(true);
+    expect(shaped(curvatureSection(CURVATURE_SHAPE_MAX))).toBe(true);
+    expect(shaped(curvatureSection(CURVATURE_SHAPE_MIN - 0.01))).toBe(false);
+    expect(shaped(curvatureSection(CURVATURE_SHAPE_MAX + 0.01))).toBe(false);
+    // The conic excludes the ends of its range, the circle has no shape.
+    expect(shaped({ type: 'conic', rho: 1 })).toBe(false);
+    expect(shaped({ type: 'circular' })).toBe(true);
+    expect(FILLET_FEATURE.complete({ ...VARIABLE, crossSection: curvatureSection(CURVATURE_SHAPE_MAX + 0.01) })).toBe(
+      false,
+    );
+  });
+});
+
+describe('the springs of a curvature-continuous fillet', () => {
+  it('are those of the preview shown, set by set, and none before the kernel reported any', () => {
+    const springs: readonly SpringView[] = [{ set: 0, distance: 2.83, angle: Math.PI / 2 }];
+    expect(springsOf(previewing([], springs))).toEqual(springs);
+    expect(springsOf(previewing(null))).toEqual([]);
+    expect(springsOf({ mode: { kind: 'model' } })).toEqual([]);
   });
 });

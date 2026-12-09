@@ -138,7 +138,7 @@ fn a_side_beside_a_round_steps_with_a_face_named_after_the_edge_it_stands_on() {
     let name = part.new_feature_name(Token::Fillet);
     let set = FilletSet {
         targets: vec![reference(&part, &vertical)],
-        radius,
+        size: radius,
         controls: Vec::new(),
     };
     let at = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], true)));

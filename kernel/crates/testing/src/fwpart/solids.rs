@@ -12,11 +12,11 @@ use std::cmp::Ordering;
 use pm_expression::{Expression, NumberKind};
 use pm_features::{
     AngularSpacing, AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
-    ControlPlace, DeleteBodyFeature, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
-    Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LinearDirection,
-    LoftFeature, LoftPoints, MirrorFeature, Motion, MoveFaceFeature, PatternFeature, PatternLayout, PlaneChoice,
-    PlaneDefinition, PlaneFeature, PointChoice, ProfileResult, RevolveExtent, RevolveFeature, Seed, SweepFeature,
-    ToolOperation, TransformFeature,
+    ControlPlace, DEFAULT_CURVATURE_SHAPE, DeleteBodyFeature, Draft, EndCondition, EndObject, ExtrudeExtent,
+    ExtrudeFeature, ExtrudeStart, Feature, FilletControl, FilletCrossSection, FilletFeature, FilletSet, HollowFeature,
+    HollowSide, LinearDirection, LoftFeature, LoftPoints, MirrorFeature, Motion, MoveFaceFeature, PatternFeature,
+    PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice, ProfileResult, RevolveExtent,
+    RevolveFeature, Seed, SizeKind, SweepFeature, ToolOperation, TransformFeature,
 };
 use pm_features::{FeatureParameter, OfTwo};
 use pm_naming::{Name, Reference, Token};
@@ -538,13 +538,26 @@ impl Builder {
         Ok(self.add_tool(&tool, token, profile, operation))
     }
 
-    /// An old `fillet` of edges with one radius, circular or conic, as a Fillet; tangent edges are taken along.
+    /// An old `fillet` of edges with one size, circular, conic, curvature continuous (by the radius of its middle, with
+    /// its `shape` and `g3`) or a chord width (whose width the file gives as the radius), as a Fillet; tangent edges are
+    /// taken along.
     pub(super) fn fillet(&mut self, f: &OldFeature<'_>) -> Step {
-        let cross_section = match f.text("profile") {
-            None | Some("circular") => FilletCrossSection::Circular,
-            Some("conic") => FilletCrossSection::Conic {
-                rho: f.number("rho", DEFAULT_RHO)?,
-            },
+        let (size_kind, cross_section) = match f.text("profile") {
+            None | Some("circular") => (SizeKind::Radius, FilletCrossSection::Circular),
+            Some("conic") => (
+                SizeKind::Radius,
+                FilletCrossSection::Conic {
+                    rho: f.number("rho", DEFAULT_RHO)?,
+                },
+            ),
+            Some("chord") => (SizeKind::ChordWidth, FilletCrossSection::Circular),
+            Some("curvature") => (
+                SizeKind::Radius,
+                FilletCrossSection::Curvature {
+                    shape: f.number("shape", DEFAULT_CURVATURE_SHAPE)?,
+                    g3: f.flag("g3"),
+                },
+            ),
             Some(other) => return Err(unsupported(format!("a fillet profile {other}"))),
         };
         let set = match f.text("filletType").unwrap_or("constant") {
@@ -554,7 +567,7 @@ impl Builder {
                     .iter()
                     .map(|e| self.edge(f, e))
                     .collect::<Result<Vec<_>, _>>()?,
-                radius: f.number("radius", 0.0)?,
+                size: f.number("radius", 0.0)?,
                 controls: Vec::new(),
             },
             "variable" => self.variable_set(f, matches!(cross_section, FilletCrossSection::Conic { .. }))?,
@@ -564,7 +577,9 @@ impl Builder {
         let propagate = f.get("propagate").and_then(Value::as_bool) != Some(false);
         let name = self.part.new_feature_name(Token::Fillet);
         Ok(self.add(Feature::Fillet(
-            FilletFeature::new(name, vec![set], propagate).with_cross_section(cross_section),
+            FilletFeature::new(name, vec![set], propagate)
+                .with_size_kind(size_kind)
+                .with_cross_section(cross_section),
         )))
     }
 
@@ -661,7 +676,7 @@ impl Builder {
             .collect::<Result<Vec<_>, TranslationError>>()?;
         Ok(FilletSet {
             targets: vec![reference(state, state.name_of(Located::Edge(edge)))?],
-            radius: radii[0],
+            size: radii[0],
             controls,
         })
     }

@@ -174,26 +174,33 @@ describe('the numbers of a chamfer', () => {
   });
 });
 
-describe('the radii of a fillet', () => {
-  it('are the radius of each set, by its index', () => {
+describe('the sizes of a fillet', () => {
+  it('are the size of each set, by its index, and the shape of a curvature-continuous section a share', () => {
     const fillet: SpecOf<'fillet'> = {
       type: 'fillet',
       sets: [
-        { targets: [1], radius: 1, controls: [] },
-        { targets: [2], radius: 2, controls: [] },
+        { targets: [1], size: 1, controls: [] },
+        { targets: [2], size: 2, controls: [] },
       ],
+      sizeKind: 'radius',
       propagate: true,
       propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
       transition: 'straight',
     };
-    expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 1 })).toBe(2);
-    expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 2 })).toBeNull();
+    expect(FILLET_MEASURES.value(fillet, { type: 'size', set: 1 })).toBe(2);
+    expect(FILLET_MEASURES.value(fillet, { type: 'size', set: 2 })).toBeNull();
     expect(FILLET_MEASURES.value(fillet, EXTENT)).toBeNull();
-    expect(FILLET_MEASURES.withValue(fillet, { type: 'radius', set: 0 }, 5).sets).toEqual([
-      { targets: [1], radius: 5, controls: [] },
-      { targets: [2], radius: 2, controls: [] },
+    expect(FILLET_MEASURES.withValue(fillet, { type: 'size', set: 0 }, 5).sets).toEqual([
+      { targets: [1], size: 5, controls: [] },
+      { targets: [2], size: 2, controls: [] },
     ]);
+    // The shape of a curvature-continuous section is a share of the turn, set by its slider and not in the view.
+    const shape = { type: 'curvatureShape' } as const;
+    const curvature: SpecOf<'fillet'> = { ...fillet, crossSection: { type: 'curvature', shape: 0.4, g3: true } };
+    expect(FILLET_MEASURES.unit(shape)).toBe('percent');
+    expect(FILLET_MEASURES.range(shape)).toBe('fraction');
+    expect(FILLET_MEASURES.value(curvature, shape)).toBeNull();
   });
 });

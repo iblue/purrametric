@@ -97,8 +97,9 @@ pub use extend_surface::ExtendSurfaceFeature;
 pub use extrude::{Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart};
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{
-    ControlMarker, ControlPlace, DEFAULT_CONTROL_FRACTION, FilletControl, FilletCrossSection, FilletFeature, FilletSet,
-    Overflow, Transition,
+    CURVATURE_SHAPE_MAX, CURVATURE_SHAPE_MIN, ControlMarker, ControlPlace, DEFAULT_CONTROL_FRACTION,
+    DEFAULT_CURVATURE_SHAPE, FilletControl, FilletCrossSection, FilletFeature, FilletSet, Overflow, SizeKind, Springs,
+    Transition,
 };
 pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};

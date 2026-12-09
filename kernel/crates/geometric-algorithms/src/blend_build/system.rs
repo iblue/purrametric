@@ -132,8 +132,11 @@ impl Build<'_> {
     /// # Cost
     /// O(1) for a constant course; one arc length from t0 otherwise.
     pub(super) fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
-        let law = match self.definition.section().as_ref() {
-            BlendSection::Ball { size, .. } => size.law(),
+        let section = self.definition.section();
+        let law = match section.as_ref() {
+            BlendSection::Ball { .. } => section
+                .ball_radius()
+                .expect("the ball of a procedural surface has a radius ([`BlendDefinition::new`])"),
             // The offsets are constant ([`BlendDefinition::new`]); the larger one with [`Self::sigma`] gives
             // both.
             BlendSection::Chamfer(left, right) => {

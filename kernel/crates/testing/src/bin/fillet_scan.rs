@@ -53,7 +53,7 @@ fn run(content: &str, radius_of: impl Fn(f64) -> f64) -> Option<(f64, String)> {
     let at = opened.features.iter().rposition(|f| matches!(f, Feature::Fillet(_)))?;
     let old = opened.features[at].clone();
     let Feature::Fillet(f) = &old else { return None };
-    let first = f.sets().first()?.radius;
+    let first = f.sets().first()?.size;
     let mixed = std::env::var("MIXED").is_ok();
     let sets: Vec<FilletSet> = if mixed {
         let mut k = 0usize;
@@ -66,7 +66,7 @@ fn run(content: &str, radius_of: impl Fn(f64) -> f64) -> Option<(f64, String)> {
                         k += 1;
                         FilletSet {
                             targets: vec![t.clone()],
-                            radius: radius_of(s.radius) * MIXED_FACTORS[k % MIXED_FACTORS.len()],
+                            size: radius_of(s.size) * MIXED_FACTORS[k % MIXED_FACTORS.len()],
                             controls: Vec::new(),
                         }
                     })
@@ -77,7 +77,7 @@ fn run(content: &str, radius_of: impl Fn(f64) -> f64) -> Option<(f64, String)> {
         f.sets()
             .iter()
             .map(|s| FilletSet {
-                radius: radius_of(s.radius),
+                size: radius_of(s.size),
                 ..s.clone()
             })
             .collect()

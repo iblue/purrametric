@@ -39,10 +39,10 @@ use pm_features::{
     LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion,
     MoveFaceFeature, OfTwo, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature,
     PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint,
-    ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature,
-    SubdMatch, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
-    ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation,
-    VariedNumber, Vary,
+    ProfileResult, RevolveExtent, RevolveFeature, Seed, SizeKind, SketchFeature, SketchPlacement, SplitLineFeature,
+    SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -518,6 +518,8 @@ enum FeatureFile {
         keeps_edges: bool,
         #[serde(default, skip_serializing_if = "OverflowFile::is_default")]
         overflow: OverflowFile,
+        #[serde(default, skip_serializing_if = "SizeKindFile::is_default")]
+        size_kind: SizeKindFile,
         #[serde(default, skip_serializing_if = "FilletCrossSectionFile::is_default")]
         cross_section: FilletCrossSectionFile,
         #[serde(default, skip_serializing_if = "TransitionFile::is_default")]
@@ -905,13 +907,15 @@ fn thread_of(file: &ThreadFile) -> Thread {
     }
 }
 
-/// A set of a fillet: its edges or faces, its radius and its control places. Without control places they are not
-/// written, so that files written before courses existed read as they were.
+/// A set of a fillet: its edges or faces, its size and its control places. Without control places they are not
+/// written, so that files written before courses existed read as they were. The size is read as `radius` from files
+/// written before a fillet had a chord width.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FilletSetFile {
     targets: Vec<ReferenceFile>,
-    radius: f64,
+    #[serde(alias = "radius")]
+    size: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     controls: Vec<FilletControlFile>,
 }
@@ -1045,12 +1049,33 @@ enum FilletCrossSectionFile {
     Conic {
         rho: f64,
     },
+    Curvature {
+        shape: f64,
+        g3: bool,
+    },
 }
 
 impl FilletCrossSectionFile {
     /// Whether it is the default, which is not written.
     fn is_default(&self) -> bool {
         matches!(self, FilletCrossSectionFile::Circular)
+    }
+}
+
+/// What the size of the sets of a fillet measures. The default, the radius, is not written, so that files written
+/// before a fillet had a chord width read as they were.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SizeKindFile {
+    #[default]
+    Radius,
+    ChordWidth,
+}
+
+impl SizeKindFile {
+    /// Whether it is the default, which is not written.
+    fn is_default(&self) -> bool {
+        matches!(self, SizeKindFile::Radius)
     }
 }
 
@@ -1540,7 +1565,9 @@ enum ParameterFile {
     Extent,
     First,
     Second,
-    Radius(usize),
+    /// Read as `radius` from files written before a fillet had a chord width.
+    #[serde(alias = "radius")]
+    Size(usize),
     ChamferFirst(usize),
     ChamferSecond(usize),
     ChamferAngle(usize),
@@ -1559,6 +1586,7 @@ enum ParameterFile {
     Draft,
     SecondDraft,
     ConicShape,
+    CurvatureShape,
     HeadAngle,
     TipAngle,
     ThreadDiameter,
@@ -1660,7 +1688,7 @@ impl ParameterFile {
             FeatureParameter::Extent => ParameterFile::Extent,
             FeatureParameter::First => ParameterFile::First,
             FeatureParameter::Second => ParameterFile::Second,
-            FeatureParameter::Radius(set) => ParameterFile::Radius(set),
+            FeatureParameter::Size(set) => ParameterFile::Size(set),
             FeatureParameter::ChamferFirst(set) => ParameterFile::ChamferFirst(set),
             FeatureParameter::ChamferSecond(set) => ParameterFile::ChamferSecond(set),
             FeatureParameter::ChamferAngle(set) => ParameterFile::ChamferAngle(set),
@@ -1679,6 +1707,7 @@ impl ParameterFile {
             FeatureParameter::Draft => ParameterFile::Draft,
             FeatureParameter::SecondDraft => ParameterFile::SecondDraft,
             FeatureParameter::ConicShape => ParameterFile::ConicShape,
+            FeatureParameter::CurvatureShape => ParameterFile::CurvatureShape,
             FeatureParameter::HeadAngle => ParameterFile::HeadAngle,
             FeatureParameter::TipAngle => ParameterFile::TipAngle,
             FeatureParameter::ThreadDiameter => ParameterFile::ThreadDiameter,
@@ -1715,7 +1744,7 @@ impl ParameterFile {
             ParameterFile::Extent => FeatureParameter::Extent,
             ParameterFile::First => FeatureParameter::First,
             ParameterFile::Second => FeatureParameter::Second,
-            ParameterFile::Radius(set) => FeatureParameter::Radius(set),
+            ParameterFile::Size(set) => FeatureParameter::Size(set),
             ParameterFile::ChamferFirst(set) => FeatureParameter::ChamferFirst(set),
             ParameterFile::ChamferSecond(set) => FeatureParameter::ChamferSecond(set),
             ParameterFile::ChamferAngle(set) => FeatureParameter::ChamferAngle(set),
@@ -1734,6 +1763,7 @@ impl ParameterFile {
             ParameterFile::Draft => FeatureParameter::Draft,
             ParameterFile::SecondDraft => FeatureParameter::SecondDraft,
             ParameterFile::ConicShape => FeatureParameter::ConicShape,
+            ParameterFile::CurvatureShape => FeatureParameter::CurvatureShape,
             ParameterFile::HeadAngle => FeatureParameter::HeadAngle,
             ParameterFile::TipAngle => FeatureParameter::TipAngle,
             ParameterFile::ThreadDiameter => FeatureParameter::ThreadDiameter,
@@ -3182,7 +3212,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .iter()
                 .map(|s| FilletSetFile {
                     targets: s.targets.iter().map(|r| reference(r, table)).collect(),
-                    radius: s.radius,
+                    size: s.size,
                     controls: s
                         .controls
                         .iter()
@@ -3212,9 +3242,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 Overflow::KeepEdgeOrFallback => OverflowFile::KeepEdgeOrFallback,
                 Overflow::KeepSurface => OverflowFile::KeepSurface,
             },
+            size_kind: match f.size_kind() {
+                SizeKind::Radius => SizeKindFile::Radius,
+                SizeKind::ChordWidth => SizeKindFile::ChordWidth,
+            },
             cross_section: match f.cross_section() {
                 FilletCrossSection::Circular => FilletCrossSectionFile::Circular,
                 FilletCrossSection::Conic { rho } => FilletCrossSectionFile::Conic { rho },
+                FilletCrossSection::Curvature { shape, g3 } => FilletCrossSectionFile::Curvature { shape, g3 },
             },
             transition: match f.transition() {
                 Transition::Straight => TransitionFile::Straight,
@@ -5029,6 +5064,7 @@ impl NameReader<'_> {
                 propagates_over,
                 keeps_edges,
                 overflow,
+                size_kind,
                 cross_section,
                 transition,
                 ..
@@ -5062,7 +5098,7 @@ impl NameReader<'_> {
                             .collect::<Result<_, Refusal>>()?;
                         Ok(FilletSet {
                             targets,
-                            radius: s.radius,
+                            size: s.size,
                             controls,
                         })
                     })
@@ -5077,9 +5113,16 @@ impl NameReader<'_> {
                             OverflowFile::KeepEdgeOrFallback => Overflow::KeepEdgeOrFallback,
                             OverflowFile::KeepSurface => Overflow::KeepSurface,
                         })
+                        .with_size_kind(match size_kind {
+                            SizeKindFile::Radius => SizeKind::Radius,
+                            SizeKindFile::ChordWidth => SizeKind::ChordWidth,
+                        })
                         .with_cross_section(match *cross_section {
                             FilletCrossSectionFile::Circular => FilletCrossSection::Circular,
                             FilletCrossSectionFile::Conic { rho } => FilletCrossSection::Conic { rho },
+                            FilletCrossSectionFile::Curvature { shape, g3 } => {
+                                FilletCrossSection::Curvature { shape, g3 }
+                            }
                         })
                         .with_transition(match transition {
                             TransitionFile::Straight => Transition::Straight,
@@ -6126,6 +6169,32 @@ impl NameReader<'_> {
 mod tests {
     use super::*;
     use pm_geometry::CurveEval;
+
+    #[test]
+    fn the_size_of_a_fillet_is_written_as_size_and_read_also_as_the_radius_of_older_files() {
+        let set = FilletSetFile {
+            targets: Vec::new(),
+            size: 2.0,
+            controls: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_string(&set).expect("serializes"),
+            r#"{"targets":[],"size":2.0}"#
+        );
+        let old: FilletSetFile = serde_json::from_str(r#"{"targets":[],"radius":3.0}"#).expect("deserializes");
+        assert_eq!(old.size, 3.0);
+        // The number of a set: `size` now, `radius` in older files.
+        let written = serde_json::to_string(&ParameterFile::Size(1)).expect("serializes");
+        assert_eq!(written, r#"{"size":1}"#);
+        let old: ParameterFile = serde_json::from_str(r#"{"radius":1}"#).expect("deserializes");
+        assert!(matches!(old, ParameterFile::Size(1)));
+        // The size kind: the radius is the default and is not written.
+        assert!(SizeKindFile::default().is_default());
+        assert_eq!(
+            serde_json::to_string(&SizeKindFile::ChordWidth).expect("serializes"),
+            r#""chordWidth""#
+        );
+    }
 
     #[test]
     fn the_ends_of_a_spline_are_written_as_their_handles_and_read_also_as_derivatives() {

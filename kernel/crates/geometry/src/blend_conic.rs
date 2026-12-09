@@ -34,8 +34,9 @@ use crate::nurbs::NurbsCurve;
 pub const CONIC_REACH: f64 = 0.5;
 
 /// The halvings of the search for the reach of a conic narrowed by a condition on its control points
-/// ([`ConicArc::within`]): 40 take the parameter to 2⁻⁴⁰ of the reach, far below any resolution.
-const CONIC_REACH_HALVINGS: usize = 40;
+/// ([`ConicArc::within`]), and of a curvature-continuous section alike: 40 take the parameter to 2⁻⁴⁰ of the reach, far
+/// below any resolution.
+pub(crate) const CONIC_REACH_HALVINGS: usize = 40;
 
 /// The least fraction of its value on the band that each weight of the arc over its whole reach keeps, the one
 /// rational quadratic over [−δ, 1 + δ] (a curve of degree 2 has no inner knots): its end weights are 1 on the band

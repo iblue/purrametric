@@ -436,7 +436,7 @@ impl TestRunner {
             let Feature::Fillet(f) = old else {
                 unreachable!("the feature at {at} is the fillet found in the same file");
             };
-            opened.features[at] = Feature::Fillet(f.with_radius(radius));
+            opened.features[at] = Feature::Fillet(f.with_size(radius));
             let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off, monotonic_clock)?;
             let (bodies, failures) = checked_bodies(regenerated.part.current());
             points.push(SweepPoint {

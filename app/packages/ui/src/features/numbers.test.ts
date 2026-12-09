@@ -47,8 +47,8 @@ describe('the numbers of the parameters of a feature', () => {
     }
     const twoSets = { ...fillet, sets: [set, set] };
     expect(SPEC_NUMBERS(twoSets)).toEqual([
-      { type: 'radius', set: 0 },
-      { type: 'radius', set: 1 },
+      { type: 'size', set: 0 },
+      { type: 'size', set: 1 },
     ]);
     expect(SPEC_NUMBERS({ ...twoSets, crossSection: { type: 'conic', rho: 0.5 } })).toContainEqual({
       type: 'conicShape',

@@ -218,12 +218,25 @@ pub(crate) fn resolve_target(
 /// # Cost
 /// One evaluation per lane of the edge.
 pub(crate) fn between_faces(world: &World, hit: Located) -> Option<ParameterGeometry> {
+    let (edge, t) = middle_of_hit(world, hit)?;
+    between_faces_at(world, edge, t)
+}
+
+/// The edge of the hit of a target of a blend, the edge itself or for a face the edge of its first lane, with the
+/// parameter of its middle; empty for a face without lanes.
+///
+/// # Preconditions
+/// The hit is an edge or a face.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn middle_of_hit(world: &World, hit: Located) -> Option<(EdgeId, f64)> {
     let edge = match hit {
         Located::Edge(edge) => world.edge(edge),
         Located::Face(face) => world.face(face).lanes().next()?.edge(),
         other => panic!("a reference to an edge or a face hit {other:?}"),
     };
-    between_faces_at(world, edge.id(), (edge.t0() + edge.t1()) / 2.0)
+    Some((edge.id(), (edge.t0() + edge.t1()) / 2.0))
 }
 
 /// The line of a size at the parameter `t` of the edge `edge`, as [`between_faces`] gives it at the middle of an edge.

@@ -49,6 +49,7 @@ mod approximation_tests;
 mod bernstein;
 mod blend;
 mod blend_conic;
+mod blend_curvature;
 mod blend_folds;
 mod blend_surface;
 mod blend_trace;
@@ -145,6 +146,9 @@ pub use blend::{
     MIN_CHORD_WIDTH, NormalSide, Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
 };
 pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
+pub use blend_curvature::{
+    CURVATURE_LAYOUT_NODES, CURVATURE_REACH, CurvatureArc, LayoutError, SpringJet, curvature_spring_ratio,
+};
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
     BlendGuide, BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH,

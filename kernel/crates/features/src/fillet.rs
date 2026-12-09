@@ -1,27 +1,29 @@
-//! The fillet feature: rounds edges of one or more bodies with a radius per set, constant or with courses of the cross
-//! section between control places. The operation is the blend; the feature collects the edges, resolves the control
-//! places, splits the edges by body and gives the names.
+//! The fillet feature: rounds edges of one or more bodies with a size per set (a radius or a chord width), constant or
+//! with courses of the cross section between control places, with a circular, conic or curvature-continuous cross
+//! section. The operation is the blend; the feature collects the edges, resolves the control places, splits the edges
+//! by body and gives the names.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_expression::NumberKind;
-use pm_geometry::{BlendSection, Law};
+use pm_geometry::{BallCurve, BallSize, BlendSection, Law, curvature_spring_ratio};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Vec3, compare_exact};
+use pm_numerics::{Vec3, compare_exact, larger_exact};
 pub use pm_operations::Transition;
 use pm_operations::prelude::*;
 use pm_operations::{
     BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, Control, ControlRef, CourseKind, OlderRounds,
     OverflowPolicy, Propagation, SectionCourses,
 };
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, VertexId, World};
 
 use crate::Located;
 use crate::blend_targets::{
     Chosen, TargetEdge, between_faces, between_faces_at, blend_each_body, blend_failure, by_body, cell_name, collect,
-    resolve_target,
+    middle_of_hit, resolve_target,
 };
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
@@ -29,15 +31,16 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterLocation};
 use crate::reference::{Need, ReferenceError};
 use crate::regeneration::Regeneration;
 
-/// A set of edges rounded with one radius, or with courses of its cross section between control places.
+/// A set of edges rounded with one size, or with courses of its cross section between control places.
 ///
-/// Invariant: none beyond its fields; the radius and the controls are checked when the feature regenerates.
+/// Invariant: none beyond its fields; the size and the controls are checked when the feature regenerates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilletSet {
     /// Edges, or faces whose edges are rounded; each resolved with [`Need::Many`].
     pub targets: Vec<Reference>,
-    /// The radius, greater than 0: the value of a run of the set without a control place of the size.
-    pub radius: f64,
+    /// The size, greater than 0, as the fillet measures it ([`SizeKind`]): the radius or the chord width; the value of
+    /// a run of the set without a control place of the size.
+    pub size: f64,
     /// The control places of the courses of the set, in the order the user added them; empty for a constant set.
     pub controls: Vec<FilletControl>,
 }
@@ -50,7 +53,8 @@ pub struct FilletSet {
 pub struct FilletControl {
     /// Where on the edges of the set.
     pub place: ControlPlace,
-    /// The radius there, at least 0; none: the course of the radius has no control here.
+    /// The size there (the radius or the chord width, as the fillet measures it), at least 0; none: the course of the
+    /// size has no control here.
     pub size: Option<f64>,
     /// The rho of a conic there, in (0, 1); none: the course of the rho has no control here. Kept and not read for a
     /// circular cross section.
@@ -138,10 +142,23 @@ impl Overflow {
     }
 }
 
+/// The least share of the turn of a curvature-continuous cross section that its transitions take
+/// ([`FilletCrossSection::Curvature`]): the lower end of the range of the earlier application, kept so that its files
+/// keep their meaning. Below it each transition turns by less than a twentieth of the section.
+pub const CURVATURE_SHAPE_MIN: f64 = 0.1;
+
+/// The largest share of the turn of a curvature-continuous cross section that its transitions take: the whole turn,
+/// where the middle arc has the length zero; beyond it the middle would turn backwards.
+pub const CURVATURE_SHAPE_MAX: f64 = 1.0;
+
+/// The share of the turn of a new curvature-continuous cross section that its transitions take: half of it, the default
+/// of the earlier application.
+pub const DEFAULT_CURVATURE_SHAPE: f64 = 0.5;
+
 /// The cross section of the rounds of a fillet, the same for all its sets.
 ///
 /// Supplement to the fillet of the architecture, which rounds with the ball alone: systems on the market offer the
-/// conic as well (e.g. Circular and Conic with a value rho).
+/// conic and the curvature-continuous section as well (e.g. Circular, Conic with a value rho, Curvature continuous).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum FilletCrossSection {
     /// The arc of the rolling ball; the default.
@@ -154,26 +171,102 @@ pub enum FilletCrossSection {
         /// The place of the shoulder, strictly between 0 and 1; checked when the feature regenerates.
         rho: f64,
     },
+    /// Two transitions and a middle arc between the springs, meeting the supports there without a jump in curvature
+    /// ([`pm_geometry::BallCurve::Curvature`]). The radius of a set is that of the middle where the faces meet at a
+    /// right angle; the springs are the contact points of the ball of that radius times q(shape)
+    /// ([`curvature_spring_ratio`]), farther out than those of a circular round.
+    Curvature {
+        /// The share of the turn of the section that the transitions take, in [`CURVATURE_SHAPE_MIN`,
+        /// `CURVATURE_SHAPE_MAX`]; checked when the feature regenerates.
+        shape: f64,
+        /// Whether the rate of the curvature is continuous too (G3).
+        g3: bool,
+    },
 }
 
-impl FilletCrossSection {
-    /// The cross section of the blend for a set of `radius`.
+/// What the size of the sets of a fillet measures, the same for all its sets.
+///
+/// Supplement to the fillet of the architecture, which rounds with the radius alone: systems on the market offer the
+/// chord width as well (e.g. a radius or a chord length).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SizeKind {
+    /// The radius of the rolling ball; the default.
+    #[default]
+    Radius,
+    /// The distance between the contact lines of the band: the ball at a place is the one whose contact points lie that
+    /// far apart ([`BallSize::Width`]).
+    ChordWidth,
+}
+
+impl SizeKind {
+    /// What fixes the ball of a set of the size `size`.
     ///
-    /// # Errors
-    /// [`ParameterError::ConicShapeOutOfRange`] for a conic whose `rho` lies outside (0, 1).
+    /// # Cost
+    /// O(1).
     ///
     /// # Examples
     /// ```
-    /// use pm_features::FilletCrossSection;
+    /// use pm_features::SizeKind;
+    /// use pm_geometry::{BallSize, Law};
+    ///
+    /// assert_eq!(SizeKind::ChordWidth.ball(2.0), BallSize::Width(Law::Constant(2.0)));
+    /// ```
+    pub fn ball(self, size: f64) -> BallSize {
+        match self {
+            SizeKind::Radius => BallSize::Radius(Law::Constant(size)),
+            SizeKind::ChordWidth => BallSize::Width(Law::Constant(size)),
+        }
+    }
+}
+
+impl FilletCrossSection {
+    /// The factor from a size of the fillet to the size of the ball of its section: for the curvature-continuous
+    /// section measured by its radius, the radius of its middle at a right angle, q(shape), the spring ball
+    /// ([`curvature_spring_ratio`]); 1 otherwise, where the size is that of the ball or its chord width fixes it. The
+    /// one conversion of a size of the feature, of its sets and of its controls alike.
+    ///
+    /// # Preconditions
+    /// The shape of a curvature-continuous section lies in its range.
+    ///
+    /// # Cost
+    /// One layout of the section for the curvature-continuous section by its radius; O(1) otherwise.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{FilletCrossSection, SizeKind};
+    ///
+    /// let curvature = FilletCrossSection::Curvature { shape: 0.5, g3: false };
+    /// assert!((curvature.ball_scale(SizeKind::Radius) - 1.416).abs() < 1e-3);
+    /// assert_eq!(curvature.ball_scale(SizeKind::ChordWidth), 1.0);
+    /// ```
+    pub fn ball_scale(self, kind: SizeKind) -> f64 {
+        match (self, kind) {
+            (FilletCrossSection::Curvature { shape, .. }, SizeKind::Radius) => curvature_spring_ratio(shape),
+            (FilletCrossSection::Circular | FilletCrossSection::Conic { .. }, SizeKind::Radius)
+            | (_, SizeKind::ChordWidth) => 1.0,
+        }
+    }
+
+    /// The cross section of the blend for a set of the size `size` measured as `kind` says, its ball scaled by
+    /// [`FilletCrossSection::ball_scale`].
+    ///
+    /// # Errors
+    /// [`ParameterError::ConicShapeOutOfRange`] for a conic whose `rho` lies outside (0, 1);
+    /// [`ParameterError::CurvatureShapeOutOfRange`] for a curvature-continuous section whose shape lies outside
+    /// [[`CURVATURE_SHAPE_MIN`], [`CURVATURE_SHAPE_MAX`]].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{FilletCrossSection, SizeKind};
     /// use pm_geometry::{BlendSection, Law};
     ///
-    /// let conic = FilletCrossSection::Conic { rho: 0.5 }.section(2.0).expect("within (0, 1)");
+    /// let conic = FilletCrossSection::Conic { rho: 0.5 }.section(SizeKind::Radius, 2.0).expect("within (0, 1)");
     /// assert_eq!(conic, BlendSection::conic(Law::Constant(2.0), Law::Constant(0.5)));
-    /// assert!(FilletCrossSection::Conic { rho: 1.0 }.section(2.0).is_err());
+    /// assert!(FilletCrossSection::Conic { rho: 1.0 }.section(SizeKind::Radius, 2.0).is_err());
     /// ```
-    pub fn section(self, radius: f64) -> Result<BlendSection, ParameterError> {
-        match self {
-            FilletCrossSection::Circular => Ok(BlendSection::circular(Law::Constant(radius))),
+    pub fn section(self, kind: SizeKind, size: f64) -> Result<BlendSection, ParameterError> {
+        let curve = match self {
+            FilletCrossSection::Circular => BallCurve::Arc,
             FilletCrossSection::Conic { rho } => {
                 let inside = !rho.is_nan()
                     && compare_exact(
@@ -189,13 +282,36 @@ impl FilletCrossSection {
                 if !inside {
                     return Err(ParameterError::ConicShapeOutOfRange { rho });
                 }
-                Ok(BlendSection::conic(Law::Constant(radius), Law::Constant(rho)))
+                BallCurve::Conic {
+                    rho: Law::Constant(rho),
+                }
             }
-        }
+            FilletCrossSection::Curvature { shape, g3 } => {
+                let inside = !shape.is_nan()
+                    && compare_exact(
+                        shape,
+                        CURVATURE_SHAPE_MIN,
+                        "the shape of a curvature-continuous section as the user gave it, checked against its range",
+                    ) != Ordering::Less
+                    && compare_exact(
+                        shape,
+                        CURVATURE_SHAPE_MAX,
+                        "the shape of a curvature-continuous section as the user gave it, checked against its range",
+                    ) != Ordering::Greater;
+                if !inside {
+                    return Err(ParameterError::CurvatureShapeOutOfRange { shape });
+                }
+                BallCurve::Curvature { shape, g3 }
+            }
+        };
+        Ok(BlendSection::Ball {
+            size: kind.ball(size * self.ball_scale(kind)),
+            curve,
+        })
     }
 }
 
-/// Edges rounded with a radius per set, constant or with courses between control places.
+/// Edges rounded with a size per set, constant or with courses between control places.
 ///
 /// Invariant: at least one set. Established by [`FilletFeature::new`].
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +320,7 @@ pub struct FilletFeature {
     sets: Vec<FilletSet>,
     propagation: Propagation,
     overflow: Overflow,
+    size_kind: SizeKind,
     cross_section: FilletCrossSection,
     transition: Transition,
 }
@@ -232,6 +349,7 @@ impl FilletFeature {
             sets,
             propagation: propagation_of(propagate),
             overflow: Overflow::default(),
+            size_kind: SizeKind::default(),
             cross_section: FilletCrossSection::default(),
             transition: Transition::default(),
         }
@@ -263,6 +381,18 @@ impl FilletFeature {
         self.overflow
     }
 
+    /// The fillet with `kind` as what the size of every set measures; [`SizeKind::Radius`] by default.
+    #[must_use]
+    pub fn with_size_kind(mut self, kind: SizeKind) -> FilletFeature {
+        self.size_kind = kind;
+        self
+    }
+
+    /// What the size of every set measures ([`FilletFeature::with_size_kind`]).
+    pub fn size_kind(&self) -> SizeKind {
+        self.size_kind
+    }
+
     /// The fillet with `cross_section` as the cross section of all its rounds; [`FilletCrossSection::Circular`] by
     /// default.
     #[must_use]
@@ -276,21 +406,21 @@ impl FilletFeature {
         self.cross_section
     }
 
-    /// The fillet with every set rounded with `radius` and everything else kept (its name, targets, propagation,
-    /// overflow, cross section and whether it is suppressed), e.g. for a sweep of the radius. A given radius replaces
-    /// an expression: the radii follow no driver afterwards, the other numbers keep theirs. Fills a gap: the
-    /// architecture changes a radius only by editing the parameters of the feature.
+    /// The fillet with every set rounded with the size `size` and everything else kept (its name, targets,
+    /// propagation, overflow, what the size measures, the cross section and whether it is suppressed), e.g. for a sweep
+    /// of the size. A given size replaces an expression: the sizes follow no driver afterwards, the other numbers keep
+    /// theirs. Fills a gap: the architecture changes a size only by editing the parameters of the feature.
     #[must_use]
-    pub fn with_radius(&self, radius: f64) -> FilletFeature {
+    pub fn with_size(&self, size: f64) -> FilletFeature {
         let mut changed = self.clone();
         for set in &mut changed.sets {
-            set.radius = radius;
+            set.size = size;
         }
         let drivers = self
             .header
             .drivers()
             .iter()
-            .filter(|(number, _)| !matches!(number, FeatureParameter::Radius(_)))
+            .filter(|(number, _)| !matches!(number, FeatureParameter::Size(_)))
             .cloned()
             .collect();
         changed.header.set_drivers(drivers);
@@ -307,16 +437,17 @@ impl FilletFeature {
         &mut self.header
     }
 
-    /// The numbers the fillet has as it is, to read or write: the radius of every set by its index; per control,
-    /// addressed by the index of its set and its own index, its radius where it gives one, its rho where it gives one
+    /// The numbers the fillet has as it is, to read or write: the size of every set by its index; per control,
+    /// addressed by the index of its set and its own index, its size where it gives one, its rho where it gives one
     /// on a conic cross section (a share) and the fraction of a place inside an edge (a share), each kind for all
-    /// controls before the next; then the place of the shoulder of a conic cross section, a share.
+    /// controls before the next; then the place of the shoulder of a conic cross section, or the shape of a
+    /// curvature-continuous one, a share.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         let conic = matches!(self.cross_section, FilletCrossSection::Conic { .. });
-        let mut radii = Vec::new();
+        let mut set_sizes = Vec::new();
         let (mut sizes, mut rhos, mut fractions) = (Vec::new(), Vec::new(), Vec::new());
         for (set, s) in self.sets.iter_mut().enumerate() {
-            radii.push((FeatureParameter::Radius(set), NumberSlot::length(&mut s.radius)));
+            set_sizes.push((FeatureParameter::Size(set), NumberSlot::length(&mut s.size)));
             for (c, control) in s.controls.iter_mut().enumerate() {
                 if let Some(size) = control.size.as_mut() {
                     sizes.push((FeatureParameter::ControlSize(set, c), NumberSlot::length(size)));
@@ -335,10 +466,23 @@ impl FilletFeature {
                 }
             }
         }
-        let mut numbers: Vec<(FeatureParameter, NumberSlot<'_>)> =
-            radii.into_iter().chain(sizes).chain(rhos).chain(fractions).collect();
-        if let FilletCrossSection::Conic { rho } = &mut self.cross_section {
-            numbers.push((FeatureParameter::ConicShape, NumberSlot::Real(NumberKind::Percent, rho)));
+        let mut numbers: Vec<(FeatureParameter, NumberSlot<'_>)> = set_sizes
+            .into_iter()
+            .chain(sizes)
+            .chain(rhos)
+            .chain(fractions)
+            .collect();
+        match &mut self.cross_section {
+            FilletCrossSection::Conic { rho } => {
+                numbers.push((FeatureParameter::ConicShape, NumberSlot::Real(NumberKind::Percent, rho)));
+            }
+            FilletCrossSection::Curvature { shape, .. } => {
+                numbers.push((
+                    FeatureParameter::CurvatureShape,
+                    NumberSlot::Real(NumberKind::Percent, shape),
+                ));
+            }
+            FilletCrossSection::Circular => {}
         }
         numbers
     }
@@ -423,7 +567,7 @@ impl FilletFeature {
                     return Err(ParameterError::LengthNegative { length: size });
                 }
                 if let Some(rho) = control.rho.filter(|_| conic) {
-                    FilletCrossSection::Conic { rho }.section(s.radius)?;
+                    FilletCrossSection::Conic { rho }.section(self.size_kind, s.size)?;
                 }
                 if let ControlPlace::Along { fraction, .. } = control.place {
                     let inside = !below(fraction, 0.0)
@@ -530,7 +674,9 @@ impl FilletFeature {
                 })
                 .unzip()
         };
-        let (size, size_index) = course(&|c| c.size);
+        // The sizes of the controls are sizes of the feature, scaled to the ball as those of the sets.
+        let scale = self.cross_section.ball_scale(self.size_kind);
+        let (size, size_index) = course(&|c| c.size.map(|size| size * scale));
         let (rho, rho_index) = if conic {
             course(&|c| c.rho)
         } else {
@@ -548,19 +694,19 @@ impl FilletFeature {
 
     /// Regenerates the fillet:
     ///
-    /// 1. **Radii and cross section:** a radius not above 0 in a set is an error, and so is the `rho` of a conic outside
+    /// 1. **Sizes and cross section:** a size not above 0 in a set is an error, and so is the `rho` of a conic outside
     ///    (0, 1) ([`FilletCrossSection::section`]); the values of the controls are checked
     ///    ([`FilletFeature::check_controls`]).
     /// 2. **Resolving** every reference with [`Need::Many`]: the hits of a reference to an edge are chosen edges
     ///    (explicit), the edges of all loops of the faces of a reference to a face are taken along. Any other kind is
     ///    [`ReferenceError::WrongKind`].
-    /// 3. **Merging:** per edge its radius and whether it is explicit in one of the sets; the same edge in two sets
-    ///    with different radii or controls is an error, with the same it counts once. The control places resolve to
+    /// 3. **Merging:** per edge its size and whether it is explicit in one of the sets; the same edge in two sets
+    ///    with different sizes or controls is an error, with the same it counts once. The control places resolve to
     ///    vertices and paths of edges ([`FilletFeature::resolve_controls`]), and each set gives its courses
     ///    ([`SectionCourses`]): the sizes, the rhos of a conic and the transition of the feature.
     /// 4. **By body:** the body of every edge through one of its faces; bodies and the edges in each by the order of
     ///    their names, so that the order of the chains does not depend on IDs.
-    /// 5. **Per body** one blend, a chain per edge with its radius in the cross section of the fillet and the courses of
+    /// 5. **Per body** one blend, a chain per edge with its size in the cross section of the fillet and the courses of
     ///    its set; a failure that names a control names the vertex or the edges of its place; edges taken along
     ///    that cannot be rounded (smooth,
     ///    open, slit) are passed over. The overflow of the blend is the policy of [`FilletFeature::overflow`]
@@ -581,7 +727,7 @@ impl FilletFeature {
     /// 6. **Effect:** no face from all blends together is an error.
     ///
     /// # Errors
-    /// [`ParameterError::LengthNotPositive`] for a radius; [`ParameterError::ConicShapeOutOfRange`]; those of
+    /// [`ParameterError::LengthNotPositive`] for a size; [`ParameterError::ConicShapeOutOfRange`]; those of
     /// [`FilletFeature::check_controls`]; [`FeatureError::Reference`] for a target or a control place;
     /// [`ParameterError::EdgeInTwoSets`]; [`FeatureError::Operation`] with the error of a blend;
     /// [`ParameterError::NothingToBlend`].
@@ -689,38 +835,37 @@ impl FilletFeature {
     /// # Errors
     /// Those of steps 1 to 3 of [`FilletFeature::regenerate`].
     fn prepared(&self, ctx: &mut Regeneration<'_>) -> Result<Prepared, FeatureError> {
-        let not_positive = |radius: f64| {
-            radius.is_nan()
+        let not_positive = |size: f64| {
+            size.is_nan()
                 || compare_exact(
-                    radius,
+                    size,
                     0.0,
-                    "a radius as the user gave it, checked against the rule of the parameter: a radius of 0 rounds \
-                     nothing",
+                    "a size as the user gave it, checked against the rule of the parameter: a size of 0 rounds nothing",
                 ) != Ordering::Greater
         };
-        if let Some(set) = self.sets.iter().find(|s| not_positive(s.radius)) {
+        if let Some(set) = self.sets.iter().find(|s| not_positive(s.size)) {
             return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
-                length: set.radius,
+                length: set.size,
             }));
         }
         for set in &self.sets {
             self.cross_section
-                .section(set.radius)
+                .section(self.size_kind, set.size)
                 .map_err(FeatureError::Parameter)?;
         }
         self.check_controls().map_err(FeatureError::Parameter)?;
-        // The measure of an edge is the radius of its set and the set itself, whose controls it takes.
+        // The measure of an edge is the size of its set and the set itself, whose controls it takes.
         let edges = collect(
             ctx,
             self.sets
                 .iter()
                 .enumerate()
-                .map(|(i, s)| (s.targets.as_slice(), (s.radius, i))),
+                .map(|(i, s)| (s.targets.as_slice(), (s.size, i))),
             |(a, i), (b, j)| {
                 compare_exact(
                     a,
                     b,
-                    "radii as the user gave them: an edge in two sets with the same number has one radius",
+                    "sizes as the user gave them: an edge in two sets with the same number has one size",
                 ) == Ordering::Equal
                     && self.sets[i].controls == self.sets[j].controls
             },
@@ -741,7 +886,7 @@ impl FilletFeature {
         }
     }
 
-    /// The chains of the blend of one body: one per edge of `edges`, with its radius in the cross section of the fillet
+    /// The chains of the blend of one body: one per edge of `edges`, with its size in the cross section of the fillet
     /// and the courses of its set from `courses`, passing over an unblendable edge that is not explicit.
     fn chain_specs(
         &self,
@@ -754,8 +899,8 @@ impl FilletFeature {
                 edges: vec![edge],
                 section: Arc::new(
                     self.cross_section
-                        .section(chosen.measure.0)
-                        .expect("the cross section was checked for every radius of the sets"),
+                        .section(self.size_kind, chosen.measure.0)
+                        .expect("the cross section was checked for every size of the sets"),
                 ),
                 skip_unblendable: !chosen.explicit,
                 courses: courses[chosen.measure.1].0.clone(),
@@ -765,7 +910,8 @@ impl FilletFeature {
 
     /// The control places of the courses in `ctx`'s input, for an application to show and to let the user pick
     /// ([`crate::Feature::fillet_markers`]): every vertex of an edge with courses that the fillet would round, on its
-    /// runs and at control places inside edges, with its set, the control there and the size there
+    /// runs and at control places inside edges, with its set, the control there, the size there as the fillet measures
+    /// it (the size of the ball of the blend over [`FilletCrossSection::ball_scale`]) and the rho of a conic there
     /// ([`OperationsWorld::course_markers`]); empty for a fillet without controls.
     ///
     /// # Errors
@@ -781,6 +927,8 @@ impl FilletFeature {
         }
         let prepared = self.prepared(ctx)?;
         let options = self.options();
+        // The blend gives the size of its ball; the fillet shows its own ([`FilletCrossSection::ball_scale`]).
+        let scale = self.cross_section.ball_scale(self.size_kind);
         let mut markers = Vec::new();
         for (body, edges) in by_body(ctx, prepared.edges.clone()) {
             let chains = self.chain_specs(&edges, &prepared.courses);
@@ -801,26 +949,82 @@ impl FilletFeature {
                     control,
                     point: m.point,
                     vertex: m.vertex.and_then(|v| world.vertex_name(v)),
-                    size: m.size,
+                    size: m.size / scale,
+                    rho: m.rho,
                 }
             }));
         }
         Ok(markers)
     }
 
-    /// Where the radii lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): the radius of every set with a
-    /// target as [`FeatureParameter::Radius`], on the line from the middle of the edge of the set's first target (the
+    /// Where the springs of a curvature-continuous fillet measured by its radius lie in `ctx`'s input, set by set, for
+    /// an application to show ([`crate::Feature::fillet_springs`]): at the middle of the edge of the set's first
+    /// target (the first hit; for a face the edge of its first lane), the larger distance of the two contact points of
+    /// the spring ball ([`FilletCrossSection::ball_scale`]) from the edge there ([`OperationsWorld::ball_contacts`]),
+    /// and the angle between the faces there, that between the directions into them. Empty for the other cross
+    /// sections, and for a chord width, which itself says how far apart the springs lie; no entry for a set without
+    /// targets or with a size not above 0, nor where no such ball touches both faces there.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for the first target of a set.
+    ///
+    /// # Cost
+    /// Per set the resolution of its first target, the layout of the section once, and a cross section of the ball.
+    pub fn springs(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<Springs>, FeatureError> {
+        let (FilletCrossSection::Curvature { .. }, SizeKind::Radius) = (self.cross_section, self.size_kind) else {
+            return Ok(Vec::new());
+        };
+        let scale = self.cross_section.ball_scale(self.size_kind);
+        let mut springs = Vec::new();
+        let mut index = 0;
+        for (set, s) in self.sets.iter().enumerate() {
+            let first = index;
+            index += s.targets.len();
+            let positive = compare_exact(
+                s.size,
+                0.0,
+                "a size as the user gave it, checked against the rule of the parameter: a size of 0 rounds nothing",
+            ) == Ordering::Greater;
+            let Some(target) = s.targets.first().filter(|_| positive) else {
+                continue;
+            };
+            let hits = resolve_target(ctx, first, target)?;
+            let world = ctx.input().world();
+            let Some((edge, t)) = middle_of_hit(world, hits[0]) else {
+                continue;
+            };
+            let Some(contacts) = world.ball_contacts(edge, t, s.size * scale) else {
+                continue;
+            };
+            let x = world.edge(edge);
+            let point = x.point(t);
+            let [a, b] = contacts.map(|c| (c - point).length());
+            let mut inward = x.lanes().map(|lane| lane.inward(t));
+            let (Some(left), Some(right)) = (inward.next(), inward.next()) else {
+                continue;
+            };
+            springs.push(Springs {
+                set,
+                distance: larger_exact(a, b, "two distances of one measure, the larger of which is shown"),
+                angle: left.angle(right),
+            });
+        }
+        Ok(springs)
+    }
+
+    /// Where the sizes lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): the size of every set with a
+    /// target as [`FeatureParameter::Size`], on the line from the middle of the edge of the set's first target (the
     /// first hit; for a face the edge of its first lane) along the sum of the normals of its faces there, normalized:
     /// between the faces, away from the material, where the round lies seen from the edge, on a convex edge as on a
     /// concave one. Where the normals of the faces are opposite at the middle (within the angular resolution), the
     /// edge is the blade of a wedge of material without angle and the sum gives no direction; the line then leaves the
     /// blade against the directions into its faces, the limit of the sum of the normals as the wedge closes. The
-    /// radius grows as the point moves away from the edge. A set without targets has no location, nor one where both
+    /// size grows as the point moves away from the edge. A set without targets has no location, nor one where both
     /// sums cancel, which no valid body has.
     ///
     /// The size of every control with one as [`FeatureParameter::ControlSize`], on the same line at its place: inside
     /// an edge at its parameter there, at a vertex on the first edge of the set that ends there (none where only an edge
-    /// that propagation adds ends there). Without valid controls, only the radii.
+    /// that propagation adds ends there). Without valid controls, only the sizes of the sets.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for the first target of a set.
@@ -836,7 +1040,7 @@ impl FilletFeature {
                 let hits = resolve_target(ctx, index, target)?;
                 if let Some(geometry) = between_faces(ctx.input().world(), hits[0]) {
                     locations.push(ParameterLocation {
-                        parameter: FeatureParameter::Radius(set),
+                        parameter: FeatureParameter::Size(set),
                         geometry,
                     });
                 }
@@ -882,13 +1086,26 @@ impl FilletFeature {
     }
 }
 
-/// What steps 1 to 3 of [`FilletFeature::regenerate`] give: the edges with their radius and set, and per set its
+/// Where the springs of a set of a curvature-continuous fillet lie ([`FilletFeature::springs`]).
+///
+/// Invariant: none beyond its fields, which [`FilletFeature::springs`] measures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Springs {
+    /// The index of the set.
+    pub set: usize,
+    /// The distance of the springs from the edge at the middle of the set's first edge, the larger of the two sides.
+    pub distance: f64,
+    /// The angle between the faces there, in (0, π).
+    pub angle: f64,
+}
+
+/// What steps 1 to 3 of [`FilletFeature::regenerate`] give: the edges with their size and set, and per set its
 /// control places and courses.
 ///
 /// Invariant: `places` and `courses` have an entry per set; per set the indices of its courses are indices of its
 /// controls and of `places`. Established by [`FilletFeature::prepared`].
 struct Prepared {
-    /// The edges with their measure: the radius and the index of the set.
+    /// The edges with their measure: the size and the index of the set.
     edges: BTreeMap<EdgeId, Chosen<(f64, usize)>>,
     /// Per set the places of its controls, resolved.
     places: Vec<Vec<pm_operations::ControlPlace>>,
@@ -941,8 +1158,10 @@ pub struct ControlMarker {
     pub point: Vec3,
     /// The name of the vertex there in the input of the fillet; none at a place inside an edge.
     pub vertex: Option<Name>,
-    /// The size of the round there.
+    /// The size of the round there, as the fillet measures it ([`SizeKind`]).
     pub size: f64,
+    /// The rho of a conic cross section there; none for the other cross sections.
+    pub rho: Option<f64>,
 }
 
 /// The edges `edges` of a control inside an edge in order from the vertex `from`, each continuing the one before at a

@@ -10,7 +10,7 @@ export type FilletControl = {
  */
 place: ControlPlace, 
 /**
- * The radius there in millimetres, at least 0; none: the course of the radius has no control here.
+ * The size there in millimetres, at least 0; none: the course of the size has no control here.
  */
 size: number | null, 
 /**

@@ -4748,6 +4748,32 @@ fn a_chamfer_runs_out_nowhere() {
     }
 }
 
+#[test]
+fn a_chord_width_runs_out_nowhere() {
+    // The crossing of two equal cylinders: where the walls become tangent the ball of a width grows without bound, and
+    // the band keeps its width there. It has a ball, but one that does not shrink.
+    let mut world = World::new();
+    let along = |axis: Vec3, x: Vec3| Frame::new(axis * -12.0, axis, x).expect("a frame");
+    let body = column_on(&mut world, 1, along(Vec3::X, Vec3::Y), 5.0, 24.0);
+    let other = column_on(&mut world, 2, along(Vec3::Y, Vec3::Z), 5.0, 24.0);
+    world.boolean(body, &[other], BoolOp::Unite).expect("the crossing");
+    name_all(&mut world);
+    let edge = world
+        .body(body)
+        .edges()
+        .find(|e| e.faces().all(|f| matches!(f.surface(), Surface::Cylinder(_))) && !e.is_ring())
+        .map(|e| e.id())
+        .expect("an edge between the walls");
+    let width = Arc::new(BlendSection::Ball {
+        size: pm_geometry::BallSize::Width(Law::Constant(1.0)),
+        curve: pm_geometry::BallCurve::Arc,
+    });
+    match blend_sections(&mut world, body, &[(vec![edge], width)], BlendOptions::default()) {
+        Err(BlendError::CannotRunOut(e, _)) => assert_eq!(e, edge),
+        other => panic!("cannot run out, got {other:?}"),
+    }
+}
+
 /// The loft between two pentagons 10 apart, the square of 10 with a fifth corner on its side at x = 10, y = 5: at
 /// x = 12 at z = 0 and at x = `top` at z = 10, with the side edge through that corner. Along the edge the corner moves
 /// linearly, and the section of every side face at a height is straight (the faces are ruled between the sides of the

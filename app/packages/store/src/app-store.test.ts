@@ -897,7 +897,8 @@ describe('createApp', () => {
     const { app, transport } = await started();
     const spec = {
       type: 'fillet' as const,
-      sets: [{ targets: [3], radius: 1, controls: [] }],
+      sets: [{ targets: [3], size: 1, controls: [] }],
+      sizeKind: 'radius' as const,
       propagate: true,
       propagatesOver: 'bodyAsRounded' as const,
       overflow: 'byConvexity' as const,
@@ -1007,6 +1008,7 @@ describe('createApp', () => {
       {
         type: 'fillet',
         sets: [],
+        sizeKind: 'radius',
         propagate: true,
         propagatesOver: 'bodyAsRounded',
         overflow: 'byConvexity',
@@ -1114,9 +1116,9 @@ const EXTRUSION_NUMBERS: SpecNumbers = (spec) =>
 /** The numbers of an extrusion as `EXTRUSION_NUMBERS`, and the radii of fillets with up to three sets. */
 const WITH_RADII: SpecNumbers = (spec) => [
   ...EXTRUSION_NUMBERS(spec),
-  { type: 'radius', set: 0 },
-  { type: 'radius', set: 1 },
-  { type: 'radius', set: 2 },
+  { type: 'size', set: 0 },
+  { type: 'size', set: 1 },
+  { type: 'size', set: 2 },
 ];
 
 describe('the expressions of a draft', () => {
@@ -1147,8 +1149,8 @@ describe('the expressions of a draft', () => {
   it('move down with the sets after a set removed, without a preview of their own', async () => {
     const { app, transport } = await started(undefined, null, undefined, undefined, WITH_RADII);
     app.actions.beginFeature(extrusion(1), null, true);
-    app.actions.setExpression({ type: 'radius', set: 0 }, 'a');
-    app.actions.setExpression({ type: 'radius', set: 2 }, 'c');
+    app.actions.setExpression({ type: 'size', set: 0 }, 'a');
+    app.actions.setExpression({ type: 'size', set: 2 }, 'c');
     await settle();
     const previews = transport.requestsOf('preview').length;
     app.actions.removeNumbers('set', 1);
@@ -1158,8 +1160,8 @@ describe('the expressions of a draft', () => {
       kind: 'editFeature',
       draft: {
         expressions: [
-          { number: { type: 'radius', set: 0 }, expression: 'a' },
-          { number: { type: 'radius', set: 1 }, expression: 'c' },
+          { number: { type: 'size', set: 0 }, expression: 'a' },
+          { number: { type: 'size', set: 1 }, expression: 'c' },
         ],
       },
     });

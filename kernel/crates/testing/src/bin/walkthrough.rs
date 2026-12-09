@@ -975,12 +975,12 @@ fn run_blend_model(parts: &Path, model: &str, r: f64, timing_runs: usize) -> Opt
     })
 }
 
-/// `feature` with the size of its blend changed and its options kept: the radius of a fillet, the size of a chamfer
-/// ([`pm_features::ChamferFeature::with_size`]), the one number the stops of a case vary; empty for a feature that is
-/// no blend.
+/// `feature` with the size of its blend changed and its options kept: the size of a fillet, its radius or its chord
+/// width ([`pm_features::FilletFeature::with_size`]), that of a chamfer ([`pm_features::ChamferFeature::with_size`]),
+/// the one number the stops of a case vary; empty for a feature that is no blend.
 fn sized(feature: &Feature, size: f64) -> Option<Feature> {
     match feature {
-        Feature::Fillet(f) => Some(Feature::Fillet(f.with_radius(size))),
+        Feature::Fillet(f) => Some(Feature::Fillet(f.with_size(size))),
         Feature::Chamfer(f) => Some(Feature::Chamfer(f.with_size(size))),
         _ => None,
     }

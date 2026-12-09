@@ -1,17 +1,20 @@
-// The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, or with courses of the
-// radius (and of the rho of a conic) between control places at vertices and inside edges, whether edges that continue
-// a chosen edge tangentially are taken along, what a round does where it overflows a sharp edge, and the cross section
-// of the rounds: the arc of the ball or a conic.
+// The fillet feature: sets of edges (or faces, whose edges are rounded) with one size each (a radius, or with the
+// circle a chord width), or with courses of the size (and of the rho of a conic) between control places at vertices
+// and inside edges, whether edges that continue a chosen edge tangentially are taken along, what a round does where it
+// overflows a sharp edge, and the cross section of the rounds: the arc of the ball, a conic, or the
+// curvature-continuous section with the distance of its springs from the edge that the kernel reports.
 import type {
   ControlMarkerView,
   FeatureParameter,
   FilletControl,
   FilletCrossSection,
   FilletSet,
+  FilletSizeKind,
   FilletTransition,
   NameId,
   Overflow,
   Revived,
+  SpringView,
 } from '@purrametric/protocol';
 import { type AppState, shownAnswer } from '@purrametric/store';
 import { useState } from 'react';
@@ -20,6 +23,7 @@ import { command, hasBody, inModel } from '../commands/command';
 import { AddSetButton, newTargets, RemoveSetButton, setField as blendSetField, withSet } from './blend-sets';
 import { useUi } from '../context';
 import { formatNumber } from '../i18n/i18n';
+import { displayValue } from './expression';
 import { CheckField, ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox, SliderField } from './fields';
 import {
   type FeatureMarker,
@@ -40,6 +44,7 @@ type FilletSpec = SpecOf<'fillet'>;
 type RoundSet = Revived<FilletSet>;
 type Control = Revived<FilletControl>;
 type Marker = Revived<ControlMarkerView>;
+type Springs = Revived<SpringView>;
 
 /**
  * The fraction of the arc length of an edge at which a control place picked on it starts: its middle, as the kernel's
@@ -86,7 +91,7 @@ function withControls(spec: FilletSpec, index: number, controls: readonly Contro
 
 /**
  * The control a picked vertex or edge adds to the set `set`: at the vertex, or inside the edge at
- * `DEFAULT_CONTROL_FRACTION` from the vertex the kernel takes, each with the radius of the set as its value.
+ * `DEFAULT_CONTROL_FRACTION` from the vertex the kernel takes, each with the size of the set as its value.
  *
  * # Preconditions
  * None.
@@ -96,7 +101,7 @@ export function newControl(set: RoundSet, kind: 'vertex' | 'edge', name: NameId)
     kind === 'vertex'
       ? { type: 'vertex', vertex: name }
       : { type: 'along', edge: name, from: null, fraction: DEFAULT_CONTROL_FRACTION };
-  return { place, size: set.radius, rho: null };
+  return { place, size: set.size, rho: null };
 }
 
 /**
@@ -200,9 +205,13 @@ function fromField(index: number): SelectionField<'fillet'> {
 /** No control places: one array, so that a selector of the store gives the same while there are none. */
 const NO_MARKERS: readonly Marker[] = [];
 
+/** No springs: one array, so that a selector of the store gives the same while there are none. */
+const NO_SPRINGS: readonly Springs[] = [];
+
 /**
  * The control places of a fillet the kernel reported with the preview shown (or the one still in view while the next
- * is pending): every vertex of an edge with a course and every place inside an edge, with the radius there.
+ * is pending): every vertex of an edge with a course and every place inside an edge, with the size there and the rho
+ * of a conic there.
  *
  * # Preconditions
  * None; without a page or a preview, none.
@@ -211,6 +220,20 @@ export function controlMarkersOf(state: Pick<AppState, 'mode'>): readonly Marker
   const { mode } = state;
   const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
   return answer?.status === 'shown' ? (answer.fillet?.controls ?? NO_MARKERS) : NO_MARKERS;
+}
+
+/**
+ * Where the springs of a curvature-continuous fillet lie, set by set, as the kernel reported them with the preview
+ * shown (or the one still in view while the next is pending): their distance from the middle of the set's first edge
+ * and the angle between the faces there.
+ *
+ * # Preconditions
+ * None; without a page or a preview, and for the other cross sections, none.
+ */
+export function springsOf(state: Pick<AppState, 'mode'>): readonly Springs[] {
+  const { mode } = state;
+  const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
+  return answer?.status === 'shown' ? (answer.fillet?.springs ?? NO_SPRINGS) : NO_SPRINGS;
 }
 
 /**
@@ -245,6 +268,9 @@ export function filletMarkers(state: Pick<AppState, 'mode'>, spec: FilletSpec): 
 /** The radius of a new set in millimetres: a small round that shows on a part of usual size. */
 export const DEFAULT_FILLET_RADIUS = 1;
 
+/** What the size of a new fillet measures: the radius, as the kernel's default. */
+export const DEFAULT_FILLET_SIZE_KIND: FilletSizeKind = 'radius';
+
 /** The overflow of a new fillet: by the convexity of the overflowed edge, as the kernel's default. */
 export const DEFAULT_FILLET_OVERFLOW: Overflow = 'byConvexity';
 
@@ -260,26 +286,78 @@ export const DEFAULT_CONIC_RHO = 0.5;
  */
 const CONIC_RHO_STEP = 0.01;
 
+/**
+ * The share of the turn of a curvature-continuous section chosen anew that its transitions take: half, as the kernel's
+ * `DEFAULT_CURVATURE_SHAPE`.
+ */
+export const DEFAULT_CURVATURE_SHAPE = 0.5;
+
+/** The least share of the turn the transitions of a curvature-continuous section take, as the kernel's range. */
+export const CURVATURE_SHAPE_MIN = 0.1;
+
+/** The largest share of the turn the transitions of a curvature-continuous section take, as the kernel's range. */
+export const CURVATURE_SHAPE_MAX = 1;
+
+/** The step of the slider of the shape of a curvature-continuous section: a hundredth, as fine as that of a conic. */
+const CURVATURE_SHAPE_STEP = 0.01;
+
 /** The kinds of cross section a user chooses from. */
 type CrossSectionKind = FilletCrossSection['type'];
 
 const CROSS_SECTION_OPTIONS: readonly ChoiceOption<CrossSectionKind>[] = [
   { value: 'circular', label: 'fillet.crossSection.circular' },
   { value: 'conic', label: 'fillet.crossSection.conic' },
+  { value: 'curvature', label: 'fillet.crossSection.curvature' },
+];
+
+const SIZE_KIND_OPTIONS: readonly ChoiceOption<FilletSizeKind>[] = [
+  { value: 'radius', label: 'fillet.size.radius' },
+  { value: 'chordWidth', label: 'fillet.size.chordWidth' },
 ];
 
 /**
- * The cross section of the kind `kind`: the circle, or a conic that keeps the place of the shoulder of `current` if it
- * is one and starts at the parabola otherwise.
+ * The cross section of the kind `kind`: the circle, a conic that keeps the place of the shoulder of `current` if it is
+ * one and starts at the parabola otherwise, or a curvature-continuous section that keeps the shape and G3 of `current`
+ * if it is one and starts at `DEFAULT_CURVATURE_SHAPE` without G3 otherwise.
  *
  * # Preconditions
  * None.
  */
 export function crossSectionOfKind(kind: CrossSectionKind, current: FilletCrossSection): FilletCrossSection {
-  if (kind === 'circular') {
-    return { type: 'circular' };
+  switch (kind) {
+    case 'circular':
+      return { type: 'circular' };
+    case 'conic':
+      return current.type === 'conic' ? current : { type: 'conic', rho: DEFAULT_CONIC_RHO };
+    case 'curvature':
+      return current.type === 'curvature' ? current : { type: 'curvature', shape: DEFAULT_CURVATURE_SHAPE, g3: false };
   }
-  return current.type === 'conic' ? current : { type: 'conic', rho: DEFAULT_CONIC_RHO };
+}
+
+/**
+ * The parameters with the cross section of the kind `kind` ([`crossSectionOfKind`]): a chord width is offered with the
+ * circle alone, so another cross section measures its sizes by the radius.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withCrossSectionKind(spec: FilletSpec, kind: CrossSectionKind): FilletSpec {
+  const crossSection = crossSectionOfKind(kind, spec.crossSection);
+  return { ...spec, crossSection, sizeKind: crossSection.type === 'circular' ? spec.sizeKind : 'radius' };
+}
+
+/**
+ * The text of where the springs of a set lie: their distance from the edge in millimetres and the angle between the
+ * faces there in degrees, for `fillet.springDistance`.
+ *
+ * # Preconditions
+ * None.
+ */
+function springsText(springs: Springs, locale: Parameters<typeof formatNumber>[0], t: ReturnType<typeof useTranslate>) {
+  return t('fillet.springDistance', {
+    d: `${formatNumber(locale, springs.distance)} ${t('unit.mm')}`,
+    a: `${formatNumber(locale, displayValue('angle', springs.angle))}${t('unit.deg')}`,
+  });
 }
 
 /** The code of the error of a fillet that cannot keep an overflowed edge. */
@@ -303,21 +381,30 @@ const OVERFLOW_OPTIONS: readonly ChoiceOption<Overflow>[] = [
 ];
 
 /**
- * The numbers of a fillet: the radius of every set, and of every control its radius, its rho and the fraction of a
- * place inside an edge.
+ * The numbers of a fillet: the size of every set, and of every control its size, its rho and the fraction of a place
+ * inside an edge; the shape of a conic or of a curvature-continuous cross section.
  */
 export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
-  unit: (parameter) => (parameter.type === 'controlRho' || parameter.type === 'controlFraction' ? 'percent' : 'length'),
+  unit: (parameter) =>
+    parameter.type === 'controlRho' ||
+    parameter.type === 'controlFraction' ||
+    parameter.type === 'conicShape' ||
+    parameter.type === 'curvatureShape'
+      ? 'percent'
+      : 'length',
   range: (parameter) =>
     parameter.type === 'controlSize'
       ? 'nonNegative'
-      : parameter.type === 'controlRho' || parameter.type === 'controlFraction'
+      : parameter.type === 'controlRho' ||
+          parameter.type === 'controlFraction' ||
+          parameter.type === 'conicShape' ||
+          parameter.type === 'curvatureShape'
         ? 'fraction'
         : 'positive',
   value(spec, parameter) {
     switch (parameter.type) {
-      case 'radius':
-        return spec.sets[parameter.set]?.radius ?? null;
+      case 'size':
+        return spec.sets[parameter.set]?.size ?? null;
       case 'controlSize':
         return spec.sets[parameter.set]?.controls[parameter.control]?.size ?? null;
       case 'controlRho':
@@ -344,6 +431,7 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
       case 'draft':
       case 'secondDraft':
       case 'conicShape':
+      case 'curvatureShape':
       case 'headAngle':
       case 'tipAngle':
       case 'threadDiameter':
@@ -369,9 +457,9 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
     }
   },
   withValue(spec, parameter, value) {
-    if (parameter.type === 'radius') {
+    if (parameter.type === 'size') {
       const set = spec.sets[parameter.set];
-      return set ? withSet<RoundSet, FilletSpec>(spec, parameter.set, { ...set, radius: value }) : spec;
+      return set ? withSet<RoundSet, FilletSpec>(spec, parameter.set, { ...set, size: value }) : spec;
     }
     if (parameter.type !== 'controlSize' && parameter.type !== 'controlRho' && parameter.type !== 'controlFraction') {
       return spec;
@@ -386,8 +474,8 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
 };
 
 /**
- * The control `control` with its radius, its rho or the fraction of its place set to `value`; a place at a vertex
- * has no fraction and stays.
+ * The control `control` with its size, its rho or the fraction of its place set to `value`; a place at a vertex has no
+ * fraction and stays.
  *
  * # Preconditions
  * None.
@@ -413,23 +501,41 @@ function setField(index: number): SelectionField<'fillet'> {
 }
 
 /**
- * Whether every set has targets and a positive radius, every control a value, and a conic its shoulder strictly
- * between 0 and 1.
+ * Whether the cross section `section` has its shape in its range: a conic its shoulder strictly between 0 and 1, a
+ * curvature-continuous section its shape from `CURVATURE_SHAPE_MIN` to `CURVATURE_SHAPE_MAX`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function shaped(section: FilletCrossSection): boolean {
+  switch (section.type) {
+    case 'circular':
+      return true;
+    case 'conic':
+      return section.rho > 0 && section.rho < 1;
+    case 'curvature':
+      return section.shape >= CURVATURE_SHAPE_MIN && section.shape <= CURVATURE_SHAPE_MAX;
+  }
+}
+
+/**
+ * Whether every set has targets and a positive size, every control a value, and the cross section its shape in its
+ * range.
  */
 function complete(spec: FilletSpec): boolean {
-  const shaped = spec.crossSection.type === 'circular' || (spec.crossSection.rho > 0 && spec.crossSection.rho < 1);
   return (
-    shaped &&
+    shaped(spec.crossSection) &&
     spec.sets.length > 0 &&
     spec.sets.every(
-      (set) => set.targets.length > 0 && set.radius > 0 && set.controls.every((c) => c.size !== null || c.rho !== null),
+      (set) => set.targets.length > 0 && set.size > 0 && set.controls.every((c) => c.size !== null || c.rho !== null),
     )
   );
 }
 
 /**
- * The parameters of a new fillet: one set with the default radius, taking tangent edges along and overflowing by
- * convexity, that rounds `on` if it is an edge (e.g. what a context menu was opened on), else the selected edges and faces.
+ * The parameters of a new fillet: one set with the default radius, measured as the radius, taking tangent edges along
+ * and overflowing by convexity, that rounds `on` if it is an edge (e.g. what a context menu was opened on), else the
+ * selected edges and faces.
  *
  * # Preconditions
  * None.
@@ -437,7 +543,8 @@ function complete(spec: FilletSpec): boolean {
 export function newFillet(state: AppState, on: PickedObject | null = null): FilletSpec {
   return {
     type: 'fillet',
-    sets: [{ targets: newTargets(state, on), radius: DEFAULT_FILLET_RADIUS, controls: [] }],
+    sets: [{ targets: newTargets(state, on), size: DEFAULT_FILLET_RADIUS, controls: [] }],
+    sizeKind: DEFAULT_FILLET_SIZE_KIND,
     propagate: true,
     propagatesOver: 'bodyAsRounded',
     overflow: DEFAULT_FILLET_OVERFLOW,
@@ -451,15 +558,16 @@ interface ControlListProps {
   readonly spec: FilletSpec;
   readonly index: number;
   readonly change: (spec: FilletSpec) => void;
-  /** The control places of the set the kernel reported, with the radius at each. */
+  /** The control places of the set the kernel reported, with the size and the rho of a conic at each. */
   readonly markers: readonly Marker[];
 }
 
 /**
  * The control places of a set: a row per control in the order of the set, then one per vertex of the set's runs
- * without a control, each with the radius there (empty where the course has no control, showing the value it takes;
- * a value typed at a vertex without a control adds one), the rho of a conic, the fraction of a place inside an edge,
- * and a button that removes a control.
+ * without a control, each with the size there (empty where the course has no control, showing the value it takes;
+ * a value typed at a vertex without a control adds one), the rho of a conic (likewise), the fraction of a place inside
+ * an edge, and a button that removes a control. An empty field shows in its place the value the kernel reported
+ * there, or before a report the value of a run without controls: the size of the set, the rho of the section.
  */
 function ControlList({ spec, index, change, markers }: ControlListProps) {
   const t = useTranslate();
@@ -468,8 +576,11 @@ function ControlList({ spec, index, change, markers }: ControlListProps) {
   if (!set) {
     return null;
   }
-  const conic = spec.crossSection.type === 'conic';
-  const shown = (i: number) => markers.find((m) => m.control === i)?.value;
+  const section = spec.crossSection;
+  const sizeLabel = spec.sizeKind === 'radius' ? 'fillet.radius' : 'fillet.chordWidth';
+  const reported = (i: number) => markers.find((m) => m.control === i);
+  const shownSize = (i: number) => reported(i)?.value ?? set.size;
+  const shownRho = (i: number, rho: number) => reported(i)?.rho ?? rho;
   const replace = (i: number, control: Control) =>
     change(
       withControls(
@@ -512,16 +623,15 @@ function ControlList({ spec, index, change, markers }: ControlListProps) {
             </button>
           </div>
           <MeasureField
-            label="fillet.radius"
+            label={sizeLabel}
             number={{ type: 'controlSize', set: index, control: i }}
             unit="length"
             range="nonNegative"
             value={control.size}
-            placeholder={shown(i)}
             change={(size) => replace(i, { ...control, size })}
-            clear={() => replace(i, { ...control, size: null })}
+            absent={{ shown: shownSize(i), clear: () => replace(i, { ...control, size: null }) }}
           />
-          {conic && (
+          {section.type === 'conic' && (
             <MeasureField
               label="fillet.control.rho"
               number={{ type: 'controlRho', set: index, control: i }}
@@ -529,7 +639,7 @@ function ControlList({ spec, index, change, markers }: ControlListProps) {
               range="fraction"
               value={control.rho}
               change={(rho) => replace(i, { ...control, rho })}
-              clear={() => replace(i, { ...control, rho: null })}
+              absent={{ shown: shownRho(i, section.rho), clear: () => replace(i, { ...control, rho: null }) }}
             />
           )}
           {control.place.type === 'along' && (
@@ -553,15 +663,16 @@ function ControlList({ spec, index, change, markers }: ControlListProps) {
                 <span className="pm-label">{label(true)}</span>
               </div>
               <MeasureField
-                label="fillet.radius"
+                label={sizeLabel}
+                // The number of the control a value typed here adds, after those of the set.
+                number={{ type: 'controlSize', set: index, control: set.controls.length }}
                 unit="length"
                 range="nonNegative"
                 value={null}
-                placeholder={marker.value}
                 change={(size) =>
                   change(withControls(spec, index, [...set.controls, { ...newControl(set, 'vertex', vertex), size }]))
                 }
-                clear={() => undefined}
+                absent={{ shown: marker.value, clear: () => undefined }}
               />
             </div>
           )
@@ -572,9 +683,12 @@ function ControlList({ spec, index, change, markers }: ControlListProps) {
 }
 
 function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
+  const t = useTranslate();
   const locale = useUi((state) => state.locale);
   const markers = useAppState(controlMarkersOf);
+  const springs = useAppState(springsOf);
   const section = spec.crossSection;
+  const sizeLabel = spec.sizeKind === 'radius' ? 'fillet.radius' : 'fillet.chordWidth';
   // "Variable" shows the controls; it changes nothing until a control is added. A fillet with controls is variable.
   const [chosen, setChosen] = useState<FilletKind>('constant');
   const shownKind: FilletKind = spec.sets.some((set) => set.controls.length > 0) ? 'variable' : chosen;
@@ -608,12 +722,19 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
         <Section key={index} title="fillet.set" icon="fillet">
           <SelectionBox field={setField(index)} spec={spec} change={change} />
           <MeasureField
-            label="fillet.radius"
-            number={{ type: 'radius', set: index }}
+            label={sizeLabel}
+            number={{ type: 'size', set: index }}
             unit="length"
-            value={set.radius}
-            change={(radius) => change(withSet<RoundSet, FilletSpec>(spec, index, { ...set, radius }))}
+            value={set.size}
+            change={(size) => change(withSet<RoundSet, FilletSpec>(spec, index, { ...set, size }))}
           />
+          {springs
+            .filter((s) => s.set === index)
+            .map((s) => (
+              <div key={`springs${s.set}`} className="pm-note">
+                {springsText(s, locale, t)}
+              </div>
+            ))}
           {shownKind === 'variable' && (
             <>
               <SelectionBox field={controlsField(index)} spec={spec} change={change} />
@@ -634,7 +755,7 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
           label="fillet.addSet"
           index={spec.sets.length}
           add={() =>
-            change({ ...spec, sets: [...spec.sets, { targets: [], radius: DEFAULT_FILLET_RADIUS, controls: [] }] })
+            change({ ...spec, sets: [...spec.sets, { targets: [], size: DEFAULT_FILLET_RADIUS, controls: [] }] })
           }
         />
         <CheckField
@@ -653,8 +774,19 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
           label="fillet.crossSection"
           value={section.type}
           options={CROSS_SECTION_OPTIONS}
-          change={(kind) => change({ ...spec, crossSection: crossSectionOfKind(kind, section) })}
+          change={(kind) => change(withCrossSectionKind(spec, kind))}
         />
+        {section.type === 'circular' && (
+          <>
+            <ChoiceField
+              label="fillet.size"
+              value={spec.sizeKind}
+              options={SIZE_KIND_OPTIONS}
+              change={(sizeKind) => change({ ...spec, sizeKind })}
+            />
+            {spec.sizeKind === 'chordWidth' && <div className="pm-note">{t('fillet.chordHint')}</div>}
+          </>
+        )}
         {section.type === 'conic' && (
           <SliderField
             label="fillet.rho"
@@ -665,6 +797,25 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
             shown={formatNumber(locale, section.rho)}
             change={(rho) => change({ ...spec, crossSection: { type: 'conic', rho } })}
           />
+        )}
+        {section.type === 'curvature' && (
+          <>
+            <SliderField
+              label="fillet.shape"
+              value={section.shape}
+              min={CURVATURE_SHAPE_MIN}
+              max={CURVATURE_SHAPE_MAX}
+              step={CURVATURE_SHAPE_STEP}
+              shown={formatNumber(locale, section.shape)}
+              change={(shape) => change({ ...spec, crossSection: { ...section, shape } })}
+            />
+            <CheckField
+              label="fillet.g3"
+              checked={section.g3}
+              change={(g3) => change({ ...spec, crossSection: { ...section, g3 } })}
+            />
+            <div className="pm-note">{t('fillet.curvatureHint')}</div>
+          </>
         )}
       </Section>
     </>
@@ -685,14 +836,15 @@ export function overflowOptions(overflow: Overflow): readonly ChoiceOption<Overf
 }
 
 /**
- * The numbers of a fillet, as the kernel lists them: the radius of each set; of each control the radius and the rho of
- * a conic where it has them, and the place of one inside an edge; the shape of a conic cross section.
+ * The numbers of a fillet, as the kernel lists them: the size of each set; of each control the size and the rho of a
+ * conic where it has them, and the place of one inside an edge; the shape of a conic or a curvature-continuous cross
+ * section.
  */
 export function filletNumbers(spec: FilletSpec): readonly Revived<FeatureParameter>[] {
   const conic = spec.crossSection.type === 'conic';
   const controls = spec.sets.flatMap((set, index) => set.controls.map((control, i) => ({ control, set: index, i })));
   return [
-    ...spec.sets.map((_, set) => ({ type: 'radius', set }) as const),
+    ...spec.sets.map((_, set) => ({ type: 'size', set }) as const),
     ...controls.flatMap(({ control, set, i }) =>
       control.size === null ? [] : [{ type: 'controlSize', set, control: i } as const],
     ),
@@ -703,6 +855,7 @@ export function filletNumbers(spec: FilletSpec): readonly Revived<FeatureParamet
       control.place.type === 'along' ? [{ type: 'controlFraction', set, control: i } as const] : [],
     ),
     ...(conic ? [{ type: 'conicShape' } as const] : []),
+    ...(spec.crossSection.type === 'curvature' ? [{ type: 'curvatureShape' } as const] : []),
   ];
 }
 

@@ -58,12 +58,12 @@ export function parameterKey(feature: NameId, number: Number): string {
   return [String(feature), parameter.type, ...fields].join(':');
 }
 
-/** The label of each type of number of a feature's parameters, e.g. "Radius" for the radius of a set of a fillet. */
+/** The label of each type of number of a feature's parameters, e.g. "Size" for the size of a set of a fillet. */
 const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], MessageKey>> = {
   extent: 'parameter.extent',
   first: 'parameter.first',
   second: 'parameter.second',
-  radius: 'parameter.radius',
+  size: 'parameter.size',
   chamferFirst: 'parameter.chamferFirst',
   chamferSecond: 'parameter.chamferSecond',
   chamferAngle: 'parameter.chamferAngle',
@@ -82,6 +82,7 @@ const PARAMETER_LABELS: Readonly<Record<Revived<FeatureParameter>['type'], Messa
   draft: 'parameter.draft',
   secondDraft: 'parameter.secondDraft',
   conicShape: 'parameter.conicShape',
+  curvatureShape: 'parameter.curvatureShape',
   headAngle: 'parameter.headAngle',
   tipAngle: 'parameter.tipAngle',
   threadDiameter: 'parameter.threadDiameter',

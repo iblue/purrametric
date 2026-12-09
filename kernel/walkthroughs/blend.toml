@@ -180,6 +180,22 @@ part = "fillet/variable-linear-course-through-a-place-inside-one-edge-of-a-block
 stops = [[1.0, "Built"]]
 
 [[case]]
+id = "curvature-continuous"
+title = "Curvature-continuous round"
+group = "ladder"
+why = "The feature turns the radius of the middle arc into the larger spring ball, whose contact points are the springs; between them the section runs from the curvature of the planes over transitions into the arc, and the band is the extrusion of that curve."
+part = "fillet/edge-of-a-block-rounded-curvature-continuous"
+stops = [[1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
+
+[[case]]
+id = "chord-width"
+title = "Round by its chord width"
+group = "ladder"
+why = "Phase A turns the width between the contact points into the ball whose contact points lie that far apart, here the radius w/√2 at the right angle; the build is that of the radius."
+part = "fillet/edge-of-a-block-rounded-with-a-chord-width"
+stops = [[2.0, "Built"], [7.0710678118654755, "Built"]]
+
+[[case]]
 id = "too-small"
 title = "Radius below the minimum size"
 group = "error"

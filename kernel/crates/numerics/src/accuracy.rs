@@ -14,7 +14,7 @@
 use std::cmp::Ordering;
 
 use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance, larger_exact};
-use crate::math::{asin, sqrt};
+use crate::math::{asin, pow, sqrt};
 
 /// Every coordinate of every body lies in [−`MODEL_EXTENT`, `MODEL_EXTENT`], in mm.
 ///
@@ -402,6 +402,39 @@ pub fn second_order_reach(curvature_difference: f64, tol: f64) -> f64 {
         return f64::INFINITY;
     }
     sqrt(2.0 * tol / curvature_difference.abs())
+}
+
+/// How far from a point where two curves touch to the order n − 1 they stay within the tolerance `tol` of each other:
+/// the distance d = (n! · tol / |Δ|)^(1/n) at which |Δ| · dⁿ / n! reaches the tolerance, Δ the difference of the n-th
+/// derivatives of their offsets from the common tangent by the arc length, the first that differs. For n = 2 that is
+/// the difference of their curvatures ([`second_order_reach`], which is this rule at n = 2); for n = 3 that of the
+/// rates of their curvatures, where they share the curvature (a section that meets its support curvature continuous).
+/// The width of the zone of the touch; infinite where the derivatives do not differ.
+///
+/// # Preconditions
+/// `order` ≥ 1; `tol` ≥ 0; `difference` not NaN.
+///
+/// # Cost
+/// O(order), one power.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{nth_order_reach, second_order_reach};
+///
+/// // Curvatures that differ by 1/2 part by 10⁻⁴ at the distance √(2 · 10⁻⁴ · 2) = 0.02.
+/// assert!((nth_order_reach(2, 0.5, 1e-4) - second_order_reach(0.5, 1e-4)).abs() < 1e-15);
+/// // Rates of curvature that differ by 6 part by 10⁻⁶ at the distance 0.01.
+/// assert!((nth_order_reach(3, 6.0, 1e-6) - 0.01).abs() < 1e-15);
+/// ```
+pub fn nth_order_reach(order: u32, difference: f64, tol: f64) -> f64 {
+    assert!(order >= 1, "a touch has an order of at least 1, got {order}");
+    assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+    assert!(!difference.is_nan(), "a derivative is a number");
+    if difference == 0.0 {
+        return f64::INFINITY;
+    }
+    let factorial: f64 = (2..=order).map(f64::from).product();
+    pow(factorial * tol / difference.abs(), 1.0 / f64::from(order))
 }
 
 /// How far two surfaces may differ in their normals and in their curvatures and still be one surface moved by at
@@ -800,6 +833,28 @@ mod tests {
             "equal curvatures never part by their second order"
         );
         assert_eq!(second_order_reach(1.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn the_reach_of_a_touch_of_any_order_is_where_its_first_differing_term_reaches_the_tolerance() {
+        let tol = 1e-6;
+        for order in 1..=5u32 {
+            let difference = -3.0;
+            let d = nth_order_reach(order, difference, tol);
+            let factorial: f64 = (2..=order).map(f64::from).product();
+            assert!(
+                (difference.abs() * pow(d, f64::from(order)) / factorial - tol).abs() < 1e-12 * tol,
+                "{order}"
+            );
+        }
+        // The second order is the touch of two curvatures.
+        assert!((nth_order_reach(2, 0.25, tol) - second_order_reach(0.25, tol)).abs() < 1e-15);
+        assert_eq!(
+            nth_order_reach(3, 0.0, tol),
+            f64::INFINITY,
+            "derivatives that do not differ do not part"
+        );
+        assert_eq!(nth_order_reach(3, 1.0, 0.0), 0.0);
     }
 
     #[test]
