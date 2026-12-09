@@ -1,0 +1,18 @@
+description = "Bug report 2026-12-09-184921: a ball of radius 29.19 about (-29.19, 0, 0) united with a column of radius 18.53 whose axis runs from (3.10, 0, 0) along -y, 60 long, its top in the plane of symmetry y = 0 of the ball. Fillet 1 rounds the concave edge where the side of the column enters the ball, from one point of the top rim of the column to the other. r = 6, the radius of the report. At both ends of the chain the top of the column lies in the plane of the cross section, and on the ball the foot of the top runs on behind the end inside the ball: the cap point on the ball lies on that continuation, in the cross section, and the top grows down to the round. Expected: one round, five faces."
+# Checked by hand: the body before has 4 faces and 163074.462 mm^3. The round is one face (five with the ball, the
+# side, the top and the bottom of the column), seven edges: the bottom rim, the top rim outside the ball, the edge of
+# the top on the ball, both contact curves and a cap edge in the plane of the top at each end; four vertices at the cap
+# points.
+# The round adds 608.22 mm^3 against the leading term of 877.67 mm^3, 31 % less (see the test at r = 2). Every point
+# of the round has its centre at r from the ball and the column within 2e-7 mm (sampled on the face).
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 7
+vertices = 4
+genus = 0
+volume = 163682.68659065227
+area = 17628.65600628353
+centroid = [-17.102943293119417, -11.611958275217884, -0.00000000009806554037428314]

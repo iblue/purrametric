@@ -6526,7 +6526,10 @@ fn cliff_at(
 /// edge and the angles, each on the side of the centre, by which the direction from the contact point to the centre has
 /// left the normal of the support and lies short of the normal of the face `beyond`. Both are positive in the wedge.
 /// The first is signed by the side of the normal of the face beyond, so that it turns negative where the ball rolls
-/// back onto the support; the second turns negative where it comes to the face beyond.
+/// back onto the support; the second turns negative where it comes to the face beyond. The side is that of the centre,
+/// a direction compared over its distance from the contact point ([`Vec3::side_within`]): where the centre lies within
+/// the linear resolution of the plane of the normal of the support and the edge, or the faces are tangent at the edge
+/// and have no side, the angle counts as positive, the ball still on the edge.
 ///
 /// # Cost
 /// A point of the contact curve, a projection, and the normals of both faces.
@@ -6547,12 +6550,14 @@ fn wedge_place(
         Some(face.surface().normal(uv.x, uv.y) * centre_side(face.facing(), piece.convex).sign())
     };
     let (on_support, on_beyond) = (normal(piece.supports[side])?, normal(beyond)?);
-    let towards = (piece.blended.centre_at(u) - point).normalized()?;
+    let arm = piece.blended.centre_at(u) - point;
+    let towards = arm.normalized()?;
     let turned = on_support.angle(towards);
-    let across = on_beyond - on_support * on_beyond.dot(on_support);
-    let left = match classify(towards.dot(across), LINEAR_RESOLUTION) {
-        Comparison::Less => -turned,
-        Comparison::Within | Comparison::Greater => turned,
+    // Across the edge towards the face beyond, in the plane of the normal of the support.
+    let across = (on_beyond - on_support * on_beyond.dot(on_support)).normalized();
+    let left = match across.map(|across| towards.side_within(across, arm.length(), LINEAR_RESOLUTION)) {
+        Some(Comparison::Less) => -turned,
+        Some(Comparison::Within | Comparison::Greater) | None => turned,
     };
     Some([s, left, on_support.angle(on_beyond) - turned])
 }
@@ -8826,17 +8831,21 @@ impl<'w> Builder<'w> {
     /// r = 21 on a rounded swept profile, its cross curve up to 4.1 off the blend of the next edge.
     ///
     /// The corners too. The corners at the ends of the cross curve were placed by the piece before, at its
-    /// contact points; the contact curves of `piece` end at u off them by the same gap. Each corner takes the end of
-    /// the contact curve of `piece` on its side into its tolerance ([`Corners::enclose`]), as the cross curve takes the
-    /// blend. One rule at three places, that whatever two curves are unified into carries their distance: the gap of a
-    /// contact point at a smooth edge in its corner ([`on_edge_within`], [`Corners::add`]), the second blend in the
-    /// cross curve, and the second contact curve in the corners of that curve; the first is the corner of one piece,
-    /// the two others are what a second piece adds to a joint, here. `corners` are the corners at the ends of the cross
-    /// curve on the sides of `piece` (left, right), `end_at` the end of `piece` on a side there with its tolerance: its
-    /// contact point, or the apex where the curve ends at one.
+    /// contact points; the contact curves of `piece` end at u off them by the same gap, and so does `pcurve`, the
+    /// second lane of the edge, whose ends lie on the blend of `piece` where the cross curve of the piece before ends
+    /// in its own parameter, not at the contact points of `piece`. Each corner takes the end of the contact curve of
+    /// `piece` on its side and the end of `pcurve` there into its tolerance ([`Corners::enclose`]), as the cross curve
+    /// takes the blend: the vertex of the corner holds the ends of every lane of its edges. One rule at three places,
+    /// that whatever two curves are unified into carries their distance: the gap of a contact point at a smooth edge in
+    /// its corner ([`on_edge_within`], [`Corners::add`]), the second blend in the cross curve, and the second contact
+    /// curve and the second lane in the corners of that curve; the first is the corner of one piece, the two others are
+    /// what a second piece adds to a joint, here. `corners` are the corners at the ends of the cross curve on the sides
+    /// of `piece` (left, right), `end_at` the end of `piece` on a side there with its tolerance: its contact point, or
+    /// the apex where the curve ends at one.
     ///
     /// # Cost
-    /// The deviation of a curve on a surface: a few evaluations per span of both; an evaluation per contact curve.
+    /// The deviation of a curve on a surface: a few evaluations per span of both; an evaluation per contact curve and
+    /// per end of `pcurve`.
     fn widen_to_blend(
         &mut self,
         curve: usize,
@@ -8855,8 +8864,16 @@ impl<'w> Builder<'w> {
             return None;
         }
         c.tol = larger_tolerance(c.tol, apart);
-        for (side, &corner) in corners.iter().enumerate() {
-            let (at, tol) = end_at(side);
+        // The ends of the second lane, at the corners where the cross curve starts and ends: points of the blend of
+        // `piece`, exact on it.
+        let lane_ends = [(c.start, c.t0), (c.end, c.t1)].map(|(corner, t)| {
+            (
+                corner.expect("a shared cross curve ends at the corners the piece before placed"),
+                (pcurve.eval_on(&piece.blended.surface, t), 0.0),
+            )
+        });
+        let contact_ends = [0, 1].map(|side| (corners[side], end_at(side)));
+        for (corner, (at, tol)) in lane_ends.into_iter().chain(contact_ends) {
             if compare_exact(
                 self.corners.enclose(corner, at, tol),
                 MAX_LOCAL_TOL,
@@ -13136,7 +13153,7 @@ mod tests {
         Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, beyond_vertex,
         blend_of_edge, cap_reach, change_place, changes_at_one_cross_section, cliff_support, crosses_chain_square,
         end_beyond, end_widths, first_change, in_a_point, is_own_end, left_along_edge, meets_the_extension,
-        on_edge_within, parts_on_support, support_change, surface_failure, trace, uncapped_failure,
+        on_edge_within, parts_on_support, support_change, surface_failure, trace, uncapped_failure, wedge_place,
     };
     use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::blend::sheet::AcrossTheData;
@@ -13305,12 +13322,22 @@ mod tests {
 
     /// Phase B of the blend of the cross section `section` of `edge` of `body`.
     fn traced_with(world: &World, body: BodyId, edge: EdgeId, section: BlendSection) -> Traced {
+        traced_with_options(world, body, edge, section, &BlendOptions::default())
+    }
+
+    /// Phase B of the blend of the cross section `section` of `edge` of `body` with `options`.
+    fn traced_with_options(
+        world: &World,
+        body: BodyId,
+        edge: EdgeId,
+        section: BlendSection,
+        options: &BlendOptions,
+    ) -> Traced {
         let spec = BlendChainSpec {
             edges: vec![edge],
             section: Arc::new(section),
             skip_unblendable: false,
         };
-        let options = BlendOptions::default();
         let found = chains(
             world,
             body,
@@ -13318,7 +13345,7 @@ mod tests {
             (|_| options.propagation.follows_tangents(), options.propagation.kink()),
         )
         .expect("the edge can be blended");
-        match trace(world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
+        match trace(world, &found, &[], options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("one blend overlaps nothing"),
         }
@@ -13796,6 +13823,91 @@ mod tests {
                     (tol - before[side].max(enclosed)).abs() < 1e-12,
                     "a gap of {gap}, side {side}: {tol} against {enclosed}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn the_corners_of_a_shared_joint_enclose_the_ends_of_the_lane_on_the_second_blend() {
+        // The cross curve of the joint on the blend of the second piece is that of the piece before in its own
+        // parameter: its ends lie on the second blend, not at the contact points of the second piece. Here the second
+        // lane is the cross section of the same blend a gap further along the edge, its ends that gap off the corners
+        // placed at the contact points, which do not move: each corner takes the end of the lane at its end of the
+        // cross curve into its tolerance. Without a gap (the lane ends at the contact points, as in the test above) the
+        // corners take only what the contact curves add.
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let u = piece.range.0;
+        let world = World::new();
+        let options = BlendOptions::default();
+        for gap in [0.0, JOINT_GAP] {
+            let along = Continuations::new();
+            let mut builder = Builder::new(&world, &options, &[], &[], &along);
+            let corners = [0, 1].map(|side| {
+                let end = piece.contact(side).curve.eval(u);
+                builder.corners.add(end, LINEAR_RESOLUTION, CornerOn::Nothing)
+            });
+            let curve = builder.cross_curve(piece, u, corners, SheetCurveKind::Cross);
+            let lane = piece.blended.cross(u + gap);
+            let end_at = |side: usize| (piece.contact_point(side, u), piece.contact_tolerance(side));
+            builder
+                .widen_to_blend(curve, piece, &lane, (corners, end_at))
+                .expect("a gap far below the largest local tolerance meets");
+            let c = &builder.curves[curve];
+            for (corner, t) in [(c.start, c.t0), (c.end, c.t1)] {
+                let corner = &builder.corners.corners[corner.expect("a cross curve ends at corners")];
+                let lane_end = lane.eval_on(&piece.blended.surface, t);
+                let contact = piece.contact(0).deviation.max(piece.contact(1).deviation);
+                let expected = corner.position.dist(lane_end).max(LINEAR_RESOLUTION + contact);
+                assert!(
+                    corner.tol >= corner.position.dist(lane_end) && corner.tol <= expected + 1e-12,
+                    "a gap of {gap}: {} against the end of the lane {}",
+                    corner.tol,
+                    corner.position.dist(lane_end)
+                );
+                if gap > 0.0 {
+                    assert!(
+                        corner.position.dist(lane_end) > 0.5 * gap,
+                        "the lane ends off the corner"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_ball_rolling_along_a_rim_leaves_it_as_close_to_the_rim_as_it_entered_at_every_radius() {
+        // The concave round of the edge where a column enters a ball, wider than the ball leaves room for above the
+        // bottom rim of the column: the contact curve on the side of the column runs over that rim, and the ball rolls
+        // along it. It enters the rim where the contact curve crosses it, and leaves it where its centre comes back
+        // to the side of the support ([`wedge_place`]). At both ends of the piece that rolls the direction from the rim
+        // to the centre is the normal of the side within the linear resolution over the radius: the end found by the
+        // side of the centre as close as the one found by the crossing, whatever the radius.
+        for radius in [41.0, 100.0] {
+            let mut world = World::new();
+            let (body, edge) = crate::blend_tests::ball_and_column(&mut world);
+            let traced = traced_with(&world, body, edge, BlendSection::Circular(Law::Constant(radius)));
+            let rolling: Vec<_> = traced
+                .pieces
+                .iter()
+                .flat_map(|p| (0..2).filter_map(move |side| p.rolls_on[side].map(|rim| (p, side, rim))))
+                .collect();
+            assert_eq!(rolling.len(), 1, "r = {radius}: one piece rolls along the rim");
+            for (piece, side, rim) in rolling {
+                let beyond = world
+                    .edge(rim)
+                    .lanes()
+                    .find(|l| l.face().id() != piece.supports[side])
+                    .expect("the bottom of the column beyond the rim")
+                    .face()
+                    .id();
+                for u in [piece.range.0, piece.range.1] {
+                    let [_, left, _] = wedge_place(&world, piece, side, rim, beyond, u).expect("in the wedge");
+                    assert!(
+                        left.abs() * radius <= 2.0 * LINEAR_RESOLUTION,
+                        "r = {radius}, u = {u}: the centre {left} off the normal of the side"
+                    );
+                }
             }
         }
     }

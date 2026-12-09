@@ -2024,6 +2024,112 @@ fn d_area_moved(d: f64) -> f64 {
     (chord + D_RADIUS + d) * 2.0 * half + big * big * (2.0 * gamma - sin(2.0 * gamma)) / 2.0
 }
 
+/// The radius of the half disc of [`half_disc_boss`].
+const HALF_DISC_RADIUS: f64 = 5.0;
+
+/// The height of the boss of [`half_disc_boss`] over the floor.
+const HALF_DISC_HEIGHT: f64 = 10.0;
+
+/// A half disc of radius 5 about the origin, x ≥ 0, extruded 10 high from z = 0, as a boss on the block of
+/// [`d_boss`], with the foot of its arc on the floor z = 0. Its flat side lies in the plane x = 0 through the axis of
+/// the arc: the plane of the cross section of the foot at both its ends.
+pub(crate) fn half_disc_boss(world: &mut World) -> (BodyId, EdgeId) {
+    let body = block(
+        world,
+        1,
+        Vec3::new(-D_FLOOR_HALF, -D_FLOOR_HALF, -5.0),
+        Vec3::new(D_FLOOR_HALF, D_FLOOR_HALF, 0.0),
+    );
+    let (top, bottom) = (
+        Vec3::new(0.0, HALF_DISC_RADIUS, 0.0),
+        Vec3::new(0.0, -HALF_DISC_RADIUS, 0.0),
+    );
+    let half_disc = [ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(
+                    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+                    HALF_DISC_RADIUS,
+                )),
+                t0: -PI / 2.0,
+                t1: PI / 2.0,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            },
+            segment(top, bottom, 2),
+        ],
+        corners: vec![bottom, top],
+    }];
+    let boss = extruded(world, 2, 0.0, &half_disc, HALF_DISC_HEIGHT);
+    world.boolean(body, &[boss], BoolOp::Unite).expect("the boss");
+    name_all(world);
+    let foot = world
+        .body(body)
+        .edges()
+        .find(|e| matches!(e.curve(), Curve::Circle(_)) && e.middle().z.abs() < 1e-9)
+        .map(|e| e.id())
+        .expect("the foot of the arc");
+    (body, foot)
+}
+
+#[test]
+fn the_round_of_the_arc_foot_of_a_half_disc_boss_ends_in_the_plane_of_its_flat_side_at_every_radius() {
+    // The flat side x = 0 of the boss is the plane of the cross section of the foot at both its ends. Beside the
+    // corners the floor goes on behind them, and the continuation of the foot of the flat side, x = 0 beyond |y| = 5,
+    // runs inside the floor: the ball touches the floor there at |y| = 5 + r, in the cross section, and the flat side
+    // grows down to the round, no end face. The round adds the spandrel of area r²·(1 − π/4), whose first moment about
+    // the wall is r³·(5/6 − π/4), turned by π about the axis of the arc (Pappus). Radii from a tenth of the half disc
+    // to nearly the height of the boss.
+    for r in [0.5, 2.0, 5.0, 6.0, 9.0] {
+        let mut world = World::new();
+        let (body, foot) = half_disc_boss(&mut world);
+        let faces = world.body(body).faces().count();
+        let result = fillet(&mut world, body, &[(vec![foot], r)]).expect("the flat side caps the round");
+        assert_eq!(result.faces.len(), 1, "r = {r}: the round alone");
+        assert_eq!(world.body(body).faces().count(), faces + 1, "r = {r}");
+        let spandrel = r * r * (1.0 - PI / 4.0);
+        let moment = r * r * r * (5.0 / 6.0 - PI / 4.0);
+        let added = PI * (HALF_DISC_RADIUS * spandrel + moment);
+        let floor = 4.0 * D_FLOOR_HALF * D_FLOOR_HALF * 5.0;
+        let boss = PI * HALF_DISC_RADIUS * HALF_DISC_RADIUS / 2.0 * HALF_DISC_HEIGHT;
+        assert_valid_with_volume(&mut world, body, floor + boss + added);
+    }
+}
+
+/// The radius of the ball of [`ball_and_column`], whose surface passes through the origin.
+const BALL_RADIUS: f64 = 30.0;
+
+/// The radius of the column of [`ball_and_column`].
+const COLUMN_RADIUS: f64 = 18.0;
+
+/// How far the axis of the column of [`ball_and_column`] lies from the origin along x.
+const COLUMN_OFFSET: f64 = 3.0;
+
+/// The length of the column of [`ball_and_column`] along −y.
+const COLUMN_LENGTH: f64 = 60.0;
+
+/// A ball of radius 30 about (−30, 0, 0) united with a column of radius 18 whose axis runs from (3, 0, 0) along −y,
+/// 60 long: its top in the plane of symmetry y = 0 of the ball, its bottom rim at y = −60 away from it. The edge where
+/// the side of the column enters the ball, the curve x = −(315 + y²)/66 down to y = −26 at x = −15, from one point of
+/// the top rim of the column to the other.
+pub(crate) fn ball_and_column(world: &mut World) -> (BodyId, EdgeId) {
+    let body = boolean_tests::ball(world, 1, Vec3::new(-BALL_RADIUS, 0.0, 0.0), BALL_RADIUS);
+    let frame = Frame::new(Vec3::new(COLUMN_OFFSET, 0.0, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
+    let column = column_on(world, 2, frame, COLUMN_RADIUS, COLUMN_LENGTH);
+    world.boolean(body, &[column], BoolOp::Unite).expect("the column");
+    name_all(world);
+    let edge = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            e.faces().any(|f| matches!(f.surface(), Surface::Sphere(_)))
+                && e.faces().any(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        })
+        .map(|e| e.id())
+        .expect("the edge between the ball and the side of the column");
+    (body, edge)
+}
+
 #[test]
 fn rounds_of_the_foot_of_a_d_shaped_boss_meet_in_mitres_on_the_floor() {
     // The four edges of the foot with r = 5, concave: at every corner of the D the contact curves on the floor cross,
