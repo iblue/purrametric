@@ -978,7 +978,8 @@ fn plain_blend(
 
 /// The blend where it fails on the older rounds `rounds` in the way of its ball: those rounds taken out of the body
 /// ([`reblend::unblend`]), the blend on the sharp edges under them, then each of those rounds built again on the result
-/// as one more round of this operation, with the name of its old face. See the module [`reblend`]. None if they cannot
+/// as one more round of this operation, with the name of its old face (a face of the band of a run that of the old face
+/// at its place, [`reblend::name_parts`]). See the module [`reblend`]. None if they cannot
 /// be taken out or a round fails: the older rounds do not explain the failure of the plain blend then, which the caller
 /// keeps.
 ///
@@ -1067,6 +1068,7 @@ fn re_blend(
         met_opposite_round,
     )
     .ok()?;
+    reblend::name_parts(world, input, &result.faces, &unblended.spines);
     merge_passed_vertices(world, body, input);
     Some(result)
 }
@@ -1118,7 +1120,7 @@ fn spine_rounds(
                 edges: s.edges.clone(),
                 section: section.clone(),
                 skip_unblendable: false,
-                courses: SectionCourses::default(),
+                courses: s.section_courses(world),
             })
             .collect();
         let alone = (|_| false, kink);
@@ -1155,7 +1157,8 @@ fn merge_passed_vertices(world: &mut World, body: BodyId, input: &World) {
 /// order of `spines` ([`spine_rounds`]), each blend along its own edges only; where blends meet at a vertex whose
 /// edges they all are, they cut each other in a mitre, as blends taken out without a corner face met. Every face of
 /// the blend of a spine carries the name of the spine: the face along its edges and an end face where nothing caps it;
-/// the namer at the end of the feature tells apart faces of one name.
+/// a face of the run of a course the name of the face of the old run at its place ([`reblend::name_parts`]); the namer
+/// at the end of the feature tells apart faces of one name.
 ///
 /// # Parameters
 /// - `world`: the world of `body`, changed in place.
@@ -1210,6 +1213,7 @@ pub(crate) fn blend_again(
             &mut None,
             &Cell::new(false),
         )?;
+        reblend::name_parts(world, &input, &result.faces, spines);
         merge_passed_vertices(world, body, &input);
         Ok(result)
     })

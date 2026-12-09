@@ -1,0 +1,20 @@
+description = "Bug report 2026-12-09-185232: the ball and cylinder of report 185126 with the variable round between them, the ball moved out by 2. The report said moving the ball out crashed the kernel in the tessellation. The round is taken out as one band, the ball moved and the round built again with its course at the same shares of its run: the same as moving the ball before rounding."
+
+# Checked by hand: the same part with the face moved before the round (the general case of the rule) gives the
+# same faces with the same names, edges and vertices, volume 184269.437704, area 18870.411868 and centroid to 1e-12.
+# The ball of radius 31.194827 about (−29.194827, 0, 0) united with the cylinder of radius 18.530048 about the line
+# x = 3.104907, z = 0 from y = −60 to 0 is 184134.9 sharp by the numeric integral of the union; the concave round of
+# 1, 2 at the middle and 6 along the edge between ball and side of the cylinder, capped by the end of the cylinder at
+# y = 0, adds 134.5, as it adds 140.5 to the part before the move (the angle between ball and side sets how much).
+# The round comes back in two faces split at the middle control place, each with the name it had before the move.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 6
+edges = 10
+vertices = 6
+genus = 0
+volume = 184269.4377039638
+area = 18870.411867586718
+centroid = [-18.740975322497, -10.126574502676984, -0.006129396345343041]
