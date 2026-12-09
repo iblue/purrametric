@@ -6602,7 +6602,7 @@ pub(crate) mod tests {
     }
 
     /// The volumes of the bodies of the last state of a translation, sorted.
-    pub(super) fn volumes(translation: &Translation) -> Vec<f64> {
+    pub(crate) fn volumes(translation: &Translation) -> Vec<f64> {
         let state = translation.part.current();
         let mut volumes: Vec<f64> = state
             .bodies()

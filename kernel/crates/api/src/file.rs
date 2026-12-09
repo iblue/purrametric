@@ -29,16 +29,16 @@ use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
-    DeleteFaceFeature, DeleteFaceOption, Draft, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent,
-    ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature, FilletSet,
-    HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide,
-    KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary,
-    MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, MoveFaceFeature, OffsetSurfaceFeature, Overflow, Part,
-    PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
-    PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed,
-    SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature,
-    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
-    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    DeleteFaceFeature, DeleteFaceOption, Draft, DraftFeature, EndCondition, EndObject, ExtendSurfaceFeature,
+    ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature,
+    FilletSet, HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature,
+    HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis,
+    MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, MoveFaceFeature, OffsetSurfaceFeature,
+    Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent,
+    RevolveFeature, Seed, SketchFeature, SketchPlacement, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature,
+    ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -637,6 +637,20 @@ enum FeatureFile {
         /// Into the material; not written where the faces move out of it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         flip: bool,
+    },
+    Draft {
+        name: NameIndex,
+        suppressed: bool,
+        neutral: PlaneChoiceFile,
+        faces: Vec<ReferenceFile>,
+        /// In rad.
+        angle: f64,
+        /// The pull reversed; not written where it runs by its rule.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+        /// The smooth closure drafted as well; not written where only the faces chosen are.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        propagate: bool,
     },
     SplitLine {
         name: NameIndex,
@@ -3073,6 +3087,15 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             distance: f.distance(),
             flip: f.flip(),
         },
+        Feature::Draft(f) => FeatureFile::Draft {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            neutral: choice_file(f.neutral(), table),
+            faces: f.faces().iter().map(|r| reference(r, table)).collect(),
+            angle: f.angle(),
+            flip: f.flip(),
+            propagate: f.propagate(),
+        },
         Feature::SplitLine(f) => FeatureFile::SplitLine {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -4982,6 +5005,29 @@ impl NameReader<'_> {
                 let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
                 Feature::MoveFace(MoveFaceFeature::new(self.at(*name)?, faces, *distance, *flip))
             }
+            FeatureFile::Draft {
+                name,
+                neutral,
+                faces,
+                angle,
+                flip,
+                propagate,
+                ..
+            } => {
+                if faces.is_empty() {
+                    return Err(Refusal::BadRequest("a draft feature without a face".to_string()));
+                }
+                let neutral = self.choice(neutral)?;
+                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                Feature::Draft(DraftFeature::new(
+                    self.at(*name)?,
+                    neutral,
+                    faces,
+                    *angle,
+                    *flip,
+                    *propagate,
+                ))
+            }
             FeatureFile::SplitLine { name, sketch, .. } => {
                 Feature::SplitLine(SplitLineFeature::new(self.at(*name)?, self.reference(sketch)?))
             }
@@ -5091,6 +5137,7 @@ impl NameReader<'_> {
         | FeatureFile::Thicken { suppressed, .. }
         | FeatureFile::Hollow { suppressed, .. }
         | FeatureFile::MoveFace { suppressed, .. }
+        | FeatureFile::Draft { suppressed, .. }
         | FeatureFile::SplitLine { suppressed, .. }
         | FeatureFile::Subd { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;

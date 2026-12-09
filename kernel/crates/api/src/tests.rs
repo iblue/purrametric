@@ -6917,6 +6917,91 @@ fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
 }
 
 #[test]
+fn faces_are_drafted_by_a_feature_that_keeps_their_names_and_survives_the_file() {
+    // The block 20 × 10 × 10 with its sides drafted by 3° about the top plane: the solid keeps its name and its faces
+    // with theirs. The reversed pull and the propagation are written only where they are on.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, faces) = (views[0].bodies[0].name, views[0].bodies[0].faces.clone());
+    let lid = face_named(&ui, &views[0], "· End(");
+    let sides: Vec<NameId> = faces
+        .iter()
+        .copied()
+        .filter(|&f| ui.text(f).contains("· Side("))
+        .collect();
+    assert_eq!(sides.len(), 4);
+    let top = PlaneChoice::Base { plane: BasePlane::Top };
+    let drafted = |faces: Vec<NameId>, angle: f64, flip: bool, propagate: bool| FeatureSpec::Draft {
+        neutral: top,
+        faces,
+        angle,
+        flip,
+        propagate,
+    };
+    let angle = 3f64.to_radians();
+
+    for (spec, code) in [
+        (
+            drafted(sides.clone(), 0.0, false, false),
+            "Parameter.DraftAngleOutOfRange",
+        ),
+        (drafted(vec![lid], angle, false, false), "Parameter.NoNeutralCurve"),
+    ] {
+        let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }));
+        let FeatureStatus::Failed { error } = &failed.features[2].status else {
+            panic!("{:?}", failed.features[2].status);
+        };
+        assert_eq!(error.code, code);
+    }
+
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: drafted(Vec::new(), angle, false, false),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let mut feature: Option<NameId> = None;
+    for (flip, propagate) in [(false, false), (true, true)] {
+        let spec = drafted(sides.clone(), angle, flip, propagate);
+        let edit = match feature {
+            None => FeatureEdit::Insert { spec: spec.clone() },
+            Some(feature) => FeatureEdit::Replace {
+                feature,
+                spec: spec.clone(),
+            },
+        };
+        let (built, views) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+        assert_eq!(built.features[2].status, FeatureStatus::Ok);
+        assert_eq!(built.features[2].spec, spec);
+        assert_eq!(ui.text(built.features[2].name), "Draft 1");
+        feature = Some(built.features[2].name);
+        assert_eq!(views[0].bodies.len(), 1);
+        assert_eq!(views[0].bodies[0].name, body);
+        let mut kept = views[0].bodies[0].faces.clone();
+        kept.sort();
+        let mut before = faces.clone();
+        before.sort();
+        assert_eq!(kept, before, "every face keeps its name");
+
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(r#""type":"draft""#));
+        assert_eq!(content.contains(r#""flip":true"#), flip, "{content}");
+        assert_eq!(content.contains(r#""propagate":true"#), propagate, "{content}");
+        let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(reopened.features.len(), 3);
+        assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+        assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    }
+}
+
+#[test]
 fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_from_its_image() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);

@@ -7,7 +7,6 @@
 //! taper ([`Draft`]).
 
 use std::cmp::Ordering;
-use std::f64::consts::FRAC_PI_2;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
@@ -258,20 +257,7 @@ impl Draft {
             angle.is_finite(),
             "the draft angle of an extrusion is finite, got {angle}"
         );
-        let inside = compare_exact(
-            angle,
-            0.0,
-            "an angle as the user gave it, checked against the rule of the parameter: at 0 there is no draft",
-        ) == Ordering::Greater
-            && compare_exact(
-                angle,
-                FRAC_PI_2,
-                "an angle as the user gave it, checked against the rule of the parameter: at a right angle the side \
-                 lies in the start plane",
-            ) == Ordering::Less;
-        if !inside {
-            return Err(ParameterError::DraftAngleOutOfRange { angle });
-        }
+        ParameterError::check_draft_angle(angle)?;
         let rate = tan(angle);
         Ok(if self.outward { rate } else { -rate })
     }

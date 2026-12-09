@@ -202,6 +202,29 @@ impl<'a> Regeneration<'a> {
         Ok(bodies)
     }
 
+    /// The faces the references at `indices` resolve to, each with [`Need::Many`], double hits removed, in the order
+    /// of the references and of their hits: the faces a feature chose.
+    ///
+    /// # Preconditions
+    /// The references at `indices` are references to faces.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a reference that does not resolve.
+    pub(crate) fn resolve_faces(&mut self, indices: Range<usize>) -> Result<Vec<FaceId>, FeatureError> {
+        let mut faces: Vec<FaceId> = Vec::new();
+        for index in indices {
+            for hit in self.resolve(index, EntityKind::Face, Need::Many)?.hits {
+                let Located::Face(face) = hit else {
+                    panic!("a reference to a face resolves to faces");
+                };
+                if !faces.contains(&face) {
+                    faces.push(face);
+                }
+            }
+        }
+        Ok(faces)
+    }
+
     /// A boolean on the world of the state, followed by merging the faces it left side by side on one surface
     /// across [`BooleanResult::edges`] ([`OperationsWorld::merge_faces_along`]), of which the result keeps those that the
     /// merging left; its error translated into the error of the

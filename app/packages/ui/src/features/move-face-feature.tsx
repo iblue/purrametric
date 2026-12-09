@@ -1,7 +1,7 @@
 // The move face feature: faces of solids moved along their normals by a distance, out of the material or into it. The
 // faces around them follow, and every face keeps its name. Where the faces meet again and whether they still do, the
 // kernel decides.
-import { type AppState, inputView } from '@purrametric/store';
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
@@ -13,6 +13,7 @@ import {
   ON_FEATURES_TAB,
   openPage,
   pickedSolid,
+  selectedSolidFaces,
   type SpecOf,
 } from './feature-module';
 
@@ -45,8 +46,7 @@ function complete(spec: MoveFaceSpec): boolean {
  * None.
  */
 export function newMoveFace(state: AppState): MoveFaceSpec {
-  const view = inputView(state);
-  const faces = state.selection.filter((name) => view.faces.has(name) && pickedSolid({ kind: 'face', name }, state));
+  const faces = selectedSolidFaces(state);
   return { type: 'moveFace', faces, distance: DEFAULT_MOVE_DISTANCE, flip: false };
 }
 

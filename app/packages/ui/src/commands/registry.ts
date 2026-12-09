@@ -902,7 +902,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
 const TOOLS_ON_PAGES: ReadonlySet<EvaluateTool> = new Set([
   'section',
   'zebra',
-  'draft',
+  'draftAnalysis',
   'curvature',
   'comb',
   'continuity',
@@ -912,7 +912,7 @@ const TOOLS_ON_PAGES: ReadonlySet<EvaluateTool> = new Set([
 function openedDisplay(tool: EvaluateTool, uiState: UiState, state: AppState): Partial<UiState> {
   switch (tool) {
     case 'zebra':
-    case 'draft':
+    case 'draftAnalysis':
     case 'curvature':
       return { faceAnalysis: tool };
     case 'section':
@@ -958,7 +958,7 @@ const EVALUATE_COMMANDS: readonly Command[] = [
   evaluateCommand('massProperties', 'massProperties', 'command.massProperties', 'tip.massProperties'),
   evaluateCommand('section', 'section', 'command.section', 'tip.section'),
   evaluateCommand('zebra', 'zebra', 'command.zebra', 'tip.zebra'),
-  evaluateCommand('draft', 'draft', 'command.draft', 'tip.draft'),
+  evaluateCommand('draftAnalysis', 'draftAnalysis', 'command.draftAnalysis', 'tip.draftAnalysis'),
   evaluateCommand('curvature', 'curvature', 'command.curvature', 'tip.curvature'),
   evaluateCommand('comb', 'comb', 'command.comb', 'tip.comb'),
   evaluateCommand('continuity', 'continuity', 'command.continuity', 'tip.continuity'),
@@ -1089,8 +1089,8 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
     panel({
       id: 'analyze',
       label: 'panel.analyze',
-      sections: [['zebra', 'draft', 'curvature', 'comb', 'continuity']],
-      promoted: ['zebra', 'draft', 'curvature'],
+      sections: [['zebra', 'draftAnalysis', 'curvature', 'comb', 'continuity']],
+      promoted: ['zebra', 'draftAnalysis', 'curvature'],
     }),
     panel({
       id: 'display',

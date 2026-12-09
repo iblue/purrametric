@@ -486,18 +486,18 @@ impl BlendSection {
     }
 }
 
-/// The side of a surface on which the centre of the cross section lies, relative to the normal of the surface (not
-/// to the facing of a face).
+/// A side of a surface relative to its normal (not to the facing of a face): the side on which the centre of the cross
+/// section of a blend lies, the side out of the material of a face that is drafted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NormalSide {
-    /// The centre lies on the side the normal points to.
+    /// The side the normal points to.
     Positive,
-    /// The centre lies on the other side.
+    /// The other side.
     Negative,
 }
 
 impl NormalSide {
-    /// σ of the offset: 1 for `Positive`, −1 for `Negative`.
+    /// σ of the side: 1 for `Positive`, −1 for `Negative`, e.g. the sign of an offset towards it.
     pub fn sign(self) -> f64 {
         match self {
             NormalSide::Positive => 1.0,

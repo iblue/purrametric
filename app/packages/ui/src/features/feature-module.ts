@@ -361,6 +361,18 @@ export function pickedSolid(hit: PickedObject, state: AppState): NameId | null {
 }
 
 /**
+ * The selected faces of solids of the input, in the order of the selection: those a new feature that changes faces of
+ * solids starts with.
+ *
+ * # Preconditions
+ * None.
+ */
+export function selectedSolidFaces(state: AppState): NameId[] {
+  const view = inputView(state);
+  return state.selection.filter((name) => view.faces.has(name) && pickedSolid({ kind: 'face', name }, state) !== null);
+}
+
+/**
  * The bodies a new feature that copies bodies starts with (a mirror, a pattern): those of the selected faces, each
  * once, or the one body of the part if no face of a body is selected.
  *

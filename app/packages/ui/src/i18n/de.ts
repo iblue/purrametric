@@ -246,6 +246,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Aus einem Volumenkörper Wände einer Dicke machen, offen an den gewählten Flächen oder geschlossen um einen Hohlraum.',
   'tip.moveFace':
     'Flächen eines Volumenkörpers entlang ihrer Normalen um einen Abstand verschieben; die Flächen um sie folgen.',
+  'tip.draft':
+    'Flächen eines Volumenkörpers um einen Winkel gegen eine Entformungsrichtung neigen, um die Linie, in der sie eine neutrale Ebene schneiden.',
   'tip.planarSurface':
     'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen und Kanten von Körpern.',
   'tip.meowNurbs':
@@ -866,6 +868,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'moveFace.reverse': 'Ins Material',
   'moveFace.reverseHint':
     'Aus: Die Flächen wandern nach außen und fügen Material hinzu. An: Sie wandern nach innen und nehmen es weg.',
+  'draft.section': 'Formschräge',
+  'draft.neutral': 'Neutrale Ebene',
+  'draft.neutralHint':
+    'Eine ebene Fläche oder eine Ebene wählen. Wo die Flächen sie schneiden, behalten sie ihre Größe.',
+  'draft.faces': 'Zu neigende Flächen',
+  'draft.facesHint': 'Flächen von Volumenkörpern wählen.',
+  'draft.angle': 'Formschrägenwinkel',
+  'draft.reversePull': 'Entformungsrichtung umkehren',
+  'draft.propagate': 'Tangential fortsetzen',
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
@@ -1505,6 +1516,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.EveryFaceOpen': 'Jede Fläche von {o0} ist geöffnet: Es bleibt keine Fläche, die zur Wand wird.',
   'error.Parameter.NothingLeft': 'Von {o0} bleibt nichts übrig.',
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; hier werden nur Volumenkörper genommen.',
+  'error.Parameter.NoNeutralCurve':
+    '{o0} erreicht die neutrale Ebene nicht: Es gibt nichts, um das sie sich neigen ließe.',
+  'error.Parameter.NotDraftable':
+    '{o0} lässt sich nicht neigen: Nur Ebenen und Zylinder, Kegel und entlang der Entformungsrichtung extrudierte Flächen lassen sich neigen.',
   'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
   'error.Parameter.NothingTrimmed': 'Nichts wurde getrimmt: Das Werkzeug schneidet {o0} nicht.',
   'error.Parameter.NoContact': 'Der Körper von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
@@ -1920,8 +1935,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Modell an einer Ebene aufschneiden, um hineinzusehen. Der Schnitt bleibt, bis er ausgeschaltet wird.',
   'command.zebra': 'Zebrastreifen',
   'tip.zebra': 'Streifen auf den Flächen spiegeln: Knicke brechen sie, Sprünge der Krümmung knicken sie.',
-  'command.draft': 'Formschräge',
-  'tip.draft': 'Die Flächen nach ihrer Formschräge gegen eine Entformungsrichtung einfärben.',
+  'command.draftAnalysis': 'Formschräge',
+  'tip.draftAnalysis': 'Die Flächen nach ihrer Formschräge gegen eine Entformungsrichtung einfärben.',
   'command.curvature': 'Krümmung',
   'tip.curvature': 'Die Flächen nach ihrer Krümmung einfärben.',
   'command.comb': 'Krümmungskamm',
@@ -1950,11 +1965,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'zebra.width': 'Dunkler Anteil (%)',
   'zebra.turned': 'Streifen drehen',
   'zebra.light': 'Licht',
-  'draft.pull': 'Entformungsrichtung',
-  'draft.angle': 'Formschräge',
-  'draft.positive': 'Positive Schräge',
-  'draft.negative': 'Negative Schräge',
-  'draft.needed': 'Schräge fehlt',
+  'draftAnalysis.pull': 'Entformungsrichtung',
+  'draftAnalysis.angle': 'Formschräge',
+  'draftAnalysis.positive': 'Positive Schräge',
+  'draftAnalysis.negative': 'Negative Schräge',
+  'draftAnalysis.needed': 'Schräge fehlt',
   'curvature.quantity': 'Größe',
   'curvature.gaussian': 'Gaußsche',
   'curvature.mean': 'Mittlere',

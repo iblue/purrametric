@@ -13,6 +13,7 @@ import { CHAMFER_FEATURE } from './chamfer-feature';
 import { CIRCULAR_PATTERN_FEATURE } from './circular-pattern-feature';
 import { DELETE_BODY_FEATURE } from './delete-body-feature';
 import { DELETE_FACE_FEATURE } from './delete-face-feature';
+import { DRAFT_FEATURE } from './draft-feature';
 import { EXTEND_SURFACE_FEATURE } from './extend-surface-feature';
 import { OFFSET_SURFACE_FEATURE } from './offset-surface-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
@@ -73,6 +74,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   chamfer: CHAMFER_FEATURE,
   hollow: HOLLOW_FEATURE,
   moveFace: MOVE_FACE_FEATURE,
+  draft: DRAFT_FEATURE,
   offsetSurface: OFFSET_SURFACE_FEATURE,
   extendSurface: EXTEND_SURFACE_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
@@ -126,6 +128,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.hollow, spec);
     case 'moveFace':
       return apply(FEATURES.moveFace, spec);
+    case 'draft':
+      return apply(FEATURES.draft, spec);
     case 'plane':
       return apply(FEATURES.plane, spec);
     case 'point':

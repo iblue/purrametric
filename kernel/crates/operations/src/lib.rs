@@ -29,6 +29,7 @@ mod blend;
 mod boolean;
 mod chains;
 mod delete;
+mod draft;
 mod drafted;
 mod extend;
 mod import;
@@ -58,6 +59,7 @@ pub use blend::{
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use chains::{BoundaryChain, ChainBranch};
+pub use draft::DraftError;
 pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
@@ -79,6 +81,7 @@ pub use thicken::{ThickenCell, ThickenError, Thickened};
 use std::fmt::Debug;
 
 use pm_errors::{Bug, BugKind};
+use pm_geometric_algorithms::Draft;
 use pm_geometry::{Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{Transform, Vec2, Vec3};
@@ -1834,6 +1837,74 @@ pub trait OperationsWorld {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, SolidOffsetError>;
 
+    /// Drafts the faces `faces` of the solid `body` about the neutral plane of `draft`: each is replaced by its drafted
+    /// surface, the ruled surface through the curve in which its rulings meet the plane whose rulings make the draft
+    /// angle with the pull and lean into the material along it, each point carried along its ruling onto it
+    /// ([`GeometricAlgorithmsSurface::drafted`](pm_geometric_algorithms::GeometricAlgorithmsSurface::drafted), the side
+    /// out of the material from the facing of the face, the decisions with the linear resolution). Every other face
+    /// stays where it is. The local operation ([`OperationsWorld::offset_solid`]) with those images decides every edge
+    /// and vertex: an edge on the neutral plane stays, the faces around the drafted ones grow or shrink to meet them,
+    /// and a face that the drafted ones close over vanishes.
+    ///
+    /// # Parameters
+    /// - `body`: the solid.
+    /// - `faces`: the faces to draft, of `body`.
+    /// - `draft`: the neutral plane, the pull and the draft angle.
+    /// - `name`: the names of the new bodies, faces and step faces, as for [`OperationsWorld::offset_solid`].
+    ///
+    /// # Returns
+    /// The new solids, as [`OperationsWorld::offset_solid`] gives them; `body` stays.
+    ///
+    /// # Preconditions
+    /// `body` is a solid of this world; every face of `faces` is one of its faces.
+    ///
+    /// # Errors
+    /// [`DraftError::NoNeutralCurve`] and [`DraftError::NotDraftable`] with the first face whose surface has no drafted
+    /// surface, before anything changes; [`DraftError::Offset`] with the error of the local operation. The world is
+    /// unchanged then.
+    ///
+    /// # Cost
+    /// Per face its drafted surface, then that of [`OperationsWorld::offset_solid`], in which the plan proves each
+    /// drafted surface regular over what its face needs.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::Draft;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_oriented_geometry::prelude::*;
+    /// use pm_topology::{Facing, World};
+    ///
+    /// // A plate of 10 × 10 × 3 standing on z = 0, its four sides drafted by 5° about the ground with the pull up: a
+    /// // frustum whose top is 10 − 2 · 3 · tan 5° wide.
+    /// let name = |n: u32| Name::numbered(None, Token::Draft, n);
+    /// let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(Surface::Plane(ground), &[corners.to_vec()], Facing::Outward, name(1), name(2))
+    ///     .expect("corners apart");
+    /// let plate = world.thicken(sheet, 3.0, 0.0, |_| name(3)).expect("a flat sheet").body;
+    /// let sides: Vec<_> =
+    ///     world.body(plate).faces().filter(|f| f.normal(f.inner_point()).z.abs() < 0.5).map(|f| f.id()).collect();
+    /// let draft = Draft::new(Vec3::ZERO, Vec3::Z, 5f64.to_radians());
+    /// let drafted = world.draft_faces(plate, &sides, &draft, |_| name(4)).expect("a frustum");
+    /// let (a, b) = (10.0, 10.0 - 6.0 * 5f64.to_radians().tan());
+    /// let volume = world.body(drafted[0]).mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - (a * a + a * b + b * b)).abs() < 1e-6);
+    /// ```
+    fn draft_faces(
+        &mut self,
+        body: BodyId,
+        faces: &[FaceId],
+        draft: &Draft,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Vec<BodyId>, DraftError>;
+
     /// The solid `outer` without the solid `inner`, where `inner` lies in it and their boundaries meet only where a face
     /// of `inner` lies in the interior of one of `outer`, on its surface with its facing: built from the faces of both,
     /// without cutting any. The special case of [`OperationsWorld::boolean`] with [`BoolOp::Subtract`] in which nothing
@@ -2487,6 +2558,16 @@ impl OperationsWorld for World {
         solid_offset::offset_solid(self, body, image, name)
     }
 
+    fn draft_faces(
+        &mut self,
+        body: BodyId,
+        faces: &[FaceId],
+        draft: &Draft,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Vec<BodyId>, DraftError> {
+        draft::draft_faces(self, body, faces, draft, name)
+    }
+
     fn subtract_nested(&mut self, outer: BodyId, inner: BodyId) -> bool {
         nested::subtract_nested(self, outer, inner)
     }
@@ -2589,6 +2670,8 @@ mod boolean_tests;
 mod curve_sweep_tests;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod draft_tests;
 #[cfg(test)]
 mod drafted_tests;
 #[cfg(test)]

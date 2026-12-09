@@ -1110,6 +1110,54 @@ impl Surface {
         }
     }
 
+    /// True if the surface is proven defined and regular over the whole of `region`: its domain holds the region
+    /// ([`Domain::is_whole`]: no end and no pole within it), and where its type can fold ([`Surface::can_fold`]) the
+    /// proof of the type holds: a sweep surface lies on the side of its folds on which its spine lies
+    /// ([`SweepSurface::runs_forward_over`]), an offset surface clears the centres of curvature of its base
+    /// ([`OffsetSurface::is_regular_over`]). A blend, a loft, a guided loft and a straight surface have no such proof
+    /// and are not proven. For whoever takes a surface where a face needs it without a face lying on it there, e.g. the
+    /// base of the image of a face under a local operation; the surface of a face is regular where the face lies, by
+    /// its creator.
+    ///
+    /// # Returns
+    /// False is no proof that the surface ends or folds within the region.
+    ///
+    /// # Preconditions
+    /// `region` is bounded and not empty.
+    ///
+    /// # Cost
+    /// The domain; for a sweep surface or an offset surface its proof.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cone, Frame, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // A cone of radius 2 at v = 0 and half angle 0.5 has its apex at v = −2 / sin 0.5 ≈ −4.17.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cone = Surface::Cone(Cone::new(frame, 2.0, 0.5));
+    /// let region = |v0: f64| Box2::new(Vec2::new(0.0, v0), Vec2::new(1.0, 1.0));
+    /// assert!(cone.is_proven_regular_over(region(-4.0)));
+    /// assert!(!cone.is_proven_regular_over(region(-5.0)));
+    /// ```
+    pub fn is_proven_regular_over(&self, region: Box2) -> bool {
+        if !self.domain(region).is_whole(region) {
+            return false;
+        }
+        match self {
+            Surface::Sweep(sweep) => sweep.runs_forward_over(region),
+            Surface::Offset(offset) => offset.is_regular_over(region),
+            Surface::Blend(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Straight(_) => false,
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_) => true,
+        }
+    }
+
     /// The move along a pole by which the boundary of a region in the parameter plane runs from `end`, where one of
     /// its curves ends, to `next`, where the next begins: along the coordinate that contracts at the pole, less than a
     /// period, the way that keeps the region on its left (`left`) or on its right.
@@ -3463,6 +3511,50 @@ mod tests {
             crate::loft_surface::LoftBlend::new(&[0.0, 2.0]),
         )));
         assert!(loft.can_fold());
+    }
+
+    #[test]
+    fn a_surface_is_proven_regular_within_its_domain_and_by_the_proof_of_a_type_that_can_fold() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let region = |u: (f64, f64), v: (f64, f64)| Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1));
+        // Every type that cannot fold, within its domain.
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        let regular = [
+            Surface::Plane(Plane::new(frame)),
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            Surface::Sphere(Sphere::new(frame, 2.0)),
+            Surface::Torus(Torus::new(frame, 3.0, 1.0)),
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z))),
+        ];
+        assert!(
+            regular
+                .iter()
+                .all(|s| s.is_proven_regular_over(region((0.0, 1.0), (0.2, 1.0))))
+        );
+        // A cone of radius 1 and half angle 0.5 ends at its apex, v = −1 / sin 0.5 ≈ −2.09.
+        let cone = Surface::Cone(Cone::new(frame, 1.0, 0.5));
+        assert!(cone.is_proven_regular_over(region((0.0, 1.0), (-2.0, 1.0))));
+        assert!(!cone.is_proven_regular_over(region((0.0, 1.0), (-2.5, 1.0))));
+        // A segment across a circle of radius 2: short of its centre, and through it.
+        let spine = crate::Curve::Circle(crate::Circle::new(frame, 2.0));
+        let line = crate::Curve::Line(crate::Line::new(Vec3::new(2.0, 0.0, 0.0), -Vec3::X));
+        let sweep = Surface::Sweep(Arc::new(crate::SweepSurface::new(
+            line,
+            spine,
+            Vec3::Z,
+            0.0,
+            crate::Twist::Rate(0.0),
+        )));
+        assert!(sweep.is_proven_regular_over(region((0.0, 1.5), (-1.0, 1.0))));
+        assert!(!sweep.is_proven_regular_over(region((0.0, 3.0), (-1.0, 1.0))));
+        // An offset of the extrusion of the circle of radius 3 outwards by 1, and inwards by 4 beyond its axis.
+        let tube = &regular[4];
+        let offset = |d: f64| Surface::Offset(Arc::new(OffsetSurface::on(tube.clone(), d).expect("an offset")));
+        assert!(offset(1.0).is_proven_regular_over(region((0.0, 1.0), (0.0, 1.0))));
+        assert!(!offset(-4.0).is_proven_regular_over(region((0.0, 1.0), (0.0, 1.0))));
+        // A blend has no proof of its own here.
+        let round = crate::test_support::blend_fixtures::box_round();
+        assert!(!Surface::Blend(Arc::new(round)).is_proven_regular_over(region((1.0, 2.0), (-0.5, 0.5))));
     }
 
     #[test]

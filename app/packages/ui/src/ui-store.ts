@@ -297,7 +297,7 @@ export type EvaluateTool =
   | 'massProperties'
   | 'section'
   | 'zebra'
-  | 'draft'
+  | 'draftAnalysis'
   | 'curvature'
   | 'comb'
   | 'continuity'
@@ -310,7 +310,7 @@ export const EVALUATE_TOOLS: readonly EvaluateTool[] = [
   'massProperties',
   'section',
   'zebra',
-  'draft',
+  'draftAnalysis',
   'curvature',
   'comb',
   'continuity',
@@ -331,8 +331,8 @@ export function isEvaluateTool(value: unknown): value is EvaluateTool {
   return EVALUATE_TOOLS.some((tool) => tool === value);
 }
 
-/** The analyses that colour the faces, one at a time. */
-export type FaceAnalysisKind = 'zebra' | 'draft' | 'curvature';
+/** The analyses that colour the faces, one at a time, each named as its tool of the Evaluate tab. */
+export type FaceAnalysisKind = 'zebra' | 'draftAnalysis' | 'curvature';
 
 /**
  * The section view: the model cut by a base plane moved along its normal; the side the normal points to is cut away,

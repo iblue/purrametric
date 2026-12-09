@@ -414,6 +414,12 @@ impl Coded for ParameterError {
             ParameterError::NothingLeft { body } => {
                 data.segment("NothingLeft").objects([body]);
             }
+            ParameterError::NoNeutralCurve { face } => {
+                data.segment("NoNeutralCurve").objects([face]);
+            }
+            ParameterError::NotDraftable { face } => {
+                data.segment("NotDraftable").objects([face]);
+            }
             ParameterError::NotSheet { body } => {
                 data.segment("NotSheet").objects([body]);
             }

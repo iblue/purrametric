@@ -29,6 +29,7 @@
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+mod closure;
 mod layout;
 mod planned;
 mod sign;
@@ -38,7 +39,7 @@ use std::f64::consts::TAU;
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, part_bound};
 use pm_topology::{
-    Direction, EdgeRef, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
+    Direction, EdgeRef, FaceId, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
 };
 
 /// The places along an edge, besides its start, at which the normals of its faces are compared to decide whether they
@@ -46,6 +47,7 @@ use pm_topology::{
 /// surfaces that agree at the ends and in the middle may still part. Depends on nothing else.
 pub const NORMAL_PLACES: usize = 4;
 
+pub use closure::SmoothNeighbours;
 pub use planned::PlannedFace;
 
 pub use layout::{LOOP_SIGN_FIRST_TARGET, LOOP_SIGN_LAST_TARGET, LOOP_SIGN_REFINEMENT, UvLayout, bounds_from_below};
@@ -330,6 +332,77 @@ pub trait OrientedLaneRef {
     fn end_point(self) -> Vec3;
 }
 
+/// The extension of [`World`].
+pub trait OrientedWorld {
+    /// The smooth closure of the faces `faces`: every face joined to them through a chain of edges along which their
+    /// faces meet smoothly ([`OrientedLaneRef::meets_smoothly`]) for the lever of the diagonal of the box of the shells
+    /// of `faces` ([`OrientedShellRef::space_box`]), the faces one edge away first, in the order of `faces` and of the
+    /// lanes of each face. E.g. the rounds and walls a draft with propagation drafts along with the faces chosen, or
+    /// the faces a sketch on faces can take next.
+    ///
+    /// # Parameters
+    /// - `faces`: the faces to start from.
+    ///
+    /// # Returns
+    /// The faces joined to `faces`, split into those one edge away and all ([`SmoothNeighbours`]); none for no faces.
+    ///
+    /// # Preconditions
+    /// Every face of `faces` lives in the world.
+    ///
+    /// # Cost
+    /// O(lanes of the shells of `faces`) for their box; O(lanes of the faces reached), each edge not stored as smooth
+    /// with the normals of [`OrientedLaneRef::meets_smoothly`]; a set of the faces visited and a queue of them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Line2, PCurve, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_oriented_geometry::prelude::*;
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // Two unit squares side by side on the ground plane, a sheet: each is the other's closure.
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Sheet, Name::numbered(None, Token::Extrude, 1));
+    /// let shell = world.add_shell(body);
+    /// let ground = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let corner = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    /// let v: Vec<_> = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (0.0, 1.0)]
+    ///     .map(|(x, y)| world.add_vertex(corner(x, y), None, None))
+    ///     .to_vec();
+    /// let p: Vec<Vec3> = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (0.0, 1.0)]
+    ///     .map(|(x, y)| corner(x, y))
+    ///     .to_vec();
+    /// // The edges from vertex i to vertex j, along the line between them over its length.
+    /// let mut edge = |i: usize, j: usize| {
+    ///     let line = Line::new(p[i], (p[j] - p[i]).normalized().expect("apart"));
+    ///     world.add_edge(Curve::Line(line), 0.0, p[i].dist(p[j]), Some(v[i]), Some(v[j]), None, None)
+    /// };
+    /// let edges = [edge(0, 1), edge(1, 2), edge(2, 3), edge(3, 4), edge(4, 5), edge(5, 0), edge(1, 4)];
+    /// let lane = |k: usize, i: usize, j: usize, direction: Direction| {
+    ///     let d = p[j] - p[i];
+    ///     let pcurve = PCurve::Line2(Line2::new(Vec2::new(p[i].x, p[i].y), Vec2::new(d.x, d.y) * (1.0 / d.length())));
+    ///     LaneSpec { edge: edges[k], direction, pcurve }
+    /// };
+    /// use Direction::{Against, Along};
+    /// let left = vec![lane(0, 0, 1, Along), lane(6, 1, 4, Along), lane(4, 4, 5, Along), lane(5, 5, 0, Along)];
+    /// let right = vec![lane(1, 1, 2, Along), lane(2, 2, 3, Along), lane(3, 3, 4, Along), lane(6, 1, 4, Against)];
+    /// let name = Name::numbered(None, Token::Extrude, 2);
+    /// let a = world.add_face(shell, ground.clone(), Facing::Outward, name.clone(), None, vec![LoopSpec { lanes: left }]);
+    /// let b = world.add_face(shell, ground, Facing::Outward, name, None, vec![LoopSpec { lanes: right }]);
+    /// let closure = world.smooth_closure(&[a]);
+    /// assert_eq!((closure.adjacent, closure.reachable), (vec![b], vec![b]));
+    /// assert!(world.smooth_closure(&[a, b]).reachable.is_empty());
+    /// ```
+    fn smooth_closure(&self, faces: &[FaceId]) -> SmoothNeighbours;
+}
+
+impl OrientedWorld for World {
+    fn smooth_closure(&self, faces: &[FaceId]) -> SmoothNeighbours {
+        closure::smooth_closure(self, faces)
+    }
+}
+
 /// The extension of [`EdgeRef`].
 pub trait OrientedEdgeRef {
     /// The point of the curve at t.
@@ -569,6 +642,7 @@ impl OrientedEdgeRef for EdgeRef<'_> {
 pub mod prelude {
     pub use crate::{
         OrientedEdgeRef, OrientedFaceRef, OrientedFacing, OrientedLaneRef, OrientedLoopRef, OrientedShellRef,
+        OrientedWorld,
     };
 }
 

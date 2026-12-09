@@ -1,25 +1,30 @@
 //! The translation of the old features of the solid and of construction: extrudes and revolves (solid and surface),
-//! sweeps, lofts, fillets, chamfers, planes, shells, moved faces, and the features that move, mirror, pattern and
-//! delete bodies.
+//! sweeps, lofts, fillets, chamfers, planes, shells, moved and drafted faces, and the features that move, mirror,
+//! pattern and delete bodies.
 //!
 //! Directions are carried through space: an old extrude goes along the normal of its old sketch frame (a cut against
 //! it, both reversed with `flip`), the kernel's along the normal of its frame, reversed with `flip` where the two
 //! differ; an offset of the start follows the old normal in the same way.
 
+use pm_face_algorithms::FaceAlgorithmsFaceRef;
 use pm_features::Located;
+use pm_oriented_geometry::prelude::*;
 use std::cmp::Ordering;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_features::{
     AngularSpacing, AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
-    DeleteBodyFeature, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
-    FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LinearDirection, LoftFeature, LoftPoints,
-    MirrorFeature, Motion, MoveFaceFeature, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PointChoice, ProfileResult, RevolveExtent, RevolveFeature, Seed, SweepFeature, ToolOperation, TransformFeature,
+    DeleteBodyFeature, Draft, DraftFeature, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart,
+    Feature, FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LinearDirection, LoftFeature,
+    LoftPoints, MirrorFeature, Motion, MoveFaceFeature, ParameterError, PatternFeature, PatternLayout, PlaneChoice,
+    PlaneDefinition, PlaneFeature, PointChoice, ProfileResult, RevolveExtent, RevolveFeature, Seed, SweepFeature,
+    ToolOperation, TransformFeature,
 };
+use pm_geometry::Surface;
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, larger_exact};
 use pm_sketch::{EntityGeometry, SketchSpace};
-use pm_topology::BodyKind;
+use pm_topology::{BodyKind, FaceId};
 use serde_json::Value;
 
 use super::document::{OldFeature, number, vec3};
@@ -109,9 +114,64 @@ fn against(kernel: Vec3, old: Vec3) -> bool {
 /// The distance and the side (true: against the normal) of the offset `along` as the old file gives it, along the
 /// normal where it is positive.
 fn side(along: f64) -> (f64, bool) {
-    match compare_exact(along, 0.0, "a distance as the old file gives it: its sign the side") {
+    match compare_exact(
+        along,
+        0.0,
+        "a distance or an angle as the old file gives it: its sign the side",
+    ) {
         Ordering::Less => (-along, true),
         Ordering::Equal | Ordering::Greater => (along, false),
+    }
+}
+
+/// The faces of an old draft that one Draft of the kernel takes: those drafted to the same angle against the pull.
+struct DraftGroup {
+    /// The angle of the Draft, in (0, π/2) ([`drafted_angle`]).
+    angle: f64,
+    /// Whether the Draft reverses the pull.
+    reversed: bool,
+    /// The longest diagonal of the boxes of its faces: the lever its angle is compared over.
+    lever: f64,
+    /// The names of its faces, in the order they came.
+    faces: Vec<Name>,
+}
+
+impl DraftGroup {
+    /// Whether a face whose diagonal is `lever` drafted to `angle` with `reversed` belongs to the group: the same side
+    /// of the pull and the two angles the same within the linear resolution over the larger diagonal.
+    fn takes(&self, angle: f64, reversed: bool, lever: f64) -> bool {
+        let lever = larger_exact(
+            self.lever,
+            lever,
+            "two diagonals, the larger the lever; a tie takes either",
+        );
+        reversed == self.reversed && classify((angle - self.angle) * lever, LINEAR_RESOLUTION) == Comparison::Within
+    }
+}
+
+/// The angle `gamma` against the pull d at which an old draft left a face, as a Draft of the kernel writes it: its
+/// angle and whether it reverses the pull; none where no Draft gives it.
+///
+/// The drafted face runs from its neutral curve along cos γ · d − sin γ · m (m the outward normal of the curve in the
+/// neutral plane), a line that γ ± π gives as well, and the reversed pull with −γ. So γ is reduced into (−π/2, π/2),
+/// and a negative angle is the reversed pull with its magnitude. At 0 the face runs along the pull and at a right
+/// angle across it, which no angle of a Draft gives: both within the linear resolution over `lever`, the diagonal of
+/// the face.
+///
+/// # Preconditions
+/// `gamma` lies in (−π, π).
+pub(super) fn drafted_angle(gamma: f64, lever: f64) -> Option<(f64, bool)> {
+    let off = |target: f64| classify((gamma - target) * lever, LINEAR_RESOLUTION);
+    let reduced = match (off(-FRAC_PI_2), off(FRAC_PI_2)) {
+        (Comparison::Within, _) | (_, Comparison::Within) => return None,
+        (Comparison::Less, _) => gamma + PI,
+        (_, Comparison::Greater) => gamma - PI,
+        (Comparison::Greater, Comparison::Less) => gamma,
+    };
+    match classify(reduced * lever, LINEAR_RESOLUTION) {
+        Comparison::Within => None,
+        Comparison::Greater => Some((reduced, false)),
+        Comparison::Less => Some((-reduced, true)),
     }
 }
 
@@ -694,6 +754,129 @@ impl Builder {
         let (distance, flip) = side(if f.flag("flip") { -along } else { along });
         let name = self.part.new_feature_name(Token::MoveFace);
         Ok(self.add(Feature::MoveFace(MoveFaceFeature::new(name, faces, distance, flip))))
+    }
+
+    /// An old `draft`: faces tilted about a neutral plane, as Drafts.
+    ///
+    /// The old pull is the normal of the old plane, against it from a face (into the material) and the other way with
+    /// `flip`; the kernel's is the same rule on its normal, which runs against the old one only for the old top plane,
+    /// so that its `flip` is the old one, reversed there. The old angle α was relative to each face, the kernel's is
+    /// absolute: a face whose outward normal leans by β towards the pull was drafted to β + α. The faces drafted to one
+    /// angle ([`DraftGroup::takes`]) are one Draft without `propagate`, the groups in the order their first faces came,
+    /// each angle as [`drafted_angle`] writes it; with `propagate` the faces are those chosen and their smooth closure.
+    /// Where every β is 0 (within the linear resolution over the diagonal of its face) all faces are one group, and the
+    /// Draft is the old feature as it was: the faces chosen, α, `propagate`. So is a draft the old regeneration refused
+    /// for its angle (|α| outside (0, π/2)) or its neutral face (no plane), which the kernel refuses likewise.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a draft without a neutral plane or without faces, or a reference that does not
+    /// resolve; [`TranslationError::Unsupported`] for an expression as the angle, or a face drafted along the pull or
+    /// across it, which no Draft gives.
+    pub(super) fn draft(&mut self, f: &OldFeature<'_>) -> Step {
+        let plane = f
+            .get("neutral")
+            .filter(|plane| !plane.is_null())
+            .ok_or_else(|| TranslationError::Query("a draft without a neutral plane".into()))?;
+        let (neutral, turned) = self.plane_choice(f, plane)?;
+        let flip = f.flag("flip") != turned;
+        let alpha = number(f.get("angle"), 0.0)
+            .map_err(|()| unsupported("an expression in a draft angle"))?
+            .to_radians();
+        let propagate = f.flag("propagate");
+        let pull = match ParameterError::check_draft_angle(alpha.abs()) {
+            Ok(()) => self.draft_pull(&neutral, flip)?,
+            Err(_) => None,
+        };
+        let state = self.state();
+        let world = state.world();
+        let mut chosen: Vec<FaceId> = Vec::new();
+        for name in f.strings("faces") {
+            for face in locate::faces_at(state, &f.face_points(name)?)? {
+                if !chosen.contains(&face) {
+                    chosen.push(face);
+                }
+            }
+        }
+        if chosen.is_empty() {
+            return Err(TranslationError::Query("a draft without faces".into()));
+        }
+        // Without a pull the draft is refused as it stands, which is the old feature as it was.
+        let mut upright = true;
+        let mut groups: Vec<DraftGroup> = Vec::new();
+        if let Some(pull) = pull {
+            let mut all = chosen.clone();
+            if propagate {
+                all.extend(world.smooth_closure(&chosen).reachable);
+            }
+            for face in all.iter().map(|&face| world.face(face)) {
+                let lever = face.space_box().diagonal();
+                let lean = FRAC_PI_2 - face.normal(face.inner_point()).angle(pull);
+                upright &= classify(lean * lever, LINEAR_RESOLUTION) == Comparison::Within;
+                let (angle, reversed) = drafted_angle(lean + alpha, lever)
+                    .ok_or_else(|| unsupported("a face drafted along the pull or across it"))?;
+                let name = face.name().clone();
+                match groups.iter_mut().find(|group| group.takes(angle, reversed, lever)) {
+                    Some(group) => {
+                        group.lever = larger_exact(group.lever, lever, "two diagonals, the larger the lever");
+                        group.faces.push(name);
+                    }
+                    None => groups.push(DraftGroup {
+                        angle,
+                        reversed,
+                        lever,
+                        faces: vec![name],
+                    }),
+                }
+            }
+        }
+        // Per Draft its angle, whether it reverses the pull, its faces and whether it propagates.
+        let drafts: Vec<(f64, bool, Vec<Name>, bool)> = if upright {
+            let (angle, reversed) = side(alpha);
+            let faces = chosen.iter().map(|&face| world.face(face).name().clone()).collect();
+            vec![(angle, flip != reversed, faces, propagate)]
+        } else {
+            groups
+                .into_iter()
+                .map(|group| (group.angle, flip != group.reversed, group.faces, false))
+                .collect()
+        };
+        for (angle, flip, faces, propagate) in drafts {
+            let faces = faces
+                .into_iter()
+                .map(|name| reference(self.state(), name))
+                .collect::<Result<Vec<_>, _>>()?;
+            let name = self.part.new_feature_name(Token::Draft);
+            let draft = DraftFeature::new(name, neutral.clone(), faces, angle, flip, propagate);
+            if let Err(failure) = self.add(Feature::Draft(draft)) {
+                return Ok(Err(failure));
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    /// The pull of a Draft about `neutral` with `flip` in the current state, as the kernel takes it: the normal of the
+    /// plane, against it for a face (whose normal points out of the material), the other way with `flip`; none for a
+    /// face that is no plane, which has no normal to take.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if the reference of the plane names no face and no construction plane.
+    fn draft_pull(&self, neutral: &PlaneChoice, flip: bool) -> Result<Option<Vec3>, TranslationError> {
+        let state = self.state();
+        let (normal, on_face) = match neutral {
+            PlaneChoice::Base(plane) => (plane.normal(), false),
+            PlaneChoice::On(r) => match state.locate(r.name()) {
+                Some(Located::Plane(p)) => (state.plane_at(p).frame.z(), false),
+                Some(Located::Face(face)) => {
+                    let face = state.world().face(face);
+                    let Surface::Plane(_) = face.surface() else {
+                        return Ok(None);
+                    };
+                    (face.normal(Vec2::ZERO), true)
+                }
+                _ => return Err(TranslationError::Query(format!("no plane {}", r.name().to_text()))),
+            },
+        };
+        Ok(Some(if on_face != flip { -normal } else { normal }))
     }
 
     /// The references to the old bodies `{"face", "at"}` (the body of the face at the point) or `{"surface"}` (the

@@ -96,7 +96,7 @@ async function shoot(page: Page, testInfo: TestInfo, name: string): Promise<void
 test('every other Evaluate tool works on a rounded cube', async ({ page, kernel }, testInfo) => {
   const faces = await openCube(page, kernel);
 
-  await openTool(page, 'draft');
+  await openTool(page, 'draftAnalysis');
   await viewShown(page);
   await shoot(page, testInfo, 'draft');
 

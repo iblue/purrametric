@@ -1,0 +1,18 @@
+description = "The top of the block of 40 by 40 by 20 drafted about the Top plane, to which it is parallel: it has no neutral curve, and the draft is refused with the top."
+
+# Checked by hand: the block as before the draft, 40 · 40 · 20 = 32000, area 6400.
+
+[fails]
+feature = "Draft 1"
+error = "Parameter.NoNeutralCurve"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 31999.999999999996
+area = 6400.0
+centroid = [20.0, 20.0, 10.0]
