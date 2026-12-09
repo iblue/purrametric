@@ -2,86 +2,87 @@
 
 Status: draft, not signed off.
 
-This document specifies the full round: a round that replaces a set of faces (the centre) by a band tangent to it and to the faces on both sides of it, with no radius given. It builds on the rule of [fillet-variable.md](fillet-variable.md) (a cross section is a ball and a curve; the cross section at a place is that of the ball of the place) and on the rules of the band in the bottom-up construction, the chain end design, the blend joint design and the run-out design.
+This document specifies the full round: a round that replaces a set of Faces (the centre) by a band tangent to it and to the Faces on both sides of it, with no radius given. It builds on the rule of [fillet-variable.md](fillet-variable.md) (a cross section is a ball and a curve; the cross section at a place is that of the ball of the place) and on the rules of the band in the bottom-up construction, the chain end design, the blend joint design and the run-out design.
 
 ## Goal
 
-**Old files.** The earlier application has the fillet type "Full round" (`filletType: "fullRound"`). It takes three faces by name: `side1`, `center` and `side2`; the field `radius` is ignored and `edges` is empty. It builds only two kinds of full round:
+**Old files.** The earlier application has the fillet type "Full round" (`filletType: "fullRound"`). It takes three Faces by name: `side1`, `center` and `side2` (of each name the first Face); the field `radius` is ignored and `edges` is empty. It builds only two kinds of full round:
+
 - parallel side planes with the centre plane perpendicular to them;
 - coaxial side cylinders with a centre plane across their axis.
 
-The radius is half the gap between the sides. The round is two fillets of that radius on the edges of the centre face with either side, built together so that they touch along the middle of the centre face; the centre face goes whole. Anything else fails with `fullRoundUnsupported` ("A full round needs parallel planar or coaxial cylindrical side faces."). `propagate` is honoured, default true. The corpus has 4 full rounds, e.g. the fixture `fillet-mitre-at-a-sharp-third-edge-011322`, F24 and F25 (`side1: "F2.S.e8~2", center: "F2.S.e7", side2: "F2.S.e6~2"`).
+The radius is half the gap between the sides. The round is two fillets of that radius on the Edges of the centre Face with either side, built together so that they touch along the middle of the centre Face; the centre Face goes whole. Anything else fails with `fullRoundUnsupported` ("A full round needs parallel planar or coaxial cylindrical side faces."). `propagate` is honoured, default true. The corpus has 4 full rounds in 2 files: F24 and F25 of `fillet-mitre-at-a-sharp-third-edge-011322` and of `hole-and-cut-through-a-blend-beside-its-torus-piece-011322` (e.g. `side1: "F2.S.e8~2", center: "F2.S.e7", side2: "F2.S.e6~2"`).
 
-**Kernel today.** A full round arises only indirectly: two fillets whose radius is half the width of the centre face. Their folded blends have contact curves that lie on each other on the centre face (`overlapping_contact` in `trace.rs`). The empty centre face closes (`close_empty_faces`), and `merge_blended` joins the two halves into one face where they lie on one surface. The user has to know and type the half width, and sides that are not parallel do not build, because a radius that varies does not fold.
+**Kernel today.** A full round arises only indirectly: two fillets whose radius is half the width of the centre Face. Their contact curves on the centre Face lie on each other and are one Curve of the sheet (`shared_contact` and `overlapping_contact` in `trace.rs`). The centre Face, left without area, goes (`close_empty_faces`), and `merge_blended` joins the two halves into one Face where they lie on one Surface. The user has to know and type the half width, and sides that are not parallel do not build, because a radius that varies along the Edge is not given by one number.
 
 **Goal.** A full round on any three supports the blend operation takes, whose result in the old cases equals the old result (and today's two halves merged), and which builds where the sides are not parallel.
 
 ## Principle
 
-**The full round is the blend whose ball touches three supports at every place: side set 1, the centre set and side set 2. Its radius is not a parameter: at every place it is the radius of the ball that touches all three. Its cross section is the arc of the circle on the ball through the three contacts, from the contact on side 1 over the contact on the centre to the contact on side 2. It replaces the centre set between its edges with the two side sets.**
+**The full round is the blend whose ball touches three sets of Faces at every place: side set 1, the centre set and side set 2. Its radius is not a parameter: at every place it is the radius of the ball that touches all three. Its cross section is the arc of the circle on the ball through the three contacts, from the contact A on side 1 over the contact D on the centre to the contact B on side 2. The band runs between A and B, and what lies between them goes: the centre set and the Edges on both sides of it.**
 
-This is the frozen rule of [fillet-variable.md](fillet-variable.md) with three contacts. From it follows:
+From this follows:
 
-1. **One band, two chains.**
-   - The band runs along two chains: chain 1, the edges between the centre set and side set 1, and chain 2, the edges between the centre set and side set 2.
-   - Its rim on the sides consists of the contact curves A (on side 1) and B (on side 2).
-   - The contact curve D on the centre lies inside the band: the centre set is consumed between the two chains.
-   - The places of the band are those of chain 1 (the station plane across its edge). The surface does not depend on the choice: every ball of the family is the same whichever chain parametrises it.
-2. **Tangent to the ball everywhere.**
-   - The contacts lie on the characteristic circle of the family of balls (the argument of [fillet-variable.md](fillet-variable.md), Principle 3), and three points on a sphere lie on one circle.
-   - So the circle through the three contacts is the characteristic circle: the full round is the envelope of its balls. It is tangent to the ball along the whole arc, and G1 to all three supports.
-   - For two contacts the frozen arc and the envelope differ where the radius varies. For three contacts they coincide.
-3. **The radius is solved, not given.**
-   - The ball at a place has four unknowns (the centre and r) and four equations: the station plane and the three distances.
-   - This is the system of the constant blend with r as one more unknown and the third support as one more equation, as the chord width of [fillet-profiles.md](fillet-profiles.md) solves r from its width.
-   - The ball of a given radius touching three supports exists as `BlendSupport::centre_touching`, the ball of the sphere corner. With r as an unknown it is the same Newton with one more row.
-4. **A constant width folds.** Where the three supports share a symmetry, the ball is the same at every place and the band folds:
-   - along a line (parallel side planes or side planes with equal draft, a centre plane): a cylinder;
-   - about an axis (coaxial side cylinders or cones, a centre plane across the axis): a torus.
-   This is the special case, tested against the general one, and the old cases are among it.
-5. **Ends, caps, overflow, runout and corners follow from the existing rules.**
-   - The band has one end at each end of the centre strip. There both chains end, and the wall is the faces around the end vertices of both (the chain end design: the band continued along its surface ends where it reaches the wall).
-   - Where the sides close in on each other (a rib tapering to an edge), the radius goes to 0 and the band closes in a point (the run-out design: the contact curves meet).
-   - Where a contact leaves its support, the overflow table decides, as for any blend.
-6. **No profile.** The cross section is the arc of the ball through three contacts. A conic or a curvature-continuous curve through three contacts is not defined by the principle of [conic-fillet.md](../conic-fillet.md) or of [fillet-profiles.md](fillet-profiles.md), so the full round has no cross-section choice.
+1. **The band is the envelope of its balls.**
+   - Each contact lies on the circle in which the ball meets the balls beside it: a point of a support lies outside every ball or on it, and on the ball of its own place, so the distance of the contact from the balls beside it is stationary at its own. Three points of a sphere lie on one circle, so the circle through A, D and B is that circle.
+   - So the band is tangent to its ball along the whole arc, and G1 to all three supports.
+   - This is the rule of [fillet-variable.md](fillet-variable.md), Principle 3, with three contacts. With two contacts the circle through them and the centre is not the envelope where the radius varies; with three the circle is given and is the envelope, whatever the radius does. The family of balls is fixed by the three supports alone, and its direction (the motion of the centre and the rate of the radius) by their normals at the contacts. So where the supports stay tangent across a jump of their curvature, the family has no kink and the band no crease, unlike a course over such a place ([fillet-variable.md](fillet-variable.md), Principle 6).
+2. **The radius is solved, not given.**
+   - The ball at a place has four unknowns (the centre and r) and four equations: the plane across the guide Edge at the place and the three distances.
+   - The system is regular where the three supports and the plane are independent. It stays regular for parallel sides, where the ball of a given radius has a whole line of centres (`BlendSupport::centre_touching` is singular there): the radius as an unknown takes that line away.
+3. **One band, one guide.**
+   - The Edges between the centre set and side set 1 are the guide: the places of the band are the places of these Edges, and the plane of a place is the plane across the guide there. The Surface does not depend on which side guides, since the family of balls is the same; the pieces of the band do, since a piece is the blend of one Edge of the guide.
+   - The band is the blend of the guide between side set 1 and side set 2. Its rim is the contact curves A and B. The contact curve D lies inside the band and bounds nothing.
+   - The centre set and the Edges between it and side set 2 lie between A and B. Sewing removes what the rim of a band encloses (the bottom-up construction, "The band is closed before it is sewn"), so they go without a rule of their own, as the Edge of every blend does.
+4. **Each contact is a contact like any other.**
+   - Across a smooth Edge between two Faces of its set, the support of a contact changes, and the band has a joint there (the blend joint design).
+   - At a sharp Edge between two Faces of its set, the band on the one Face ends and the band on the other begins: their balls do not meet in a common cross section, so they are two rounds that meet in a mitre (Proposal G of the blend joint design). For side set 1 this is the kink of the guide itself, where two chains end today. For the centre set and side set 2 the guide is split at the place whose ball has its contact on that Edge, as it is split at a place where the blend runs out.
+   - At a sharp Edge beyond which the Face is not in the set, the contact leaves its set, and the table of overflows decides, as for every blend.
+5. **Ends follow from the walk of the rim.** At the end of the centre strip the rim runs along A to the foot of the Face that ends the strip, across that Face on its cut with the band, and back along B (the bottom-up construction, table "Turns": a contact curve that reaches a sharp Edge of its support goes on on the cut with the Face beyond; a cut that reaches a contact curve of its band closes the end). The two sides need not end at the same place: an end Face oblique to the strip trims the band as it trims any band.
+6. **Where the sides meet, the band ends in a point.** Where side set 1 and side set 2 meet at the end of the centre strip (a rib that tapers to an Edge), all three contacts fall together in the Vertex where the guide ends, the radius is 0 there, and the band closes in that point: the apex of [fillet-variable.md](fillet-variable.md), Principle 7, given by the Vertex and not searched.
+7. **A constant ball folds.** Where the guide Edge and all three supports keep their shape under one motion (`Symmetry::Translation` or `Rotation`), the ball is the same at every place and the band is a cylinder or a torus. This is the special case, tested against the general one, and the old cases are among it.
+8. **No profile.** The cross section is the arc of the ball through three contacts. A conic or a curvature-continuous curve through three contacts is not defined by the principle of [conic-fillet.md](../conic-fillet.md) or of [fillet-profiles.md](fillet-profiles.md), so the full round has no cross-section choice.
+
+**Where there is no ball.** The ball lies on the side of the centre set that the round keeps or removes (in the material for a convex guide, outside it for a concave one) and touches each support on that side. So the Edges of the centre set with both sides have one convexity; a centre between a convex and a concave Edge (a step) has no ball. Where the sides open away from the centre, no ball touches all three. Both fail with `NoFullRound` at the place.
 
 ## How the signed-off rules take the full round
 
 | Rule | What changes | What follows unchanged |
 |---|---|---|
-| The band is closed before it is sewn (the bottom-up construction) | the rim of the band is A and B; the walk of the rim runs along side 1 and side 2; D is no rim | the walk, the wall, the sections, the side rule |
-| Chain end (the chain end design) | an end of the band is the end of two chains; the wall is the faces around both end vertices | the cap points P (the ball at the end place, held beyond, as for any course), the turns Q, the cross section as wall |
-| Joint (the blend joint design) | the band has a joint wherever one of the chains has one (a vertex of chain 1 or chain 2, a change of support of A, D or B across a smooth edge) | common cross section, Proposal G with the gap measured at the joint's vertex with the radius of its ball |
-| Runout (the run-out design) | where the radius of the ball goes to 0, all three contact curves meet | rows 3, 5, 9 and 10 |
-| Overflow (cliff, notch, `KeepEdge`, `KeepSurface`) | the contact on the centre is a contact like the others | the table |
-| Corners (sphere, mitre) | the ball of the full round at a vertex is one ball with r solved; a sphere where it is every blend's ball at its place | the rule of [fillet-variable.md](fillet-variable.md), Principle 5 |
-| Folding (`folded_blend`) | the symmetry must hold for all three supports | cylinder and torus as for the constant fillet |
+| The band is closed before it is sewn (the bottom-up construction) | the supports of the rim are side set 1 and side set 2; side set 2 holds no Face of the guide Edge. The walk, the stretches and the turns are asked as written | the five rules and both tables; the centre set is what the rim encloses |
+| Chain end (the chain end design) | nothing in the rule: the wall is the Faces the walk meets from A to B. The cap points are the ball at its own place, with r solved there ([fillet-variable.md](fillet-variable.md), Principle 5) | the rule |
+| Joint (the blend joint design) | a joint has three contacts; the gap of Proposal G is asked on all three sides with the radius of the ball at the place | common cross section, Proposal G, Proposal M |
+| Runout (the run-out design) | where the radius goes to 0 all three contact curves meet in the end Vertex of the guide (Principle 6) | consequence 2 (a point), rows 5 and 9; a run-out is no joint |
+| Overflow (cliff, notch, `KeepEdge`, `KeepSurface`) | a contact that leaves its set overflows; the contact on the centre is a contact like the others | the table |
+| Something in the strip (`Unsupported.Strip`) | the centre set is strip as a whole: a hole or a boss in a centre Face fails as it does in the strip of any blend | the rule |
+| Corners (sphere, mitre) | a sphere where every piece at the Vertex is constant with one radius; else the mitre with each ball at its place | the rule of [fillet-variable.md](fillet-variable.md), Principle 5 |
+| Folding (`Surface::folded_blend`) | the symmetry is asked of all three supports; the guide Edge lies on side 1 and the centre, not on side 2, which the fold has to take as given (`on_supports` today means both supports) | cylinder and torus as for the constant fillet |
 | Merge of today's two halves (`merge_blended`) | not used by the full round (one band) | stays for two fillets that the user makes a full round by hand |
 
 ## Cases
 
 | No. | Supports | Ball | Surface | Result |
 |---|---|---|---|---|
-| 1 | parallel side planes, centre plane perpendicular (the old case) | r = half the gap, constant; D in the middle | cylinder, half turn | one face; the same shape as today's two folded halves merged, and as the old |
-| 2 | parallel side planes, centre plane oblique | r = half the gap, constant; D off the middle | cylinder, half turn (A and B opposite on the ball) | one face |
-| 3 | side planes with draft, straight rib (constant cross section along the rib) | constant | cylinder, less than a half turn | one face |
-| 4 | coaxial side cylinders, centre plane across the axis (the rim of a tube wall; the old case) | constant | torus | a closed band, one face |
+| 1 | parallel side planes, centre plane perpendicular (the old case) | r = half the gap, constant; D in the middle | cylinder, half turn | one Face; the same shape as today's two folded halves merged, and as the old |
+| 2 | parallel side planes, centre plane oblique | r = half the gap, constant; D off the middle | cylinder, half turn (A and B opposite on the ball) | one Face |
+| 3 | side planes with draft, straight rib (one cross section along the rib) | constant | cylinder, less than a half turn | one Face |
+| 4 | coaxial side cylinders, centre plane across the axis (the rim of a tube wall; the old case) | constant | torus | a closed band, one Face |
 | 5 | coaxial side cones (a drafted tube), centre plane across the axis | constant | torus | as 4 |
-| 6 | side planes that converge along the rib (tapered in plan) | r varies linearly | procedural: small circles through three contacts | one face |
-| 7 | free-form sides or centre | varies | procedural | one face per piece between joints |
-| 8 | the sides meet at the end of the rib (a rib tapering to an edge) | r → 0 there | the band closes in a point | runout (the run-out design, row 5) |
-| 9 | centre set of several faces joined by smooth edges | D changes support where it crosses a smooth edge | a joint there | one face per piece |
-| 10 | a side set of several faces joined by smooth edges | A or B changes support | a joint there | as 9 |
-| 11 | centre set with a sharp edge inside the strip (a ridge) | the ball would touch the ridge, a fourth support | – | `FullRoundCentreNotSmooth(edge)` (open point 2) |
-| 12 | a side set shares no edge with the centre set (a face lies between them) | – | – | `FullRoundNotAdjacent(side)` (open point 1) |
-| 13 | chain 1 and chain 2 do not run alongside each other (one closed and one open, or ends that do not face each other) | – | – | `FullRoundChainsApart` |
-| 14 | no ball touches the three supports at a place (the sides open away from the centre) | – | – | `NoFullRound(edge, t)` |
-| 15 | a side face is shorter than the ball (A runs off side 1) | – | – | the overflow table, as for any blend |
-| 16 | the contact D leaves the centre set (a hole in the centre face, a centre narrower than its own surface under the ball) | – | – | the overflow table: D is a contact leaving its support |
-| 17 | the end of the rib: an end face across the centre strip | the ball at the end place | the end face loses the section | chain end with the wall |
-| 18 | the band meets another blend of the same feature or an older round at its end | – | mitre or corner by the existing rules | as for any chain end |
-| 19 | propagation on, the chains continue tangentially beyond the faces of the sets | the sets grow across the smooth edges along the chains | as for a fillet's chain | one band over the whole tangent run |
-| 20 | a face in two sets, or an empty set | – | – | parameter error |
+| 6 | side planes that converge along the rib (tapered in plan) | r varies linearly | procedural: the circles through three contacts | one Face |
+| 7 | free-form sides or centre | varies | procedural | one Face per piece between joints |
+| 8 | the sides meet at the end of the rib (a rib tapering to an Edge) | r → 0 at the end Vertex | the band closes in a point | apex (the run-out design, row 5); stage 2 |
+| 9 | a set of several Faces joined by smooth Edges | the contact changes its support where it crosses one | a joint there | one Face per piece |
+| 10 | a set with a sharp Edge between two of its Faces that a contact reaches (a side that kinks, a centre creased across the strip) | no common cross section | two bands that meet in a mitre | stage 2; until then `Unsupported.Overflow(edge, that Edge)` for the centre set and side set 2 (the kink of side set 1 ends the guide and builds) |
+| 11 | a sharp Edge of the centre set along the strip (a ridge or a valley between the sides) | the ball touches the Face of the set it reaches first, or rolls on the Edge | – | not built: `Unsupported.Overflow(edge, that Edge)` |
+| 12 | a side set shares no Edge with the centre set (a Face lies between them) | – | – | `FullRoundNotAdjacent(side)` |
+| 13 | the Edges of the centre set with the two sides have different convexity, or the sides open away from the centre | no ball | – | `NoFullRound(edge, t)` |
+| 14 | a side Face ends before the ball does (A or B runs off its set) | – | – | the overflow table, as for any blend |
+| 15 | a hole or a boss in a centre Face | – | – | `Unsupported.Strip(face)`, as in the strip of any blend |
+| 16 | the end of the rib: an end Face across the centre strip, square or oblique | the ball at its own place | the end Face loses its section | chain end by the walk of the rim |
+| 17 | the band meets another blend of the same feature or an older round at its end | – | mitre or corner by the existing rules | as for any chain end |
+| 18 | propagation on, the guide continues tangentially beyond the Faces of the sets | the sets grow across the smooth Edges the band passes | as for a fillet's chain | one band over the whole tangent run |
+| 19 | a Face in two sets, or an empty set | – | – | parameter error |
+| 20 | the band folds (a support curved more tightly than the ball) | `band_folds` | – | `TooBig(edge, t)` |
 
 ## Feature definition
 
@@ -91,71 +92,64 @@ The full round is a kind of the fillet feature. `FilletKind::Sets` holds the con
 FilletFeature { header, kind: FilletKind, propagation, overflow }
 FilletKind::Sets { sets: Vec<FilletSet>, size, cross_section, transition }
 FilletKind::FullRound(FullRoundFaces)
-FullRoundFaces { side1: Vec<Reference>, center: Vec<Reference>, side2: Vec<Reference> }
+FullRoundFaces { side1: Vec<Reference>, centre: Vec<Reference>, side2: Vec<Reference> }
 ```
 
 | Field | Meaning | Range | Default |
 |---|---|---|---|
-| `side1`, `side2` | the faces on either side of the centre; references to faces | at least one face each | – |
-| `center` | the faces the round replaces | at least one face | – |
-| `propagation` | whether the chains go on across tangent edges beyond the sets | as for the fillet | on |
+| `side1`, `side2` | the Faces on either side of the centre; references to Faces. The Edges of `side1` with the centre guide the band | at least one Face each | – |
+| `centre` | the Faces the round replaces | at least one Face | – |
+| `propagation` | whether the guide goes on across tangent Edges beyond the sets | as for the fillet | on |
 | `overflow` | the overflow policy | as for the fillet | as for the fillet |
 
 There is no radius, no cross section and no transition. The feature has no numeric parameter and no drag handle.
 
 **Naming.**
-- A face of the band is named `Blend` after the two edges it runs along, one of chain 1 and one of chain 2: `creator.created(Token::Blend, vec![edge1, edge2])`. This is a new cell `BlendCell::Round(EdgeId, EdgeId)` in `cell_name`, beside `Blend(edge)`. The name stays as long as those two edges do.
-- An end face (where the section lies beside the wall) is named `End` after the edge of chain 1 and its end vertex, as today.
-- The centre faces are consumed; a later reference to them fails as for any consumed face. The side faces keep their names.
 
-**Regeneration.** The three sets are resolved anew each time. A face an earlier feature split resolves to its pieces, so the set grows with them. The full round depends on the faces, not on a radius, so a change of the rib's width changes the round without an edit.
+- A Face of the band is named `Blend` after the Edge of the guide it runs along, as the Face of a fillet is (`BlendCell::Blend(edge)`): no Edge can guide two full rounds or a full round and a fillet. The name stays as long as that Edge does. Exchanging `side1` and `side2` builds the same shape and names it after the Edges of the other side.
+- An end Face (where the section lies beside the wall) is named `End` after the guide Edge and its end Vertex, as today.
+- The centre Faces are consumed; a later reference to them fails as for any consumed Face. The side Faces keep their names.
+
+**Regeneration.** The three sets are resolved anew each time. A Face an earlier feature split resolves to its pieces, so the set grows with them. The full round depends on the Faces, not on a radius, so a change of the width of the rib changes the round without an edit.
 
 ## Algorithm
 
 ### Steps
 
-1. **Feature: references.** Each set resolves to faces (`Need::Many`). An empty set fails with `FullRoundSetEmpty(which)`, a face in two sets with `FullRoundSetsOverlap(face)`.
-2. **Feature: chains.**
-   - Chain 1 is the edges with one lane in the centre set and one in side set 1, chain 2 likewise with side set 2.
-   - A side with no such edge fails with `FullRoundNotAdjacent(side)`.
-   - The feature hands a `FullRoundSpec { centre: Vec<FaceId>, sides: [Vec<FaceId>; 2], edges: [Vec<EdgeId>; 2] }` to the blend operation.
-3. **Phase A: chains.**
-   - Each side's edges form chains as today (`links`), with propagation.
-   - Before linking, the ball at each vertex is solved from the three supports, and its radius is the lever of `continues` and `meet_at_the_cross_section`. This is the radius of the ball at its place, known from the geometry without a course.
-   - Chain 1 and chain 2 must pair: both open with facing ends, or both closed. Otherwise `FullRoundChainsApart`.
-   - A sharp edge inside the centre set between the chains fails with `FullRoundCentreNotSmooth`.
-4. **Phase A: places and sizes.** `check` samples the ball along chain 1, solved with r as an unknown:
-   - a place without a ball fails with `NoFullRound`;
-   - where r goes to 0 the contacts meet: a runout place;
-   - `TooSmall` applies where the band along a whole edge is not certainly wider than the minimum size.
-5. **Phase A: folding.**
-   - If the edge of chain 1 and all three supports share a symmetry (`Symmetry::Translation` or `Rotation`), the ball at one place is the ball everywhere.
-   - `folded_blend` builds the cylinder or the torus through the arc A–D–B.
-   - The check of the symmetry is today's, applied to the third support as well.
-6. **Phase B.**
-   - The band is one blend with three supports. Its procedural surface holds per station the ball's centre, r, the three contacts and their parameters, and its section is the arc through the three contacts.
-   - The rim walk follows A and B.
-   - The ends follow the chain-end rule with the wall of both end vertices.
-   - Joints sit wherever chain 1 or chain 2 has a vertex, or where a contact changes support.
-7. **Phase C.**
-   - The sides are cut along A and B.
-   - The centre faces between the chains go, as today's empty centre face does after the two halves (`close_empty_faces`).
-   - A centre face that reaches beyond the band's ends keeps what lies beyond the end sections.
+1. **Feature: references.** Each set resolves to Faces (`Need::Many`). An empty set fails with `FullRoundSetEmpty(which)`, a Face in two sets with `FullRoundSetsOverlap(face)`.
+2. **Feature: the guide.**
+   - The guide is the Edges with one Lane in a Face of the centre set and the other in a Face of side set 1.
+   - A side with no Edge to the centre set fails with `FullRoundNotAdjacent(side)`.
+   - The feature hands the guide Edges to the blend operation as today's `BlendChainSpec`, with the section `BallSize::Touching` and a `FullRoundSpec { centre: Vec<FaceId>, far: Vec<FaceId> }`.
+3. **Phase A: runs and pieces.**
+   - The guide Edges form runs and chains as a fillet's do ([fillet-variable.md](fillet-variable.md), steps 3 to 7), with propagation. The lever of every decision at a Vertex is the radius of the ball there, solved from the three supports; it needs no course.
+   - `check` samples the ball along each guide Edge, with r as an unknown: a place without a ball fails with `NoFullRound`; a piece whose band is nowhere certainly wider than the minimum size fails with `TooSmall`; an end Vertex of the guide where the Edge of side set 2 ends too is an apex.
+   - Stage 2: where a contact reaches a sharp Edge between two Faces of its set, the guide Edge is split at that place (a root search between two samples, as for a place where the blend runs out), and the two parts are two chains.
+4. **Phase B.**
+   - A piece is the blend of one guide Edge between its Face of side set 1 and the Face of side set 2 its ball touches, with the centre as the third support. The far support is found from the Face of the centre across its Edges, as the support beyond a smooth Edge is found today.
+   - Where the guide Edge and all three supports share a symmetry, the ball at one place is the ball everywhere: `folded_blend` builds the cylinder or the torus through the arc A–D–B. The check of the symmetry is today's, applied to the third support as well.
+   - Otherwise the procedural surface holds per station the centre of the circle through the three contacts, its two radius vectors, and the parameters of the three contacts.
+   - The rim, the ends, the joints and the mitres are built as for any band.
+5. **Phase C** is unchanged: the sides are cut along A and B, and what the rim encloses goes. A centre Face that reaches beyond the ends of the band keeps what lies beyond the end sections.
+
+### Stages
+
+1. **Smooth sets:** steps 1 to 5 with every set smooth along the band. This opens the old files and builds the tapered rib.
+2. **The apex** (case 8), with the apex of [fillet-variable.md](fillet-variable.md).
+3. **Sharp Edges inside a set** (case 10): the split of the guide and the mitre.
 
 ### New and changed functions, by crate
 
 | Crate | Function or type | What |
 |---|---|---|
-| pm-geometry | the ball of a full round: `BlendSupport::centre_touching` with the radius as an unknown and a station plane (new method `ball_touching_three`) | new; `centre_touching` stays for a given radius |
-| pm-geometry | `BlendSection::Ball { size: BallSize::Touching, curve: BallCurve::Arc }` (the refactor recommended in [fillet-profiles.md](fillet-profiles.md)), or a variant `FullRound` until then | new |
-| pm-geometry | `folded_blend` with a third support | changed |
-| pm-geometric-algorithms | the system of the cross section with three supports: r and the third foot as unknowns, the third distance as an equation; the march and the fit with the third contact | changed (`blend_build`) |
-| pm-geometric-algorithms | `BlendSurface` with three contacts: the arc through them | changed |
-| pm-operations | `FullRoundSpec`, the pairing of the chains, `BlendCell::Round(EdgeId, EdgeId)` | new |
-| pm-operations | `BlendError::NoFullRound(EdgeId, f64)`, `FullRoundChainsApart`, `FullRoundCentreNotSmooth(EdgeId)` | new |
+| pm-geometry | `BlendSupport::centre_touching` | extended where it lives: the radius given (today), or solved together with the centre in a given plane. Both are the same rows of distances by Newton; the second has one unknown and one equation more |
+| pm-geometry | `BlendSection::Ball { size: BallSize::Touching(BlendSupport), curve: BallCurve::Arc }` | new, in the refactor of [fillet-profiles.md](fillet-profiles.md): the size is fixed by a third support |
+| pm-geometry | `Surface::folded_blend` with a third support | changed: the ball is solved in the plane of the cross section from the three sections of the supports (lines and circles); the guide need not lie on the far support |
+| pm-geometry | `BlendSurface` with three contacts | changed: the circle through them; two coordinates more per station (the parameters of the third contact) |
+| pm-geometric-algorithms | the system of the cross section with three supports (`blend_build`) | changed: seven unknowns (the parameters of three contacts and r), seven equations (the three centres agree, and the plane); the march and the fit with the third contact |
+| pm-operations | `FullRoundSpec`; the far support of a piece; `BlendError::NoFullRound(EdgeId, f64)` | new |
 | pm-features | `FilletKind`, `FullRoundFaces`; the regeneration of the kind | new |
 | pm-features | `ParameterError::FullRoundSetEmpty`, `FullRoundSetsOverlap`, `FullRoundNotAdjacent` | new |
-| pm-features | `cell_name` for `BlendCell::Round` | changed |
 | pm-protocol, pm-api | `FeatureSpec::Fillet` with `kind`; the file reads a fillet without `kind` as `Sets` (the files written before) | changed |
 
 ### Tolerances
@@ -163,48 +157,49 @@ There is no radius, no cross section and no transition. The feature has no numer
 | Quantity | Kind | Comparison | `Within` |
 |---|---|---|---|
 | the three distances of the ball's centre to the supports against r | length | Newton to `CORRECTOR_TARGET`, as `centre_touching` | – (converged) |
-| r against 0 at a place | length | `classify(r, tol)` with the tolerance of the edge | zero: the runout place |
+| the band of a sample against the tolerance of the Edge | length | as for every blend (`check`) | not open |
+| r at the end Vertex of the guide where the Edge of side set 2 ends too | – | none: the apex is given by the Vertex | – |
 | the symmetry of the three supports | as today's fold | as today | as today |
-| the opening of an edge inside the centre set | angle times r | `classify(opening · r, tol)` as `smooth_for_ball` | smooth: D crosses it as a change of support |
-| the facing ends of chain 1 and chain 2: the ball at the end of chain 1 touches side 2 at the end of chain 2 | length | `coincides(contact, vertex, tol)` with the sum of the tolerances | they face each other |
+| the opening of an Edge inside a set where a contact crosses it | angle times r | `classify(opening · r, MAX_LOCAL_TOL)`, as `smooth_for_ball` | smooth: a change of support |
 
 ### Representation of the surfaces
 
 - **Folded (cases 1 to 5):** a cylinder or a torus, the arc from A over D to B. A half turn where A and B are opposite on the ball.
-- **Otherwise:** the procedural `BlendSurface` with three contacts. Its section is the circle through A, D and B on the ball (generally not a great circle), and it is fitted as today.
+- **Otherwise:** the procedural `BlendSurface` with three contacts. Its section is the circle through A, D and B on the ball (generally not a great circle); its centre lies off the centre of the ball along the motion of the ball, as the envelope's does.
 
 ## Contracts
 
 - **`FullRoundFaces`.** Invariant: three non-empty sets, pairwise disjoint; the feature checks it at regeneration (parameter errors).
 - **`FullRoundSpec`.**
-  - Precondition: every edge of `edges[i]` has one lane in a face of `centre` and one in a face of `sides[i]`. Violated is a bug of the feature.
-  - Postcondition of the operation: one band tangent to all three supports at every place; the centre faces between the chains removed; A and B smooth edges with the sides.
-  - Errors: `NoFullRound`, `FullRoundChainsApart`, `FullRoundCentreNotSmooth`, and the errors of the band as for any blend (`Overflow`, `NoCap`, `Unsupported`).
-- **`ball_touching_three(supports, plane, start)`.**
-  - Precondition: three supports, a station plane, a finite start.
-  - Postcondition: the centre in the plane at distance r from all three, each on the side of its centre, with r > 0.
-  - Errors: `SolveError::Singular` where the normals at the feet are dependent; `NotConverged` where no ball is near the start.
+  - Precondition: every guide Edge has one Lane in a Face of `centre` and the other in a Face of side set 1; `far` holds a Face that shares an Edge with a Face of `centre`. Violated is a bug of the feature.
+  - Postcondition of the operation: one band tangent to all three supports at every place; the centre Faces between A and B removed; A and B smooth Edges with the sides.
+  - Errors: `NoFullRound`, and the errors of the band as for any blend (`TooBig`, `TooSmall`, `Overflow`, `NoCap`, `Unsupported`).
+- **`BlendSupport::centre_touching` with the radius solved.**
+  - Precondition: three supports that are Surfaces, a plane, a finite start.
+  - Postcondition: the centre in the plane at the distance r from all three, each on the side of its centre, with r > 0, to `CORRECTOR_TARGET`.
+  - Errors: `SolveError::Singular` where the normals at the feet and the normal of the plane do not span the four unknowns (three planes through one line); `NotConverged` where no ball is near the start.
 
 ## Costs
 
 | Item | Two folded halves today | Full round |
 |---|---|---|
-| ball per station | today's system of four equations, r given | the same system grown by r, the foot on the third support and their equations: a few more rows per Newton step, and the derivatives of a third support |
-| folded cases | two cylinders and a merge of the halves (`merge_blended`: a closed-form test per pair of faces) | one cylinder or torus, no merge |
-| procedural cases | not buildable | as a procedural blend of one edge, plus the third contact in the fit's coordinates |
-| phase C | the halves sewn with each other along D | one band; D is no edge |
+| ball per station | today's system of four equations, r given | seven equations in seven unknowns: a few more rows per Newton step, and the derivatives of a third support |
+| folded cases | two cylinders and a merge of the halves (`merge_blended`: a closed-form test per pair of Faces) | one cylinder or torus, no merge |
+| procedural cases | not buildable | as a procedural blend of one Edge, plus the third contact in the fit's coordinates |
+| phase C | the halves sewn with each other along D | one band; D is no Edge |
 
 ## UI
 
 - **Fillet type** (`fillet.kind`, shared with [fillet-variable.md](fillet-variable.md)): "Full round".
-- **Three selection boxes** for faces: side faces 1, centre faces, side faces 2. A pick fills the active box, and the active box moves on after a pick (side 1, then centre, then side 2) as in the old application.
+- **Three selection boxes** for Faces: side faces 1, centre faces, side faces 2. A pick fills the active box, and the active box moves on after a pick (side 1, then centre, then side 2) as in the old application.
 - **Options:** "Propagate" and "Overflow" as for the fillet; no radius, no cross section, no transition.
-- **Preview** as for the fillet: the band as a ghost, the centre faces marked as removed. Hovering an entry highlights its face.
+- **Preview** as for the fillet: the band as a ghost, the centre Faces marked as removed. Hovering an entry highlights its Face.
 - **Hint:** `fillet.fullRound.hint`, e.g. "The round touches the side faces and the centre faces; its radius follows from them."
 
 **i18n keys**, each in `en.ts` and `de.ts`:
-- **Labels:** `fillet.kind.fullRound`, `fillet.fullRound.side1`, `fillet.fullRound.center`, `fillet.fullRound.side2`, `fillet.fullRound.side1Hint`, `fillet.fullRound.centerHint`, `fillet.fullRound.side2Hint`, `fillet.fullRound.hint`.
-- **Errors:** `error.Parameter.FullRoundSetEmpty`, `error.Parameter.FullRoundSetsOverlap`, `error.Parameter.FullRoundNotAdjacent`, `error.Operation.Blend.NoFullRound`, `error.Operation.Blend.FullRoundChainsApart`, `error.Operation.Blend.FullRoundCentreNotSmooth`.
+
+- **Labels:** `fillet.kind.fullRound`, `fillet.fullRound.side1`, `fillet.fullRound.centre`, `fillet.fullRound.side2`, `fillet.fullRound.side1Hint`, `fillet.fullRound.centreHint`, `fillet.fullRound.side2Hint`, `fillet.fullRound.hint`.
+- **Errors:** `error.Parameter.FullRoundSetEmpty`, `error.Parameter.FullRoundSetsOverlap`, `error.Parameter.FullRoundNotAdjacent`, `error.Operation.Blend.NoFullRound`.
 
 ## Translation of old files
 
@@ -212,68 +207,68 @@ In `Builder::fillet` (`kernel/crates/testing/src/fwpart/solids.rs`), `filletType
 
 | Old field | New |
 |---|---|
-| `side1`, `center`, `side2` | one face each: the old took the first face with that name (`faces_matching(…).first()`). The translator takes the new face at the points that `located.faces` records for that name (`face_points`, `face_at` within `AT_REACH`); a name without located points, or points on no single new face, is a `TranslationError::Query` |
+| `side1`, `center`, `side2` | one Face each, as `side1`, `centre` and `side2`: the old took the first Face of that name (`faces_matching(…).first()`). The translator takes the new Face at the point that `located.faces` records first for that name (`face_points`, `face_at` within `AT_REACH`); a name without located points, or a point on no new Face, is a `TranslationError::Query` |
 | `radius` | ignored, as the old ignored it |
 | `edges` | ignored (empty) |
 | `profile`, `rho`, `shape`, `g3` | ignored: the old built every full round with the circular profile |
 | `propagate` | honoured; default true |
 | `num` | as for every feature |
 
-The locator must record the points of the three faces in `located.faces` under the names the full round uses, which it does for every face name a feature refers to. The four fixtures have `located: null` and need to be located first.
+The locator must record the points of the three Faces in `located.faces` under the names the full round uses, in the order in which the old Body holds its Faces, so that the first point is the Face the old took. The two fixtures have `located: null` and need to be located first.
 
-**Expected difference.** The old full round is two fillets that touch along the middle of the centre face. Where the old result kept them as two faces, the new result has one face (case 1). The volume and the shape are the same.
+**Expected differences.**
+
+- The old full round is two fillets that touch along the middle of the centre Face. Where the old result kept them as two Faces, the new result has one Face (case 1). The volume and the shape are the same.
+- The old refused every full round outside its two kinds. Such a feature failed in the old regeneration and is treated as every failed old feature; it is not translated into a round that now builds.
 
 ## Tests
 
 ### Unit tests
 
-- **`ball_touching_three`:**
+- **`centre_touching` with the radius solved:**
   - three planes (closed form);
-  - two parallel planes and a perpendicular one: r = half the gap;
+  - two parallel planes and a perpendicular one: r = half the gap, where the solve with the radius given is `Singular`;
   - two converging planes and a third: r against the closed form of the tapered rib;
   - two coaxial cylinders and a plane across the axis;
-  - `Singular` for three planes through one line.
-- **The section through three contacts is the characteristic circle:** at sample points of the arc, ∂/∂s of |X − M(s)|² − r(s)² vanishes within the tolerance, on a tapered rib.
-- **Folding with a third support:** cylinder and torus.
-- **Feature:** the parameter errors; the chains found from the three sets.
+  - `Singular` for three planes through one line;
+  - the special case: with the radius given it is today's function, and with the radius solved and then given back it returns the same centre.
+- **The section through three contacts is the envelope:** at sample points X of the arc on a tapered rib, the distance of X from the balls beside its own is stationary: ∂/∂s of |X − M(s)|² − r(s)² vanishes within the tolerance.
+- **Folding with a third support:** cylinder and torus, each against the procedural surface of the same supports (the special case against the general).
+- **No ball:** sides that open away from the centre; a centre between a convex and a concave Edge.
+- **Feature:** the parameter errors; the guide found from the three sets.
 
 ### Part tests
 
-Each folded part test also runs the general (procedural) path where a test hook allows it, as the special case against the general.
-
 1. **A rib with parallel walls.**
-   - One face; the centre face gone.
+   - One Face; the centre Face gone.
    - The removed volume per length is w²/2 − π·w²/8 for a rib of width w.
    - Equal in counts and volume to today's two fillets of w/2 merged.
+   - The same with `side1` and `side2` exchanged: the same shape.
 2. **The rim of a tube wall** (coaxial cylinders): a torus, a closed band.
 3. **A rib with an oblique top** (case 2) and **a drafted rib** (case 3).
-4. **A rib tapered in plan** (case 6): procedural, one face; the radius at both ends against the half widths there.
-5. **A rib tapering to an edge** (case 8): the band ends in a point.
-6. **A rib whose top is a plane and a cylinder joined smoothly** (case 9): a joint where D crosses.
-7. **A rib that ends at an end face, and one that runs into a wall** (cases 17, 18).
-8. **The 4 full rounds of the old corpus,** after locating them: counts and volume.
-
-### Comparisons (not run here)
-
-1. **A full round on a rib tapered in plan:** the number of faces, the radius at both ends, and three points of the section at the middle (whether they lie on the circle through the three contacts).
-2. **A full round on a drafted rib and on a rib with an oblique top.**
-3. **The end of a full round at the rib's end face:** the shape of the cut in the end face.
-4. **A full round whose centre set has two faces joined smoothly, and one with a ridge:** whether the reference builds the ridge.
-5. **The 4 old full rounds** rebuilt in the reference: faces and volume.
+4. **A rib tapered in plan** (case 6): procedural, one Face; the radius at both ends against the half widths there.
+5. **A rib whose top is a plane and a cylinder joined smoothly along its length** (case 9): a joint where D crosses.
+6. **A rib that ends at a square end Face, at an oblique one, and one that runs into a wall** (cases 16, 17).
+7. **A step** (case 13): `NoFullRound`. **A rib with a hole in its top** (case 15): `Unsupported.Strip`.
+8. **A rib tapering to an Edge** (case 8, stage 2): the band ends in a point.
+9. **A rib whose far side kinks** (case 10, stage 3): two bands and a mitre; until then `Unsupported.Overflow`.
+10. **The 4 full rounds of the old corpus,** after locating them: counts and volume.
 
 ## Open points
 
-1. **Sides that share no edge with the centre.** Recommendation: fail (`FullRoundNotAdjacent`) in the first build. Later the band may consume the faces between a side and the centre, as an overflow consumes a face that the ball passes over; that needs the rule of which faces a band may consume, which does not exist yet.
-2. **A ridge in the centre set.** Recommendation: fail (`FullRoundCentreNotSmooth`).
-3. **A profile for the full round.** Recommendation: none (Principle 6).
-4. **Propagation.** Recommendation: the chains propagate across tangent edges as a fillet's do, and the sets grow by the faces the band then runs on. The old honoured `propagate` the same way.
-5. **Naming.** Recommendation: `Blend` after the two edges of the band (above). Naming after the centre face would be shorter, but a band over several centre faces has no single one.
-6. **One face where the old had two.**
-7. **The refactor of `BlendSection` into a ball and a curve** ([fillet-profiles.md](fillet-profiles.md), open point 9). The full round is the case `BallSize::Touching`. Recommendation: do the refactor before the full round, so that it does not add a variant of its own.
+1. **Sharp Edges inside a set in the first build.** The rule gives a mitre (Principle 4), which needs the split of the guide at a place found on a far contact. Recommendation: stage 3, after the smooth sets; until then such a round fails with `Unsupported.Overflow`. No old file has one.
+2. **A ridge or a valley of the centre set along the strip** (case 11). The ball would touch one Face of the centre and pass the other, or roll on the Edge (`BlendSupport::Curve`).
+3. **Sides that share no Edge with the centre.** Recommendation: fail (`FullRoundNotAdjacent`). A band between side sets that reach the centre only across other Faces would consume those Faces; the rule gives that (they lie between A and B), but a pick that leaves Faces out is more likely a mistake than a wish.
+
+## Rejected
+
+- **Two chains that must pair** (one on each side of the centre, both open with facing ends or both closed). The band needs one guide for its places; the other side is met by the contact B and by the walk of the rim, which closes an end wherever the Faces there cut the band. A test that the ends face each other would refuse a rib with an oblique end Face.
+- **Two halves that meet along D** (a blend of each side with the centre, the radius solved, as today's two fillets). Each half would be a Face of its own wherever the band does not fold, with an Edge along D that bounds nothing, and both would have to be cut at the places where a contact of the other changes its support.
+- **A name after the Edges of both sides.** The Edges of the far side are not in step with the pieces of the band.
 
 ## Links to add
 
 - [README.md](../../README.md): the fillet in the feature list, full round, with a link here.
-- The bottom-up construction, the blend sections: a band with three supports.
-- The chain end design: an end of two chains.
+- The bottom-up construction, the blend sections: a band whose far support holds no Face of its Edge, and a third support.
+- The blend joint design, Proposal G: a sharp Edge inside a set of a full round.
 - [fillet-variable.md](fillet-variable.md) and [fillet-profiles.md](fillet-profiles.md): cross-links, already present.
